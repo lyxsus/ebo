@@ -12,6 +12,8 @@ package = false
 line-length = 100
 
 [dependency-groups]
+inference = ["torch==2.15.0", "safetensors==0.8.0", "tokenizers==0.23.3"]
+parity = [{include-group = "inference"}, "transformers==5.27.0"]
 binary = ["numpy==2.5.5", "safetensors==0.8.0"]
 conformance = [
     "owlrl==7.6.2",

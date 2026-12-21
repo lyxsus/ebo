@@ -178,3 +178,8 @@ original theory.
 [The scalar compiler](logic/compiler.ebo) imports the typing theory and
 emits code through rules. [Inspect instructions and wiring](logic/emit.ebo)
 with ordinary Ebo queries.
+
+### Transformer inference
+
+[GPT-2](transformers/gpt2.ebo) and [Qwen3](transformers/qwen3.ebo) use the
+[Python tensor runner](../docs/transformers.md) and local SafeTensors checkpoints.
