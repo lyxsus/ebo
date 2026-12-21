@@ -9,4 +9,6 @@ lsp-server = "0.10"
 lsp-types = "0.97"
 rdfx-analysis.workspace = true
 rdfx-syntax.workspace = true
+rdfx-modules.workspace = true
+url = "2"
 serde_json.workspace = true

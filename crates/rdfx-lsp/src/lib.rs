@@ -1,4 +1,5 @@
 //! Small, offline language server. Documents come exclusively from the client.
+mod navigation;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
@@ -114,6 +115,10 @@ impl Session {
 
     fn request(&self, req: Request) -> Response {
         let uri = match req.method.as_str() {
+            "textDocument/definition"
+            | "textDocument/references"
+            | "textDocument/rename"
+            | "textDocument/completion" => return self.navigation(req),
             "textDocument/documentSymbol" => {
                 from_value::<DocumentSymbolParams>(req.params).map(|p| p.text_document.uri)
             }
@@ -187,7 +192,11 @@ fn serve(connection: &Connection) -> Result<()> {
         "positionEncoding":"utf-16",
         "textDocumentSync":{"openClose":true, "change":TextDocumentSyncKind::FULL},
         "documentSymbolProvider":true,
-        "documentFormattingProvider":true
+        "documentFormattingProvider":true,
+        "definitionProvider":true,
+        "referencesProvider":true,
+        "renameProvider":true,
+        "completionProvider":{"triggerCharacters":[":"]}
     }))?;
     let mut session = Session {
         hierarchical: params

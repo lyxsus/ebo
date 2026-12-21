@@ -11,11 +11,12 @@ requires it. Keep the language implementation in this repository.
 | --- | --- | --- |
 | [rdfx-syntax](../crates/rdfx-syntax/src/lib.rs) | Tokens, source ranges, lossless trees, binder restrictions, recovery and formatting | [Frontend tests](../crates/rdfx-syntax/tests/frontend.rs) |
 | [rdfx-core](../crates/rdfx-core/src/lib.rs) | Checked M1 request, names, slots, columns, hints and source-linked atoms | [Lowering tests](../crates/rdfx-core/tests/lower.rs) |
+| [rdfx-modules](../crates/rdfx-modules/src/lib.rs) | Source digests, lexical scopes, export propagation, origins and navigation | [Link tests](../crates/rdfx-modules/tests/link.rs) |
 | [rdfx-data](../crates/rdfx-data/src/lib.rs) | Dataset lowering, graph catalogue, blank scope, serialization and isomorphism | [Data tests](../crates/rdfx-data/tests/data.rs) |
 | [rdfx-analysis](../crates/rdfx-analysis/src/lib.rs) | Immutable file snapshots, cached parses, requests and datasets, outlines, lints and position conversion | [Database tests](../crates/rdfx-analysis/tests/database.rs) |
-| [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph snapshots, indexed matches, inference, proof generation and replay | [Review tests](../crates/rdfx-runtime/tests/review.rs) |
-| [rdfx-lsp](../crates/rdfx-lsp/src/lib.rs) | Offline editor diagnostics, document symbols and formatting | [Protocol test](../crates/rdfx-cli/tests/lsp.rs) |
-| [rdfx-cli](../crates/rdfx-cli/src/main.rs) | File and stdin access, diagnostic rendering, process status | [Execution tests](../crates/rdfx-cli/tests/run.rs) |
+| [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph views, patterns, typed matches, inference, policy evidence and module instances | [Review](../crates/rdfx-runtime/tests/review.rs) and [M3 tests](../crates/rdfx-runtime/tests/modules.rs) |
+| [rdfx-lsp](../crates/rdfx-lsp/src/lib.rs) | Open-buffer navigation, diagnostics, document symbols and formatting | [Protocol test](../crates/rdfx-cli/tests/lsp.rs) |
+| [rdfx-cli](../crates/rdfx-cli/src/main.rs) | Project roots, local and pinned HTTPS imports, graph input, diagnostics and output | [CLI](../crates/rdfx-cli/tests/run.rs) and [module tests](../crates/rdfx-cli/tests/modules.rs) |
 
 The handwritten lexer keeps trivia and malformed tokens. Recursive descent
 handles declarations, graphs and patterns. Pratt binding powers govern
@@ -60,8 +61,40 @@ continues to check lexical shadowing. The data reader has no executable names.
 
 The [M1 runtime](../crates/rdfx-runtime/src/graph.rs) still indexes a single
 Turtle snapshot of IRI triples. It has no implicit union of dataset graphs.
-A future query over M2 data must select a graph view and retain the graph name,
-snapshot and assertion occurrence in the evidence.
+[M3 views](../crates/rdfx-runtime/src/view.rs) select one graph from an M2
+dataset or a Turtle input. Each distinct triple keeps its event numbers
+or source byte ranges. The graph name and inference profile travel with
+the snapshot evidence.
+
+## Static linking and execution
+
+[Program::link](../crates/rdfx-modules/src/link.rs) takes an entry source
+and a module resolver. Each source has a canonical host location and a digest.
+The linker registers a module before visiting its dependencies. An iterative
+queue propagates positive export facts until no new declaration can flow.
+Static selectors can then follow aliases. Each ungrounded alias component
+retains its own trace. Linking has no graph reader and forces no calls.
+
+The [engine](../crates/rdfx-runtime/src/program/mod.rs) takes a linked
+program and a separate graph reader. It caches forced bindings by module
+instance and declaration ID. An active binding stack identifies strict value
+cycles. A function receives evaluated positional arguments and resolves its
+body in the defining module. Explicit captures cross into a pattern as ground
+terms. The original syntax tree remains available to the editor.
+
+[Plans](../crates/rdfx-runtime/src/algebra.rs) have ordered public schemas.
+A match memoizes repeated operations within one immutable view. The graph
+index and the positive body enumerator are shared with M1. Composition joins
+on shared public names, independently combines private assignments and
+retains source steps in order. A key may have multiple witnesses or a
+recorded reason for exclusion. Uncertain exclusions survive projection and
+joins until another condition decides the answer. See the
+[M3 contract](modules.md) for completeness, limits and examples.
+
+`rdfx-cli` owns the filesystem and network policy. The [host](../crates/rdfx-cli/src/host.rs)
+reads `rdfx.json`, confines local dependencies to the root and verifies
+remote content against caller-supplied pins. A detached link can therefore
+serve both `doc` and `link` without evaluating a graph or top-level query.
 
 ## Editor access
 
@@ -76,8 +109,13 @@ Each open URI gets a separate file cache. Diagnostics carry the buffer version.
 Closing a document clears the diagnostics. Older changes cannot replace a newer
 buffer. Requests run serially. A queued cancellation can suppress a
 response before publication. Clients that support hierarchical symbols get
-both definition and selection ranges. Others get a flat outline. There is no
-graph reader, module loader or execution command in the server.
+both definition and selection ranges. Others get a flat outline.
+
+[Semantic requests](../crates/rdfx-lsp/src/navigation.rs) link open buffers
+in memory. Completion and definitions follow imports. References and rename
+also include open clients of the same export. A rename refuses ambiguous
+or dynamic uses, public join keys and potential changes to RDF identity.
+The server has no disk reader, graph reader, fetcher or execution command.
 
 ## Meaning and evidence
 
@@ -176,16 +214,13 @@ Retired. Track the requested observation when deciding which facts to fetch.
 
 ## Evolution of the engine
 
-1. Extend source-linked lowering to captures and modules. Retain the tree
-   for editing and formatting.
-2. Connect the M2 dataset boundary to query evaluation with explicit graph
-   selection and term-aware evidence. Keep the current evaluator as a
-   reference for its fragment.
-3. Let clients query that shared analysis. Extend the file cache to track
+1. Extend graph-scoped checks to the explicit RDFS, OWL and SHACL profiles.
+   Keep the current evaluators as references for their fragments.
+2. Extend the file cache to track
    definition and import dependencies. Version dataset snapshots separately.
    Compare incremental execution against full recomputation after edits.
-4. Try relational plans for joins and projection, reduction for symbolic
-   expressions, and sparse or dense kernels for suitable numeric regions.
+3. Compare other join plans, reduction for symbolic expressions, and
+   sparse or dense kernels for suitable numeric regions.
    Preserve shared axes until every dependent use is accounted for. Compare
    answer keys, proof requirements, precision and other observable effects
    against the reference before accepting a replacement.

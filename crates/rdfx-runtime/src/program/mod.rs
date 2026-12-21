@@ -1,0 +1,232 @@
+//! Demand-driven evaluation of linked modules. A session owns its instances,
+//! lexical environments and graph revisions. Only the entry has observations.
+mod calls;
+mod expr;
+mod names;
+mod queries;
+
+use crate::{
+    Ground,
+    algebra::{Key, Plan, Rows},
+    view::{Data, View},
+};
+use rdfx_core::Iri;
+use rdfx_modules::{BindingId, KindOfBinding, ModuleId, Problem, Program, Result, Source};
+use rdfx_syntax::{Kind, Node};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
+
+/// A source is read relative to the module which declared the load.
+pub type Reader<'a> = dyn FnMut(&str, &str) -> std::result::Result<Source, String> + 'a;
+pub type Instance = usize;
+
+#[derive(Clone)]
+pub struct Candidate {
+    pub value: Value,
+    pub origins: Vec<String>,
+}
+
+#[derive(Clone)]
+pub enum Value {
+    Iri(Iri),
+    Term(Ground),
+    Vocabulary(Iri),
+    String(String),
+    Integer(i64),
+    Bool(bool),
+    List(Vec<Value>),
+    Module(Instance),
+    Namespace(Vec<Value>),
+    Single {
+        name: String,
+        value: Rc<Value>,
+        origin: String,
+    },
+    Candidates(Vec<Candidate>),
+    Function(Instance, BindingId),
+    Graph(Rc<Data>),
+    Snapshot(Rc<View>),
+    Pattern(Plan),
+    Rows(Rc<Rows>),
+    Explanation {
+        negative: bool,
+        rows: Rc<Rows>,
+        key: Key,
+    },
+}
+
+impl Value {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Iri(_) => "IRI",
+            Self::Term(_) => "RDF term",
+            Self::Vocabulary(_) => "vocabulary",
+            Self::String(_) => "string",
+            Self::Integer(_) => "integer",
+            Self::Bool(_) => "boolean",
+            Self::List(_) => "list",
+            Self::Module(_) => "module",
+            Self::Namespace(_) | Self::Single { .. } => "namespace",
+            Self::Candidates(_) => "candidates",
+            Self::Function(_, _) => "function",
+            Self::Graph(_) => "graph",
+            Self::Snapshot(_) => "snapshot",
+            Self::Pattern(_) => "pattern",
+            Self::Rows(_) => "rows",
+            Self::Explanation { .. } => "explanation",
+        }
+    }
+
+    fn label(mut self, name: &str) -> Self {
+        if let Self::Pattern(ref mut plan) = self {
+            plan.label = name.into();
+        }
+        self
+    }
+
+    fn as_ground(&self) -> Option<Ground> {
+        match self {
+            Self::Iri(i) => Some(Ground::Iri(i.clone())),
+            Self::Term(t) => Some(t.clone()),
+            Self::String(s) => {
+                Some(oxrdf::Term::Literal(oxrdf::Literal::new_simple_literal(s.as_str())).into())
+            }
+            Self::Bool(b) => Some(oxrdf::Term::Literal((*b).into()).into()),
+            Self::Integer(i) => Some(oxrdf::Term::Literal((*i).into()).into()),
+            _ => None,
+        }
+    }
+}
+
+pub struct Report {
+    pub values: Vec<(String, Value)>,
+    pub observations: Vec<Value>,
+}
+
+#[derive(Default, Clone)]
+struct Env {
+    instance: Instance,
+    locals: BTreeMap<String, Value>,
+}
+
+pub struct Engine<'p> {
+    program: &'p Program,
+    read: &'p mut Reader<'p>,
+    instances: Vec<ModuleId>,
+    cache: HashMap<(Instance, BindingId), Value>,
+    active: Vec<(Instance, BindingId)>,
+    graph_inputs: HashMap<String, String>,
+    graph_scope: usize,
+    depth: usize,
+}
+
+impl<'p> Engine<'p> {
+    pub fn new(program: &'p Program, read: &'p mut Reader<'p>) -> Self {
+        Self {
+            program,
+            read,
+            instances: (0..program.modules().len()).collect(),
+            cache: HashMap::new(),
+            active: Vec::new(),
+            graph_inputs: HashMap::new(),
+            graph_scope: 0,
+            depth: 0,
+        }
+    }
+
+    /// One evaluation of a graph expression allocates one scope. References
+    /// to a cached binding keep its scope across uses and module aliases.
+    fn own_graph(&mut self, env: &Env, mut data: Data) -> Value {
+        self.graph_scope += 1;
+        data.source.push_str(&format!(
+            " instance {} scope {}",
+            env.instance, self.graph_scope
+        ));
+        Value::Graph(Rc::new(data))
+    }
+
+    pub fn module_of(&self, instance: Instance) -> ModuleId {
+        self.instances[instance]
+    }
+
+    fn error(
+        &self,
+        env: &Env,
+        node: &Node,
+        code: &'static str,
+        message: impl Into<String>,
+    ) -> Problem {
+        self.program
+            .error(self.module_of(env.instance), node, code, message)
+    }
+
+    fn site(&self, env: &Env, node: &Node) -> String {
+        self.program
+            .module(self.module_of(env.instance))
+            .source
+            .site(node.text_range())
+    }
+
+    /// Force just one root export. Other exports and all top-level queries
+    /// stay dormant. This also permits inspecting a grounded part of a cycle.
+    pub fn select(&mut self, path: &str) -> Result<Value> {
+        let root = self.program.module(0).parse.root();
+        let env = Env::default();
+        let mut value = Value::Module(0);
+        for part in path.split("::") {
+            value = self.member(&env, &root, value, part)?;
+        }
+        Ok(value)
+    }
+
+    pub fn run(&mut self, select: Option<&str>) -> Result<Report> {
+        let mut report = Report {
+            values: Vec::new(),
+            observations: Vec::new(),
+        };
+        if let Some(name) = select {
+            report.values.push((name.into(), self.select(name)?));
+            return Ok(report);
+        }
+        let env = Env::default();
+        self.preflight(&env)?;
+        let entry = self.program.module(0);
+        for (id, b) in self.program.bindings().filter(|(_, b)| b.owner == 0) {
+            if matches!(b.kind, KindOfBinding::Value | KindOfBinding::Selective(_)) {
+                let value = self.force(0, id)?;
+                report.values.push((b.name.text().into(), value));
+            }
+        }
+        let mut facts = false;
+        for node in &entry.statements {
+            if matches!(node.kind(), Kind::Fact | Kind::NamedGraph) {
+                facts = true;
+                continue;
+            }
+            report.observations.push(self.eval(&env, node)?);
+        }
+        if facts {
+            report
+                .observations
+                .push(self.graph(&env, &entry.parse.root())?);
+        }
+        Ok(report)
+    }
+
+    fn eval(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        if self.depth >= 80 {
+            return Err(self.error(
+                env,
+                node,
+                "M008",
+                "expression depth exceeded. Recursive functions are outside this profile",
+            ));
+        }
+        self.depth += 1;
+        let result = self.expression(env, node);
+        self.depth -= 1;
+        result
+    }
+}

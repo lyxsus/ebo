@@ -4,5 +4,11 @@ b = import("./people.rdfx").
 fresh = instantiate(a).
 same = sameInstance(a, b).
 shape = isomorphic(a::directory, fresh::directory).
-# Proposed shared-instance policy for the same pinned module in one link session.
+room = pattern(?place) {
+    a::v::bo a::v::office ?place.
+}.
+left = match(snapshot(a::directory), room).
+shared = left & match(snapshot(b::directory), room).
+independent = left & match(snapshot(fresh::directory), room).
+# The same pinned import shares its module instance in one link session.
 # Expect the same shared room through a and b, and a fresh room in the new instance.

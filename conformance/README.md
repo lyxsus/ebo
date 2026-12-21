@@ -18,6 +18,7 @@ cargo build --locked
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_datasets target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -48,6 +49,35 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M3 acceptance
+
+[compare_modules.py](compare_modules.py) sends real modules and queries through
+the Rust binary from another working directory. Each of 64 directed import
+graphs has 27 assignments of zero or one local term to each of three modules.
+The same [synchronous propagation model](../test_namespaces.py) supplies all
+three expected export sets. The 1,728 first-module results split into 224
+missing, 1,024 unique and 480 ambiguous. The [Rust linker tests](../crates/rdfx-modules/tests/link.rs)
+also compare against reachability and count the strongly connected subset.
+
+For one reviewer and three possible papers, enumerate the nine independent
+authorship and topic facts. Compare both forms of projection and every
+ordered witness pair with the direct sets. Of 512 inputs, 307 match neither
+query, 169 match both, and 36 permit separate papers only. This exhausts
+this finite fixture. It provides no completeness guarantee for arbitrary
+query plans.
+
+A further 1,024 variants run the [shortlist policy](../examples/queries/shortlist.rdfx).
+Vary eight facts independently under all four combinations of author and
+employer completeness. Compare the keys and first recorded cause to direct
+Boolean conditions. Expected counts are 768 missing positive, 128 below the
+threshold, 100 excluded, 21 unresolved and 7 present.
+
+The [module CLI tests](../crates/rdfx-cli/tests/modules.rs) exercise link,
+documentation, offline remote pins, source-relative execution, cycles,
+occurrence evidence, incomplete inputs and policy explanations. Network
+transport is replaced by a controlled fetch in the [host tests](../crates/rdfx-cli/src/host.rs).
+No conformance check contacts a remote module.
 
 ## M2 acceptance
 

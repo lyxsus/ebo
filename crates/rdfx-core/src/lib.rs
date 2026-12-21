@@ -1,12 +1,13 @@
-//! Offline lowering of an RDFx program to a single checked observation.
+//! Shared term and pattern lowering, plus the offline M1 request profile.
 mod pattern;
 mod resolve;
 mod vocabulary;
 
-use oxrdf::NamedNode;
+use oxrdf::{NamedNode, Term};
 use rdfx_syntax::TextRange;
 use std::{collections::BTreeMap, sync::Arc};
 
+pub use pattern::lower_pattern;
 pub use resolve::prepare;
 pub use vocabulary::Vocabularies;
 
@@ -32,11 +33,37 @@ pub struct Snapshot {
     pub profile: Located<Profile>,
 }
 
+/// IRI identity stays native. Other RDF terms use the unambiguous N-Triples
+/// spelling with the original lexical form and a load-scoped blank label.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Ground {
+    Iri(Iri),
+    Other(Arc<str>),
+}
+
+impl Ground {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Iri(n) => n.as_str(),
+            Self::Other(s) => s,
+        }
+    }
+}
+
+impl From<Term> for Ground {
+    fn from(value: Term) -> Self {
+        match value {
+            Term::NamedNode(node) => Self::Iri(Arc::new(node)),
+            term => Self::Other(term.to_string().into()),
+        }
+    }
+}
+
 /// A slot number is local to a single pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Port {
     Slot(usize),
-    Constant(Iri),
+    Constant(Ground),
 }
 
 #[derive(Debug)]

@@ -1,14 +1,16 @@
 # Why does a reviewer qualify or fail?
 :: = <https://example.org/review/>.
 lib = import("./library.rdfx").
-ctx = snapshot(load("../review.ttl"), infer: subclass).
+ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]).
 
 colleague(p) = pattern(?r) {
     $p author ?a.
     ?a employer ?org.
     ?r employer ?org.
 }.
-authorOf(p) = pattern(?r) { $p author ?r. }.
+authorOf(p) = pattern(?r) {
+    $p author ?r.
+}.
 enough(p, n) = atLeast(lib::works(p), n, by: ?r, distinct: ?w).
 eligible(p, n) = (lib::pool(p) & enough(p, n)) - colleague(p) - authorOf(p).
 

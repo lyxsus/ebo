@@ -147,7 +147,18 @@ impl Analysis {
         if !self.source.is_char_boundary(offset) {
             return None;
         }
-        let starts = self.lines.get_or_init(|| {
+        let starts = self.line_starts();
+        let line = starts.partition_point(|&start| start <= offset);
+        let prefix = &self.source[starts[line - 1]..offset];
+        Some(Position {
+            line,
+            column: 1 + prefix.chars().count(),
+            utf16_column: prefix.encode_utf16().count(),
+        })
+    }
+
+    fn line_starts(&self) -> &[usize] {
+        self.lines.get_or_init(|| {
             let mut starts = vec![0];
             for (i, byte) in self.source.bytes().enumerate() {
                 if byte == b'\n'
@@ -157,13 +168,24 @@ impl Analysis {
                 }
             }
             starts
-        });
-        let line = starts.partition_point(|&start| start <= offset);
-        let prefix = &self.source[starts[line - 1]..offset];
-        Some(Position {
-            line,
-            column: 1 + prefix.chars().count(),
-            utf16_column: prefix.encode_utf16().count(),
         })
+    }
+
+    /// Reverse the LSP position using the same line map as diagnostics.
+    /// Positions inside a surrogate pair are not valid edit boundaries.
+    pub fn offset(&self, line: usize, column: usize) -> Option<rdfx_syntax::TextSize> {
+        let start = *self.line_starts().get(line)?;
+        let mut at = start;
+        let mut units = 0;
+        for ch in self.source[start..].chars() {
+            if units >= column || matches!(ch, '\r' | '\n') {
+                break;
+            }
+            at += ch.len_utf8();
+            units += ch.len_utf16();
+        }
+        (units == column)
+            .then(|| rdfx_syntax::TextSize::try_from(at).ok())
+            .flatten()
     }
 }

@@ -7,6 +7,11 @@ From the repository root, run the review program, verify two datasets and inspec
 ```sh
 cargo run --locked -- run examples/review.rdfx
 cargo run --locked -- run --json examples/review.rdfx
+cargo run --locked -- run examples/queries/witnesses.rdfx
+cargo run --locked -- run examples/queries/shortlist.rdfx
+cargo run --locked -- run examples/queries/dataset.rdfx
+cargo run --locked -- run --select Fellow examples/names/cycle-a.rdfx
+cargo run --locked -- doc examples/queries/library.rdfx
 cargo run --locked -- roundtrip --check examples/data.rdfx
 cargo run --locked -- roundtrip examples/data/sources.rdfx | cmp - examples/data/sources.rdfx
 cargo run --locked -- export --format trig examples/data/sources.rdfx
@@ -15,7 +20,7 @@ uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The remaining programs explore the grammar. Comments beginning with `# Expect` describe intended behavior. `materialize`, `solve`, `batch` and module loading remain on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. `materialize`, `solve` and `batch` remain on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
@@ -60,7 +65,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 
 ### Names and modules
 
-- [Overview](names/overview.rdfx) imports [people](names/people.rdfx) and passes an algebra as a function argument.
+- [Overview](names/overview.rdfx) imports [people](names/people.rdfx) and passes an algebra as a function argument. Use `link` to inspect it. The numerical host functions belong to M7.
 - [Templates](names/templates.rdfx) uses a computed vocabulary and a dynamic key. [Shadowing](names/shadow.rdfx) distinguishes a parameter, the default IRI and a re-export.
 - [Collisions](names/collisions.rdfx) preserves source paths for a unique binding and exposes an ambiguity. [Instances](names/instances.rdfx) distinguishes sharing a module from creating a fresh dataset.
 - [Cycle A](names/cycle-a.rdfx) and [cycle B](names/cycle-b.rdfx) distinguish a grounded export, an unresolved forwarding loop and a strict cycle.
@@ -68,9 +73,10 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 
 ### Queries
 
+- [Dataset queries](queries/dataset.rdfx) shares a blank across patterns, selects named graphs and compares typed literals by RDF identity.
 - [Review](review.rdfx) and [expression sampler](expressions.rdfx) show the surface language.
 - [Library](queries/library.rdfx) exports reusable patterns to [shortlist](queries/shortlist.rdfx) and [witnesses](queries/witnesses.rdfx) through a local module binding.
-- [Hints](queries/hints.rdfx) removes Cy's type evidence. An output obligation must not silently filter Cy.
+- [Hints](queries/hints.rdfx) removes Cy's type evidence. It returns four candidates with one unmet promise and three filtered matches. The command exits 1 with E004.
 - [What if](queries/what-if.rdfx) compares immutable graph versions. [Recursion](queries/recursion.rdfx) isolates a disconnected self-loop.
 - [Remote dependency](queries/remote.rdfx) exercises offline parsing and a missing-module diagnostic.
 

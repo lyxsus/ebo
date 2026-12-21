@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 and M2 run in Rust.** Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M3 run in Rust.** Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -18,7 +18,8 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | [Conformance probes](conformance/README.md) | Test-only model of the first request, Rust tree and Turtle checks, comparisons with SPARQL, OWL-RL and SHACL, finite discovery algorithms | Python dependencies are optional test oracles |
 | M1 · Explained query | [Rust execution](README.md#first-program), proof replay, [differential tests](conformance/compare_evaluator.py) and offline editor server | One local IRI graph and positive fixed-predicate patterns |
 | M2 · Lossless data | [Rust datasets](docs/data.md), [interchange checks](conformance/compare_datasets.py), [formatter](crates/rdfx-syntax/tests/formatter.rs) and [VS Code client](editors/vscode/README.md) | In-memory data profile 0.2 and standard RDF exports |
-| M3 onward | Examples with expected observations and counterexamples | Modules, database, solver, neural protocol and UI runtime are planned |
+| M3 · Modules and patterns | [Linker](crates/rdfx-modules/src/lib.rs), [pattern execution](crates/rdfx-runtime/src/algebra.rs), [CLI and editor checks](crates/rdfx-cli/tests/modules.rs), [independent comparisons](conformance/compare_modules.py) | Finite in-memory execution, explicit predicate completeness and open-buffer navigation |
+| M4 onward | Examples with expected observations and counterexamples | Extended inference, validation, database, solver, neural protocol and UI runtime remain planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -52,7 +53,7 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 - **Now** — use `check`, `tree`, `symbols` and `lint`. Run [both parsers](README.md#check-the-frontend-against-the-grammar) after each grammar change.
 - **M1** — `run` links atom paths and output obligations to their source ranges. `rdfx lsp` serves syntax diagnostics, lint warnings and document symbols. [Tests](crates/rdfx-cli/tests/lsp.rs) exercise edits, UTF-16 positions and stale versions. The server tests cover pending cancellation.
 - **M2** — `fmt` and LSP formatting share the comment-preserving [Rust formatter](crates/rdfx-syntax/src/format.rs). [Check idempotence and tree equality](compare_parsers.py). The [VS Code client](editors/vscode/README.md) launches the same server.
-- **M3** — use resolved scopes for completion, definitions, references, rename and documentation pages. Test rename against RDF identity and shadowing. Run documented examples as fixtures.
+- **M3** — `doc` renders linked signatures. The [server](crates/rdfx-lsp/src/navigation.rs) uses resolved scopes for completion, definitions, references and conservative rename. [Tests](crates/rdfx-cli/tests/lsp.rs) cover RDF identity, shadowing and sibling importers.
 - **M4** — show inferred types, unresolved obligations, validation reports and proof links in hover and code actions. Keep graph access opt-in. Give each diagnostic a stable code and a worked repair.
 
 ## M1 · One explained query
@@ -89,9 +90,11 @@ Run from a different working directory. Reverse triple order, rename the private
 
 **Exit checks.** [Reader tests](crates/rdfx-data/tests/data.rs) cover the two badge terms in [identity](examples/data/identity.rdfx), the shared room, empty graph and unasserted employer in [sources](examples/data/sources.rdfx), and the nested lists in [itinerary](examples/data/itinerary.rdfx). [Isomorphism tests](crates/rdfx-data/tests/isomorphism.rs) check a single mapping across the catalogue and all graphs. The [interchange suite](conformance/README.md#m2-acceptance) compares all ten data examples with handwritten TriG and checks the export matrix.
 
-M2 reads RDFx data directly. The M1 evaluator retains its IRI-only Turtle input. Exposing dataset graphs to patterns requires an explicit graph selection and evidence policy.
+M2 reads RDFx data directly. The M1 evaluator retains its IRI-only Turtle input. [M3 dataset queries](examples/queries/dataset.rdfx) select a default or named graph and keep source occurrences with their evidence.
 
 ## M3 · Modules and pattern algebra
+
+**Implemented in Rust.** [Execution contract](docs/modules.md) · [Namespace and shared-variable checks](conformance/README.md#m3-acceptance) · [Runtime tests](crates/rdfx-runtime/tests/modules.rs)
 
 - Register local names and exports before following imports. Resolve vocabulary suffixes by exact concatenation and module names by export lookup. Support lexical shadowing, explicit default lookup, chained static names and checked dynamic selection. Missing or ambiguous bindings need origin traces.
 - Resolve [positive re-exports](examples/names/cycle-a.rdfx) by finite least fixed point. Keep ungrounded names unresolved and diagnose strict initialization cycles separately. Verify the [independent propagation model](test_namespaces.py) against the linker on all 1,728 three-module cases. For the first module the reference gives 224 missing, 1,024 unique and 480 ambiguous results.
@@ -167,7 +170,7 @@ RDFx programs, with explicit search limits and independently checked results.
 | Before | Question | Test that exposes the choice |
 | --- | --- | --- |
 | M2 | Which RDF constructs and encodings are guaranteed lossless? | Shared blanks across two graphs and a quoted triple |
-| M3 | Which names are exported and when can an import do I/O? | Two aliases for one source and an unavailable URL |
+| M3 | Top-level bindings are exported. Linking reads static imports under the explicit [project policy](docs/modules.md#where-sources-come-from). | Two aliases for one source and an unavailable URL |
 | M3 | Should qualification ever traverse RDF properties? | [Two cities](examples/names/traversal.rdfx) require explicit graph scope and cardinality |
 | M4 | What happens to an unproved output hint? | Cy has opted in but lacks class evidence |
 | M5 | What proof or trust policy can authorize a law? | Integer addition vs signed zero |

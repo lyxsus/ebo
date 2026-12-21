@@ -1,0 +1,344 @@
+use super::{Candidate, Engine, Env, Instance, Value};
+use oxrdf::NamedNode;
+use rdfx_core::Iri;
+use rdfx_modules::{BindingId, KindOfBinding, Result};
+use rdfx_syntax::{Kind, Node};
+use std::{collections::BTreeSet, rc::Rc, sync::Arc};
+
+impl Engine<'_> {
+    pub(super) fn check_annotation(&self, id: BindingId) -> Result<()> {
+        let b = self.program.binding(id);
+        if b.kind == KindOfBinding::Value
+            && let Some(annotation) = b.annotation()
+        {
+            return Err(self.program.error(b.owner,&annotation,"R001",
+                "M3 checks pattern output hints only. An annotated value requires the extended type checker"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn force(&mut self, instance: Instance, id: BindingId) -> Result<Value> {
+        let key = (instance, id);
+        if let Some(v) = self.cache.get(&key) {
+            return Ok(v.clone());
+        }
+        let b = self.program.binding(id);
+        if let Some(start) = self.active.iter().position(|k| k == &key) {
+            let mut problem = self.program.error(
+                b.owner,
+                &b.statement,
+                "M006",
+                format!("strict initialization cycle for {}", b.name.text()),
+            );
+            for &(_, dep) in &self.active[start..] {
+                problem.notes.push(format!(
+                    "{} at {}",
+                    self.program.binding(dep).name.text(),
+                    self.program.site(dep)
+                ));
+            }
+            return Err(problem);
+        }
+        self.check_annotation(id)?;
+        self.active.push(key);
+        let result = self.initialize(instance, id);
+        self.active.pop();
+        let value = result?.label(b.name.text());
+        self.cache.insert(key, value.clone());
+        Ok(value)
+    }
+
+    fn initialize(&mut self, instance: Instance, id: BindingId) -> Result<Value> {
+        let b = self.program.binding(id);
+        let env = Env {
+            instance,
+            ..Env::default()
+        };
+        let name = b.name.text();
+        if self.program.alias_targets(id).is_some() {
+            let leaves = self.program.terminals(id);
+            if leaves.is_empty() {
+                let mut problem = self.error(
+                    &env,
+                    &b.statement,
+                    "M005",
+                    format!("ungrounded alias {name}"),
+                );
+                let mut seen = BTreeSet::new();
+                let mut next = vec![id];
+                while let Some(here) = next.pop() {
+                    if seen.insert(here) {
+                        problem.notes.push(format!(
+                            "{} at {}",
+                            self.program.binding(here).name.text(),
+                            self.program.site(here)
+                        ));
+                        next.extend(self.program.alias_targets(here).unwrap_or_default());
+                    }
+                }
+                return Err(problem);
+            }
+            let mut candidates = Vec::new();
+            for leaf in leaves {
+                let owner = self.program.binding(leaf).owner;
+                let value = self.force(if owner == b.owner { instance } else { owner }, leaf)?;
+                add(&mut candidates, value, self.program.site(leaf));
+            }
+            return self.unique(&env, &b.statement, name, candidates);
+        }
+        match b.kind {
+            KindOfBinding::Vocabulary => Ok(Value::Vocabulary(
+                self.program
+                    .module(b.owner)
+                    .vocabulary(name)
+                    .unwrap()
+                    .clone(),
+            )),
+            KindOfBinding::Module(dep) => Ok(Value::Module(dep)),
+            KindOfBinding::Function => Ok(Value::Function(instance, id)),
+            KindOfBinding::Selective(_) => unreachable!("selective import has a forwarding edge"),
+            KindOfBinding::Value => self.eval(&env, &b.body().unwrap()),
+        }
+    }
+
+    fn unique(
+        &self,
+        env: &Env,
+        node: &Node,
+        name: &str,
+        mut choices: Vec<Candidate>,
+    ) -> Result<Value> {
+        match choices.len() {
+            1 => Ok(choices.pop().unwrap().value),
+            0 => Err(self.error(env, node, "M003", format!("missing export {name}"))),
+            _ => {
+                let mut err = self.error(env, node, "M004", format!("ambiguous export {name}"));
+                for choice in choices {
+                    let label = match &choice.value {
+                        Value::Iri(i) => i.to_string(),
+                        v => v.kind().into(),
+                    };
+                    err.notes
+                        .push(format!("{label} from {}", choice.origins.join(", ")));
+                }
+                Err(err)
+            }
+        }
+    }
+
+    pub(super) fn candidates(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        namespace: &Value,
+        name: &str,
+    ) -> Result<Vec<Candidate>> {
+        let mut out = Vec::new();
+        let mut pending = vec![namespace];
+        let mut ungrounded = None;
+        while let Some(next) = pending.pop() {
+            match next {
+                Value::Module(instance) => {
+                    let module = self.module_of(*instance);
+                    let m = self.program.module(module);
+                    for id in m.declarations(name) {
+                        let leaves = self.program.terminals(id);
+                        if leaves.is_empty() {
+                            ungrounded = Some((*instance, id));
+                        }
+                        for leaf in leaves {
+                            let owner = self.program.binding(leaf).owner;
+                            let via = if owner == module { *instance } else { owner };
+                            let value = self.force(via, leaf)?;
+                            let mut origin = self.program.site(id);
+                            if id != leaf {
+                                origin.push_str(&format!(" -> {}", self.program.site(leaf)));
+                            }
+                            add(&mut out, value.label(name), origin);
+                        }
+                    }
+                }
+                Value::Namespace(values) => pending.extend(values.iter().rev()),
+                Value::Single {
+                    name: key,
+                    value,
+                    origin,
+                } => {
+                    if name == key {
+                        add(&mut out, value.as_ref().clone(), origin.clone());
+                    }
+                }
+                Value::Vocabulary(base) => {
+                    let iri = NamedNode::new(format!("{}{name}", base.as_str())).map_err(|e| {
+                        self.error(env, node, "R002", format!("invalid vocabulary IRI ({e})"))
+                    })?;
+                    add(&mut out, Value::Iri(Arc::new(iri)), base.to_string());
+                }
+                v => {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "M007",
+                        format!("{} has no namespace members", v.kind()),
+                    ));
+                }
+            }
+        }
+        if out.is_empty()
+            && let Some((via, id)) = ungrounded
+        {
+            // Emit the alias trace only when nothing grounded the name.
+            self.force(via, id)?;
+        }
+        Ok(out)
+    }
+
+    pub(super) fn member(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        namespace: Value,
+        name: &str,
+    ) -> Result<Value> {
+        let choices = self.candidates(env, node, &namespace, name)?;
+        let mut result = self.unique(env, node, name, choices);
+        if let Err(e) = &mut result
+            && e.code == "M003"
+        {
+            let mut pending = vec![&namespace];
+            while let Some(ns) = pending.pop() {
+                match ns {
+                    Value::Module(i) => {
+                        let module = self.program.module(self.module_of(*i));
+                        e.notes.push(format!(
+                            "module {} exports {}",
+                            module.source.location,
+                            module.exports().take(6).collect::<Vec<_>>().join(", ")
+                        ));
+                    }
+                    Value::Namespace(parts) => pending.extend(parts.iter().rev()),
+                    Value::Single { name, origin, .. } => {
+                        e.notes.push(format!("exports {name} at {origin}"))
+                    }
+                    _ => (),
+                }
+            }
+        }
+        result
+    }
+
+    /// First segment follows lexical scope. Later segments always select
+    /// members. Only a concrete vocabulary can generate a new IRI.
+    pub(super) fn reference(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        text: &str,
+        rdf: bool,
+    ) -> Result<Value> {
+        let m = self.program.module(self.module_of(env.instance));
+        if let Some(iri) = text.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+            return NamedNode::new(iri)
+                .map(|i| Value::Iri(Arc::new(i)))
+                .map_err(|e| self.error(env, node, "R002", format!("invalid IRI ({e})")));
+        }
+        let default = || {
+            m.vocabulary("")
+                .cloned()
+                .map(Value::Vocabulary)
+                .ok_or_else(|| {
+                    self.error(
+                        env,
+                        node,
+                        "R002",
+                        format!("no default vocabulary declared for {text}"),
+                    )
+                })
+        };
+        if text == "::" {
+            return default();
+        }
+        let mut parts = text.split("::").peekable();
+        let base = parts.next().unwrap();
+        let capture = base.starts_with('$');
+        let name = base.strip_prefix('$').unwrap_or(base);
+        let local = env.locals.get(name).cloned();
+        let binding = m.locals.get(name).copied();
+        if rdf && !capture && parts.peek().is_none() && (local.is_some() || binding.is_some()) {
+            return Err(self.error(env,node,"R002",format!("{name} is a lexical binding. Use ::{name} for an RDF name or ${name} for a capture")));
+        }
+        let mut v = if base.is_empty() {
+            default()?
+        } else if let Some(v) = local {
+            v
+        } else if let Some(id) = binding {
+            self.force(env.instance, id)?
+        } else if capture {
+            return Err(self.error(env, node, "R002", format!("unbound capture {base}")));
+        } else if parts.peek().is_some() {
+            return Err(self.error(env, node, "M003", format!("unknown namespace {base}")));
+        } else {
+            self.member(env, node, default()?, name)?
+        };
+        for part in parts {
+            v = self.member(env, node, v, part)?;
+        }
+        Ok(v)
+    }
+
+    pub(super) fn rdf(&mut self, env: &Env, node: &Node) -> Result<Iri> {
+        if node.kind() != Kind::Reference {
+            return Err(self.error(env, node, "R002", "expected a fixed RDF name or capture"));
+        }
+        let token = node.first_token().unwrap();
+        if !matches!(
+            token.kind(),
+            Kind::Name | Kind::Iri | Kind::Path | Kind::Capture
+        ) {
+            return Err(self.error(env, node, "R002", "expected a fixed RDF name or capture"));
+        }
+        match self.reference(env, node, token.text(), true)? {
+            Value::Iri(i) => Ok(i),
+            other => Err(self.error(
+                env,
+                node,
+                "R002",
+                format!("expected an RDF IRI, got {}", other.kind()),
+            )),
+        }
+    }
+}
+
+fn add(choices: &mut Vec<Candidate>, value: Value, origin: String) {
+    if let Some(found) = choices.iter_mut().find(|v| same(&v.value, &value)) {
+        if !found.origins.contains(&origin) {
+            found.origins.push(origin);
+        }
+    } else {
+        choices.push(Candidate {
+            value,
+            origins: vec![origin],
+        });
+    }
+}
+
+pub(super) fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Iri(a), Value::Iri(b)) | (Value::Vocabulary(a), Value::Vocabulary(b)) => a == b,
+        (Value::Term(a), Value::Term(b)) => a == b,
+        (Value::Term(a), v) | (v, Value::Term(a)) => v.as_ground().as_ref() == Some(a),
+        (Value::String(a), Value::String(b)) => a == b,
+        (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::Integer(a), Value::Integer(b)) => a == b,
+        (Value::Module(a), Value::Module(b)) => a == b,
+        (Value::Function(a, x), Value::Function(b, y)) => a == b && x == y,
+        (Value::Graph(a), Value::Graph(b)) => Rc::ptr_eq(a, b),
+        (Value::Rows(a), Value::Rows(b)) => Rc::ptr_eq(a, b),
+        (Value::Pattern(a), Value::Pattern(b)) => Rc::ptr_eq(&a.op, &b.op),
+        (Value::Snapshot(a), Value::Snapshot(b)) => Rc::ptr_eq(a, b),
+        (Value::List(a), Value::List(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y))
+        }
+        _ => false,
+    }
+}

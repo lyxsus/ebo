@@ -1,10 +1,11 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
-The Rust implementation reads and writes **RDFx datasets** and runs an
-**explained query** over a local Turtle graph. It also ships an offline
+The Rust implementation reads and writes **RDFx datasets**, links modules
+and evaluates **composable patterns** over Turtle and RDFx graphs. Answers
+retain their witnesses and policy exclusions. It also ships an offline
 frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
@@ -30,6 +31,10 @@ target/debug/rdfx export --format trig examples/data.rdfx
 target/debug/rdfx fmt --check examples/data.rdfx
 target/debug/rdfx run examples/review.rdfx
 target/debug/rdfx run --json examples/review.rdfx
+target/debug/rdfx link examples/queries/shortlist.rdfx
+target/debug/rdfx run examples/queries/witnesses.rdfx
+target/debug/rdfx run examples/queries/shortlist.rdfx
+target/debug/rdfx doc examples/queries/library.rdfx
 cargo run --locked -- check examples/review.rdfx
 cargo run --locked -- check --start dataset examples/data.rdfx
 cargo run --locked -- symbols examples/review.rdfx
@@ -43,6 +48,29 @@ definitions with one-based positions. `lint` adds a warning for the legacy
 namespace spelling. These four commands accept a file or stdin (`-`) and
 never open graph dependencies. Only `run` evaluates an RDFx program.
 It requires a source file to scope local reads.
+
+## Modules and pattern algebra
+
+[Two patterns](examples/queries/witnesses.rdfx) ask whether the same reviewer
+covers two topics. Keep `?w` public until after the join to require one shared
+work. Project it away on each side to allow independent choices.
+
+```text
+onTopic(t) = pattern(?r, ?w) { ?w { author ?r; topic $t }. }.
+same = project(onTopic(graphs) & onTopic(logic), ?r).
+separate = project(onTopic(graphs), ?r) & project(onTopic(logic), ?r).
+```
+
+In the example pool, Bo and Cy qualify for `same`. Di and Eli also qualify
+for `separate`. The [shortlist](examples/queries/shortlist.rdfx) imports a
+[pattern library](examples/queries/library.rdfx) and returns Bo and Eli.
+`whyNot` explains Cy's single distinct paper and Di's conflict with Ada.
+
+Use `link` to inspect dependencies, `doc` to print Markdown or
+`run --select Fellow examples/names/cycle-a.rdfx` to force one export.
+All three accept `--json`. Network access defaults to off. Read the
+[M3 guide](docs/modules.md) for project roots, pinned imports, named
+graph selection, cycles, evidence and limits.
 
 ## Lossless datasets
 
@@ -70,7 +98,9 @@ Use the [VS Code extension](editors/vscode/README.md) or point an editor's
 language server command at `target/debug/rdfx` with the
 argument `lsp` for `.rdfx` files. The server communicates over stdio and
 uses full-document synchronization, UTF-16 positions, syntax and lint
-diagnostics, document symbols and formatting. It only sees buffers the client opens.
+diagnostics, document symbols and formatting. Open a library and its client
+together for scoped completion, definitions, references and rename. Semantic
+requests see only open buffers and never fetch imports.
 
 Try an editor recovery case. The command reports the error, prints `kept` on
 line two and exits with status 1.
@@ -159,9 +189,10 @@ both drops that pair and retains Bo and b2.
   one `why` call on a `match` result. Supply exactly one named IRI per output.
   All definitions are checked before the one selected dependency is opened.
 - `load` takes a quoted local path relative to the resolved program directory.
-  The CLI rejects absolute paths, parent traversal, URLs and symlinks that
-  resolve outside this directory. Use it with trusted local projects. The
-  library lets a host authorize an exact resource or supply bytes directly.
+  The CLI confines reads to this directory or the nearest declared
+  [project root](docs/modules.md#where-sources-come-from). Absolute paths,
+  URLs and symlink escapes fail. Use trusted local projects. The library
+  lets a host authorize an exact resource or supply bytes directly.
 - Supply one Turtle graph of IRI triples. Use absolute IRIs or an explicit
   Turtle base. Duplicate assertions retain separate origins. Blank nodes,
   literals, imports and general expression evaluation are outside M1.
@@ -191,6 +222,7 @@ optional. Run these commands from the RDFx checkout.
 cargo build --locked
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 
@@ -251,7 +283,7 @@ invert(A) = std::math::linear::inverse(A).
 
 The [namespace examples](examples/names/overview.rdfx) separate three ideas.
 
-| Spelling | Meaning proposed for the linker |
+| Spelling | Meaning in M3 |
 | --- | --- |
 | `:: = <urn:r:>.` | Bind the default vocabulary. `::bo` explicitly selects the default even if a local definition shadows `bo`. |
 | `org:: = <urn:o:>.` | Concrete vocabulary declaration. In code this abbreviates `org = vocabulary(<urn:o:>).` |
@@ -270,18 +302,18 @@ reference. `a ::b ::c.` is a triple with two explicitly default-qualified terms.
 Use `bo: ::Person.` with a space to keep the class colon distinct. Whitespace
 around declaration punctuation and between complete tokens is insignificant.
 
-**Linking contract under discussion.** A namespace relates local names to typed
+**Linking contract.** A namespace relates local names to typed
 values and their origins. A vocabulary constructs IRIs by exact concatenation,
 without inserting a slash or hash. A closed module must report missing exports.
-Unqualified RDF terms need a declared or host-supplied default when linked.
+Unqualified RDF terms need a declared default when evaluated.
 Never turn the current file path into an RDF identity. Pure code and qualified
 data need no default. Re-exporting preserves the original term. Merge identical
 bindings while retaining origins, and report competing values at unique lookup.
 Import order and OWL equivalence cannot resolve an RDF term collision.
 
-M1 resolves concrete vocabularies and static names. See [M3](ROADMAP.md#m3--modules-and-pattern-algebra)
-for the proposed resolution algorithm, including cyclic modules. Following
-multi-valued RDF edges still uses an explicit graph pattern.
+The [M3 linker](docs/modules.md#cycles-and-instances) resolves static imports,
+forwarding and cycles. Use an explicit pattern to traverse RDF edges. The
+numerical host modules in the overview remain design examples.
 
 ## Expressions and types
 

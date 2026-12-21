@@ -56,7 +56,7 @@ impl Observation {
             return false;
         }
         let matches = |port: &Port, actual: &Iri| match port {
-            Port::Constant(expected) => expected == actual,
+            Port::Constant(expected) => matches!(expected,crate::Ground::Iri(i) if i==actual),
             Port::Slot(slot) => &witness.values[*slot] == actual,
         };
         for (atom, path) in pattern.atoms().iter().zip(&witness.paths) {

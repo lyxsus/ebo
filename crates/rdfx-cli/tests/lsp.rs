@@ -136,3 +136,97 @@ fn formatting_uses_the_open_revision_utf16_and_the_cli_formatter() {
     assert_eq!(response(4), &json!([]));
     assert_eq!(response(5), &Value::Null);
 }
+
+#[test]
+fn navigation_links_only_open_buffers_and_renames_resolved_references() {
+    let lib = "file:///offline/lib.rdfx";
+    let app = "file:///offline/main.rdfx";
+    let sibling = "file:///offline/other.rdfx";
+    let module = ":: = <urn:x:>.\n# Public name\nThing = ::Thing.\nuseThing(Thing) = [Thing, ::Thing].\nlocal = Thing.\nother = constant.";
+    let open = |uri: &str, text: &str| {
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":uri,"version":1,"languageId":"rdfx","text":text
+        }}})
+    };
+    let at = |uri: &str, line: u32, character: u32| json!({"textDocument":{"uri":uri},"position":{"line":line,"character":character}});
+    let request = |id: i32, method: &str, mut params: Value| {
+        if method == "references" {
+            params["context"] = json!({"includeDeclaration":true});
+        }
+        if method == "rename" {
+            params["newName"] = json!(match id {
+                6 => "constant",
+                7 => "local",
+                _ => "Entity",
+            });
+        }
+        json!({"id":id,"method":format!("textDocument/{method}"),"params":params})
+    };
+    let main = "lib = import(\"./lib.rdfx\").\nlabel = \"😀\". x = lib::Thing.";
+    let character = main
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split("Thing")
+        .next()
+        .unwrap()
+        .encode_utf16()
+        .count() as u32;
+    let messages = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        open(lib, module),
+        open(app, main),
+        open(sibling, r#"import {Thing} from "./lib.rdfx". y = Thing."#),
+        request(2, "definition", at(app, 1, character + 1)),
+        request(3, "definition", at(lib, 3, 20)),
+        request(4, "references", at(lib, 2, 1)),
+        request(5, "rename", at(app, 1, character)),
+        request(6, "rename", at(lib, 2, 1)),
+        request(7, "rename", at(lib, 2, 1)),
+        request(8, "rename", at(lib, 2, 12)),
+        request(9, "completion", at(app, 1, character)),
+        request(10, "rename", at(lib, 3, 20)),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":app,"version":2},
+            "contentChanges":[{"text":"lib = import(\"./lib.rdfx\").\nx = lib::"}]}}),
+        request(11, "completion", at(app, 1, 9)),
+        json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":lib}}}),
+        request(12, "completion", at(app, 1, 9)),
+        json!({"id":13,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let reply = |id| messages.iter().find(|r| r["id"] == json!(id)).unwrap();
+    assert_eq!(reply(1)["result"]["capabilities"]["renameProvider"], true);
+    assert_eq!(reply(2)["result"][0]["uri"], lib);
+    assert_eq!(
+        reply(2)["result"][0]["range"]["start"],
+        json!({"line":2,"character":0})
+    );
+    assert_eq!(
+        reply(3)["result"][0]["range"]["start"],
+        json!({"line":3,"character":9})
+    );
+    assert_eq!(reply(4)["result"].as_array().unwrap().len(), 5);
+    let changes = &reply(5)["result"]["changes"];
+    assert_eq!(changes[lib].as_array().unwrap().len(), 2);
+    assert_eq!(changes[app][0]["range"]["start"]["character"], character);
+    assert_eq!(changes[app][0]["newText"], "Entity");
+    assert_eq!(changes[sibling].as_array().unwrap().len(), 2);
+    for id in [6, 7, 8] {
+        assert!(reply(id)["error"]["message"].is_string(), "{}", reply(id));
+    }
+    for id in [9, 11] {
+        let items = reply(id)["result"].as_array().unwrap();
+        assert!(items.iter().any(|x| x["label"] == "Thing"));
+        assert!(items.iter().any(|x| x["detail"] == "useThing(Thing)"));
+        assert!(!items.iter().any(|x| x["label"] == "label"));
+    }
+    assert_eq!(
+        reply(10)["result"]["changes"][lib]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(reply(12)["result"].is_null());
+}

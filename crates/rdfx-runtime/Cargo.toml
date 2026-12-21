@@ -9,3 +9,5 @@ oxrdf.workspace = true
 oxttl.workspace = true
 rdfx-core.workspace = true
 rdfx-syntax.workspace = true
+rdfx-modules.workspace = true
+rdfx-data.workspace = true

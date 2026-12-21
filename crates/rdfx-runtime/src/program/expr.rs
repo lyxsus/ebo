@@ -1,0 +1,220 @@
+use super::{Engine, Env, Value, names::same};
+use crate::{
+    algebra::{Operator, Plan},
+    view::Data,
+};
+use rdfx_core::{Located, lower_pattern};
+use rdfx_data::Dataset;
+use rdfx_modules::{Result, string};
+use rdfx_syntax::{Diagnostic, Kind, Node};
+use std::{collections::HashMap, rc::Rc};
+
+impl Engine<'_> {
+    fn constant(&mut self, env: &Env, node: &Node) -> Result<crate::Ground> {
+        if matches!(node.kind(), Kind::Literal | Kind::Triple) {
+            let mut names = HashMap::new();
+            for reference in node.descendants().filter(|n| n.kind() == Kind::Reference) {
+                names.insert(reference.text_range(), self.rdf(env, &reference)?);
+            }
+            return Dataset::constant(node, names).map(Into::into).map_err(|d| {
+                self.program
+                    .module(self.module_of(env.instance))
+                    .source
+                    .diagnostic(d)
+            });
+        }
+        if node.kind() == Kind::Reference && node.first_token().unwrap().kind() == Kind::Capture {
+            let v = self.reference(env, node, node.first_token().unwrap().text(), true)?;
+            return v
+                .as_ground()
+                .ok_or_else(|| self.error(env, node, "R002", "capture requires an RDF term"));
+        }
+        self.rdf(env, node).map(crate::Ground::Iri)
+    }
+
+    pub(super) fn expression(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        let first = node.first_token().unwrap();
+        match node.kind() {
+            Kind::Reference if first.kind() == Kind::Var => Err(self.error(
+                env,
+                node,
+                "P001",
+                "a logical column needs a pattern or projection",
+            )),
+            Kind::Reference if first.kind() == Kind::Blank => Err(self.error(
+                env,
+                node,
+                "R002",
+                "blank labels belong to a single graph. Use a logical variable",
+            )),
+            Kind::Reference => self.reference(env, node, first.text(), false),
+            Kind::Import => {
+                let m = self.program.module(self.module_of(env.instance));
+                Ok(Value::Module(m.imports[&node.text_range()]))
+            }
+            Kind::Lookup => {
+                let ns = self.reference(env, node, first.text(), false)?;
+                let key = self.eval(env, &node.first_child().unwrap())?;
+                let Value::String(name) = key else {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "M007",
+                        "dynamic selection requires a string key",
+                    ));
+                };
+                if name.is_empty() || name.contains("::") {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "M007",
+                        "select one nonempty member at a time",
+                    ));
+                }
+                self.member(env, node, ns, &name)
+            }
+            Kind::Triple => self.constant(env, node).map(Value::Term),
+            Kind::Literal if first.kind() == Kind::Localized || node.first_child().is_some() => {
+                self.constant(env, node).map(Value::Term)
+            }
+            Kind::Literal => match first.kind() {
+                Kind::Bool => Ok(Value::Bool(first.text() == "true")),
+                Kind::Number => first
+                    .text()
+                    .parse::<i64>()
+                    .map(Value::Integer)
+                    .map_err(|_| {
+                        self.error(env, node, "R001", "expected an integer within the M3 range")
+                    }),
+                _ => string(node).map(Value::String).ok_or_else(|| {
+                    self.error(
+                        env,
+                        node,
+                        "R001",
+                        "expected a plain string in this expression",
+                    )
+                }),
+            },
+            Kind::List => node
+                .children()
+                .map(|v| self.eval(env, &v))
+                .collect::<Result<_>>()
+                .map(Value::List),
+            Kind::Group => self.eval(env, &node.first_child().unwrap()),
+            Kind::Graph => self.graph(env, &node.first_child().unwrap()),
+            Kind::Pattern => {
+                let mut problem = None;
+                let result = lower_pattern(node, |n| match self.constant(env, n) {
+                    Ok(value) => Ok(Located {
+                        value,
+                        range: n.text_range(),
+                    }),
+                    Err(e) => {
+                        let d = Diagnostic {
+                            code: e.code,
+                            range: n.text_range(),
+                            message: e.message.clone(),
+                        };
+                        problem = Some(e);
+                        Err(d)
+                    }
+                });
+                let pattern = result.map_err(|d| {
+                    problem.unwrap_or_else(|| {
+                        self.program
+                            .module(self.module_of(env.instance))
+                            .source
+                            .diagnostic(d)
+                    })
+                })?;
+                Ok(Value::Pattern(Plan::leaf(pattern, self.site(env, node))))
+            }
+            Kind::Call => self.call(env, node),
+            Kind::Binary => {
+                let op = node
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| !matches!(t.kind(), Kind::Space | Kind::Comment))
+                    .unwrap();
+                let left = self.eval(env, &node.first_child().unwrap())?;
+                let right = self.eval(env, &node.last_child().unwrap())?;
+                let invalid = || {
+                    self.error(
+                        env,
+                        node,
+                        "P001",
+                        format!(
+                            "unsupported operation {} {} {}",
+                            left.kind(),
+                            op.text(),
+                            right.kind()
+                        ),
+                    )
+                };
+                if op.kind() == Kind::Plus
+                    && let (Value::Integer(a), Value::Integer(b)) = (&left, &right)
+                {
+                    return a
+                        .checked_add(*b)
+                        .map(Value::Integer)
+                        .ok_or_else(|| self.error(env, node, "P001", "integer overflow"));
+                }
+                if op.kind() == Kind::Compare && matches!(op.text(), "==" | "!=") {
+                    return Ok(Value::Bool(same(&left, &right) == (op.text() == "==")));
+                }
+                let operator = match op.kind() {
+                    Kind::Amp => Operator::Join,
+                    Kind::Pipe => Operator::Union,
+                    Kind::Minus => Operator::Minus,
+                    _ => return Err(invalid()),
+                };
+                let err = |text| self.error(env, node, "P001", text);
+                match (&left, &right) {
+                    (Value::Pattern(l), Value::Pattern(r)) => l
+                        .clone()
+                        .combine(operator, r.clone())
+                        .map(Value::Pattern)
+                        .map_err(err),
+                    (Value::Rows(l), Value::Rows(r)) => l
+                        .combine(operator, r)
+                        .map(|v| Value::Rows(Rc::new(v)))
+                        .map_err(err),
+                    (Value::Graph(l), Value::Graph(r)) if operator == Operator::Minus => l
+                        .difference(r)
+                        .map(|v| Value::Graph(Rc::new(v)))
+                        .map_err(err),
+                    _ => Err(invalid()),
+                }
+            }
+            _ => Err(self.error(
+                env,
+                node,
+                "R001",
+                format!("unsupported M3 expression {:?}", node.kind()),
+            )),
+        }
+    }
+
+    pub(super) fn graph(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        let module = self.program.module(self.module_of(env.instance));
+        let mut names = HashMap::new();
+        for statement in node
+            .children()
+            .filter(|n| matches!(n.kind(), Kind::Fact | Kind::NamedGraph))
+        {
+            for reference in statement
+                .descendants()
+                .filter(|n| n.kind() == Kind::Reference)
+            {
+                if reference.first_token().unwrap().kind() != Kind::Blank {
+                    names.insert(reference.text_range(), self.rdf(env, &reference)?);
+                }
+            }
+        }
+        let body = (node.kind() == Kind::GraphBody).then(|| node.text_range());
+        let dataset = Dataset::from_program(&module.parse, body, names)
+            .map_err(|d| module.source.diagnostic(d))?;
+        let source = format!("{}@{}", self.site(env, node), module.digest);
+        Ok(self.own_graph(env, Data::new(source, dataset)))
+    }
+}

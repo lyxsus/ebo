@@ -22,7 +22,7 @@ impl Paths {
                 continue;
             }
             match &atom.object.value {
-                Port::Constant(class) => targets.extend(graph.terms.id(class)),
+                Port::Constant(class) => targets.extend(graph.terms.lookup(class)),
                 Port::Slot(_) => {
                     // One forward traversal covers every target and hint.
                     // A reverse walk per class would duplicate long prefixes.
@@ -40,7 +40,7 @@ impl Paths {
         paths
     }
 
-    fn all_classes(graph: &mut Graph) {
+    pub(crate) fn all_classes(graph: &mut Graph) {
         let mut up: HashMap<Id, Vec<(Id, usize)>> = HashMap::new();
         for edge in graph.index.bucket(None, graph.subclass, None) {
             if let Some(Support::Asserted(origins)) = graph.index.support(edge) {
@@ -50,9 +50,9 @@ impl Paths {
         let mut seeds = graph.index.bucket(None, graph.rdf_type, None).to_vec();
         // BFS in forward lexical order gives the same canonical shortest
         // path as the fixed-target traversal, including on diamonds.
-        seeds.sort_unstable_by_key(|row| graph.terms.name(row[2]));
+        seeds.sort_unstable_by_key(|row| graph.terms.value(row[2]));
         for edges in up.values_mut() {
-            edges.sort_unstable_by_key(|&(parent, _)| graph.terms.name(parent));
+            edges.sort_unstable_by_key(|&(parent, _)| graph.terms.value(parent));
         }
         let mut queue = VecDeque::from(seeds);
         while let Some([s, p, class]) = queue.pop_front() {
@@ -78,7 +78,7 @@ impl Paths {
             for row in graph.index.bucket(None, graph.rdf_type, Some(parent)) {
                 // Never seed another target with an inherited membership.
                 if let Some(Support::Asserted(origins)) = graph.index.support(row) {
-                    let choice = (level, graph.terms.name(parent), origins[0]);
+                    let choice = (level, graph.terms.value(parent), origins[0]);
                     let best = starts.entry(row[0]).or_insert(choice);
                     *best = choice.min(*best);
                 }
@@ -93,7 +93,7 @@ impl Paths {
                     // different IRI, independently of the Turtle event order.
                     if level + 1 == known {
                         let previous = graph.occurrences[next[&child]][2];
-                        if graph.terms.name(parent) < graph.terms.name(previous) {
+                        if graph.terms.value(parent) < graph.terms.value(previous) {
                             next.insert(child, origins[0]);
                         }
                     }

@@ -1,8 +1,13 @@
-//! Execution of checked M1 requests. The host supplies exactly one dependency.
+//! RDFx query execution. A checked M1 observation accepts a single graph.
+//! M3 evaluates linked modules over explicitly selected dataset snapshots.
+//! Neither API supplies implicit graph or network authority.
+pub mod algebra;
 mod evidence;
 mod graph;
 mod inference;
 mod join;
+pub mod program;
+pub mod view;
 
 use graph::{Graph, Support};
 use inference::Paths;
@@ -12,6 +17,7 @@ use rdfx_syntax::Diagnostic;
 use std::{collections::HashSet, io, sync::Arc};
 
 pub use evidence::Witness;
+pub use rdfx_core::Ground;
 
 struct Revision {
     request: Request,
@@ -61,7 +67,7 @@ impl Observation {
         })?;
         let pattern = request.pattern();
         let paths = Paths::build(&mut graph, pattern, request.snapshot().profile.value);
-        let conditions = Condition::compile(pattern, &mut graph.terms);
+        let conditions = Condition::compile(pattern, &graph.terms);
         let mut distinct = HashSet::new();
         let mut witness_count = 0;
         visit(&graph, pattern, &conditions, None, |env| {

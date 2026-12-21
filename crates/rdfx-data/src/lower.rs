@@ -3,8 +3,8 @@ use oxrdf::{
     BaseDirection, BlankNode, GraphName, Literal, NamedNode, NamedOrBlankNode, Term, Triple,
     vocab::{rdf, xsd},
 };
-use rdfx_core::Vocabularies;
-use rdfx_syntax::{Diagnostic, Entry, Kind, Node, Parse, Token};
+use rdfx_core::{Iri, Vocabularies};
+use rdfx_syntax::{Diagnostic, Entry, Kind, Node, Parse, TextRange, Token};
 use std::{collections::HashMap, sync::Arc};
 
 type Result<T> = std::result::Result<T, Diagnostic>;
@@ -12,6 +12,7 @@ type Result<T> = std::result::Result<T, Diagnostic>;
 #[derive(Default)]
 struct Loader {
     vocabularies: Vocabularies,
+    resolved: HashMap<TextRange, Iri>,
     labels: HashMap<String, BlankNode>,
     blank_count: usize,
 }
@@ -33,8 +34,75 @@ pub(super) fn lower(parsed: &Parse) -> Result<Dataset> {
     for node in root.children().filter(|n| n.kind() == Kind::Namespace) {
         loader.vocabularies.declare(&node)?;
     }
+    statements(loader, root.children())
+}
+
+impl Dataset {
+    /// Reuse the data reader's lexical rules for a ground program constant.
+    /// Blank labels have no identity outside their source graph. Patterns
+    /// must use a logical variable to bind one.
+    pub fn constant(node: &Node, resolved: HashMap<TextRange, Iri>) -> Result<Term> {
+        if !matches!(node.kind(), Kind::Literal | Kind::Triple)
+            || node
+                .descendants()
+                .filter(|n| n.kind() == Kind::Reference)
+                .any(|n| !resolved.contains_key(&n.text_range()))
+        {
+            return Err(Diagnostic {
+                code: "D001",
+                range: node.text_range(),
+                message: "expected a resolved ground literal or quoted triple".into(),
+            });
+        }
+        Loader {
+            resolved,
+            ..Loader::default()
+        }
+        .term(node)
+    }
+
+    /// Expand graph syntax from a checked program with its lexical RDF names
+    /// already resolved by the caller. A missing name never triggers I/O.
+    pub fn from_program(
+        parsed: &Parse,
+        body: Option<TextRange>,
+        resolved: HashMap<TextRange, Iri>,
+    ) -> Result<Self> {
+        if let Some(d) = parsed.diagnostics.first() {
+            return Err(d.clone());
+        }
+        let root = parsed.root();
+        let invalid = || Diagnostic {
+            code: "D001",
+            range: root.text_range(),
+            message: "expected a program and a valid graph body".into(),
+        };
+        if parsed.entry() != Entry::Program {
+            return Err(invalid());
+        }
+        let scope = if let Some(range) = body {
+            root.descendants()
+                .find(|n| n.kind() == Kind::GraphBody && n.text_range() == range)
+                .ok_or_else(invalid)?
+        } else {
+            root
+        };
+        let loader = Loader {
+            resolved,
+            ..Loader::default()
+        };
+        statements(
+            loader,
+            scope
+                .children()
+                .filter(|n| matches!(n.kind(), Kind::Fact | Kind::NamedGraph)),
+        )
+    }
+}
+
+fn statements(mut loader: Loader, nodes: impl Iterator<Item = Node>) -> Result<Dataset> {
     let mut dataset = Dataset::default();
-    for node in root.children() {
+    for node in nodes {
         match node.kind() {
             Kind::Namespace => (),
             Kind::Fact => loader.fact(&node, &mut dataset.graphs[&GraphName::DefaultGraph])?,
@@ -63,6 +131,9 @@ impl Graph {
 
 impl Loader {
     fn iri(&self, node: &Node) -> Result<NamedNode> {
+        if let Some(iri) = self.resolved.get(&node.text_range()) {
+            return Ok(iri.as_ref().clone());
+        }
         Ok(Arc::unwrap_or_clone(self.vocabularies.resolve(node)?.value))
     }
 

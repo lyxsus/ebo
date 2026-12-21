@@ -102,3 +102,53 @@ impl Dataset {
         self.blank_count
     }
 }
+
+impl Dataset {
+    /// Retain the identities and source ranges of surviving assertions.
+    /// Named graphs require an explicit edit target outside this operation.
+    pub fn default_difference(&self, other: &Self) -> Option<Self> {
+        if self.named_graphs().len() != 0 || other.named_graphs().len() != 0 {
+            return None;
+        }
+        let graph = self.default_graph();
+        let mut out = Self::from_triples(
+            graph
+                .triples()
+                .filter(|t| !other.default_graph().contains(t))
+                .cloned(),
+        );
+        for (t, origins) in &mut out.graphs[&GraphName::DefaultGraph].assertions {
+            origins.extend_from_slice(graph.origins(t));
+        }
+        Some(out)
+    }
+
+    /// Construct one default graph from already scoped RDF terms. No source
+    /// ranges are invented for assertions supplied by a host or a Turtle reader.
+    pub fn from_triples(triples: impl IntoIterator<Item = Triple>) -> Self {
+        use oxrdf::{NamedOrBlankNode, Term};
+        let mut data = Dataset::default();
+        let graph = &mut data.graphs[&GraphName::DefaultGraph];
+        for triple in triples {
+            graph.assertions.entry(triple).or_default();
+        }
+        let mut blanks = std::collections::HashSet::new();
+        for mut t in graph.triples() {
+            loop {
+                if let NamedOrBlankNode::BlankNode(b) = &t.subject {
+                    blanks.insert(b);
+                }
+                match &t.object {
+                    Term::Triple(inner) => t = inner,
+                    Term::BlankNode(b) => {
+                        blanks.insert(b);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        data.blank_count = blanks.len();
+        data
+    }
+}

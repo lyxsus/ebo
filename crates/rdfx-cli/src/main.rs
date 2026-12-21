@@ -1,5 +1,8 @@
 mod data;
+mod host;
+mod modules;
 mod output;
+mod results;
 mod run;
 use rdfx_analysis::{Analysis, Database};
 use rdfx_syntax::{Diagnostic, Entry};
@@ -10,7 +13,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx lsp";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--select name] [--allow-network] <file>\n       rdfx <link|doc> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx lsp";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -39,7 +42,8 @@ fn run() -> Result<bool, String> {
             println!("{USAGE}");
             return Ok(true);
         }
-        "check" | "tree" | "symbols" | "lint" | "fmt" | "run" | "roundtrip" | "export" => (),
+        "check" | "tree" | "symbols" | "lint" | "fmt" | "run" | "link" | "doc" | "roundtrip"
+        | "export" => (),
         _ => return Err(USAGE.into()),
     }
     let data_only = matches!(command.as_str(), "roundtrip" | "export");
@@ -54,9 +58,20 @@ fn run() -> Result<bool, String> {
     let mut profile = None;
     let mut path = None;
     let mut json = false;
+    let modules = matches!(command.as_str(), "link" | "doc" | "run");
+    let mut network = false;
+    let mut select = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--json" if command == "run" && !json => json = true,
+            "--json" if modules && !json => json = true,
+            "--allow-network" if modules && !network => network = true,
+            "--select" if command == "run" && select.is_none() => {
+                select = Some(
+                    args.next()
+                        .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                        .ok_or(USAGE)?,
+                )
+            }
             "--check" if matches!(command.as_str(), "fmt" | "roundtrip") && !check => check = true,
             "--profile" if data_only && profile.is_none() => {
                 profile = Some(args.next().ok_or(USAGE)?)
@@ -67,7 +82,7 @@ fn run() -> Result<bool, String> {
             "--rdf-version" if command == "export" && version.is_none() => {
                 version = Some(args.next().ok_or(USAGE)?)
             }
-            "--start" if !data_only && command != "run" => {
+            "--start" if !data_only && !modules => {
                 entry = match args.next().as_deref() {
                     Some("program") => Entry::Program,
                     Some("dataset") => Entry::Dataset,
@@ -96,8 +111,10 @@ fn run() -> Result<bool, String> {
         None
     };
     let path = path.ok_or(USAGE)?;
-    if command == "run" && path == "-" {
-        return Err("run requires a source file to scope local reads".into());
+    if modules && path == "-" {
+        return Err(format!(
+            "{command} requires a source file to scope local reads"
+        ));
     }
     let source = if path == "-" {
         let mut text = String::new();
@@ -122,7 +139,12 @@ fn run() -> Result<bool, String> {
         eprintln!("{}", diagnostic(&path, analysis, d));
     }
     match command.as_str() {
-        "run" if ok => return run::execute(&path, analysis, json),
+        "run" if ok && select.is_none() && modules::single_request(analysis) => {
+            return run::execute(&path, analysis, json);
+        }
+        "run" | "link" | "doc" if ok => {
+            return modules::execute(&command, &path, analysis, select.as_deref(), json, network);
+        }
         "roundtrip" | "export" if ok => return data::execute(&path, analysis, target, check),
         "fmt" if ok => {
             let formatted =

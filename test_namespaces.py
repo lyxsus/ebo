@@ -7,6 +7,21 @@ from itertools import product
 from grammar import parse
 
 
+def propagate(edges, local):
+    """Synchronous set propagation over the three modules."""
+    known = [{x} - {None} for x in local]
+    for _ in range(3):
+        propagated = [s.copy() for s in known]
+        for a, b in edges:
+            propagated[a].update(known[b])
+        if known == propagated:
+            break
+        known = propagated
+    else:
+        raise AssertionError("Propagation did not stabilize")
+    return known
+
+
 class NamespaceTests(unittest.TestCase):
     def test_layout_and_triple_boundaries(self):
         compact = "::=<urn:r:>. org::=<urn:o:>. ::bo:org::Researcher{employer org::lab}."
@@ -87,16 +102,7 @@ class NamespaceTests(unittest.TestCase):
                             todo.append(b)
                 closures.append(reached)
             for local in product((None, "X", "Y"), repeat=3):
-                known = [{x} - {None} for x in local]
-                for _ in range(3):
-                    propagated = [s.copy() for s in known]
-                    for a, b in edges:
-                        propagated[a].update(known[b])
-                    if known == propagated:
-                        break
-                    known = propagated
-                else:
-                    self.fail("Propagation did not stabilize")
+                known = propagate(edges, local)
                 self.assertEqual(known, [{local[j] for j in reach} - {None} for reach in closures])
                 counts[len(known[0])] += 1
                 if all(len(c) == 3 for c in closures):

@@ -11,10 +11,10 @@ enum Argument {
 type Bindings = [Option<Id>];
 
 impl Argument {
-    fn compile(port: &Port, terms: &mut Terms) -> Self {
+    fn compile(port: &Port, terms: &Terms) -> Self {
         match port {
             Port::Slot(slot) => Self::Slot(*slot),
-            Port::Constant(iri) => Self::Fixed(terms.intern(iri.as_ref().clone())),
+            Port::Constant(term) => Self::Fixed(terms.lookup(term).unwrap_or(Id::MAX)),
         }
     }
 
@@ -44,13 +44,13 @@ pub(crate) struct Condition {
 }
 
 impl Condition {
-    pub fn compile(pattern: &Pattern, terms: &mut Terms) -> Vec<Self> {
+    pub fn compile(pattern: &Pattern, terms: &Terms) -> Vec<Self> {
         pattern
             .atoms()
             .iter()
             .map(|atom| Self {
                 subject: Argument::compile(&atom.subject.value, terms),
-                predicate: terms.intern(atom.predicate.value.as_ref().clone()),
+                predicate: terms.id(&atom.predicate.value).unwrap_or(Id::MAX),
                 object: Argument::compile(&atom.object.value, terms),
             })
             .collect()
@@ -88,6 +88,19 @@ pub(crate) fn visit(
     key: Option<&[Iri]>,
     mut emit: impl FnMut(&Bindings),
 ) {
+    visit_while(graph, pattern, conditions, key, |row| {
+        emit(row);
+        true
+    })
+}
+
+pub(crate) fn visit_while(
+    graph: &Graph,
+    pattern: &Pattern,
+    conditions: &[Condition],
+    key: Option<&[Iri]>,
+    mut emit: impl FnMut(&Bindings) -> bool,
+) {
     let mut bindings = vec![None; pattern.variables().len()];
     if let Some(key) = key {
         if key.len() != pattern.columns().len() {
@@ -105,7 +118,9 @@ pub(crate) fn visit(
     let mut stack = Vec::new();
     loop {
         if pending.is_empty() {
-            emit(&bindings);
+            if !emit(&bindings) {
+                return;
+            }
         } else {
             let (position, _) = pending
                 .iter()

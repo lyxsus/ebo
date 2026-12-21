@@ -1,5 +1,5 @@
 use crate::{
-    Atom, Column, Located, Pattern, Port,
+    Atom, Column, Ground, Iri, Located, Pattern, Port,
     resolve::{Result, Scope, error},
 };
 use oxrdf::vocab::rdf;
@@ -8,51 +8,82 @@ use std::{collections::BTreeSet, sync::Arc};
 
 impl Scope {
     pub(crate) fn pattern(&self, node: &Node) -> Result<Pattern> {
-        let mut names = BTreeSet::new();
-        for fact in node.children().filter(|n| n.kind() == Kind::Fact) {
-            for token in fact
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-            {
-                if token.kind() == Kind::Var {
-                    names.insert(token.text().to_owned());
-                }
-            }
-        }
-        let mut pattern = Pattern {
-            variables: names.into_iter().collect(),
-            columns: Vec::new(),
-            atoms: Vec::new(),
-        };
-        for child in node.children() {
-            match child.kind() {
-                Kind::Output => {
-                    let name = child.first_token().unwrap();
-                    let value = pattern.slot(name.text()).ok_or_else(|| {
-                        error(&child, "R005", format!("unbound output {}", name.text()))
-                    })?;
-                    let slot = Located {
-                        value,
-                        range: name.text_range(),
-                    };
-                    let hint = child
-                        .first_child()
-                        .map(|annotation| self.term(&annotation.first_child().unwrap()))
-                        .transpose()?;
-                    pattern.columns.push(Column { slot, hint });
-                }
-                Kind::Fact => pattern.fact(self, &child)?,
-                _ => {
-                    return Err(error(
-                        &child,
-                        "R001",
-                        "M1 requires a positive triple pattern",
-                    ));
-                }
-            }
-        }
-        Ok(pattern)
+        lower_pattern(node, |n| {
+            let value = self.term(n)?;
+            Ok(Located {
+                value: Ground::Iri(value.value),
+                range: value.range,
+            })
+        })
     }
+}
+
+/// Compile a checked pattern in its defining lexical environment. Only its
+/// signature is shared with another invocation. The resolver supplies constants
+/// and captures, while this pass owns the local slots and atom order.
+pub fn lower_pattern(
+    node: &Node,
+    mut resolve: impl FnMut(&Node) -> Result<Located<Ground>>,
+) -> Result<Pattern> {
+    if node.kind() != Kind::Pattern {
+        return Err(error(node, "R001", "expected a pattern literal"));
+    }
+    let mut names = BTreeSet::new();
+    for fact in node.children().filter(|n| n.kind() == Kind::Fact) {
+        for token in fact
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+        {
+            if token.kind() == Kind::Var {
+                names.insert(token.text().to_owned());
+            }
+        }
+    }
+    let mut pattern = Pattern {
+        variables: names.into_iter().collect(),
+        columns: Vec::new(),
+        atoms: Vec::new(),
+    };
+    for child in node.children() {
+        match child.kind() {
+            Kind::Output => {
+                let name = child.first_token().unwrap();
+                let value = pattern.slot(name.text()).ok_or_else(|| {
+                    error(&child, "R005", format!("unbound output {}", name.text()))
+                })?;
+                let slot = Located {
+                    value,
+                    range: name.text_range(),
+                };
+                let hint = child
+                    .first_child()
+                    .map(|annotation| {
+                        iri(&annotation, resolve(&annotation.first_child().unwrap())?)
+                    })
+                    .transpose()?;
+                pattern.columns.push(Column { slot, hint });
+            }
+            Kind::Fact => pattern.fact(&mut resolve, &child)?,
+            _ => {
+                return Err(error(&child, "R001", "expected a positive triple pattern"));
+            }
+        }
+    }
+    Ok(pattern)
+}
+
+fn iri(node: &Node, term: Located<Ground>) -> Result<Located<Iri>> {
+    let Ground::Iri(value) = term.value else {
+        return Err(error(
+            node,
+            "R002",
+            "expected an IRI for predicate or class",
+        ));
+    };
+    Ok(Located {
+        value,
+        range: term.range,
+    })
 }
 
 impl Pattern {
@@ -62,11 +93,15 @@ impl Pattern {
             .ok()
     }
 
-    fn port(&self, scope: &Scope, node: &Node) -> Result<Located<Port>> {
+    fn port(
+        &self,
+        resolve: &mut impl FnMut(&Node) -> Result<Located<Ground>>,
+        node: &Node,
+    ) -> Result<Located<Port>> {
         let value = if let Some(var) = node.first_token().filter(|t| t.kind() == Kind::Var) {
             Port::Slot(self.slot(var.text()).unwrap())
         } else {
-            Port::Constant(scope.term(node)?.value)
+            Port::Constant(resolve(node)?.value)
         };
         Ok(Located {
             value,
@@ -74,9 +109,13 @@ impl Pattern {
         })
     }
 
-    fn fact(&mut self, scope: &Scope, fact: &Node) -> Result<()> {
+    fn fact(
+        &mut self,
+        resolve: &mut impl FnMut(&Node) -> Result<Located<Ground>>,
+        fact: &Node,
+    ) -> Result<()> {
         let mut children = fact.children().peekable();
-        let subject = self.port(scope, &children.next().unwrap())?;
+        let subject = self.port(resolve, &children.next().unwrap())?;
         // Count punctuation, not children. "?x: A, B" and "?x A B" both
         // contain three references but have different predicates.
         let colon = fact
@@ -91,26 +130,27 @@ impl Pattern {
                 self.atoms.push(Atom {
                     subject: subject.clone(),
                     predicate: predicate.clone(),
-                    object: self.port(scope, &class)?,
+                    object: self.port(resolve, &class)?,
                 });
             }
         } else if let Some(pred) = children.next_if(|n| n.kind() != Kind::Fields) {
             self.atoms.push(Atom {
                 subject,
-                predicate: scope.term(&pred)?,
-                object: self.port(scope, &children.next().unwrap())?,
+                predicate: iri(&pred, resolve(&pred)?)?,
+                object: self.port(resolve, &children.next().unwrap())?,
             });
             return Ok(());
         }
         if let Some(fields) = children.next() {
             for field in fields.children() {
                 let mut items = field.children();
-                let predicate = scope.term(&items.next().unwrap())?;
+                let pred = items.next().unwrap();
+                let predicate = iri(&pred, resolve(&pred)?)?;
                 for object in items {
                     self.atoms.push(Atom {
                         subject: subject.clone(),
                         predicate: predicate.clone(),
-                        object: self.port(scope, &object)?,
+                        object: self.port(resolve, &object)?,
                     });
                 }
             }

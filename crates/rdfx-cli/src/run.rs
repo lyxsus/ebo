@@ -1,38 +1,11 @@
-use crate::{diagnostic, output};
+use crate::{diagnostic, host::Host, output};
 use rdfx_analysis::Analysis;
 use rdfx_runtime::observe;
 use rdfx_syntax::Diagnostic;
 use std::{
     fs,
     io::{self, Write},
-    path::{Component, Path},
 };
-
-/// CLI policy for trusted local projects. The library has no default reader.
-fn read_local(program: &Path, resource: &str) -> io::Result<Vec<u8>> {
-    let path = Path::new(resource);
-    let denied = || {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "load requires a local file inside the program directory",
-        )
-    };
-    if resource.is_empty()
-        || resource.contains([':', '\\'])
-        || path
-            .components()
-            .any(|c| !matches!(c, Component::CurDir | Component::Normal(_)))
-    {
-        return Err(denied());
-    }
-    let source = program.canonicalize()?;
-    let root = source.parent().ok_or_else(denied)?;
-    let target = root.join(path).canonicalize()?;
-    if !target.starts_with(root) || !target.metadata()?.is_file() {
-        return Err(denied());
-    }
-    fs::read(target)
-}
 
 pub fn execute(path: &str, analysis: &Analysis, json: bool) -> Result<bool, String> {
     let report = |d: &Diagnostic| diagnostic(path, analysis, d);
@@ -43,7 +16,13 @@ pub fn execute(path: &str, analysis: &Analysis, json: bool) -> Result<bool, Stri
             return Ok(false);
         }
     };
-    let result = match observe(request, |name| read_local(Path::new(path), name)) {
+    let (host, entry) = Host::open(path, analysis.source(), false)?;
+    let result = match observe(request, |name| {
+        let local=host.local_path(&entry.location,name).map_err(|s|io::Error::other(
+            format!("load requires a local file inside the program directory or declared project root ({s})")
+        ))?;
+        fs::read(local)
+    }) {
         Ok(result) => result,
         Err(d) if d.code == "E001" => return Err(report(&d)),
         Err(d) => {

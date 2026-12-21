@@ -20,6 +20,15 @@ fn iri(token: &Token, text: &str) -> Result<Iri> {
 pub struct Vocabularies(pub(crate) BTreeMap<String, Iri>);
 
 impl Vocabularies {
+    /// The empty prefix denotes the explicitly declared default vocabulary.
+    pub fn get(&self, prefix: &str) -> Option<&Iri> {
+        self.0.get(prefix)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Iri)> {
+        self.0.iter().map(|(name, iri)| (name.as_str(), iri))
+    }
+
     /// Register one checked namespace declaration. Duplicate names are
     /// diagnosed by the parser before either lowering path runs.
     pub fn declare(&mut self, node: &Node) -> Result<()> {

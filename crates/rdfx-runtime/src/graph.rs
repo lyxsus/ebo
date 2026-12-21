@@ -3,7 +3,7 @@ use oxrdf::{
     vocab::{rdf, rdfs},
 };
 use oxttl::TurtleParser;
-use rdfx_core::Iri;
+use rdfx_core::{Ground, Iri};
 use std::{
     collections::{HashMap, hash_map::Entry},
     sync::Arc,
@@ -15,28 +15,37 @@ pub(crate) type Triple = [Id; 3];
 
 #[derive(Default)]
 pub(crate) struct Terms {
-    ids: HashMap<Iri, Id>,
-    names: Vec<Iri>,
+    ids: HashMap<Ground, Id>,
+    names: Vec<Ground>,
 }
 
 impl Terms {
     pub fn intern(&mut self, node: NamedNode) -> Id {
-        if let Some(&id) = self.ids.get(&node) {
+        self.add(Ground::Iri(Arc::new(node)))
+    }
+    fn add(&mut self, value: Ground) -> Id {
+        if let Some(&id) = self.ids.get(&value) {
             return id;
         }
-        let iri = Arc::new(node);
         let id = self.names.len();
-        self.names.push(iri.clone());
-        self.ids.insert(iri, id);
+        self.names.push(value.clone());
+        self.ids.insert(value, id);
         id
     }
-
     pub fn id(&self, iri: &Iri) -> Option<Id> {
-        self.ids.get(iri).copied()
+        self.ids.get(&Ground::Iri(iri.clone())).copied()
     }
-
-    pub fn name(&self, id: Id) -> &Iri {
+    pub fn lookup(&self, term: &Ground) -> Option<Id> {
+        self.ids.get(term).copied()
+    }
+    pub fn value(&self, id: Id) -> &Ground {
         &self.names[id]
+    }
+    pub fn name(&self, id: Id) -> &Iri {
+        let Ground::Iri(iri) = &self.names[id] else {
+            unreachable!("M1 graphs only contain IRIs")
+        };
+        iri
     }
 }
 
@@ -107,36 +116,44 @@ impl Graph {
     /// No filesystem access or implicit Turtle base. A parse failure drops all
     /// accumulated occurrences before the caller can obtain a snapshot.
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        let mut graph = Self::empty();
+        for event in TurtleParser::new().for_slice(bytes) {
+            let triple = event.map_err(|e| format!("invalid Turtle ({e})"))?;
+            if !matches!(triple.subject, NamedOrBlankNode::NamedNode(_))
+                || !matches!(triple.object, Term::NamedNode(_))
+            {
+                return Err(format!(
+                    "M1 requires IRI terms at Turtle assertion #{}",
+                    graph.occurrences.len() + 1
+                ));
+            }
+            graph.add(triple);
+        }
+        Ok(graph)
+    }
+
+    pub fn empty() -> Self {
         let mut terms = Terms::default();
         let rdf_type = terms.intern(rdf::TYPE.into_owned());
         let subclass = terms.intern(rdfs::SUB_CLASS_OF.into_owned());
-        let mut occurrences = Vec::new();
-        let mut index = Index::default();
-        for event in TurtleParser::new().for_slice(bytes) {
-            let triple = event.map_err(|e| format!("invalid Turtle ({e})"))?;
-            let (NamedOrBlankNode::NamedNode(s), Term::NamedNode(o)) =
-                (triple.subject, triple.object)
-            else {
-                return Err(format!(
-                    "M1 requires IRI terms at Turtle assertion #{}",
-                    occurrences.len() + 1
-                ));
-            };
-            let row = [
-                terms.intern(s),
-                terms.intern(triple.predicate),
-                terms.intern(o),
-            ];
-            index.insert(row, Support::Asserted(vec![occurrences.len()]));
-            occurrences.push(row);
-        }
-        Ok(Self {
+        Self {
             terms,
-            occurrences,
-            index,
             rdf_type,
             subclass,
-        })
+            occurrences: Vec::new(),
+            index: Index::default(),
+        }
+    }
+
+    pub fn add(&mut self, triple: oxrdf::Triple) {
+        let row = [
+            self.terms.add(Term::from(triple.subject).into()),
+            self.terms.intern(triple.predicate),
+            self.terms.add(triple.object.into()),
+        ];
+        self.index
+            .insert(row, Support::Asserted(vec![self.occurrences.len()]));
+        self.occurrences.push(row);
     }
 
     pub fn occurrence(&self, index: usize) -> Option<[&Iri; 3]> {

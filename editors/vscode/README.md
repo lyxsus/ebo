@@ -2,8 +2,10 @@
 
 This local extension opens `.rdfx` files in RDFx language mode. It starts
 `rdfx lsp` over stdio for file and untitled buffers. The Rust server supplies
-syntax diagnostics, the legacy namespace warning, document symbols and
-Format Document. It does not load imports or execute a program.
+syntax diagnostics, the legacy namespace warning, document symbols, formatting,
+completion, definitions, references and rename. It resolves imports among open
+buffers only. It cannot read the disk, fetch a module or run a program on behalf
+of a document.
 
 ## Run from the checkout
 
@@ -26,6 +28,14 @@ Open [review.rdfx](../../examples/review.rdfx) and use **Go to Symbol in Editor*
 In a scratch RDFx buffer try `bo:Researcher.# note` and run **Format Document**.
 Expect `bo: Researcher. # note` and a final newline. Remove the period to see a
 syntax diagnostic. Formatting skips incomplete documents.
+
+Open [library.rdfx](../../examples/queries/library.rdfx) and
+[shortlist.rdfx](../../examples/queries/shortlist.rdfx) together. Use **Go to
+Definition** on `works` in `lib::works`, then **Find All References**. Try
+completion after `lib::`. Rename edits statically resolved lexical names in
+the connected open files. It declines changes that risk capture, ambiguity,
+dynamic lookup, RDF term identity or implicit joins. Closed files are outside
+the edit, so open all relevant clients before renaming an export.
 
 The [headless test](extension.test.js) checks the language registration and
 sends a formatting request through the configured server command. It runs

@@ -3,6 +3,7 @@ members = [
     "crates/rdfx-syntax",
     "crates/rdfx-core",
     "crates/rdfx-data",
+    "crates/rdfx-modules",
     "crates/rdfx-analysis",
     "crates/rdfx-runtime",
     "crates/rdfx-lsp",
@@ -21,6 +22,7 @@ publish = false
 rdfx-syntax = { path = "crates/rdfx-syntax" }
 rdfx-core = { path = "crates/rdfx-core" }
 rdfx-data = { path = "crates/rdfx-data" }
+rdfx-modules = { path = "crates/rdfx-modules" }
 rdfx-analysis = { path = "crates/rdfx-analysis" }
 rdfx-runtime = { path = "crates/rdfx-runtime" }
 rdfx-lsp = { path = "crates/rdfx-lsp" }
