@@ -93,6 +93,11 @@ struct Record {
 enum Change {
     Initial(Document),
     Edit(Edit),
+    Intent {
+        id: String,
+        digest: String,
+        edit: Edit,
+    },
 }
 
 #[derive(Clone)]
@@ -101,10 +106,24 @@ pub struct Revision {
     pub sequence: u64,
     pub name: String,
     pub data: Rc<Data>,
+    pub(crate) completion: Option<(String, String)>,
+}
+impl Change {
+    fn format(&self) -> &'static str {
+        if matches!(self, Self::Intent { .. }) {
+            "rdfx-journal/2"
+        } else {
+            FORMAT
+        }
+    }
 }
 impl Record {
     fn apply(self, id: String, previous: Option<&Revision>, store: &Store) -> Result<Revision> {
-        if self.format != FORMAT {
+        let completion = match &self.change {
+            Change::Intent { id, digest, .. } => Some((id.clone(), digest.clone())),
+            _ => None,
+        };
+        if self.format != self.change.format() {
             return Err(err("unsupported journal format"));
         }
         if self.sequence != previous.map_or(0, |r| r.sequence + 1)
@@ -117,7 +136,9 @@ impl Record {
         }
         let data = match (previous, self.change) {
             (None, Change::Initial(doc)) => store.input(&doc, &id)?,
-            (Some(prev), Change::Edit(edit)) => edit.apply(&prev.data, &id, store)?,
+            (Some(prev), Change::Edit(edit) | Change::Intent { edit, .. }) => {
+                edit.apply(&prev.data, &id, store)?
+            }
             _ => return Err(err("expected a single initial snapshot followed by edits")),
         };
         Ok(Revision {
@@ -125,6 +146,7 @@ impl Record {
             sequence: self.sequence,
             name: self.name,
             data: Rc::new(data),
+            completion,
         })
     }
 }
@@ -162,6 +184,19 @@ impl Store {
     }
     pub fn apply(&self, base: &str, name: &str, edit: Edit) -> Result<Revision> {
         self.commit(Some(base), name, Change::Edit(edit))
+    }
+    pub(crate) fn apply_intent(
+        &self,
+        base: &str,
+        id: String,
+        digest: String,
+        edit: Edit,
+    ) -> Result<Revision> {
+        self.commit(
+            Some(base),
+            "approved intent",
+            Change::Intent { id, digest, edit },
+        )
     }
     fn files(&self) -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
@@ -233,7 +268,7 @@ impl Store {
         }
         let sequence = prior.as_ref().map_or(0, |prev| prev.sequence + 1);
         let record = Record {
-            format: FORMAT.into(),
+            format: change.format().into(),
             sequence,
             base: base.map(str::to_owned),
             name: name.into(),

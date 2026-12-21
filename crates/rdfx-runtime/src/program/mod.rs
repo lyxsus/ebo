@@ -1,6 +1,7 @@
 //! Demand-driven evaluation of linked modules. A session owns its instances,
 //! lexical environments and graph revisions. Only the entry has observations.
 mod calls;
+mod cards;
 mod computation;
 pub(crate) use calls::builtin_signature;
 mod expr;
@@ -87,6 +88,9 @@ pub enum Value {
     Description(Rc<crate::exchange::Description>),
     Snapshot(Rc<View>),
     Watch(Rc<crate::incremental::Watch>),
+    Cards(Rc<crate::interactive::Cards>),
+    Selection(Rc<crate::interactive::Cards>, Rc<crate::interactive::Key>),
+    Interaction(Rc<serde_json::Value>),
     Pattern(Plan),
     Rows(Rc<Rows>),
     Validation(Rc<crate::validation::Report>),
@@ -140,6 +144,9 @@ impl Value {
             Self::Description(_) => "description",
             Self::Snapshot(_) => "snapshot",
             Self::Watch(_) => "watch",
+            Self::Cards(_) => "cards",
+            Self::Selection(..) => "selection",
+            Self::Interaction(_) => "interaction report",
             Self::Pattern(_) => "pattern",
             Self::Rows(_) => "rows",
             Self::Validation(_) => "validation report",

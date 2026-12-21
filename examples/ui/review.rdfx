@@ -2,9 +2,9 @@
 :: = <https://example.org/review/>.
 lib = import("../queries/library.rdfx").
 ctx = snapshot(load("../review.ttl"), infer: subclass).
-qualifies(s) = match(s, atLeast(lib::works(q), 2, by: ?r, distinct: ?w)).
-card(s, r) = view([q, r], base: version(s), evidence: why(qualifies(s), r: r)).
-selected = card(ctx, bo).
+rule = atLeast(lib::works(q), 2, by: ?r, distinct: ?w).
+qualifies(s) = match(s, rule).
+selected = selectCard(cards(ctx, rule, q), [q, bo]).
 changed = remove(ctx, graph { b2 topic logic. }).
 events = diff(qualifies(ctx), qualifies(changed)).
 decision = recheck(selected, changed).

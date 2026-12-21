@@ -132,7 +132,9 @@ accepts asserted data and has no power to select an inference or validation
 policy.
 
 **Compatibility policy.** `rdfx-journal/1` is UTF-8 JSON with one immutable
-record per revision. Each record stores format, sequence, parent digest, edit
+record per revision. [M9 approved intents](interactive.md#replay-a-local-action)
+use a v2 record for atomic completion. A pre-M9 reader stops on that
+record. Each record stores format, sequence, parent digest, edit
 name and the original labelled data text. The file name carries the sequence
 and SHA-256 of the record bytes. RDFx inputs use the `rdfx-data/0.2` profile.
 No serialized Rust structures, numeric IDs, proofs or binary indexes are stable

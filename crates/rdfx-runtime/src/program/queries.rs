@@ -460,6 +460,10 @@ impl Engine<'_> {
 
     fn explain(&mut self, env: &Env, node: &Node, args: &Args, negative: bool) -> Result<Value> {
         let (subject, reductions) = self.explained(env, &args.positional[0])?;
+        let subject = match subject {
+            Value::Cards(c) => Value::Rows(c.rows()),
+            other => other,
+        };
         let Value::Rows(rows) = subject else {
             if !negative && args.named.is_empty() {
                 return Ok(Value::Calculation {

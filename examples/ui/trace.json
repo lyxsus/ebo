@@ -1,0 +1,33 @@
+{
+  "scope": "https://example.org/review/q",
+  "predicate": "https://example.org/review/assigned",
+  "complete": ["https://example.org/review/author", "https://example.org/review/employer"],
+  "steps": [
+    {"op":"select","subject":"https://example.org/review/eli"},
+    {"op":"focus","subject":"https://example.org/review/bo"},
+    {"op":"preview","id":"stop","subject":"https://example.org/review/bo"},
+    {"op":"cancel","id":"stop"},
+    {"op":"dispatch","id":"stop","attempt":"a0"},
+    {"op":"preview","id":"denied","subject":"https://example.org/review/eli"},
+    {"op":"dispatch","id":"denied","attempt":"a1"},
+    {"op":"deliver","attempt":"a1"},
+    {"op":"respond","attempt":"a1"},
+    {"op":"preview","id":"stale","subject":"https://example.org/review/bo"},
+    {"op":"dispatch","id":"stale","attempt":"a2"},
+    {"op":"edit","remove":":: = <https://example.org/review/>. b2 topic logic."},
+    {"op":"deliver","attempt":"a2"},
+    {"op":"respond","attempt":"a2"},
+    {"op":"preview","id":"one","subject":"https://example.org/review/eli"},
+    {"op":"dispatch","id":"one","attempt":"a3"},
+    {"op":"deliver","attempt":"a3"},
+    {"op":"dispatch","id":"one","attempt":"a4"},
+    {"op":"cancel","id":"one"},
+    {"op":"deliver","attempt":"a4"},
+    {"op":"respond","attempt":"a4"},
+    {"op":"preview","id":"two","subject":"https://example.org/review/eli"},
+    {"op":"respond","attempt":"a3"},
+    {"op":"dispatch","id":"two","attempt":"a5"},
+    {"op":"deliver","attempt":"a5"},
+    {"op":"respond","attempt":"a5"}
+  ]
+}

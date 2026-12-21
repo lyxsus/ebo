@@ -10,6 +10,7 @@ pub mod exchange;
 mod graph;
 pub mod incremental;
 mod inference;
+pub mod interactive;
 mod join;
 pub mod neural;
 pub mod program;

@@ -209,12 +209,24 @@ fn download(url: &Url) -> Result<Vec<u8>, String> {
 
 /// Explicit, local evaluation of a single checked export for host commands.
 pub fn selected(path: &str, name: &str) -> Result<rdfx_runtime::program::Value, String> {
+    selected_with_model(path, name, None)
+}
+pub fn selected_with_model(
+    path: &str,
+    name: &str,
+    model: Option<&rdfx_runtime::neural::Model>,
+) -> Result<rdfx_runtime::program::Value, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let (host, entry) = Host::open(path, &source, false)?;
     let program = rdfx_modules::Program::link(entry, |from, req| host.import(from, req))
         .map_err(|e| e.to_string())?;
     let mut reader = |from: &str, req: &str| host.graph(from, req);
     let mut engine = rdfx_runtime::program::Engine::new(&program, &mut reader);
+    if let Some(model) = model {
+        engine = engine
+            .with_scorer(model.clone(), None)
+            .map_err(|e| e.to_string())?;
+    }
     let mut report = engine.run_checked(Some(name)).map_err(|e| e.to_string())?;
     Ok(report.values.pop().unwrap().1)
 }

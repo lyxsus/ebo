@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M8 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M9 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -24,7 +24,8 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M6 · Exchange and incremental queries | [Wire and journal profiles](docs/exchange.md), [support and edit tests](crates/rdfx-runtime/tests/incremental.rs), [CLI checks](conformance/compare_exchange.py) | Scalar descriptions, single-directory text journal and positive watches |
 | M7 · Linear algebra and planning | [Keyed contractions](docs/planning.md), [kernel tests](crates/rdfx-runtime/tests/tensor.rs), [comparisons](conformance/compare_planning.py) | Two-edge patterns, bounded CPU kernels, exact matrices and explicit numerical checks |
 | M8 · Neural messages | [Frame and gradient protocol](docs/neural.md), [source program](examples/neural/messages.rdfx), [independent peer](conformance/compare_neural.py) | CPU pointwise scorer, finite first derivatives, disjoint attention and local processes |
-| M9 onward | Examples with expected observations and counterexamples | Interactive views and general discovery remain planned |
+| M9 · Interactive views | [Inspector and local host](docs/interactive.md), [assignment](examples/ui/assignment.rdfx), [replay checks](conformance/compare_interactive.py) | IRI keys, local journals and a scripted host |
+| M10 · Discovery | Bounded examples and counterexamples | General discovery and the TransDisco adapter remain planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -161,6 +162,8 @@ Implemented in Rust. [Run a two-way exchange](docs/neural.md) and [verify the pr
 **Exit.** [Routing](examples/neural/routing.rdfx) sums gradients to 1 and 9. [Backward](examples/neural/backward.rdfx) rejects a forward-only optimization. [Attention](examples/neural/attention.rdfx) separates 5 from 3.5. [Stable merge](examples/neural/stable.rdfx) avoids overflow. Reject a stale frame, incompatible model revision and missing key.
 
 ## M9 · Interactive views
+
+Implemented for local execution. [Replay the edits and actions](docs/interactive.md) or [check the independent comparison](conformance/README.md#m9-acceptance).
 
 - Build a pure view from an immutable result. Identify each occurrence by a stable semantic key. Reconcile reranks, selection, focus, pending state and evidence updates independently.
 - Emit event descriptions with a base snapshot. Check policy and capability at commit. Require a fresh eligibility check for stale events. Keep hypotheses visibly separate from approvals.

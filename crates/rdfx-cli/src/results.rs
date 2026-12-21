@@ -51,7 +51,7 @@ fn obligation(o: &rdfx_runtime::algebra::Obligation) -> Json {
     json!({"column":o.variable,"value":o.value.text(),"class":o.class,"status":o.status.name(),"reason":o.reason,"site":o.site})
 }
 
-fn evidence(proofs: &[Proof]) -> Vec<Vec<Json>> {
+pub(crate) fn evidence(proofs: &[Proof]) -> Vec<Vec<Json>> {
     proofs.iter().map(|proof| proof.iter().map(|step| match step.as_ref() {
         Step::Body{site,snapshot,terms,paths,derivations,checks,unproven} => json!({
             "kind":"body","site":site,"snapshot":snapshot.as_ref(),
@@ -169,6 +169,9 @@ pub(crate) fn json_value(value: &Value) -> Json {
                 .collect(),
         ),
         Value::Watch(w) => watch(w),
+        Value::Cards(c) => json!(c.render()),
+        Value::Selection(c, k) => c.select(k).expect("validated selection"),
+        Value::Interaction(v) => json!(v.as_ref()),
         Value::Graph(g) => {
             json!({"kind":"graph","source":g.source,"triples":g.dataset.triple_count(),"blank_nodes":g.dataset.blank_count()})
         }

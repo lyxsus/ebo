@@ -1,0 +1,45 @@
+{
+  "expected": {
+    "version": 1,
+    "role": "features",
+    "id": "urn:example:eligible",
+    "snapshot": "urn:rdfx:cards:4e422e7a0b0c1a763862f3abba42b0be50d7b5f773b47e1c57395a317e7fe8d2",
+    "query": "https://example.org/review/q",
+    "model": "urn:example:eligibleScorer",
+    "revision": "urn:example:weights1",
+    "space": "https://example.org/review/topicCountsV2",
+    "draw": "https://example.org/review/draw1",
+    "axes": [
+      [
+        "https://example.org/review/bo",
+        "https://example.org/review/eli"
+      ],
+      [
+        "https://example.org/review/graphs",
+        "https://example.org/review/logic"
+      ]
+    ],
+    "dimensions": [
+      2,
+      2
+    ],
+    "dtype": "Int32",
+    "mask": [
+      true,
+      true
+    ]
+  },
+  "precision": "Float32",
+  "weights": [
+    1,
+    -1
+  ],
+  "bias": 0,
+  "activation": "identity",
+  "scoreKey": "https://example.org/review/score",
+  "scoreSpace": "https://example.org/review/reviewScoreV2",
+  "choiceScope": "shared",
+  "multipliers": [
+    1
+  ]
+}

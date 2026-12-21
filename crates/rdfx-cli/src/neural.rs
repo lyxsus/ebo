@@ -15,7 +15,7 @@ type Result<T> = std::result::Result<T, String>;
 fn explain(e: impl ToString) -> String {
     e.to_string()
 }
-fn read(path: &str, max: u64) -> Result<String> {
+pub(super) fn read(path: &str, max: u64) -> Result<String> {
     let mut data = String::new();
     File::open(path)
         .map_err(explain)?

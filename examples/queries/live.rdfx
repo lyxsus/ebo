@@ -9,6 +9,7 @@ before = watch(ctx, works, by: ?r).
 middle = advance(before, once).
 after = advance(middle, twice).
 restored = advance(after, add(twice, graph { b1 { topic logic, graphs }. })).
+history = [before, middle, after, restored].
 verified = [verifyWatch(before), verifyWatch(middle), verifyWatch(after), verifyWatch(restored)].
 why(current(middle), r: bo, w: b1).
 # Expect 7, 7, 6, 7 keys and 9, 8, 7, 9 witnesses.

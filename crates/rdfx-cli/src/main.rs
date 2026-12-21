@@ -7,6 +7,7 @@ mod output;
 mod results;
 mod run;
 mod store;
+mod ui;
 use rdfx_analysis::{Analysis, Database};
 use rdfx_syntax::{Diagnostic, Entry};
 use std::{
@@ -16,7 +17,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--select name] [--model MODEL [--allow-backward ROUTE]] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--shapes FILE] [--verify]\n       rdfx neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       rdfx neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       rdfx neural attention POOL\n       rdfx neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       rdfx neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       rdfx lsp";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--select name] [--model MODEL [--allow-backward ROUTE]] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--shapes FILE] [--verify]\n       rdfx neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       rdfx neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       rdfx neural attention POOL\n       rdfx neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       rdfx neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       rdfx ui [--html] replay FILE HISTORY [--model MODEL] [KEY_IRI ...]\n       rdfx ui [--html] inspect FILE [GRAPH_IRI ...]\n       rdfx ui [--html] trace DATA PROGRAM POLICY SCRIPT [--permit ID ...]\n       rdfx lsp";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -44,6 +45,7 @@ fn run() -> Result<bool, String> {
         "neural" => return neural::run(args.collect()),
         "exchange" => return exchange::run(args.collect()),
         "store" => return store::run(args.collect()),
+        "ui" => return ui::run(args.collect()),
         "--help" | "-h" => {
             println!("{USAGE}");
             return Ok(true);

@@ -1,14 +1,18 @@
-# End-to-end proposal. A model may rank the eligible pool but cannot admit Di.
+# Eligibility runs before feature extraction and ranking.
 :: = <https://example.org/review/>.
 policy = import("../queries/shortlist.rdfx").
-ctx = snapshot(load("../review.ttl"), infer: subclass).
-poolRows(s) = match(s, policy::eligible(q, 2)).
-ordered(s) = sortBy(poolRows(s), ?r).
-frame(s) = batch(ordered(s), key: ?r, snapshot: version(s), features: distinctWorks).
-ranked(s) = joinByKey(ordered(s), inferModel(rankV2, frame(s))).
-cards(s) = mapRows(ranked(s), row => card([q, key(row)], score(row), proof(row))).
-viewNow = cards(ctx).
+ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]).
+allowed = policy::eligible(q, 2).
+features = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
+shortlist(s) = rankCards(cards(s, allowed, q), features, [graphs, logic]).
+viewNow = shortlist(ctx).
 trial = remove(ctx, graph { b2 topic logic. }).
-changes = diffByKey(viewNow, cards(trial)).
-# Expect keys [q,bo] and [q,eli], then only [q,eli]. No learned scores assumed.
-# Linking the imported module must not run its top-level explanation requests.
+viewNext = shortlist(trial).
+history = [viewNow, viewNext].
+changes = diffByKey(viewNow, viewNext).
+why(viewNow, r: eli).
+whyNot(viewNow, r: cy).
+whyNot(viewNow, r: di).
+whyNot(viewNext, r: bo).
+# Default order Bo, Eli. With the example ranker Eli comes first.
+# Only Eli survives. The previous model contract is stale after the edit.

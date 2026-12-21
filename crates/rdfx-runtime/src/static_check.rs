@@ -331,6 +331,9 @@ impl Checker<'_> {
                     "snapshot" | "materialize" | "remove" | "add" | "canonicalize" => "Snapshot",
                     "encode" => "Graph",
                     "watch" | "advance" => "Watch",
+                    "cards" | "rankCards" => "Cards",
+                    "selectCard" => "Selection",
+                    "diff" | "diffByKey" | "recheck" => "Interaction",
                     "current" => "Rows",
                     "verifyWatch" => "Bool",
                     "decode" | "exists" => "Description",
@@ -664,6 +667,12 @@ impl Checker<'_> {
             "remove" | "add" => &[&["Snapshot"], &["Graph"]],
             "match" | "watch" => &[&["Snapshot"], &["Pattern"]],
             "advance" => &[&["Watch"], &["Snapshot"]],
+            "cards" => &[&["Snapshot"], &["Pattern"], &["IRI"]],
+            "rankCards" => &[&["Cards"], &["Pattern"], &["List"]],
+            "selectCard" => &[&["Cards"], &["List"]],
+            "recheck" => &[&["Selection"], &["Snapshot"]],
+            "diffByKey" => &[&["Cards"], &["Cards"]],
+            "diff" => &[&["Rows"], &["Rows"]],
             "current" | "verifyWatch" => &[&["Watch"]],
             "checkTypes" if pos.len() == 3 => {
                 self.inspect_type(m, &pos[2], args);
@@ -696,7 +705,7 @@ impl Checker<'_> {
             }
             "reportGraph" => &[&["Validation"]],
             "why" if seen.is_empty() => return,
-            "why" | "whyNot" => &[&["Rows"]],
+            "why" | "whyNot" => &[&["Rows", "Cards"]],
             "isomorphic" => &[&["Graph"], &["Graph"]],
             "project" => &[&["Rows", "Pattern"]],
             _ => return,

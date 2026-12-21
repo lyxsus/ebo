@@ -24,6 +24,7 @@ uv run --locked python -m conformance.compare_solving target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_exchange target/debug/rdfx
 uv run --locked python -m conformance.compare_planning target/debug/rdfx
 uv run --locked python -m conformance.compare_neural target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_interactive target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -54,6 +55,17 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M9 acceptance
+
+[compare_interactive.py](compare_interactive.py) checks the Rust CLI against
+fresh SPARQL matches and independent eligibility sets for 65 revisions.
+It follows handles, focus, selection, membership and proof changes. The
+[script](../examples/ui/trace.json) runs once without grants and twice with
+the same permitted IDs. The check compares the full traces and verifies
+both the number of commits and the resulting RDF set. [Runtime tests](../crates/rdfx-runtime/tests/interactive.rs)
+exercise concurrency, changed policy and stale scores. [CLI tests](../crates/rdfx-cli/tests/ui.rs)
+cover data inspection, authorization and inert HTML embedding.
 
 ## M8 acceptance
 

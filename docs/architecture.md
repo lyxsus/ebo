@@ -331,3 +331,21 @@ use M7 keys bound to a score receipt. A proposed triple remains quoted.
 Approval is a host operation with an M6 journal base check. The
 [protocol guide](neural.md) describes the v1 wire contract, finite numerical
 policy, checks and independent peer.
+
+## M9 local views and actions
+
+[Interactive views](interactive.md) keep a pure projection separate from
+the retained host state. A screen reconciles by logical key. The rendered
+occurrence, handle lifetime, proof revision, optional score and pending
+intent IDs can change independently. The interpreter retains the underlying
+rows for explanations. Policies with exclusions declare completeness before
+ranking. The model observes only admitted subjects. Ranking replies must
+match both the pending local request and the M8 frame header.
+
+A host materializes an intent from a preview. A live grant binds its exact
+digest. The host evaluates current policy at the journal head. The same M6
+compare-and-append guard publishes the patch and typed receipt together.
+On a retry the journal supplies the original receipt or rejects a reused
+identifier. [The scripted transport](../crates/rdfx-cli/src/ui/trace.rs)
+uses an isolated directory and makes response delivery a separate step.
+The read-only HTML inspector only traverses serialized states.

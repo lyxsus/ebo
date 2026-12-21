@@ -295,6 +295,12 @@ impl Watch {
     /// A separate saturation and the ordinary M3 plan evaluator. Compare the
     /// whole support graph plus every public and private assignment.
     pub fn verify(&self) -> Result<()> {
+        self.verified_rows().map(|_| ())
+    }
+
+    /// Return the independently rebuilt result so a consumer can compare
+    /// its own rendering against the reference as well.
+    pub fn verified_rows(&self) -> Result<Rows> {
         let v = &self.view;
         let fresh = View::tracked(
             v.data.clone(),
@@ -318,7 +324,7 @@ impl Watch {
                 "maintained keys, witnesses or counts differ from clean evaluation",
             ));
         }
-        Ok(())
+        Ok(expected)
     }
 }
 
