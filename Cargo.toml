@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/rdfx-syntax", "crates/rdfx-analysis", "crates/rdfx-cli"]
+members = ["crates/rdfx-syntax", "crates/rdfx-analysis", "crates/rdfx-cli", "conformance"]
 default-members = ["crates/rdfx-cli"]
 resolver = "3"
 

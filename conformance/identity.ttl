@@ -1,0 +1,4 @@
+@prefix : <urn:edge:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:bo :badge "01"^^xsd:integer, "1"^^xsd:integer, "\u0031"^^xsd:integer .

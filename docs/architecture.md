@@ -33,6 +33,12 @@ import is executed by any query in this layer.
 
 ## Next boundary — meaning and evidence
 
+The [M1 build contract](foundations.md) proposes the first semantics.
+[Conformance checks](../conformance/README.md) exercise selected cases with
+the real frontend, a test-only Python model and external RDF libraries.
+The [discovery study](discovery.md) separates claims that an optimizer can
+propose from claims a checker can establish.
+
 Design the semantic interface before choosing a VM. The following interfaces
 are proposals for M1. They are neither RDFx keywords nor implemented methods.
 

@@ -1,0 +1,18 @@
+# One key survives in both graphs. Its supporting topic depends on the graph.
+:: = <https://example.org/review/>.
+base = load("../review.ttl").
+onlyGraphs = base - graph { b1 topic logic. }.
+onlyLogic = base - graph { b1 topic graphs. }.
+cases = [snapshot(onlyGraphs, infer: subclass), snapshot(onlyLogic, infer: subclass)].
+supports = pattern(?r, ?w, ?t) {
+    q { optedIn ?r; topic ?t }.
+    ?r: Researcher.
+    ?w { author ?r; topic ?t }.
+}.
+keys = project(supports, ?r, ?w).
+certain(p) = intersectAll(map(g => match(g, p), cases)).
+answers = certain(keys).
+reasons = certain(supports).
+# Expect seven common keys and seven common topic witnesses across both graphs.
+# Bo/b1 is among the keys, while neither of its two topics is common.
+# Projecting reasons to reviewer and work would yield only six keys.

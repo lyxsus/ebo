@@ -1,0 +1,15 @@
+# One private topic per invocation, even if the relation can be cached.
+:: = <https://example.org/review/>.
+ctx = snapshot(load("../review.ttl"), infer: subclass).
+works = pattern(?r, ?w) {
+    q { optedIn ?r; topic ?t }.
+    ?r: Researcher.
+    ?w { author ?r; topic ?t }.
+}.
+once = match(ctx, works).
+twice = match(ctx, works & works).
+why(once, r: bo, w: b1).
+why(twice, r: bo, w: b1).
+# Expect the same seven public keys. A request for full assignments
+# distinguishes nine from thirteen. Bo and b1 have two from one use
+# and four ordered pairs of topics from two uses.

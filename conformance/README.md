@@ -1,0 +1,110 @@
+# Executable checks for the RDFx design
+
+[Build contract](../docs/foundations.md) · [Discovery methods and proofs](../docs/discovery.md) · [Roadmap](../ROADMAP.md)
+
+These are small reference models, counterexamples and acceptance fixtures.
+They live outside the production crates. The Rust CLI still performs frontend
+operations only. The Python probes use the draft grammar where noted. They
+give the Rust evaluator concrete answers to reproduce and limits to respect.
+
+## Reproduce
+
+From the RDFx checkout, use Python 3.12, uv and stable Rust. The optional
+dependency group supplies independent RDF libraries. After installing the
+locked dependencies, the fixtures use local data and need no network.
+
+```sh
+uv run --locked --group conformance python -m conformance.request
+uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
+cargo test --locked -p rdfx-conformance
+```
+
+The first command prints JSON for [review.rdfx](../examples/review.rdfx).
+[request.py](request.py) recognizes definitions, static RDF names, the
+positive pattern and the four calls used there. It preflights the entire
+program. Only a host-supplied function can read the exact manifest key
+`./review.ttl`. The demonstration fixes that reader to the local fixture.
+It never interprets user paths, resolves modules or evaluates arbitrary code.
+
+The Rust tests use development dependencies only. The core Python grammar
+suite remains independently runnable with `uv run --locked python -m unittest`.
+Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
+after changing grammar or examples.
+
+## M1 acceptance
+
+[review.tsv](review.tsv) is a hand-written expectation, one full witness
+per row. Expand local names with `https://example.org/review/`. The type
+path starts at the asserted class and lists each step up to Researcher.
+Compare distinct ordered pairs for membership and triples for explanations.
+
+| Input change | Keys | Full witnesses | Bo and b1 |
+| --- | ---: | ---: | --- |
+| Original, subclass profile | 7 | 9 | graphs and logic via Fellow |
+| Remove b1 logic | 7 | 8 | graphs via Fellow |
+| Then remove b1 graphs | 6 | 7 | absent |
+| Original, asserted profile | 5 | 6 | absent |
+
+- [Frontend shape](tests/structure.rs) checks the actual Rust tree, Unicode
+  source spans, ordered slots, qualified predicates, class headers and hints.
+- [RDF ingestion](tests/ingress.rs) checks 33 distinct ground triples, duplicate
+  events, blank labels across loads, relative IRIs and a malformed suffix.
+  [identity.ttl](identity.ttl) gives three occurrences, two RDF terms and one
+  numeric value. The pinned `oxttl` reader retains both terms. PyOxigraph
+  0.5.14 parses both but its store retains a single triple on this fixture.
+  Recheck that behavior on upgrades. Keep the SPARQL comparison IRI-only.
+- [Preflight](check_request.py) mutates names, hints, argument labels, graph
+  sources, the selected row and the profile. Unknown calls, strict cycles
+  and ill-formed requests must fail before the reader runs.
+- [Reference matcher](model.py) uses indexed joins, forward class propagation
+  and proof replay against raw occurrences. [Review checks](check_review.py)
+  compare every single occurrence removal under both profiles with a distinct
+  SPARQL property-path query. They also reject forged, malformed and stale
+  witness proofs. This comparison uses a separate query engine. The Turtle
+  readers in PyOxigraph and `oxttl` share the Oxigraph implementation family.
+  [RDFLib](check_views.py) supplies another parser for the fixture.
+- [Binding](check_binding.py) instantiates pattern literals from the library
+  and connects their public slots in the host. It checks fresh private slots,
+  projection order, capture and certainty across two snapshots.
+- [Plans](check_plans.py) compare 4,096 small type graphs to reverse traversal
+  and verify all three target class extensions per graph. Path and closure
+  checks use the trusted input snapshot. The separate general join matcher
+  remains the comparison for completeness of whole queries.
+
+## Work counts
+
+The units below are records or visits. They exclude index construction,
+allocation costs, CPU time, data transfer and device execution.
+
+| Case | Reference | Alternative |
+| --- | --- | --- |
+| 128 classes in one chain, one subject per class | 8,256 memberships in the full closure | 128 members and 127 successor links for the last class |
+| 128 reviewers, distinct works and topics | 49,408 candidate row visits in source order | 640 using smallest indexed buckets, 5 for one bound key |
+| Disconnected output and two intersecting filters | 16,768 visits using greedy bucket size | 258 visits by intersecting before combining |
+| One work with 1,024 authors and 1,024 topics | 1,048,576 logical assignments | 1,024 keys and one shared set of 1,024 topics |
+
+[Factorization](check_factorization.py) checks the recognized two-leaf pattern
+on every permutation of the review atoms, every individual removal in both
+profiles and all 256 two-by-two edge sets. It refuses an extra edge connecting
+the leaves. The large product count is computed from factor sizes.
+
+## Beyond M1
+
+| Check | What it exercises |
+| --- | --- |
+| [Wiring](check_wiring.py) | Search all 15 partitions, check 225 directional containments and generate distinguishing RDF graphs |
+| [Graph views](check_views.py) | Extract static RDFx graph bodies and unions from five examples. Run RDFLib, OWL-RL and pySHACL with explicit materialization choices |
+| [Contracts](check_contracts.py) | Check weakest precondition composition on 16,384 cases, shared choice and all 343 three-world action tables |
+| [Knowledge](check_knowledge.py) | Derive a bounded decision tree for Boolean membership, enforce allowed reads and replay every input |
+| [Observations](check_observations.py) | Parse the keys and bounded count consumer, derive [exact summaries](affine.py), check update maps, lower bounds and distinguishing edits |
+| [Lineage](check_lineage.py) | Derive [symbolic supports](lineage.py) and exact dimension counts. Compare with explicit ranks on three bits and full graph recomputation under up to three deletions |
+| [Attention](check_attention.py) | Discover a rational decoder in a chosen feature family, verify a polynomial identity, test disjoint pools, backward behavior and rounding |
+| [Operations](check_probes.py) | Compare a probe's information content to what the arithmetic search can express within its budget |
+| [Composition](check_composition.py) | Recover additive coordinates, distinguish one-sided from two-sided contexts and fit joint merge laws for attention and an ordered recurrence |
+| [Encoding](check_encoding.py) | Evaluate all labeled four-state monoids with identity zero and 24 two-bit codes per table |
+| [Variance](check_variance.py) | Fit a bilinear merge, then extract additive statistics with a nonlinear decoder |
+
+Only the stated fragments are exercised. The tests do not establish general
+OWL or SHACL conformance, universal optimization, a GPU speedup, a neural
+training result or a persistent database. The exact linear bounds require the
+domains and edit policies in [the derivation](../docs/discovery.md).

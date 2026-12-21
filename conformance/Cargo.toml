@@ -1,0 +1,10 @@
+[package]
+name = "rdfx-conformance"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+oxttl = "0.2.6"
+oxrdf = "0.3.6"
+rdfx-syntax.workspace = true

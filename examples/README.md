@@ -87,6 +87,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 
 - [Replacement](compiler/replacement.rdfx) finds an edit that distinguishes two currently valid records.
 - [Observations](compiler/observations.rdfx) derives state counts and linear dimensions from the operations a consumer may perform.
+- [Reuse](compiler/reuse.rdfx) preserves the keys and changes the private witnesses. [Certainty](queries/certain.rdfx) shows why projecting a witness before comparing cases matters.
 - [Laws](compiler/laws.rdfx) separates claims from evidence. [Placement](compiler/placement.rdfx) compares two contraction orders.
 - [Processes](compiler/processes.rdfx) tests whether measurement changes an ideal circuit. This is a future boundary case.
 
@@ -95,6 +96,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 - [Axes](neural/axes.rdfx) repairs an input permutation. [Routing](neural/routing.rdfx) merges identical feature rows and sums the returning gradients.
 - [Backward contract](neural/backward.rdfx) gives equal forward outputs and different updates.
 - [Attention](neural/attention.rdfx) needs one extra scalar per nonempty pool. [Stable merge](neural/stable.rdfx) works with log mass.
+- [Rounding](neural/rounding.rdfx) exposes a precision failure when the absolute log mass is too large for binary32 to retain the difference.
 - [Shared choice](neural/shared-choice.rdfx) preserves a sampled function across two calls. [Top two](neural/top-two.rdfx) defeats every score-only repair.
 - [Review card](ui/review.rdfx) rechallenges a stale selection. [Assignment](ui/assignment.rdfx) combines symbolic filtering, a model invocation and keyed updates.
 

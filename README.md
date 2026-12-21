@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Implementation roadmap](ROADMAP.md) · [Architecture](docs/architecture.md)
+[Examples and counterexamples](examples/README.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 This repository contains a **Rust frontend** and an executable **v0.2 grammar**
@@ -98,6 +98,20 @@ explanation for Bo and b1 should retain both shared topics and the path from
 Fellow to Researcher. Only `?r` and `?w` are projected. Removing one matching
 topic from b1 should leave one witness for that pair. Removing both should
 remove the pair. The syntax checker only parses this file.
+
+The [conformance suite](conformance/README.md) includes a test-only Python
+model of this example. It reads a fixed host-provided dependency and prints
+the projected keys and Bo's full witness paths as JSON. Its dependencies are
+optional. Run these commands from the RDFx checkout.
+
+```sh
+uv run --locked --group conformance python -m conformance.request
+uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
+```
+
+Compare the [expected bindings](conformance/review.tsv) with the
+[Rust build contract](docs/foundations.md). The [discovery study](docs/discovery.md)
+explores which connections and summaries the compiler can derive.
 
 ## Data and code
 
@@ -202,7 +216,9 @@ weights = solve((M @ ?w) == target).
 - In a fact, `bo: Researcher.` asserts a class. A colon on a definition or a
   parameter introduces a type expression. Inside a pattern, `?r: Researcher.`
   requests membership evidence. An output hint has a separate proof obligation.
-  Handling unproven hints remains open.
+  The [proposed policy](docs/foundations.md#one-expression-language-different-questions)
+  keeps candidates visible during inspection and requires evidence before
+  returning a fully checked result.
 - `?x` is a logical variable. `$t` captures a lexical value inside a pattern.
   A pattern signature lists its projected variables. Other witnesses stay local.
 - In an expression, a structural type uses `{ property: Type }`. The proposed

@@ -10,3 +10,11 @@ package = false
 
 [tool.ruff]
 line-length = 100
+
+[dependency-groups]
+conformance = [
+    "owlrl==7.6.2",
+    "pyoxigraph==0.5.14",
+    "pyshacl==0.40.2",
+    "rdflib==7.6.0",
+]

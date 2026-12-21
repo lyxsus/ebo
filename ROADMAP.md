@@ -13,6 +13,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M0 · Syntax | Strict LALR parser, source spans, three entry points, binder checks, positive and negative fixtures | Surface syntax is provisional |
 | M0.5 · Rust frontend | Lossless trees, recovery, syntax checks, cached outline and a namespace lint | File-level invalidation only. No semantic resolution or editor server yet |
 | Reference answers | Independent Python checks read selected literals, matrices, routes and counts from examples | They do not execute RDFx functions |
+| [Conformance probes](conformance/README.md) | Test-only model of the first request, Rust tree and Turtle checks, comparisons with SPARQL, OWL-RL and SHACL, finite discovery algorithms | The Rust CLI has no evaluator yet |
 | M1 onward | Examples with expected observations and counterexamples | Evaluator, serializer, database, solver, neural protocol and UI runtime are planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
@@ -51,6 +52,12 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 - **M4** — show inferred types, unresolved obligations, validation reports and proof links in hover and code actions. Keep graph access opt-in. Give each diagnostic a stable code and a worked repair.
 
 ## M1 · One explained query
+
+Follow the [proposed build contract](docs/foundations.md) and compare against
+the [full expected witnesses](conformance/review.tsv). Keep the production
+dependency graph separate from the optional test oracles. The [discovery
+study](docs/discovery.md) informs optimization boundaries without adding
+prerequisites to this milestone.
 
 Implement in this order. Stop the first slice when the example works from a fresh checkout. Keep every intermediate result inspectable.
 
@@ -92,7 +99,7 @@ Run from a different working directory. Reverse triple order, rename the private
 
 ## M4 · Types, inference and validation
 
-- Separate a type assertion in data, a condition in a match, a signature obligation and a SHACL target. Infer optional hints and retain unresolved obligations. Decide whether an unproven signature blocks the whole result or returns rows with diagnostics before stabilizing the API.
+- Separate a type assertion in data, a condition in a match, a signature obligation and a SHACL target. Test the proposal to keep all candidates with diagnostics during inspection and require every promise for a fully checked result.
 - Add declared RDFS domain, range and subclass support. Publish a support table for an OWL RL subset. Separate equality propagation from explicit alias canonicalization. Keep inconsistency distinct from a failed search.
 - Validate against a selected view. Start with target nodes, target classes, paths, counts and class membership. Add qualified counts and logical shapes. Preserve focus node, path, originating constraint and witness in reports. Compare to an independent SHACL implementation on the supported fragment.
 
@@ -139,6 +146,10 @@ Run from a different working directory. Reverse triple order, rename the private
 **Exit.** [Cards](examples/ui/cards.rdfx) preserves selection across reranking. [Review](examples/ui/review.rdfx) rejects a stale click after Bo loses b2. [Assignment](examples/ui/assignment.rdfx) keeps Eli's key. [Hypotheses](examples/ui/hypotheses.rdfx) adds no employer edge without an explicit authorized action.
 
 ## M10 · Discovery and integration
+
+The [bounded checks](docs/discovery.md) already demonstrate some of these
+steps on fixed domains. The milestone requires applying them to resolved
+RDFx programs, with explicit search limits and independently checked results.
 
 1. **Derive observations.** Start with a finite consumer, an explicit edit policy and a fixed view. Infer relevant keys and distinguishing operations. Enumerate worlds only in the reference model. Given an unsafe merge, return the smallest separating edit.
 2. **Discover a representation.** Group identical observation columns. For normalized mixtures with linear encoders, extend the constant row to a basis, derive an affine decoder and verify reconstruction exactly. Reproduce 2, 6 and 16 deterministic states and 1, 5 and 15 linear coordinates for [asserted employers](examples/compiler/observations.rdfx). Report bits and scalar dimensions separately.
