@@ -1,3 +1,5 @@
+import { walkthrough } from './walkthrough.js'
+import { tryEdit } from './example-edits.mjs'
 import { scenes, visualExample } from './visual-programs.mjs'
 import { languageTools, refreshEditor } from './language-tools.js'
 import { basicSetup } from 'codemirror'
@@ -80,12 +82,47 @@ function panel(parent, title, text, open = false) {
   box.open = open
   box.append(head, body)
   parent.append(box)
+  return box
 }
 function render(parent, r) {
   const add = (title, text, open = false) => panel(parent, title, text, open)
   if (r.error) return [r.error === 'Stopped' ? 'Stopped' : 'Couldn’t run', r.error]
   if (r.summary) {
-    if (r.output) add('Output', r.output, true)
+    if (r.output) {
+      const output = panel(parent, 'Output', r.output, true)
+      // Separate long, machine-readable bindings without hiding nearby answers.
+      if (r.output.length > 600) {
+        const lines = r.output.split('\n')
+        const fragments = []
+        let chunk = []
+        function flush() {
+          if (!chunk.length) return
+          const block = document.createElement('pre')
+          block.textContent = chunk.join('\n')
+          fragments.push(block)
+          chunk = []
+        }
+        for (const line of lines) {
+          const match = line.length > 240 && line.match(/^([\w.]+) = ([{\[].+)$/)
+          if (match) {
+            let value
+            try {
+              value = JSON.parse(match[2])
+            } catch {
+              chunk.push(line)
+              continue
+            }
+            flush()
+            const box = document.createElement('div')
+            const label = Array.isArray(value) ? value.length + ' items' : value.kind || 'details'
+            panel(box, match[1] + ' · ' + label, JSON.stringify(value, null, 2))
+            fragments.push(box.firstElementChild)
+          } else chunk.push(line)
+        }
+        flush()
+        output.querySelector('pre').replaceWith(...fragments)
+      }
+    }
     if (r.json)
       add(
         typeof r.json === 'string' ? 'Ebo data' : 'Structured result',
@@ -147,7 +184,17 @@ function playground() {
     binding = $('#select'),
     file = $('#file')
   const add = (select, value, name) => select.add(new Option(name, value))
-  for (const [key, s] of Object.entries(demos)) add(choose, key, s.label || s.path)
+  const categories = new Map()
+  for (const [key, s] of Object.entries(demos)) {
+    const { group, title, diagnostic } = s.tour
+    if (!categories.has(group)) {
+      const items = document.createElement('optgroup')
+      items.label = group
+      choose.add(items)
+      categories.set(group, items)
+    }
+    categories.get(group).append(new Option((diagnostic ? '⚠ ' : '') + title, key))
+  }
   const result = $('#result'),
     meta = $('#meta'),
     inspect = $('#inspect'),
@@ -166,7 +213,32 @@ function playground() {
     meta.textContent = ''
     inspect.replaceChildren()
   }
-  const edited = () => clear('Edited · run again')
+  const guide = walkthrough(() => {
+    const edit = tryEdit(current, files)
+    project = edit.project
+
+    if (edit.path) {
+      file.value = edit.path
+      dependency()
+      $('#fixture').open = true
+    }
+    const view = edit.path ? dep : source
+    if (!edit.path)
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: edit.source } })
+    view.dispatch({
+      selection: { anchor: edit.start, head: edit.end },
+      effects: EditorView.scrollIntoView(edit.start, { y: 'center' }),
+    })
+    if (edit.path) refreshEditor(source)
+    guide.edited(true)
+    run()
+    view.focus()
+    view.dom.scrollIntoView({ block: 'nearest' })
+  })
+  const edited = () => {
+    guide.edited()
+    clear('Edited · run again')
+  }
   function run() {
     if (button.textContent.includes('Stop')) {
       clear('Stopped')
@@ -234,6 +306,7 @@ function playground() {
     host.value = current.host || 'none'
     binding.value = current.select || ''
     settings()
+    guide.show(current.tour)
     $('#entry').textContent = current.path
     source?.destroy()
     source = editor(
@@ -258,25 +331,21 @@ function playground() {
     }
     file.replaceChildren()
     const names = Object.keys(project).filter((k) => k !== current.path)
-    const dir = current.path.split('/').slice(0, -1).join('/')
+    const direct = new Set()
+    for (const [, name] of current.source.matchAll(/(?:import|load)\s*\(\s*"([^"]+)"/g)) {
+      const path = new URL(name, 'https://local.invalid/' + current.path)
+      direct.add(path.origin === 'https://local.invalid' ? path.pathname.slice(1) : name)
+    }
     const priority = (k) =>
-      current.source.includes('"./' + k.slice(dir.length + (dir ? 1 : 0)) + '"') &&
-      k.startsWith(dir + '/')
-        ? 0
-        : k === 'review.ttl'
-          ? 1
-          : 2
+      k === current.tour.patch?.path ? 0 : direct.has(k) ? 1 : k === 'review.ttl' ? 2 : 3
     for (const key of names.sort((a, b) => priority(a) - priority(b))) add(file, key, key)
     dependency()
     $('#fixture').open = false
-    $('#hint').textContent =
-      current.note ||
-      {
-        review: 'Remove :logic from b1 in review.ttl to see which explanation disappears.',
-        scalar: 'Change x from 7 to 8 and run again.',
-        invalid: 'Replace true with an integer to satisfy the numeric operator.',
-      }[choose.value] ||
-      ''
+    $('#hint').textContent = current.call
+      ? current.call + ' · ' + current.note
+      : current.select
+        ? 'Binding selects ' + current.select + ' only. Clear it to evaluate the full module.'
+        : ''
     run()
   }
   function fromHash() {
@@ -300,6 +369,8 @@ function playground() {
       !choices[key]
     ) {
       choices[key] = visualExample(viz[1], Number(viz[2]), files)
+      const { states, ...tour } = window.catalog.diagrams[viz[1]]
+      choices[key].tour = { ...tour, result: states[Number(viz[2])] }
       add(choose, key, 'Diagram · ' + choices[key].label)
     }
     choose.value = Object.hasOwn(choices, key) ? key : 'review'
@@ -398,5 +469,5 @@ function snippet(box) {
   }
   button.onclick = run
 }
-if ($('#example')) playground()
+if ($('.lab #example')) playground()
 document.querySelectorAll('.snippet').forEach(snippet)

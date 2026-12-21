@@ -41,7 +41,7 @@ const forms = {
     'graph { facts }',
     'Group ground facts into an RDF graph. A graph literal has no unknown slots.',
     'data',
-    'record',
+    'reasoning/contracts.ebo',
   ],
   import: [
     'import(path)',

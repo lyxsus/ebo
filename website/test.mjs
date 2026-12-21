@@ -1,7 +1,9 @@
 import './build.mjs'
 import { builtins } from './builtins.mjs'
 import { scenes } from './visual-programs.mjs'
-import { files, demos } from './catalog.mjs'
+import { tryEdit } from './example-edits.mjs'
+import { expectedError } from './tours.mjs'
+import { files, demos, edits } from './catalog.mjs'
 import { execute } from './probe.mjs'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import assert from 'node:assert/strict'
@@ -56,7 +58,7 @@ let good = 0,
   bad = 0
 for (const [key, sample] of Object.entries(demos)) {
   const r = await execute({ ...sample, data: key === 'review' ? files['review.ttl'] : null })
-  if (key === 'invalid' || /^(invalid\/|queries\/remote|compiler\/processes)/.test(key)) {
+  if (expectedError(key)) {
     assert(r.error, key)
     bad++
   } else {
@@ -66,3 +68,20 @@ for (const [key, sample] of Object.entries(demos)) {
 }
 
 console.log(good + ' catalog successes and ' + bad + ' expected diagnostics')
+assert.equal(edits.length, Object.keys(demos).length)
+for (const [key, expect] of edits) {
+  const demo = demos[key]
+  const { project, source } = tryEdit(demo, files)
+  const result = await execute({
+    ...demo,
+    files: project,
+    source,
+    data: key === 'review' ? project['review.ttl'] : null,
+  })
+  assert(!result.trap && !result.error, key + ': ' + (result.error || result.trap))
+  assert(
+    ((result.output || '') + JSON.stringify(result)).replace(/\s+/g, ' ').includes(expect),
+    key + ' edited result should contain ' + expect,
+  )
+}
+console.log(edits.length + ' walkthrough edits checked against browser WASM')

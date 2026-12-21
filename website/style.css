@@ -1133,3 +1133,239 @@ summary,
     scroll-margin-top: 85px;
   }
 }
+.lab {
+  padding-top: 30px;
+}
+.lab-title {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.lab .lab-title h1 {
+  font-size: 42px;
+  margin: 5px 0 0;
+}
+.lab-title p {
+  font-size: 15px;
+  color: var(--muted);
+  margin: 0;
+}
+.lab-title a {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+.lab .toolbar {
+  margin: 19px 0 14px;
+}
+.toolbar label {
+  display: flex;
+  align-items: center;
+  font-weight: 650;
+  max-width: 100%;
+  min-width: 0;
+}
+.lab .toolbar select {
+  max-width: min(55vw, 390px);
+  font-size: 15px;
+  min-width: 0;
+  flex: auto;
+}
+.walk {
+  padding: 20px 24px;
+  background: var(--soft);
+  border-radius: 16px;
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.walk [hidden] {
+  display: none;
+}
+.walk h2 {
+  font:
+    500 31px/1.13 Newsreader,
+    Georgia,
+    serif;
+  letter-spacing: -0.03em;
+  margin: 2px 0 0;
+}
+.walk h3 {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+  margin: 0 0 7px;
+}
+.walk p {
+  margin: 5px 0 0;
+  max-width: 85ch;
+}
+.walk code {
+  font:
+    0.89em/1.5 JetBrains,
+    monospace;
+  color: var(--accent);
+}
+.walk-lead {
+  display: flex;
+  gap: 18px;
+  justify-content: space-between;
+  align-items: center;
+}
+.walk button,
+.walk a {
+  font:
+    650 14px/1.4 DMSans,
+    sans-serif;
+  color: var(--accent);
+}
+.walk button {
+  padding: 9px 15px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.walk button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.walk button span {
+  margin-left: 6px;
+}
+#walk-body:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 30px;
+  margin-top: 15px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  line-height: 1.62;
+}
+#diagnostic-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--kw);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+#edit-status:not(:empty) {
+  display: block;
+  font-size: 14px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.walk #apply-edit {
+  background: var(--ink);
+  color: var(--bg);
+  margin-top: 12px;
+}
+.walk #apply-edit:disabled {
+  opacity: 0.6;
+}
+.walk-edit a {
+  display: inline-block;
+  margin-top: 12px;
+}
+.lab .output details details {
+  padding: 6px 0;
+  margin: 0;
+  border: 0;
+}
+.lab .output details details summary {
+  font:
+    500 13px/1.65 JetBrains,
+    monospace;
+  color: var(--accent);
+}
+#inspect pre {
+  overflow-wrap: anywhere;
+}
+#inspect > details > details pre {
+  max-height: 400px;
+  overflow-y: auto;
+}
+.lab .editor .cm-content ::selection {
+  color: inherit;
+}
+@media (max-width: 930px) {
+  #walk-body:not([hidden]) {
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+  .walk-edit {
+    grid-column: 1/-1;
+  }
+  .lab-title p {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .lab {
+    padding-top: 20px;
+  }
+  .lab .lab-title h1 {
+    font-size: 32px;
+  }
+  .lab-title {
+    gap: 8px;
+  }
+  .lab .toolbar {
+    gap: 10px 15px;
+  }
+  .lab .toolbar select {
+    max-width: 100%;
+    width: 0;
+  }
+  .toolbar button:first-of-type {
+    margin-left: auto;
+  }
+  .walk {
+    padding: 16px;
+  }
+  .walk h2 {
+    font-size: 27px;
+  }
+  .walk-lead {
+    display: block;
+  }
+  .walk-lead p {
+    font-size: 15px;
+  }
+  .walk-lead button {
+    margin-top: 10px;
+  }
+  #walk-body:not([hidden]) {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .lab-title a {
+    font-size: 14px;
+  }
+}
+@media (max-width: 720px) {
+  .lab .toolbar label {
+    width: 100%;
+    gap: 10px;
+  }
+  .lab .toolbar select {
+    margin: 0;
+  }
+  .toolbar .optional {
+    display: none;
+  }
+  .lab .toolbar {
+    gap: 10px 16px;
+  }
+  .lab .toolbar .go {
+    padding: 10px 15px;
+  }
+}
+@media (max-width: 370px) {
+  .lab .toolbar {
+    gap: 8px;
+  }
+  .lab .toolbar .options-link {
+    font-size: 13px;
+  }
+}

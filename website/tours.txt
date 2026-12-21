@@ -1,0 +1,804 @@
+## record One person, six facts
+How many facts does one line about Bo contain? Follow the subject through the whole record.
+Each class after `:` gives Bo a type. The comma adds another value to the same property. A semicolon begins a new property, still about Bo.
+Look for six lines in the result. Two describe types, two identify employers and two identify topics. There is no implied pairing between the first employer and the first topic.
+Add `music` after `logic`. Only one new fact should appear. Which part of that line is the same as in the other topic facts?
+> topic graphs, logic ~~ topic graphs, logic, music ~~ 7 triples
+
+## review Why does Bo qualify twice?
+A program committee wants papers on graphs or logic. Can the same paper satisfy the request in two ways and still appear only once?
+Read `?r` as a reviewer, `?w` as a work and `?t` as a topic. Reusing `?t` connects the request to the paper. Only the first two names are returned. The topics survive in the evidence.
+The seven answers have nine witnesses, or ways to satisfy the question. Expand the two for Bo and b1. They agree about the author and differ on graphs versus logic. Both depend on the Fellow rule.
+In `review.ttl`, take logic off b1. The row stays because graphs still works. The total drops to eight witnesses. Remove graphs too and the row disappears.
+> :b1 :author :bo ; :topic :graphs, :logic ~~ :b1 :author :bo ; :topic :graphs ~~ "witnesses":8 ~~ review.ttl
+
+## scalar Can you trust the answer 42?
+This tiny program asks whether three times double seven equals 42. It also asks a second question behind the scenes. Did the compiler preserve the calculation?
+The compiler follows the reference from `twice` to `x`, even though `x` is defined later. It emits instructions, then a separate checker replays the evidence for those instructions.
+The answer is `true`. Expand Instructions to follow the operations, then Proof to see what justified the translation. Those are two views of the same calculation.
+Change seven to eight. The answer becomes `false` because 48 differs from 42. Verification still succeeds because the compiler translated the new question faithfully.
+> x = 7 ~~ x = 8 ~~ "value":false
+
+## invalid Diagnose a Boolean in a sum
+This program is deliberately broken. A value that answers a yes or no question has slipped into an addition.
+The definition `x = true` is legal. The problem surfaces when the compiler reaches `x + 3`. Both operands of this scalar addition must be integers. The compiler tracks the type through the name `x`.
+Look for `ExpectedInt` and a byte offset into the input. The following lines trace the compiler calls that raised the error.
+Use `4` for `x`. The program now produces the integer 7. Changing the second number alone could never repair the original mismatch.
+> true ~~ 4 ~~ "value":7
+
+## pool Why averaging averages fails
+Two machines process different numbers of tokens. Both know their local answer. How much should each answer count toward the final result?
+This input is JSON. The left shard has two active zeros and the right has one active one. All active tokens have the same score. The token with value 99 is masked out. The shared context identifies one attention calculation.
+Look for a mean near one third. Averaging the two local means equally would give one half. The merge keeps track of total weight, using a shared scale to handle the very large scores.
+Change the right value from 1 to 6. The new mean is 2. The masked token still contributes nothing, despite having the largest score.
+> "value": [1] ~~ "value": [6] ~~ "mean": [ 2
+
+## review.ebo Read a query as a program
+The reviewer inspector makes answers easy to browse. What does Ebo actually compute to produce them?
+Start at `rows`. It applies a pattern called `works` to `ctx`, a fixed view of the file with subclass inference enabled. The final `why` asks for evidence about a single row. It leaves the full set of answers available.
+The output lists three definitions followed by the explanation. Seven pairs have nine witnesses. Bo is a Fellow and qualifies through the subclass rule. Two different topics connect b1 to the request.
+Ask `why` about b2 instead. Only logic connects it to the request, so its explanation is shorter. The set of seven pairs stays the same.
+> w: b1 ~~ w: b2 ~~ why(?r = bo, ?w = b2)
+
+## data.ebo A complete dataset in one file
+A directory needs names in several languages, addresses, an itinerary and a record of who supplied a claim. Which details survive export?
+Read the fields about Bo first. `_:a` deliberately reuses the same address. The list records an ordered journey. The term inside `<<(…)>>` lets another record refer to a statement. The shapes and pending graphs have their own names.
+The dataset has 27 triples, two named graphs and six blank nodes. Compare the two exports. Look for the leading zero in `"01"` and the empty pending graph. In data mode the shape is stored, so nothing runs a validation.
+Give the pending graph its first fact. Its triple count increases by one while the number of named graphs stays at two.
+> graph pending {} ~~ graph pending { bo topic music. } ~~ 28 triples
+
+## data/identity When are two values the same?
+An office and a meeting place might be the same room. Two other rooms might simply share a floor. How do you say which is which?
+Using `_:room` twice links two fields to one unnamed resource. Each inline record creates a fresh resource, even when both have `floor 2`. Literal identity also includes spelling, language and datatype.
+Look for one repeated blank identifier and two other identifiers on the same floor. The integer spellings `"01"` and `"1"` survive separately. The duplicate topic appears only once because its entire triple is identical.
+Point the meeting place to a new blank node. There are now seven blank nodes. No floor or class is automatically copied to the new room.
+> meetingPlace _:room ~~ meetingPlace _:other ~~ 7 blank nodes
+
+## data/itinerary Visit the same station twice
+A train leaves Tbilisi, changes at Kutaisi and returns to Tbilisi. A set of station names would lose both the order and the return trip.
+Each stop is an event with its own time, linked to a station. The `visits` list orders those events. In the export, follow `rdf:first` to a stop and `rdf:rest` to the rest of the list, ending at `rdf:nil`.
+There are three stops and only two stations. The first and last stops refer to the same station. The contacts also demonstrate a nested list and the empty list.
+Swap the first two names in `visits`. Follow the first list cell again. The order changes while every timestamp and the number of triples stay fixed.
+> visits [outbound, transfer, returnLeg] ~~ visits [transfer, outbound, returnLeg] ~~ 32 triples
+
+## data/ontology Store a rule and a check
+What would it mean to say employees have employers, and separately to require an employer on every employee record?
+The ontology graph describes a relationship using an OWL restriction. The checks graph describes what a validator should look for. The staff graph supplies Bo’s record. Each graph can be used independently.
+The result is three graphs and 13 triples. There is no employer on Bo’s record. Reading the dataset preserves the restriction and the check without inventing a company or producing a validation report.
+Add an employer to Bo in the staff graph. The dataset grows by one fact. The separate question of whether West is a Company still needs evidence.
+> bo: Employee. ~~ bo: Employee { employer west }. ~~ 14 triples
+
+## data/program Describe a computation as data
+Imagine sending the definition of a square function to another machine so it can inspect what would be required to run it.
+The function points to its parameter and to a body called `product`. The body names multiplication and lists the same argument twice. The dependency and version describe what a future evaluator would need.
+The output contains 21 facts. The two argument positions survive because they are list entries. Reading the description gives you no numeric result and grants no permission to execute the dependency.
+Change the operator name to `add`. The exported description now represents doubling. Compare the argument list before and after. It still holds two references to `arg`.
+> operator multiply ~~ operator add ~~ urn:ebo:expr:1:add
+
+## data/sources Who said Bo works at West?
+Two sources agree about a job and an editor records a dispute about a different one. Can you preserve all three accounts without asserting the disputed claim?
+The directory and survey each assert the West job in a named graph. The claim records use `rdf::reifies` to refer to statements. The last record even refers to the act of describing another claim.
+Find both West assertions and the shared blank room. East appears inside a triple term. There is no standalone assertion that Bo works at East. The corrections graph is present and empty.
+Add the East job to corrections. The disputed claim stays intact and the dataset gains a separate assertion. A reader can now ask which graph backs that assertion.
+> graph corrections {} ~~ graph corrections { bo employer east. } ~~ 13 triples
+
+## expressions A definition can be a question
+Which integers square to nine? This file sketches several ways to talk about expressions. The playground selects `roots` so you can run one complete question in isolation.
+`?x in Int` limits the domain. The equality constrains the unknown. `solve` looks for values satisfying both conditions and checks the candidates against the original expression. None of the other sketches is needed to answer this binding.
+Both −3 and 3 survive. Keeping both matters because squaring loses the sign. Clearing the Binding field also asks Ebo to interpret the unrelated sketches, some of which need more context.
+Change the target to 10. The integer domain has no solution. A nearby decimal approximation would answer a different question.
+> ^ 2 == 9 ~~ ^ 2 == 10 ~~ 0 exact
+
+## invalid/binding A parameter or an unknown?
+The author wrote something that looks halfway between defining a function and solving for an input. The parser stops because those two tasks need different names.
+On the left of `=`, a function definition introduces a local parameter. A name with `?` is instead a variable you want Ebo to bind in a pattern or a constraint.
+Look for the message about a local name. Even a function that ignores its parameter must give it a legal name. For a question about an unknown you would use `==` inside a goal.
+Define `square(x) = x * x.` and call it with 3. Ebo can now evaluate a function with a known argument, returning 9.
+> square(?x) = 9. ~~ square(x) = x * x.\nsquare(3). ~~ 9
+
+## invalid/capture When does a dollar sign make sense?
+You want to use a value defined outside a pattern. What happens if you write the capture sign in an ordinary definition?
+Inside a pattern, `$outside` would bring in a value from the surrounding scope. Ordinary expressions already see local bindings by name. There is no pattern here for the capture to cross into.
+The parser reports the misplaced capture before it even asks whether `outside` has a value. Removing the sign alone would leave the name unexplained.
+Define `outside` as 12, then use it by its plain name. Both bindings now have the same integer value.
+> value = $outside. ~~ outside = 12.\nvalue = outside. ~~ value = 12
+
+## invalid/class-union Saying both versus saying either
+Suppose you know Bo is a Fellow or a Researcher. Can you assert that uncertainty by joining two class names in a fact?
+The class header is a way to assert individual type facts. The symbol `|` has a job in expressions that combine alternatives. Inserting it here would leave the reader guessing which facts the graph contains.
+The parser reaches the bar where the statement could already end. That is why you see a missing period diagnostic even though a period is visible at the end.
+If you actually know both facts, give them a vocabulary and use a comma. Two facts appear. This repair makes a stronger claim than the original uncertainty.
+> bo: Fellow | Researcher. ~~ :: = <urn:demo:>.\nbo: Fellow, Researcher. ~~ 2 triples
+
+## invalid/colon Where does the class name go?
+Bo is a researcher who works for a lab. The line looks readable to a person, but the punctuation leaves the role of Researcher unclear.
+After a subject, an ordinary name can be a property. Without the colon the parser starts reading Researcher as that property and looks for its object. The opening brace is where this interpretation breaks down.
+The diagnostic suggests adding a colon. Look one token before the highlighted position to see where the intended record turned into a different construction.
+Supply a vocabulary and put `:` after Bo. The result contains one type fact and one employer fact.
+> bo Researcher { employer lab }. ~~ :: = <urn:demo:>.\nbo: Researcher { employer lab }. ~~ 2 triples
+
+## invalid/comparison Bound an integer on both sides
+The mathematical shorthand for an interval puts an unknown between two comparisons. Ebo asks you to spell out what the two tests share.
+Each comparison produces a proposition. Reading from the left could turn the first comparison into an operand of the second. Explicit conjunction makes it clear that both tests apply to the same number.
+The parser flags the second comparison. There is no search yet. First write the two complete conditions, then decide which kind of value should satisfy them.
+Ask `solve` for an integer greater than 1 and less than 4. Only 2 and 3 fit. Read both endpoints carefully when you inspect the returned range.
+> answer = 1 < ?n < 4. ~~ answer = solve((?n in Int) & (1 < ?n) & (?n < 4)). ~~ answer
+
+## invalid/graph-hole A missing employer in a fact
+You want to find out where Bo works. The file tries to store that question in a graph as if the answer were already known.
+A graph stores concrete terms. A pattern is allowed to leave an opening for `?org` because matching will supply values from data later. Graphs and patterns can look similar inside the braces.
+The diagnostic points to the unknown in the object position. You can either provide a specific employer or change the kind of expression you are writing.
+Keep the unknown and make `g` a pattern returning `?org`. The result describes a reusable question. A match against actual data would be the next step.
+> g = graph { bo employer ?org. }. ~~ :: = <urn:demo:>.\ng = pattern(?org) { bo employer ?org. }. ~~ pattern(?org)
+
+## invalid/outputs A repeated name in a header
+Reusing a variable is how a join works. Why does the same spelling twice in this example cause an error?
+The header of a pattern names the columns in each answer. The body describes conditions on those columns. Repeating a name in the body asks for equal values. Repeating a header name gives two columns the same label.
+Look for `duplicate output ?r`. Ebo can tell that the answer shape is ambiguous before it reads a single record.
+Declare the column once. The pattern is valid even without any data to match against. It still requires every result to be a Person.
+> p = pattern(?r, ?r) { ?r: Person. }. ~~ :: = <urn:demo:>.\np = pattern(?r) { ?r: Person. }. ~~ pattern(?r)
+
+## invalid/separator Where does one property end?
+The intended record names an employer and a topic. Which mark makes that grouping unambiguous?
+Whitespace alone cannot tell a reader whether the next name is another value or a new property. A comma continues a value list. A semicolon gives the next name the role of a property.
+The error points to the start of `topic`, where the parser expected a separator or a closing brace. Adding a line break would leave the same problem.
+Give the names a vocabulary and put a semicolon after `lab`. Now the two properties produce one fact each.
+> bo { employer lab topic logic }. ~~ :: = <urn:demo:>.\nbo { employer lab; topic logic }. ~~ 2 triples
+
+## names/collisions Two libraries export Researcher
+If two modules use the same label, is it safe to choose the first one you imported? The answer depends on what the label names.
+The first merge combines a definition with a re-export of that very definition. The second introduces a different identifier from another vocabulary. `candidates` lets you inspect the possibilities before making a unique selection.
+Look at `origins` for a single value with two source paths. Then look at `conflict` for two values. The second identifier survives even though its local spelling is identical.
+Reverse the input order of the second merge. Both candidates are still there. A library cannot silently take precedence merely by appearing first.
+> [same, other] ~~ [other, same] ~~ elsewhere/Researcher
+
+## names/cycle-a Find the source of a circular import
+Two modules import one another. Can you use a name if following the imports brings you back to where you started?
+This file forwards `Fellow` from module B. B in turn forwards it from A, but also supplies a concrete identifier. The Binding field asks only for this name so unrelated computations in the same cycle can stay unevaluated.
+The result is one identifier ending in `people/Fellow`. Following the forwarding links again adds no new candidate. Try entering `strict` in Binding to see a calculation that really does need itself.
+Change the concrete identifier in cycle-b. The new value reaches A through the same forwarding link. The cycle itself has stayed intact.
+> /people/Fellow> ~~ /people/VisitingFellow> ~~ people/VisitingFellow ~~ names/cycle-b.ebo
+
+## names/cycle-b Ground one name in a cycle
+Start on the other side of the circular import. Which names in a module have enough information to resolve?
+The definition of `Fellow` supplies an identifier directly. The re-export brings that same identifier back around. In contrast, `openAlias` just refers from one file to the other and neither supplies a starting value.
+With `Fellow` selected there is a single answer. Enter `openAlias` in Binding to explore the missing starting point. Enter `strict` to see a different problem, a value that cannot finish computing.
+Change the identifier supplied here to VisitingFellow. The re-export leaves it unique because it still refers back to this same definition.
+> /people/Fellow> ~~ /people/VisitingFellow> ~~ people/VisitingFellow
+
+## names/defaults See exactly what a prefix adds
+A link looks right in the source, but the exported address is missing a slash. Where did the two words run together?
+An IRI vocabulary joins its base and the local name exactly as written. `::bo` explicitly selects the default vocabulary. Here the bare spelling `bo` points to the same person, so the repeated employer assertion collapses.
+Find four triples. The last one ends in `rootleaf`. Neither a slash nor a hash is inserted automatically. The `urn:tag:` example shows why inserting one separator everywhere would be surprising.
+Add a trailing slash to the base of `bare`. The last identifier now ends in `root/leaf` and the number of triples stays fixed.
+> example.org/root> ~~ example.org/root/> ~~ root/leaf
+
+## names/instances When do two unnamed rooms match?
+Two copies of a directory can describe the same arrangement without naming the same individual rooms. Can a join tell the difference?
+The two imports reuse one instance. `instantiate` makes an independent one. `isomorphic` asks whether the graphs have matching structure after a consistent renaming of blank nodes. The join asks whether the actual room identifiers agree.
+Both `same` and `shape` are true. The shared join finds one room. The independent join is empty because the unnamed rooms belong to different instances.
+Let `fresh` refer directly to `a`. The final join now succeeds as well. Nothing about the layout of the directory needed to change.
+> fresh = instantiate(a) ~~ fresh = a ~~ independent · 1 row
+
+## names/overview One selector, three kinds of names
+What do a class from another file, a lab identifier and a numerical function have in common? Each is selected from a named source.
+`people` is an imported module, `org` is a vocabulary and `math` is a library configured for Float32. The helper takes a namespace as an argument, so its caller chooses the implementation of addition.
+The vector length and the sum both happen to be 5. The two facts about Bo are separate from those calculations. Look at which occurrences of `::` name a value and which lead into a call.
+Replace the vector with 5 and 12. Its length becomes 13. The sum stays 5 because it reads neither vector component.
+> vec([3, 4]) ~~ vec([5, 12]) ~~ score = 13
+
+## names/people A module small enough to read
+A directory exports one class name and one fact about an office. What does another file receive when it imports this one?
+The `v` vocabulary supplies identifiers. `Researcher` binds one of them to an export. `directory` is a graph value that refers to an unnamed room. The class binding alone says nothing about whether Bo belongs to that class.
+Look for the full Researcher identifier, then the graph with one triple and one blank node. A caller can choose either definition without copying this file’s source.
+Also describe the room as a Room. The graph has two facts but still just one blank node because both occurrences use the same label.
+> v::office _:room. ~~ v::office _:room. _:room: v::Room. ~~ 2 triples
+
+## names/shadow Which Researcher did you mean?
+A function parameter, a local vocabulary and an imported module all offer something called Researcher. Can you still reach each one?
+Inside `member` the plain name refers to its argument. `::Researcher` explicitly asks for the default vocabulary. `people::Researcher` asks for the export from the other file. Outside the function the plain name has a different binding.
+Compare the three entries in `triple`. First comes the string you passed. Then come two identifiers with the same last word and different bases. The outer alias remains unchanged.
+Pass the word visitor instead of temporary. Only the first item in the list changes, making the extent of the local binding visible.
+> member("temporary") ~~ member("visitor") ~~ visitor
+
+## names/templates Choose a vocabulary at runtime
+Suppose an API version is an input. How can a program build the right names without hardcoding every version of every term?
+`members` constructs a base from a version string. `vocabulary` turns the base into a source of identifiers. In `ns::(local)` the parentheses say to evaluate the variable for the name. In `org::lab` the word lab is used literally.
+The dynamic and fixed lookups agree on the lab identifier. The versioned topic ends in `v2/logic`. Building these identifiers sends no requests to the addresses.
+Ask `members` for v3. Only the topic moves to the new vocabulary. Even the variable named `v2` can hold the new value, a good reason to choose descriptive names.
+> members("v2") ~~ members("v3") ~~ v3/logic
+
+## names/traversal Follow two paths to a city
+Bo has two employers, each with an office. What cities can you reach by following employer, address and city in that order?
+The unknowns `?org` and `?office` connect one step to the next. The pattern returns only `?city`. Using a pattern lets the same question handle no employers, one employer or several.
+You get Batumi and Tbilisi with one witness each. The final line chooses the graph to search. Vocabulary lookup by itself would have no way to choose that graph or return these two paths.
+Move the second office to Tbilisi. The result has one city with two witnesses. Both employers still lead somewhere even though their destinations now agree.
+> office2 city batumi ~~ office2 city tbilisi ~~ 1 row · 2 witnesses
+
+## queries/certain Same answer, different reasons
+Two copies of the review file disagree. One says b1 covers only graphs, the other only logic. Which answers would you be willing to publish without knowing which file is right?
+`map` asks the question once per snapshot. `intersectAll` keeps rows common to all the answers. In `keys` we hide the topic first. In `supports` the topic stays part of each row.
+Find Bo and b1 in `answers`, then look for them in `reasons`. The pair is certain across these two cases, but neither of its topics is. The two sets happen to have the same row count, so compare the actual rows.
+Make both copies retain only graphs for b1. Now the pair has a common explanation, and the number of shared topic rows rises from seven to eight.
+> onlyLogic = base - graph { b1 topic graphs. } ~~ onlyLogic = base - graph { b1 topic logic. } ~~ reasons · 8 rows
+
+## queries/closure Follow roads described in two vocabularies
+A map records roads but the traversal follows a property called next. How can the traversal find any destinations?
+The schema declares every road to be a next link. The snapshot derives those links first. `least` starts with no places and repeatedly adds the starting place and the destinations of known places until the set stops changing.
+Read the rounds for a, b and c. Each step beyond a needs the road and the schema rule. The disconnected loop at d is never reached. The final capacity question therefore needs room for at least three places.
+Disable inference. Now only the seed a is reachable through the requested property. No roads were deleted from the original graph.
+> infer: rdfsClosure ~~ infer: none ~~ visits = {a}
+
+## queries/dataset Query the parts of a dataset
+Can you ask about a room shared by two properties, the spelling of a number and a rule stored in a separate graph using the same query machinery?
+Start with the three snapshots. `facts` reads the default graph. `shapesView` reads the rules. `empty` selects a real graph that happens to contain nothing. Each match then chooses one of these views explicitly.
+The home and office agree on one unnamed place. `exact` matches the spelling 01 while `different` gets no row for 1. The target pattern finds a shape only in the shapes graph. Scroll to the last observation for evidence of the literal match.
+Use the original typed spelling as the input to `different`. It now returns Bo as well. Only the search term changed.
+> different = match(facts, number(1)) ~~ different = match(facts, number("01"^^xsd::integer)) ~~ different · 1 row
+
+## queries/hints Promise a type or require it?
+Cy opted in. Imagine the directory loses Cy’s Researcher record. Should the query hide Cy, or tell you it can no longer verify a promise?
+The first pattern promises a type for each person already selected by opt-in. `checkTypes` inspects that promise. The second pattern includes the type as a condition for selecting people in the first place.
+The first keeps four rows and reports Cy as unknown. The second has three rows. Losing proof of a type gives you no proof that the person is outside the class.
+Use the original snapshot as the trial. Both approaches now see four people. Compare Run checked on the original example to see how the host treats an unresolved promise.
+> trial = remove(ctx, graph { cy: Researcher. }) ~~ trial = ctx ~~ 4 rows
+
+## queries/library Build a query out of small pieces
+Several screens need different views of the same papers. How do you share the definition of relevant work without committing to a particular file?
+Read `evidence` as a join of four small questions. Shared reviewer, work and topic names connect them. `works` then keeps only the reviewer and work. The request itself arrives through the parameter `p`.
+At first only `authored` and `tags` print as pattern values. The other definitions are functions waiting for a request. Defining this library alone performs no file read.
+Add a call that loads the review file and applies `works(q)` with subclass inference. The same definitions now produce seven rows backed by nine witnesses.
+> works(p) = project(evidence(p), ?r, ?w). ~~ works(p) = project(evidence(p), ?r, ?w).\nmatch(snapshot(load("../review.ttl"), infer: subclass), works(q)). ~~ 7 rows · 9 witnesses
+
+## queries/live Keep an explanation current
+A paper loses one matching topic, then its last matching topic, then gets both back. When should a screen remove the row?
+`watch` keeps track of a query on a snapshot. Each `advance` receives the previous watch and the next snapshot. The history records both the visible keys and the witnesses supporting each key.
+Read the counts in order. Seven keys and nine witnesses become seven and eight, then six and seven, then seven and nine again. The first edit changes a proof while the row stays put. All four verification checks pass.
+Restore only logic in the final edit. The missing row returns, but it has a single reason now. Expect seven keys and eight witnesses at the end.
+> topic logic, graphs ~~ topic logic ~~ restored · positive watch · 7 keys · 8 witnesses
+
+## queries/recursion How far can you travel from a?
+A road map contains a loop between b and c, plus a road from d to itself. Does d count as reachable just because it can keep itself in a set?
+One step keeps the start a and follows one edge out of every known place. `least` builds the smallest set stable under this step. The last line asks for every set that would be stable.
+The smallest contains a, b and c. The solver also finds a larger stable set with d. Its self-loop explains how it can stay once included, but gives no route from a.
+Add a road from c to d. The smallest stable set now has all four places and the solver has only one solution.
+> c next b. ~~ c next b. c next d. ~~ reachable = {a, b, c, d}
+
+## queries/remote A missing policy is a real error
+The file points at a remote eligibility policy. What should a browser do if it cannot obtain the rules that decide who belongs on the list?
+The parser can read an import declaration without accessing the network. Before evaluation the linker must find the requested module in the files supplied by the host. The example URL deliberately has no matching project file.
+Expect a linking error giving the missing address. An empty shortlist would falsely suggest the policy ran and ruled everyone out.
+Replace the address with the bundled shortlist module and declare author and employer complete for its exclusions. The local policy can now return Bo and Eli.
+> "https://example.invalid/review/policy.ebo").\nctx = snapshot(load("../review.ttl"), infer: subclass). ~~ "./shortlist.ebo").\nctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]). ~~ 2 rows
+
+## queries/shortlist Pick reviewers without conflicts
+Who opted in, has at least two relevant papers, and is neither an author nor a colleague of one? All three tests affect the answer.
+`distinct: ?w` counts works. Two topics on one work still count once. The subtractions remove colleagues and authors. The snapshot explicitly promises complete author and employer information so those exclusions can be checked.
+Bo and Eli qualify. Cy has one work with two topics, so misses the threshold. Di has two works but shares an employer with the author. Compare the two `whyNot` explanations.
+Lower the threshold from two works to one. Cy joins the list. Di still fails the independent conflict check.
+> eligible(q, 2) ~~ eligible(q, 1) ~~ rows · 3 rows
+
+## queries/what-if Which rows would an edit change?
+Imagine correcting the topics of b1 without touching the original file. Which rows would change, and what would a simple row comparison miss?
+`remove` produces a new view each time. The query runs on all three. The intersection gives the common rows. Subtracting those from the union leaves rows found on just one side.
+The middle view has one fewer witness but still seven pairs. The last has six pairs. Only Bo and b1 appear in `changed`. The final explanation uses the middle view, where graphs still works.
+Compare the original to the middle view instead. The difference becomes empty even though a reason disappeared. That is when a view showing evidence needs a separate update.
+> agreement = before & after.\nchanged = (before | after) - agreement. ~~ agreement = before & middle.\nchanged = (before | middle) - agreement. ~~ changed · 0 rows
+
+## queries/witnesses One paper or two?
+A reviewer must understand graphs and logic. Does one paper have to demonstrate both skills, or could two different papers do the job?
+In `both` the join happens while `?w` is visible. The two tests must agree on one work. In `eitherWork` each projection hides the work before the join, leaving only the author in common.
+Bo and Cy pass the stricter reading. Di and Eli join them under the second reading. Notice five ways to support four reviewers because Bo can use more than one paper for logic.
+Add logic to Di’s graphs paper in the data file. Di can now satisfy the strict reading too. The broader list already included Di.
+> :d1 :author :di ; :topic :graphs . ~~ :d1 :author :di ; :topic :graphs, :logic . ~~ same · 3 rows ~~ review.ttl
+
+## reasoning/aliases Two names for one employer
+A directory has two names for the same company. Will a one-employer check see one value or two? That depends on the view the validator receives.
+Graph a lists West. Graph b lists West and Lab. Both carry a sameAs link. Materializing the rule consequences can expose both identifiers as values. Explicitly choosing canonical representatives can collapse them again.
+Read the four lists as pairs of results for a and b. The raw pair differs, both inferred checks fail, and both canonical checks pass. Removing West from the original inputs reveals a difference hidden by inference.
+Allow two identifiers. The previously failing checks now pass too. This changes the policy for every company, even those with no alias.
+> sh::maxCount 1 ~~ sh::maxCount 2 ~~ inferred = [true,true]
+
+## reasoning/anonymous Do two unnamed employers count as one?
+One record mentions a company. Another mentions two companies without giving either a name. Are the records interchangeable for everyone?
+Simple entailment can use the same company to satisfy both unnamed descriptions. Graph isomorphism instead looks for a one-to-one renaming of blank nodes. A SHACL count looks at the distinct values actually present in the graph.
+The first comparison succeeds and the second fails. Only the smaller graph passes the one-employer check. A replacement justified by the first comparison would change a validator’s answer.
+Raise the maximum to two. Both records pass this particular policy. Their structures are still different, as the isomorphism result shows.
+> sh::maxCount 1 ~~ sh::maxCount 2 ~~ 0 violations
+
+## reasoning/contracts Prove a record meets a type
+Bo’s record never literally says Researcher or that the lab is a Company. Can a function accept Bo as an employed researcher?
+Read `Employed` in parts. It needs a Researcher, one or more Company employers and an optional string email. The subclass rule supplies the first fact. The range of employer supplies the second. `at(ctx, …)` fixes which view must support the promise.
+The one matching row names Bo. In the proof, follow the derived Researcher and Company lines back to the schema and data statements. The call to `pick` carries its own type requirements.
+Remove the email. The job and the type proof survive because `String?` allows no value. Fewer facts now contribute to the proof.
+> ; email "bo@example.org" ~~  ~~ rows · 1 row
+
+## reasoning/existence Knowing there must be an employer
+The schema says an employee works for some company. Two companies are in the directory. Can we conclude that one of those particular companies employs Bo?
+The restriction describes existence. Naming West or Lab would add information the schema never gave us. The shape instead asks for an explicit employer value, and the query examines the stored facts with inference disabled.
+The report shows one missing value and the pattern finds no company. Those results are consistent with the existence requirement. They tell us what the directory can currently show.
+Add an explicit link from Bo to West. The validator now sees one employer and the query can return its name. The schema did not choose West for us.
+> bo: Employee. ~~ bo: Employee { employer west }. ~~ result · 1 row
+
+## reasoning/inference Turn an employment fact around
+The lab says it employs Bo. A client asks which researchers have the lab as their employer. Why does changing one setting produce a row?
+The OWL inverse declaration reverses the direction of employs. The domain of employer makes Bo a Fellow. The subclass rule then yields Researcher, and the range identifies the lab as an Organization.
+Compare `before` with `after`. RDFS alone leaves the first query empty. The OWL profile supplies the missing reverse link and the second query finds Bo. In `why` you can follow each step to its source.
+Record the link directly in the employer direction. The RDFS view can now answer as well. The need for a particular rule depended on how the data was written.
+> lab employs bo. ~~ bo employer lab. ~~ before · 1 row
+
+## reasoning/qualified Exactly one way to contact a reviewer
+A directory requires a company affiliation and exactly one contact method. Can someone with two employers pass while someone with two contact methods fails?
+The qualified minimum counts only employers that are Companies. The university does no harm if another employer qualifies. The `xone` list has a different job. Exactly one of its email and phone branches must succeed.
+Bo passes with West and an email. Cy’s company also qualifies but both contact branches succeed, so the report contains one violation. The number of employers is a distraction here.
+Remove Cy’s phone and leave the email. Each reviewer now has exactly one working contact branch. Expect both targets to pass.
+> phone "555"; email ~~ email ~~ 2 targets · 0 violations
+
+## reasoning/reports Turn validation errors into query rows
+You want to build a list of fields that need attention. How can a program read a validation report without scraping a human error message?
+`validate` compares the default graph with the named shapes graph. `reportGraph` exposes the findings as RDF. The final pattern follows the report to each issue and selects the affected person, property and constraint.
+The data lists two employers for Bo and the shape allows one. Look for Bo, employer and `MaxCountConstraintComponent` together in the single result row. Those values can feed another query.
+In the data file, remove the second employer. The rule still runs on Bo, but the report now contains no matching issues.
+> employer lab, west ~~ employer lab ~~ 0 rows ~~ data.ebo
+
+## reasoning/scoped The difference between passing and disappearing
+A report goes from a violation to a clean result. Did anyone fix the missing job, or did the check stop looking at the person?
+The file separates ontology, staff and checks. `joined` combines the first two and applies rules. `trial` makes a different change by removing Bo’s Employee type from the staff view. The policy targets just that class.
+Compare `errors`, `after` and `original`. The trial passes with zero targets. The original still reports the problem. No employer was supplied and no source file was overwritten.
+Keep Bo in the staff view for the second validation. The violation returns, making the target count a useful sanity check when reading a clean report.
+> after = validate(trial, policy) ~~ after = validate(people, policy) ~~ after · does not conform
+
+## reasoning/targets Why did inference create an error?
+A directory requires an email for every Researcher. It initially passes the check. After deriving one more type, exactly the same contact information fails.
+The policy selects people by class. The source has only an opt-in statement and a rule about who can opt in. The range rule adds Bo to the Researcher class when the view is materialized.
+The first report says zero targets. The second finds one person and one missing email. The email rule did not get stricter. The group it applies to became larger.
+Give Bo an email in the source. The raw check still selects nobody. The inferred check selects one person and reports no violation.
+> q optedIn bo. ~~ q optedIn bo. bo email "bo@example.org". ~~ 1 target · 0 violations
+
+## reasoning/variance Can a function replace another?
+A caller supplies records with one employer and accepts any result with at least one. What can a replacement function safely promise?
+`OneEmployer` is more specific than `SomeEmployer`. A replacement that accepts the broader input can handle every old call. A replacement returning exactly one company also satisfies the caller’s weaker demand on results.
+Both subtype checks are true. Notice the direction of the first comparison and then the input sides of the two arrows. The direction reverses for what the function accepts.
+Reverse the first comparison. A record with two employers would satisfy the broader type but violate the narrower one. The first check now returns false.
+> OneEmployer <: SomeEmployer. ~~ SomeEmployer <: OneEmployer. ~~ result = false
+
+## math/adjoint Is a transpose enough?
+You want to move a matrix across an inner product. For real numbers a transpose often does the job. What changes when the entries contain the imaginary unit?
+Compare `lhs` and `rhs`. The adjoint transposes the matrix and conjugates its complex entries. `plain` skips the conjugation. The later lines separately ask how to recover an input and how to send a sensitivity backward.
+The first two calculations agree at 2. A plain transpose gives 12. The solve recovers the original vector. An adjoint and an inverse answer different questions even when both exist.
+Use a matrix with real entries instead. Transposition and taking the adjoint now agree, even though the vectors themselves still have complex entries.
+> matrix([[i, 2], [1, i]]) ~~ matrix([[1, 2], [1, 1]]) ~~ plain =
+
+## math/binders Keep a free name free
+A formula says there exists an integer y different from an unknown x. Replace that unknown with a different unknown also called y. Have you accidentally asked whether y differs from itself?
+`substitute` keeps the local parameter of `exists` separate from a free variable. The encoded description uses `@0` for the bound slot and `?y` for the input still to be supplied. A round trip through RDF preserves the difference.
+The final comparison is true. Calling the local integer z in the expected formula changes how the formula reads, while leaving its meaning intact.
+Change only the free name in the expected expression to `?other`. The comparison now fails. Local names can be renamed consistently, whereas changing a free name changes the interface.
+> z => ?y != z ~~ z => ?other != z ~~ result = false
+
+## math/constraints Run a square in either direction
+A square operation usually takes one input and returns one output. What if you know the output instead? The same relation describes both questions.
+`Square` names two integer slots and one equation. The first search fixes the input, the second fixes the output, and the third adds a sign constraint. Later examples swap two names simultaneously and solve two linear equations separately.
+Three leads to nine. Nine leads to both −3 and 3. Restricting the sign leaves 3. At the end, an even number cannot equal 1, so the second integer equation has no solution.
+Ask the restricted question for a negative input instead. The backward search still has two answers, but the restricted one now keeps −3.
+> (?x > 0) ~~ (?x < 0) ~~ ?x = -3
+
+## math/contraction Count paths through a paper
+How many links connect each reviewer to each topic? A paper can be the middle step in a graph query or the shared axis of two matrices.
+The first matrix links reviewers to papers. The second links papers to topics. Boolean contraction asks whether any path exists. Natural-number contraction counts the paths. The provenance version also tracks the supporting records.
+Bo’s first row is 1 and 2. Its sum of 3 counts topic matches across two papers. `sameCounts` compares two ways to compute the matrix on the declared reviewers. The unrestricted pattern can also see Ada outside that list.
+Remove logic from b1 in the review file. Bo’s total falls to two. Both calculation routes still agree because they read the same changed snapshot.
+> :b1 :author :bo ; :topic :graphs, :logic ~~ :b1 :author :bo ; :topic :graphs ~~ counts = [2,2,2,2] ~~ review.ttl
+
+## math/domains What is half of one?
+Try solving the very same equation in three number systems. The choice of allowed numbers determines which answers are meaningful.
+`half` asks what you can double to get one. Integers leave a gap. Rationals include exact fractions. In `GF(5)`, numbers wrap modulo five, so doubling 3 gives 6, which is equivalent to 1.
+Expect no integer, the fraction 1/2 and the field element 3. The last two questions use the same idea for the square root of −1. The complex domain admits both i and −i.
+Use the field with seven elements. Its answer is 4 because 8 leaves a remainder of 1 when divided by 7. The rational calculation is unchanged.
+> GF(5) ~~ GF(7) ~~ ?x = 4
+
+## math/exchange Send a function without running it
+A receiving program needs to inspect a formula and know what it depends on before deciding whether to run it. What has to travel with the formula?
+The parameter `x` will be supplied later. The multiplier `scale` comes from outside the function. `encode` captures a concrete value for it, then `decode` reads the RDF description. The last line reads a different description from a file.
+Look for `@0` in the formula and `scale` under captures. They have different roles. Neither description has been applied to an argument, so the result contains no computed function value.
+Encode a scale of 5 instead of 3. The capture changes and the expression still refers to the same named slot. The separate square description stays untouched.
+> scale: 3 ~~ scale: 5 ~~ "scale":"5"
+
+## math/logic Build implication from comparisons
+Could we recover a familiar logical rule just by asking when two small functions behave alike? With only two Boolean inputs, we can check both cases.
+Comparing the identity function with itself gives true. Comparing it with a function that always succeeds gives false. `both` compares a pair with two true values. `entails` asks whether requiring both leaves the first value unchanged.
+The final list reads true, true, false, true in the order written. The one failure is a true premise followed by a false conclusion. The trace shows which finite inputs were checked.
+Reverse the two arguments of `both` and compare with the conclusion instead. The failure moves to the second position. You are now testing the opposite implication.
+> entails(p, q) = both(p, q) == p. ~~ entails(p, q) = both(q, p) == q. ~~ truth = [true,false,true,true]
+
+## math/matrix Recover weights from scores
+Four reviewers received scores. If you know their topic counts, can you recover the two weights that produced those scores?
+The first row counts one graphs and two logic matches. The remaining rows are identical. `forward` applies known weights. The three calls to `solve` then ask for weights from a complete, a reduced and an inconsistent set of observations.
+The first target determines 1 and 2 uniquely. Removing the distinctive first row leaves only the sum of the weights known. Asking identical rows to produce different scores gives a contradiction.
+Change the last target from 4 to 3. The binding still has the name `impossible`, but the system now has a unique solution. Inspect the data before trusting a label.
+> vec([5, 3, 3, 4]) ~~ vec([5, 3, 3, 3]) ~~ impossible · unique
+
+## math/open Find the policy threshold
+Instead of asking who meets a cutoff, ask which cutoff would explain two decisions. The first applicant with two works should pass. The second with one should fail.
+The function `AtLeast` takes a threshold and returns a test. `eligible` applies that test to a position in the list, starting at zero. In the solve call the threshold itself is the unknown.
+The first applicant imposes an upper bound of 2 and the second a lower bound of 2, giving one answer. Excluding everyone allows every integer from 3 upward, so Ebo returns a range.
+Give the first applicant four works. The observation now permits several thresholds. Excluding everyone also requires a higher cutoff, starting at 5.
+> works = [2, 1, 2, 2] ~~ works = [4, 1, 2, 2] ~~ ?n >= 5
+
+## math/reduction Keep the part you cannot finish
+A calculation depends on two inputs, but only one has arrived. How much useful work can you do without guessing the other?
+The square of `?x` is reused twice. Supply 3 and both uses reduce to 9, leaving an expression containing `?y`. Supplying 4 finishes the job. The last two lines test whether a tempting simplification is always safe.
+Find `18 + ?y` and the final answer 22. The guarded ratio is valid for nonzero rationals. Dropping the guard brings zero back into scope, where division by zero cannot justify an answer of 1.
+Supply 5 for x. Both uses change together, making the unfinished expression 50 plus y and the completed answer 54.
+> reduce(total, x: 3) ~~ reduce(total, x: 5) ~~ answer = 54
+
+## math/search Found one or found them all?
+There are three choices for x and three for y. How much of that grid must you check before claiming you know all the pairs whose product is six?
+`witness` can stop at the first solution. `solve` must account for the full search space. A budget of eight is short of the nine combinations. The later cubic question shows how explicit bounds can turn an open problem into a finite one.
+Look for the first pair, the exhausted search, then both ordered pairs in the complete result. Further down, the bounded cube has the single solution 2. Verifying a proposed value is a separate task.
+Give the first full search all nine checks. It can establish completeness immediately. The two valid pairs have stayed the same.
+> solve(goal, budget: 8) ~~ solve(goal, budget: 9) ~~ small · finite
+
+## binary/controller Read a packed controller
+A controller keeps two small state numbers. For each event it returns a new state and four instructions. How much of the code actually runs in this example?
+Skip past the arrays to `kernel`. `advance` reads a state from each bank, and `order` joins the two instruction pairs. The last line probes one input. The helper for applying a whole instruction sequence is defined but unused.
+At state zero with event zero, look at the end of `test` for the next state [0, 1] and instructions [2, 3, 0, 3]. The two-bit states take 8 bytes, and the three-bit orders take 24.
+Keep the start state and request event one. The lookup now selects a different column. Compare the last two arrays to the first row of each bank.
+> kernel([0,0],0) ~~ kernel([0,0],1) ~~ [[1,0],[5,2,5,2]]
+
+## binary/tensors Four numbers in a single byte
+Four unsigned two-bit values fit exactly in one byte. Does writing out the four numbers give you the same tensor as reading the packed byte?
+Compare `small`, built from nested lists, with `same`, which interprets Base64 bytes under a declared shape. The row, column and repeated index examples each select something different. `toList` makes the shapes easy to read.
+The single byte is e4 in hexadecimal. The second row is [2, 3]. The first column keeps a length-one axis. The last pair, −4 and 3, shows the endpoints of a signed three-bit value.
+Select row zero instead. The first list in `test` becomes [0, 1]. The packed byte and the repeated selection stay unchanged because indexing leaves the tensor intact.
+> row = small[1] ~~ row = small[0] ~~ test = [[0,1]
+
+## ui/assignment Keep a shortlist honest
+Two people appear in a reviewer picker. Then one paper is corrected. How should the next list differ, even if the host has no ranking model?
+The imported policy asks for two distinct qualifying works and excludes conflicts. `cards` turns the resulting people into entries. `rankCards` can reorder those entries. Without a model it uses a stable order based on their keys.
+The first list has Bo and Eli. Removing the only topic from b2 leaves just Eli. The key comparison keeps Eli’s identity even though Eli moves up a position. The explanations separate Cy’s missing paper from Di’s conflict.
+Remove logic from b1 instead. It still has graphs and b2 still has logic. Bo keeps two works, so the second list also contains two people.
+> b2 topic logic ~~ b1 topic logic ~~ viewNext · 2 eligible
+
+## ui/cards Follow a card when its rank changes
+A user focuses the second result and a score update moves it to first place. Which part of the card tells the interface where focus should go?
+The two named graphs describe separate renderings. The record identifiers, revisions, ranks and scores can all change. The list `[q, bo]` identifies the same request and reviewer in both graphs. The nested action records which revision the user saw.
+Read the two key lists in the dataset export. Their list cells have different blank identifiers, but the ordered values agree. The action is only a description in this mode. Nothing has been submitted.
+Change the second score from 0.81 to 0.91. The score changes independently of the key and rank. A live interface would have to decide separately whether to reorder.
+> score 0.81 ~~ score 0.91 ~~ 0.91
+
+## ui/hypotheses A prediction is still a proposal
+A model suggests that Bo works for West. How can a directory display that suggestion without treating it as verified data?
+Follow the three graph names. The first contains an asserted type. The second describes a proposed triple, its confidence, model and source revision. The third has room for approved statements. The triple term is what the suggestion is about.
+The export has six triples and three named graphs. The employer statement occurs inside a term. There is no employer assertion in the approved graph, which remains empty.
+Raise the confidence to 0.99. The new number is visible in the suggestion. It still grants no approval, so the other two graphs stay untouched.
+> confidence 0.81 ~~ confidence 0.99 ~~ 0.99
+
+## ui/live Keep a ranked view in sync
+Follow Bo across six versions of a reviewer picker. Why can losing one topic improve a score while losing another removes Bo entirely?
+Read the `s` definitions for edits, the `w` definitions for eligibility and the `f` definitions for topic counts. Each view joins a policy and features from the same revision. The live ranker subtracts logic matches from graphs matches.
+The eligible counts are 2, 2, 1, 2, 1 and 2. Bo first loses a logic match and rises. Later a missing paper and a shared employer independently exclude Bo. A selection made on the first view fails its later check.
+Add an unrelated employer at revision four instead of the author’s lab. Bo stays eligible there. Compare the history and the explanation about that revision.
+> bo employer lab. ~~ bo employer east. ~~ history[4] · 2 eligible
+
+## ui/review Recheck before accepting a click
+A user picked Bo when two relevant papers were visible. Before the action finishes, the second paper loses its only qualifying topic. Is the old choice still valid?
+`selectCard` records the logical key and the view that produced it. `diff` compares two result sets. `recheck` asks whether the earlier choice still works against the changed data. This small policy counts works and leaves conflict checks for a separate example.
+Look for Bo in the removed list and `accepted` set to false. Two topics on b1 do not compensate for the loss of b2, since the policy counts distinct works.
+Try rechecking against the original snapshot. The same choice now passes. This is why the snapshot you pass to the check matters, even for an unchanged key.
+> recheck(selected, changed) ~~ recheck(selected, ctx) ~~ "accepted":true
+
+## ref/bytes Read a byte buffer as a table
+A client sends four bytes encoded as text. Can two spellings describe the same data, and can you choose a table shape after decoding them?
+`hex` and `base64` decode two strings. `tensor` interprets the bytes as a 2 by 2 table of unsigned eight-bit values. `reshape` changes its view to one dimension. `gather` selects columns in the order you request.
+The two byte values compare equal. The flattened slice starts with 0 and 1. The columns come out in reverse order, so the first row reads 1 then 0. The byte count stays four.
+Request the first column twice. Both result columns now contain the same values. Repeating an index is legal and leaves the original bytes available.
+> gather(rows, [1, 0], 1) ~~ gather(rows, [0, 0], 1) ~~ [[0,0],[2,2]]
+
+## ref/axes Give a table meaningful axes
+Ada and Bo borrow books on maps and music. If you only kept four numbers, how would you know which count belongs to which reader?
+One axis names the two readers. Another names the subjects. `weighted` binds the ordered names to the cells and specifies natural-number counts. `rowSums` adds across the subjects for each reader.
+Ada has two maps books and one music book, giving three. Bo has four music books and no maps books, giving four. The separate precision binding illustrates an explicit floating-point conversion.
+Give Bo one maps book. Bo’s total becomes five while Ada’s stays three. The named axes stay in the same order.
+> [0, 4] ~~ [1, 4] ~~ counts = [3,5]
+
+## ref/clauses Prove a three-hop shortcut
+A reachability rule already turns two consecutive links into one. Can we safely introduce a direct shortcut for three consecutive links?
+The first rule joins on the middle point y. The proposed shortcut joins twice. `proveRule` tries to derive the shortcut under the original theory. `claimOf` exposes the statement being justified. `verifyRule` checks the evidence for that specific statement.
+Look for `valid = true`. One use of the original rule covers two links, and a second extends the result over the third link. No sample road network was needed.
+Rename the last variable consistently from w to end. The proof is rebuilt for the renamed statement and still checks. The way the links connect has stayed the same.
+> [?z, p, ?w]], [?x, p, ?w] ~~ [?z, p, ?end]], [?x, p, ?end] ~~ valid = true
+
+## ref/discovered Separate fitting from proving
+Several paths through a training graph look like good explanations for its labels. Which ones follow from the rules you actually trust?
+The theory knows how types travel up a subclass link and how a type implies membership. The templates allow paths of increasing length. The training graph also contains tempting alias and near links that the theory never declared reliable.
+Find the search summary before reading individual proposals. Here 30 candidates are checked and four proved. `ruleResults` exposes their claims so you can inspect the predicates in a successful path.
+Keep only the shortest template. The search has fewer paths to propose and only the direct type rule can be proved. A missing longer proof can be a limitation of the search space.
+> label, templates) ~~ label, [rule([[?x, ?p, ?a]], [?x, member, ?a])]) ~~ "proved":1
+
+## ref/train Inspect one learning step
+A model scores four reviewers. How do you tell whether a small adjustment brought those scores closer to four target values?
+`scoreFrame` attaches keys to scores. `keyed` uses the same keys for the targets, preventing a target from being compared to the wrong reviewer. `trainFrame` takes one step of size 1/32. The two loss calls examine the same step.
+The reported loss drops from 10.5 to 3.1171875. This is a measurement on these four examples. It says nothing yet about how the model will score a new reviewer.
+Halve the learning rate. The loss starts at the same value and falls by a smaller amount on this batch. Compare the second number to the original.
+> 1 / 32 ~~ 1 / 64 ~~ 0.015625
+
+## ref/numbers Calculate a basket total
+Three prices determine a total, an average and a delivery charge. Which operations transform every item, and which ones produce a single answer?
+`map` applies the doubling function to each price. `sum` and `mean` combine the original prices. `at` uses zero for the first position. The shipping condition tests whether the original total is strictly above ten.
+The total is 14 and the exact average is 14/3. The doubled list is an independent result. Shipping is free. Compare the two forms of `max` for a list and for two separate arguments.
+Lower the last price to 4. The new total is exactly 10. Because the test uses a strict comparison, shipping now costs 2.
+> [2, 4, 8] ~~ [2, 4, 4] ~~ shipping = 2
+
+## ref/objects Ask for all the values of a property
+An application wants Bo’s employers. Must it construct a full pattern just to read one field?
+`objects` takes a graph, a subject and a property. It follows that one property from that subject and returns the distinct terms at the other ends. No variable names or joins are needed.
+The answer contains both Lab and West. Read it as a set. The first value printed has no special status, so a form that needs just one employer would require a policy for choosing.
+Add Lab again. The number of employers stays at two because repeating the exact same fact adds no new term.
+> employer lab, west ~~ employer lab, west, lab ~~ employers = {lab, west}
+
+## neural/attention The missing number in an average
+Two sites report attention outputs of 2 and 8. Is the combined answer 5? You need one more piece of information from each site to decide.
+`meanOf` weights the values with exponentiated scores. `discoverPool` looks for a summary it can merge. The last two lines use explicit weights so you can see the ambiguity without reading the search trace.
+Equal weight gives 5. With three times as much weight on the left the answer is 3.5. The verified summary needs one extra scalar for this forward calculation. It says nothing yet about training.
+Give the right site three times the weight instead. The answer moves to 6.5 even though neither local mean changed.
+> merge(3, left, 1, right) ~~ merge(1, left, 3, right) ~~ moreLeft = 6.5
+
+## neural/axes When matching lengths mislead
+Two lists both contain a graphs value and a logic value, but the senders chose opposite orders. Can you spot the wrong score by its magnitude alone?
+`values` discards the labels. The first dot product therefore multiplies the first positions together regardless of their names. `align` rearranges the incoming values to match the feature keys before multiplication.
+The unchecked answer is 4. Matching graphs with graphs and logic with logic gives 1 × 1 + 2 × 2, or 5. Both results are ordinary numbers. Only the labels reveal the error.
+Send the same values in the same order as the receiver. The unchecked answer becomes 5 too. The aligned answer stays correct under either order.
+> keyed([logic, graphs], [2, 1]) ~~ keyed([graphs, logic], [1, 2]) ~~ unchecked = 5
+
+## neural/backward Equal outputs, different gradients
+Two functions return zero on every test input. Can a compiler replace one with the other in a learning loop?
+`stopGradient` preserves the value of its argument but stops sensitivity flowing through that occurrence. In `f` only the first x contributes to the derivative. In `g` both occurrences contribute with opposite signs.
+The forward lists agree. The backward lists contain ones for the first function and zeros for the second. `checkTraining` rejects the replacement because a training step can observe that difference.
+Let both occurrences in f carry gradients. Both derivatives become zero and the comparison accepts them on the supplied inputs. That check only covers these probes.
+> x - stopGradient(x) ~~ x - x ~~ "accepted":true
+
+## neural/device From graph matches to a learning step
+Can a model score a graph directly and tell you which features mattered? This example follows one batch from a query to an updated model on the browser CPU.
+The feature pattern connects reviewers and topics through papers. The scorer weights graphs by one and logic by two. `graphPullback` sends supplied sensitivities backward to features and model parameters. Training uses its own error against keyed targets.
+Look for scores 5, 3, 3, 3. The supplied backward signal gives parameter sensitivities 10, 11, 10. The training step separately reduces loss from 10.5 to about 3.12.
+Send sensitivity only through Bo by using [1, 0, 0, 0]. The parameter sensitivities now reflect Bo’s two feature counts and the bias. The training targets have stayed fixed.
+> [1, 2, 3, 4] ~~ [1, 0, 0, 0] ~~ dw = [[1.0,2.0,1.0]]
+
+## neural/edits When should a model recompute?
+One topic disappears from a paper that still matches the request. Can you safely reuse the old feature table because the list of papers looks the same?
+The watches report changes to reviewer and work pairs. `lower` counts matches per reviewer and topic in each of the three snapshots. Those counts observe more than the pair list. This program builds the inputs without calling a scorer.
+Bo’s row changes from [1, 2] to [1, 1] and then [0, 1]. With weights 1 and 2 those inputs would score 5, 3 and 2. The first change already matters while the watch still has seven keys.
+Delete graphs first in the imported live query. The middle row for Bo now has zero graphs and two logic matches. The projected key count still hides the difference.
+> b1 topic logic. ~~ b1 topic graphs. ~~ 7 keys · 8 witnesses ~~ queries/live.ebo
+
+## neural/fit Take three steps without losing the first
+One update moves a model toward the targets. What happens if you keep going, and can you still inspect the original scores?
+The imported batch supplies the first revision. Each call to `continueTraining` uses the updated scores to obtain the right keys for the next targets. The function returns a new revision, leaving the earlier one available.
+Read `losses` in order, from 10.5 to about 3.12, 0.93 and 0.28. Compare `original` and `fitted`. The repeated improvement describes the same four examples, so it cannot show how the model handles unfamiliar data.
+Halve the rate in the local helper. The imported first step stays exactly the same. The second and third now move a shorter distance.
+> 1 / 32 ~~ 1 / 64 ~~ learning rate 0.015625
+
+## neural/frame What travels with a tensor?
+Imagine receiving eight numbers without any labels. Which reviewer is first, what do the two columns mean and where would you send a gradient?
+The frame pairs reviewer and topic axes with dimensions, a mask, an element type and the values. Its model revision and snapshot identify the calculation. The return path points back to this specific forward frame.
+The result is a dataset of 69 triples. The RDF lists preserve the order of rows and columns. Data mode describes the message alone, so you will see no predictions.
+Set the last mask entry to false. The row and its values still exist. The message now tells a consumer to treat that row as inactive, while keeping the positions of the other reviewers intact.
+> [true, true, true, true] ~~ [true, true, true, false] ~~ false
+
+## neural/merge Compare a compiled merge with its fallback
+An optimizer finds a shorter message for weighted means. What happens if you give it too little search depth to rediscover that message?
+The first plan can send summaries. The second has depth zero, so execution uses the direct calculation. Each input triple contains a token identifier, an already positive weight and a value. The output is checked against those inputs.
+The weighted sum is 14 and the total weight is 4. Both routes give exactly 7/2. Look for executed beside one plan and fallback beside the other. Both verification checks succeed.
+Raise the last token’s value from 8 to 10. Now the two paths give 4. The failed search for a short representation still leaves a working calculation.
+> [c, 1, 8] ~~ [c, 1, 10] ~~ exact = 4
+
+## neural/messages Scores, gradients and a suggested fact
+A model reads an RDF frame, reports scores and suggests a job for Bo. Which outputs can already be used as facts?
+The frame lists two topic counts per reviewer. The bundled scorer gives graphs one point and logic two. The backward call routes sensitivities to inputs and weights. `propose` separately describes a possible employer assertion.
+Read `scores` for 5, 3, 3, 3. Then look at `dx` and `dw` for the effect of the incoming signal. The employer pattern finds zero rows. A statement mentioned by the proposal still needs an assertion before it can match.
+Send zero sensitivities for all four scores. The gradients fall to zero. Predictions stay unchanged because the backward signal is separate from the forward inputs.
+> [1, 2, 3, 4] ~~ [0, 0, 0, 0] ~~ dw = [[0.0,0.0,0.0]]
+
+## neural/rounding Where did the extra weight go?
+Two equal scores should count twice as much as one. How can a mathematically correct way of storing that information produce the wrong answer?
+The common score is 16,777,216. Adding log of two should distinguish the left contribution from the right. At this magnitude the Float32 conversion rounds both stored numbers to the same value. The shifted calculation keeps the factor two visible.
+The decoded share is one half. The shifted result is close to one third, as required for one out of three equally weighted items. Compare `left` and `right` to see exactly where the distinction vanished.
+Set the common score to zero. The two stored numbers are distinguishable again and the decoded share comes close to one third.
+> s = 16777216 ~~ s = 0 ~~ decoded = 0.333
+
+## neural/routing Send identical rows once
+Three reviewers have identical feature rows. You could send that row once, but what should happen to the three separate signals coming back?
+The route tells `gather` which of two transmitted rows belongs at each of four positions. On the return journey `scatterAdd` accumulates all contributions to each original row. It must remember every use.
+The reconstructed table matches `full`. The second transmitted row was used three times. Its return value is 2 + 3 + 4, so the two entries of `back` are 1 and 9.
+Set the last incoming signal to zero. The second accumulated value falls to 5. The forward table stays unchanged.
+> incoming = [1, 2, 3, 4] ~~ incoming = [1, 2, 3, 0] ~~ back = [1,5]
+
+## neural/shared-choice Draw once, use twice
+Toss a coin to choose a function. One coin chooses between keeping and flipping a bit. Another chooses between always returning zero and always returning one. Can you tell which coin was used?
+Start at zero. A single call gives a fair bit in either case. Reuse the first function twice and both keeping and double flipping return zero. A constant function still returns its original constant. Sharing the draw is the key.
+The one-call averages are both 1/2. The two-call answers are 0 and 1/2. The extra correlation also separates them. The final search finds a third linear coordinate for this two-symbol consumer.
+Start the repeated call at one instead. Keeping or flipping twice now returns one, while the constants still average to a half. The single-call question stays as written.
+> twice(f)(0)).\nextra ~~ twice(f)(1)).\nextra ~~ twoCalls = [1,"1/2"]
+
+## neural/stable Combine very large scores
+Computing an exponential of 1000 directly is a poor way to work out a ratio. How can you keep the relative weights without forming such large numbers?
+Subtract the largest log score before exponentiating. The largest exponential becomes one. `finish` computes a weighted mean using those smaller numbers and adds the shared scale back when reporting the combined log weight.
+With equal masses the mean of 2 and 8 is 5. The first result is about 1000.693, the original peak plus the log of two. These two output positions have different units.
+Give the left pool two equal scores instead of one. Its mass doubles and the combined mean moves to approximately 4. Neither local value changed.
+> logMass([1000]), 2 ~~ logMass([1000, 1000]), 2 ~~ 1001.098
+
+## neural/top-two Which value belongs to the winning score?
+Two sites report the same list of scores and the same local mean. Is that enough to reconstruct the mean of the top two items after a merge?
+The two alternatives swap which value is paired with score 4. The other shard contributes scores 3 and 2 with zero values. In the combined ranking, only the original score 4 and the new score 3 survive.
+The first merged mean is 1/2 and the second is zero. A message that loses the link between a score and its value cannot distinguish these cases. The comparison returns an explicit counterexample.
+Give the winning item on the other shard a value of one. Both means increase by a half, so their difference survives the edit.
+> shard([3, 2], [0, 0]) ~~ shard([3, 2], [1, 0]) ~~ y = 1/2
+
+## logic/compiler A compiler built from rules
+What if the job of choosing an instruction were a query about a typed syntax node? This module defines such a compiler for a small scalar language.
+`select` matches a kind and a type before choosing an operation. `wire` connects that operation to its inputs. The module combines the emission rules with the typing theory, then attempts to prove a shortcut for integer literals.
+Look at `base`, `proof` and `plan`. The plan records the theory it can fall back to. Defining `build` and `check` makes those functions available. No target program has run yet.
+Ask the compiler to check and execute the source string `6 * 7.`. The verified artifact now has a use, and the last result is 42.
+> plan = extend(base, proof). ~~ plan = extend(base, proof).\ncomputed = executeCode(check("6 * 7.")). ~~ computed = 42
+
+## logic/discovery Test a rule on unfamiliar data
+A shortcut can match every training example for the wrong reason. What stops an alias that happens to agree with a class from turning into a general law?
+The supplied templates propose paths to membership. The base theory justifies type inheritance. After search, the program compares the original and extended plans on a separate graph with misleading links. It also tries to prove a deliberately bad rule.
+The search proposes 30 rules and proves four, including one already present. Look for `agree` and `checked`. The bad alias rule provides a contrast between a refutation and the unresolved attempt with a zero budget.
+Give the final attempt the usual search budget. It can now reach the same negative conclusion as `refuted`. A missing proof at zero budget said much less.
+> proveRule(base, falseRule, budget: 0) ~~ proveRule(base, falseRule) ~~ refuted
+
+## logic/emit Query the compiler’s instructions
+What does a compiled program look like before it becomes executable code? This program makes its own instruction graph available to ordinary patterns.
+`parseSource` turns the quoted program into syntax. The imported compiler derives instruction facts. Three queries inspect operations and types, binary connections, and the result node. The last two lines independently check the assembled code against the text and run it.
+Find nine instruction rows, three rows of paired operands and a single result node. The checked calculation produces true. The quoted source appears twice because the verifier must know which program it should accept.
+Change the instruction query to return only the operation. Repeated operations collapse into fewer rows with multiple witnesses. The actual compiled code still has nine instructions.
+> instructions = match(code, pattern(?n, ?op, ?sort) ~~ instructions = match(code, pattern(?op) ~~ answer = true
+
+## logic/rdfs Write a small inference library
+If a class is a subclass of another class, what exactly lets you move a person from the first class into the second?
+Each rule lists required triples and a conclusion. In `inherit`, the shared variable for the class connects the type fact to the subclass edge. Domain, range and property lifting follow the same format. A helper builds two transitivity rules.
+Inspect `subclass` for a theory containing just inheritance and `closure` for the larger set of six rules. This example defines a selected set of rules. It does not automatically apply them to a dataset.
+Supply a graph where a member of A should also be a member of B. The new derivation starts with two statements and gains the inherited type.
+> closure = theory(rules). ~~ closure = theory(rules).\ntrial = infer(snapshot(graph { <urn:bo>: <urn:A>. <urn:A> rdfs::subClassOf <urn:B>. })). ~~ "facts":3
+
+## logic/rules Query a proof like a graph
+How can a query return seven distinct facts while one of them has two independent supports? Inspect the proof of a particular conclusion.
+The first rule derives type membership through a subclass. The second turns each matching reviewer and work into a new `works` triple. `evidenceFor` extracts a proof. `reflect` makes that proof accessible as RDF.
+The conclusion graph yields seven rows. Look for `checked = true` and two rows in `roots` for Bo and b1. The two topic paths are visible in the proof even though the derived triple occurs only once.
+Ask for Bo and b2 instead. Only logic supports that pair, so the proof query now finds one root. The full set of conclusions remains the same.
+> goal = [bo, works, b1] ~~ goal = [bo, works, b2] ~~ roots · 1 row
+
+## logic/scalar Evaluate the same formula directly
+What would the small compiler example look like if we evaluated its definitions as ordinary Ebo expressions?
+The binding `twice` refers to `x` twice. Resolving the name leads to 7, giving 14. The final line computes three times that value and compares it with 42. This mode exposes the intermediate names directly.
+Find `twice = 14`, `x = 7` and the Boolean result true. Switch to Verified scalar to inspect instructions and verification steps for the same text. Each mode makes a different part of evaluation visible.
+Change the multiplier from three to two. The last comparison becomes false, while both named values stay as they were.
+> twice * 3 ~~ twice * 2 ~~ result = false
+
+## logic/selfhost Ask Ebo about its own source
+A person can acquire a class through a chain of rules. Could a syntax node acquire a type the same way?
+The first half uses a property hierarchy, a domain and a subclass to classify Bo. The second reflects a parsed program into facts about its nodes. A different theory derives the type of the root. The last two inputs are deliberately problematic.
+The positive evidence for Researcher and Bool verifies. The invalid addition has evidence of an integer error. The cycle alone gives no evidence of an integer type. These questions analyze syntax without executing the quoted programs.
+Replace the circular reference with a concrete integer. Inspect `missing` again. It now has a source of evidence for the result type, even though its name stayed the same.
+> x = y. y = x. x. ~~ x = y. y = 3. x. ~~ missing =
+
+## logic/types Build a tiny type checker
+How could you teach a checker that adding two integers produces an integer and trying to add a Boolean deserves an explanation?
+The literal rules classify leaves of the syntax tree. References borrow the type of their target. A numeric rule needs both operands to be integers. Other rules detect an offending side and propagate the error toward the root.
+Read `rules` as the assembled list and `policy` as the theory ready to apply. Loading the definitions creates a checker for these operations. No input tree has been supplied yet.
+Analyze `true + 1.` and look for ExpectedInt in the derived graph. The checker represents the problem as a fact that another program can inspect.
+> policy = theory(rules). ~~ policy = theory(rules).\ntrial = snapshot(conclusions(analyze(parseSource("true + 1.")))).\nerrors = match(trial, pattern(?n) { ?n a::error a::ExpectedInt. }). ~~ errors · 1 row
+
+## compiler/contract How much must a query read?
+For one fixed reviewer and work, eight yes or no facts can change the answer. Could you find the right result without asking about all of them every time?
+`discoverQuery` explores questions under different limits on rounds and search. A round can ask several things together. Later rounds can depend on earlier replies. The last checks isolate two other risks, coordinated omission and a repeated delivery.
+The full search verifies a policy. With 15 questions, cases remain unresolved even when the proposed answers look right. In `cut` either sender can omit its bit alone, while both omitting it loses the answer. An atomic receipt avoids counting an increment twice.
+Allow 20 questions in the limited search. This small case can now finish verification. The evidence budget changed while the reviewer query stayed fixed.
+> questions: 15 ~~ questions: 20 ~~ partial · 8 assertions · 20 questions · verified
+
+## compiler/distributed Preview a failure across three sites
+If West is unavailable, can East and North still answer a question about Bo? This program simulates a placement without contacting any machines.
+Each row describes a site, the facts it can hold, its capacity and two prices. `place` looks for a layout that can survive one failure. `preview` evaluates that layout on a chosen snapshot and set of available sites.
+Both current views accept Bo. Taking West offline changes the modeled cost from 19 to 24. The shorter data view instead reports one qualifying work out of two. Losing data and losing a replica have different effects.
+Try taking North offline instead of West. The current decision should still be accepted. Compare its cost and the deliveries with the first run.
+> offline: [west] ~~ offline: [north] ~~ withoutWest · executed · "accepted"
+
+## compiler/execute When a shortcut must step aside
+A fast plan knows about a fixed set of possible edits. What should it do when a new fact falls outside those assumptions?
+The first two plans observe membership and witness count for Bo and b1. A third plan observes a policy decision. `varying` declares which statements may change. Each `execute` result can be checked against the original question and snapshot.
+One topic removal preserves membership and reduces the witness count from two to one. Later cases show a shortfall and a conflict. The out-of-scope edit and zero read limit both trigger fallback. All five checks succeed.
+Remove the zero read limit. The bounded call can use the optimized route again. It gives the same decision, but the execution record changes.
+> execute(decide, ctx, limit: 0) ~~ execute(decide, ctx) ~~ bounded · executed
+
+## compiler/footprint Find the cap without rounding
+A rule allows two fifths of an area up to a maximum of 250. Exactly where does the maximum take over?
+The guard compares `2 * area` with `5 * cap`, so the choice can be made with integers. The smaller branch can still return an exact fraction. The encoded description makes this piecewise function available for inspection.
+Look at the three inputs surrounding 625. Below it the result is 1248/5. At 625 the fraction is exactly 250. At 626 the cap keeps the result at 250.
+Raise the cap for the last call to 251. The answer is now 1252/5. The first two values stay fixed because their arguments did not change.
+> footprint(626, 250) ~~ footprint(626, 251) ~~ above = 1252/5
+
+## compiler/guarded Cancel a factor safely
+The ratio of x squared minus one to x minus one looks like x plus one. Where does this simplification stop being valid?
+Factoring the numerator exposes the common factor, but dividing by that factor requires it to be nonzero. The guarded claim records this requirement. The third claim uses an impossible integer interval to test whether the assumptions themselves make sense.
+The unconditional identity is refuted, the guarded identity is proved and the impossible interval is flagged as inconsistent. The rewrite carries a condition until n arrives. With n equal to 3 the answer is 4.
+Supply 9 instead. The condition is still satisfied, and the answer becomes 10. Open the proof to see why the canceled factor was safe.
+> reduce(pending, n: 3) ~~ reduce(pending, n: 9) ~~ answer = 10
+
+## compiler/laws From a proposed law to a rewrite
+A source claims that adding zero changes nothing. What lets the compiler use that claim, and which observations might still detect a difference?
+The RDF record describes a proposal. The quantified integer expression states the identity. `prove` produces evidence and `orient` chooses the direction to use in simplification. The last lines switch to floating-point zeros and inspect their sign.
+The symbolic addition reduces to the original unknown. The two floating zeros compare equal, but their sign bits disagree. Which arithmetic and which observations you allow belong in a rewrite’s justification.
+Compare the sign of positive zero with itself. Both comparisons are now true. The integer proof stays exactly the same.
+> visible(-0.0) ~~ visible(0.0) ~~ sameSign = true
+
+## compiler/observations What information must survive a deletion?
+Today’s question is simple. Does Bo have at most one employer? Tomorrow’s allowed edits determine how much information a reliable summary needs.
+With four possible employers, a fixed snapshot needs only pass or fail. Insertion must distinguish the empty set, each singleton and the already failing sets. With deletion, two failing sets can later produce opposite answers.
+Look for 2, 6 and 16 states. The collision shows that deleting West separates two sets that both failed initially. Further examples compare ways of treating aliases and average a decision over two possible inputs.
+Change the final mixture to equal weights. Only one branch passes after the shared deletion. Its expected answer rises from one third to one half.
+> [[one, 1/3], [both, 2/3]] ~~ [[one, 1/2], [both, 1/2]] ~~ expected = 1/2
+
+## compiler/pipeline One policy, three ways to answer
+Can a direct read plan, a maintained index and a simulated deployment agree after data changes? Use Bo as a single test case and the live shortlist as context.
+Read each row of `decisions` horizontally. Its columns execute the same decision by reading facts, reading retained state and asking the simulated sites with one unavailable. Read downward to follow the two topic deletions.
+All three routes accept Bo twice, then report just one qualifying work. The three true values in `checked` independently compare the retained indexes with their snapshots. The later history shows what the entire picker displays.
+Take North offline for the preview instead. The three columns should still agree in every row. The placement was chosen to tolerate a single unavailable site.
+> offline: [west] ~~ offline: [north] ~~ ["count ?w 1/2","count ?w 1/2","count ?w 1/2"]
+
+## compiler/placement When is caching worth it?
+A matrix product will be applied to several vectors. Should you compute the common part once or repeat the direct calculation?
+`perVector` charges 42 units per input. `cached` charges 56 up front and 8 per input. `solve` finds where the second expression wins. The actual `applyMany` calls compare a single vector, a pair and a forced direct baseline.
+For one vector, direct work is 42 against 64. For two, the comparison is 84 against 72. The switch occurs at two vectors under this cost model. These are work estimates, not elapsed times.
+Add a third vector to the optimized batch. The direct estimate grows to 126 while caching costs 80. The setup cost is still paid once.
+> pair = applyMany(data::A, data::T, [x, y]) ~~ pair = applyMany(data::A, data::T, [x, y, x]) ~~ "cachedWork":80
+
+## compiler/plans Count work and check accuracy
+Two execution plans can produce the same counts while only one keeps the evidence. Two numeric plans can look similar while losing a whole unit. How do you compare them?
+The first section asks for counts, then provenance, then forces the reference contraction. The second section adds a small number between two large opposite numbers. `checkDot` compares the chosen precision with a reference value.
+In Float32 the middle one is lost. Strict checking refuses the zero result while a tolerance of one admits it. Float64 recovers one here. Always read the error bound along with the accepted value.
+Replace the large opposite numbers with 8 and −8. The small middle contribution now survives even in Float32. The strict check can accept 1.
+> [16777216, 1, -16777216] ~~ [8, 1, -8] ~~ strict = {"absoluteError":0
+
+## compiler/processes A circuit sketch at the language boundary
+What would it mean to say that two physical processes are equivalent? This design sketch deliberately goes beyond the executable operations in the playground.
+The first records describe a gate and a measurement. The proposed calls compare applying a gate twice with a sequence that measures in between. In the ideal Hadamard example, observing an intermediate state changes the final bit distribution.
+Expect a diagnostic about an unsupported call. There is no circuit simulator here. A diagram of a live device, an instruction to use one and a measured outcome would each require different handling.
+Keep just the two data descriptions and a graph of the proposed sequence. That graph can be inspected today. The result describes the idea without making a claim that it ran.
+> identityCandidate = sequential(h, h).\nobserved = sequential(h, measureAndPrepare, h).\npair = parallel(h, h).\nequivalent(identityCandidate, identity, finalBit).\ncounterexample(observed, identity, finalBit). ~~ sequence = graph { candidate steps [h, h]. }. ~~ sequence ·
+
+## compiler/rank Why individual probabilities lose information
+Two uncertain directories have identical probabilities for every individual assertion. Can the chance of counting exactly three employer names still differ?
+An alias chain connects a, b and c. Another connects d and e. In `split` the alternatives activate three names each after inference. In `together` the same sources activate either six names or none. Their correlations are different.
+Before deletion the probabilities are 1 and 0. Removing f changes the first to one half. The plan distinguishes 64 deterministic states and uses 42 linear coordinates for its mixture observations. Those counts measure different resources.
+Remove a instead of f. In the together case the remaining d and f now yield exactly three names in one branch. The second probability rises to one half.
+> dropF = [["remove", f]] ~~ dropF = [["remove", a]] ~~ after = ["1/2","1/2"]
+
+## compiler/replacement When two passing records diverge
+One record lists West and another lists East. Both pass a one-employer policy today. Could a cache use the same representation for both?
+The first substitution test asks only about the current check. The second also asks what happens after adding West. Graph union absorbs a duplicate assertion but preserves an assertion about a different employer.
+The current test passes and the future test fails. `distinguish` finds an insertion separating the records. Adding West leaves the first record unchanged and gives the second two employers.
+Make both records describe West. The later substitution test now succeeds too. Look at what the search reports when these two inputs no longer differ.
+> b = graph { bo employer east. } ~~ b = graph { bo employer west. } ~~ later = true
+
+## compiler/represent Choose an index for a set
+If a customer only asks how many employers a person has, could a database keep just the count? First ask whether future edits are part of the promise.
+With four possible employers there are five sizes. A fixed view can store just one of those sizes. A mutable index must distinguish which members are present so that duplicate insertions and removals behave correctly.
+Compare five states for `onlySize` with sixteen for `liveSize`. The updated team still has size two despite changing members. The incomplete example marks unobserved membership as unknown. The last eight Boolean results fit into one payload byte.
+Add another copy of West to the initial list. The set still has two members and all later checks agree. A counter that simply increments for each input would fail here.
+> [lab, west, west] ~~ [lab, west, west, west] ~~ checks = [2,2,true
+
+## compiler/retain Keep enough to answer after edits
+An accepted decision takes little space to display. Does storing that decision give you enough information to maintain it when a paper changes?
+`today` and `future` ask for the same policy outcome with different promises about edits. `distinguish` finds the change that separates two initially accepted views. The index then follows both removals and is checked against fresh snapshots.
+Six current outcomes need six states, while mutable behavior distinguishes 256 states in this finite model. The decision sequence accepts twice and then reports one work. A separate predictor needs a correction before its answer can be trusted.
+Give the predictor example the default representation strategy instead. The final verification still passes. Compare what is stored under `patched` when a guessed bit is no longer required.
+> , strategy: "predictor" ~~  ~~ verified = true
+
+## compiler/reuse Does a repeated test do anything?
+A reviewer pattern has already found all the matching pairs. Joining it with another copy seems redundant. Is it safe to delete the repeated test?
+The two copies agree on reviewer and paper, but each has a private topic witness. If one paper supports two topics, the two independent choices produce four combinations. The displayed pair stays the same.
+Both queries return seven rows. Their witness totals are nine and thirteen. Look at the two explanations for Bo and b1 to see the product of the choices. A membership-only client and an evidence browser would judge this rewrite differently.
+Keep just graphs on b1 in the source file. That pair now has one explanation in each query. Another paper still has two topics, so the overall totals continue to differ.
+> :b1 :author :bo ; :topic :graphs, :logic ~~ :b1 :author :bo ; :topic :graphs ~~ twice · 7 rows · 10 witnesses ~~ review.ttl

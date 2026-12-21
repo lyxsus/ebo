@@ -1,3 +1,4 @@
+import { visualTours } from './tours.mjs'
 import { library } from './library.mjs'
 import { visual } from './visuals.mjs'
 import { evaluateScenes } from './visual-build.mjs'
@@ -214,7 +215,14 @@ buildSync({
 buildSync({ entryPoints: ['play.js'], bundle: true, minify: true, outfile: 'dist/play.js' })
 out(
   'samples.js',
-  'window.catalog=' + JSON.stringify({ files: project, demos, builtins: builtins() }) + ';',
+  'window.catalog=' +
+    JSON.stringify({
+      files: project,
+      demos,
+      diagrams: visualTours(sceneData),
+      builtins: builtins(),
+    }) +
+    ';',
 )
 out('playground.html', shell('Playground', read('playground.html')))
 for (const family of ['dm-sans', 'newsreader', 'jetbrains-mono']) {

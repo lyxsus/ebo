@@ -152,3 +152,6 @@ for (const s of examples) {
   demos[s.path] = s
 }
 for (const [key, demo] of Object.entries(referenceExamples(files))) demos['ref/' + key] = demo
+
+import { tours } from './tours.mjs'
+export const edits = tours(demos, files)

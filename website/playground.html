@@ -1,19 +1,51 @@
 <main id="main" class="lab">
-  <small>Ebo / WebAssembly</small>
-  <h1>Playground</h1>
-  <p>
-    Edit a program and press <strong>Run</strong>. Your code stays in this tab. Try a
-    <a href="visuals.html">visual experiment</a> or a <a href="labs.html">guided exercise</a>.
-  </p>
+  <div class="lab-title">
+    <h1>Playground</h1>
+    <p>Run Ebo in your browser. Your edits stay in this tab.</p>
+    <a href="examples.html">Example library →</a>
+  </div>
   <div class="toolbar">
     <label
       >Example
       <select id="example"></select
     ></label>
-    <a class="options-link" href="functions.html">Built-in functions</a>
-    <a class="options-link" href="playground.html#settings-help">How settings work</a>
+    <a class="options-link" href="functions.html"
+      ><span class="optional">Built-in </span>functions</a
+    >
+    <a class="options-link" href="playground.html#settings-help"
+      ><span class="optional">How </span>settings<span class="optional"> work</span></a
+    >
     <button id="restore">Reset</button><button class="go" id="run">▶ Run</button>
   </div>
+  <section class="walk" aria-labelledby="walk-title">
+    <div class="walk-lead">
+      <div>
+        <span id="diagnostic-label" hidden>Intentional diagnostic</span>
+        <h2 id="walk-title"></h2>
+        <p id="walk-lead"></p>
+      </div>
+      <button id="walk-toggle" aria-controls="walk-body" aria-expanded="false">
+        Walkthrough <span aria-hidden="true">↓</span>
+      </button>
+    </div>
+    <div id="walk-body" hidden>
+      <div>
+        <h3>How to read it</h3>
+        <p id="walk-read"></p>
+      </div>
+      <div>
+        <h3>What to expect</h3>
+        <p id="walk-result"></p>
+      </div>
+      <div class="walk-edit">
+        <h3>Try a change</h3>
+        <p id="walk-edit"></p>
+        <button id="apply-edit">Apply edit and run</button>
+        <span id="edit-status" role="status"></span>
+        <a id="walk-link"></a>
+      </div>
+    </div>
+  </section>
   <section class="settings run-options" aria-label="Run settings">
     <div>
       <label
@@ -141,6 +173,18 @@
       A binding is a named definition like <code>total = 3 * 7.</code> Enter <code>total</code> to
       evaluate just that definition and what it needs. Leave the field empty to evaluate all entry
       values and top-level questions. Selecting one name can skip unrelated checks.
+    </p>
+    <h3>Follow a walkthrough</h3>
+    <p>
+      Each example starts with a question. Open <strong>Walkthrough</strong> to trace the code and
+      predict the result. <strong>Apply edit and run</strong> changes the example or one of its
+      project files. The editor selects the changed text. Reset restores the original. If you have
+      already edited something, your work stays in place until you choose to reset or switch
+      examples.
+    </p>
+    <p>
+      Prefer a diagram? Try the <a href="visuals.html">visual guide</a> or explore the
+      <a href="labs.html">guided exercises</a>.
     </p>
     <h3>Editing tips</h3>
     <p>
