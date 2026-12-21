@@ -25,7 +25,7 @@ FORMATS = {
 # explicit GRAPH block for a *second* comparison. This deliberately covers
 # the header style in the handwritten fixtures and the writer, not arbitrary TriG.
 HEADER = re.compile(rb"(?m)^GRAPH\s+(?:<[^>]*>|:\w+|_:\w+)\s*\{")
-MARKER = b" <urn:rdfx:test:s> <urn:rdfx:test:p> <urn:rdfx:test:o> . "
+MARKER = b" <urn:ebo:test:s> <urn:ebo:test:p> <urn:ebo:test:o> . "
 
 
 def marked(source: bytes) -> bytes:
@@ -44,7 +44,7 @@ def rdflib_graph(source):
     data = rdflib.Dataset()
     data.parse(data=source, format="trig")
     graph = rdflib.Graph()
-    fields = [rdflib.URIRef(f"urn:rdfx:test:slot{i}") for i in range(4)]
+    fields = [rdflib.URIRef(f"urn:ebo:test:slot{i}") for i in range(4)]
     for quad in data.quads((None, None, None, None)):
         row = rdflib.BNode()
         for field, term in zip(fields, quad, strict=True):
@@ -82,11 +82,11 @@ def compare(binary: Path, cwd: str, path: Path, counts: Counter):
     )
     if run("roundtrip") != path.read_bytes():
         raise AssertionError((path, "source changed"))
-    fresh = run("export", "--format", "rdfx")
+    fresh = run("export", "--format", "ebo")
     if run("export", source=fresh) != fresh:
-        raise AssertionError((path, "unstable regenerated RDFx"))
+        raise AssertionError((path, "unstable regenerated Ebo"))
     if canonical(marked(run("export", "--format", "trig", source=fresh))) != catalogue:
-        raise AssertionError((path, "regenerated RDFx changed the dataset"))
+        raise AssertionError((path, "regenerated Ebo changed the dataset"))
     counts["datasets"] += 1
     counts["triples"] += len(expected)
 
@@ -116,7 +116,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     binary = parser.parse_args().binary.resolve(strict=True)
-    paths = sorted([*(ROOT / name for name in DATA), *(ROOT / "data").glob("*.rdfx")])
+    paths = sorted([*(ROOT / name for name in DATA), *(ROOT / "data").glob("*.ebo")])
     if sorted(p.stem for p in paths) != sorted(p.stem for p in FIXTURES.glob("*.trig")):
         raise AssertionError("every data example needs one independent TriG fixture")
 

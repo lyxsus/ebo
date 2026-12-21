@@ -1,0 +1,50 @@
+# Select graphs from the data-only example without merging their scopes.
+:: = <https://example.org/review/>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+
+source = load("../data.ebo").
+facts = snapshot(source).
+shapesView = snapshot(source, named: shapes).
+empty = snapshot(source, named: pending).
+
+homeOf = pattern(?who, ?place) {
+    ?who home ?place.
+}.
+officeOf = pattern(?who, ?place) {
+    ?who office ?place.
+}.
+shared = match(facts, homeOf & officeOf).
+tagged = match(
+    facts,
+    pattern(?who) {
+        ?who name "Bo"@en.
+    }
+).
+number(n) = pattern(?who) {
+    ?who num $n.
+}.
+exact = match(facts, number("01"^^xsd::integer)).
+different = match(facts, number(1)).
+quoted = match(
+    facts,
+    pattern(?id) {
+        ?id rdf::reifies <<(bo employer lab)>>.
+    }
+).
+places = match(
+    facts,
+    pattern(?first) {
+        bo itinerary ?list.
+        ?list rdf::first ?first.
+    }
+).
+targets = pattern(?shape) {
+    ?shape sh::targetNode bo.
+}.
+checks = match(shapesView, targets).
+absent = match(empty, targets).
+why(exact, who: bo).
+# Expect one shared blank, one exact lexical match, no normalized match,
+# claim as the reifier, lab first and check only in the shapes graph.

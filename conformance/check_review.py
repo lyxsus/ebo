@@ -24,7 +24,7 @@ from conformance.model import (
 
 HERE = Path(__file__).resolve().parent
 EXAMPLES = HERE.parent / "examples"
-SOURCE = (EXAMPLES / "review.rdfx").read_text(encoding="utf-8")
+SOURCE = (EXAMPLES / "review.ebo").read_text(encoding="utf-8")
 TTL = (EXAMPLES / "review.ttl").read_text(encoding="utf-8")
 FACTS = read_turtle(TTL)
 X = "https://example.org/review/"

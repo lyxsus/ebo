@@ -13,7 +13,7 @@ from conformance.check_review import EXAMPLES
 from conformance.compare_execution import decision
 from conformance.compare_live import BITS, X
 
-FILE = EXAMPLES / "compiler/distributed.rdfx"
+FILE = EXAMPLES / "compiler/distributed.ebo"
 GRANT = EXAMPLES / "compiler/workers.json"
 
 
@@ -30,7 +30,7 @@ def compare(binary):
     assert [x["name"] for x in sites] == [X + k for k in ("east", "west", "north")]
     plan = json.loads(
         subprocess.check_output(
-            [binary, "plan", "audit", EXAMPLES / "compiler/execute.rdfx", "decide", "ctx"],
+            [binary, "plan", "audit", EXAMPLES / "compiler/execute.ebo", "decide", "ctx"],
             timeout=90,
         )
     )

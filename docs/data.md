@@ -1,4 +1,4 @@
-# RDFx data profile 0.2
+# Ebo data profile 0.2
 
 The Rust reader accepts an entire UTF-8 document through the `dataset` entry.
 It resolves concrete vocabularies in memory. Imports, calls, variables and
@@ -9,16 +9,16 @@ Loading any of them has no execution or inference effects.
 ## Try the two round trips
 
 Build with `cargo build --locked` in the repository root. These commands read
-the same [source](../examples/data.rdfx) and write to standard output.
+the same [source](../examples/data.ebo) and write to standard output.
 
 ```sh
-target/debug/rdfx roundtrip --check examples/data.rdfx
-target/debug/rdfx roundtrip examples/data.rdfx | cmp - examples/data.rdfx
-target/debug/rdfx export examples/data.rdfx | target/debug/rdfx roundtrip --check -
-target/debug/rdfx export --format trig examples/data.rdfx
+target/debug/ebo roundtrip --check examples/data.ebo
+target/debug/ebo roundtrip examples/data.ebo | cmp - examples/data.ebo
+target/debug/ebo export examples/data.ebo | target/debug/ebo roundtrip --check -
+target/debug/ebo export --format trig examples/data.ebo
 ```
 
-**Source fidelity.** `roundtrip` first regenerates RDFx solely from the
+**Source fidelity.** `roundtrip` first regenerates Ebo solely from the
 dataset, reads that text in a fresh blank-node scope, checks isomorphism and
 requires a second serialization to match the first. It then reconstructs the
 original text from the syntax tree and compares every byte with the input.
@@ -26,7 +26,7 @@ On success it writes that original text, including comments, duplicate
 assertions, line endings, typed literal spellings and any missing final newline.
 `--check` performs the same checks and prints a summary instead.
 
-**Dataset fidelity.** `export` defaults to fresh RDFx. It writes full IRIs,
+**Dataset fidelity.** `export` defaults to fresh Ebo. It writes full IRIs,
 one statement per graph triple and explicit list cells. Labels such as
 `_:b0` follow first use across the entire output. The default graph comes
 first and named graphs follow their first declaration order. This output is
@@ -34,7 +34,7 @@ stable on a second export. It does not encode source trivia, prefix choices,
 duplicate occurrences or source ranges. Reordering the input may change the
 output order and labels. Use dataset isomorphism to compare meaning.
 
-**Formatting.** `rdfx fmt --start dataset file.rdfx` prints a formatted
+**Formatting.** `ebo fmt --start dataset file.ebo` prints a formatted
 source document. `--check` succeeds only for a document already in that form.
 The formatter preserves token spellings and comments. It checks the entire
 tree again after changing whitespace. The default entry for `fmt` is `program`.
@@ -44,12 +44,12 @@ All three commands accept `-` for stdin and leave the input file alone.
 
 | Example | Default triples | Named graphs | Total graph/triple pairs | Blank nodes |
 | --- | ---: | --- | ---: | ---: |
-| [Records and shapes](../examples/data.rdfx) | 22 | `shapes` has 5, `pending` has 0 | 27 | 6 |
-| [Identity](../examples/data/identity.rdfx) | 25 | None | 25 | 6 |
-| [Sources](../examples/data/sources.rdfx) | 8 | `directory` and `survey` each have 2, `corrections` has 0 | 12 | 1 |
-| [Itinerary](../examples/data/itinerary.rdfx) | 32 | None | 32 | 9 |
+| [Records and shapes](../examples/data.ebo) | 22 | `shapes` has 5, `pending` has 0 | 27 | 6 |
+| [Identity](../examples/data/identity.ebo) | 25 | None | 25 | 6 |
+| [Sources](../examples/data/sources.ebo) | 8 | `directory` and `survey` each have 2, `corrections` has 0 | 12 | 1 |
+| [Itinerary](../examples/data/itinerary.ebo) | 32 | None | 32 | 9 |
 
-In `sources.rdfx` the office in both named graphs is the **same room**.
+In `sources.ebo` the office in both named graphs is the **same room**.
 The default graph describes four reifiers. Two identify the same quoted
 west-employer triple and have separate sources. A third describes the east
 claim. A fourth quotes the third assertion. No graph asserts east as Bo's
@@ -95,8 +95,8 @@ employer. The distinction follows [RDF 1.2 triple terms and reification](https:/
 
 ## Version and interchange
 
-The exchange profile is `rdfx-data/0.2`. Pin it with `--profile rdfx-data/0.2`
-on `roundtrip` or `export`, or use `rdfx_data::DATA_PROFILE` in a host.
+The exchange profile is `ebo-data/0.2`. Pin it with `--profile ebo-data/0.2`
+on `roundtrip` or `export`, or use `ebo_data::DATA_PROFILE` in a host.
 This version travels in the calling protocol. Files have no magic header.
 Comments always remain comments. Unknown requested profiles fail before input
 is read. An unpinned invocation uses the current build's profile. Keep the
@@ -108,15 +108,15 @@ writer admits. It adds no directives to the output.
 
 | `--format` | Named graphs | Empty named graphs | Triple terms and language direction |
 | --- | --- | --- | --- |
-| `rdfx` | Yes | Yes | Yes |
+| `ebo` | Yes | Yes | Yes |
 | [`trig`](https://www.w3.org/TR/rdf12-trig/) | Yes | Yes | 1.2 |
 | [`nquads`](https://www.w3.org/TR/rdf12-n-quads/) | Yes | No | 1.2 |
 | [`turtle`](https://www.w3.org/TR/rdf12-turtle/) | No | No | 1.2 |
 | [`ntriples`](https://www.w3.org/TR/rdf12-n-triples/) | No | No | 1.2 |
 
 An unsupported export fails before writing a payload. For example,
-`rdfx export --format nquads examples/data.rdfx` reports `D004` because
-`pending` would disappear. Use TriG or RDFx here. Some receiving libraries
+`ebo export --format nquads examples/data.ebo` reports `D004` because
+`pending` would disappear. Use TriG or Ebo here. Some receiving libraries
 only expose a stream of quads, even for TriG. A caller using such an API
 must check graph names separately. The [comparison suite](../conformance/README.md#m2-acceptance)
 exercises that failure mode.
@@ -124,11 +124,11 @@ exercises that failure mode.
 ## Rust interface
 
 ```rust
-use rdfx_data::{Dataset, Format, RdfVersion};
+use ebo_data::{Dataset, Format, RdfVersion};
 
 let input = ":: = <urn:x:>. a p _:x. graph empty {}.";
 let first = Dataset::parse(input).unwrap();
-let second = Dataset::parse(&first.to_rdfx()).unwrap();
+let second = Dataset::parse(&first.to_ebo()).unwrap();
 assert!(first.is_isomorphic_to(&second));
 let trig = second.export(Format::TriG(RdfVersion::V12)).unwrap();
 assert!(trig.contains("GRAPH <urn:x:empty> {}"));
@@ -141,11 +141,11 @@ the byte ranges of the corresponding source values. List links point at
 their items. Keep the matching source revision with the ranges.
 
 The implementation holds the complete document and dataset in memory.
-The [isomorphism checker](../crates/rdfx-data/src/iso.rs) compares fixed RDF
+The [isomorphism checker](../crates/ebo-data/src/iso.rs) compares fixed RDF
 terms and ordered blank positions, including a record for each graph name.
 It first tries the first-occurrence mapping. If needed it searches for a
 single injective mapping across all records. Reordered symmetric graphs can
-require exponential search. The fast path used for regenerated RDFx avoids it.
+require exponential search. The fast path used for regenerated Ebo avoids it.
 
 ## Diagnostics
 

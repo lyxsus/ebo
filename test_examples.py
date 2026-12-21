@@ -14,11 +14,11 @@ from grammar import parse
 
 ROOT = Path(__file__).parent / "examples"
 DATA = {
-    "data.rdfx",
-    "names/defaults.rdfx",
-    "neural/frame.rdfx",
-    "ui/cards.rdfx",
-    "ui/hypotheses.rdfx",
+    "data.ebo",
+    "names/defaults.ebo",
+    "neural/frame.ebo",
+    "ui/cards.ebo",
+    "ui/hypotheses.ebo",
 }
 ERRORS = {
     "binding": "Use ==",
@@ -59,10 +59,10 @@ def constants(name) -> dict[str, Any]:
 class ExampleTests(unittest.TestCase):
     def test_all_sources_and_their_index(self):
         index = (ROOT / "README.md").read_text(encoding="utf-8")
-        indexed = set(re.findall(r"\]\(([^)]+\.rdfx)\)", index))
-        paths = sorted(ROOT.rglob("*.rdfx"))
+        indexed = set(re.findall(r"\]\(([^)]+\.ebo)\)", index))
+        paths = sorted(ROOT.rglob("*.ebo"))
         self.assertEqual(indexed, {p.relative_to(ROOT).as_posix() for p in paths})
-        self.assertEqual(set(ERRORS), {p.stem for p in (ROOT / "invalid").glob("*.rdfx")})
+        self.assertEqual(set(ERRORS), {p.stem for p in (ROOT / "invalid").glob("*.ebo")})
         for path in paths:
             name = path.relative_to(ROOT).as_posix()
             text = path.read_text(encoding="utf-8")
@@ -79,7 +79,7 @@ class ExampleTests(unittest.TestCase):
                         parse(text, "dataset")
 
     def test_local_dependencies(self):
-        for path in ROOT.rglob("*.rdfx"):
+        for path in ROOT.rglob("*.ebo"):
             if path.parent.name == "invalid":
                 continue
             tree = parse(path.read_text(encoding="utf-8"))
@@ -91,22 +91,22 @@ class ExampleTests(unittest.TestCase):
             for node in tree.find_data("import_value"):
                 source = json.loads(str(node.children[0]))
                 if source.startswith("https://"):
-                    self.assertEqual(source, "https://example.invalid/review/policy.rdfx")
+                    self.assertEqual(source, "https://example.invalid/review/policy.ebo")
                     continue
                 target = (path.parent / source).resolve()
                 self.assertTrue(target.is_relative_to(ROOT.resolve()))
                 example(target)
-                self.assertEqual(target.suffix, ".rdfx")
+                self.assertEqual(target.suffix, ".ebo")
             for call in tree.find_data("call"):
                 head = call.children[0]
                 if isinstance(head, Tree) and head.data == "ref" and literal(head) == "load":
                     target = path.parent / json.loads(str(call.children[1]))
                     expected = {
-                        "dataset.rdfx": "data.rdfx",
-                        "exchange.rdfx": "data/program.rdfx",
-                        "messages.rdfx": "neural/frame.rdfx",
-                        "reports.rdfx": "data.rdfx",
-                        "scoped.rdfx": "data/ontology.rdfx",
+                        "dataset.ebo": "data.ebo",
+                        "exchange.ebo": "data/program.ebo",
+                        "messages.ebo": "neural/frame.ebo",
+                        "reports.ebo": "data.ebo",
+                        "scoped.ebo": "data/ontology.ebo",
                     }.get(path.name, "review.ttl")
                     self.assertEqual(target.resolve(), (ROOT / expected).resolve())
                     self.assertTrue(target.is_file())
@@ -114,9 +114,9 @@ class ExampleTests(unittest.TestCase):
     def test_frame_and_matrix_use_the_same_coordinates(self):
         frame = {
             literal(f.children[0]): f.children[1]
-            for f in example("neural/frame.rdfx").find_data("field")
+            for f in example("neural/frame.ebo").find_data("field")
         }
-        constants_by_name = constants("math/matrix.rdfx")
+        constants_by_name = constants("math/matrix.ebo")
         people, topics = literal(frame["nn::axes"])
         self.assertEqual(people, literal(constants_by_name["people"]))
         self.assertEqual(topics, literal(constants_by_name["topics"]))
@@ -135,14 +135,14 @@ class ExampleTests(unittest.TestCase):
         self.assertEqual(list(map(sum, matrix)), [3, 2, 2, 2])
 
     def test_axis_order_and_gradient_routing(self):
-        axes = constants("neural/axes.rdfx")
+        axes = constants("neural/axes.ebo")
         f, g = (
             dict(zip(*map(literal, axes[k].children[1:]), strict=True))
             for k in ("features", "incoming")
         )
         self.assertEqual(sum(a * b for a, b in zip(f.values(), g.values(), strict=True)), 4)
         self.assertEqual(sum(f[k] * g[k] for k in f), 5)
-        data = constants("neural/routing.rdfx")
+        data = constants("neural/routing.ebo")
         sent, route, full, grad = (literal(data[k]) for k in ("sent", "route", "full", "incoming"))
         self.assertEqual([sent[i] for i in route], full)
         result = [0] * len(sent)
@@ -151,18 +151,18 @@ class ExampleTests(unittest.TestCase):
         self.assertEqual(result, [1, 9])
 
     def test_attention_counterexamples(self):
-        data = constants("neural/attention.rdfx")
+        data = constants("neural/attention.ebo")
         for key, target in (("equalMass", 5), ("moreLeft", 3.5)):
             a, left, b, right = map(literal, data[key].children[1:])
             x, y = (literal(data[k].children[2])[0] for k in (left, right))
             self.assertEqual((a * x + b * y) / (a + b), target)
-        stable = constants("neural/stable.rdfx")["result"]
+        stable = constants("neural/stable.ebo")["result"]
         _, left, x, right, y = stable.children
         logs = [literal(n.children[1])[0] for n in (left, right)]
         weights = [math.exp(n - max(logs)) for n in logs]
         self.assertAlmostEqual(max(logs) + math.log(sum(weights)), 1000 + math.log(2))
         self.assertEqual((weights[0] * literal(x) + weights[1] * literal(y)) / sum(weights), 5)
-        shards = constants("neural/top-two.rdfx")
+        shards = constants("neural/top-two.ebo")
 
         def pairs(key):
             return list(zip(*map(literal, shards[key].children[1:]), strict=True))
@@ -174,7 +174,7 @@ class ExampleTests(unittest.TestCase):
         self.assertEqual([mean("a"), mean("b")], [0.5, 0])
 
     def test_finite_observations(self):
-        keys = literal(constants("compiler/observations.rdfx")["keys"])
+        keys = literal(constants("compiler/observations.ebo")["keys"])
         worlds = list(product((0, 1), repeat=len(keys)))
         sizes = []
         for choices in ((None,), (None, 1), (None, 1, 0)):

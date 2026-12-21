@@ -44,7 +44,7 @@ def count_cases(run, folder):
             src.append(
                 f'p{view}{mode}=discover(check,domain,edits:"{policy}",view:"{profile}"{aliases}).'
             )
-    path = folder / "employer.rdfx"
+    path = folder / "employer.ebo"
     path.write_text("\n".join(src))
     out = run(path)
 
@@ -107,7 +107,7 @@ def count_cases(run, folder):
                     future = points[operations[operation][mask]]
                     assert apply(matrix(linear["updates"][col]), code) == future
                     assert plan["transitions"][state][col] == encodings.index(future)
-    substitution = run(EXAMPLES / "compiler/replacement.rdfx")
+    substitution = run(EXAMPLES / "compiler/replacement.ebo")
     assert substitution["now"] and not substitution["later"]
     assert substitution["separation"]["edits"] == [["add", X + "west"]]
     assert substitution["separation"]["answers"] == [True, False]
@@ -119,7 +119,7 @@ def count_cases(run, folder):
 def check_six_keys(run):
     # Compute an independent observation table by closing functions on
     # the concrete sets under every single-key insertion and removal.
-    out = run(EXAMPLES / "compiler/rank.rdfx")
+    out = run(EXAMPLES / "compiler/rank.ebo")
     plan = out["plan"]
     assert out["before"] == [1, 0] and out["after"] == ["1/2", 0]
     groups = [0b000111, 0b011000, 0b100000]
@@ -155,7 +155,7 @@ def check_six_keys(run):
 
 
 def check_choice(run, folder):
-    file = folder / "choice.rdfx"
+    file = folder / "choice.ebo"
     # Deliberately omit the human-provided 'extra' and the example mixtures.
     file.write_text(
         "loop(h)(input)=h(h(input)).\n"
@@ -213,7 +213,7 @@ def check_choice(run, folder):
 
 
 def check_query(run):
-    out = run(EXAMPLES / "compiler/contract.rdfx")
+    out = run(EXAMPLES / "compiler/contract.ebo")
     p = out["observed"]
     axes = [
         (X + "q", X + "optedIn", BO[0]),
@@ -297,7 +297,7 @@ def evaluate(tree, env):
 
 
 def check_pools(run):
-    pool = run(EXAMPLES / "neural/attention.rdfx")["summary"]
+    pool = run(EXAMPLES / "neural/attention.ebo")["summary"]
     assert pool["search"]["completeLevels"] == [5, 32, 230, 2157]
     assert pool["plan"]["merge"] == ["+", "+"] and pool["plan"]["decoder"] == "x/y"
     trees = [ast.parse(s, mode="eval").body for s in pool["plan"]["encoder"]]
@@ -331,7 +331,7 @@ def check_pools(run):
     print(
         f"Both discovered scalar expressions reconstructed all {cases} held rational pool merges."
     )
-    top = run(EXAMPLES / "neural/top-two.rdfx")
+    top = run(EXAMPLES / "neural/top-two.ebo")
     comparison = top["comparison"]
     assert (
         [F(n) for n in comparison["shortcut"]["merged"]]

@@ -1,0 +1,10 @@
+# Projected answers can stay the same while a model feature changes.
+live = import("../queries/live.ebo").
+math = import("../math/contraction.ebo").
+
+features(g) = lower(g, math::onTopic, math::reviewers, math::topics, Natural).
+watches = [live::before, live::middle, live::after].
+tables = map(features, [live::ctx, live::once, live::twice]).
+# Bo's [graphs, logic] row changes [1,2] -> [1,1] -> [0,1].
+# With weights [1,2] his score changes 5 -> 3 -> 2.
+# Reusing the first frame on the second snapshot would miss the first change.

@@ -1,15 +1,15 @@
-# A compiler written in RDFx
+# A compiler written in Ebo
 
-Compile the [scalar example](../examples/logic/scalar.rdfx) and check it in a
+Compile the [scalar example](../examples/logic/scalar.ebo) and check it in a
 second process. Run from the repository root.
 
 ```sh
 cargo build --locked --workspace
-target/debug/rdfx compile examples/logic/scalar.rdfx > target/scalar.code
-target/debug/rdfx-verify examples/logic/scalar.rdfx target/scalar.code
-target/debug/rdfx-verify examples/logic/scalar.rdfx target/scalar.code --run
-target/debug/rdfx compile examples/logic/scalar.rdfx | target/debug/rdfx verify examples/logic/scalar.rdfx - --run
-target/debug/rdfx run --checked --select answer examples/logic/emit.rdfx
+target/debug/ebo compile examples/logic/scalar.ebo > target/scalar.code
+target/debug/ebo-verify examples/logic/scalar.ebo target/scalar.code
+target/debug/ebo-verify examples/logic/scalar.ebo target/scalar.code --run
+target/debug/ebo compile examples/logic/scalar.ebo | target/debug/ebo verify examples/logic/scalar.ebo - --run
+target/debug/ebo run --checked --select answer examples/logic/emit.ebo
 ```
 
 The first check returns a receipt for **9 instructions and 31 proof steps**.
@@ -18,18 +18,18 @@ The two references to `x` have distinct registers and share one definition.
 
 ## Follow the source
 
-[compiler.rdfx](../examples/logic/compiler.rdfx) imports the
-[scalar typing rules](../examples/logic/types.rdfx). It selects opcodes,
+[compiler.ebo](../examples/logic/compiler.ebo) imports the
+[scalar typing rules](../examples/logic/types.ebo). It selects opcodes,
 routes operand and literal edges, and identifies the output using positive
 rules over the reflected source. `concat` joins the two lists of rules in
 order. `proveRule` derives a shorter rule for integer loads. `extend` installs
 it in the compiler's plan. The sample uses the shortcut three times. Every
 application expands back into the original typing and selection steps.
 
-These operations can run inside an ordinary RDFx program in the same directory.
+These operations can run inside an ordinary Ebo program in the same directory.
 
-```rdfx
-compiler = import("./compiler.rdfx").
+```ebo
+compiler = import("./compiler.ebo").
 text = "twice = x + x. x = 7. twice * 3 == 42.".
 tree = parseSource(text).
 compilation = compiler::compile(tree).
@@ -38,7 +38,7 @@ checked = verifyCode(text, wire).
 answer = executeCode(checked).
 ```
 
-[emit.rdfx](../examples/logic/emit.rdfx) also queries the emitted graph.
+[emit.ebo](../examples/logic/emit.ebo) also queries the emitted graph.
 `compiler::build(text)` produces an inert string. `compiler::check(text)`
 returns a `VerifiedCode` value. Only a replay against the original source
 constructs that value. Serializing a receipt gives no execution authority.
@@ -47,14 +47,14 @@ before writing to stdout. Rebuilding the tool refreshes that embedded copy.
 
 ## What the verifier checks
 
-`rdfx-code/1` is a strict JSON object. Numbers in the following table are
-zero-based. The [checker](../crates/rdfx-code/src/lib.rs) admits six opcodes.
+`ebo-code/1` is a strict JSON object. Numbers in the following table are
+zero-based. The [checker](../crates/ebo-code/src/lib.rs) admits six opcodes.
 
 | Field | Contract |
 | --- | --- |
 | `format` | Exact wire version |
 | `source` | SHA-256 of the caller's original source bytes |
-| `policy` | SHA-256 of the checker's pinned [24 clauses](../crates/rdfx-code/abi-v1.json) |
+| `policy` | SHA-256 of the checker's pinned [24 clauses](../crates/ebo-code/abi-v1.json) |
 | `instructions` | One typed register per syntax occurrence in statement and preorder traversal order |
 | `result` | Register of the document's final expression |
 | `proof` | Ordered applications with `claim`, `rule` and `inputs` |
@@ -99,18 +99,18 @@ module loader, rule search, compiler, graph store or native evaluator.
 The register machine and integer library are trusted for execution.
 The ABI is a reviewed specification of this lowering. A proof establishes
 conformance to those clauses. It does not prove the ABI, parser or host
-correct, authenticate the producer or allow the full RDFx compiler to
+correct, authenticate the producer or allow the full Ebo compiler to
 compile itself. The normal `run` command retains its existing behavior.
 
 ## Reproduce the checks
 
 ```sh
-cargo tree --locked -p rdfx-code --depth 1
-cargo test --locked -p rdfx-runtime --test compiler
-uv run --locked python -m conformance.compare_compiler target/debug/rdfx target/debug/rdfx-verify
+cargo tree --locked -p ebo-code --depth 1
+cargo test --locked -p ebo-runtime --test compiler
+uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
 ```
 
-[Tests](../crates/rdfx-runtime/tests/compiler.rs) compare the embedded
+[Tests](../crates/ebo-runtime/tests/compiler.rs) compare the embedded
 source policy to the pinned ABI, exercise reordering and sharing, corrupt
 every proof line, and try to run unverified values. The [process comparison](../conformance/compare_compiler.py)
 checks 104 programs against the native evaluator and an independent Python

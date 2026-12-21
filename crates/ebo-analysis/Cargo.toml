@@ -1,0 +1,10 @@
+[package]
+name = "ebo-analysis"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ebo-core.workspace = true
+ebo-data.workspace = true
+ebo-syntax.workspace = true

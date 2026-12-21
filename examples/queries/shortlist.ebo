@@ -1,0 +1,22 @@
+# Why does a reviewer qualify or fail?
+:: = <https://example.org/review/>.
+lib = import("./library.ebo").
+ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]).
+
+colleague(p) = pattern(?r) {
+    $p author ?a.
+    ?a employer ?org.
+    ?r employer ?org.
+}.
+authorOf(p) = pattern(?r) {
+    $p author ?r.
+}.
+enough(p, n) = atLeast(lib::works(p), n, by: ?r, distinct: ?w).
+eligible(p, n) = (lib::pool(p) & enough(p, n)) - colleague(p) - authorOf(p).
+
+rows = match(ctx, eligible(q, 2)).
+why(rows, r: bo).
+whyNot(rows, r: cy).
+whyNot(rows, r: di).
+# Expect Bo and Eli. Cy has one matching paper. Di shares Ada's employer.
+# Assumption for anti-joins here: the author and employer lists are complete.

@@ -1,6 +1,6 @@
 # M14 · Placement, workers and restart
 
-[Program](../examples/compiler/distributed.rdfx) · [Local host permissions](../examples/compiler/workers.json) · [Independent optimizer](../conformance/compare_distributed.py)
+[Program](../examples/compiler/distributed.ebo) · [Local host permissions](../examples/compiler/workers.json) · [Independent optimizer](../conformance/compare_distributed.py)
 
 The reviewer query has eight variable assertions. Three local processes
 can hold up to six bits each. Which workers should hold each assertion
@@ -10,8 +10,8 @@ if any one process can disappear during a read?
 
 ```sh
 cargo build --release --locked
-bin=target/release/rdfx
-file=examples/compiler/distributed.rdfx
+bin=target/release/ebo
+file=examples/compiler/distributed.ebo
 host=examples/compiler/workers.json
 dir=$(mktemp -d target/placement.XXXXXX)
 $bin run --checked "$file"
@@ -32,7 +32,7 @@ directory to see the shortfall. Resuming a different view fails.
 
 ## Placement and cost
 
-```rdfx
+```ebo
 sites = [[east, 63, 6, 2, 2], [west, 255, 6, 5, 1], [north, 255, 6, 4, 2]].
 deployment = place(src::decide, sites, replicas: 2, failures: 1).
 withoutWest = preview(deployment, currentView, offline: [west]).
@@ -44,7 +44,7 @@ contract. A site mask describes a proposed placement. The CLI requires
 a separate grant for every assigned bit. `preview` is an in-memory
 calculation over a local view. Neither source evaluation nor the language
 server starts processes or creates a checkpoint. The [combined
-example](../examples/compiler/pipeline.rdfx) uses `answer(preview(...))`
+example](../examples/compiler/pipeline.ebo) uses `answer(preview(...))`
 to read a typed scalar from the simulation. An incomplete result keeps
 its explanation and fails scalar extraction.
 
@@ -110,7 +110,7 @@ The optimizer rechecks the selected layout on every world and outage.
 
 ```sh
 cargo test --workspace --locked
-uv run --locked --group conformance python -m conformance.compare_distributed target/release/rdfx
+uv run --locked --group conformance python -m conformance.compare_distributed target/release/ebo
 ```
 
 The Python checker independently enumerates all per-bit owners and their

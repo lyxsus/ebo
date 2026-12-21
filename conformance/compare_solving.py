@@ -1,4 +1,4 @@
-"""Cross-check M5 through the RDFx CLI with finite sets and exact fractions.
+"""Cross-check M5 through the Ebo CLI with finite sets and exact fractions.
 
 The oracle uses determinants, divisibility and enumeration. No runtime tree,
 normalizer, pivot choice, constraint classifier or proof checker is imported.
@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 
 
 def request(binary: Path, root: Path, statements: list[str]):
-    program = root / "oracle.rdfx"
+    program = root / "oracle.ebo"
     program.write_text("\n".join(statements))
     output = subprocess.run(
         [binary, "run", "--json", "--checked", program],
@@ -337,7 +337,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     binary = parser.parse_args().binary.resolve(strict=True)
-    with TemporaryDirectory(prefix="rdfx-m5-") as tmp:
+    with TemporaryDirectory(prefix="ebo-m5-") as tmp:
         root = Path(tmp)
         check_reductions(binary, root)
         check_guards(binary, root)

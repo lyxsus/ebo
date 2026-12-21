@@ -1,7 +1,0 @@
-# Offline example. This URL intentionally has no live module.
-:: = <https://example.org/review/>.
-policy = import("https://example.invalid/review/policy.rdfx").
-ctx = snapshot(load("../review.ttl"), infer: subclass).
-rows = match(ctx, policy::eligible(q, 2)).
-# Expect parsing without networking. Offline linking needs a pinned local copy.
-# A missing dependency must never turn into a successful empty query.

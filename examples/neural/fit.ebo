@@ -1,0 +1,19 @@
+# Three immutable revisions for the same graph. Each update needs fresh keys.
+batch = import("./device.ebo").
+train(previous) = continueTraining(
+    previous,
+    keyed(keys(updatedScores(previous)), [2, 1, 1, 1]),
+    1 / 32
+).
+first = batch::step.
+second = train(first).
+third = train(second).
+losses = [
+    lossBefore(first),
+    lossAfter(first),
+    lossAfter(second),
+    lossAfter(third)
+].
+original = batch::scores.
+fitted = values(updatedScores(third)).
+# The source model and the first revision remain available unchanged.

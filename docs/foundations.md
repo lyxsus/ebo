@@ -1,7 +1,7 @@
-# RDFx foundations for the first evaluator
+# Ebo foundations for the first evaluator
 
 **M1 implementation contract.** Run the read-only query and explanation in
-[review.rdfx](../examples/review.rdfx) with `cargo run --locked -- run examples/review.rdfx`.
+[review.ebo](../examples/review.ebo) with `cargo run --locked -- run examples/review.ebo`.
 The [conformance suite](../conformance/README.md) checks the Rust evaluator
 against a separate Python model. The later algebraic extensions below are
 design proposals.
@@ -93,7 +93,7 @@ same = project(onTopic(graphs) & onTopic(logic), ?r).
 apart = project(onTopic(graphs), ?r) & project(onTopic(logic), ?r).
 ```
 
-In the [reviewer pool](../examples/queries/witnesses.rdfx), `same` finds Bo and
+In the [reviewer pool](../examples/queries/witnesses.ebo), `same` finds Bo and
 Cy. `apart` also finds Di and Eli. The latter allows the two papers to coincide.
 It never requires them to differ. A distinctness constraint would be additional.
 
@@ -104,7 +104,7 @@ It never requires them to differ. A distinctness constraint would be additional.
   operation. A union of two unrelated predicates has no single conjunction
   expressing it on every graph.
 - Connecting outputs to inputs specifies an equation. Selecting a solution
-  needs a policy. In [recursion](../examples/queries/recursion.rdfx) the loop
+  needs a policy. In [recursion](../examples/queries/recursion.ebo) the loop
   at d is self-consistent but unreachable. Positive, finite recursion can
   use a least fixed point. General equations may have many solutions, no
   solutions or no terminating search.
@@ -141,7 +141,7 @@ test only under a specified view.
 removes a row. Preserve every candidate in an inspection result with unmet
 obligations. Release a result as fully checked only after all applicable
 promises have evidence. An unhinted expression has no such promise. In
-[hints](../examples/queries/hints.rdfx), removing Cy's type leaves four
+[hints](../examples/queries/hints.ebo), removing Cy's type leaves four
 candidates, one unproved promise and three matches for the explicit body
 condition. Do not report Cy as a non-Researcher. A guarantee for one snapshot
 does not establish a theorem about every future graph.
@@ -227,7 +227,7 @@ reader. Parse, lint, hover and index operations must stay usable without it.
 
 ### 2. Admit a complete graph snapshot
 
-Have the host resolve the local Turtle dependency relative to its RDFx source
+Have the host resolve the local Turtle dependency relative to its Ebo source
 through a scoped reader. The language core can accept a dependency identity,
 revision and bytes. A failed or truncated parse must leave the previous
 snapshot intact. Supply a Turtle base only by explicit policy.
@@ -254,7 +254,7 @@ no per-triple source span. Do not fabricate offsets.
 
 For M1, reject inputs outside the admitted fragment with a clear diagnostic.
 The [M2 reader](data.md) uses a graph catalogue, dataset-scoped blank nodes
-and the explicit `rdfx-data/0.2` profile. A term's local integer ID must
+and the explicit `ebo-data/0.2` profile. A term's local integer ID must
 never silently change its meaning across snapshots.
 
 ### 3. Prove membership in one declared profile
@@ -327,10 +327,10 @@ Only the host may commit an action against the current authorized view.
 ### 5. Keep later theories behind the same questions
 
 The [M4 validator](reasoning.md#validation-support-table) names its target
-view and preserves focus node, path, component and evidence. In [targets](../examples/reasoning/targets.rdfx),
-range inference creates a focus node. In [aliases](../examples/reasoning/aliases.rdfx),
+view and preserves focus node, path, component and evidence. In [targets](../examples/reasoning/targets.ebo),
+range inference creates a focus node. In [aliases](../examples/reasoning/aliases.ebo),
 two equal OWL RL materializations diverge after retracting an assertion.
-In [anonymous](../examples/reasoning/anonymous.rdfx), collapsing blank nodes
+In [anonymous](../examples/reasoning/anonymous.ebo), collapsing blank nodes
 changes a count. Compare [SHACL targets and constraints](https://www.w3.org/TR/shacl/).
 
 [OWL existential restrictions](https://www.w3.org/TR/owl2-direct-semantics/)

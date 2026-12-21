@@ -1,6 +1,6 @@
 # M15 · From RDF counts to checked GPU execution
 
-[One policy across M11–M15](../examples/compiler/pipeline.rdfx) · [Graph scorer](../examples/neural/device.rdfx) · [Three updates](../examples/neural/fit.rdfx) · [Independent comparison](../conformance/compare_device.py)
+[One policy across M11–M15](../examples/compiler/pipeline.ebo) · [Graph scorer](../examples/neural/device.ebo) · [Three updates](../examples/neural/fit.ebo) · [Independent comparison](../conformance/compare_device.py)
 
 Bo wrote two papers. One matches both requested topics. The other
 matches logic. The policy counts **distinct papers**. The model sees
@@ -9,13 +9,13 @@ paper's logic match changes this row before it changes eligibility.
 
 ## Run the complete policy
 
-From the RDFx checkout, build the CLI and use the same source for
+From the Ebo checkout, build the CLI and use the same source for
 ordinary evaluation, worker execution and a read-only browser replay.
 
 ```sh
 cargo build --locked --release
-bin=target/release/rdfx
-file=examples/compiler/pipeline.rdfx
+bin=target/release/ebo
+file=examples/compiler/pipeline.ebo
 model=examples/ui/ranker.json
 ns=https://example.org/review
 dir=$(mktemp -d target/pipeline.XXXXXX)
@@ -59,10 +59,10 @@ in the policy decision.
 ```sh
 model=examples/neural/scorer.json
 route=https://example.org/review/backward7
-$bin typecheck --json examples/neural/device.rdfx
-$bin run --checked --device cpu --model "$model" --select scores examples/neural/device.rdfx
-$bin run --checked --device auto --model "$model" --allow-backward "$route" examples/neural/device.rdfx
-$bin run --checked --device auto --model "$model" --allow-backward "$route" examples/neural/fit.rdfx
+$bin typecheck --json examples/neural/device.ebo
+$bin run --checked --device cpu --model "$model" --select scores examples/neural/device.ebo
+$bin run --checked --device auto --model "$model" --allow-backward "$route" examples/neural/device.ebo
+$bin run --checked --device auto --model "$model" --allow-backward "$route" examples/neural/fit.ebo
 ```
 
 A forward call needs a model. A derivative or update also needs the
@@ -73,7 +73,7 @@ running the model. This check covers resolved direct calls in inspected
 declarations. A branch may stay unevaluated and higher-order calls may
 only be known at runtime. Runtime authorization always applies.
 
-```rdfx
+```ebo
 :: = <https://example.org/review/>.
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 features = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
@@ -136,8 +136,8 @@ an operation. The [M8 wire commands](neural.md) keep their CPU protocol.
 
 The macOS implementation uses [objc2-metal](https://docs.rs/objc2-metal/0.3.2/objc2_metal/)
 and [Metal compute command buffers](https://developer.apple.com/documentation/metal/performing-calculations-on-a-gpu).
-Only the [bundled kernels](../crates/rdfx-runtime/src/neural/device/kernels.metal)
-can execute. RDFx code cannot provide shaders, buffer offsets or thread counts.
+Only the [bundled kernels](../crates/ebo-runtime/src/neural/device/kernels.metal)
+can execute. Ebo code cannot provide shaders, buffer offsets or thread counts.
 
 For graph inputs the CPU constructs two sparse factors and an exact M7
 reference. On the device, a thread intersects the sorted paper lists
@@ -171,14 +171,14 @@ arbitrary model execution, multi-device training or a CUDA/TPU backend.
 
 ```sh
 cargo test --workspace --locked
-uv run --locked --group conformance python -m conformance.compare_device target/release/rdfx
+uv run --locked --group conformance python -m conformance.compare_device target/release/ebo
 ```
 
 On a Mac with a visible Metal device, run both strict checks.
 
 ```sh
-cargo test --release --locked -p rdfx-runtime --test device -- --include-ignored
-uv run --locked --group conformance python -m conformance.compare_device target/release/rdfx --device metal
+cargo test --release --locked -p ebo-runtime --test device -- --include-ignored
+uv run --locked --group conformance python -m conformance.compare_device target/release/ebo --device metal
 ```
 
 The ordinary suite leaves two hardware-only tests opt-in. The Python

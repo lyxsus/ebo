@@ -168,7 +168,7 @@ def observe(request: Request, grants):
 
 def main():
     root = Path(__file__).resolve().parents[1] / "examples"
-    request = prepare((root / "review.rdfx").read_text(encoding="utf-8"))
+    request = prepare((root / "review.ebo").read_text(encoding="utf-8"))
     keys, missing, proofs = observe(
         request, {"./review.ttl": lambda: (root / "review.ttl").read_text(encoding="utf-8")}
     )

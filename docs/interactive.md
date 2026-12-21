@@ -6,18 +6,18 @@ supporting RDF, and replay the host's decisions.
 
 ## Follow a key
 
-Run from the RDFx checkout. Open the generated file locally. Omit `--html`
+Run from the Ebo checkout. Open the generated file locally. Omit `--html`
 to get machine-readable JSON on stdout. The HTML is self-contained and
 embeds the data it displays, including source locations. Treat it as a
 copy of those inputs.
 
 ```sh
 cargo build --locked
-bin=target/debug/rdfx
+bin=target/debug/ebo
 ns=https://example.org/review
-$bin ui --html replay examples/queries/live.rdfx history "$ns/bo" "$ns/b1" > target/witnesses.html
-$bin ui --html inspect examples/ui/cards.rdfx "$ns/first" "$ns/second" > target/cards.html
-$bin ui --html inspect examples/ui/hypotheses.rdfx > target/hypotheses.html
+$bin ui --html replay examples/queries/live.ebo history "$ns/bo" "$ns/b1" > target/witnesses.html
+$bin ui --html inspect examples/ui/cards.ebo "$ns/first" "$ns/second" > target/cards.html
+$bin ui --html inspect examples/ui/hypotheses.ebo > target/hypotheses.html
 ```
 
 Use the arrows or slider to move. Click a row to inspect it. The keyboard
@@ -25,20 +25,20 @@ focus and inspected key in the browser are local to the reader. The
 recorded host selection can be inspected independently. Stepping backwards
 only navigates history.
 
-| [Live watch](../examples/queries/live.rdfx) | Rows | Witnesses | Bo / b1 |
+| [Live watch](../examples/queries/live.ebo) | Rows | Witnesses | Bo / b1 |
 | --- | ---: | ---: | --- |
 | Initial | 7 | 9 | Selected and focused |
 | Remove logic from b1 | 7 | 8 | Same handle, now supported by graphs alone |
 | Remove graphs from b1 | 6 | 7 | Removed, focus and selection cleared |
 | Restore both topics | 7 | 9 | Fresh handle, no automatic selection |
 
-The [card dataset](../examples/ui/cards.rdfx) describes two occurrences
+The [card dataset](../examples/ui/cards.ebo) describes two occurrences
 of the same logical key. Rank changes from 2 to 1 and score from 0.72 to
 0.81. The handle stays the same. Supply the named graphs in chronological
 order because RDF does not order them. The inspector reads the example
 vocabularies, checks that each select action refers to its own card, and
 initially selects the first card. It never invokes an action. The
-[hypothesis dataset](../examples/ui/hypotheses.rdfx) contains a quoted
+[hypothesis dataset](../examples/ui/hypotheses.ebo) contains a quoted
 employer edge. The inspector lists any graphs actually asserting the edge.
 Here the list is empty. [Accepting a journal-backed neural proposal](neural.md#proposals-and-accepted-facts)
 is a separate host operation.
@@ -53,16 +53,16 @@ axis. The inspector shows input counts, work reuse and rejected reviewers.
 The [combined action trace](live.md#recheck-a-click-against-the-journal)
 uses that same scorer and still requires independent grants.
 
-## Build a view in RDFx
+## Build a view in Ebo
 
 ```sh
-$bin run --checked examples/ui/review.rdfx
-$bin run --checked examples/ui/assignment.rdfx
-$bin ui --html replay examples/ui/assignment.rdfx history --model examples/ui/ranker.json "$ns/q" "$ns/eli" > target/assignment.html
+$bin run --checked examples/ui/review.ebo
+$bin run --checked examples/ui/assignment.ebo
+$bin ui --html replay examples/ui/assignment.ebo history --model examples/ui/ranker.json "$ns/q" "$ns/eli" > target/assignment.html
 ```
 
-[Review](../examples/ui/review.rdfx) models the two-work threshold.
-[Assignment](../examples/ui/assignment.rdfx) additionally checks opt-in,
+[Review](../examples/ui/review.ebo) models the two-work threshold.
+[Assignment](../examples/ui/assignment.ebo) additionally checks opt-in,
 class membership, authorship and employer conflicts.
 
 ```text
@@ -115,7 +115,7 @@ revision is the base for writes.
 ## Replay a local action
 
 ```sh
-$bin ui --html trace examples/review.ttl examples/ui/assignment.rdfx allowed examples/ui/trace.json --permit stale --permit one --permit two > target/actions.html
+$bin ui --html trace examples/review.ttl examples/ui/assignment.ebo allowed examples/ui/trace.json --permit stale --permit one --permit two > target/actions.html
 ```
 
 [The script](../examples/ui/trace.json) runs in a fresh temporary journal.
@@ -132,7 +132,7 @@ modify the source graph or any persistent user store.
 | `cancel` | Prevent dispatch. An in-flight attempt may still commit |
 | `deliver` | Check a live grant and current policy or replay an existing receipt |
 | `respond` | Deliver the outcome to the client, clearing only its own pending ID |
-| `edit` | Apply local RDFx removal and/or addition against the current head |
+| `edit` | Apply local Ebo removal and/or addition against the current head |
 
 A `--permit ID` argument simulates a host decision for that preview in the
 private trace. Omit all permits to see denial. The script cannot grant
@@ -141,7 +141,7 @@ supply a separate `Grant::approve` for that exact proposal. The host
 controls policy changes and revocation. Serialized intent fields carry no
 authority.
 
-[Policy::deliver](../crates/rdfx-runtime/src/interactive/actions.rs)
+[Policy::deliver](../crates/ebo-runtime/src/interactive/actions.rs)
 checks the live approval, consults the journal for prior completion and
 re-evaluates eligibility against the head for a new write. A stale base
 fails even when eligibility survives. The writer rechecks the head under
@@ -155,8 +155,8 @@ has the same RDF addition and a new base and receipt. The graph contains
 one assignment and its history contains both sources. A timeout or missing
 receipt alone cannot establish cancellation.
 
-**Persistence.** Ordinary records retain `rdfx-journal/1`. A completion
-uses `rdfx-journal/2` with a typed intent change containing ID, request
+**Persistence.** Ordinary records retain `ebo-journal/1`. A completion
+uses `ebo-journal/2` with a typed intent change containing ID, request
 digest and edit in the same atomically published record. New readers accept
 mixed histories. Older readers stop at the first v2 record. Preview and
 delivery queues are in memory. Only successful writes and receipts survive
@@ -168,7 +168,7 @@ apply. There is no distributed delivery or rollback guarantee.
 ```sh
 cargo test --workspace --locked
 uv run --locked python -m unittest -v
-uv run --locked --group conformance python -m conformance.compare_interactive target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_interactive target/debug/ebo
 ```
 
 The [independent check](../conformance/compare_interactive.py) walks the

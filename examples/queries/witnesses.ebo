@@ -1,0 +1,13 @@
+# Can one paper cover both topics?
+:: = <https://example.org/review/>.
+lib = import("./library.ebo").
+ctx = snapshot(load("../review.ttl"), infer: subclass).
+onTopic(t) = pattern(?r, ?w) {
+    ?w { author ?r; topic $t }.
+}.
+both = project(onTopic(graphs) & onTopic(logic), ?r).
+eitherWork = project(onTopic(graphs), ?r) & project(onTopic(logic), ?r).
+same = match(ctx, lib::pool(q) & both).
+separate = match(ctx, lib::pool(q) & eitherWork).
+# Expect Bo and Cy in same. Di and Eli also pass separate.
+# Moving projection before join changes which paper identities must agree.

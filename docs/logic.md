@@ -1,7 +1,7 @@
 # Rules as values
 
-[Run the example](../examples/logic/rules.rdfx) with
-`cargo run --locked -- run --checked examples/logic/rules.rdfx` or add
+[Run the example](../examples/logic/rules.ebo) with
+`cargo run --locked -- run --checked examples/logic/rules.ebo` or add
 `--json` to inspect the complete evidence graph. The source uses an ordinary
 snapshot, with native inference disabled.
 
@@ -67,7 +67,7 @@ search effort, separate from time and memory.
 ## RDF reflection
 
 `reflect(rule)`, `reflect(theory)` and `reflect(proof)` produce inert
-default graphs. With `meta:: = <urn:rdfx:logic:>.` the following query
+default graphs. With `meta:: = <urn:ebo:logic:>.` the following query
 counts immediate alternatives without expanding all proof combinations.
 
 ```text

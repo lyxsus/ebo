@@ -41,7 +41,7 @@ class NamespaceTests(unittest.TestCase):
 
     def test_iri_values_imports_and_lookup(self):
         tree = parse(
-            'src = <urn:repo>. org = vocabulary(src). people = import("./people.rdfx").'
+            'src = <urn:repo>. org = vocabulary(src). people = import("./people.ebo").'
             "v = org::(key). f(math, x) = math::norm(x). result = ::."
         )
         for node in ("import_value", "lookup", "default_namespace"):

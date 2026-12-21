@@ -1,6 +1,6 @@
 # M11 · Live eligibility, evidence and ranking
 
-[Source](../examples/ui/live.rdfx) · [Policy](../examples/queries/shortlist.rdfx) · [Scripted actions](../examples/ui/live-trace.json) · [Independent comparison](../conformance/compare_live.py)
+[Source](../examples/ui/live.ebo) · [Policy](../examples/queries/shortlist.ebo) · [Scripted actions](../examples/ui/live-trace.json) · [Independent comparison](../conformance/compare_live.py)
 
 Bo has two qualifying papers. Two requested topics match the first
 paper. Remove one topic and Bo still qualifies with different evidence.
@@ -9,13 +9,13 @@ eligible reviewers. Only the policy determines who qualifies.
 
 ## Run the example
 
-Use the RDFx repository root. No server, downloads or model training are
+Use the Ebo repository root. No server, downloads or model training are
 required once the locked Rust dependencies are present.
 
 ```sh
 cargo build --release --locked
-bin=target/release/rdfx
-program=examples/ui/live.rdfx
+bin=target/release/ebo
+program=examples/ui/live.ebo
 model=examples/ui/ranker.json
 ns=https://example.org/review
 $bin run --checked --select history --live-ranker "$model" "$program"
@@ -52,10 +52,10 @@ Cy has just one paper. Di shares Ada's employer. Neither is scored.
 
 ## Express the policy once
 
-The [query library](../examples/queries/library.rdfx) exposes `pool(p)`
+The [query library](../examples/queries/library.ebo) exposes `pool(p)`
 for opted-in researchers and `works(p)` for matching reviewer–paper pairs.
 It keeps the topic in the underlying evidence. The [policy
-module](../examples/queries/shortlist.rdfx) defines the following expressions.
+module](../examples/queries/shortlist.ebo) defines the following expressions.
 
 ```text
 enough(p, n) = atLeast(lib::works(p), n, by: ?r, distinct: ?w).
@@ -69,11 +69,11 @@ conflict requires complete author and employer information. The caller
 is responsible for that assertion about the selected graph and profile.
 
 The ordinary `match` plan also works in a watch. In the same directory as
-the [example](../examples/ui/live.rdfx), a single edit can be written as
+the [example](../examples/ui/live.ebo), a single edit can be written as
 
 ```text
 :: = <https://example.org/review/>.
-policy = import("../queries/shortlist.rdfx").
+policy = import("../queries/shortlist.ebo").
 s = snapshot(load("../review.ttl"), infer: subclass, incremental: true,
              complete: [author, employer]).
 allowed = policy::eligible(q, 2).
@@ -198,8 +198,8 @@ $bin store watch "$db" "$program" allowed --infer subclass \
 
 ```sh
 cargo test --workspace --locked
-uv run --locked --group conformance python -m conformance.compare_live target/release/rdfx
-cargo run --release --locked -p rdfx-runtime --example live_policy
+uv run --locked --group conformance python -m conformance.compare_live target/release/ebo
+cargo run --release --locked -p ebo-runtime --example live_policy
 ```
 
 `verifyWatch` rebuilds saturation and uses ordinary pattern evaluation.
@@ -211,7 +211,7 @@ fixture](../conformance/compare_live.py) uses SPARQL, explicit sets and a
 separate score calculation. Its finite coverage is described in the
 [acceptance checks](../conformance/README.md#m11-acceptance).
 
-The [Rust cost probe](../crates/rdfx-runtime/examples/live_policy.rs)
+The [Rust cost probe](../crates/ebo-runtime/examples/live_policy.rs)
 uses 8, 64 and 512 synthetic reviewers. Each has two papers. One edit
 removes one of the first reviewer's redundant topics. The probe reports
 median microseconds over nine repetitions after warmup. It separates

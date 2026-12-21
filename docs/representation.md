@@ -1,13 +1,13 @@
 # M13 · Derive a representation from observations and edits
 
-[Set operations](../examples/compiler/represent.rdfx) · [Query state](../examples/compiler/retain.rdfx) · [Reference comparison](../conformance/compare_representation.py)
+[Set operations](../examples/compiler/represent.ebo) · [Query state](../examples/compiler/retain.ebo) · [Reference comparison](../conformance/compare_representation.py)
 
 ```sh
 cargo build --release --locked
-bin=target/release/rdfx
-$bin run --checked examples/compiler/represent.rdfx
-$bin run --checked examples/compiler/retain.rdfx
-$bin run --json --select future examples/compiler/retain.rdfx
+bin=target/release/ebo
+$bin run --checked examples/compiler/represent.ebo
+$bin run --checked examples/compiler/retain.ebo
+$bin run --json --select future examples/compiler/retain.ebo
 ```
 
 ## Two sets of size one
@@ -17,7 +17,7 @@ Allow inserting an arbitrary key, and the two singleton sets `[west]` and
 `[east]` can diverge. Inserting `west` gives sizes one and two. Each of
 the 16 sets now needs a distinct state.
 
-```rdfx
+```ebo
 domain = [west, east, north, lab].
 live = represent(domain, observe: ["size"], complete: true, edits: "mutable").
 example = distinguish(live, [west], [east]).
@@ -111,7 +111,7 @@ answer. Materializing helpers cap the batch at 4,096 records.
 
 ```sh
 cargo test --workspace --locked
-uv run --locked --group conformance python -m conformance.compare_representation target/release/rdfx
+uv run --locked --group conformance python -m conformance.compare_representation target/release/ebo
 ```
 
 The comparison enumerates every possible final assignment per bit,

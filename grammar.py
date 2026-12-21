@@ -1,4 +1,4 @@
-"""Parse RDFx source with source positions. No linking, inference or execution."""
+"""Parse Ebo source with source positions. No linking, inference or execution."""
 
 import argparse
 import sys
@@ -13,7 +13,7 @@ STARTS = ("program", "dataset", "expression")
 @cache
 def parser() -> Lark:
     return Lark(
-        Path(__file__).with_name("rdfx.lark").read_text(encoding="utf-8"),
+        Path(__file__).with_name("ebo.lark").read_text(encoding="utf-8"),
         start=list(STARTS),
         parser="lalr",
         lexer="basic",

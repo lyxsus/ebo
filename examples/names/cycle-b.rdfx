@@ -1,9 +1,0 @@
-# Register exports before resolving either side of this dependency.
-a = import("./cycle-a.rdfx").
-Researcher = <https://example.org/people/Researcher>.
-openAlias = a::openAlias.
-strict = a::strict + 1.
-# Expect separate diagnostics for a name with no source and a forced value cycle.
-# Only this module supplies a term for Fellow.
-Fellow = <https://example.org/people/Fellow>.
-reexport(a, "Fellow").

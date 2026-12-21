@@ -1,0 +1,514 @@
+//! Demand-driven evaluation of linked modules. A session owns its instances,
+//! lexical environments and graph revisions. Only the entry has observations.
+mod calls;
+mod cards;
+mod computation;
+mod discovery;
+pub(crate) use calls::builtin_signature;
+mod expr;
+mod logic;
+mod messages;
+mod names;
+mod neural;
+mod numeric;
+pub use neural::TrainingCheck;
+pub use numeric::{Dual, Unary};
+mod queries;
+mod tensor;
+mod typing;
+
+use crate::{
+    Ground,
+    algebra::{Key, Plan, Rows},
+    view::{Data, View},
+};
+use ebo_core::Iri;
+use ebo_modules::{BindingId, KindOfBinding, ModuleId, Problem, Program, Result, Source};
+use ebo_syntax::{Kind, Node};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
+
+/// A source is read relative to the module which declared the load.
+pub type Reader<'a> = dyn FnMut(&str, &str) -> std::result::Result<Source, String> + 'a;
+pub type Instance = usize;
+
+#[derive(Clone)]
+pub struct Candidate {
+    pub value: Value,
+    pub origins: Vec<String>,
+}
+
+#[derive(Clone)]
+pub enum Value {
+    RuleProof(Rc<crate::logic::RuleProof>),
+    RuleDiscovery(Rc<crate::logic::RuleDiscovery>),
+    RulePlan(Rc<crate::logic::RulePlan>),
+    VerifiedCode(Rc<ebo_code::Verified>),
+    Syntax(Rc<crate::syntax_graph::Syntax>),
+    Clause(Rc<crate::logic::Clause>),
+    Theory(Rc<crate::logic::Policy>),
+    Derivation(Rc<crate::logic::Derivation>),
+    Evidence(Rc<crate::logic::Evidence>),
+    Iri(Iri),
+    Term(Ground),
+    Vocabulary(Iri),
+    String(String),
+    Integer(i64),
+    Axis(Rc<crate::tensor::Axis>),
+    Keyed(Rc<crate::tensor::Keyed>),
+    Tensor(Rc<crate::tensor::Relation>),
+    Placement(Rc<crate::tensor::Placement>),
+    DotCheck(Rc<crate::tensor::DotCheck>),
+    Float(crate::tensor::Float),
+    Frame(Rc<crate::neural::Frame>),
+    Backward(Rc<crate::neural::Backward>),
+    Dual(Dual),
+    Unary(Unary),
+    Lambda(Rc<Lambda>),
+    Gradient(Rc<Value>),
+    Distribution(Rc<Vec<Value>>),
+    Shard(Rc<Vec<(crate::exact::Number, crate::exact::Number)>>),
+    Training(Rc<crate::neural::device::Training>),
+    TrainingCheck(Rc<TrainingCheck>),
+    PoolPlan(Rc<crate::execution::PoolPlan>),
+    PoolRun(Rc<crate::execution::PoolRun>),
+    Representation(Rc<crate::representation::Representation>),
+    Index(Rc<crate::representation::Index>),
+    Deployment(Rc<crate::distributed::Deployment>),
+    Preview(Rc<crate::distributed::Preview>),
+    QueryPlan(Rc<crate::execution::QueryPlan>),
+    Execution(Rc<crate::execution::Execution>),
+    CountPlan(Rc<crate::discovery::CountPlan>),
+    Discovery(Rc<serde_json::Value>),
+    Linear(crate::tensor::Precision, crate::tensor::LinearOp),
+    Exact(crate::exact::Atom),
+    Residual(crate::exact::Expr),
+    Solution(Rc<crate::exact::Solution>),
+    Fixed(Rc<crate::exact::Fixed>),
+    Claim(Rc<crate::exact::Claim>),
+    Proof(crate::exact::Proof),
+    Rule(crate::exact::Rule),
+    Partial(Rc<Partial>),
+    Calculation {
+        subject: Rc<Value>,
+        reductions: Vec<Rc<crate::exact::Reduction>>,
+    },
+    Bool(bool),
+    List(Vec<Value>),
+    Module(Instance),
+    Namespace(Vec<Value>),
+    Single {
+        name: String,
+        value: Rc<Value>,
+        origin: String,
+    },
+    Candidates(Vec<Candidate>),
+    Function(Instance, BindingId),
+    Graph(Rc<Data>),
+    Description(Rc<crate::exchange::Description>),
+    Snapshot(Rc<View>),
+    Watch(Rc<crate::incremental::Watch>),
+    Cards(Rc<crate::interactive::Cards>),
+    Selection(Rc<crate::interactive::Cards>, Rc<crate::interactive::Key>),
+    Interaction(Rc<serde_json::Value>),
+    Pattern(Plan),
+    Rows(Rc<Rows>),
+    Validation(Rc<crate::validation::Report>),
+    Type(crate::types::Type),
+    Check(Rc<crate::types::Check>),
+    Explanation {
+        negative: bool,
+        rows: Rc<Rows>,
+        key: Key,
+    },
+}
+
+impl Value {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::RuleProof(_) => "ruleProof",
+            Self::RuleDiscovery(_) => "ruleDiscovery",
+            Self::RulePlan(_) => "rulePlan",
+            Self::VerifiedCode(_) => "verifiedCode",
+            Self::Syntax(_) => "syntax",
+            Self::Clause(_) => "clause",
+            Self::Theory(_) => "theory",
+            Self::Derivation(_) => "derivation",
+            Self::Evidence(_) => "evidence",
+            Self::Iri(_) => "IRI",
+            Self::Term(_) => "RDF term",
+            Self::Vocabulary(_) => "vocabulary",
+            Self::String(_) => "string",
+            Self::Integer(_) => "integer",
+            Self::Axis(_) => "axis",
+            Self::Keyed(_) => "keyed vector",
+            Self::Tensor(_) => "weighted relation",
+            Self::Placement(_) => "placement",
+            Self::DotCheck(_) => "numerical comparison",
+            Self::Float(_) => "floating scalar",
+            Self::Frame(_) => "neural frame",
+            Self::Backward(_) => "frame pullback",
+            Self::Dual(_) => "dual number",
+            Self::Unary(_) | Self::Lambda(_) | Self::Gradient(_) => "function",
+            Self::Distribution(_) => "distribution",
+            Self::Shard(_) => "scored shard",
+            Self::Training(_) => "training step",
+            Self::TrainingCheck(_) => "training check",
+            Self::Discovery(_) => "discovery report",
+            Self::PoolPlan(_) => "compiled pool",
+            Self::PoolRun(_) => "pool execution",
+            Self::Representation(_) => "representation",
+            Self::Index(_) => "index",
+            Self::Deployment(_) => "deployment",
+            Self::Preview(_) => "placement preview",
+            Self::QueryPlan(_) => "compiled query",
+            Self::Execution(_) => "query execution",
+            Self::CountPlan(_) => "count plan",
+            Self::Linear(..) => "linear algebra operation",
+            Self::Exact(a) => a.kind(),
+            Self::Residual(_) => "residual",
+            Self::Solution(_) => "solution",
+            Self::Fixed(_) => "fixed point",
+            Self::Claim(_) => "claim",
+            Self::Proof(_) => "proof",
+            Self::Rule(_) => "rule",
+            Self::Partial(_) => "function",
+            Self::Calculation { .. } => "explanation",
+            Self::Bool(_) => "boolean",
+            Self::List(_) => "list",
+            Self::Module(_) => "module",
+            Self::Namespace(_) | Self::Single { .. } => "namespace",
+            Self::Candidates(_) => "candidates",
+            Self::Function(_, _) => "function",
+            Self::Graph(_) => "graph",
+            Self::Description(_) => "description",
+            Self::Snapshot(_) => "snapshot",
+            Self::Watch(_) => "watch",
+            Self::Cards(_) => "cards",
+            Self::Selection(..) => "selection",
+            Self::Interaction(_) => "interaction report",
+            Self::Pattern(_) => "pattern",
+            Self::Rows(_) => "rows",
+            Self::Validation(_) => "validation report",
+            Self::Type(_) => "type",
+            Self::Check(_) => "type check",
+            Self::Explanation { .. } => "explanation",
+        }
+    }
+
+    fn label(mut self, name: &str) -> Self {
+        if let Self::Pattern(ref mut plan) = self {
+            plan.label = name.into();
+        }
+        self
+    }
+
+    pub(crate) fn as_ground(&self) -> Option<Ground> {
+        match self {
+            Self::Iri(i) => Some(Ground::Iri(i.clone())),
+            Self::Term(t) => Some(t.clone()),
+            Self::String(s) => {
+                Some(oxrdf::Term::Literal(oxrdf::Literal::new_simple_literal(s.as_str())).into())
+            }
+            Self::Bool(b) => Some(oxrdf::Term::Literal((*b).into()).into()),
+            Self::Integer(i) => Some(oxrdf::Term::Literal((*i).into()).into()),
+            Self::Exact(crate::exact::Atom::Num(n)) if n.is_integer() => Some(
+                oxrdf::Term::Literal(oxrdf::Literal::new_typed_literal(
+                    n.to_string(),
+                    oxrdf::vocab::xsd::INTEGER,
+                ))
+                .into(),
+            ),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Partial {
+    frame: Env,
+    binding: BindingId,
+    group: usize,
+}
+
+pub struct Report {
+    pub reductions: Vec<Rc<crate::exact::Reduction>>,
+    pub checks: Vec<crate::types::Check>,
+    pub values: Vec<(String, Value)>,
+    pub observations: Vec<Value>,
+}
+
+#[derive(Copy, Clone, Default, PartialEq, Eq)]
+enum Demand {
+    #[default]
+    Value,
+    // Retain direct arithmetic so reduction can expose every step.
+    Trace,
+    // Preserve arithmetic failure as part of an inspectable solver goal.
+    Goal,
+    // Keep the antecedent so vacuous laws cannot pass as proofs.
+    Law,
+}
+
+pub struct Lambda {
+    frame: Env,
+    syntax: Node,
+}
+
+#[derive(Default, Clone)]
+struct Env {
+    instance: Instance,
+    locals: BTreeMap<String, Value>,
+}
+
+// Keep the evidence of a forced binding with its value. A later selection
+// may reach a cached declaration through several aliases or in checked mode.
+#[derive(Default)]
+struct Evidence {
+    reductions: BTreeMap<usize, Rc<crate::exact::Reduction>>,
+    checks: BTreeMap<usize, Rc<crate::types::Check>>,
+    failure: Option<Rc<Problem>>,
+}
+
+impl Evidence {
+    fn include(&mut self, source: &Self, strict: bool) -> Result<()> {
+        if let Some(err) = &source.failure {
+            if strict {
+                return Err(err.as_ref().clone());
+            }
+            self.failure.get_or_insert_with(|| err.clone());
+        }
+        for (&id, reduction) in &source.reductions {
+            self.reductions
+                .entry(id)
+                .or_insert_with(|| reduction.clone());
+        }
+        for (&id, check) in &source.checks {
+            self.checks.entry(id).or_insert_with(|| check.clone());
+        }
+        Ok(())
+    }
+
+    fn report(&self) -> Vec<crate::types::Check> {
+        self.checks.values().map(|c| c.as_ref().clone()).collect()
+    }
+}
+
+struct Cached {
+    value: Value,
+    evidence: Evidence,
+}
+
+pub struct Engine<'p> {
+    program: &'p Program,
+    read: &'p mut Reader<'p>,
+    instances: Vec<ModuleId>,
+    cache: HashMap<(Instance, BindingId), Cached>,
+    active: Vec<(Instance, BindingId)>,
+    graph_inputs: HashMap<String, String>,
+    graph_scope: usize,
+    evidence: Evidence,
+    next_check: usize,
+    depth: usize,
+    differentiating: bool,
+    mapping_remaining: usize,
+    scorer: Option<(crate::neural::Model, Option<crate::neural::Grant>)>,
+    live_ranker: Option<crate::interactive::LiveRanker>,
+    device: Option<crate::neural::device::Runner>,
+    strict: bool,
+    // Pure arithmetic inside an unresolved branch must stay suspended.
+    suspended: usize,
+    demand: Demand,
+}
+
+impl<'p> Engine<'p> {
+    pub fn new(program: &'p Program, read: &'p mut Reader<'p>) -> Self {
+        Self {
+            program,
+            read,
+            instances: (0..program.modules().len()).collect(),
+            cache: HashMap::new(),
+            active: Vec::new(),
+            graph_inputs: HashMap::new(),
+            graph_scope: 0,
+            evidence: Evidence::default(),
+            next_check: 0,
+            depth: 0,
+            differentiating: false,
+            mapping_remaining: neural::LIMIT,
+            scorer: None,
+            live_ranker: None,
+            device: None,
+            strict: false,
+            suspended: 0,
+            demand: Demand::Value,
+        }
+    }
+
+    /// One evaluation of a graph expression allocates one scope. References
+    /// to a cached binding keep its scope across uses and module aliases.
+    fn own_graph(&mut self, env: &Env, mut data: Data) -> Value {
+        self.graph_scope += 1;
+        data.source.push_str(&format!(
+            " instance {} scope {}",
+            env.instance, self.graph_scope
+        ));
+        Value::Graph(Rc::new(data))
+    }
+
+    pub fn module_of(&self, instance: Instance) -> ModuleId {
+        self.instances[instance]
+    }
+
+    fn error(
+        &self,
+        env: &Env,
+        node: &Node,
+        code: &'static str,
+        message: impl Into<String>,
+    ) -> Problem {
+        self.program
+            .error(self.module_of(env.instance), node, code, message)
+    }
+
+    fn fault(&self, env: &Env, node: &Node, f: crate::reason::Fault) -> Problem {
+        let mut p = self.error(env, node, f.code, f.message);
+        p.notes = f.notes;
+        p
+    }
+
+    fn site(&self, env: &Env, node: &Node) -> String {
+        self.program
+            .module(self.module_of(env.instance))
+            .source
+            .site(node.text_range())
+    }
+
+    /// Force just one root export. Other exports and all top-level queries
+    /// stay dormant. This also permits inspecting a grounded part of a cycle.
+    pub fn select(&mut self, path: &str) -> Result<Value> {
+        let root = self.program.module(0).parse.root();
+        let env = Env::default();
+        let mut value = Value::Module(0);
+        for part in path.split("::") {
+            value = self.member(&env, &root, value, part)?;
+        }
+        Ok(value)
+    }
+
+    /// Require every evaluated promise and explicit validation to succeed
+    /// before a result escapes, including results consumed by another call.
+    pub fn run_checked(&mut self, select: Option<&str>) -> Result<Report> {
+        self.strict = true;
+        let result = self.run(select).and_then(|report| {
+            // A watch is a handle. Only exposing the whole result requires
+            // every exclusion. A selected whyNot can be decisive on its own.
+            fn open(v: &Value) -> bool {
+                match v {
+                    Value::Watch(w) => w.incomplete(),
+                    Value::List(items) => items.iter().any(open),
+                    _ => false,
+                }
+            }
+            if report.values.iter().any(|(_, v)| open(v)) || report.observations.iter().any(open) {
+                return Err(self.error(
+                    &Env::default(),
+                    &self.program.module(0).parse.root(),
+                    "P004",
+                    "incomplete anti-join input in watch",
+                ));
+            }
+            Ok(report)
+        });
+        self.strict = false;
+        result
+    }
+
+    fn unmet(&mut self, failure: Problem) -> Result<()> {
+        if self.strict {
+            return Err(failure);
+        }
+        self.evidence
+            .failure
+            .get_or_insert_with(|| Rc::new(failure));
+        Ok(())
+    }
+
+    pub fn run(&mut self, select: Option<&str>) -> Result<Report> {
+        self.evidence = Evidence::default();
+        let mut report = Report {
+            reductions: Vec::new(),
+            checks: Vec::new(),
+            values: Vec::new(),
+            observations: Vec::new(),
+        };
+        if let Some(name) = select {
+            report.values.push((name.into(), self.select(name)?));
+            report.checks = self.evidence.report();
+            report.reductions = self.evidence.reductions.values().cloned().collect();
+            return Ok(report);
+        }
+        let env = Env::default();
+        self.preflight(&env)?;
+        let entry = self.program.module(0);
+        for (id, b) in self.program.bindings().filter(|(_, b)| b.owner == 0) {
+            if matches!(b.kind, KindOfBinding::Value | KindOfBinding::Selective(_)) {
+                let value = self.force(0, id)?;
+                report.values.push((b.name.text().into(), value));
+            }
+        }
+        let mut facts = false;
+        for node in &entry.statements {
+            if matches!(node.kind(), Kind::Fact | Kind::NamedGraph) {
+                facts = true;
+                continue;
+            }
+            report.observations.push(self.eval(&env, node)?);
+        }
+        if facts {
+            report
+                .observations
+                .push(self.graph(&env, &entry.parse.root())?);
+        }
+        report.checks = self.evidence.report();
+        report.reductions = self.evidence.reductions.values().cloned().collect();
+        Ok(report)
+    }
+
+    fn eval(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        if self.depth == 0 {
+            self.mapping_remaining = neural::LIMIT;
+        }
+        if self.depth >= 80 {
+            return Err(self.error(
+                env,
+                node,
+                "M008",
+                "expression depth exceeded. Recursive functions are outside this profile",
+            ));
+        }
+        self.depth += 1;
+        let result = self.expression(env, node);
+        self.depth -= 1;
+        result
+    }
+}
+
+/// Run one source-defined transformation with host-owned arguments. This
+/// entry point has no graph loader, network resolver or neural grants.
+pub(crate) fn offline_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
+    let mut deny = |_: &str, _: &str| Err("offline transformation cannot read graphs".into());
+    let mut engine = Engine::new(program, &mut deny);
+    let env = Env::default();
+    engine.strict = true;
+    engine.preflight(&env)?;
+    let target = engine.select(name)?;
+    let site = program.module(0).parse.root();
+    let args = calls::Args {
+        positional: vec![site.clone(); values.len()],
+        named: BTreeMap::new(),
+    };
+    engine.invoke(&env, &site, target, &args, Some(values))
+}

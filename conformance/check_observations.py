@@ -91,7 +91,7 @@ def histories(names, worlds, mode, goal):
 
 class Observations(unittest.TestCase):
     def test_extract_policy_and_discover_update_laws(self):
-        source = (ROOT / "examples/compiler/observations.rdfx").read_text()
+        source = (ROOT / "examples/compiler/observations.ebo").read_text()
         names, accepts = count_consumer(source)
         self.assertEqual(names, ("west", "lab", "east", "north"))
         worlds = sets(names)

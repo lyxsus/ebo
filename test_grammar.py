@@ -120,7 +120,7 @@ class GrammarTests(unittest.TestCase):
     def test_examples(self):
         examples = HERE / "examples"
         for name in ("data", "expressions", "review"):
-            text = (examples / f"{name}.rdfx").read_text(encoding="utf-8")
+            text = (examples / f"{name}.ebo").read_text(encoding="utf-8")
             parse(text)
             if name == "data":
                 parse(text, "dataset")

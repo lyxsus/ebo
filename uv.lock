@@ -140,7 +140,7 @@ html = [
 ]
 
 [[package]]
-name = "rdfx-grammar"
+name = "ebo-grammar"
 version = "0.2.0"
 source = { virtual = "." }
 dependencies = [

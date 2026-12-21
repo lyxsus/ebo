@@ -5,28 +5,28 @@
 Build with `cargo build --locked`. Start at the repository root.
 
 ```sh
-target/debug/rdfx run --checked examples/math/binders.rdfx
-target/debug/rdfx exchange inspect examples/data/program.rdfx
-target/debug/rdfx exchange roundtrip examples/data/program.rdfx
-target/debug/rdfx exchange emit received examples/math/exchange.rdfx > target/affine.rdfx
-target/debug/rdfx exchange invoke 7 target/affine.rdfx
+target/debug/ebo run --checked examples/math/binders.ebo
+target/debug/ebo exchange inspect examples/data/program.ebo
+target/debug/ebo exchange roundtrip examples/data/program.ebo
+target/debug/ebo exchange emit received examples/math/exchange.ebo > target/affine.ebo
+target/debug/ebo exchange invoke 7 target/affine.ebo
 ```
 
-The [function](../examples/math/exchange.rdfx) computes `3*x + 1`. The last
+The [function](../examples/math/exchange.ebo) computes `3*x + 1`. The last
 command explicitly grants exact evaluation and prints 22 with its reduction
 steps. [Compare](checked-discovery.md#compare-a-pinned-operation-with-transdisco)
 also invokes an exact description, after checking a host pin and transcript.
 `emit` runs a selected local export under the ordinary offline host policy.
 `inspect` and `roundtrip` accept only inert data. The latter writes regenerated
-RDFx after checking dataset isomorphism and structural equivalence.
+Ebo after checking dataset isomorphism and structural equivalence.
 
 ### Version 1 vocabulary
 
-All local names in this table expand under `urn:rdfx:expr:1:`. Use one default
+All local names in this table expand under `urn:ebo:expr:1:`. Use one default
 graph. A class uses `rdf:type`. Each field occurs once unless marked otherwise.
 Lists are standard `rdf:first` and `rdf:rest` chains ending at `rdf:nil`. A cell
 belongs to one list. References may share parameters, captures, free slots and
-application subgraphs. See the [square graph](../examples/data/program.rdfx).
+application subgraphs. See the [square graph](../examples/data/program.ebo).
 
 | Class | Fields and meaning |
 | --- | --- |
@@ -38,8 +38,8 @@ application subgraphs. See the [square graph](../examples/data/program.rdfx).
 | `Application` | `operator` IRI and ordered `arguments` list of terms |
 
 A term refers to a declared binder, capture, free slot or application, or is a
-literal with datatype `xsd:integer`, `xsd:boolean` or `urn:rdfx:expr:1:Rational`
-in `p/q` form with positive denominator. The [operator table](../crates/rdfx-runtime/src/exchange/mod.rs)
+literal with datatype `xsd:integer`, `xsd:boolean` or `urn:ebo:expr:1:Rational`
+in `p/q` form with positive denominator. The [operator table](../crates/ebo-runtime/src/exchange/mod.rs)
 fixes arity and meaning. Unknown operators, extra fields, cycles, dangling
 references, disconnected statements, repeated labels and conflicting versions
 are errors. The reader accepts up to 300,000 triples. It applies the M5 depth,
@@ -52,14 +52,14 @@ function. Quotations with return contracts, nested binders and other scalar
 types are outside this profile. `encode(residual)` encodes a previously
 constructed pure expression. `decode(graph)` always returns an inert description.
 An expression has no parameters. An existential has one typed parameter.
-In the [binder example](../examples/math/binders.rdfx), the printed `@0` is
+In the [binder example](../examples/math/binders.ebo), the printed `@0` is
 a bound position, `?y` stays free and `#scale` would name a capture.
 `substitute` operates simultaneously on free slots. `equivalent(a,b,integerLogic)`
 compares description structure modulo parameter labels. A false result only
 establishes a structural difference.
 
-Every description must request `urn:rdfx:capability:exact` and pin
-`urn:rdfx:kernel:exact` to version `"1"`. Declared requirements never populate the
+Every description must request `urn:ebo:capability:exact` and pin
+`urn:ebo:kernel:exact` to version `"1"`. Declared requirements never populate the
 host's `Authority`. The Rust `Description::invoke` API checks the independent grants,
 pins, closedness and argument types before M5 reduction. The CLI supplies just
 the built-in exact kernel and accepts signed 64-bit integer arguments. A host
@@ -70,10 +70,10 @@ but cannot extend the operator table.
 ## Maintain a projected answer
 
 ```sh
-target/debug/rdfx run --checked --json examples/queries/live.rdfx
+target/debug/ebo run --checked --json examples/queries/live.ebo
 ```
 
-[Live](../examples/queries/live.rdfx) opts into a tracked snapshot. `watch(ctx,
+[Live](../examples/queries/live.ebo) opts into a tracked snapshot. `watch(ctx,
 works, by: ?r)` stores complete assignments and counts distinct public keys
 per reviewer. Omit `by` to count all keys together. Groups with zero keys
 are absent. `remove` and `add` return immutable snapshots. `advance` returns a
@@ -108,17 +108,17 @@ an additional budget of 1,048,576 ground firings. A limit reports an error.
 ## Journal and recovery
 
 ```sh
-bin=target/debug/rdfx
+bin=target/debug/ebo
 db=$(mktemp -d)
 $bin store init "$db" examples/review.ttl
 base=$($bin store head "$db" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-printf ':: = <https://example.org/review/>. b1 topic logic.\n' > target/edit.rdfx
-$bin store apply "$db" "$base" correction --remove target/edit.rdfx
-$bin store watch "$db" examples/queries/live.rdfx works --infer subclass --by r --verify
+printf ':: = <https://example.org/review/>. b1 topic logic.\n' > target/edit.ebo
+$bin store apply "$db" "$base" correction --remove target/edit.ebo
+$bin store watch "$db" examples/queries/live.ebo works --infer subclass --by r --verify
 $bin store show "$db" "$base"
 ```
 
-Use a dedicated local directory. `init` accepts RDFx data or Turtle. An edit
+Use a dedicated local directory. `init` accepts Ebo data or Turtle. An edit
 has a name and the exact head ID. Its `--remove` then `--add` documents are
 single default graphs. `--graph IRI` directs both to a named graph. An add
 can create an empty graph. Removal drops that asserted triple with all its
@@ -137,12 +137,12 @@ to inferred targets. Shape validation is recomputed. A store commit only
 accepts asserted data and has no power to select an inference or validation
 policy.
 
-**Compatibility policy.** `rdfx-journal/1` is UTF-8 JSON with one immutable
+**Compatibility policy.** `ebo-journal/1` is UTF-8 JSON with one immutable
 record per revision. [M9 approved intents](interactive.md#replay-a-local-action)
 use a v2 record for atomic completion. A pre-M9 reader stops on that
 record. Each record stores format, sequence, parent digest, edit
 name and the original labelled data text. The file name carries the sequence
-and SHA-256 of the record bytes. RDFx inputs use the `rdfx-data/0.2` profile.
+and SHA-256 of the record bytes. Ebo inputs use the `ebo-data/0.2` profile.
 No serialized Rust structures, numeric IDs, proofs or binary indexes are stable
 storage. Rebuild them from the text. Readers reject unknown versions, broken
 parent links, sequence gaps, changed bytes and records over 64 MiB. Export

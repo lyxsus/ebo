@@ -5,18 +5,18 @@ makes the edit policy an input, synthesizes a summary for a small consumer,
 and produces either a certificate, a counterexample or a residual. A
 successful search grants no capabilities. No optimizer switches on globally.
 
-Build in the RDFx checkout with `cargo build --locked`. These examples
+Build in the Ebo checkout with `cargo build --locked`. These examples
 need no model, network, Python runtime or external service.
 
 ```sh
-bin=target/debug/rdfx
-$bin run --checked --select separated examples/compiler/observations.rdfx
-$bin run --checked --select rechecked examples/compiler/observations.rdfx
-$bin run --checked --select plan examples/compiler/rank.rdfx
-$bin run --checked --select partial examples/compiler/contract.rdfx
-$bin run --checked --select summary examples/neural/shared-choice.rdfx
-$bin run --checked --select summary examples/neural/attention.rdfx
-$bin run --checked --select comparison examples/neural/top-two.rdfx
+bin=target/debug/ebo
+$bin run --checked --select separated examples/compiler/observations.ebo
+$bin run --checked --select rechecked examples/compiler/observations.ebo
+$bin run --checked --select plan examples/compiler/rank.ebo
+$bin run --checked --select partial examples/compiler/contract.ebo
+$bin run --checked --select summary examples/neural/shared-choice.ebo
+$bin run --checked --select summary examples/neural/attention.ebo
+$bin run --checked --select comparison examples/neural/top-two.ebo
 ```
 
 By default the terminal shows the result, separating edit or fallback.
@@ -28,7 +28,7 @@ The other searches audit proposals without changing ordinary evaluation.
 
 ## What will the caller do next?
 
-From [the count example](../examples/compiler/observations.rdfx), with
+From [the count example](../examples/compiler/observations.ebo), with
 `keys = [west, lab, east, north]` in the declared default vocabulary.
 
 ```text
@@ -46,7 +46,7 @@ Before the edit both graphs entail two names. Remove `west` from their
 assertions. The first graph now has no employer. The second still asserts
 `lab`, which entails `west` as well. The two answers are `[true, false]`.
 A deletion against the materialized closure would have lost this distinction.
-[Replacement](../examples/compiler/replacement.rdfx) compares a handwritten
+[Replacement](../examples/compiler/replacement.ebo) compares a handwritten
 insertion witness with the shortest edit that `distinguish` finds itself.
 
 | Observation | Snapshot | Insertions | Insertions and deletions |
@@ -96,7 +96,7 @@ path infers independence from marginal probabilities.
 
 ### When the two sizes diverge
 
-[Rank](../examples/compiler/rank.rdfx) changes the question to exactly
+[Rank](../examples/compiler/rank.ebo) changes the question to exactly
 three materialized names. The alias groups have sizes 3, 2 and 1. Let
 `A`, `B` and `C` indicate whether each group contains an assertion. The
 predicate accepts either the first group alone or the last two together.
@@ -123,7 +123,7 @@ never does. Removing `f` changes these probabilities to `1/2` and `0`.
 
 ### How to replay the certificate
 
-The [Rust implementation](../crates/rdfx-runtime/src/discovery/counts.rs)
+The [Rust implementation](../crates/ebo-runtime/src/discovery/counts.rs)
 represents observations as multilinear polynomials. Column `j` names a
 monomial over the assertions whose bits occur in `j`. The constant has mask
 zero. A limit of six IRIs bounds the dense coefficient vector at 64 terms.
@@ -148,12 +148,12 @@ observations alongside their elimination coefficients.
 
 [The independent comparison](../conformance/compare_discovery.py) enumerates
 the four-key reference domain and checks every update as well as the M4
-materialized and canonical views. [The Rust tests](../crates/rdfx-runtime/tests/discovery.rs)
+materialized and canonical views. [The Rust tests](../crates/ebo-runtime/tests/discovery.rs)
 search the graph of pairs directly for a shortest word.
 
 ## What does a reviewer query reveal?
 
-[contract.rdfx](../examples/compiler/contract.rdfx) passes a linked pattern,
+[contract.ebo](../examples/compiler/contract.ebo) passes a linked pattern,
 snapshot and selected public key to `discoverQuery`. The finite profile
 accepts positive leaves without promises, joins, union and projection under
 `none` or `subclass`. Select a key present on the maximal graph. The audit
@@ -194,7 +194,7 @@ Dynamic programming minimizes total reads across compatible masks. A node
 identifies known positions, their values and the remaining round count.
 Read its batch simultaneously and repeat until a Boolean leaf. The verifier
 replays every path against direct answers. No remote host is contacted.
-A separate [test](../crates/rdfx-runtime/src/discovery/protocol.rs)
+A separate [test](../crates/ebo-runtime/src/discovery/protocol.rs)
 tries every legal nonempty batch without pruning on three-bit inputs.
 The two optimizers agree on cost or impossibility across 256 truth tables,
 eight read masks and three round bounds.
@@ -224,7 +224,7 @@ The function budget defaults to 256. The search enumerates deterministic
 functions and extends the one-call basis with the requested outcome rows.
 It never reads the example's `extra` declaration.
 
-In [shared-choice.rdfx](../examples/neural/shared-choice.rdfx), one
+In [shared-choice.ebo](../examples/neural/shared-choice.ebo), one
 additional row `[0,0,0,1]` suffices. A null direction of the old basis
 supplies two mixtures with equal one-call marginals and different
 two-call answers. The dimensions rise from 2 to 3, 6 to 12 and 12 to 24
@@ -233,7 +233,7 @@ mixtures over each alphabet and excludes independent resampling.
 
 ### Pooled attention
 
-[attention.rdfx](../examples/neural/attention.rdfx) identifies the consumer
+[attention.ebo](../examples/neural/attention.ebo) identifies the consumer
 by the resolved expression `dot(map(exp,s),v) / sum(map(exp,s))`. The search
 receives the local mean `m`, means `p` and `q` after appending a unit-weight
 token of value zero or one, and constants zero and one. These probes and a
@@ -264,7 +264,7 @@ before using a physical kernel. No probe is sent during ordinary execution.
 
 ### Top two
 
-[top-two.rdfx](../examples/neural/top-two.rdfx) passes the actual shards to
+[top-two.ebo](../examples/neural/top-two.ebo) passes the actual shards to
 `discoverTop`. The two alternatives have identical scores and local means
 yet produce global means 1/2 and 0. Every repair that adds only score
 information fails on this pair.
@@ -299,7 +299,7 @@ at 4,096 items. General message synthesis remains open.
 The [G30 workbench](https://app.notion.com/p/43bdd1ceb9408131b898d6269a467c42)
 has a pure reference operation for a synthetic ordinary lot. Its Python
 `calculate` evaluates an exact algebra program and checks the result against
-a compiled fixed-weight network. The [RDFx expression](../examples/compiler/footprint.rdfx)
+a compiled fixed-weight network. The [Ebo expression](../examples/compiler/footprint.ebo)
 quotes the same forward computation as an inert function.
 
 ```text
@@ -308,7 +308,7 @@ portable = encode(footprint).
 ```
 
 The [host pin](../examples/compiler/footprint.json) fixes the expression
-bytes by SHA-256, the reference revision and its RDFx gitlink at M9
+bytes by SHA-256, the reference revision and its Ebo gitlink at M9
 (`284f087`). The Rust reader supplies only exact scalar evaluation. Both
 inputs are whole square metres in 1..99,999 and the result is a rational in
 square metres. The reference exposes no backward operator. The comparison
@@ -316,7 +316,7 @@ refuses gradient requests, other units, changed revisions, invalid domains
 and extra fields. It never loads a model, evaluates a research proposal,
 writes the parent repository or changes the reference implementation.
 
-To try a local transcript from the RDFx root, run the following commands.
+To try a local transcript from the Ebo root, run the following commands.
 
 ```sh
 cargo build --locked
@@ -327,8 +327,8 @@ pin = json.loads(Path("examples/compiler/footprint.json").read_text())
 cases = [{"inputs": [624, 250], "output": "1248/5"}]
 Path("target/claims.json").write_text(json.dumps({"contract": pin, "cases": cases}))
 PY
-target/debug/rdfx exchange compare examples/compiler/footprint.json \
-    target/claims.json examples/compiler/footprint.rdfx
+target/debug/ebo exchange compare examples/compiler/footprint.json \
+    target/claims.json examples/compiler/footprint.ebo
 ```
 
 `compare` takes 1..256 distinct input tuples and canonical rational strings.
@@ -341,11 +341,15 @@ Authenticating its producer requires a separate trusted channel.
 To compare the actual implementation, use the TransDisco checkout
 containing the pinned commit and its Python environment. Adjust the paths
 for a separate checkout. The optional `--baseline` accepts a previously
-built RDFx binary from the pinned revision and separately invokes the
-portable graph with it.
+built binary from the pinned revision and separately invokes the
+portable graph with it. This historical receiver uses the original
+vocabulary. The adapter obtains its prefix from the gitlink at the
+pinned commit and translates the emitted fixture's vocabulary IRIs
+for that receiver alone. It checks that the translation reverses
+byte for byte. The current runtime always uses the Ebo vocabulary.
 
 ```sh
-../.venv/bin/python -I -B conformance/compare_adapter.py target/debug/rdfx ..
+../.venv/bin/python -I -B conformance/compare_adapter.py target/debug/ebo ..
 ```
 
 The [comparison](../conformance/compare_adapter.py) checks the parent
@@ -353,4 +357,4 @@ gitlink and imported project files against the recorded revision before
 calling the original operation on 52 inputs. One deliberate altered claim
 must be detected. This is a local compatibility check. TransDisco retains
 its research protocols, identifiers, measurements and implementation.
-RDFx owns the typed expression, interpreter and comparison format.
+Ebo owns the typed expression, interpreter and comparison format.

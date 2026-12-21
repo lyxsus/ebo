@@ -37,7 +37,7 @@ def invoke(args, cwd, wire=None, *, reject=False):
 def compare(cli, checker):
     programs = invalid = corrupt = 0
     with TemporaryDirectory() as cwd:
-        source = Path(cwd) / "case.rdfx"
+        source = Path(cwd) / "case.ebo"
         issue = [cli, "compile", source]
         verify = [checker, source, "-", "--run"]
         for text, answer in cases():
@@ -79,7 +79,7 @@ def compare(cli, checker):
             "1 / 2.",
             "missing.",
             "9223372036854775808.",
-            'x = import("./private.rdfx"). 0.',
+            'x = import("./private.ebo"). 0.',
             'load("./private.ttl").',
         ):
             source.write_text(text, encoding="utf-8")

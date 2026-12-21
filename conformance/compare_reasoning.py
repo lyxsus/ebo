@@ -97,7 +97,7 @@ def examples(binary):
         ("existence", "needsEdge", ["g"]),
     ):
         data = graphs(name)
-        doc = request(binary, ROOT / "reasoning" / (name + ".rdfx"))
+        doc = request(binary, ROOT / "reasoning" / (name + ".ebo"))
         observations = doc["observations"]
         reports = [r for r in observations if isinstance(r, dict) and r["kind"] == "validation"]
         for case, report in zip(inputs, reports, strict=True):
@@ -110,7 +110,7 @@ def examples(binary):
             assert observations[-1]["keys"] == []
             assert not list(closure(data["g"], OWLRL_Semantics).objects(R.bo, R.employer))
     alias = graphs("aliases")
-    values = request(binary, ROOT / "reasoning/aliases.rdfx")["values"]
+    values = request(binary, ROOT / "reasoning/aliases.ebo")["values"]
     edit = Graph().add((R.bo, R.employer, R.west))
     for view in ("raw", "inferred", "edited"):
         oracle = []
@@ -123,7 +123,7 @@ def examples(binary):
             oracle.append(not expected(g, alias["check"]))
         assert values[view] == oracle, (view, values, oracle)
         total += len(oracle)
-    print(f"{total} validation decisions from five original RDFx programs agree with pySHACL.")
+    print(f"{total} validation decisions from five original Ebo programs agree with pySHACL.")
 
 
 def graph(text: str):
@@ -170,7 +170,7 @@ def replay(trace, asserted, rules, path: Path):
 def contract_proofs(binary):
     count = 0
     for name, rules in (("inference", OWLRL_Semantics), ("contracts", RDFS_Semantics)):
-        path = ROOT / f"reasoning/{name}.rdfx"
+        path = ROOT / f"reasoning/{name}.ebo"
         doc = request(binary, path)
         body = doc["observations"][-1]["witnesses"][0][0]
         source = graphs(name)["g"]
@@ -230,7 +230,7 @@ def inference(binary, root):
                     s, o = max(reference[key])
                     lines.append(f"why({key},s: <{s}>,o: <{o}>).")
                     requests.append((path, rules, (URIRef(s), pred, URIRef(o))))
-    program = root / "inference.rdfx"
+    program = root / "inference.ebo"
     program.write_text("\n".join(lines))
     doc = request(binary, program)
     got = doc["values"]
@@ -297,7 +297,7 @@ def constraints(binary, root):
         key = f"report{mask}"
         lines.append(f'{key} = validate(load("{path.name}"),policy).')
         reference[key] = expected(graph(text), graph(shapes))
-    program = root / "validate.rdfx"
+    program = root / "validate.ebo"
     program.write_text("\n".join(lines))
     reports = request(binary, program)["values"]
     for key, oracle in reference.items():
@@ -338,14 +338,14 @@ def pipeline(binary, root):
     lib.mkdir()
     (lib / "schema.ttl").write_text(PREFIXES + schema)
     (lib / "policy.ttl").write_text(PREFIXES + policy)
-    (lib / "checks.rdfx").write_text("""
+    (lib / "checks.ebo").write_text("""
         :: = <urn:test:>.
         schema = load("schema.ttl").
         policy = load("policy.ttl").
         employees = pattern(?r: Staff) { ?r employer ?e. }.
         audit(v: Snapshot): Validation = validate(v,policy).
     """)
-    lines = ['lib=import("./library/checks.rdfx").']
+    lines = ['lib=import("./library/checks.ebo").']
     reference = {}
     for mask in range(1 << len(choices)):
         data = "\n".join(f for j, f in enumerate(choices) if mask & (1 << j))
@@ -361,7 +361,7 @@ def pipeline(binary, root):
         people = {str(s) for s in facts.subjects(X.employer, None)}
         assert all((URIRef(s), RDF.type, X.Staff) in facts for s in people)
         reference[mask] = (people, expected(facts, graph(policy)))
-    program = root / "pipeline.rdfx"
+    program = root / "pipeline.ebo"
     program.write_text("\n".join(lines))
     doc = request(binary, program)
     assert len(doc["checks"]) == 2 * len(reference)
@@ -384,7 +384,7 @@ if __name__ == "__main__":
     binary = parser.parse_args().binary.resolve(strict=True)
     examples(binary)
     contract_proofs(binary)
-    with TemporaryDirectory(prefix="rdfx-m4-") as tmp:
+    with TemporaryDirectory(prefix="ebo-m4-") as tmp:
         root = Path(tmp)
         inference(binary, root)
         constraints(binary, root)

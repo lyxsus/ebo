@@ -1,4 +1,4 @@
-"""M15. Check RDFx device execution against graph joins and analytic derivatives.
+"""M15. Check Ebo device execution against graph joins and analytic derivatives.
 
 The comparison uses the Python M8 oracle, without the Rust CPU implementation,
 kernels, incremental state or any SDK for accelerators. Strict Metal mode checks
@@ -46,10 +46,10 @@ frame7: nn::Frame {{
 }}.
 backward7: nn::GradientRoute {{ nn::forwardFrame frame7; nn::space topicCountsV2 }}.
 """
-    (folder / "frame.rdfx").write_text(data)
-    source = folder / "frame-step.rdfx"
+    (folder / "frame.ebo").write_text(data)
+    source = folder / "frame-step.ebo"
     source.write_text(f"""
-f = frame(load("./frame.rdfx")).
+f = frame(load("./frame.ebo")).
 pred = scoreFrame(f).
 scores = values(pred).
 back = framePullback(f, keyed(keys(pred), {incoming})).
@@ -97,7 +97,7 @@ def expected(m, rows, dy, targets):
 def verify(data, model, rows, dy, labels):
     values = data["values"]
     result = values["step"]
-    assert result["rate"] == 1 / 32 and result["revision"].startswith("urn:rdfx:update:")
+    assert result["rate"] == 1 / 32 and result["revision"].startswith("urn:ebo:update:")
     assert result["scores"] == [r[0] for r in values["updated"]]
     assert values["losses"] == [result["lossBefore"], result["lossAfter"]]
     observed = {k: list(chain.from_iterable(values[k])) for k in ("scores", "dx", "dw", "updated")}
@@ -122,7 +122,7 @@ def cases(folder):
         authors, topics = MODEL["expected"]["axes"]
         return [[len(works("author", a) & works("topic", t)) for t in topics] for a in authors]
 
-    source = FIXTURES / "device.rdfx"
+    source = FIXTURES / "device.ebo"
     incoming, labels = [1, 2, 3, 4], [2, 1, 1, 1]
     yield source, MODEL, counts(FACTS), incoming, labels, True
     # Exercise empty factors, entirely disjoint private axes, coauthors,
@@ -140,7 +140,7 @@ def cases(folder):
             if i % 5 == 1:
                 triples.extend([(work, X + "topic", topics[0])] * 2)
         (folder / "data.ttl").write_text("".join(f"<{s}> <{p}> <{o}> .\n" for s, p, o in triples))
-        program = folder / "sparse.rdfx"
+        program = folder / "sparse.ebo"
         program.write_text(source.read_text().replace("../review.ttl", "./data.ttl"))
         yield program, MODEL, counts(triples), incoming, labels, True
 
@@ -238,7 +238,7 @@ def compare(binary, device, folder):
         ROUTE,
         "--device",
         device,
-        FIXTURES / "fit.rdfx",
+        FIXTURES / "fit.ebo",
     )
     receipts(fit)
     current = deepcopy(MODEL)
@@ -252,7 +252,7 @@ def compare(binary, device, folder):
         assert step["scores"] == observation["updated"]
         current.update(weights=observation["params"][:-1], bias=observation["params"][-1])
     assert len({fit["values"][k]["revision"] for k in ("first", "second", "third")}) == 3
-    program = EXAMPLES / "compiler/pipeline.rdfx"
+    program = EXAMPLES / "compiler/pipeline.ebo"
     pipeline = run(
         binary,
         "run",

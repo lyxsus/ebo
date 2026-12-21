@@ -7,26 +7,26 @@ const test = require("node:test");
 const { serverOptions, clientOptions } = require("./extension");
 const { contributes } = require("./package.json");
 
-test("RDFx activates for .rdfx with a machine-scoped executable", () => {
+test("Ebo activates for .ebo with a machine-scoped executable", () => {
   const [lang] = contributes.languages;
-  assert.equal(lang.id, "rdfx");
-  assert.deepEqual(lang.extensions, [".rdfx"]);
+  assert.equal(lang.id, "ebo");
+  assert.deepEqual(lang.extensions, [".ebo"]);
   assert.equal(require(lang.configuration).comments.lineComment, "#");
-  const setting = contributes.configuration.properties["rdfx.serverPath"];
+  const setting = contributes.configuration.properties["ebo.serverPath"];
   assert.equal(setting.scope, "machine");
-  assert.deepEqual(serverOptions(setting.default), { command: "rdfx", args: ["lsp"] });
+  assert.deepEqual(serverOptions(setting.default), { command: "ebo", args: ["lsp"] });
   assert.throws(() => serverOptions("./workspace-command"));
 });
 
 test("configured server formats an unsaved document over stdio", () => {
-  const binary = process.env.RDFX_BIN || resolve(__dirname, "../../target/debug/rdfx");
+  const binary = process.env.EBO_BIN || resolve(__dirname, "../../target/debug/ebo");
   const { command, args } = serverOptions(binary);
   const uri = "untitled:untitled-1";
   const input = [
     { id: 1, method: "initialize", params: { capabilities: {} } },
     { method: "initialized", params: {} },
     { method: "textDocument/didOpen", params: {
-      textDocument: { uri, version: 1, languageId: "rdfx", text: "bo:Person.# note" },
+      textDocument: { uri, version: 1, languageId: "ebo", text: "bo:Person.# note" },
     } },
     { id: 2, method: "textDocument/formatting", params: {
       textDocument: { uri }, options: { tabSize: 4, insertSpaces: true },
@@ -48,7 +48,7 @@ test("configured server formats an unsaved document over stdio", () => {
 });
 
 test("graph evidence requires both an explicit user choice and workspace trust", () => {
-  const settings = contributes.configuration.properties["rdfx.graphAccess"];
+  const settings = contributes.configuration.properties["ebo.graphAccess"];
   assert.equal(settings.default, "off");
   assert.equal(settings.scope, "machine");
   for (const [mode, trusted, enabled] of [

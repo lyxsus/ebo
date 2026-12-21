@@ -1,12 +1,12 @@
-# RDFx implementation roadmap
+# Ebo implementation roadmap
 
-**M1 through M20 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M20 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
 
-From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
+From the checkout, use `cargo run --locked -- run examples/review.ebo` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
 This is a proposed delivery order. Milestone numbers describe dependencies, not dates or released versions. The repository owns executable examples and acceptance tests. The language hub holds design discussion and unresolved choices. TransDisco owns the separate research protocols, measurements and scientific conclusions.
 
-[Example guide](examples/README.md) · [Current grammar](rdfx.lark) · [Syntax checks](test_grammar.py) · [Fixture checks](test_examples.py)
+[Example guide](examples/README.md) · [Current grammar](ebo.lark) · [Syntax checks](test_grammar.py) · [Fixture checks](test_examples.py)
 
 ## Where we are
 
@@ -14,28 +14,28 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | --- | --- | --- |
 | M0 · Syntax | Strict LALR parser, source spans, three entry points, binder checks, positive and negative fixtures | Surface syntax is provisional |
 | M0.5 · Rust frontend | Lossless trees, recovery, syntax checks, cached outline and a namespace lint | File-level invalidation only |
-| Reference answers | Independent Python checks read selected literals, matrices, routes and counts from examples | They do not execute RDFx functions |
+| Reference answers | Independent Python checks read selected literals, matrices, routes and counts from examples | They do not execute Ebo functions |
 | [Conformance probes](conformance/README.md) | Test-only model of the first request, Rust tree and Turtle checks, comparisons with SPARQL, OWL-RL and SHACL, finite discovery algorithms | Python dependencies are optional test oracles |
 | M1 · Explained query | [Rust execution](README.md#first-program), proof replay, [differential tests](conformance/compare_evaluator.py) and offline editor server | One local IRI graph and positive fixed-predicate patterns |
-| M2 · Lossless data | [Rust datasets](docs/data.md), [interchange checks](conformance/compare_datasets.py), [formatter](crates/rdfx-syntax/tests/formatter.rs) and [VS Code client](editors/vscode/README.md) | In-memory data profile 0.2 and standard RDF exports |
-| M3 · Modules and patterns | [Linker](crates/rdfx-modules/src/lib.rs), [pattern execution](crates/rdfx-runtime/src/algebra.rs), [CLI and editor checks](crates/rdfx-cli/tests/modules.rs), [independent comparisons](conformance/compare_modules.py) | Finite in-memory execution, explicit predicate completeness and open-buffer navigation |
-| M4 · Types, inference and validation | [Contracts and profiles](docs/reasoning.md), [runtime](crates/rdfx-runtime/tests/reasoning.rs), [CLI](crates/rdfx-cli/tests/reasoning.rs), [comparisons](conformance/compare_reasoning.py) | Explicit graph views, bounded RDFS, OWL RL and SHACL Core fragments |
-| M5 · Reduction and solving | [Semantics and limits](docs/solving.md), [runtime](crates/rdfx-runtime/tests/solving.rs), [CLI](crates/rdfx-cli/tests/solving.rs), [comparisons](conformance/compare_solving.py) | Pure residuals, finite and exact arithmetic fragments, positive recursion |
-| M6 · Exchange and incremental queries | [Wire and journal profiles](docs/exchange.md), [support and edit tests](crates/rdfx-runtime/tests/incremental.rs), [CLI checks](conformance/compare_exchange.py) | Scalar descriptions, single-directory text journal and positive watches |
-| M7 · Linear algebra and planning | [Keyed contractions](docs/planning.md), [kernel tests](crates/rdfx-runtime/tests/tensor.rs), [comparisons](conformance/compare_planning.py) | Two-edge patterns, bounded CPU kernels, exact matrices and explicit numerical checks |
-| M8 · Neural messages | [Frame and gradient protocol](docs/neural.md), [source program](examples/neural/messages.rdfx), [independent peer](conformance/compare_neural.py) | CPU pointwise scorer, finite first derivatives, disjoint attention and local processes |
-| M9 · Interactive views | [Inspector and local host](docs/interactive.md), [assignment](examples/ui/assignment.rdfx), [replay checks](conformance/compare_interactive.py) | IRI keys, local journals and a scripted host |
-| M10 · Discovery | [Checked summaries](docs/checked-discovery.md), [read policies](examples/compiler/contract.rdfx), [pinned comparison](conformance/compare_adapter.py) | Finite consumers, forward-only integration and local replay |
-| M11 · Live eligibility | [Six revisions](examples/ui/live.rdfx), [ranked actions](examples/ui/live-trace.json), [reference comparison](conformance/compare_live.py) | Finite local policies, shared-draw CPU ranking and opt-in editor proofs |
-| M12 · Executable plans | [Guide](docs/execution.md), [source](examples/compiler/execute.rdfx), [comparison](conformance/compare_execution.py) | Finite inputs, local immutable snapshots, forward exact weights |
-| M13 · Representation discovery | [Guide](docs/representation.md), [source](examples/compiler/retain.rdfx), [comparison](conformance/compare_representation.py) | Finite sets and query observers with up to eight variable positions |
-| M14 · Distributed execution | [Guide](docs/distributed.md), [source](examples/compiler/distributed.rdfx), [comparison](conformance/compare_distributed.py) | Local processes, immutable reads, bounded replicas and journal replay |
-| M15 · Accelerator execution | [Guide](docs/accelerator.md), [source](examples/neural/device.rdfx), [comparison](conformance/compare_device.py) | Optional macOS Metal, Float32 pointwise models and an independent full CPU check |
-| M16 · Proof kernel | [Wire format](docs/proofs.md), [kernel](crates/rdfx-kernel/src/lib.rs), [process checks](crates/rdfx-cli/tests/proof.rs) | Positive Horn rules, concrete M1 rows and conditional theorems |
-| M17 · Rules and reflection | [Rules](docs/logic.md), [review example](examples/logic/rules.rdfx), [tests](crates/rdfx-runtime/tests/logic.rs) | IRI triples and first-round supports |
-| M18 · Self-hosted analysis | [Guide](docs/self-hosting.md), [RDFS](examples/logic/rdfs.rdfx), [typing](examples/logic/types.rdfx) | Six RDFS rules over IRI triples and a scalar expression fragment |
-| M19 · Verified rule discovery | [Guide](docs/rule-discovery.md), [program](examples/logic/discovery.rdfx), [tests](crates/rdfx-runtime/tests/rule_discovery.rs) | Predicate specialization under explicit positive Horn templates |
-| M20 · Verified compiler | [Guide](docs/verified-compiler.md), [source](examples/logic/compiler.rdfx), [standalone verifier](crates/rdfx-code/src/lib.rs) | Typed scalar expressions, fixed lowering policy and separate execution |
+| M2 · Lossless data | [Rust datasets](docs/data.md), [interchange checks](conformance/compare_datasets.py), [formatter](crates/ebo-syntax/tests/formatter.rs) and [VS Code client](editors/vscode/README.md) | In-memory data profile 0.2 and standard RDF exports |
+| M3 · Modules and patterns | [Linker](crates/ebo-modules/src/lib.rs), [pattern execution](crates/ebo-runtime/src/algebra.rs), [CLI and editor checks](crates/ebo-cli/tests/modules.rs), [independent comparisons](conformance/compare_modules.py) | Finite in-memory execution, explicit predicate completeness and open-buffer navigation |
+| M4 · Types, inference and validation | [Contracts and profiles](docs/reasoning.md), [runtime](crates/ebo-runtime/tests/reasoning.rs), [CLI](crates/ebo-cli/tests/reasoning.rs), [comparisons](conformance/compare_reasoning.py) | Explicit graph views, bounded RDFS, OWL RL and SHACL Core fragments |
+| M5 · Reduction and solving | [Semantics and limits](docs/solving.md), [runtime](crates/ebo-runtime/tests/solving.rs), [CLI](crates/ebo-cli/tests/solving.rs), [comparisons](conformance/compare_solving.py) | Pure residuals, finite and exact arithmetic fragments, positive recursion |
+| M6 · Exchange and incremental queries | [Wire and journal profiles](docs/exchange.md), [support and edit tests](crates/ebo-runtime/tests/incremental.rs), [CLI checks](conformance/compare_exchange.py) | Scalar descriptions, single-directory text journal and positive watches |
+| M7 · Linear algebra and planning | [Keyed contractions](docs/planning.md), [kernel tests](crates/ebo-runtime/tests/tensor.rs), [comparisons](conformance/compare_planning.py) | Two-edge patterns, bounded CPU kernels, exact matrices and explicit numerical checks |
+| M8 · Neural messages | [Frame and gradient protocol](docs/neural.md), [source program](examples/neural/messages.ebo), [independent peer](conformance/compare_neural.py) | CPU pointwise scorer, finite first derivatives, disjoint attention and local processes |
+| M9 · Interactive views | [Inspector and local host](docs/interactive.md), [assignment](examples/ui/assignment.ebo), [replay checks](conformance/compare_interactive.py) | IRI keys, local journals and a scripted host |
+| M10 · Discovery | [Checked summaries](docs/checked-discovery.md), [read policies](examples/compiler/contract.ebo), [pinned comparison](conformance/compare_adapter.py) | Finite consumers, forward-only integration and local replay |
+| M11 · Live eligibility | [Six revisions](examples/ui/live.ebo), [ranked actions](examples/ui/live-trace.json), [reference comparison](conformance/compare_live.py) | Finite local policies, shared-draw CPU ranking and opt-in editor proofs |
+| M12 · Executable plans | [Guide](docs/execution.md), [source](examples/compiler/execute.ebo), [comparison](conformance/compare_execution.py) | Finite inputs, local immutable snapshots, forward exact weights |
+| M13 · Representation discovery | [Guide](docs/representation.md), [source](examples/compiler/retain.ebo), [comparison](conformance/compare_representation.py) | Finite sets and query observers with up to eight variable positions |
+| M14 · Distributed execution | [Guide](docs/distributed.md), [source](examples/compiler/distributed.ebo), [comparison](conformance/compare_distributed.py) | Local processes, immutable reads, bounded replicas and journal replay |
+| M15 · Accelerator execution | [Guide](docs/accelerator.md), [source](examples/neural/device.ebo), [comparison](conformance/compare_device.py) | Optional macOS Metal, Float32 pointwise models and an independent full CPU check |
+| M16 · Proof kernel | [Wire format](docs/proofs.md), [kernel](crates/ebo-kernel/src/lib.rs), [process checks](crates/ebo-cli/tests/proof.rs) | Positive Horn rules, concrete M1 rows and conditional theorems |
+| M17 · Rules and reflection | [Rules](docs/logic.md), [review example](examples/logic/rules.ebo), [tests](crates/ebo-runtime/tests/logic.rs) | IRI triples and first-round supports |
+| M18 · Self-hosted analysis | [Guide](docs/self-hosting.md), [RDFS](examples/logic/rdfs.ebo), [typing](examples/logic/types.ebo) | Six RDFS rules over IRI triples and a scalar expression fragment |
+| M19 · Verified rule discovery | [Guide](docs/rule-discovery.md), [program](examples/logic/discovery.ebo), [tests](crates/ebo-runtime/tests/rule_discovery.rs) | Predicate specialization under explicit positive Horn templates |
+| M20 · Verified compiler | [Guide](docs/verified-compiler.md), [source](examples/logic/compiler.ebo), [standalone verifier](crates/ebo-code/src/lib.rs) | Typed scalar expressions, fixed lowering policy and separate execution |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -45,7 +45,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | --- | --- | --- |
 | [M0.5](#m05--shared-frontend) | M0 | Rust libraries and a CLI with an independent syntax reference |
 | [M1](#m1--one-explained-query) | M0.5 | One source file evaluates against a local Turtle graph |
-| [M2](#m2--lossless-data) | M1 term identities | RDFx dataset reader, writer and round-trip corpus |
+| [M2](#m2--lossless-data) | M1 term identities | Ebo dataset reader, writer and round-trip corpus |
 | [M3](#m3--modules-and-pattern-algebra) | M1 | Reusable scopes, joins, projection and policy |
 | [M4](#m4--types-inference-and-validation) | M2, M3 | Explicit RDFS, OWL and SHACL views |
 | [M5](#m5--reduction-and-solving) | M3 | Residual expressions, exact solving, proof obligations |
@@ -61,9 +61,9 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M15](#m15--accelerator-execution) | M7, M8, M11, M14 | Checked sparse GPU execution, gradients, immutable updates and ranked views |
 | [M16](#m16--proof-kernel) | M1, M4 | Standalone proof replay and a versioned certificate format |
 | [M17](#m17--rules-and-reflection) | M16 | First-class rules, evidence and reflection |
-| [M18](#m18--self-hosted-analysis) | M17 | Inference and type rules written in RDFx |
+| [M18](#m18--self-hosted-analysis) | M17 | Inference and type rules written in Ebo |
 | [M19](#m19--verified-rule-discovery) | M17, M18 | Verified rule discovery and reusable transformations |
-| [M20](#m20--verified-compiler) | M16–M19 | RDFx compiler pipeline with independently checked outputs |
+| [M20](#m20--verified-compiler) | M16–M19 | Ebo compiler pipeline with independently checked outputs |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -77,10 +77,10 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 **Tooling alongside the milestones**
 
 - **Now** — use `check`, `tree`, `symbols` and `lint`. Run [both parsers](README.md#check-the-frontend-against-the-grammar) after each grammar change.
-- **M1** — `run` links atom paths and output obligations to their source ranges. `rdfx lsp` serves syntax diagnostics, lint warnings and document symbols. [Tests](crates/rdfx-cli/tests/lsp.rs) exercise edits, UTF-16 positions and stale versions. The server tests cover pending cancellation.
-- **M2** — `fmt` and LSP formatting share the comment-preserving [Rust formatter](crates/rdfx-syntax/src/format.rs). [Check idempotence and tree equality](compare_parsers.py). The [VS Code client](editors/vscode/README.md) launches the same server.
-- **M3** — `doc` renders linked signatures. The [server](crates/rdfx-lsp/src/navigation.rs) uses resolved scopes for completion, definitions, references and conservative rename. [Tests](crates/rdfx-cli/tests/lsp.rs) cover RDF identity, shadowing and sibling importers.
-- **M4** — `typecheck` and the [editor](crates/rdfx-lsp/src/semantics.rs) share graph-free analysis. [Opt-in graph access](editors/vscode/README.md#inspect-graph-evidence) adds inferred types, obligations, validation reports and proof links in hover and code actions. See [diagnostics and repairs](docs/reasoning.md#diagnostics-and-repairs).
+- **M1** — `run` links atom paths and output obligations to their source ranges. `ebo lsp` serves syntax diagnostics, lint warnings and document symbols. [Tests](crates/ebo-cli/tests/lsp.rs) exercise edits, UTF-16 positions and stale versions. The server tests cover pending cancellation.
+- **M2** — `fmt` and LSP formatting share the comment-preserving [Rust formatter](crates/ebo-syntax/src/format.rs). [Check idempotence and tree equality](compare_parsers.py). The [VS Code client](editors/vscode/README.md) launches the same server.
+- **M3** — `doc` renders linked signatures. The [server](crates/ebo-lsp/src/navigation.rs) uses resolved scopes for completion, definitions, references and conservative rename. [Tests](crates/ebo-cli/tests/lsp.rs) cover RDF identity, shadowing and sibling importers.
+- **M4** — `typecheck` and the [editor](crates/ebo-lsp/src/semantics.rs) share graph-free analysis. [Opt-in graph access](editors/vscode/README.md#inspect-graph-evidence) adds inferred types, obligations, validation reports and proof links in hover and code actions. See [diagnostics and repairs](docs/reasoning.md#diagnostics-and-repairs).
 - **M5** — opt-in hovers explain reductions, outstanding guards, counterexamples, solution families and the edges supporting a least fixed point. The [solver comparison](conformance/compare_solving.py) replays exact certificates independently.
 
 - **M11–M15** — inspect live explanations, chosen reads, retained states and placement previews in open buffers. The editor and CLI [report potential model calls](docs/accelerator.md#train-without-writing-the-model) and their host requirements. The replay inspector links each scored batch to its device receipt.
@@ -116,23 +116,23 @@ Run from a different working directory. Reverse triple order, rename the private
 
 ## M2 · Lossless data
 
-**Implemented in Rust.** The [reader](crates/rdfx-data/src/lower.rs) builds a default graph and a named graph catalogue with one scope for blank nodes per load. The [writer](crates/rdfx-data/src/write.rs) regenerates triples with explicit list cells and preserves quotation. The [data profile](docs/data.md) specifies IRI spelling, escapes, language direction, lexical forms, version selection and when to refuse an export.
+**Implemented in Rust.** The [reader](crates/ebo-data/src/lower.rs) builds a default graph and a named graph catalogue with one scope for blank nodes per load. The [writer](crates/ebo-data/src/write.rs) regenerates triples with explicit list cells and preserves quotation. The [data profile](docs/data.md) specifies IRI spelling, escapes, language direction, lexical forms, version selection and when to refuse an export.
 
-**Exit checks.** [Reader tests](crates/rdfx-data/tests/data.rs) cover the two badge terms in [identity](examples/data/identity.rdfx), the shared room, empty graph and unasserted employer in [sources](examples/data/sources.rdfx), and the nested lists in [itinerary](examples/data/itinerary.rdfx). [Isomorphism tests](crates/rdfx-data/tests/isomorphism.rs) check a single mapping across the catalogue and all graphs. The [interchange suite](conformance/README.md#m2-acceptance) compares all ten data examples with handwritten TriG and checks the export matrix.
+**Exit checks.** [Reader tests](crates/ebo-data/tests/data.rs) cover the two badge terms in [identity](examples/data/identity.ebo), the shared room, empty graph and unasserted employer in [sources](examples/data/sources.ebo), and the nested lists in [itinerary](examples/data/itinerary.ebo). [Isomorphism tests](crates/ebo-data/tests/isomorphism.rs) check a single mapping across the catalogue and all graphs. The [interchange suite](conformance/README.md#m2-acceptance) compares all ten data examples with handwritten TriG and checks the export matrix.
 
-M2 reads RDFx data directly. The M1 evaluator retains its IRI-only Turtle input. [M3 dataset queries](examples/queries/dataset.rdfx) select a default or named graph and keep source occurrences with their evidence.
+M2 reads Ebo data directly. The M1 evaluator retains its IRI-only Turtle input. [M3 dataset queries](examples/queries/dataset.ebo) select a default or named graph and keep source occurrences with their evidence.
 
 ## M3 · Modules and pattern algebra
 
-**Implemented in Rust.** [Execution contract](docs/modules.md) · [Namespace and shared-variable checks](conformance/README.md#m3-acceptance) · [Runtime tests](crates/rdfx-runtime/tests/modules.rs)
+**Implemented in Rust.** [Execution contract](docs/modules.md) · [Namespace and shared-variable checks](conformance/README.md#m3-acceptance) · [Runtime tests](crates/ebo-runtime/tests/modules.rs)
 
 - Register local names and exports before following imports. Resolve vocabulary suffixes by exact concatenation and module names by export lookup. Support lexical shadowing, explicit default lookup, chained static names and checked dynamic selection. Missing or ambiguous bindings need origin traces.
-- Resolve [positive re-exports](examples/names/cycle-a.rdfx) by finite least fixed point. Keep ungrounded names unresolved and diagnose strict initialization cycles separately. Verify the [independent propagation model](test_namespaces.py) against the linker on all 1,728 three-module cases. For the first module the reference gives 224 missing, 1,024 unique and 480 ambiguous results.
-- Track source location, pinned content, instance, RDF term identity and blank-node scope separately. Test [shared vs fresh instances](examples/names/instances.rdfx). Link without executing top-level queries. Support local sources first. Require explicit network access, pinned content and an offline cache for remote modules.
+- Resolve [positive re-exports](examples/names/cycle-a.ebo) by finite least fixed point. Keep ungrounded names unresolved and diagnose strict initialization cycles separately. Verify the [independent propagation model](test_namespaces.py) against the linker on all 1,728 three-module cases. For the first module the reference gives 224 missing, 1,024 unique and 480 ambiguous results.
+- Track source location, pinned content, instance, RDF term identity and blank-node scope separately. Test [shared vs fresh instances](examples/names/instances.ebo). Link without executing top-level queries. Support local sources first. Require explicit network access, pinned content and an offline cache for remote modules.
 - Allocate lexical binding identities and fresh private variables per invocation. Define projection, compatible joins, union over matching schemas, anti-join with declared completeness, and grouping by distinct keys.
 - Explain exclusions from a finite candidate pool. Preserve the difference between missing positive evidence, a policy exclusion and incomplete input.
 
-**Exit.** Link [library](examples/queries/library.rdfx) through both import forms. [Shared witnesses](examples/queries/witnesses.rdfx) returns Bo and Cy versus all four. [Shortlist](examples/queries/shortlist.rdfx) returns Bo and Eli. Give Cy's single work and Di's shared employer as separate reasons. [Remote](examples/queries/remote.rdfx) must parse offline and fail to link without the pinned module.
+**Exit.** Link [library](examples/queries/library.ebo) through both import forms. [Shared witnesses](examples/queries/witnesses.ebo) returns Bo and Cy versus all four. [Shortlist](examples/queries/shortlist.ebo) returns Bo and Eli. Give Cy's single work and Di's shared employer as separate reasons. [Remote](examples/queries/remote.ebo) must parse offline and fail to link without the pinned module.
 
 ## M4 · Types, inference and validation
 
@@ -142,27 +142,27 @@ M2 reads RDFx data directly. The M1 evaluator retains its IRI-only Turtle input.
 - Add declared RDFS domain, range and subclass support. Publish a support table for an OWL RL subset. Separate equality propagation from explicit alias canonicalization. Keep inconsistency distinct from a failed search.
 - Validate against a selected view. Start with target nodes, target classes, paths, counts and class membership. Add qualified counts and logical shapes. Preserve focus node, path, originating constraint and witness in reports. Compare to an independent SHACL implementation on the supported fragment.
 
-**Exit.** Exercise [hints](examples/queries/hints.rdfx), [targets](examples/reasoning/targets.rdfx), [qualified counts](examples/reasoning/qualified.rdfx), [existence](examples/reasoning/existence.rdfx), [aliases](examples/reasoning/aliases.rdfx) and [anonymous employers](examples/reasoning/anonymous.rdfx). Refuse to manufacture a named employer from an existential. Detect a shape whose inferred target set changes.
+**Exit.** Exercise [hints](examples/queries/hints.ebo), [targets](examples/reasoning/targets.ebo), [qualified counts](examples/reasoning/qualified.ebo), [existence](examples/reasoning/existence.ebo), [aliases](examples/reasoning/aliases.ebo) and [anonymous employers](examples/reasoning/anonymous.ebo). Refuse to manufacture a named employer from an existential. Detect a shape whose inferred target set changes.
 
 ## M5 · Reduction and solving
 
-Implemented in the [Rust kernel](crates/rdfx-runtime/src/exact/mod.rs). The [guide](docs/solving.md) describes the supported methods and explicit failure states. The [closure example](examples/queries/closure.rdfx) connects graph inference, positive recursion and a numerical constraint.
+Implemented in the [Rust kernel](crates/ebo-runtime/src/exact/mod.rs). The [guide](docs/solving.md) describes the supported methods and explicit failure states. The [closure example](examples/queries/closure.ebo) connects graph inference, positive recursion and a numerical constraint.
 
 - Share demanded pure nodes within a compatible snapshot and arithmetic policy. Reduce closed subexpressions, retain free variables and obligations, and resume with new bindings. Avoid evaluating unchosen branches.
 - Implement directed reductions with evidence. An ordinary RDF statement about a law grants no rewrite authority. Check assumptions such as a nonzero denominator. Reject inconsistent proof environments for global rewrites.
 - Distinguish a witness, unique answer, family, proved emptiness, unsupported operation and budget exhaustion. Add bounded enumeration and exact linear solving before considering general search. Give monotone recursive patterns explicit least-fixed-point semantics.
 
-**Exit.** [Reduction](examples/math/reduction.rdfx) resumes to 22 without rescoring. [Open questions](examples/math/open.rdfx) preserves an infinite threshold range. [Matrix](examples/math/matrix.rdfx) yields a unique solution, family and contradiction. [Recursion](examples/queries/recursion.rdfx) excludes d. A failed solver must never silently return zero rows.
+**Exit.** [Reduction](examples/math/reduction.ebo) resumes to 22 without rescoring. [Open questions](examples/math/open.ebo) preserves an infinite threshold range. [Matrix](examples/math/matrix.ebo) yields a unique solution, family and contradiction. [Recursion](examples/queries/recursion.ebo) excludes d. A failed solver must never silently return zero rows.
 
 ## M6 · Exchange and incremental queries
 
-Implemented in Rust. [Send an expression and replay an edit](docs/exchange.md) or run [the live example](examples/queries/live.rdfx). The [acceptance comparison](conformance/README.md#m6-acceptance) checks the CLI against SPARQL and explicit target sets.
+Implemented in Rust. [Send an expression and replay an edit](docs/exchange.md) or run [the live example](examples/queries/live.ebo). The [acceptance comparison](conformance/README.md#m6-acceptance) checks the CLI against SPARQL and explicit target sets.
 
-- Specify a portable RDF vocabulary for expressions, binder references, explicit captures, dependency versions and capabilities. Decode as inert data. Check authority independently before executing a description. Preserve free variables in [binder round trips](examples/math/binders.rdfx).
+- Specify a portable RDF vocabulary for expressions, binder references, explicit captures, dependency versions and capabilities. Decode as inert data. Check authority independently before executing a description. Preserve free variables in [binder round trips](examples/math/binders.ebo).
 - Retain asserted facts, derived facts and proof dependencies separately. Add immutable snapshots, named additions and removals, stale-base rejection and a rebuildable index. A deletion retracts a conclusion only after the last support disappears.
 - Maintain selected projections and counts. Compare incremental evaluation with a clean rebuild after every edit, including a changed ontology or target set. Track evidence-only changes even when result keys stay identical.
 
-**Exit.** Reproduce [what-if](examples/queries/what-if.rdfx) and the deletion in [aliases](examples/reasoning/aliases.rdfx). Round-trip [code as data](examples/data/program.rdfx) without invoking it. Recover the last committed snapshot after an interrupted update. Decide the text and binary compatibility policy before shipping a persistent store.
+**Exit.** Reproduce [what-if](examples/queries/what-if.ebo) and the deletion in [aliases](examples/reasoning/aliases.ebo). Round-trip [code as data](examples/data/program.ebo) without invoking it. Recover the last committed snapshot after an interrupted update. Decide the text and binary compatibility policy before shipping a persistent store.
 
 ## M7 · Linear algebra and planning
 
@@ -172,7 +172,7 @@ Implemented in Rust. [Run the CPU planner](docs/planning.md) or inspect the [acc
 - Require axis alignment and explicit conversion. Keep exact arithmetic separate from tolerance-based kernels. Validate inverse, adjoint and gradient contracts independently.
 - Introduce a reference plan followed by alternatives using indexed joins, bitsets, sparse and dense kernels. Record legality, estimated work, transferred bytes and measured costs. Fall back to the reference when a law lacks evidence.
 
-**Exit.** [Contraction](examples/math/contraction.rdfx) gives distinct counts 2, 1, 2, 2. [Axes](examples/neural/axes.rdfx) catches the 4 versus 5 error. [Placement](examples/compiler/placement.rdfx) changes dense multiplication preference at the second vector. Use device measurements before making any speed claims.
+**Exit.** [Contraction](examples/math/contraction.ebo) gives distinct counts 2, 1, 2, 2. [Axes](examples/neural/axes.ebo) catches the 4 versus 5 error. [Placement](examples/compiler/placement.ebo) changes dense multiplication preference at the second vector. Use device measurements before making any speed claims.
 
 ## M8 · Neural messages
 
@@ -182,7 +182,7 @@ Implemented in Rust. [Run a two-way exchange](docs/neural.md) and [verify the pr
 - Test transport in one process, then between two independent endpoints. Compare to a single-host reference with identical inputs, parameters and stochastic choices. Measure payload, metadata, latency, memory and numerical deviation.
 - Verify gradients for repeated rows and shared choice. For pooled attention, require disjoint shards, a fixed query and head, an empty-pool policy and stable log mass. Decide tolerances per dtype.
 
-**Exit.** [Routing](examples/neural/routing.rdfx) sums gradients to 1 and 9. [Backward](examples/neural/backward.rdfx) rejects a forward-only optimization. [Attention](examples/neural/attention.rdfx) separates 5 from 3.5. [Stable merge](examples/neural/stable.rdfx) avoids overflow. Reject a stale frame, incompatible model revision and missing key.
+**Exit.** [Routing](examples/neural/routing.ebo) sums gradients to 1 and 9. [Backward](examples/neural/backward.ebo) rejects a forward-only optimization. [Attention](examples/neural/attention.ebo) separates 5 from 3.5. [Stable merge](examples/neural/stable.ebo) avoids overflow. Reject a stale frame, incompatible model revision and missing key.
 
 ## M9 · Interactive views
 
@@ -192,7 +192,7 @@ Implemented for local execution. [Replay the edits and actions](docs/interactive
 - Emit event descriptions with a base snapshot. Check policy and capability at commit. Require a fresh eligibility check for stale events. Keep hypotheses visibly separate from approvals.
 - First render a deterministic shortlist. Add a ranker only after M8. Define fallback behavior when a model is unavailable. A score may reorder eligible rows and cannot silently grant eligibility.
 
-**Exit.** [Cards](examples/ui/cards.rdfx) preserves selection across reranking. [Review](examples/ui/review.rdfx) rejects a stale click after Bo loses b2. [Assignment](examples/ui/assignment.rdfx) keeps Eli's key. [Hypotheses](examples/ui/hypotheses.rdfx) adds no employer edge without an explicit authorized action.
+**Exit.** [Cards](examples/ui/cards.ebo) preserves selection across reranking. [Review](examples/ui/review.ebo) rejects a stale click after Bo loses b2. [Assignment](examples/ui/assignment.ebo) keeps Eli's key. [Hypotheses](examples/ui/hypotheses.ebo) adds no employer edge without an explicit authorized action.
 
 ## M10 · Discovery and integration
 
@@ -203,12 +203,12 @@ to replay the certificates. The [adapter test](conformance/compare_adapter.py)
 additionally requires local access to the pinned TransDisco code.
 
 1. **Derive observations.** Start with a finite consumer, an explicit edit policy and a fixed view. Infer relevant keys and distinguishing operations. Enumerate worlds only in the reference model. Given an unsafe merge, return the smallest separating edit.
-2. **Discover a representation.** Group identical observation columns. For normalized mixtures with linear encoders, extend the constant row to a basis, derive an affine decoder and verify reconstruction exactly. Reproduce 2, 6 and 16 deterministic states and 1, 5 and 15 linear coordinates for [asserted employers](examples/compiler/observations.rdfx). Report bits and scalar dimensions separately.
-3. **Search beyond linear summaries.** Discover the missing shared-choice statistic and attention mass without supplying the answers as primitives. Expose the search grammar, counterexamples and budgets. Reject the [top-two shortcut](examples/neural/top-two.rdfx). Compare a value-sensitive summary with requesting a second message.
-4. **Connect to TransDisco.** Pin an RDFx revision. Map one existing operation to typed input, forward output, gradient contract and evidence. Compare against its existing implementation before replacing anything. Keep measurements and negative findings in the research project. A shared implementation needs agreement on supported inputs, behavior, reproducibility and ownership.
+2. **Discover a representation.** Group identical observation columns. For normalized mixtures with linear encoders, extend the constant row to a basis, derive an affine decoder and verify reconstruction exactly. Reproduce 2, 6 and 16 deterministic states and 1, 5 and 15 linear coordinates for [asserted employers](examples/compiler/observations.ebo). Report bits and scalar dimensions separately.
+3. **Search beyond linear summaries.** Discover the missing shared-choice statistic and attention mass without supplying the answers as primitives. Expose the search grammar, counterexamples and budgets. Reject the [top-two shortcut](examples/neural/top-two.ebo). Compare a value-sensitive summary with requesting a second message.
+4. **Connect to TransDisco.** Pin an Ebo revision. Map one existing operation to typed input, forward output, gradient contract and evidence. Compare against its existing implementation before replacing anything. Keep measurements and negative findings in the research project. A shared implementation needs agreement on supported inputs, behavior, reproducibility and ownership.
 5. **Audit representation and reads.** Derive assertion bits from a positive query and its support paths. Replay the learner under incomplete evidence and after boundary certification. Compare direct membership with witnesses and an independent probability observer. Check bounded batch reads, correlated erasures and delayed delivery separately.
 
-**Exit.** Every chosen replacement comes with assumptions, a checkable decoder or equivalence argument, and a reference fallback. A failed search reports its limits. Quantum and photonic [process examples](examples/compiler/processes.rdfx) remain design stress tests outside this delivery sequence.
+**Exit.** Every chosen replacement comes with assumptions, a checkable decoder or equivalence argument, and a reference fallback. A failed search reports its limits. Quantum and photonic [process examples](examples/compiler/processes.ebo) remain design stress tests outside this delivery sequence.
 
 ## M11 · Live eligibility
 
@@ -227,7 +227,7 @@ retraction. Preserve the selected reason independently of membership.
    scoring. Cross-check the bounded graph family independently. Measure
    maintenance and proof expansion separately.
 
-**Exit.** [Live](examples/ui/live.rdfx) keeps Bo through the first topic
+**Exit.** [Live](examples/ui/live.ebo) keeps Bo through the first topic
 deletion, drops Bo on the second, restores the row and explains a later
 employer conflict. The [action script](examples/ui/live-trace.json)
 distinguishes stale eligible and ineligible proposals, and one authorized
@@ -280,7 +280,7 @@ CPU evaluator. Require exact scores for ranking and proposals.
 **Exit.** Check sparse and dense inputs, masked draws, gradients and
 three successive updates. Report the device actually used. Refuse a
 stale score axis or absent return grant. The [end-to-end
-program](examples/compiler/pipeline.rdfx) agrees across the execution
+program](examples/compiler/pipeline.ebo) agrees across the execution
 tree, stored register, placement preview, worker processes and live
 view at each of the first three snapshots.
 
@@ -320,7 +320,7 @@ applications and replay 158 membership claims on 68 held graphs.
 
 ## M20 · Verified compiler
 
-Select and wire scalar instructions in [RDFx](examples/logic/compiler.rdfx).
+Select and wire scalar instructions in [Ebo](examples/logic/compiler.ebo).
 Replay each compiled register in a separate process using the original
 source, pinned policy and M16 kernel. Keep execution explicit.
 
@@ -334,9 +334,9 @@ Verify 31 obligations for the nine-instruction sample and return true.
 | --- | --- | --- |
 | M2 | Which RDF constructs and encodings are guaranteed lossless? | Shared blanks across two graphs and a quoted triple |
 | M3 | Top-level bindings are exported. Linking reads static imports under the explicit [project policy](docs/modules.md#where-sources-come-from). | Two aliases for one source and an unavailable URL |
-| M3 | Should qualification ever traverse RDF properties? | [Two cities](examples/names/traversal.rdfx) require explicit graph scope and cardinality |
-| M4 | Inspection keeps candidates with E004. `run --checked` withholds unproved results. | [Cy](examples/queries/hints.rdfx) has opted in but lacks class evidence |
-| M5 | An oriented rule requires a rechecked proof and must preserve domain and guard obligations. | [Integer addition vs signed zero](examples/compiler/laws.rdfx) and [cancellation](examples/compiler/guarded.rdfx) |
+| M3 | Should qualification ever traverse RDF properties? | [Two cities](examples/names/traversal.ebo) require explicit graph scope and cardinality |
+| M4 | Inspection keeps candidates with E004. `run --checked` withholds unproved results. | [Cy](examples/queries/hints.ebo) has opted in but lacks class evidence |
+| M5 | An oriented rule requires a rechecked proof and must preserve domain and guard obligations. | [Integer addition vs signed zero](examples/compiler/laws.ebo) and [cancellation](examples/compiler/guarded.ebo) |
 | M6 | Persist the assertion log. Rebuild alternative supports and assignment indexes. | Delete one of two alternative supports |
 | M8 | Which precision, stochastic and gradient observations matter? | Two equal forward outputs with different backward rules |
 | M10 | When may projects share a runtime? | One independently reproduced operation with matching evidence |

@@ -9,4 +9,4 @@ __pycache__/
 /target/
 /editors/vscode/node_modules/
 
-.rdfx/cache/
+.ebo/cache/

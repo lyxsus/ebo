@@ -1,9 +1,0 @@
-# A lexical binding, an explicit default IRI and a module export.
-:: = <https://example.org/review/>.
-people = import("./people.rdfx").
-Researcher = people::Researcher.
-local = ::Researcher.
-viaAlias = Researcher.
-member(Researcher) = [Researcher, ::Researcher, people::Researcher].
-triple = member("temporary").
-# Expect a string, the review IRI and the people IRI. Re-exporting retains identity.

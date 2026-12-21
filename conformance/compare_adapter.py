@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / "examples/compiler/footprint.json"
-SOURCE = PIN.with_suffix(".rdfx")
+SOURCE = PIN.with_suffix(".ebo")
 MODULES = (
     "prototypes/g30/__init__.py",
     "prototypes/g30/language.py",
@@ -28,11 +28,15 @@ def compare(binary: Path, project: Path, baseline: Path | None = None) -> None:
         spec = f"{contract['sourceRevision']}:{relative}"
         return subprocess.check_output(["git", "show", spec], cwd=project)
 
-    pin = subprocess.check_output(
-        ["git", "rev-parse", f"{contract['sourceRevision']}:rdfx"], cwd=project, text=True
-    ).strip()
-    if pin != contract["rdfxBaseline"]:
-        raise ValueError("wrong RDFx gitlink")
+    # The historical gitlink predates the current checkout name. Verify the
+    # original object and its mode in the pinned tree independently of path.
+    tree = subprocess.check_output(
+        ["git", "ls-tree", "-z", contract["sourceRevision"]], cwd=project
+    )
+    expected = f"160000 commit {contract['eboBaseline']}".encode()
+    links = [e.partition(b"\t")[2] for e in tree.split(b"\0") if e.partition(b"\t")[0] == expected]
+    if len(links) != 1 or not links[0].isalnum():
+        raise ValueError("missing or ambiguous pinned Ebo gitlink")
     if hashlib.sha256(SOURCE.read_bytes()).hexdigest() != contract["expressionSha256"]:
         raise ValueError("wrong expression bytes")
     for name in MODULES:
@@ -76,10 +80,15 @@ def compare(binary: Path, project: Path, baseline: Path | None = None) -> None:
 
         assert len(check(0)["cases"]) == len(cases)
         if baseline:
-            graph = Path(work) / "program.rdfx"
-            graph.write_bytes(
-                subprocess.check_output([binary, "exchange", "emit", "portable", SOURCE])
-            )
+            graph = Path(work) / "program.ebo"
+            # Only the historical receiver expects the original vocabulary.
+            # Rewrite IRI prefixes on the pinned portable fixture, never on user RDF.
+            emitted = subprocess.check_output([binary, "exchange", "emit", "portable", SOURCE])
+            prefix = b"<urn:" + links[0] + b":"
+            legacy = emitted.replace(b"<urn:ebo:", prefix)
+            if legacy.replace(prefix, b"<urn:ebo:") != emitted:
+                raise ValueError("ambiguous historical expression vocabulary")
+            graph.write_bytes(legacy)
             for case in cases:
                 args = list(map(str, case["inputs"]))
                 result = subprocess.check_output([baseline, "exchange", "invoke", *args, graph])

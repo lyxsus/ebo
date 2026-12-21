@@ -1,6 +1,6 @@
 # M12 · Execute a discovered plan
 
-[Query program](../examples/compiler/execute.rdfx) · [Delivery script](../examples/compiler/delivery.json) · [Exact pooling](../examples/neural/merge.rdfx) · [Independent checks](../conformance/compare_execution.py)
+[Query program](../examples/compiler/execute.ebo) · [Delivery script](../examples/compiler/delivery.json) · [Exact pooling](../examples/neural/merge.ebo) · [Independent checks](../conformance/compare_execution.py)
 
 Bo still qualifies for a paper after one of its topic matches disappears.
 The membership query may stop after finding one match. A witness count
@@ -9,18 +9,18 @@ distinguish a missing type, a shortfall, a colleague and an author.
 
 ```sh
 cargo build --release --locked
-bin=target/release/rdfx
-file=examples/compiler/execute.rdfx
+bin=target/release/ebo
+file=examples/compiler/execute.ebo
 $bin run --checked "$file"
 $bin run --json --select decide "$file"
 $bin plan audit "$file" decide ctx
 $bin plan replay "$file" decide ctx examples/compiler/delivery.json
-$bin run --checked examples/neural/merge.rdfx
+$bin run --checked examples/neural/merge.ebo
 ```
 
 ## Select the observation
 
-```rdfx
+```ebo
 pair = compileQuery(ctx, works, [bo, b1], rounds: 8).
 support = compileQuery(ctx, works, [bo, b1], observe: "witnesses").
 currentPair = execute(pair, one).
@@ -108,7 +108,7 @@ or a backward pass.
 
 ```sh
 cargo test --workspace --locked
-uv run --locked --group conformance python -m conformance.compare_execution target/release/rdfx
+uv run --locked --group conformance python -m conformance.compare_execution target/release/ebo
 ```
 
 The comparison computes membership and witness counts with SPARQL and

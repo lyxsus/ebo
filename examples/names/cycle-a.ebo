@@ -1,0 +1,9 @@
+# Positive forwarding can carry a grounded name through a cycle.
+b = import("./cycle-b.ebo").
+Researcher = b::Researcher.
+openAlias = b::openAlias.
+strict = b::strict + 1.
+# Expect Researcher to resolve, openAlias to remain ungrounded, and a strict
+# cycle diagnostic with both source spans when evaluating strict.
+# Re-export one independent name around the cycle.
+reexport(b, "Fellow").

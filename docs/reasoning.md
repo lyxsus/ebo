@@ -1,16 +1,16 @@
 # Types, inference and validation in M4
 
-An RDFx program can inspect several views of the same assertions. Select the
+An Ebo program can inspect several views of the same assertions. Select the
 graph and rules at the call site. Queries, signatures, type checks, validation
 and explanations then use that view.
 
 ```sh
 cargo build --locked
-target/debug/rdfx typecheck examples/reasoning/contracts.rdfx
-target/debug/rdfx run --checked examples/reasoning/contracts.rdfx
-target/debug/rdfx run examples/reasoning/inference.rdfx
-target/debug/rdfx run --json examples/reasoning/targets.rdfx
-target/debug/rdfx run examples/reasoning/reports.rdfx
+target/debug/ebo typecheck examples/reasoning/contracts.ebo
+target/debug/ebo run --checked examples/reasoning/contracts.ebo
+target/debug/ebo run examples/reasoning/inference.ebo
+target/debug/ebo run --json examples/reasoning/targets.ebo
+target/debug/ebo run examples/reasoning/reports.ebo
 ```
 
 ## One assertion, four questions
@@ -22,8 +22,8 @@ target/debug/rdfx run examples/reasoning/reports.rdfx
 | `pattern(?r: Researcher) { q optedIn ?r. }` | Does every returned reviewer satisfy the promise? | Checks each candidate and keeps the evidence |
 | `sh::targetClass Researcher` in a shape | Who must meet this policy? | Creates focus nodes for validation |
 
-[Hints](../examples/queries/hints.rdfx) removes Cy's type assertion. Run
-`rdfx run --json examples/queries/hints.rdfx`. Four names still satisfy
+[Hints](../examples/queries/hints.ebo) removes Cy's type assertion. Run
+`ebo run --json examples/queries/hints.ebo`. Four names still satisfy
 the body, one promise is unknown, and the pattern with the extra condition
 returns three. Inspection writes those results and exits 1 with `E004`.
 
@@ -46,7 +46,7 @@ returns three. Inspection writes those results and exits 1 with `E004`.
 
 ## Type expressions
 
-[Contracts](../examples/reasoning/contracts.rdfx) checks the same structural
+[Contracts](../examples/reasoning/contracts.ebo) checks the same structural
 requirement in several places.
 
 ```text
@@ -94,7 +94,7 @@ bindings shadow them. Use `::IRI` for a class named IRI in the default
 vocabulary. For a field use no suffix for exactly one, `?` for zero or one,
 `+` for one or more and `*` for any number. Counts describe the selected
 graph. Missing a required field refutes that structural promise here.
-[Variance](../examples/reasoning/variance.rdfx) demonstrates both a
+[Variance](../examples/reasoning/variance.ebo) demonstrates both a
 cardinality refinement and an arrow comparison. Comparing distinct nominal
 classes or arbitrary compounds needs more evidence than structural `<:`
 supplies. Checking an arbitrary function against an arrow is outside M4.
@@ -111,7 +111,7 @@ these operations inserts a type assertion to satisfy a promise.
 `snapshot(g, named: staff, infer: owlRL)` evaluates just the named graph.
 `materialize(g, owlRL)` is the positional form of the same view operation.
 Use `asserted(view)` to extract its original assertions as a default graph.
-[Scoped validation](../examples/reasoning/scoped.rdfx) joins a schema and
+[Scoped validation](../examples/reasoning/scoped.ebo) joins a schema and
 a staff graph explicitly with `asserted(schema) | asserted(people)`.
 `remove(view, delta)` and `add(view, delta)` update the selected graph. A
 [tracked snapshot](exchange.md) reuses grounded supports across edits.
@@ -120,7 +120,7 @@ The old snapshot remains usable. The `complete: [...]` list for exclusions
 is a promise about the selected view, including its inferred extensions.
 Check the coverage of contributing predicates before making that promise.
 
-The following table is the complete [implemented rule set](../crates/rdfx-runtime/src/reason/rules.rs).
+The following table is the complete [implemented rule set](../crates/ebo-runtime/src/reason/rules.rs).
 Each row includes the earlier profiles. Rule labels follow the
 [RDFS entailment rules](https://www.w3.org/TR/rdf11-mt/#rdfs-entailment)
 and [OWL 2 RL/RDF rules](https://www.w3.org/TR/owl2-profiles/#Reasoning_in_OWL_2_RL_and_RDF_Graphs_Using_Rules).
@@ -143,12 +143,12 @@ OWL list constructors and general OWL consistency checking are outside
 this table. Other vocabulary stays in the graph as data. A successful run
 establishes only the consequences and clash checks in this fragment.
 
-[Existence](../examples/reasoning/existence.rdfx) has two possible companies.
+[Existence](../examples/reasoning/existence.ebo) has two possible companies.
 An existential restriction cannot choose either name or create a third
 one. Its shape still requires an explicit edge. In contrast, `owl:hasValue`
 can demand an edge to a specific value.
 
-[Aliases](../examples/reasoning/aliases.rdfx) has two different asserted
+[Aliases](../examples/reasoning/aliases.ebo) has two different asserted
 graphs. `owl:sameAs` propagation makes both employer IRIs visible in both
 closures. Both violate a maximum count of one. `canonicalize(owlView)`
 explicitly projects onto the lexicographically least IRI in each equality
@@ -156,7 +156,7 @@ class. Blank nodes stay distinct. The original assertions and proof steps
 survive. After dropping the western employment assertion, only one of
 the two original graphs still entails both employment triples.
 
-[Anonymous employers](../examples/reasoning/anonymous.rdfx) compares two
+[Anonymous employers](../examples/reasoning/anonymous.ebo) compares two
 graphs by `equivalent(a, b, simpleEntailment)`. A consistent blank-node
 mapping in each direction may identify two nodes. `isomorphic(a, b)`
 requires a bijection. SHACL counts distinct terms. These observations give
@@ -180,10 +180,10 @@ The supported [SHACL Core](https://www.w3.org/TR/shacl/) fragment is below.
 
 SHACL class tests and class targets follow `rdf:type/rdfs:subClassOf*`
 even on raw data. They do not implicitly add range, domain or equality
-rules. In [targets](../examples/reasoning/targets.rdfx) raw data has zero
+rules. In [targets](../examples/reasoning/targets.ebo) raw data has zero
 targets. Range inference adds Bo. The report now records a minimum count
 of one email, an observed count of zero and the range proof that selected
-Bo. In [qualified counts](../examples/reasoning/qualified.rdfx), Bo has
+Bo. In [qualified counts](../examples/reasoning/qualified.ebo), Bo has
 one qualifying employer and Cy fails because both contact branches pass.
 
 For datatype checks the tag must match exactly. The shared lexical checker
@@ -197,7 +197,7 @@ Unrecognized application vocabulary has no executable behavior.
 
 ## Reading an explanation
 
-In [inference](../examples/reasoning/inference.rdfx) the RDFS view returns
+In [inference](../examples/reasoning/inference.ebo) the RDFS view returns
 zero keys. The OWL view adds `bo employer lab` by inverse property. Its
 domain and subclass establish Researcher. The range establishes Organization
 for the lab. Read `why` from top to bottom. Numbers refer to facts in one
@@ -221,7 +221,7 @@ view. Shared steps appear once per body in the text rendering.
   chose the focus node. `data evidence` shows its supporting graph facts.
   Their fact numbers belong to separate views. For a failing value check,
   `affected value` singles out the term that failed among the observed values.
-- [Reports](../examples/reasoning/reports.rdfx) calls `reportGraph(result)`
+- [Reports](../examples/reasoning/reports.ebo) calls `reportGraph(result)`
   and queries the standard RDF report. It retains complex path definitions.
   Use the richer JSON view for rule steps and per-branch explanations.
 - The [editor](../editors/vscode/README.md) offers offline checks by default.
@@ -234,7 +234,7 @@ view. Shared steps appear once per body in the text rendering.
 | `T001` | `n: Int = "3".` fails. Use `n: Int = 3.` or change the contract. For disjoint classes, inspect the two cited assertions |
 | `T002` | `p: Person = bo.` lacks a view. Use `p: at(ctx, Person) = bo.` and supply the necessary evidence |
 | `T003` | A duplicate field, unsupported type or excessive expansion requires a simpler contract. Merge duplicate field requirements using `&`. Types are bounded to 4,096 nodes and 48 levels |
-| `E004` | [Cy lacks evidence](../examples/queries/hints.rdfx). Supply a justified assertion, change the view or express an intended filter in the body |
+| `E004` | [Cy lacks evidence](../examples/queries/hints.ebo). Supply a justified assertion, change the view or express an intended filter in the body |
 | `P004` | An exclusion needs predicate completeness. Check the [policy contract](modules.md) before declaring a predicate complete in the selected view |
 | `I001` | `a owl::sameAs b.` and `a owl::differentFrom b.` clash. Inspect both origins and correct the unsupported assertion |
 | `I002` | Narrow the selected graph or rules. Inference limits are 262,144 added facts and 16,777,216 candidate visits. Simple entailment allows 1,048,576 search operations per direction |
@@ -242,19 +242,19 @@ view. Shared steps appear once per body in the text rendering.
 | `V001` | `sh::minCount` needs a property path and nonnegative integer. Use `sh::property { sh::path email; sh::minCount 1 }` |
 | `V002` | Replace an unsupported constraint or a recursive shape. For reachability, use a supported repeating property path |
 | `V003` | Narrow the targets or simplify paths and shapes. Validation has a 1,048,576-unit traversal budget and a 32-level nesting bound |
-| `V004` | Inspect the focus, shape, path and evidence. In [targets](../examples/reasoning/targets.rdfx) add an email for Bo or revise the target policy |
+| `V004` | Inspect the focus, shape, path and evidence. In [targets](../examples/reasoning/targets.ebo) add an email for Bo or revise the target policy |
 
 ## Embedding the evaluator
 
-Start from a linked `rdfx_modules::Program`. `rdfx_runtime::static_check::analyze`
+Start from a linked `ebo_modules::Program`. `ebo_runtime::static_check::analyze`
 requires no graph reader. Supply the graph reader separately to
-`rdfx_runtime::program::Engine::new`. `run(None)` inspects the entry and
+`ebo_runtime::program::Engine::new`. `run(None)` inspects the entry and
 `run_checked(Some("chosen"))` checks one export. The engine keeps graph
 identities and evidence with cached bindings. Selecting a cached value
 checks the obligations of its dependencies, including consumed intermediate
 results. A new engine starts a new evaluation session.
 
 See [independent comparisons](../conformance/README.md#m4-acceptance) and
-the [Rust runtime](../crates/rdfx-runtime/tests/reasoning.rs) and
-[CLI tests](../crates/rdfx-cli/tests/reasoning.rs) for reproducible limits
+the [Rust runtime](../crates/ebo-runtime/tests/reasoning.rs) and
+[CLI tests](../crates/ebo-cli/tests/reasoning.rs) for reproducible limits
 and counterexamples.

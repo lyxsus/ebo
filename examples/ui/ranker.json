@@ -3,7 +3,7 @@
     "version": 1,
     "role": "features",
     "id": "urn:example:eligible",
-    "snapshot": "urn:rdfx:cards:4e422e7a0b0c1a763862f3abba42b0be50d7b5f773b47e1c57395a317e7fe8d2",
+    "snapshot": "urn:ebo:cards:4e422e7a0b0c1a763862f3abba42b0be50d7b5f773b47e1c57395a317e7fe8d2",
     "query": "https://example.org/review/q",
     "model": "urn:example:eligibleScorer",
     "revision": "urn:example:weights1",

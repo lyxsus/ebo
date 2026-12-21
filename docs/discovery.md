@@ -1,4 +1,4 @@
-# What the RDFx compiler can discover
+# What the Ebo compiler can discover
 
 [First evaluator contract](foundations.md) · [Joint search for codes and composition](composition.md) · [Reproduce the checks](../conformance/README.md)
 
@@ -12,7 +12,7 @@ search limit. These are different outcomes.
 
 The examples below use several established techniques. The derivations specify
 the exact fragment tested here. They make no priority claim and introduce no
-required RDFx runtime dependency.
+required Ebo runtime dependency.
 
 ## 1. Infer a connection, then check it
 
@@ -53,7 +53,7 @@ requests. Recheck the requested observer.
 
 ### A connection can also expose a cheaper plan
 
-In [review.rdfx](../examples/review.rdfx), fix the work `w`. Removing its slot
+In [review.ebo](../examples/review.ebo), fix the work `w`. Removing its slot
 disconnects the reviewer from the topic. This gives two sets per work.
 
 ```text
@@ -197,7 +197,7 @@ privacy, throughput, finite precision or a different family of worlds.
 
 [The finite implementation](../conformance/affine.py) uses rational row
 reduction. Its [checks](../conformance/check_observations.py) recover the
-following results from the count condition in [observations.rdfx](../examples/compiler/observations.rdfx).
+following results from the count condition in [observations.ebo](../examples/compiler/observations.ebo).
 The host supplies the allowed edits. Each cell gives deterministic states
 and nonconstant real coordinates, in that order.
 
@@ -393,7 +393,7 @@ and [FlashAttention](https://arxiv.org/abs/2205.14135).
 3. **Changed consumer.** A different query, head, mask, stochastic draw or
    model revision can change the weights. Overlapping shards can double
    count a token. Revalidate identity and disjointness before merging.
-4. **A different aggregation.** In [top two](../examples/neural/top-two.rdfx)
+4. **A different aggregation.** In [top two](../examples/neural/top-two.ebo)
    fixed scores with permuted local values keep every score-only summary
    unchanged but change the global result. Preserve the value pairing or
    permit another message.

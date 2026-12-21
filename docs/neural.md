@@ -1,6 +1,6 @@
 # Neural messages
 
-M8 connects ordinary RDFx expressions to one bounded CPU model and a
+M8 connects ordinary Ebo expressions to one bounded CPU model and a
 versioned, two-way tensor transport. The executable example has four reviewers,
 two features, one score per reviewer and three trainable parameters including
 the bias. A local process can be the other endpoint. No network service,
@@ -8,27 +8,27 @@ device runtime or model download is required.
 
 ## Start with one source file
 
-Run these commands in the RDFx checkout.
+Run these commands in the Ebo checkout.
 
 ```sh
 cargo build --locked
-rdfx=target/debug/rdfx
+ebo=target/debug/ebo
 model=examples/neural/scorer.json
-frame=examples/neural/frame.rdfx
-program=examples/neural/messages.rdfx
+frame=examples/neural/frame.ebo
+program=examples/neural/messages.ebo
 route=https://example.org/review/backward7
 incoming=examples/neural/incoming.json
 
-"$rdfx" run --checked --select input "$program"
-"$rdfx" run --checked --model "$model" --select scores "$program"
-"$rdfx" run --checked --model "$model" --allow-backward "$route" "$program"
+"$ebo" run --checked --select input "$program"
+"$ebo" run --checked --model "$model" --select scores "$program"
+"$ebo" run --checked --model "$model" --allow-backward "$route" "$program"
 ```
 
-[The source](../examples/neural/messages.rdfx) uses the same evaluator, graph
+[The source](../examples/neural/messages.ebo) uses the same evaluator, graph
 loader and [keyed vectors](planning.md) as a query.
 
 ```text
-input = frame(load("./frame.rdfx")).
+input = frame(load("./frame.ebo")).
 prediction = scoreFrame(input).
 scores = values(prediction).
 incoming = keyed(keys(prediction), [1, 2, 3, 4]).
@@ -57,7 +57,7 @@ The weight gradients are 10 and 11. The bias gradient is 10. Feature
 gradients refer to the real inputs **after** conversion to the model dtype.
 The transport does not differentiate integer storage or a rounding operation.
 
-The return path in [frame.rdfx](../examples/neural/frame.rdfx) names one
+The return path in [frame.ebo](../examples/neural/frame.ebo) names one
 route, feature space and forward frame. A separate host grant for that exact
 route permits a reverse pass including both feature and parameter gradients.
 `--model` and `--allow-backward` are capabilities for the executing program
@@ -68,12 +68,12 @@ There is no source-level grant constructor or automatic callback.
 ## From graph edits to gradients
 
 ```sh
-"$rdfx" run --checked --json examples/neural/edits.rdfx
-cargo test --locked -p rdfx-runtime --test modules graph_edits_reach_the_wire
+"$ebo" run --checked --json examples/neural/edits.ebo
+cargo test --locked -p ebo-runtime --test modules graph_edits_reach_the_wire
 ```
 
-[Edits](../examples/neural/edits.rdfx) imports the [live watches](../examples/queries/live.rdfx)
-and the [contraction](../examples/math/contraction.rdfx). It computes a
+[Edits](../examples/neural/edits.ebo) imports the [live watches](../examples/queries/live.ebo)
+and the [contraction](../examples/math/contraction.ebo). It computes a
 reviewer-by-topic count matrix on each view. The first matrix exactly
 reproduces the readable frame. Removing one topic leaves the same
 reviewer-work pairs, yet it changes a model input.
@@ -84,7 +84,7 @@ reviewer-work pairs, yet it changes a model input.
 | Remove logic from b1 | 7 | 8 | 1, 1 | 3 | 10, 10, 10 |
 | Also remove graphs | 6 | 7 | 0, 1 | 2 | 9, 10, 10 |
 
-The [Rust host test](../crates/rdfx-runtime/tests/modules.rs) takes the
+The [Rust host test](../crates/ebo-runtime/tests/modules.rs) takes the
 watches and tables from this program and sends them through a two-way
 session. The [Python peer](../conformance/compare_neural.py) independently
 transmits the same three tables to a Rust process.
@@ -101,10 +101,10 @@ the intended query or published the correct mapping.
 ## Forward and reverse transport
 
 ```sh
-"$rdfx" neural pack "$frame" | "$rdfx" neural inspect
-"$rdfx" neural pack "$frame" | "$rdfx" neural serve "$model" | "$rdfx" neural inspect
-"$rdfx" neural run "$model" "$frame" --allow-backward "$route" --incoming "$incoming"
-"$rdfx" neural exchange "$model" "$frame" --compact --allow-backward "$route" --incoming "$incoming"
+"$ebo" neural pack "$frame" | "$ebo" neural inspect
+"$ebo" neural pack "$frame" | "$ebo" neural serve "$model" | "$ebo" neural inspect
+"$ebo" neural run "$model" "$frame" --allow-backward "$route" --incoming "$incoming"
+"$ebo" neural exchange "$model" "$frame" --compact --allow-backward "$route" --incoming "$incoming"
 ```
 
 `run` passes packets through memory. `exchange` starts a separate `serve`
@@ -122,7 +122,7 @@ Masked rows have zero output and zero gradients. Shared choices allow
 bit-identical active rows to share one computation. Per-row choices keep
 each recipient separate, including coincidentally equal multipliers.
 
-[Routing](../examples/neural/routing.rdfx) illustrates the gather map
+[Routing](../examples/neural/routing.ebo) illustrates the gather map
 `[0,1,1,1]`. The reverse operation sums the incoming values at each slot,
 yielding `[1,9]`. The shared parameter gradient uses those sums. The feature
 gradient keeps each recipient's own incoming value. The worker compares
@@ -133,13 +133,13 @@ sent when a backward request fails.
 For example, consider two alternating rows A, B, A, B and score cotangents
 `[16777216, 1, -16777216, 0]`. In Float32 the full bias accumulation loses
 the 1. Grouping equal rows cancels the large terms first, yielding 1.
-The [cancellation test](../crates/rdfx-runtime/tests/neural.rs) checks that
+The [cancellation test](../crates/ebo-runtime/tests/neural.rs) checks that
 the worker returns only the scores and refuses the backward result in
 both transfer modes.
 
 ## Version 1 wire contract
 
-The [readable fixture](../examples/neural/frame.rdfx) uses
+The [readable fixture](../examples/neural/frame.ebo) uses
 `https://example.org/neural/` for frame properties. The revised fixture
 qualifies these fields with `nn::`. Unversioned example data can still be read
 as RDF. A neural decoder requires the complete v1 contract. A single default
@@ -149,13 +149,13 @@ The decoder consumes every property and list cell. It rejects unrecognized
 fields, other graphs, duplicate keys, cyclic or reused cells, ragged rows
 and inconsistent route references. The RDF input cap is 300,000 triples.
 
-[Frame](../crates/rdfx-runtime/src/neural/frame.rs) is a nonempty rank-two
-tensor. [Packet](../crates/rdfx-runtime/src/neural/wire.rs) exposes metadata
+[Frame](../crates/ebo-runtime/src/neural/frame.rs) is a nonempty rank-two
+tensor. [Packet](../crates/ebo-runtime/src/neural/wire.rs) exposes metadata
 and payload as separate buffers. The stream format frames them as follows.
 
 | Bytes | Meaning |
 | --- | --- |
-| 8 | ASCII `RDFXNN1` followed by LF for plain payloads, `RDFXNR1` followed by LF for a row dictionary |
+| 8 | ASCII `EBO-NN1` followed by LF for plain payloads, `EBO-NR1` followed by LF for a row dictionary |
 | 4 | Little-endian unsigned JSON byte length, at most 1 MiB |
 | 4 | Little-endian unsigned payload byte length, at most 8 MiB |
 | variable | UTF-8 JSON metadata |
@@ -170,7 +170,7 @@ absolute IRIs up to 4,096 bytes. Each axis has 1–65,536 entries. The product
 cannot exceed 1,048,576 elements. A mask bit is required per row. `true`
 means active. The optional feature `returnPath` contains `id`, `forwardFrame`
 and `space`. Replies carry a `parent` digest instead. The scorer reserves
-the last parameter coordinate for `urn:rdfx:neural:bias`.
+the last parameter coordinate for `urn:ebo:neural:bias`.
 
 The plain payload is contiguous, row major, little endian. `Int32` is
 signed. `Float32` and `Float64` use IEEE binary32 and binary64. Nonfinite
@@ -181,7 +181,7 @@ a host provide split buffers, with integrity handled by that host. Checksums
 detect corruption. They provide no sender authentication, confidentiality
 or global replay protection. Use an authenticated host boundary for peers.
 
-`--compact` chooses the [row dictionary](../crates/rdfx-runtime/src/neural/rows.rs)
+`--compact` chooses the [row dictionary](../crates/ebo-runtime/src/neural/rows.rs)
 only for a strictly smaller payload. With m rows, encode a u32 dictionary
 length, m little-endian u16 row indices and the distinct plain rows in
 first-occurrence order. Both the order and uniqueness are checked.
@@ -193,9 +193,9 @@ separate obligation to justify sharing a computation.
 
 The packet ID is the checksum in lowercase hex. Logical references use
 the **plain** encoding so physical compression cannot change the request.
-For interoperable encoding use the [v1 field order](../crates/rdfx-runtime/src/neural/frame.rs),
+For interoperable encoding use the [v1 field order](../crates/ebo-runtime/src/neural/frame.rs),
 compact UTF-8 JSON and omit absent optional fields. The model ID hashes the
-serialized [model configuration](../crates/rdfx-runtime/src/neural/model.rs)
+serialized [model configuration](../crates/ebo-runtime/src/neural/model.rs)
 including parameters and choice multipliers. This is a versioned Rust JSON
 profile. Arbitrary JSON encodings need not hash to the same bytes.
 
@@ -204,7 +204,7 @@ profile. Arbitrary JSON encodings need not hash to the same bytes.
   the contract's score key.
 - The score cotangent names the plain score packet ID as parent. Feature
   and parameter gradients name the plain cotangent ID as parent.
-- Reply IDs use `urn:rdfx:neural:<Role>:<parent>` with `Scores`,
+- Reply IDs use `urn:ebo:neural:<Role>:<parent>` with `Scores`,
   `Cotangents`, `FeatureGradients` or `ParameterGradients`. The metadata
   role itself is lower camel case. Parameter gradients have one row keyed
   by the score and columns ordered like the input followed by bias.
@@ -216,10 +216,10 @@ fresh cotangents independently of Rust.
 ## Attention across disjoint shards
 
 ```sh
-"$rdfx" run --checked examples/neural/attention.rdfx
-"$rdfx" run --checked examples/neural/stable.rdfx
-"$rdfx" run --checked examples/neural/rounding.rdfx
-"$rdfx" neural attention examples/neural/pool.json
+"$ebo" run --checked examples/neural/attention.ebo
+"$ebo" run --checked examples/neural/stable.ebo
+"$ebo" run --checked examples/neural/rounding.ebo
+"$ebo" neural attention examples/neural/pool.json
 ```
 
 Local means of 2 and 8 can combine to 5 or 3.5 depending on the local
@@ -240,7 +240,7 @@ relative masses. Keeping the peak separate preserves the factor of two
 that a single absolute Float32 log mass loses at 2²⁴.
 [Pool](../examples/neural/pool.json) returns about 0.33333334 in Float32.
 
-[Summaries](../crates/rdfx-runtime/src/neural/attention.rs) carry the fixed
+[Summaries](../crates/ebo-runtime/src/neural/attention.rs) carry the fixed
 model, revision, graph snapshot, query, head, value space and ordered keys,
 mask identity, draw and precision. The decoder checks the expected context.
 The host must assign fresh identities when the underlying query, mask or
@@ -269,10 +269,10 @@ gradients. The local caller supplies the original inputs. No route is followed.
 ## Expression-level contracts
 
 ```sh
-"$rdfx" run --checked examples/neural/routing.rdfx
-"$rdfx" run --checked examples/neural/backward.rdfx
-"$rdfx" run --checked examples/neural/shared-choice.rdfx
-"$rdfx" run --checked examples/neural/top-two.rdfx
+"$ebo" run --checked examples/neural/routing.ebo
+"$ebo" run --checked examples/neural/backward.ebo
+"$ebo" run --checked examples/neural/shared-choice.ebo
+"$ebo" run --checked examples/neural/top-two.ebo
 ```
 
 - `map` accepts a lambda, named unary function or partial application.
@@ -289,7 +289,7 @@ gradients. The local caller supplies the original inputs. No route is followed.
   A passing finite check never licenses a general rewrite.
 - `uniform` accepts a nonempty finite list with at most 4,096 outcomes.
   `expectation` enumerates the alternatives, preserving repeated draws within
-  a lambda. In [shared choice](../examples/neural/shared-choice.rdfx) the
+  a lambda. In [shared choice](../examples/neural/shared-choice.ebo) the
   two one-call means are 1/2. Reusing one function twice gives 0 versus 1/2.
   The average slope of two calls is 1 for a shared identity-or-flip draw
   and 0 for independent draws. Nested `map` and `expectation` calls share
@@ -298,28 +298,28 @@ gradients. The local caller supplies the original inputs. No route is followed.
   counting an empty list as one position.
 - `shard` pairs exact scores with values. `topByScore` sorts descending with
   input order breaking ties. Dropping the pairing breaks the
-  [top-two example](../examples/neural/top-two.rdfx). Attention summary laws
+  [top-two example](../examples/neural/top-two.ebo). Attention summary laws
   apply only to the stated weighted-mean consumer.
 
 ## Proposals and accepted facts
 
 ```sh
-"$rdfx" neural propose "$model" "$frame" \
+"$ebo" neural propose "$model" "$frame" \
     https://example.org/review/bo \
     https://example.org/review/employer \
     https://example.org/review/west
 ```
 
 The host supplies the candidate predicate and object. The subject must name
-an active row. The returned RDFx description uses `rdf::reifies` with a
+an active row. The returned Ebo description uses `rdf::reifies` with a
 triple term and includes the raw score, model, revision, frame, snapshot,
 query, draw and response digest. A score makes no entailment or calibrated
 confidence claim. `propose` in source creates the same inert graph.
-[Messages](../examples/neural/messages.rdfx) finds no asserted employer
+[Messages](../examples/neural/messages.ebo) finds no asserted employer
 edge there.
 
 Only a host can accept a proposal. For a journal-backed frame the snapshot
-IRI is `urn:rdfx:revision:<journal head ID>`. Use `neural propose` with a
+IRI is `urn:ebo:revision:<journal head ID>`. Use `neural propose` with a
 trailing `--json` to inspect the proposal ID and evidence. After an explicit
 decision, `neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID`
 recomputes the proposal, checks the exact approved ID and commits one
@@ -327,7 +327,7 @@ addition to the default graph under the [journal's stale-base check](exchange.md
 The journal records the proposal digest in the edit name. Preserve the
 proposal separately if full evidence is required. The example's `s7` is
 deliberately independent of a journal and cannot be accepted into one.
-The [CLI test](../crates/rdfx-cli/tests/neural.rs) exercises successful
+The [CLI test](../crates/ebo-cli/tests/neural.rs) exercises successful
 acceptance, a changed object and a stale replay in a temporary journal.
 
 ## Numerical and resource checks
@@ -340,7 +340,7 @@ models and operations. No universal accuracy or speed guarantee follows.
 
 ```sh
 cargo build --release --locked
-uv run --locked python -m conformance.compare_neural target/release/rdfx
+uv run --locked python -m conformance.compare_neural target/release/ebo
 ```
 
 The comparison prints bytes, wall-clock latency, buffer capacities and

@@ -1,0 +1,6 @@
+# A portable function, with one explicit capture. Loading a graph grants nothing.
+affine(x: Int) = x * scale + 1.
+encoded = encode(affine, scale: 3).
+received = decode(encoded).
+square = decode(load("../data/program.ebo")).
+# Expect argument @0 and capture #scale to survive. Both descriptions are inert.

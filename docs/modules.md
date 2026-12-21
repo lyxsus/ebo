@@ -8,31 +8,31 @@ side may choose its own paper. Both queries use the same graph and functions.
 
 ```sh
 cargo build --locked
-target/debug/rdfx run examples/queries/witnesses.rdfx
-target/debug/rdfx run examples/queries/shortlist.rdfx
-target/debug/rdfx run --json examples/queries/shortlist.rdfx
-target/debug/rdfx run --select middle examples/queries/what-if.rdfx
+target/debug/ebo run examples/queries/witnesses.ebo
+target/debug/ebo run examples/queries/shortlist.ebo
+target/debug/ebo run --json examples/queries/shortlist.ebo
+target/debug/ebo run --select middle examples/queries/what-if.ebo
 ```
 
 | Result | Public keys | Complete assignments |
 | --- | --- | --- |
 | `same` | bo, cy | 2 |
 | `separate` | bo, cy, di, eli | 5 |
-| `once` in [reuse](../examples/compiler/reuse.rdfx) | 7 reviewer and work pairs | 9 |
+| `once` in [reuse](../examples/compiler/reuse.ebo) | 7 reviewer and work pairs | 9 |
 | `twice` in reuse | The same 7 pairs | 13 |
 
 ## Link a module
 
 ```text
 :: = <https://example.org/review/>.
-lib = import("./library.rdfx").
+lib = import("./library.ebo").
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 rows = match(ctx, lib::works(q)).
 why(rows, r: bo, w: b1).
 ```
 
 Run that fragment from the [queries directory](../examples/queries) under
-the [example project](../examples/rdfx.json). The importing program supplies
+the [example project](../examples/ebo.json). The importing program supplies
 `q`. The library expands the predicates in its own vocabulary.
 
 - `check` parses a source without reading its dependencies.
@@ -46,14 +46,14 @@ the [example project](../examples/rdfx.json). The importing program supplies
   works too. Selection leaves unrelated entry expressions dormant.
 
 ```sh
-target/debug/rdfx link --json examples/queries/shortlist.rdfx
-target/debug/rdfx doc examples/queries/library.rdfx
-target/debug/rdfx run examples/names/templates.rdfx
-target/debug/rdfx run --select same::Researcher examples/names/collisions.rdfx
+target/debug/ebo link --json examples/queries/shortlist.ebo
+target/debug/ebo doc examples/queries/library.ebo
+target/debug/ebo run examples/names/templates.ebo
+target/debug/ebo run --select same::Researcher examples/names/collisions.ebo
 ```
 
-An import takes a literal path. `import "./library.rdfx" as lib.` and
-`import {pool, works} from "./library.rdfx".` use the same linker as the
+An import takes a literal path. `import "./library.ebo" as lib.` and
+`import {pool, works} from "./library.ebo".` use the same linker as the
 value form. A module exports its top-level value, function, prefix and import
 bindings. The default vocabulary stays local. A bare RDF name expands against
 that default. If a lexical binding has the same spelling, use `::name` for the
@@ -70,18 +70,18 @@ RDF term or `$name` inside a pattern for a captured value.
 | `moduleOf("X", value)` | Construct a one-member namespace. |
 | `candidates(ns, "X")` | Inspect values and their separate origins. |
 
-The [collision fixture](../examples/names/collisions.rdfx) has two paths to
+The [collision fixture](../examples/names/collisions.ebo) has two paths to
 one IRI. Adding a distinct IRI creates a conflict. Unique selection through
 `ambiguous::Researcher` reports M004 and both alternatives. RDF term identity
 is independent of OWL equivalence. Property traversal uses an explicit
-[pattern over a chosen graph](../examples/names/traversal.rdfx).
+[pattern over a chosen graph](../examples/names/traversal.ebo).
 
 ## Cycles and instances
 
 ```sh
-target/debug/rdfx link examples/names/cycle-a.rdfx
-target/debug/rdfx run --select Fellow examples/names/cycle-a.rdfx
-target/debug/rdfx run --select Researcher examples/names/cycle-a.rdfx
+target/debug/ebo link examples/names/cycle-a.ebo
+target/debug/ebo run --select Fellow examples/names/cycle-a.ebo
+target/debug/ebo run --select Researcher examples/names/cycle-a.ebo
 ```
 
 The linker registers names before following dependencies. A top-level
@@ -91,8 +91,8 @@ The linker registers names before following dependencies. A top-level
 source cannot invent a declaration. Forwarding affects the export table.
 Use qualified names or a selective import for lexical access inside a file.
 
-In [cycle A](../examples/names/cycle-a.rdfx) and
-[cycle B](../examples/names/cycle-b.rdfx), `Fellow` has a single grounded
+In [cycle A](../examples/names/cycle-a.ebo) and
+[cycle B](../examples/names/cycle-b.ebo), `Fellow` has a single grounded
 origin and `Researcher` forwards a concrete term. Selecting `openAlias`
 reports M005 with the ungrounded alias trace. Selecting `strict` reports
 M006 with the forced initialization chain. The linker leaves strict expressions
@@ -104,7 +104,7 @@ instance during a session. Different locations may have identical bytes.
 dependencies still use their shared instances. `sameInstance` checks the
 instance, while `isomorphic` compares datasets including blank-node structure.
 
-In [instances](../examples/names/instances.rdfx), two references to the
+In [instances](../examples/names/instances.ebo), two references to the
 shared room join. A fresh instance has an isomorphic directory with a distinct
 room. Binding a loaded graph and reusing the binding preserves blank identity.
 Each independent evaluation of `load` or a graph literal creates a new scope.
@@ -113,7 +113,7 @@ Source labels and printed blank identifiers are local to their scope.
 ## Where sources come from
 
 The CLI resolves imports and loads relative to the declaring source. The
-nearest ancestor `rdfx.json` up to the repository boundary defines the trusted
+nearest ancestor `ebo.json` up to the repository boundary defines the trusted
 project root. Without one the entry file's directory is the root. An empty
 manifest `{}` suffices to share local fixtures across directories. Absolute
 local paths and symlinks escaping the canonical root fail. Use trusted local
@@ -126,14 +126,14 @@ bytes. The following example pins an empty source file.
 ```json
 {
   "imports": {
-    "https://example.invalid/empty.rdfx": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    "https://example.invalid/empty.ebo": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   }
 }
 ```
 
-- The [remote example](../examples/queries/remote.rdfx) parses offline.
+- The [remote example](../examples/queries/remote.ebo) parses offline.
   It deliberately lacks a pin and fails linking with M001.
-- By default a pinned URL reads only `.rdfx/cache/<digest>.rdfx` under
+- By default a pinned URL reads only `.ebo/cache/<digest>.ebo` under
   the project root. The CLI verifies cached bytes on every read. A bad digest
   fails even if networking was authorized.
 - `link --allow-network`, `doc --allow-network` and `run --allow-network`
@@ -174,13 +174,13 @@ namespaces or ordinary values.
 
 Use parentheses to make grouping explicit. In particular `-` binds more
 tightly than `&`. See [operator precedence](../README.md#precedence-from-tightest-to-loosest).
-The [certainty example](../examples/queries/certain.rdfx) uses the small
+The [certainty example](../examples/queries/certain.ebo) uses the small
 `map(x => ..., list)` and `intersectAll` operations to compare observations
 from multiple snapshots.
 
 ## What an explanation establishes
 
-[Shortlist](../examples/queries/shortlist.rdfx) declares
+[Shortlist](../examples/queries/shortlist.ebo) declares
 `complete: [author, employer]` on its snapshot. This is a caller's assertion
 about the selected view. Without the declaration, a witnessed conflict can
 still exclude Di. An absent conflict leaves Bo and Eli unresolved. Subclass
@@ -199,7 +199,7 @@ Rows include `columns`, `keys`, `witness_count`, `rejected` and `unproven`.
 Each requested explanation carries its selected key, membership, ordered
 witness steps or a reason. A body step identifies its source site, snapshot,
 local bindings and paths. The aligned `origins` preserve one-based Turtle
-event numbers or half-open UTF-8 byte ranges in RDFx. Duplicate assertions
+event numbers or half-open UTF-8 byte ranges in Ebo. Duplicate assertions
 remain one graph fact. M1's single explained Turtle request keeps the
 [original JSON contract](../README.md#what-runs-in-m1).
 
@@ -211,7 +211,7 @@ It does not enumerate every possible repair.
 
 ## Execution boundary
 
-[Dataset queries](../examples/queries/dataset.rdfx) loads `.rdfx` through the
+[Dataset queries](../examples/queries/dataset.ebo) loads `.ebo` through the
 data-only parser. Other graph paths use Turtle. `snapshot(source)` selects the
 default graph with no inference. `named: shapes` selects an existing named
 graph by IRI. An empty named graph is valid. A missing graph gives a diagnostic.
@@ -220,14 +220,14 @@ through a variable. Nested variables in quoted terms, variable predicates
 and collection syntax inside a pattern remain outside this evaluator.
 
 [M4](reasoning.md) adds `infer: rdfsClosure` and `infer: owlRL` to the
-`none` and `subclass` profiles. [Hints](../examples/queries/hints.rdfx) checks
+`none` and `subclass` profiles. [Hints](../examples/queries/hints.ebo) checks
 output promises separately from body membership. Value and function
 annotations are enforced at use. `typecheck` links without evaluating a
 graph. `run --checked` gates publication of checked results.
 [M5](solving.md) supports curried calls, pure constraint patterns and exact
 solving. Positive recursion uses `least` on a fixed graph. General recursive
 functions and device kernels remain on the [roadmap](../ROADMAP.md).
-The [namespace overview](../examples/names/overview.rdfx) runs with the
+The [namespace overview](../examples/names/overview.ebo) runs with the
 [M7 numeric namespace](planning.md). Its uncalled `std` example is provisional.
 
 Evaluation is in memory. Expression depth is bounded at 80 and pattern

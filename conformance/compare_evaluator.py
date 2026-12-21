@@ -103,7 +103,7 @@ def compare(binary: Path, directory: Path, source: str, ttl: str):
     request = prepare(source)
     keys, missing, proofs = observe(request, {"./review.ttl": lambda: ttl})
     query = request.match.query
-    program = directory / "example.rdfx"
+    program = directory / "example.ebo"
     program.write_text(source, encoding="utf-8")
     (directory / "review.ttl").write_text(ttl, encoding="utf-8")
     run = subprocess.run(
@@ -147,7 +147,7 @@ def compare(binary: Path, directory: Path, source: str, ttl: str):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("binary", type=Path, help="Path to the built rdfx executable")
+    cli.add_argument("binary", type=Path, help="Path to the built ebo executable")
     binary = cli.parse_args().binary.resolve(strict=True)
     counts = Counter()
     witnesses = paths = 0

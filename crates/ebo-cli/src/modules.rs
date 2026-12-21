@@ -1,0 +1,257 @@
+use crate::{host::Host, results, write_stdout};
+use ebo_analysis::Analysis;
+use ebo_modules::{BindingId, KindOfBinding, Program};
+use ebo_runtime::neural::device::{Device, Runner};
+use ebo_runtime::{program::Engine, types::Type};
+use serde_json::{Value, json};
+use std::fmt::Write;
+
+/// Keep the original single-request streaming output and diagnostics. The
+/// general entry also supports libraries, multiple observations and selectors.
+pub fn single_request(analysis: &Analysis) -> bool {
+    analysis.prepare().is_ok_and(|request| {
+        !request.snapshot().resource.value.ends_with(".ebo")
+            && request.pattern().columns().iter().all(|col| {
+                col.hint.as_ref().is_none_or(|hint| {
+                    // The streaming evaluator understands only nominal class hints.
+                    // Bare IRI is a primitive, while ::IRI names an RDF class.
+                    let name = &analysis.source()[hint.range];
+                    Type::primitive(name).is_none()
+                        && matches!(Type::named(hint.value.clone()), Ok(Type::Class(_)))
+                })
+            })
+    })
+}
+
+pub(super) fn device(name: &str) -> Result<Device, String> {
+    match name {
+        "auto" => Ok(Device::Auto),
+        "metal" => Ok(Device::Metal),
+        "cpu" => Ok(Device::Cpu),
+        _ => Err("expected cpu, auto or metal".into()),
+    }
+}
+
+#[derive(Default)]
+pub struct Execution {
+    pub strict: bool,
+    pub device: Option<Device>,
+    pub model: Option<String>,
+    pub live: bool,
+    pub backward: Option<String>,
+}
+pub fn execute(
+    command: &str,
+    path: &str,
+    analysis: &Analysis,
+    select: Option<&str>,
+    json: bool,
+    network: bool,
+    execution: Execution,
+) -> Result<bool, String> {
+    let (host, entry) = Host::open(path, analysis.source(), network)?;
+    let program = match Program::link(entry, |from, req| host.import(from, req)) {
+        Ok(program) => program,
+        Err(e) => {
+            eprintln!("{e}");
+            return Ok(false);
+        }
+    };
+    if command == "typecheck" {
+        return typecheck(&program, json);
+    }
+    if command != "run" {
+        let text = if json {
+            format!("{}\n", json!({"modules":summary(&program)}))
+        } else {
+            describe(&program, command == "doc")
+        };
+        return write_stdout(&text);
+    }
+    let mut reader = |from: &str, req: &str| host.graph(from, req);
+    let mut engine = Engine::new(&program, &mut reader);
+    let device = execution.device.map(Runner::new);
+    if let Some(runner) = &device {
+        engine = engine
+            .with_device(runner.clone())
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(config) = execution.model {
+        let model = crate::neural::model(&config)?;
+        let grant = execution
+            .backward
+            .map(ebo_runtime::neural::Grant::for_route);
+        engine = if execution.live {
+            let ranker =
+                ebo_runtime::interactive::LiveRanker::new(model).map_err(|e| e.to_string())?;
+            engine.with_live_ranker(ranker)
+        } else {
+            engine.with_scorer(model, grant)
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    match if execution.strict {
+        engine.run_checked(select)
+    } else {
+        engine.run(select)
+    } {
+        Ok(report) => {
+            let receipts = device.as_ref().map(Runner::take_receipts);
+            if let Some(runner) = &device {
+                runner.check().map_err(|e| e.to_string())?;
+            }
+            results::emit(&program, &report, json, receipts.as_deref())
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            Ok(false)
+        }
+    }
+}
+
+fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
+    let result = ebo_runtime::static_check::analyze(program);
+    let mut text = String::new();
+    let site = |s: &ebo_modules::Site| program.module(s.module).source.site(s.range);
+    let ok = result.diagnostics.is_empty();
+    if json {
+        let types:Vec<_>=result.bindings.iter().map(|(id,sort)|json!({"site":program.site(*id),"binding":program.signature(*id),"type":sort})).collect();
+        let deferred: Vec<_> = result
+            .deferred
+            .iter()
+            .map(|(s, m)| json!({"site":site(s),"message":m}))
+            .collect();
+        let diagnostics: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|(_, d)| json!({"site":d.site,"code":d.code,"message":d.message}))
+            .collect();
+        let mut report =
+            json!({"ok":ok,"bindings":types,"deferred":deferred,"diagnostics":diagnostics});
+        if !result.host_calls.is_empty() {
+            report["hostCalls"] = Value::Array(result.host_calls.iter().map(|call|
+                json!({"site":site(&call.site),"operation":call.operation,"backward":call.backward,
+                       "requirement":call.requirement()})
+            ).collect());
+        }
+        writeln!(text, "{report}").unwrap();
+    } else {
+        for (id, sort) in &result.bindings {
+            writeln!(text, "{} · {sort}", program.signature(*id)).unwrap();
+        }
+        for (s, msg) in &result.deferred {
+            writeln!(text, "{} · deferred · {msg}", site(s)).unwrap();
+        }
+        for call in &result.host_calls {
+            writeln!(
+                text,
+                "{} · {} {}",
+                site(&call.site),
+                call.operation,
+                call.requirement()
+            )
+            .unwrap();
+        }
+        for (_, diag) in &result.diagnostics {
+            eprintln!("{diag}")
+        }
+        writeln!(
+            text,
+            "{} static errors · {} deferred checks",
+            result.diagnostics.len(),
+            result.deferred.len()
+        )
+        .unwrap();
+    }
+    write_stdout(&text)?;
+    Ok(ok)
+}
+
+fn category(program: &Program, id: BindingId) -> &'static str {
+    match program.binding(id).kind {
+        KindOfBinding::Vocabulary => "vocabulary",
+        KindOfBinding::Module(_) => "module",
+        KindOfBinding::Selective(_) => "import",
+        KindOfBinding::Function => "function",
+        KindOfBinding::Value if program.alias_targets(id).is_some() => "alias",
+        KindOfBinding::Value => "value",
+    }
+}
+
+fn summary(program: &Program) -> Vec<Value> {
+    program.modules().iter().enumerate().map(|(i,module)| {
+        let mut exports=serde_json::Map::new();
+        for name in module.exports() {
+            let choices=program.candidates(i,name);
+            let status=match choices.as_slice() {
+                [] => "ungrounded",
+                [only] if only.iri.is_some() => "unique",
+                many if many.iter().all(|c|c.iri.is_some()) => "ambiguous",
+                _ => "deferred",
+            };
+            let candidates:Vec<_>=choices.into_iter().map(|c|json!({
+                "iri":c.iri.as_ref().map(|iri|iri.as_str()),
+                "kind":category(program,c.binding),
+                "signature":program.signature(c.binding),
+                "documentation":program.documentation(c.binding),
+                "origins":c.origins.into_iter().map(|id|program.site(id)).collect::<Vec<_>>()
+            })).collect();
+            exports.insert(name.to_owned(),json!({
+                "status":status,"candidates":candidates,
+                "declarations":module.declarations(name).map(|id|program.site(id)).collect::<Vec<_>>()
+            }));
+        }
+        json!({"location":module.source.location,"sha256":module.digest,"exports":exports})
+    }).collect()
+}
+
+fn describe(program: &Program, docs: bool) -> String {
+    let mut text = String::new();
+    for (i, module) in program.modules().iter().enumerate() {
+        if docs {
+            writeln!(text, "## Module \x60{}\x60\n", module.source.location).unwrap();
+        } else {
+            writeln!(text, "{}  sha256 {}", module.source.location, module.digest).unwrap();
+        }
+        if let Some(default) = module.vocabulary("") {
+            writeln!(text, "  :: = {default}").unwrap();
+        }
+        for name in module.exports() {
+            let choices = program.candidates(i, name);
+            if choices.is_empty() {
+                writeln!(text, "  {name}  ungrounded").unwrap();
+            }
+            for c in choices {
+                let id = c.binding;
+                let signature = program.signature(id);
+                let category = category(program, id);
+                let label = c
+                    .iri
+                    .as_ref()
+                    .map(|i| i.to_string())
+                    .unwrap_or_else(|| category.into());
+                let origins = c
+                    .origins
+                    .into_iter()
+                    .map(|i| program.site(i))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if docs {
+                    writeln!(
+                        text,
+                        "\n### \x60{name}\x60\n\n\x60{signature}\x60 · {label}\n"
+                    )
+                    .unwrap();
+                    let comment = program.documentation(id);
+                    if !comment.is_empty() {
+                        writeln!(text, "{comment}\n").unwrap();
+                    }
+                    writeln!(text, "Defined at \x60{origins}\x60\n").unwrap();
+                } else {
+                    writeln!(text, "  {name}  {label}  {origins}").unwrap();
+                }
+            }
+        }
+    }
+    text
+}

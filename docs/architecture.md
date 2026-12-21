@@ -1,23 +1,24 @@
-# RDFx implementation architecture
+# Ebo implementation architecture
 
-**Decision.** Build RDFx in stable Rust as an embeddable library with thin clients.
+**Decision.** Build Ebo in stable Rust as an embeddable library with thin clients.
 Keep the Python grammar as an independent syntax reference. TransDisco stays
-Python-only and can consume an explicit RDFx interface when a research task
+Python-only and can consume an explicit Ebo interface when a research task
 requires it. Keep the language implementation in this repository.
 
 ## What runs today
 
 | Component | Owns | Exercise it |
 | --- | --- | --- |
-| [rdfx-kernel](../crates/rdfx-kernel/src/lib.rs) | Ground and symbolic positive proof replay, no dependencies | [File verification and authority](proofs.md) |
-| [rdfx-syntax](../crates/rdfx-syntax/src/lib.rs) | Tokens, source ranges, lossless trees, binder restrictions, recovery and formatting | [Frontend tests](../crates/rdfx-syntax/tests/frontend.rs) |
-| [rdfx-core](../crates/rdfx-core/src/lib.rs) | Checked M1 request, names, slots, columns, hints and source-linked atoms | [Lowering tests](../crates/rdfx-core/tests/lower.rs) |
-| [rdfx-modules](../crates/rdfx-modules/src/lib.rs) | Source digests, lexical scopes, export propagation, origins and navigation | [Link tests](../crates/rdfx-modules/tests/link.rs) |
-| [rdfx-data](../crates/rdfx-data/src/lib.rs) | Dataset lowering, graph catalogue, blank scope, serialization and isomorphism | [Data tests](../crates/rdfx-data/tests/data.rs) |
-| [rdfx-analysis](../crates/rdfx-analysis/src/lib.rs) | Immutable file snapshots, cached parses, requests and datasets, outlines, lints and position conversion | [Database tests](../crates/rdfx-analysis/tests/database.rs) |
-| [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph views, patterns, typed matches, inference, policy evidence, module instances and exact constraints | [Review](../crates/rdfx-runtime/tests/review.rs), [modules](../crates/rdfx-runtime/tests/modules.rs) and [reasoning](../crates/rdfx-runtime/tests/reasoning.rs), [solving](../crates/rdfx-runtime/tests/solving.rs) |
-| [rdfx-lsp](../crates/rdfx-lsp/src/lib.rs) | Open-buffer navigation, diagnostics, document symbols and formatting | [Protocol test](../crates/rdfx-cli/tests/lsp.rs) |
-| [rdfx-cli](../crates/rdfx-cli/src/main.rs) | Project roots, local and pinned HTTPS imports, graph input, diagnostics and output | [CLI](../crates/rdfx-cli/tests/run.rs) and [module tests](../crates/rdfx-cli/tests/modules.rs) |
+| [ebo-kernel](../crates/ebo-kernel/src/lib.rs) | Ground and symbolic positive proof replay, no dependencies | [File verification and authority](proofs.md) |
+| [ebo-code](../crates/ebo-code/src/lib.rs) | Inert scalar reader, register obligations, independent verification and bounded execution | [Verified compiler](verified-compiler.md) |
+| [ebo-syntax](../crates/ebo-syntax/src/lib.rs) | Tokens, source ranges, lossless trees, binder restrictions, recovery and formatting | [Frontend tests](../crates/ebo-syntax/tests/frontend.rs) |
+| [ebo-core](../crates/ebo-core/src/lib.rs) | Checked M1 request, names, slots, columns, hints and source-linked atoms | [Lowering tests](../crates/ebo-core/tests/lower.rs) |
+| [ebo-modules](../crates/ebo-modules/src/lib.rs) | Source digests, lexical scopes, export propagation, origins and navigation | [Link tests](../crates/ebo-modules/tests/link.rs) |
+| [ebo-data](../crates/ebo-data/src/lib.rs) | Dataset lowering, graph catalogue, blank scope, serialization and isomorphism | [Data tests](../crates/ebo-data/tests/data.rs) |
+| [ebo-analysis](../crates/ebo-analysis/src/lib.rs) | Immutable file snapshots, cached parses, requests and datasets, outlines, lints and position conversion | [Database tests](../crates/ebo-analysis/tests/database.rs) |
+| [ebo-runtime](../crates/ebo-runtime/src/lib.rs) | Graph views, patterns, typed matches, inference, policy evidence, module instances and exact constraints | [Review](../crates/ebo-runtime/tests/review.rs), [modules](../crates/ebo-runtime/tests/modules.rs) and [reasoning](../crates/ebo-runtime/tests/reasoning.rs), [solving](../crates/ebo-runtime/tests/solving.rs) |
+| [ebo-lsp](../crates/ebo-lsp/src/lib.rs) | Open-buffer navigation, diagnostics, document symbols and formatting | [Protocol test](../crates/ebo-cli/tests/lsp.rs) |
+| [ebo-cli](../crates/ebo-cli/src/main.rs) | Project roots, local and pinned HTTPS imports, graph input, diagnostics and output | [CLI](../crates/ebo-cli/tests/run.rs) and [module tests](../crates/ebo-cli/tests/modules.rs) |
 
 The handwritten lexer keeps trivia and malformed tokens. Recursive descent
 handles declarations, graphs and patterns. Pratt binding powers govern
@@ -40,43 +41,43 @@ supplied source. It never opens an external graph or executes an import.
 ## Dataset boundary
 
 The [M2 data profile](data.md) uses a separate data entry on the same syntax
-tree infrastructure. `rdfx-core::Vocabularies` validates absolute IRIs and
+tree infrastructure. `ebo-core::Vocabularies` validates absolute IRIs and
 expands concrete prefixes for both query and data lowering. The evaluator
 continues to check lexical shadowing. The data reader has no executable names.
 
 1. `Analysis::dataset()` caches a complete dataset or diagnostic. One loader
    owns the label table for a single parse. It constructs the default graph
    first, then registers each named graph before visiting any triples in it.
-2. `rdfx-data` uses OxRDF terms and insertion-ordered maps. Each graph maps
+2. `ebo-data` uses OxRDF terms and insertion-ordered maps. Each graph maps
    a distinct triple to all contributing value ranges. Expansion of anonymous
    objects and lists writes to the enclosing graph. Quoted terms are built
    without a graph handle.
-3. The [writer](../crates/rdfx-data/src/write.rs) takes only a dataset.
+3. The [writer](../crates/ebo-data/src/write.rs) takes only a dataset.
    It checks format capabilities before emitting text and assigns output
-   labels across the whole document. The [identity check](../crates/rdfx-data/src/iso.rs)
+   labels across the whole document. The [identity check](../crates/ebo-data/src/iso.rs)
    treats graph declarations as records alongside the graph/triple pairs.
    Blank positions include graph names, subjects and nested quoted terms.
-4. The [CLI](../crates/rdfx-cli/src/data.rs) verifies a regenerated dataset
+4. The [CLI](../crates/ebo-cli/src/data.rs) verifies a regenerated dataset
    and source replay separately. Formatting reparses the candidate text and
    compares the full syntax traversal, excluding whitespace only.
 
-The [M1 runtime](../crates/rdfx-runtime/src/graph.rs) still indexes a single
+The [M1 runtime](../crates/ebo-runtime/src/graph.rs) still indexes a single
 Turtle snapshot of IRI triples. It has no implicit union of dataset graphs.
-[M3 views](../crates/rdfx-runtime/src/view.rs) select one graph from an M2
+[M3 views](../crates/ebo-runtime/src/view.rs) select one graph from an M2
 dataset or a Turtle input. Each distinct triple keeps its event numbers
 or source byte ranges. The graph name and inference profile travel with
 the snapshot evidence.
 
 ## Static linking and execution
 
-[Program::link](../crates/rdfx-modules/src/link.rs) takes an entry source
+[Program::link](../crates/ebo-modules/src/link.rs) takes an entry source
 and a module resolver. Each source has a canonical host location and a digest.
 The linker registers a module before visiting its dependencies. An iterative
 queue propagates positive export facts until no new declaration can flow.
 Static selectors can then follow aliases. Each ungrounded alias component
 retains its own trace. Linking has no graph reader and forces no calls.
 
-The [engine](../crates/rdfx-runtime/src/program/mod.rs) takes a linked
+The [engine](../crates/ebo-runtime/src/program/mod.rs) takes a linked
 program and a separate graph reader. It caches forced bindings by module
 instance and declaration ID. Cached values include their transitive checks
 and the first obstacle to checked publication. Repeated selections reuse the
@@ -85,7 +86,7 @@ cycles. A function receives evaluated positional arguments and resolves its
 body in the defining module. Explicit captures cross into a pattern as ground
 terms. The original syntax tree remains available to the editor.
 
-[Plans](../crates/rdfx-runtime/src/algebra.rs) have ordered public schemas.
+[Plans](../crates/ebo-runtime/src/algebra.rs) have ordered public schemas.
 A match memoizes repeated operations within one immutable view. The graph
 index and the positive body enumerator are shared with M1. Composition joins
 on shared public names, independently combines private assignments and
@@ -94,27 +95,27 @@ recorded reason for exclusion. Uncertain exclusions survive projection and
 joins until another condition decides the answer. See the
 [M3 contract](modules.md) for completeness, limits and examples.
 
-`rdfx-cli` owns the filesystem and network policy. The [host](../crates/rdfx-cli/src/host.rs)
-reads `rdfx.json`, confines local dependencies to the root and verifies
+`ebo-cli` owns the filesystem and network policy. The [host](../crates/ebo-cli/src/host.rs)
+reads `ebo.json`, confines local dependencies to the root and verifies
 remote content against caller-supplied pins. A detached link can therefore
 serve both `doc` and `link` without evaluating a graph or top-level query.
 
 ## M4 evidence and graph views
 
-[Static analysis](../crates/rdfx-runtime/src/static_check.rs) needs a linked
+[Static analysis](../crates/ebo-runtime/src/static_check.rs) needs a linked
 program only. The CLI and language server can use it with no graph reader.
 It follows known signatures through the module graph and records checks
 that require runtime values or a specific graph. The evaluator enforces
-[contracts](../crates/rdfx-runtime/src/types.rs) on parameters and outputs
+[contracts](../crates/ebo-runtime/src/types.rs) on parameters and outputs
 in the declaration's scope. Pattern lowering allocates slots independently
 of the type expression on each column.
 
-A [view](../crates/rdfx-runtime/src/view.rs) seeds an immutable proof arena
+A [view](../crates/ebo-runtime/src/view.rs) seeds an immutable proof arena
 with the selected graph's asserted facts and their origins. The
-[rule engine](../crates/rdfx-runtime/src/reason/saturate.rs) drives indexed
+[rule engine](../crates/ebo-runtime/src/reason/saturate.rs) drives indexed
 joins from a worklist. Each firing belongs to its latest premise. New facts
 point only to earlier facts. Matching, type checks and the
-[SHACL evaluator](../crates/rdfx-runtime/src/validation/evaluate.rs) share
+[SHACL evaluator](../crates/ebo-runtime/src/validation/evaluate.rs) share
 that index. A trace holds the arena and root IDs. Iterative postorder
 traversal recovers a proof even when the schema has cycles.
 
@@ -126,9 +127,9 @@ data. Read the [M4 guide](reasoning.md) for profiles, budgets and diagnostics.
 
 ## M5 exact expressions
 
-The [program evaluator](../crates/rdfx-runtime/src/program/computation.rs)
+The [program evaluator](../crates/ebo-runtime/src/program/computation.rs)
 resolves scopes, curried functions, contracts and graph operations. It hands
-an immutable expression to the [exact kernel](../crates/rdfx-runtime/src/exact/mod.rs).
+an immutable expression to the [exact kernel](../crates/ebo-runtime/src/exact/mod.rs).
 Only the caller can supply a graph or module reader. Recursive operations
 capture a fixed relation with supporting RDF traces. The kernel cannot
 reopen the source or silently choose another graph.
@@ -140,19 +141,19 @@ source sites, dependencies and additional occurrences. A later reduction
 starts from the folded result. The engine retains traces with the binding
 that demanded them, even on a cache hit.
 
-The [solver](../crates/rdfx-runtime/src/exact/solve/mod.rs) lowers scalar
+The [solver](../crates/ebo-runtime/src/exact/solve/mod.rs) lowers scalar
 contracts, propagates known coordinates and dispatches on the remaining
 expression. It uses arbitrary-precision integers and normalized fractions
 from `num-bigint` and `num-rational`, with `num-integer` and `num-traits`
 for exact conversions, divisibility and basis changes. It replays explicit
 answers on the original goal. Linear systems also replay row operations.
-The [proof checker](../crates/rdfx-runtime/src/exact/proof.rs) alone can
+The [proof checker](../crates/ebo-runtime/src/exact/proof.rs) alone can
 issue the proof carried by a directed rule. Read the [execution guide](solving.md)
 for obligations, limits and failure states.
 
 ## Editor access
 
-Use `rdfx lsp` over stdio. The server supports [full document changes](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_didChange),
+Use `ebo lsp` over stdio. The server supports [full document changes](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_didChange),
 [push diagnostics](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_publishDiagnostics)
 [document symbols](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol)
 and [formatting](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_formatting).
@@ -165,14 +166,14 @@ buffer. Requests run serially. A queued cancellation can suppress a
 response before publication. Clients that support hierarchical symbols get
 both definition and selection ranges. Others get a flat outline.
 
-[Semantic requests](../crates/rdfx-lsp/src/navigation.rs) link open buffers
+[Semantic requests](../crates/ebo-lsp/src/navigation.rs) link open buffers
 in memory. Completion and definitions follow imports. References and rename
 also include open clients of the same export. A rename refuses ambiguous
 or dynamic uses, public join keys and potential changes to RDF identity.
-[Type diagnostics and hover](../crates/rdfx-lsp/src/semantics.rs) default
+[Type diagnostics and hover](../crates/ebo-lsp/src/semantics.rs) default
 to static analysis. With explicit opt-in, evaluation may read open local
-RDFx or Turtle buffers only. Refresh on edits to any open dependency.
-Evidence actions carry the source version and, for RDFx, the exact range.
+Ebo or Turtle buffers only. Refresh on edits to any open dependency.
+Evidence actions carry the source version and, for Ebo, the exact range.
 There is no filesystem fallback, network fetcher or arbitrary execution command.
 
 ## Meaning and evidence
@@ -185,38 +186,38 @@ supply a graph. The runtime only sees a checked request and a reader or bytes.
 | --- | --- |
 | `Analysis::prepare()` | A cached `Request` or the first diagnostic. No reads. |
 | `request.pattern()` | Sorted variable slots, ordered public columns, hints and atoms. Each argument has a source range. |
-| `rdfx_runtime::observe(request, reader)` | Calls the reader once with the selected resource. An error returns no partial observation. |
+| `ebo_runtime::observe(request, reader)` | Calls the reader once with the selected resource. An error returns no partial observation. |
 | `Observation::from_turtle(request, bytes)` | The in-memory alternative for a host with an existing buffer. |
 | `keys()`, `witness_count()`, `unproven()` | Sorted distinct public keys, count before projection, unmet obligations by row and column. |
 | `explain(key)` | All complete assignments for the key. Each includes one assertion chain per source atom. |
 | `verify(key, witness)` | Replay one assignment from raw assertions against the pinned revision and public key. |
 | `occurrence(i)`, `origins(i)` | An assertion by zero-based emission ordinal and all ordinals of that same fact. CLI ordinals start at one. |
 
-`rdfx-core` registers names before following lexical references. It validates
+`ebo-core` registers names before following lexical references. It validates
 every definition, including unused ones. Simple local aliases are allowed.
 Strict cycles, unknown calls, inconsistent labels, unsupported forms and
 unbound projected variables fail offline. The resolver currently limits
 nested calls to 64 levels. Alias chains use an iterative walk. The editor's syntax checker can
 still inspect draft programs outside this executable fragment.
 
-The [CLI reader](../crates/rdfx-cli/src/run.rs) accepts relative local paths
+The [CLI reader](../crates/ebo-cli/src/run.rs) accepts relative local paths
 inside the resolved source directory. It checks the canonical target before
 opening it. This policy is for trusted projects on a stable filesystem.
 A host handling untrusted paths or concurrent filesystem changes can use an
 exact dependency manifest and pass the approved bytes directly.
 
-The [graph reader](../crates/rdfx-runtime/src/graph.rs) consumes Turtle events,
+The [graph reader](../crates/ebo-runtime/src/graph.rs) consumes Turtle events,
 preserves assertion order and interns IRI terms in a snapshot-local dictionary.
 Only distinct triples enter the predicate, subject–predicate and predicate–object
-indexes. [Inference](../crates/rdfx-runtime/src/inference.rs) walks backward
+indexes. [Inference](../crates/ebo-runtime/src/inference.rs) walks backward
 from a requested class, or forward from direct memberships for an unrestricted
 class variable. The profile covers repeated type inheritance only.
 
-The [join](../crates/rdfx-runtime/src/join.rs) selects the smallest available
+The [join](../crates/ebo-runtime/src/join.rs) selects the smallest available
 bucket under the current bindings. It uses an explicit stack and rolls back
 only the slots assigned by each step. Its first pass collects distinct projected
 keys and counts complete bindings. It can still visit a large Cartesian product.
-The [explanation pass](../crates/rdfx-runtime/src/evidence.rs) binds the
+The [explanation pass](../crates/ebo-runtime/src/evidence.rs) binds the
 requested key first, then reconstructs the paths in source order. A witness
 pins the graph, profile and resolved pattern together. Reloading even identical
 bytes produces a separate revision. JSON exposes RDF terms and assertion
@@ -230,7 +231,7 @@ these observations.
 
 ### Follow one answer
 
-In [review.rdfx](../examples/review.rdfx), the two uses of `?t` share one
+In [review.ebo](../examples/review.ebo), the two uses of `?t` share one
 binding. For `(bo, b1)`, the query and b1 share **graphs** and **logic**.
 The membership proof uses the Fellow assertion and a subclass edge.
 Keep four identities distinct.
@@ -249,7 +250,7 @@ across compatible graph revisions. Version the evidence separately.
 | Remove b1's logic edge | 7 | 8 | Retain selection and refresh its explanation |
 | Then remove b1's graphs edge | 6 | 7 | Report the vanished key. Bo and b2 still match |
 
-The [Rust regression](../crates/rdfx-runtime/tests/review.rs) exercises these
+The [Rust regression](../crates/ebo-runtime/tests/review.rs) exercises these
 edits by full recomputation. Comparing the first two sets of keys alone would
 miss a stale explanation.
 
@@ -288,46 +289,46 @@ numerical execution and later integrations.
 
 ## M6 exchange, assertion storage and maintenance
 
-[Descriptions](../crates/rdfx-runtime/src/exchange/mod.rs) quote a scalar
+[Descriptions](../crates/ebo-runtime/src/exchange/mod.rs) quote a scalar
 fragment into a closed RDF shape. They retain separate binder slots, free
 names and explicit captures. Only a host can invoke the M5 kernel.
-[Store](../crates/rdfx-runtime/src/store.rs) replays a versioned chain of
+[Store](../crates/ebo-runtime/src/store.rs) replays a versioned chain of
 text assertions. Both APIs keep authorization outside the data.
 
-The [support walk](../crates/rdfx-runtime/src/reason/reuse.rs) regrounds
+The [support walk](../crates/ebo-runtime/src/reason/reuse.rs) regrounds
 prior firings under surviving assertions. Saturation anchors on new facts.
-A [watch](../crates/rdfx-runtime/src/incremental/mod.rs) holds the projected
+A [watch](../crates/ebo-runtime/src/incremental/mod.rs) holds the projected
 keys, assignment reverse index and counts. A revision reuses bindings while
 rebuilding traces against the current proof arena. The [guide](exchange.md)
 describes bounds, recovery and the compatible query fragment.
 
 ## M7 keyed execution
 
-[Relations](../crates/rdfx-runtime/src/tensor/mod.rs) attach ordered RDF
+[Relations](../crates/ebo-runtime/src/tensor/mod.rs) attach ordered RDF
 terms, space and snapshot to weighted coordinates. The compiler reuses
 the M6 query slots for a two-edge join. Grounded incidence retains links
-to the shared proof arena. A [planner](../crates/rdfx-runtime/src/tensor/plan.rs)
+to the shared proof arena. A [planner](../crates/ebo-runtime/src/tensor/plan.rs)
 admits alternatives only under the caller's permissions, requested algebra
 and resource bounds. Kernel selection is deterministic. Timed comparison
 is separate and checks each execution against enumeration.
 
-[Exact linear maps](../crates/rdfx-runtime/src/exact/complex.rs) reuse M5
+[Exact linear maps](../crates/ebo-runtime/src/exact/complex.rs) reuse M5
 row certificates. Floating operations have a separate scalar type. An
 explicit tolerance check records the candidate, rational reference, error
 and bound. See [planning](planning.md) for costs and supported observations.
 
 ## M8 numerical execution and transport
 
-The [frame boundary](../crates/rdfx-runtime/src/neural/frame.rs) validates
+The [frame boundary](../crates/ebo-runtime/src/neural/frame.rs) validates
 typed ordered inputs against an independent host contract. The RDF reader
 and physical packet decoders both construct that same frame type. A
-[session](../crates/rdfx-runtime/src/neural/session.rs) checks the full
+[session](../crates/ebo-runtime/src/neural/session.rs) checks the full
 pointwise model against shared execution. The reverse pass consumes a
 tape and checks the cotangent's parent. Wire compression preserves every
 recipient independently of the scorer's permission to share work.
 
 The expression evaluator accepts an optional host model and a separate
-backward grant. It can inspect a frame without either. [Programs](../examples/neural/messages.rdfx)
+backward grant. It can inspect a frame without either. [Programs](../examples/neural/messages.ebo)
 use M7 keys bound to a score receipt. A proposed triple remains quoted.
 Approval is a host operation with an M6 journal base check. The
 [protocol guide](neural.md) describes the v1 wire contract, finite numerical
@@ -347,7 +348,7 @@ A host materializes an intent from a preview. A live grant binds its exact
 digest. The host evaluates current policy at the journal head. The same M6
 compare-and-append guard publishes the patch and typed receipt together.
 On a retry the journal supplies the original receipt or rejects a reused
-identifier. [The scripted transport](../crates/rdfx-cli/src/ui/trace.rs)
+identifier. [The scripted transport](../crates/ebo-cli/src/ui/trace.rs)
 uses an isolated directory and makes response delivery a separate step.
 The read-only HTML inspector only traverses serialized states.
 
@@ -362,20 +363,20 @@ derivations, projects the supported assertion axes and builds a finite
 reference separately from the learner and batch planner. Reports carry
 evidence and no execution authority.
 
-The [runtime module](../crates/rdfx-runtime/src/discovery/mod.rs) keeps
+The [runtime module](../crates/ebo-runtime/src/discovery/mod.rs) keeps
 the rational elimination code independent of graph loading. The
-[expression bridge](../crates/rdfx-runtime/src/program/discovery.rs)
-owns source recognition. The [CLI adapter](../crates/rdfx-cli/src/exchange/compare.rs)
+[expression bridge](../crates/ebo-runtime/src/program/discovery.rs)
+owns source recognition. The [CLI adapter](../crates/ebo-cli/src/exchange/compare.rs)
 checks a host-pinned program and a forward transcript under the existing
 exact interpreter. A separate, optional Python test imports the original
 research operation. Neither project links the other's runtime.
 
 ## M11 live policies
 
-[Watch](../crates/rdfx-runtime/src/incremental/mod.rs) compiles a resolved
+[Watch](../crates/ebo-runtime/src/incremental/mod.rs) compiles a resolved
 plan. Positive bodies retain reverse indexes over full assignments. Plans
 with signature obligations use the ordinary evaluator and report the
-reason for fallback. The [partitioned evaluator](../crates/rdfx-runtime/src/incremental/policy.rs)
+reason for fallback. The [partitioned evaluator](../crates/ebo-runtime/src/incremental/policy.rs)
 splits other plans into maintained positive inputs and relational operators.
 Repeated references to the same compiled input share an index. A positive
 subtree directly under a threshold can fuse into one assignment search.
@@ -386,22 +387,22 @@ Consequently a join partner, blocker or distinct group for a key must
 belong to its partition. With no common column every input goes into one
 partition. Removing the last input also retires the cached partition.
 Completeness changes invalidate every remaining group. A destination
-can reuse one [support comparison](../crates/rdfx-runtime/src/incremental/delta.rs)
+can reuse one [support comparison](../crates/ebo-runtime/src/incremental/delta.rs)
 across watches from the same predecessor instance. A weak reference keeps
 the comparison from retaining old views. Clean verification bypasses it.
 
 The ordinary and partitioned paths use the same relational operators.
-[Evidence recipes](../crates/rdfx-runtime/src/incremental/proof.rs)
+[Evidence recipes](../crates/ebo-runtime/src/incremental/proof.rs)
 retain input numbers, body indexes and RDF bindings. Only the current
 view resolves them into traces. Repeated products share those traces
 within one partition, and the expansion budget still counts each use.
 A selected explanation can skip other keys. Whole-result consumers
 share a materialization confined to one watch revision.
 
-[Live ranking](../crates/rdfx-runtime/src/interactive/live.rs) prepares
+[Live ranking](../crates/ebo-runtime/src/interactive/live.rs) prepares
 a fresh keyed request for the eligible axis. The maintained path reads
 assignment counts. The check lowers the graph independently and runs
-the whole pointwise model. The [action host](../crates/rdfx-cli/src/ui/trace.rs)
+the whole pointwise model. The [action host](../crates/ebo-cli/src/ui/trace.rs)
 uses scores only for presentation and evaluates eligibility again during
 delivery. No effect is granted by the serialized view. See [the guide](live.md)
 for the distinction between a journal head, visible snapshot, key and
@@ -465,9 +466,9 @@ base applications. Search can be replaced independently of the checker.
 
 The [scalar compiler](verified-compiler.md) emits a graph of typed registers
 with proof references. The runtime embeds the compiler modules and assembles
-that graph. The independent `rdfx-code` crate contains the inert source
+that graph. The independent `ebo-code` crate contains the inert source
 reader, a pinned copy of the accepted rules, obligation reconstruction and
-a bounded register machine. Its `rdfx-verify` executable can check the wire
-without linking `rdfx-runtime`. Both paths invoke the same logical kernel.
+a bounded register machine. Its `ebo-verify` executable can check the wire
+without linking `ebo-runtime`. Both paths invoke the same logical kernel.
 Only verified code can run. A new policy needs independent review before
 it can change what the checker accepts.

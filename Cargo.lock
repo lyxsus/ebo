@@ -576,27 +576,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
-name = "rdfx-analysis"
+name = "ebo-analysis"
 version = "0.1.0"
 dependencies = [
- "rdfx-core",
- "rdfx-data",
- "rdfx-syntax",
+ "ebo-core",
+ "ebo-data",
+ "ebo-syntax",
 ]
 
 [[package]]
-name = "rdfx-cli"
+name = "ebo-cli"
 version = "0.1.0"
 dependencies = [
  "oxrdf",
- "rdfx-analysis",
- "rdfx-code",
- "rdfx-core",
- "rdfx-data",
- "rdfx-lsp",
- "rdfx-modules",
- "rdfx-runtime",
- "rdfx-syntax",
+ "ebo-analysis",
+ "ebo-code",
+ "ebo-core",
+ "ebo-data",
+ "ebo-lsp",
+ "ebo-modules",
+ "ebo-runtime",
+ "ebo-syntax",
  "serde",
  "serde_json",
  "tempfile",
@@ -605,78 +605,78 @@ dependencies = [
 ]
 
 [[package]]
-name = "rdfx-code"
+name = "ebo-code"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
  "oxrdf",
- "rdfx-kernel",
- "rdfx-syntax",
+ "ebo-kernel",
+ "ebo-syntax",
  "serde",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "rdfx-conformance"
+name = "ebo-conformance"
 version = "0.1.0"
 dependencies = [
  "oxrdf",
  "oxttl",
- "rdfx-syntax",
+ "ebo-syntax",
 ]
 
 [[package]]
-name = "rdfx-core"
+name = "ebo-core"
 version = "0.1.0"
 dependencies = [
  "oxrdf",
- "rdfx-syntax",
+ "ebo-syntax",
  "serde_json",
 ]
 
 [[package]]
-name = "rdfx-data"
+name = "ebo-data"
 version = "0.1.0"
 dependencies = [
  "indexmap",
  "oxrdf",
  "oxttl",
- "rdfx-core",
- "rdfx-syntax",
+ "ebo-core",
+ "ebo-syntax",
  "serde_json",
 ]
 
 [[package]]
-name = "rdfx-kernel"
+name = "ebo-kernel"
 version = "0.1.0"
 
 [[package]]
-name = "rdfx-lsp"
+name = "ebo-lsp"
 version = "0.1.0"
 dependencies = [
  "lsp-server",
  "lsp-types",
- "rdfx-analysis",
- "rdfx-modules",
- "rdfx-runtime",
- "rdfx-syntax",
+ "ebo-analysis",
+ "ebo-modules",
+ "ebo-runtime",
+ "ebo-syntax",
  "serde_json",
  "url",
 ]
 
 [[package]]
-name = "rdfx-modules"
+name = "ebo-modules"
 version = "0.1.0"
 dependencies = [
- "rdfx-core",
- "rdfx-syntax",
+ "ebo-core",
+ "ebo-syntax",
  "serde_json",
  "sha2",
 ]
 
 [[package]]
-name = "rdfx-runtime"
+name = "ebo-runtime"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
@@ -688,12 +688,12 @@ dependencies = [
  "objc2-metal",
  "oxrdf",
  "oxttl",
- "rdfx-code",
- "rdfx-core",
- "rdfx-data",
- "rdfx-kernel",
- "rdfx-modules",
- "rdfx-syntax",
+ "ebo-code",
+ "ebo-core",
+ "ebo-data",
+ "ebo-kernel",
+ "ebo-modules",
+ "ebo-syntax",
  "serde",
  "serde_json",
  "sha2",
@@ -701,7 +701,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rdfx-syntax"
+name = "ebo-syntax"
 version = "0.1.0"
 dependencies = [
  "rowan",

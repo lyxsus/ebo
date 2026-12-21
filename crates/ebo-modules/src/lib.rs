@@ -1,0 +1,206 @@
+//! Offline linking of Ebo sources. The host supplies text for static imports.
+//! A link has neither a graph reader nor an evaluator.
+mod docs;
+mod exports;
+mod link;
+mod scope;
+pub use scope::{Site, Usage};
+
+use ebo_core::{Iri, Vocabularies};
+use ebo_syntax::{Diagnostic, Kind, Node, Parse, TextRange, Token};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fmt,
+};
+
+pub use exports::Candidate;
+pub use link::import_path;
+
+pub type ModuleId = usize;
+pub type BindingId = usize;
+pub type Result<T> = std::result::Result<T, Problem>;
+
+pub fn content_id(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// The identifier is a canonical host location. Two locations may have the
+/// same bytes. One location cannot change content during a single link.
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub location: String,
+    pub text: String,
+}
+
+impl Source {
+    pub fn new(location: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            location: location.into(),
+            text: text.into(),
+        }
+    }
+
+    pub fn site(&self, range: TextRange) -> String {
+        let before = &self.text[..usize::from(range.start())];
+        let lines = before.matches(['\r', '\n']).count() - before.matches("\r\n").count();
+        let column = before.rsplit(['\r', '\n']).next().unwrap().chars().count();
+        format!("{}:{}:{}", self.location, lines + 1, column + 1)
+    }
+
+    pub fn error(
+        &self,
+        code: &'static str,
+        range: TextRange,
+        message: impl Into<String>,
+    ) -> Problem {
+        Problem {
+            code,
+            site: self.site(range),
+            message: message.into(),
+            notes: Vec::new(),
+        }
+    }
+
+    pub fn diagnostic(&self, d: Diagnostic) -> Problem {
+        self.error(d.code, d.range, d.message)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Problem {
+    pub code: &'static str,
+    pub site: String,
+    pub message: String,
+    pub notes: Vec<String>,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} [{}] {}", self.site, self.code, self.message)?;
+        for note in &self.notes {
+            write!(f, "\n  {note}")?;
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for Problem {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KindOfBinding {
+    Vocabulary,
+    Module(ModuleId),
+    Selective(ModuleId),
+    Function,
+    Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct Binding {
+    pub owner: ModuleId,
+    pub name: Token,
+    pub statement: Node,
+    pub kind: KindOfBinding,
+}
+
+impl Binding {
+    pub fn body(&self) -> Option<Node> {
+        matches!(self.kind, KindOfBinding::Function | KindOfBinding::Value)
+            .then(|| self.statement.last_child().unwrap())
+    }
+
+    pub fn annotation(&self) -> Option<Node> {
+        self.statement
+            .children()
+            .find(|n| n.kind() == Kind::Annotation)
+    }
+
+    pub fn parameters(&self) -> Vec<Token> {
+        self.statement
+            .children()
+            .filter(|n| n.kind() == Kind::Parameters)
+            .flat_map(|p| p.children())
+            .map(|n| n.first_token().unwrap())
+            .collect()
+    }
+}
+
+pub struct Module {
+    pub source: Source,
+    pub digest: String,
+    pub parse: Parse,
+    pub vocabularies: Vocabularies,
+    pub locals: BTreeMap<String, BindingId>,
+    pub imports: HashMap<TextRange, ModuleId>,
+    pub statements: Vec<Node>,
+    // Each name keeps its declaration identities, independent of value equality.
+    exports: BTreeMap<String, BTreeSet<BindingId>>,
+}
+
+impl Module {
+    pub fn exports(&self) -> impl Iterator<Item = &str> {
+        self.exports.keys().map(String::as_str)
+    }
+
+    pub fn declarations(&self, name: &str) -> impl Iterator<Item = BindingId> + '_ {
+        self.exports.get(name).into_iter().flatten().copied()
+    }
+
+    pub fn vocabulary(&self, name: &str) -> Option<&Iri> {
+        self.vocabularies.get(name)
+    }
+}
+
+/// IDs belong to this program. Module zero is the entry source. Runtime
+/// instances are allocated separately, including for explicit instantiation.
+#[derive(Default)]
+pub struct Program {
+    modules: Vec<Module>,
+    bindings: Vec<Binding>,
+    aliases: BTreeMap<BindingId, Vec<BindingId>>,
+}
+
+impl Program {
+    pub fn modules(&self) -> &[Module] {
+        &self.modules
+    }
+    pub fn module(&self, id: ModuleId) -> &Module {
+        &self.modules[id]
+    }
+    pub fn binding(&self, id: BindingId) -> &Binding {
+        &self.bindings[id]
+    }
+    pub fn bindings(&self) -> impl Iterator<Item = (BindingId, &Binding)> {
+        self.bindings.iter().enumerate()
+    }
+    pub fn site(&self, id: BindingId) -> String {
+        let b = self.binding(id);
+        self.module(b.owner).source.site(b.name.text_range())
+    }
+    pub fn error(
+        &self,
+        module: ModuleId,
+        node: &Node,
+        code: &'static str,
+        message: impl Into<String>,
+    ) -> Problem {
+        self.module(module)
+            .source
+            .error(code, node.text_range(), message)
+    }
+}
+
+pub fn string(node: &Node) -> Option<String> {
+    if node.kind() != Kind::Literal || node.first_child().is_some() {
+        return None;
+    }
+    let first = node.first_token()?;
+    (first.kind() == Kind::StringLit)
+        .then(|| serde_json::from_str(first.text()).ok())
+        .flatten()
+}
+
+fn tokens(node: &Node) -> impl Iterator<Item = Token> {
+    node.children_with_tokens()
+        .filter_map(|child| child.into_token())
+}

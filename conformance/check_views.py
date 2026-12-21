@@ -19,7 +19,7 @@ R = Namespace(X)
 
 def graphs(name):
     """Only static graph bodies and unions of previous bodies. No call execution."""
-    source = (EXAMPLES / "reasoning" / f"{name}.rdfx").read_text()
+    source = (EXAMPLES / "reasoning" / f"{name}.ebo").read_text()
     program = parse(source)
     resolve = vocabulary(program)
     result = {}

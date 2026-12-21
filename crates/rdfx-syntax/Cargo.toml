@@ -1,8 +1,0 @@
-[package]
-name = "rdfx-syntax"
-edition.workspace = true
-version.workspace = true
-publish.workspace = true
-
-[dependencies]
-rowan = "0.16"

@@ -1,10 +1,10 @@
-# RDFx
+# Ebo
 
 [Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Accelerator execution](docs/accelerator.md) · [Proofs](docs/proofs.md) · [Rules](docs/logic.md) · [Self-hosted analysis](docs/self-hosting.md) · [Rule discovery](docs/rule-discovery.md) · [Verified compiler](docs/verified-compiler.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
-RDFx is a draft language for writing RDF data and querying it with typed expressions.
-The Rust implementation reads and writes **RDFx datasets**, links modules
-and evaluates **composable patterns** over Turtle and RDFx graphs. It checks
+Ebo is a draft language for writing RDF data and querying it with typed expressions.
+The Rust implementation reads and writes **Ebo datasets**, links modules
+and evaluates **composable patterns** over Turtle and Ebo graphs. It checks
 type contracts, derives facts in explicit RDFS and OWL profiles, and validates
 a SHACL Core subset. Answers retain their witnesses, rule steps and policy
 exclusions. The same evaluator reduces open expressions, solves exact
@@ -15,17 +15,17 @@ CPU plans against a reference. It can send keyed neural frames to a separate
 process and check both predictions and gradients. Its local view inspector
 follows selection, evidence and pending actions across graph edits.
 The full reviewer policy can update one group at a time and rescore
-only the eligible rows whose inputs changed. The [combined example](examples/compiler/pipeline.rdfx)
+only the eligible rows whose inputs changed. The [combined example](examples/compiler/pipeline.ebo)
 compares one decision across a query plan, a mutable index, read-only
 workers and a ranked view. A macOS Metal backend can compute sparse
 counts, scores, gradients and parameter updates with a full CPU check.
 It can derive a finite summary from a consumer, check the update laws and
-show the shortest edit separating two inputs. RDFx rules can derive types,
+show the shortest edit separating two inputs. Ebo rules can derive types,
 propose and prove shortcuts, and compile scalar expressions to instructions
 that a standalone verifier checks against source. It also ships an offline
 frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
-more of the draft language than the runtime. The name is provisional.
+more of the draft language than the runtime.
 
 ```text
 :: = <https://example.org/review/>.
@@ -36,32 +36,34 @@ The record describes six triples. Whitespace has no structural meaning.
 One colon introduces class assertions, two qualify a name, commas add values,
 semicolons separate properties and a period ends the statement.
 
-## Try RDFx
+## Try Ebo
 
-Use stable Rust from the repository root. The binary is called `rdfx`.
+Use stable Rust from the repository root. The binary is called `ebo`.
+For an existing checkout, see [moving to Ebo](docs/migration.md) before
+opening an older journal or sending packets to an older peer.
 
 ```sh
 cargo build --locked
-target/debug/rdfx roundtrip --check examples/data.rdfx
-target/debug/rdfx roundtrip examples/data.rdfx | cmp - examples/data.rdfx
-target/debug/rdfx export --format trig examples/data.rdfx
-target/debug/rdfx fmt --check examples/data.rdfx
-target/debug/rdfx run examples/review.rdfx
-target/debug/rdfx run --json examples/review.rdfx
-target/debug/rdfx link examples/queries/shortlist.rdfx
-target/debug/rdfx run examples/queries/witnesses.rdfx
-target/debug/rdfx run examples/queries/shortlist.rdfx
-target/debug/rdfx doc examples/queries/library.rdfx
-target/debug/rdfx typecheck examples/reasoning/contracts.rdfx
-target/debug/rdfx run --checked examples/reasoning/inference.rdfx
-target/debug/rdfx run --json examples/reasoning/targets.rdfx
-target/debug/rdfx run --select answer examples/math/reduction.rdfx
-target/debug/rdfx run --checked examples/math/constraints.rdfx
-target/debug/rdfx run --json examples/math/matrix.rdfx
-target/debug/rdfx run examples/queries/closure.rdfx
-cargo run --locked -- check examples/review.rdfx
-cargo run --locked -- check --start dataset examples/data.rdfx
-cargo run --locked -- symbols examples/review.rdfx
+target/debug/ebo roundtrip --check examples/data.ebo
+target/debug/ebo roundtrip examples/data.ebo | cmp - examples/data.ebo
+target/debug/ebo export --format trig examples/data.ebo
+target/debug/ebo fmt --check examples/data.ebo
+target/debug/ebo run examples/review.ebo
+target/debug/ebo run --json examples/review.ebo
+target/debug/ebo link examples/queries/shortlist.ebo
+target/debug/ebo run examples/queries/witnesses.ebo
+target/debug/ebo run examples/queries/shortlist.ebo
+target/debug/ebo doc examples/queries/library.ebo
+target/debug/ebo typecheck examples/reasoning/contracts.ebo
+target/debug/ebo run --checked examples/reasoning/inference.ebo
+target/debug/ebo run --json examples/reasoning/targets.ebo
+target/debug/ebo run --select answer examples/math/reduction.ebo
+target/debug/ebo run --checked examples/math/constraints.ebo
+target/debug/ebo run --json examples/math/matrix.ebo
+target/debug/ebo run examples/queries/closure.ebo
+cargo run --locked -- check examples/review.ebo
+cargo run --locked -- check --start dataset examples/data.ebo
+cargo run --locked -- symbols examples/review.ebo
 echo 'A @ B @ x + b' | cargo run --locked -- tree --start expression -
 echo 'namespace org "urn:org:".' | cargo run --locked -- lint -
 ```
@@ -75,7 +77,7 @@ a source file so the host can scope local reads.
 
 ## Modules and pattern algebra
 
-[Two patterns](examples/queries/witnesses.rdfx) ask whether the same reviewer
+[Two patterns](examples/queries/witnesses.ebo) ask whether the same reviewer
 covers two topics. Keep `?w` public until after the join to require one shared
 work. Project it away on each side to allow independent choices.
 
@@ -86,19 +88,19 @@ separate = project(onTopic(graphs), ?r) & project(onTopic(logic), ?r).
 ```
 
 In the example pool, Bo and Cy qualify for `same`. Di and Eli also qualify
-for `separate`. The [shortlist](examples/queries/shortlist.rdfx) imports a
-[pattern library](examples/queries/library.rdfx) and returns Bo and Eli.
+for `separate`. The [shortlist](examples/queries/shortlist.ebo) imports a
+[pattern library](examples/queries/library.ebo) and returns Bo and Eli.
 `whyNot` explains Cy's single distinct paper and Di's conflict with Ada.
 
 Use `link` to inspect dependencies, `doc` to print Markdown or
-`run --select Fellow examples/names/cycle-a.rdfx` to force one export.
+`run --select Fellow examples/names/cycle-a.ebo` to force one export.
 All three accept `--json`. Network access defaults to off. Read the
 [M3 guide](docs/modules.md) for project roots, pinned imports, named
 graph selection, cycles, evidence and limits.
 
 ## Types, inference and validation
 
-[Inference](examples/reasoning/inference.rdfx) starts with `lab employs bo`.
+[Inference](examples/reasoning/inference.ebo) starts with `lab employs bo`.
 An inverse property gives `bo employer lab`. A domain and subclass establish
 that Bo is a Researcher. `why` shows the premises for each step.
 
@@ -118,9 +120,9 @@ The body filters candidates. The signature checks each returned row.
 `--checked` to require all evaluated promises and explicit validations
 before printing results.
 
-[Targets](examples/reasoning/targets.rdfx) validates a raw graph and its
+[Targets](examples/reasoning/targets.ebo) validates a raw graph and its
 RDFS closure. The range declaration adds a target for whom email is missing.
-[Reports](examples/reasoning/reports.rdfx) queries a report as RDF.
+[Reports](examples/reasoning/reports.ebo) queries a report as RDF.
 See the [M4 guide](docs/reasoning.md) for the supported rule and constraint
 tables, explanation format, diagnostics and limits.
 
@@ -132,46 +134,46 @@ forward = solve(Square & (?x == 3)).
 backward = solve(Square & (?y == 9)).
 ```
 
-[Run this relation](examples/math/constraints.rdfx) in either direction.
+[Run this relation](examples/math/constraints.ebo) in either direction.
 The forward request gives `(3, 9)`. The backward request gives `(-3, 9)`
 and `(3, 9)`. Each explicit answer is checked against the original goal.
 
-[Reduce](examples/math/reduction.rdfx) a shared expression in stages.
-[Inspect](examples/compiler/guarded.rdfx) the assumptions of a rewrite.
-[Retry](examples/math/search.rdfx) a finite search with a larger budget.
+[Reduce](examples/math/reduction.ebo) a shared expression in stages.
+[Inspect](examples/compiler/guarded.ebo) the assumptions of a rewrite.
+[Retry](examples/math/search.ebo) a finite search with a larger budget.
 An incomplete search retains the problem and reports why it stopped.
 See the [M5 guide](docs/solving.md) for statuses, certificates, limits and
 the distinction between `least(step)` and all solutions of a recursive equation.
 
 ## Exchange and incremental queries
 
-Run `target/debug/rdfx run --json examples/queries/live.rdfx`. The first
+Run `target/debug/ebo run --json examples/queries/live.ebo`. The first
 correction removes a witness. Only the second removes Bo's first work
 from the results. Every step checks against a clean rebuild.
-Try `target/debug/rdfx exchange inspect examples/data/program.rdfx` to read
+Try `target/debug/ebo exchange inspect examples/data/program.ebo` to read
 a function without invoking it. The [M6 guide](docs/exchange.md) covers
 explicit execution, the portable RDF vocabulary and the local store.
 
 ## Linear algebra and planning
 
-Run `target/debug/rdfx run --checked examples/math/contraction.rdfx`.
+Run `target/debug/ebo run --checked examples/math/contraction.ebo`.
 Bo and Cy each cover two topics. Counting distinct works gives Bo two
-and Cy one. `target/debug/rdfx run --json examples/compiler/plans.rdfx`
+and Cy one. `target/debug/ebo run --json examples/compiler/plans.ebo`
 compares the legal CPU kernels. The [M7 guide](docs/planning.md) explains
 which observations each plan preserves and how the numerical checks work.
 
 ## Neural messages
 
 ```sh
-target/debug/rdfx run --checked --model examples/neural/scorer.json \
-    --allow-backward https://example.org/review/backward7 examples/neural/messages.rdfx
-target/debug/rdfx neural exchange examples/neural/scorer.json examples/neural/frame.rdfx \
+target/debug/ebo run --checked --model examples/neural/scorer.json \
+    --allow-backward https://example.org/review/backward7 examples/neural/messages.ebo
+target/debug/ebo neural exchange examples/neural/scorer.json examples/neural/frame.ebo \
     --compact --allow-backward https://example.org/review/backward7 \
     --incoming examples/neural/incoming.json
-target/debug/rdfx neural attention examples/neural/pool.json
+target/debug/ebo neural attention examples/neural/pool.json
 ```
 
-The [source program](examples/neural/messages.rdfx) returns scores and
+The [source program](examples/neural/messages.ebo) returns scores and
 keyed gradients. The exchange runs the scorer in a separate process and
 checks the result against direct evaluation. The [M8 guide](docs/neural.md)
 covers the binary format, explicit grants, proposals and numerical limits.
@@ -179,8 +181,8 @@ covers the binary format, explicit grants, proposals and numerical limits.
 ## Interactive views
 
 ```sh
-target/debug/rdfx run --checked examples/ui/assignment.rdfx
-target/debug/rdfx ui --html replay examples/queries/live.rdfx history \
+target/debug/ebo run --checked examples/ui/assignment.ebo
+target/debug/ebo ui --html replay examples/queries/live.ebo history \
     https://example.org/review/bo https://example.org/review/b1 > target/witnesses.html
 ```
 
@@ -192,9 +194,9 @@ actions, approvals and durable receipts.
 ## Checked discovery
 
 ```sh
-target/debug/rdfx run --checked --select separated examples/compiler/observations.rdfx
-target/debug/rdfx run --checked --select observed examples/compiler/contract.rdfx
-target/debug/rdfx run --checked --select summary examples/neural/attention.rdfx
+target/debug/ebo run --checked --select separated examples/compiler/observations.ebo
+target/debug/ebo run --checked --select observed examples/compiler/contract.ebo
+target/debug/ebo run --checked --select summary examples/neural/attention.ebo
 ```
 
 The first example finds an assertion deletion that separates two identical
@@ -206,10 +208,10 @@ evidence, reference fallbacks and read-only comparison with TransDisco.
 ## Live eligibility
 
 ```sh
-bin=target/debug/rdfx
+bin=target/debug/ebo
 model=examples/ui/ranker.json
-$bin run --checked --select history --live-ranker "$model" examples/ui/live.rdfx
-$bin ui --html replay examples/ui/live.rdfx history --live-ranker "$model" \
+$bin run --checked --select history --live-ranker "$model" examples/ui/live.ebo
+$bin ui --html replay examples/ui/live.ebo history --live-ranker "$model" \
   https://example.org/review/q https://example.org/review/bo > target/shortlist.html
 ```
 
@@ -222,36 +224,36 @@ fresh comparisons and a script that rechecks pending actions at delivery.
 
 ## Executable plans
 
-Run `target/release/rdfx run --checked examples/compiler/execute.rdfx`
+Run `target/release/ebo run --checked examples/compiler/execute.ebo`
 to see how the required observation changes the reads. The [M12 guide](docs/execution.md)
 covers replay, permissions, drift and a discovered attention reduction.
 
 ## Representation discovery
 
-Run `target/release/rdfx run --checked examples/compiler/retain.rdfx`
+Run `target/release/ebo run --checked examples/compiler/retain.ebo`
 to see why preserving six answers can require 256 mutable states. The
 [M13 guide](docs/representation.md) includes byte costs and packed sets.
 
 ## Distributed execution
 
-Use `target/release/rdfx run --checked examples/compiler/distributed.rdfx`
+Use `target/release/ebo run --checked examples/compiler/distributed.ebo`
 to inspect a three-worker placement. [Run the local processes](docs/distributed.md)
 to interrupt a read, recover the remaining fragments and verify the result.
 
 ## Accelerator execution
 
-Run the [combined policy](examples/compiler/pipeline.rdfx) across
+Run the [combined policy](examples/compiler/pipeline.ebo) across
 the query plan, stored index, worker placement and live view. Compare it
-with the [training example](examples/neural/device.rdfx), which scores
+with the [training example](examples/neural/device.ebo), which scores
 a graph, computes gradients and produces an immutable model update.
 
 ```sh
 cargo build --release --locked
-target/release/rdfx run --checked --live-ranker examples/ui/ranker.json \
-  --device auto examples/compiler/pipeline.rdfx
-target/release/rdfx run --checked --model examples/neural/scorer.json \
+target/release/ebo run --checked --live-ranker examples/ui/ranker.json \
+  --device auto examples/compiler/pipeline.ebo
+target/release/ebo run --checked --model examples/neural/scorer.json \
   --allow-backward https://example.org/review/backward7 \
-  --device auto examples/neural/fit.rdfx
+  --device auto examples/neural/fit.ebo
 ```
 
 Use `--device metal` on macOS to require GPU execution for these
@@ -261,7 +263,7 @@ the independent CPU check and the browser replay.
 ## Independent proof replay
 
 ```sh
-target/debug/rdfx proof issue examples/review.rdfx | target/debug/rdfx proof verify examples/review.rdfx -
+target/debug/ebo proof issue examples/review.ebo | target/debug/ebo proof verify examples/review.ebo -
 ```
 
 A verifier reloads the request and raw assertions, reconstructs each binding
@@ -271,38 +273,38 @@ and checks the selected row using a dependency-free Horn kernel. See the
 ## Rules and evidence
 
 [Declare rules, derive a closure and query proofs as RDF](docs/logic.md).
-Run `target/debug/rdfx run --checked examples/logic/rules.rdfx` for the
+Run `target/debug/ebo run --checked examples/logic/rules.ebo` for the
 seven reviewer pairs and two supports for the selected answer.
 
 ## Self-hosted analysis
 
-[Run RDFx-written RDFS and scalar typing rules](docs/self-hosting.md).
-`target/debug/rdfx typecheck --self-hosted --json examples/logic/scalar.rdfx`
+[Run Ebo-written RDFS and scalar typing rules](docs/self-hosting.md).
+`target/debug/ebo typecheck --self-hosted --json examples/logic/scalar.ebo`
 infers Bool without executing the input program.
 
 ## Verified rule discovery
 
 [Mine and check reusable shortcuts](docs/rule-discovery.md) with
-`target/debug/rdfx run --checked examples/logic/discovery.rdfx`.
+`target/debug/ebo run --checked examples/logic/discovery.ebo`.
 Every accepted shortcut expands to a proof in the original theory.
 
 ## Verified scalar compiler
 
-[Compile with RDFx rules](docs/verified-compiler.md) and independently
+[Compile with Ebo rules](docs/verified-compiler.md) and independently
 verify the instructions and proof before executing them.
 
 ```sh
 cargo build --locked --workspace
-target/debug/rdfx compile examples/logic/scalar.rdfx | target/debug/rdfx-verify examples/logic/scalar.rdfx - --run
+target/debug/ebo compile examples/logic/scalar.ebo | target/debug/ebo-verify examples/logic/scalar.ebo - --run
 ```
 
 The example returns `true` after checking 31 proof steps. Omit `--run` for
-verification alone. [Inspect the generated graph](examples/logic/emit.rdfx)
+verification alone. [Inspect the generated graph](examples/logic/emit.ebo)
 from an ordinary program.
 
 ## Lossless datasets
 
-[The main data example](examples/data.rdfx) contains 22 default triples, five
+[The main data example](examples/data.ebo) contains 22 default triples, five
 in `shapes`, an empty graph named `pending` and six blank nodes. Try the
 [identity, reification and collection examples](examples/README.md#data-only-files)
 with the same commands.
@@ -310,7 +312,7 @@ with the same commands.
 - `roundtrip` rebuilds the dataset, reads it again and checks equality up to a single
   renaming of blank nodes. It then writes the original bytes reconstructed from
   the syntax tree. Add `--check` for the counts alone.
-- `export` regenerates RDFx using full IRIs and explicit list cells. Select a
+- `export` regenerates Ebo using full IRIs and explicit list cells. Select a
   standard format with `--format trig|nquads|turtle|ntriples`. The command
   refuses a target that would lose information, including an empty graph.
 - `fmt` writes a formatted document with the same tokens and comments.
@@ -323,8 +325,8 @@ version selection, Rust API and diagnostics.
 ## Editor support
 
 Use the [VS Code extension](editors/vscode/README.md) or point an editor's
-language server command at `target/debug/rdfx` with the
-argument `lsp` for `.rdfx` files. The server communicates over stdio and
+language server command at `target/debug/ebo` with the
+argument `lsp` for `.ebo` files. The server communicates over stdio and
 uses full-document synchronization, UTF-16 positions, syntax and lint
 diagnostics, document symbols and formatting. Open a library and its client
 together for scoped completion, definitions, references and rename. Semantic
@@ -344,18 +346,18 @@ printf 'broken = .\nkept = 42.\n' | cargo run --locked -- symbols -
 Run from this repository with Python 3.12 and uv.
 
 ```sh
-uv run --locked python grammar.py examples/data.rdfx --start dataset
-uv run --locked python grammar.py examples/review.rdfx --tree
+uv run --locked python grammar.py examples/data.ebo --start dataset
+uv run --locked python grammar.py examples/review.ebo --tree
 echo 'solve((?x in Int) & (?x ^ 2 == 9))' | uv run --locked python grammar.py --start expression --tree -
 uv run --locked python -m unittest -v
 cargo test --workspace --locked
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --locked
-uv run --locked python compare_parsers.py target/debug/rdfx
+uv run --locked python compare_parsers.py target/debug/ebo
 ```
 
-[rdfx.lark](rdfx.lark) is the machine-readable grammar. [grammar.py](grammar.py)
+[ebo.lark](ebo.lark) is the machine-readable grammar. [grammar.py](grammar.py)
 builds a strict LALR parser with a shared lexer and checks the restrictions on
 binders described below. Import `parse(source, start="program")` to obtain a tree.
 Use [test_grammar.py](test_grammar.py) and [syntax-cases.tsv](syntax-cases.tsv)
@@ -373,8 +375,8 @@ exercise precedence, exact text round trips, recovery, diagnostics and cache inv
 
 ## First program
 
-[examples/review.rdfx](examples/review.rdfx) reads [review.ttl](examples/review.ttl).
-Run it with `cargo run --locked -- run examples/review.rdfx`.
+[examples/review.ebo](examples/review.ebo) reads [review.ttl](examples/review.ttl).
+Run it with `cargo run --locked -- run examples/review.ebo`.
 
 ```text
 :: = <https://example.org/review/>.
@@ -446,29 +448,29 @@ both drops that pair and retains Bo and b2.
 The [conformance suite](conformance/README.md) includes a test-only Python
 model of this example. It reads a fixed host-provided dependency and prints
 the projected keys and Bo's full witness paths as JSON. Its dependencies are
-optional. Run these commands from the RDFx checkout.
+optional. Run these commands from the Ebo checkout.
 
 ```sh
 cargo build --locked
 cargo build --locked --release
-cargo build --locked -p rdfx-code
-uv run --locked python -m conformance.compare_compiler target/debug/rdfx target/debug/rdfx-verify
+cargo build --locked -p ebo-code
+uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
 uv run --locked --group conformance python -m conformance.request
-uv run --locked --group conformance python -m conformance.compare_datasets target/debug/rdfx
-uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
-uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
-uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
-uv run --locked python -m conformance.compare_solving target/debug/rdfx
-uv run --locked --group conformance python -m conformance.compare_exchange target/debug/rdfx
-uv run --locked python -m conformance.compare_planning target/debug/rdfx
-uv run --locked python -m conformance.compare_neural target/debug/rdfx
-uv run --locked --group conformance python -m conformance.compare_interactive target/debug/rdfx
-uv run --locked --group conformance python -m conformance.compare_discovery target/debug/rdfx
-uv run --locked --group conformance python -m conformance.compare_live target/debug/rdfx
-uv run --locked --group conformance python -m conformance.compare_execution target/release/rdfx
-uv run --locked --group conformance python -m conformance.compare_representation target/release/rdfx
-uv run --locked --group conformance python -m conformance.compare_distributed target/release/rdfx
-uv run --locked --group conformance python -m conformance.compare_device target/release/rdfx
+uv run --locked --group conformance python -m conformance.compare_datasets target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_modules target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/ebo
+uv run --locked python -m conformance.compare_solving target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_exchange target/debug/ebo
+uv run --locked python -m conformance.compare_planning target/debug/ebo
+uv run --locked python -m conformance.compare_neural target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_interactive target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_discovery target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_live target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_execution target/release/ebo
+uv run --locked --group conformance python -m conformance.compare_representation target/release/ebo
+uv run --locked --group conformance python -m conformance.compare_distributed target/release/ebo
+uv run --locked --group conformance python -m conformance.compare_device target/release/ebo
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 
@@ -484,8 +486,8 @@ The remaining examples illustrate the wider grammar. Use `check` to parse them.
 :: = <https://example.org/review/>.
 ex:: = <https://example.org/>.
 rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
-rules = import("./rules.rdfx").
-people = import("https://example.org/people.rdfx").
+rules = import("./rules.ebo").
+people = import("https://example.org/people.ebo").
 
 ex::bo: people::Researcher.
 ex::bo employer lab.
@@ -517,7 +519,7 @@ proposed = graph { ex::bo: Reviewer. }.
 ```text
 :: = <https://example.org/review/>.
 org:: = <https://example.org/org/>.
-people = import("./people.rdfx").
+people = import("./people.ebo").
 math = linearAlgebra(Float32).
 
 bo: people::Researcher { employer org::lab }.
@@ -527,21 +529,21 @@ select(ns, key) = ns::(key).
 invert(A) = std::math::linear::inverse(A).
 ```
 
-The [namespace examples](examples/names/overview.rdfx) separate three ideas.
+The [namespace examples](examples/names/overview.ebo) separate three ideas.
 
 | Spelling | Meaning in M3 |
 | --- | --- |
 | `:: = <urn:r:>.` | Bind the default vocabulary. `::bo` explicitly selects the default even if a local definition shadows `bo`. |
 | `org:: = <urn:o:>.` | Concrete vocabulary declaration. In code this abbreviates `org = vocabulary(<urn:o:>).` |
 | `base = <urn:o:>.` | Bind an ordinary IRI value. No implicit conversion or network access. |
-| `people = import("./people.rdfx").` | Bind the module value, with exports determined at link time. |
+| `people = import("./people.ebo").` | Bind the module value, with exports determined at link time. |
 | `ns::lab` and `ns::(key)` | Look up the literal name lab or evaluate the key first. |
 | `::` | Refer to the default vocabulary value in code. |
 
 The data entry accepts concrete IRI declarations and static names. Imports,
 dynamic lookup and computed vocabulary bindings require a program. The checker
-also accepts the 0.1 spellings `namespace org "urn:o:".`, `import "./people.rdfx" as people.`
-and `import {A, B} from "./people.rdfx".` for compatibility.
+also accepts the 0.1 spellings `namespace org "urn:o:".`, `import "./people.ebo" as people.`
+and `import {A, B} from "./people.ebo".` for compatibility.
 
 **Token boundaries.** Keep a static path together. `a::b::c` is one qualified
 reference. `a ::b ::c.` is a triple with two explicitly default-qualified terms.
@@ -589,7 +591,7 @@ weights = solve((M @ ?w) == target).
 - In an expression, a structural type uses `{ property: Type }`. The proposed
   value counts are exactly one by default, zero or one with `?`, zero or more
   with `*`, and one or more with `+`. Group a compound field type with parentheses.
-  The grammar checks spelling only. [data.rdfx](examples/data.rdfx) also shows
+  The grammar checks spelling only. [data.ebo](examples/data.ebo) also shows
   a SHACL shape expressed directly as RDF.
 - Call arguments may have labels. Definitions use the same surface form as
   calls. A second syntax check requires a local head and distinct bare or

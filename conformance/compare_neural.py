@@ -16,8 +16,8 @@ from typing import Any
 
 FIXTURES = Path(__file__).resolve().parents[1] / "examples/neural"
 TYPE = {"Int32": "i", "Float32": "f", "Float64": "d"}
-MAGIC = b"RDFXNN1\n"
-COMPACT = b"RDFXNR1\n"
+MAGIC = b"EBO-NN1\n"
+COMPACT = b"EBO-NR1\n"
 Json = dict[str, Any]
 
 
@@ -133,7 +133,7 @@ def roundtrip(binary: Path, folder: Path, m: Json, rows: list[list[float]], inco
     assert scores["mask"] == h["mask"] and "returnPath" not in scores
     assert scores["space"] == m["scoreSpace"] and scores["dtype"] == m["precision"]
     request = dict(scores)
-    request.update(role="cotangents", parent=score_id, id=f"urn:rdfx:neural:Cotangents:{score_id}")
+    request.update(role="cotangents", parent=score_id, id=f"urn:ebo:neural:Cotangents:{score_id}")
     gradient = encode(request, [[z] for z in incoming])
     response = call(
         binary,
@@ -148,7 +148,7 @@ def roundtrip(binary: Path, folder: Path, m: Json, rows: list[list[float]], inco
     assert second == (scores, y, score_id)
     assert fh["role"] == "featureGradients" and fh["axes"] == h["axes"]
     assert ph["role"] == "parameterGradients" and ph["axes"][1] == h["axes"][1] + [
-        "urn:rdfx:neural:bias"
+        "urn:ebo:neural:bias"
     ]
     for reply in (fh, ph):
         assert reply["parent"] == gradient[-32:].hex()
@@ -211,7 +211,7 @@ def rejected(binary: Path, folder: Path, m: Json, rows: list[list[float]]):
         binary, "serve", config, "--allow-backward", "urn:bad", raw=payload, reject="N004"
     )
     [(scores, _, score_id)] = decode(call(binary, "serve", config, raw=payload))
-    scores.update(role="cotangents", parent="0" * 64, id=f"urn:rdfx:neural:Cotangents:{score_id}")
+    scores.update(role="cotangents", parent="0" * 64, id=f"urn:ebo:neural:Cotangents:{score_id}")
     partial = call(
         binary,
         "serve",
@@ -229,7 +229,7 @@ def rejected(binary: Path, folder: Path, m: Json, rows: list[list[float]]):
 
 def scorer_cases(binary: Path, folder: Path):
     sample = json.loads((FIXTURES / "scorer.json").read_text())
-    packed = call(binary, "pack", FIXTURES / "frame.rdfx")
+    packed = call(binary, "pack", FIXTURES / "frame.ebo")
     [(h, rows, _)] = decode(packed)
     assert h == sample["expected"] and rows == [[1, 2], [1, 1], [1, 1], [1, 1]]
     rejected(binary, folder, sample, rows)
@@ -270,11 +270,11 @@ def scorer_cases(binary: Path, folder: Path):
 def edited_features(binary: Path, folder: Path):
     """Replay the graph-derived tables through an independent wire sender."""
     raw = subprocess.check_output(
-        [binary, "run", "--checked", "--json", FIXTURES / "edits.rdfx"], timeout=30
+        [binary, "run", "--checked", "--json", FIXTURES / "edits.ebo"], timeout=30
     )
     data = json.loads(raw)["values"]
     model = json.loads((FIXTURES / "scorer.json").read_text())
-    [(initial, fixture, _)] = decode(call(binary, "pack", FIXTURES / "frame.rdfx"))
+    [(initial, fixture, _)] = decode(call(binary, "pack", FIXTURES / "frame.ebo"))
     assert initial == model["expected"]
     assert fixture == data["tables"][0]["entries"]
     assert data["watches"][0]["keys"] == data["watches"][1]["keys"]
@@ -373,7 +373,7 @@ def larger(folder: Path):
     (folder / "scorer.json").write_text(json.dumps(m))
     (folder / "incoming.json").write_text(json.dumps([1.0] * n))
     matrix = "[" + ",".join("[" + ",".join(f"<{s}>" for s in axis) + "]" for axis in ids) + "]"
-    (folder / "frame.rdfx").write_text(
+    (folder / "frame.ebo").write_text(
         ":: = <https://example.org/review/>. nn:: = <https://example.org/neural/>.\n"
         "frame7: nn::Frame { nn::version 1; nn::model scorerV2; nn::revision weights3; "
         "nn::snapshot s7; nn::query q; nn::space topicCountsV2; nn::draw draw1; "
@@ -388,11 +388,11 @@ def exchanges(binary: Path, folder: Path):
     for directory in (FIXTURES, larger(folder)):
         info = json.loads((directory / "scorer.json").read_text())
         incoming = json.loads((directory / "incoming.json").read_text())
-        [(h, rows, _)] = decode(call(binary, "pack", directory / "frame.rdfx"))
+        [(h, rows, _)] = decode(call(binary, "pack", directory / "frame.ebo"))
         assert h == info["expected"]
         y, dx, dw = direct(info, rows, incoming)
         observations = []
-        coded = call(binary, "pack", directory / "frame.rdfx", "--compact")
+        coded = call(binary, "pack", directory / "frame.ebo", "--compact")
         assert coded == encode(h, rows, True)
         assert decode(coded)[0][1] == rows
         for compact, mode in product([False, True], ("run", "exchange")):
@@ -401,7 +401,7 @@ def exchanges(binary: Path, folder: Path):
                     binary,
                     mode,
                     directory / "scorer.json",
-                    directory / "frame.rdfx",
+                    directory / "frame.ebo",
                     *(["--compact"] if compact else []),
                     "--allow-backward",
                     h["returnPath"]["id"],

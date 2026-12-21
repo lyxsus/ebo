@@ -24,7 +24,7 @@ def decision(mask):
 
 
 def compare(binary, plan):
-    file = EXAMPLES / "compiler/execute.rdfx"
+    file = EXAMPLES / "compiler/execute.ebo"
     report = json.loads(
         subprocess.check_output([binary, "plan", "audit", file, plan, "ctx"], timeout=120)
     )
@@ -69,7 +69,7 @@ def compare(binary, plan):
 
 def pools(binary):
     with TemporaryDirectory() as tmp:
-        file = Path(tmp) / "pools.rdfx"
+        file = Path(tmp) / "pools.ebo"
         src = [
             ":: = <urn:t:>.",
             "consumer(s,v)=dot(map(exp,s),v)/sum(map(exp,s)).",

@@ -1,7 +1,7 @@
 [project]
-name = "rdfx-grammar"
+name = "ebo-grammar"
 version = "0.2.0"
-description = "Executable grammar checks for the RDFx language draft"
+description = "Executable grammar checks for the Ebo language draft"
 requires-python = ">=3.12"
 dependencies = ["lark==1.2.2", "interegular==0.3.3"]
 

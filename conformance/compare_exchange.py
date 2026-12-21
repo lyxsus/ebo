@@ -27,17 +27,17 @@ def main(binary: Path, root: Path) -> None:
     def read(*args):
         return json.loads(run(*args))
 
-    code = EXAMPLES / "data/program.rdfx"
+    code = EXAMPLES / "data/program.ebo"
     assert read("exchange", "inspect", code)["expression"] == "@0 * @0"
-    copy = root / "copy.rdfx"
+    copy = root / "copy.ebo"
     copy.write_text(run("exchange", "roundtrip", code))
     for n in range(-4, 5):
         square = read("exchange", "invoke", str(n), copy)
         assert square["result"] == str(n * n)
         assert square["steps"][-1]["inputs"] == [0, 0]
-    copy.write_text(run("exchange", "emit", "received", EXAMPLES / "math/exchange.rdfx"))
+    copy.write_text(run("exchange", "emit", "received", EXAMPLES / "math/exchange.ebo"))
     assert read("exchange", "invoke", "7", copy)["result"] == "22"
-    copy.write_text(run("exchange", "emit", "filled", EXAMPLES / "math/binders.rdfx"))
+    copy.write_text(run("exchange", "emit", "filled", EXAMPLES / "math/binders.ebo"))
     assert read("exchange", "inspect", copy)["free"] == ["?y"]
     run("exchange", "invoke", copy, error="only closed")
     copy.write_text(code.read_text().replace("body product;", "body product; requires <urn:file>;"))
@@ -48,8 +48,8 @@ def main(binary: Path, root: Path) -> None:
     seed = read("store", "init", db, EXAMPLES / "review.ttl")
     head = seed["id"]
     original = run("store", "show", db, head)
-    delta = root / "delta.rdfx"
-    shapes = root / "policy.rdfx"
+    delta = root / "delta.ebo"
+    shapes = root / "policy.ebo"
     shapes.write_text(
         f":: = <{X}>. sh:: = <http://www.w3.org/ns/shacl#>. "
         "s: sh::NodeShape {sh::targetClass Researcher; sh::property {sh::path email; sh::minCount 1}}."
@@ -72,7 +72,7 @@ def main(binary: Path, root: Path) -> None:
         "store",
         "watch",
         db,
-        EXAMPLES / "queries/live.rdfx",
+        EXAMPLES / "queries/live.ebo",
         "works",
         "--infer",
         "subclass",
@@ -109,12 +109,12 @@ def main(binary: Path, root: Path) -> None:
         f"{len(states)} journal snapshots match fresh SPARQL, proof graphs, counts and target sets."
     )
 
-    policy = root / "limit.rdfx"
+    policy = root / "limit.ebo"
     policy.write_text(
         f":: = <{X}>. sh:: = <http://www.w3.org/ns/shacl#>. "
         "s: sh::NodeShape {sh::targetNode bo; sh::property {sh::path employer; sh::maxCount 1}}."
     )
-    program = root / "aliases.rdfx"
+    program = root / "aliases.ebo"
     program.write_text(f":: = <{X}>. employers=pattern(?e){{bo employer ?e.}}.")
     for explicit in [False, True]:
         store = root / f"aliases-{explicit}"

@@ -1,0 +1,44 @@
+# Moving to Ebo
+
+The private [Ebo repository](https://github.com/lyxsus/ebo) retains the
+history through [M20](https://github.com/lyxsus/ebo/commit/e319f7f49a55b250472b6b0b04d1b65b86547ce6).
+That revision is the final checkpoint before the rename. The language
+grammar and evaluation rules are unchanged. Names on disk and on the wire
+have changed.
+
+## Source and tools
+
+- A standalone checkout can update its remote with
+  `git remote set-url origin https://github.com/lyxsus/ebo.git`.
+  TransDisco references the repository through the `ebo/` submodule.
+- Use `.ebo` for programs, data and module filenames. Update import
+  paths, manifest keys and command lines together. Use `ebo.json` at the
+  project root. Recompute content pins for files whose bytes changed.
+- Build `ebo` and `ebo-verify` with `cargo build --locked --workspace`.
+  Workspace crates have the `ebo-` prefix and Rust imports use `ebo_`.
+  The reference grammar is `ebo.lark`.
+- The [VS Code extension](../editors/vscode/README.md) registers language
+  ID `ebo`. Configure `ebo.serverPath` and `ebo.graphAccess` explicitly.
+  The language server entry point is `ebo lsp`.
+
+## Persisted data and peers
+
+Preserve old journals, transcripts and proofs alongside their original
+reader. A byte edit changes content identity and can invalidate every
+later revision. Use the original reader to export an existing dataset,
+then check the graph catalogue, lexical forms and blank-node sharing
+before initializing a new store. Rebuilding from a snapshot starts new
+history. Keep the old journal for provenance and receipts.
+
+| Boundary | Ebo value | Action |
+| --- | --- | --- |
+| [Text data](data.md) | `ebo-data/0.2` | Check the dataset under the new profile |
+| [Modules](modules.md) | `.ebo/cache/` | Refill only from trusted, pinned sources |
+| [Journals](exchange.md) | `ebo-journal/1`, `ebo-journal/2` | Start a fresh store after a verified export |
+| [Expression vocabulary](exchange.md) | `urn:ebo:expr:1:` | Re-emit from the trusted program |
+| [Neural frames](neural.md) | `EBO-NN1`, `EBO-NR1` followed by LF | Upgrade both peers and regenerate packets |
+| [Proofs](proofs.md) and [code](verified-compiler.md) | `ebo-proof/1`, `ebo-code/1` | Issue fresh certificates against the source and current policy |
+
+Ebo does not rewrite user RDF identifiers. An IRI in an old vocabulary
+continues to identify its original term. The [pinned TransDisco comparison](checked-discovery.md#compare-a-pinned-operation-with-transdisco)
+has an explicit, fixture-only translation for its historical baseline.

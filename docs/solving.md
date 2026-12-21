@@ -1,13 +1,13 @@
 # Reduction and exact solving
 
-Start with the [shared calculation](../examples/math/reduction.rdfx).
+Start with the [shared calculation](../examples/math/reduction.ebo).
 The CLI can select a single binding and show the work that produced it.
 
 ```sh
 cargo build --locked
-target/debug/rdfx run --select answer examples/math/reduction.rdfx
-target/debug/rdfx run --json examples/math/matrix.rdfx
-target/debug/rdfx run --checked examples/queries/closure.rdfx
+target/debug/ebo run --select answer examples/math/reduction.ebo
+target/debug/ebo run --json examples/math/matrix.ebo
+target/debug/ebo run --checked examples/queries/closure.ebo
 ```
 
 ## Stop, inspect and resume
@@ -49,7 +49,7 @@ point to the same multiplication, so it computes 9 once. The output is
   load a graph. Select the branch with a known condition or supply graph
   inputs before building the pure expression.
 - Ordinary function calls support successive argument groups. In
-  [open.rdfx](../examples/math/open.rdfx), `AtLeast(n)(x)` closes over `n`.
+  [open.ebo](../examples/math/open.ebo), `AtLeast(n)(x)` closes over `n`.
   Scalar parameter and return annotations persist as obligations. Even
   a function that ignores an argument cannot erase its type contract.
 
@@ -79,7 +79,7 @@ positive = solve(Square & (?y == 9) & (?x > 0)).
 The equality inside `backward` keeps both coordinates public. The explicit
 reduction in `roots` binds `?y` before solving. The solver substitutes
 known coordinates throughout the conjunction, then replays each explicit
-answer against the original request. [Run the example](../examples/math/constraints.rdfx).
+answer against the original request. [Run the example](../examples/math/constraints.ebo).
 
 An arithmetic pattern has only expression statements. Every free slot
 must appear in its signature and every declared slot must occur in the
@@ -117,7 +117,7 @@ small = solve(goal, budget: 8).
 complete = solve(small, budget: 9).
 ```
 
-[Search](../examples/math/search.rdfx) needs nine candidates to establish
+[Search](../examples/math/search.ebo) needs nine candidates to establish
 both ordered pairs. A retry uses the original goal with the new budget.
 It starts a fresh search. A residual from an incomplete request can also
 be reduced with concrete bindings.
@@ -140,7 +140,7 @@ values. There is no general IEEE floating-point execution policy.
 **Bounds.** Affine comparisons in one variable form intervals with open
 or closed endpoints and individual excluded points. Multiplying through
 by a negative coefficient reverses the inequality. Integer bounds round
-inward. The [threshold example](../examples/math/open.rdfx) gives 2 for
+inward. The [threshold example](../examples/math/open.ebo) gives 2 for
 the separating threshold and retains `?n >= 3` for excluding everyone.
 
 **Enumeration.** Inclusive integer ranges, lists of closed values, RDF
@@ -155,7 +155,7 @@ integers is outside the unbounded root solver. Adding `0 <= ?n` and
 roots. It checks cancelled denominators against the preceding bounds.
 A rational nonsquare has no rational square root. Over `Real` the same
 request can need an unsupported irrational representation. The
-[domains example](../examples/math/domains.rdfx) includes `±i` as pure
+[domains example](../examples/math/domains.ebo) includes `±i` as pure
 imaginary roots, and polynomial equality over one common prime field
 `GF(p)` with `2 <= p <= 257`. General complex arithmetic, mixed fields
 and arbitrary polynomial systems remain outside this fragment. Combining
@@ -173,7 +173,7 @@ pivot and the contradiction row before returning. A matrix contract
 checks shape, distinct RDF axis keys and their order. `dropRows(M, k)`
 drops the first `k` rows and their keys together.
 
-| [Matrix request](../examples/math/matrix.rdfx) | Explanation |
+| [Matrix request](../examples/math/matrix.ebo) | Explanation |
 | --- | --- |
 | `forward` | The input `[1, 2]` gives `[5, 3, 3, 3]`. |
 | `unique` | Both columns have pivots, yielding `[1, 2]`. |
@@ -209,7 +209,7 @@ answer = reduce(pending, n: 5).
    sample cannot certify an infinite domain. `forall` over an explicit
    list instead returns a Boolean for that list.
 3. `prove` rechecks the expression before issuing a proof token. A
-   [record about a law](../examples/compiler/laws.rdfx), a Boolean and
+   [record about a law](../examples/compiler/laws.ebo), a Boolean and
    an edited diagnostic cannot issue a token. `orient` accepts `forward`
    or `backward`. The input side must bind the quantified variable.
 4. `simplify` performs one directed match at the root. Repeated positions
@@ -217,10 +217,10 @@ answer = reduce(pending, n: 5).
    1, but still requires `?n in Rational` and `?n != 0`. Supplying zero
    fails with K005. No rule runs automatically or rewrites RDF identity.
 
-[Guarded cancellation](../examples/compiler/guarded.rdfx) shows a pole at
+[Guarded cancellation](../examples/compiler/guarded.ebo) shows a pole at
 1, the guarded proof, inconsistent assumptions and both discharges.
 
-[Logic](../examples/math/logic.rdfx) compares total Boolean functions by
+[Logic](../examples/math/logic.ebo) compares total Boolean functions by
 enumerating their input tables. The evaluator accepts up to eight explicit
 `Bool` inputs in a final group. It also recognizes a direct final observer
 application to one to three fixed Boolean arguments, including captures
@@ -252,13 +252,13 @@ implicit semantics.
 
 A two-column positive RDF pattern can replace the predicate. Its first
 column supplies the source and its second the destination. The
-[closure example](../examples/queries/closure.rdfx) carries the asserted
+[closure example](../examples/queries/closure.ebo) carries the asserted
 roads and the `rdfs7` derivations into the proof for each round.
 
 ## Inspecting the implementation
 
-- [Engine](../crates/rdfx-runtime/src/program/computation.rs) captures
-  lexical values and graph relations. The [pure kernel](../crates/rdfx-runtime/src/exact/mod.rs)
+- [Engine](../crates/ebo-runtime/src/program/computation.rs) captures
+  lexical values and graph relations. The [pure kernel](../crates/ebo-runtime/src/exact/mod.rs)
   accepts no host reader. `Expr::reduce` returns a trace and residual.
   `Expr::solve(limit, first)` returns a `Solution`. `Solution::verify`
   checks a complete assignment. `Elimination::verify` takes an independently
@@ -303,5 +303,5 @@ available. An invalid call, a failed reduction or an interrupted `least`
 gives a diagnostic. No partial fixed point is published as stable.
 
 See the [independent comparisons](../conformance/README.md#m5-acceptance),
-[runtime tests](../crates/rdfx-runtime/tests/solving.rs) and
-[CLI tests](../crates/rdfx-cli/tests/solving.rs).
+[runtime tests](../crates/ebo-runtime/tests/solving.rs) and
+[CLI tests](../crates/ebo-cli/tests/solving.rs).

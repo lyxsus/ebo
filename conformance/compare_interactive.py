@@ -52,8 +52,8 @@ def compare(binary: Path, folder: Path) -> None:
     shutil.copyfile(EXAMPLES / "review.ttl", folder / "review.ttl")
     src = [
         ":: = <" + X + ">.",
-        'lib=import("./queries/library.rdfx").',
-        'policy=import("./queries/shortlist.rdfx").',
+        'lib=import("./queries/library.ebo").',
+        'policy=import("./queries/shortlist.ebo").',
         's0=snapshot(load("./review.ttl"),infer:subclass,complete:[author,employer],incremental:true).',
         "w0=watch(s0,lib::works(q),by:?r).",
         "allowed=policy::eligible(q,2).",
@@ -77,7 +77,7 @@ def compare(binary: Path, folder: Path) -> None:
     src.append(
         "reviewers=[" + ",".join(f"cards(s{i},allowed,q)" for i in range(len(states))) + "]."
     )
-    file = folder / "history.rdfx"
+    file = folder / "history.ebo"
     file.write_text("\n".join(src))
     for name, selected in [("live", BO), ("reviewers", (Q, ELI))]:
         history = read("ui", "replay", file, name, *selected)["frames"]
@@ -115,7 +115,7 @@ def compare(binary: Path, folder: Path) -> None:
     print("130 watch and policy frames matched fresh SPARQL and set operations on 65 revisions.")
 
     model = UI / "ranker.json"
-    ranked = read("ui", "replay", UI / "assignment.rdfx", "history", "--model", model, Q, ELI)[
+    ranked = read("ui", "replay", UI / "assignment.ebo", "history", "--model", model, Q, ELI)[
         "frames"
     ]
     a, b = [f["display"]["render"] for f in ranked]
@@ -123,7 +123,7 @@ def compare(binary: Path, folder: Path) -> None:
     assert [v["key"] for v in b["items"]] == [[Q, ELI]]
     assert b["items"][0]["score"] is None and "stale" in b["ranking"]
     assert all(f["display"]["state"]["selected"] == [Q, ELI] for f in ranked)
-    result = read("run", "--checked", "--json", UI / "review.rdfx")["values"]["decision"]
+    result = read("run", "--checked", "--json", UI / "review.ebo")["values"]["decision"]
     assert (
         result["stale"]
         and not result["eligible"]
@@ -131,11 +131,11 @@ def compare(binary: Path, folder: Path) -> None:
         and "found 1" in result["reason"]
     )
 
-    data = read("ui", "inspect", UI / "cards.rdfx", X + "first", X + "second")["frames"]
+    data = read("ui", "inspect", UI / "cards.ebo", X + "first", X + "second")["frames"]
     assert data[0]["display"]["handles"] == data[1]["display"]["handles"]
     assert data[1]["changes"]["moved"] == data[1]["changes"]["rescored"] == [[Q, X + "bo"]]
     assert not data[1]["changes"]["evidenceChanged"]
-    hypothesis = read("ui", "inspect", UI / "hypotheses.rdfx")
+    hypothesis = read("ui", "inspect", UI / "hypotheses.ebo")
     assert hypothesis["assertionsAdded"] == 0 and hypothesis["hypotheses"][0]["assertedIn"] == []
     print("Ranking, stale selection, card identity and inert hypotheses agreed.")
 
@@ -144,7 +144,7 @@ def compare(binary: Path, folder: Path) -> None:
             "ui",
             "trace",
             EXAMPLES / "review.ttl",
-            UI / "assignment.rdfx",
+            UI / "assignment.ebo",
             "allowed",
             UI / "trace.json",
             *[arg for i in permits for arg in ("--permit", i)],

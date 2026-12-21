@@ -47,7 +47,7 @@ class Binding(unittest.TestCase):
         self.v = View(Context(FACTS, "subclass"))
 
     def test_library_expansion_matches_the_single_file(self):
-        p = "library.rdfx"
+        p = "library.ebo"
         parts = (
             body(p, "pool", p=X + "q"),
             body(p, "authored"),
@@ -64,10 +64,10 @@ class Binding(unittest.TestCase):
             body(p, "pool", p="?r")
 
     def test_projection_splits_the_identity_of_a_witness(self):
-        g, l = (body("witnesses.rdfx", "onTopic", t=X + topic) for topic in ("graphs", "logic"))
+        g, l = (body("witnesses.ebo", "onTopic", t=X + topic) for topic in ("graphs", "logic"))
         one = project(connect(g, l), "?r")
         separate = connect(project(g, "?r"), project(l, "?r"))
-        pool = body("library.rdfx", "pool", p=X + "q")
+        pool = body("library.ebo", "pool", p=X + "q")
 
         def names(q):
             return {r.removeprefix(X) for (r,), _ in self.v.witnesses(connect(pool, q))}
@@ -78,7 +78,7 @@ class Binding(unittest.TestCase):
             project(separate, "?w")
 
     def test_binding_a_relation_does_not_share_a_hidden_choice_across_uses(self):
-        q = pattern_in((EXAMPLES / "compiler/reuse.rdfx").read_text())
+        q = pattern_in((EXAMPLES / "compiler/reuse.ebo").read_text())
         self.assertEqual(q, pattern_in(SOURCE))
         first = Counter(k for k, _ in self.v.witnesses(q))
         twice = Counter(k for k, _ in self.v.witnesses(connect(q, q)))
@@ -86,11 +86,11 @@ class Binding(unittest.TestCase):
         self.assertEqual((first.total(), twice.total()), (9, 13))
         self.assertEqual((first[BO], twice[BO]), (2, 4))
         # A later public variable with the same spelling cannot capture the old local.
-        topics = body("library.rdfx", "interests", p=X + "q")
+        topics = body("library.ebo", "interests", p=X + "q")
         self.assertEqual(len(connect(q, topics).variables), 4)
 
     def test_projecting_before_intersection_can_preserve_more_keys(self):
-        q = pattern_in((EXAMPLES / "queries/certain.rdfx").read_text())
+        q = pattern_in((EXAMPLES / "queries/certain.ebo").read_text())
         cases = [
             View(Context(tuple(t for t in FACTS if t != missing), "subclass"))
             for missing in (GRAPHS, LOGIC)

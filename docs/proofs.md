@@ -4,9 +4,9 @@ M16 separates proposing a proof from accepting one. From the checkout, build
 with `cargo build --locked` and try two independent processes.
 
 ```sh
-target/debug/rdfx proof issue examples/review.rdfx > target/review.proof
-target/debug/rdfx proof verify examples/review.rdfx target/review.proof
-target/debug/rdfx proof issue examples/review.rdfx | target/debug/rdfx proof verify examples/review.rdfx -
+target/debug/ebo proof issue examples/review.ebo > target/review.proof
+target/debug/ebo proof verify examples/review.ebo target/review.proof
+target/debug/ebo proof issue examples/review.ebo | target/debug/ebo proof verify examples/review.ebo -
 ```
 
 The receipt shows Bo and b1, two distinct full bindings (graphs and logic),
@@ -36,7 +36,7 @@ bindings proves the row, with a smaller set of reported witnesses.
 
 ## Wire format
 
-`rdfx-proof/1` is one JSON object with four required fields.
+`ebo-proof/1` is one JSON object with four required fields.
 
 | Field | Meaning |
 | --- | --- |
@@ -58,7 +58,7 @@ instructions per request. Unknown fields and versions fail closed.
 
 ## Kernel
 
-[The independent Rust crate](../crates/rdfx-kernel/src/lib.rs) has no
+[The independent Rust crate](../crates/ebo-kernel/src/lib.rs) has no
 dependencies. Caller-owned integer symbols never cross contexts. Relation
 identity includes arity. A rule is a conjunction of positive atoms with a
 single range-restricted head. A constant and a slot with the same number
@@ -78,7 +78,7 @@ are subsequently identified. This argument relies on the positive,
 function-free fragment. It does not license negation, effects or arithmetic
 identities. A proved rule does not mutate the theory.
 
-[Kernel tests](../crates/rdfx-kernel/tests/check.rs) cover symbolic
+[Kernel tests](../crates/ebo-kernel/tests/check.rs) cover symbolic
 composition, all 256 binary assignments to an eight-position chain, shared
-premises, limits and malformed references. [Process tests](../crates/rdfx-cli/tests/proof.rs)
+premises, limits and malformed references. [Process tests](../crates/ebo-cli/tests/proof.rs)
 challenge evidence and authority across a fresh CLI invocation.

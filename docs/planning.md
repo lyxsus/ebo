@@ -3,17 +3,17 @@
 Build with `cargo build --locked`. The examples below run from the repository root.
 
 ```sh
-target/debug/rdfx run --checked examples/math/contraction.rdfx
-target/debug/rdfx run --checked --json examples/compiler/plans.rdfx
-target/debug/rdfx run --checked examples/neural/axes.rdfx
-target/debug/rdfx run --checked examples/compiler/placement.rdfx
-target/debug/rdfx run --checked examples/math/adjoint.rdfx
-target/debug/rdfx run --checked examples/names/overview.rdfx
+target/debug/ebo run --checked examples/math/contraction.ebo
+target/debug/ebo run --checked --json examples/compiler/plans.ebo
+target/debug/ebo run --checked examples/neural/axes.ebo
+target/debug/ebo run --checked examples/compiler/placement.ebo
+target/debug/ebo run --checked examples/math/adjoint.ebo
+target/debug/ebo run --checked examples/names/overview.ebo
 ```
 
 ## Which question did we ask?
 
-[Contraction](../examples/math/contraction.rdfx) uses the same Reviewer × Work
+[Contraction](../examples/math/contraction.ebo) uses the same Reviewer × Work
 matrix `A` and Work × Topic matrix `T` in four ways. Each input is Boolean
 incidence from a particular RDF snapshot. A triple with two source occurrences
 occupies one cell.
@@ -84,7 +84,7 @@ witness list retains their identities.
 
 ## Which plans were legal?
 
-[Plans](../examples/compiler/plans.rdfx) runs `comparePlans(A, T, Natural,
+[Plans](../examples/compiler/plans.ebo) runs `comparePlans(A, T, Natural,
 repeats: 3)`. Each admitted execution must reproduce the reference cells
 and, when requested, every path key and proof root. Its result contains one
 record per candidate with law, refusal, selection, estimated work, input
@@ -101,7 +101,7 @@ reordering permission and selects the reference if feasible.
 | Dense | Visit the row-major arithmetic product | No |
 
 Selection minimizes estimated work, then logical input bytes, in stable
-kernel order. The [cost functions](../crates/rdfx-runtime/src/tensor/plan.rs)
+kernel order. The [cost functions](../crates/ebo-runtime/src/tensor/plan.rs)
 use dimensions, nonzero counts and the exact number of matching pairs.
 Work units are heuristic. Logical sparse layout uses two 32-bit coordinates
 and a 64-bit weight per entry plus row offsets for CSR. The estimate excludes
@@ -110,7 +110,7 @@ device transfers. Each timing includes conversion, execution and output
 construction, excluding the planner and verification. The small examples
 support correctness checks only. They do not predict accelerator performance.
 
-[Placement](../examples/compiler/placement.rdfx) makes a different choice.
+[Placement](../examples/compiler/placement.ebo) makes a different choice.
 `applyMany(A,T,[x,y])` compares dense `A @ (T @ x)` per vector against
 reusing `A @ T`. One vector costs 42 versus 64 scalar multiplies. Two cost
 84 versus 72. Both schedules execute on checked natural inputs. Caching
@@ -129,7 +129,7 @@ resource limits.
 
 ## Exact maps and approximate requests
 
-[Adjoint](../examples/math/adjoint.rdfx) uses exact Gaussian rationals.
+[Adjoint](../examples/math/adjoint.ebo) uses exact Gaussian rationals.
 In code with no default vocabulary an unbound `i` denotes the imaginary
 unit. An ordinary binding takes precedence. `inner(x,y)` conjugates the
 first argument. `adjoint(A)` conjugates and transposes. `pullback(A,y)`
@@ -148,7 +148,7 @@ budgets](solving.md). A positional `vec` retains its M5 positional meaning.
 
 `linearAlgebra(Float32)` and `linearAlgebra(Float64)` yield closed namespaces
 with `norm` for exact real vectors and scalar `add`. The
-[overview](../examples/names/overview.rdfx) passes this namespace through an
+[overview](../examples/names/overview.ebo) passes this namespace through an
 ordinary parameter. `Float32(x)` and `Float64(x)` explicitly round a scalar.
 Nonfinite results are errors. The proposed `std` namespace is still unbound.
 
@@ -159,5 +159,5 @@ converts the final bits back to a rational and uses
 `|candidate − reference| ≤ absolute + relative × |reference|`.
 Both nonnegative tolerances default to zero. Only a passing candidate appears
 in `accepted`. The certificate concerns that input alone. It supplies no
-reassociation law. The [cancellation example](../examples/compiler/plans.rdfx)
+reassociation law. The [cancellation example](../examples/compiler/plans.ebo)
 makes the one-unit loss in Float32 visible.

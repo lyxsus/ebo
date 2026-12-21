@@ -54,7 +54,7 @@ def sets(binary, folder):
             k = f"{mode}_{strategy}"
             src.append(f'{k}=represent(discover(limit,keys,edits:"{mode}"),strategy:"{strategy}").')
             src.append(f"batch_{k}=packIndex({k},rows).")
-    file = folder / "sets.rdfx"
+    file = folder / "sets.ebo"
     file.write_text("\n".join(src))
     result = run(binary, file)
     truth = [m.bit_count() <= 1 for m in range(16)]
@@ -94,13 +94,13 @@ def sets(binary, folder):
 
 
 def query(binary, folder):
-    # Generate all inputs as real RDFx snapshots, independently of the Rust
+    # Generate all inputs as real Ebo snapshots, independently of the Rust
     # domain ordering. The reported bit order differs from the M11 oracle.
     shutil.copytree(EXAMPLES / "queries", folder / "queries")
     shutil.copyfile(EXAMPLES / "review.ttl", folder / "review.ttl")
     (folder / "compiler").mkdir()
-    shutil.copyfile(EXAMPLES / "compiler/execute.rdfx", folder / "compiler/execute.rdfx")
-    src = [f":: = <{X}>.", 'lib=import("./compiler/execute.rdfx").', "ctx=lib::ctx."]
+    shutil.copyfile(EXAMPLES / "compiler/execute.ebo", folder / "compiler/execute.ebo")
+    src = [f":: = <{X}>.", 'lib=import("./compiler/execute.ebo").', "ctx=lib::ctx."]
     truth = [decision(m) for m in range(1 << len(BITS))]
     for start in range(0, 256, 32):
         states = [patch("ctx", START, m) for m in range(start, start + 32)]
@@ -109,7 +109,7 @@ def query(binary, folder):
         src.append(f'p_{mode}=represent(lib::decide,edits:"{mode}",copies:4096).')
         for start in range(0, 256, 32):
             src.append(f"b_{mode}_{start}=packIndex(p_{mode},rows{start}).")
-    file = folder / "query.rdfx"
+    file = folder / "query.ebo"
     file.write_text("\n".join(src))
     result = run(binary, file)
     for mode, ops in [("snapshot", [None]), ("mutable", [None, True, False])]:

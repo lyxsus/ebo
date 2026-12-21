@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 
 def run(binary: Path, folder: Path, statements: list[str]):
-    source = folder / "plan.rdfx"
+    source = folder / "plan.ebo"
     source.write_text("\n".join(statements))
     result = subprocess.run(
         [binary, "run", "--checked", "--json", source],

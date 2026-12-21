@@ -1,7 +1,7 @@
 {
-  "name": "rdfx",
-  "displayName": "RDFx",
-  "description": "RDFx type checks, graph evidence, validation, navigation and formatting from the Rust language server.",
+  "name": "ebo",
+  "displayName": "Ebo",
+  "description": "Ebo type checks, graph evidence, validation, navigation and formatting from the Rust language server.",
   "publisher": "lyxsus",
   "version": "0.1.0",
   "private": true,
@@ -11,27 +11,27 @@
   "contributes": {
     "languages": [
       {
-        "id": "rdfx",
-        "aliases": ["RDFx", "rdfx"],
-        "extensions": [".rdfx"],
+        "id": "ebo",
+        "aliases": ["Ebo", "ebo"],
+        "extensions": [".ebo"],
         "configuration": "./language-configuration.json"
       }
     ],
     "configuration": {
-      "title": "RDFx",
+      "title": "Ebo",
       "properties": {
-        "rdfx.graphAccess": {
+        "ebo.graphAccess": {
           "type": "string",
           "default": "off",
           "enum": ["off", "openDocuments"],
           "scope": "machine",
-          "description": "Evaluate RDFx using open RDFx and Turtle buffers in trusted workspaces for graph diagnostics, hovers and evidence links. Reload after changing this setting."
+          "description": "Evaluate Ebo using open Ebo and Turtle buffers in trusted workspaces for graph diagnostics, hovers and evidence links. Reload after changing this setting."
         },
-        "rdfx.serverPath": {
+        "ebo.serverPath": {
           "type": "string",
-          "default": "rdfx",
+          "default": "ebo",
           "scope": "machine",
-          "description": "Absolute path to the RDFx executable or rdfx to search PATH. Reload the window after changing this setting."
+          "description": "Absolute path to the Ebo executable or ebo to search PATH. Reload the window after changing this setting."
         }
       }
     }

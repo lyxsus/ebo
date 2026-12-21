@@ -1,0 +1,11 @@
+# Preserve origins on identical terms. Keep different IRIs separate.
+a = import("./people.ebo").
+b = import("./shadow.ebo").
+elsewhere:: = <https://example.org/elsewhere/>.
+same = mergeExports([a, b]).
+other = moduleOf("Researcher", elsewhere::Researcher).
+ambiguous = mergeExports([same, other]).
+origins = candidates(same, "Researcher").
+conflict = candidates(ambiguous, "Researcher").
+# Expect one term with two paths vs two terms. Unique lookup of the latter
+# must report both candidates, even in the presence of owl::sameAs.

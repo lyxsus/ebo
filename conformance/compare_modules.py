@@ -13,7 +13,7 @@ from test_namespaces import propagate
 
 def request(cli: Path, root: Path, command: str, *, incomplete=False):
     completed = subprocess.run(
-        [cli, command, "--json", str(root / "main.rdfx")],
+        [cli, command, "--json", str(root / "main.ebo")],
         cwd=root.parent,
         check=False,
         text=True,
@@ -28,8 +28,8 @@ def request(cli: Path, root: Path, command: str, *, incomplete=False):
 def namespaces(cli: Path, root: Path):
     # Batch the 27 independent local assignments as distinct names. An outer
     # module ensures even disconnected vertices appear in the link report.
-    paths = [root / f"m{i}.rdfx" for i in range(3)]
-    (root / "main.rdfx").write_text(
+    paths = [root / f"m{i}.ebo" for i in range(3)]
+    (root / "main.ebo").write_text(
         "".join(f'm{i} = import("./{p.name}").\n' for i, p in enumerate(paths))
     )
     links = [(i, j) for i in range(3) for j in range(3) if i != j]
@@ -38,7 +38,7 @@ def namespaces(cli: Path, root: Path):
     for mask in range(64):
         edges = [pair for bit, pair in enumerate(links) if mask & 1 << bit]
         for i, path in enumerate(paths):
-            lines = [f'm{j} = import("./m{j}.rdfx"). reexport(m{j}).' for a, j in edges if a == i]
+            lines = [f'm{j} = import("./m{j}.ebo"). reexport(m{j}).' for a, j in edges if a == i]
             lines.extend(f"x{k} = <urn:test:{s[i]}>." for k, s in enumerate(assignments) if s[i])
             path.write_text("\n".join(lines))
         modules = {
@@ -65,11 +65,11 @@ def witnesses(cli: Path, root: Path):
     # One reviewer, three possible works, three independent facts per work.
     # Compare all assignments as well as projected membership. Every call
     # reuses the same parameterized pattern in a separate lexical module.
-    (root / "lib.rdfx").write_text(
+    (root / "lib.ebo").write_text(
         ":: = <urn:t:>. onTopic(t) = pattern(?r, ?w) { ?w { author ?r; topic $t }. }."
     )
     prelude = """
-    :: = <urn:t:>. lib = import("./lib.rdfx").
+    :: = <urn:t:>. lib = import("./lib.ebo").
     a = lib::onTopic(graphs). b = lib::onTopic(logic).
     same = project(a & b, ?r).
     separate = project(a, ?r) & project(b, ?r).
@@ -96,7 +96,7 @@ def witnesses(cli: Path, root: Path):
                 name = f"{plan}{mask}"
                 lines.append(f"{name} = match(g{mask}, {plan}). why({name}, r: bo).")
                 cases[name] = expected
-        (root / "main.rdfx").write_text("\n".join(lines))
+        (root / "main.ebo").write_text("\n".join(lines))
         report = request(cli, root, "run")
         for (name, expected), why in zip(cases.items(), report["observations"], strict=True):
             rows = report["values"][name]
@@ -113,8 +113,8 @@ def witnesses(cli: Path, root: Path):
 
 def shortlist(cli: Path, root: Path):
     examples = Path(__file__).resolve().parent.parent / "examples" / "queries"
-    (root / "library.rdfx").write_bytes((examples / "library.rdfx").read_bytes())
-    src = (examples / "shortlist.rdfx").read_text(encoding="utf-8")
+    (root / "library.ebo").write_bytes((examples / "library.ebo").read_bytes())
+    src = (examples / "shortlist.ebo").read_text(encoding="utf-8")
     policy = src[src.index("colleague(p) =") : src.index("rows = match")]
     optional = (
         "q optedIn bo.",
@@ -133,7 +133,7 @@ def shortlist(cli: Path, root: Path):
         closed = ", ".join(
             name for name, yes in [("author", authors), ("employer", employers)] if yes
         )
-        lines = [':: = <https://example.org/review/>. lib = import("./library.rdfx").', policy]
+        lines = [':: = <https://example.org/review/>. lib = import("./library.ebo").', policy]
         expected = []
         for i, flags in enumerate(product((False, True), repeat=len(optional))):
             opted, typed, first, second, ada, ada_lab, bo_lab, self_author = flags
@@ -153,7 +153,7 @@ def shortlist(cli: Path, root: Path):
             else:
                 outcome = "present"
             expected.append(outcome)
-        (root / "main.rdfx").write_text("\n".join(lines))
+        (root / "main.ebo").write_text("\n".join(lines))
         report = request(cli, root, "run", incomplete="incomplete" in expected)
         for i, (want, obs) in enumerate(zip(expected, report["observations"], strict=True)):
             got = "present" if obs["present"] else obs["reason"]["kind"]

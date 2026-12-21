@@ -27,7 +27,7 @@ BITS = (
 START = sum(1 << i for i, t in enumerate(BITS) if t in FACTS)
 FIXED = set(FACTS) - set(BITS)
 HEADER = f""":: = <{X}>.
-policy = import("./queries/shortlist.rdfx").
+policy = import("./queries/shortlist.ebo").
 allowed = policy::eligible(q, 2).
 features = pattern(?r, ?t) {{ ?w {{ author ?r; topic ?t }}. }}.
 show(p, f) = rankCards(cards(p, q), f, [graphs, logic]).
@@ -200,7 +200,7 @@ def check_history(binary: Path, refs: list[Reference]):
     def ui(*args):
         return json.loads(subprocess.check_output([binary, "ui", *args], timeout=60))
 
-    file = EXAMPLES / "ui/live.rdfx"
+    file = EXAMPLES / "ui/live.ebo"
     model = EXAMPLES / "ui/ranker.json"
     replay = ui("replay", file, "history", "--live-ranker", model, Q, BO)["frames"]
     assert len(replay) == 6
@@ -252,10 +252,10 @@ def check_history(binary: Path, refs: list[Reference]):
 
 
 def compare(binary: Path, folder: Path):
-    for name in ("review.ttl", "rdfx.json", "queries/library.rdfx", "queries/shortlist.rdfx"):
+    for name in ("review.ttl", "ebo.json", "queries/library.ebo", "queries/shortlist.ebo"):
         (folder / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(EXAMPLES / name, folder / name)
-    path = folder / "live.rdfx"
+    path = folder / "live.ebo"
     refs = [reference(i) for i in range(1 << len(BITS))]
     check_history(binary, refs)
     totals = Counter()

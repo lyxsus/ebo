@@ -1,5 +1,0 @@
-[package]
-name = "rdfx-kernel"
-edition.workspace = true
-version.workspace = true
-publish.workspace = true

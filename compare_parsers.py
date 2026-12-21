@@ -1,4 +1,4 @@
-"""Replay the reference suite against a built RDFx binary. Compare acceptance, formatting and tree shape."""
+"""Replay the reference suite against a built Ebo binary. Compare acceptance, formatting and tree shape."""
 
 import argparse
 import subprocess
@@ -16,7 +16,7 @@ from grammar import parse
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("binary", help="Path to the built rdfx executable")
+    cli.add_argument("binary", help="Path to the built ebo executable")
     binary = cli.parse_args().binary
     counts = Counter()
 

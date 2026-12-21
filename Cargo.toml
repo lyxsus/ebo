@@ -1,18 +1,18 @@
 [workspace]
 members = [
-    "crates/rdfx-kernel",
-    "crates/rdfx-code",
-    "crates/rdfx-syntax",
-    "crates/rdfx-core",
-    "crates/rdfx-data",
-    "crates/rdfx-modules",
-    "crates/rdfx-analysis",
-    "crates/rdfx-runtime",
-    "crates/rdfx-lsp",
-    "crates/rdfx-cli",
+    "crates/ebo-kernel",
+    "crates/ebo-code",
+    "crates/ebo-syntax",
+    "crates/ebo-core",
+    "crates/ebo-data",
+    "crates/ebo-modules",
+    "crates/ebo-analysis",
+    "crates/ebo-runtime",
+    "crates/ebo-lsp",
+    "crates/ebo-cli",
     "conformance",
 ]
-default-members = ["crates/rdfx-cli"]
+default-members = ["crates/ebo-cli"]
 resolver = "3"
 
 [workspace.package]
@@ -21,15 +21,15 @@ version = "0.1.0"
 publish = false
 
 [workspace.dependencies]
-rdfx-code = { path = "crates/rdfx-code" }
-rdfx-kernel = { path = "crates/rdfx-kernel" }
-rdfx-syntax = { path = "crates/rdfx-syntax" }
-rdfx-core = { path = "crates/rdfx-core" }
-rdfx-data = { path = "crates/rdfx-data" }
-rdfx-modules = { path = "crates/rdfx-modules" }
-rdfx-analysis = { path = "crates/rdfx-analysis" }
-rdfx-runtime = { path = "crates/rdfx-runtime" }
-rdfx-lsp = { path = "crates/rdfx-lsp" }
+ebo-code = { path = "crates/ebo-code" }
+ebo-kernel = { path = "crates/ebo-kernel" }
+ebo-syntax = { path = "crates/ebo-syntax" }
+ebo-core = { path = "crates/ebo-core" }
+ebo-data = { path = "crates/ebo-data" }
+ebo-modules = { path = "crates/ebo-modules" }
+ebo-analysis = { path = "crates/ebo-analysis" }
+ebo-runtime = { path = "crates/ebo-runtime" }
+ebo-lsp = { path = "crates/ebo-lsp" }
 oxrdf = { version = "0.3.6", features = ["rdf-12"] }
 oxttl = { version = "0.2.6", features = ["rdf-12"] }
 serde_json = "1"

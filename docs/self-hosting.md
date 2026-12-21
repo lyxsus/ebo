@@ -1,6 +1,6 @@
 # Self-hosted analysis
 
-M18 moves two finite theories into ordinary, importable RDFx source. The
+M18 moves two finite theories into ordinary, importable Ebo source. The
 Rust reader resolves the shape of a scalar program and the generic rule
 engine searches for evidence. The [M16 checker](proofs.md) knows neither
 RDFS nor the meaning of addition. The native M4 reasoner and static checker
@@ -8,25 +8,25 @@ remain available as separate implementations.
 
 ```sh
 cargo build --locked
-target/debug/rdfx run --checked --json examples/logic/selfhost.rdfx
-target/debug/rdfx typecheck --self-hosted --json examples/logic/scalar.rdfx
-target/debug/rdfx run --json examples/logic/scalar.rdfx
+target/debug/ebo run --checked --json examples/logic/selfhost.ebo
+target/debug/ebo typecheck --self-hosted --json examples/logic/scalar.ebo
+target/debug/ebo run --json examples/logic/scalar.ebo
 ```
 
 ## RDFS
 
-[The RDFS module](../examples/logic/rdfs.rdfx) exports `subclass` and
+[The RDFS module](../examples/logic/rdfs.ebo) exports `subclass` and
 `closure` theories plus `infer(view)`. It implements the six positive rules
-of the existing RDFx RDFS profile for named IRIs. They cover inheritance,
+of the existing Ebo RDFS profile for named IRIs. They cover inheritance,
 domain, range, subproperty lifting and both transitive hierarchies.
 A predicate slot in a triple template can bind to a different property on
 each application. These rules require an assertion-only snapshot.
 
-The [example](../examples/logic/selfhost.rdfx) goes from a `wrote` statement
+The [example](../examples/logic/selfhost.ebo) goes from a `wrote` statement
 through the superproperty, domain and superclass to a Researcher judgment.
-`evidenceFor` retains the path. The [comparison](../crates/rdfx-runtime/tests/self_host.rs)
+`evidenceFor` retains the path. The [comparison](../crates/ebo-runtime/tests/self_host.rs)
 checks complete triple sets on all 256 subsets of eight varying assertions
-including a class cycle. RDFx does not claim full RDFS entailment, support
+including a class cycle. Ebo does not claim full RDFS entailment, support
 for literal-valued triples in this profile or the entire OWL rule table.
 
 ## Syntax as data
@@ -41,7 +41,7 @@ variables, duplicate definitions, unsupported operators and missing names
 fail explicitly. The reader admits up to 64 KiB and 256 expression nodes
 within the usual parser depth limit.
 
-`reflect(tree)` returns an IRI graph using `urn:rdfx:syntax:`. Node names
+`reflect(tree)` returns an IRI graph using `urn:ebo:syntax:`. Node names
 include the source digest and occurrence index. The document links to its
 `root`, also available from `syntaxRoot(tree)`. Each node has a `kind`.
 Literals expose their `value` as an integer or Boolean IRI. Binary nodes
@@ -52,7 +52,7 @@ added by the reader.
 
 ## Type judgments
 
-[The typing module](../examples/logic/types.rdfx) derives `type` and
+[The typing module](../examples/logic/types.ebo) derives `type` and
 `error` facts. It supports nested expressions and shared references.
 Both numeric operators need integer operands. An invalid Boolean operand
 derives `ExpectedInt` and propagates through references and enclosing
@@ -66,5 +66,5 @@ reports the type of the final observation, the definition types, node
 statuses, source offsets and a proof for an error when available, otherwise
 for the supported result. Exit 0 requires every node to have a type. Exit 1
 indicates a refuted or unknown judgment. Malformed or unsupported input
-exits 2. The default native checker still runs for general RDFx programs.
+exits 2. The default native checker still runs for general Ebo programs.
 Native static analysis can defer operations outside the cases compared.

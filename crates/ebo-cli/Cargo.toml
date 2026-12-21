@@ -1,0 +1,25 @@
+[package]
+name = "ebo-cli"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ebo-code.workspace = true
+oxrdf.workspace = true
+ebo-analysis.workspace = true
+ebo-core.workspace = true
+ebo-data.workspace = true
+ebo-lsp.workspace = true
+ebo-runtime.workspace = true
+ebo-syntax.workspace = true
+ebo-modules.workspace = true
+url = "2"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+tempfile = "3"
+
+[[bin]]
+name = "ebo"
+path = "src/main.rs"

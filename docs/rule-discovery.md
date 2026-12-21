@@ -2,12 +2,12 @@
 
 ```sh
 cargo build --locked
-target/debug/rdfx run --checked --json examples/logic/discovery.rdfx
-target/debug/rdfx run --select plan examples/logic/discovery.rdfx
-cargo test --locked -p rdfx-runtime --test rule_discovery
+target/debug/ebo run --checked --json examples/logic/discovery.ebo
+target/debug/ebo run --select plan examples/logic/discovery.ebo
+cargo test --locked -p ebo-runtime --test rule_discovery
 ```
 
-[The example](../examples/logic/discovery.rdfx) supplies a base theory,
+[The example](../examples/logic/discovery.ebo) supplies a base theory,
 training graph and four path templates. One predicate labels positive pairs.
 Every training edge has a perfectly correlated distractor. Names change in
 the held graph and the distractor predicates now point to a false answer.
@@ -70,7 +70,7 @@ a base rule. The three new shortcuts reduce the example's productive rounds
 from five to four but increase search probes from 96 to 309. The measurement
 counts index lookups and candidate inspections only.
 
-[Tests](../crates/rdfx-runtime/tests/rule_discovery.rs) cover 64 directed
+[Tests](../crates/ebo-runtime/tests/rule_discovery.rs) cover 64 directed
 graphs on three classes and four additional graphs. The first application
 round produces 68 of 158 expected membership pairs with the original policy
 and 157 with the plan. Closure recovers all 158. Every explanation replays

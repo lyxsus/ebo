@@ -1,0 +1,48 @@
+:: = <urn:learn:>.
+schema = import("./rdfs.ebo").
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+
+projectType = rule([[?x, rdf::type, ?c]], [?x, member, ?c]).
+base = theory([schema::inherit, projectType]).
+
+# Every example has a perfectly correlated distractor at each edge.
+training = snapshot(graph {
+    u0: A { alias A; label A }.
+    u1: A { alias A; label B }.
+    u2: A { alias A; label C }.
+    u3: A { alias A; label D }.
+    A { rdfs::subClassOf B; near B }.
+    B { rdfs::subClassOf C; near C }.
+    C { rdfs::subClassOf D; near D }.
+}).
+templates = [
+    rule([[?x, ?p, ?a]], [?x, member, ?a]),
+    rule([[?x, ?p, ?a], [?a, ?q, ?b]], [?x, member, ?b]),
+    rule([[?x, ?p, ?a], [?a, ?q, ?b], [?b, ?r, ?c]], [?x, member, ?c]),
+    rule([[?x, ?p, ?a], [?a, ?q, ?b], [?b, ?r, ?c], [?c, ?s, ?d]], [?x, member, ?d])
+].
+search = discoverRules(base, training, label, templates).
+plan = extend(base, search).
+
+# Reuse only proved rules. The base theory covers the longer path.
+held = snapshot(graph {
+    z: P { alias Bogus }.
+    P { rdfs::subClassOf Q; near Bogus }.
+    Q rdfs::subClassOf R.
+    R rdfs::subClassOf S.
+    S rdfs::subClassOf T.
+}).
+slow = derive(held, base).
+fast = derive(held, plan).
+agree = isomorphic(conclusions(slow), conclusions(fast)).
+expected = [z, member, S].
+proof = evidenceFor(fast, expected).
+checked = verifyEvidence(held, base, expected, proof).
+fallback = evidenceFor(fast, [z, member, T]).
+distractor = evidenceFor(fast, [z, member, Bogus]).
+
+falseRule = rule([[?x, alias, ?a]], [?x, member, ?a]).
+refuted = proveRule(base, falseRule).
+limited = proveRule(base, falseRule, budget: 0).
+# Expect 30 proposals, 4 proofs including 1 existing rule, 3 shortcuts.

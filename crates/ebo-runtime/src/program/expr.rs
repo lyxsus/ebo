@@ -1,0 +1,325 @@
+use super::{Engine, Env, Value, names::same};
+use crate::{
+    algebra::{Operator, Plan},
+    view::Data,
+};
+use ebo_core::{Located, lower_body};
+use ebo_data::Dataset;
+use ebo_modules::{Result, string};
+use ebo_syntax::{Diagnostic, Kind, Node};
+use std::{collections::HashMap, rc::Rc};
+
+impl Engine<'_> {
+    fn constant(&mut self, env: &Env, node: &Node) -> Result<crate::Ground> {
+        if matches!(node.kind(), Kind::Literal | Kind::Triple) {
+            let mut names = HashMap::new();
+            for reference in node.descendants().filter(|n| n.kind() == Kind::Reference) {
+                names.insert(reference.text_range(), self.rdf(env, &reference)?);
+            }
+            return Dataset::constant(node, names).map(Into::into).map_err(|d| {
+                self.program
+                    .module(self.module_of(env.instance))
+                    .source
+                    .diagnostic(d)
+            });
+        }
+        if node.kind() == Kind::Reference && node.first_token().unwrap().kind() == Kind::Capture {
+            let v = self.reference(env, node, node.first_token().unwrap().text(), true)?;
+            return v
+                .as_ground()
+                .ok_or_else(|| self.error(env, node, "R002", "capture requires an RDF term"));
+        }
+        self.rdf(env, node).map(crate::Ground::Iri)
+    }
+
+    pub(super) fn expression(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        let first = node.first_token().unwrap();
+        match node.kind() {
+            Kind::Reference if first.kind() == Kind::Var => Ok(Value::Residual(
+                crate::exact::Expr::variable(first.text(), self.site(env, node)),
+            )),
+            Kind::Reference if first.kind() == Kind::Blank => Err(self.error(
+                env,
+                node,
+                "R002",
+                "blank labels belong to a single graph. Use a logical variable",
+            )),
+            Kind::Reference => self.reference(env, node, first.text(), false),
+            Kind::Import => {
+                let m = self.program.module(self.module_of(env.instance));
+                Ok(Value::Module(m.imports[&node.text_range()]))
+            }
+            Kind::Lookup => {
+                let ns = self.reference(env, node, first.text(), false)?;
+                let key = self.eval(env, &node.first_child().unwrap())?;
+                let Value::String(name) = key else {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "M007",
+                        "dynamic selection requires a string key",
+                    ));
+                };
+                if name.is_empty() || name.contains("::") {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "M007",
+                        "select one nonempty member at a time",
+                    ));
+                }
+                self.member(env, node, ns, &name)
+            }
+            Kind::Triple => self.constant(env, node).map(Value::Term),
+            Kind::Literal if first.kind() == Kind::Localized || node.first_child().is_some() => {
+                self.constant(env, node).map(Value::Term)
+            }
+            Kind::Literal => match first.kind() {
+                Kind::Bool => Ok(Value::Bool(first.text() == "true")),
+                Kind::Number => crate::exact::parse_number(first.text())
+                    .map(Value::from_atom)
+                    .map_err(|e| self.math_error(env, node, e)),
+                _ => string(node).map(Value::String).ok_or_else(|| {
+                    self.error(
+                        env,
+                        node,
+                        "R001",
+                        "expected a plain string in this expression",
+                    )
+                }),
+            },
+            Kind::List => node
+                .children()
+                .map(|v| self.eval(env, &v))
+                .collect::<Result<_>>()
+                .map(Value::List),
+            Kind::Group => self.eval(env, &node.first_child().unwrap()),
+            Kind::Graph => self.graph(env, &node.first_child().unwrap()),
+            Kind::Structure => self.type_expr(env, node).map(Value::Type),
+            Kind::Pattern
+                if node
+                    .children()
+                    .any(|n| !matches!(n.kind(), Kind::Fact | Kind::Output)) =>
+            {
+                self.constraint_pattern(env, node)
+            }
+            Kind::Pattern => {
+                let mut problem = None;
+                let result = lower_body(node, |n| match self.constant(env, n) {
+                    Ok(value) => Ok(Located {
+                        value,
+                        range: n.text_range(),
+                    }),
+                    Err(e) => {
+                        let d = Diagnostic {
+                            code: e.code,
+                            range: n.text_range(),
+                            message: e.message.clone(),
+                        };
+                        problem = Some(e);
+                        Err(d)
+                    }
+                });
+                let pattern = result.map_err(|d| {
+                    problem.unwrap_or_else(|| {
+                        self.program
+                            .module(self.module_of(env.instance))
+                            .source
+                            .diagnostic(d)
+                    })
+                })?;
+                let contracts = self.contracts(env, node, &pattern)?;
+                Ok(Value::Pattern(Plan::typed_leaf(
+                    pattern,
+                    self.site(env, node),
+                    contracts,
+                )))
+            }
+            Kind::Call => self.call(env, node),
+            Kind::Lambda => Ok(Value::Lambda(Rc::new(super::Lambda {
+                frame: env.clone(),
+                syntax: node.clone(),
+            }))),
+            Kind::Unary => {
+                let v = self.eval(env, &node.first_child().unwrap())?;
+                let op = match first.kind() {
+                    Kind::Bang => crate::exact::Op::Not,
+                    Kind::Minus => crate::exact::Op::Neg,
+                    _ => crate::exact::Op::Pos,
+                };
+                self.math_op(env, node, op, &[v])
+            }
+            Kind::Binary => {
+                let op = node
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| !matches!(t.kind(), Kind::Space | Kind::Comment))
+                    .unwrap();
+                if op.kind() == Kind::Arrow
+                    || (matches!(op.kind(), Kind::Amp | Kind::Pipe)
+                        && node
+                            .children()
+                            .any(|part| self.primitive(env, &part).is_some()))
+                {
+                    return self.type_expr(env, node).map(Value::Type);
+                }
+                if op.text() == "<:" {
+                    let a = self.type_expr(env, &node.first_child().unwrap())?;
+                    let b = self.type_expr(env, &node.last_child().unwrap())?;
+                    return a
+                        .subtype(&b)
+                        .map(Value::Bool)
+                        .map_err(|f| self.fault(env, node, f));
+                }
+                let left = self.eval(env, &node.first_child().unwrap())?;
+                let rhs = node.last_child().unwrap();
+                let gate = matches!(op.kind(), Kind::Amp | Kind::Pipe | Kind::Implies);
+                match (&left, op.kind()) {
+                    (Value::Bool(false), Kind::Amp) => return Ok(Value::Bool(false)),
+                    (Value::Bool(false), Kind::Implies) if self.demand == super::Demand::Law => (),
+                    (Value::Bool(true), Kind::Pipe) | (Value::Bool(false), Kind::Implies) => {
+                        return Ok(Value::Bool(true));
+                    }
+                    _ => (),
+                }
+                let right = if op.kind() == Kind::In {
+                    self.domain_arg(env, &rhs)?
+                } else if gate && matches!(left, Value::Residual(_)) {
+                    self.branch(env, &rhs)?
+                } else {
+                    self.eval(env, &rhs)?
+                };
+                if op.kind() == Kind::At
+                    && let (Value::Tensor(a), Value::Tensor(b)) = (&left, &right)
+                {
+                    if a.algebra() != b.algebra() {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "A001",
+                            "@ requires equal element algebras. Convert explicitly",
+                        ));
+                    }
+                    return a
+                        .contract(b, a.algebra(), crate::tensor::Permission::Exact)
+                        .map(|t| Value::Tensor(t.into()))
+                        .map_err(|e| self.fault(env, node, e));
+                }
+                if (matches!(
+                    op.kind(),
+                    Kind::In
+                        | Kind::Range
+                        | Kind::At
+                        | Kind::Implies
+                        | Kind::Star
+                        | Kind::Slash
+                        | Kind::Caret
+                        | Kind::Plus
+                ) || matches!(left, Value::Residual(_) | Value::Exact(_) | Value::Fixed(_))
+                    || matches!(
+                        right,
+                        Value::Residual(_) | Value::Exact(_) | Value::Fixed(_)
+                    )
+                    || super::numeric::floating(&left)
+                    || super::numeric::floating(&right)
+                    || (matches!(left, Value::Integer(_)) && matches!(right, Value::Integer(_)))
+                    || (matches!(left, Value::Bool(_)) && gate)
+                    || (op.kind() == Kind::Compare && !matches!(op.text(), "==" | "!=")))
+                    && let Some(operation) = crate::exact::binary(op.text())
+                {
+                    return self.math_op(env, node, operation, &[left, right]);
+                }
+                let invalid = || {
+                    self.error(
+                        env,
+                        node,
+                        "P001",
+                        format!(
+                            "unsupported operation {} {} {}",
+                            left.kind(),
+                            op.text(),
+                            right.kind()
+                        ),
+                    )
+                };
+                if op.kind() == Kind::Compare && matches!(op.text(), "==" | "!=") {
+                    if matches!(left, Value::Function(..) | Value::Partial(_))
+                        && matches!(right, Value::Function(..) | Value::Partial(_))
+                    {
+                        return self.finite_equality(env, node, &left, &right, op.text() == "==");
+                    }
+                    return Ok(Value::Bool(same(&left, &right) == (op.text() == "==")));
+                }
+                let operator = match op.kind() {
+                    Kind::Amp => Operator::Join,
+                    Kind::Pipe => Operator::Union,
+                    Kind::Minus => Operator::Minus,
+                    _ => return Err(invalid()),
+                };
+                let err = |text| self.error(env, node, "P001", text);
+                match (&left, &right) {
+                    (Value::Type(_) | Value::Iri(_), Value::Type(_) | Value::Iri(_))
+                        if operator != Operator::Minus =>
+                    {
+                        let a = self.as_type(env, node, left)?.into();
+                        let b = self.as_type(env, node, right)?.into();
+                        let ty = if operator == Operator::Union {
+                            crate::types::Type::Either(a, b)
+                        } else {
+                            crate::types::Type::Both(a, b)
+                        };
+                        ty.bounded()
+                            .map(Value::Type)
+                            .map_err(|f| self.fault(env, node, f))
+                    }
+                    (Value::Pattern(l), Value::Pattern(r)) => l
+                        .clone()
+                        .combine(operator, r.clone())
+                        .map(Value::Pattern)
+                        .map_err(err),
+                    (Value::Rows(l), Value::Rows(r)) => l
+                        .combine(operator, r)
+                        .map(|v| Value::Rows(Rc::new(v)))
+                        .map_err(err),
+                    (Value::Graph(l), Value::Graph(r)) if operator == Operator::Union => {
+                        l.union(r).map(|v| Value::Graph(Rc::new(v))).map_err(err)
+                    }
+                    (Value::Graph(l), Value::Graph(r)) if operator == Operator::Minus => l
+                        .difference(r)
+                        .map(|v| Value::Graph(Rc::new(v)))
+                        .map_err(err),
+                    _ => Err(invalid()),
+                }
+            }
+            _ => Err(self.error(
+                env,
+                node,
+                "R001",
+                format!("unsupported expression {:?}", node.kind()),
+            )),
+        }
+    }
+
+    pub(super) fn graph(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        let module = self.program.module(self.module_of(env.instance));
+        let mut names = HashMap::new();
+        for statement in node
+            .children()
+            .filter(|n| matches!(n.kind(), Kind::Fact | Kind::NamedGraph))
+        {
+            for reference in statement
+                .descendants()
+                .filter(|n| n.kind() == Kind::Reference)
+            {
+                if reference.first_token().unwrap().kind() != Kind::Blank {
+                    names.insert(reference.text_range(), self.rdf(env, &reference)?);
+                }
+            }
+        }
+        let body = (node.kind() == Kind::GraphBody).then(|| node.text_range());
+        let dataset = Dataset::from_program(&module.parse, body, names)
+            .map_err(|d| module.source.diagnostic(d))?;
+        let source = format!("{}@{}", self.site(env, node), module.digest);
+        Ok(self.own_graph(env, Data::new(source, dataset)))
+    }
+}

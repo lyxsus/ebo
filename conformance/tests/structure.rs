@@ -1,5 +1,5 @@
 //! Check what lowering can safely read from the real frontend.
-use rdfx_syntax::{
+use ebo_syntax::{
     Entry, Kind, Node,
     ast::{Fact, Field, Pattern, Reference},
     parse,
@@ -20,7 +20,7 @@ fn has_colon(node: &Node) -> bool {
 
 #[test]
 fn review_has_ordered_outputs_three_body_variables_and_five_conditions() {
-    let example = include_str!("../../examples/review.rdfx");
+    let example = include_str!("../../examples/review.ebo");
     for private in ["?t", "?თემა"] {
         let source = example.replace("?t", private);
         let p = pattern(&source);
