@@ -88,8 +88,19 @@ impl Relation {
         algebra: Algebra,
         permission: Permission,
     ) -> Result<Self> {
+        let (left, right, _) = Self::factors(view, plan, rows, cols)?;
+        left.contract(&right, algebra, permission)
+    }
+
+    pub(crate) fn factors(
+        view: &View,
+        plan: &Plan,
+        rows: Axis,
+        cols: Axis,
+    ) -> Result<(Self, Self, String)> {
         let query = Query::compile(plan, &[])?;
-        let [(a, reverse_a), (b, reverse_b)] = shape(&query, plan.columns.len())?;
+        let edges = shape(&query, plan.columns.len())?;
+        let [(a, reverse_a), (b, reverse_b)] = edges;
         let mut via = BTreeSet::new();
         for key in rows.keys() {
             let (s, o, index) = if reverse_a {
@@ -107,6 +118,8 @@ impl Relation {
         let via = Axis::new("private", via.into_iter().collect(), view.identity())?;
         let left = incidence(view, a, reverse_a, rows, via.clone())?;
         let right = incidence(view, b, reverse_b, via, cols)?;
-        left.contract(&right, algebra, permission)
+        // Preserve the ordered predicates and edge directions of this
+        // contraction, independent of the spelling of its private variable.
+        Ok((left, right, crate::execution::digest(&edges)))
     }
 }

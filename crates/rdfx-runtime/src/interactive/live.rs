@@ -11,6 +11,7 @@ use std::{
 pub struct LiveRanker {
     template: Model,
     allowed: BTreeSet<String>,
+    runner: Option<crate::neural::device::Runner>,
     // Only the last successfully computed eligible batch is retained.
     previous: RefCell<BTreeMap<String, (Vec<u64>, f64)>>,
 }
@@ -32,8 +33,15 @@ impl LiveRanker {
         Ok(Self {
             template,
             allowed,
+            runner: None,
             previous: Default::default(),
         })
+    }
+
+    pub fn with_device(mut self, runner: crate::neural::device::Runner) -> Self {
+        self.previous = Default::default();
+        self.runner = Some(runner);
+        self
     }
 
     pub fn bind(&self, cards: &Cards) -> Result<Model> {
@@ -68,7 +76,20 @@ impl LiveRanker {
     /// Within this immutable pointwise scorer, each score depends on the
     /// row, one fixed multiplier and the frozen parameters. No response
     /// packet or backward tape can cross the snapshot boundary.
-    pub(super) fn score(&self, model: &Model, input: &Frame) -> Result<(Frame, usize)> {
+    pub(super) fn score(
+        &self,
+        model: &Model,
+        input: &Frame,
+        reuse: bool,
+    ) -> Result<(Frame, usize, Option<usize>)> {
+        if !reuse {
+            let scores = if let Some(runner) = &self.runner {
+                runner.exact_scores(model, input)?
+            } else {
+                model.forward(input, Execution::Full)?.scores().clone()
+            };
+            return Ok((scores, model.expected.dimensions[0], self.last_receipt()));
+        }
         let header = model.score_header(input)?;
         let mut values = vec![0.0; header.dimensions[0]];
         let mut changed = Vec::new();
@@ -95,14 +116,27 @@ impl LiveRanker {
             h.dimensions[0] = changed.len();
             h.mask = vec![true; changed.len()];
             let frame = Frame::new(h.clone(), batch)?;
-            let tape = part.forward(&frame, Execution::Full)?;
-            for (&i, &score) in changed.iter().zip(tape.scores().values()) {
+            let prediction = if let Some(runner) = &self.runner {
+                runner.exact_scores(&part, &frame)?
+            } else {
+                part.forward(&frame, Execution::Full)?.scores().clone()
+            };
+            for (&i, &score) in changed.iter().zip(prediction.values()) {
                 values[i] = score;
                 current.get_mut(&keys[i]).unwrap().1 = score;
             }
         }
         let scores = Frame::new(header, values)?;
         self.previous.replace(current);
-        Ok((scores, changed.len()))
+        let receipt = if changed.is_empty() {
+            None
+        } else {
+            self.last_receipt()
+        };
+        Ok((scores, changed.len(), receipt))
+    }
+
+    fn last_receipt(&self) -> Option<usize> {
+        self.runner.as_ref()?.last_receipt()
     }
 }

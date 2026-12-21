@@ -34,6 +34,8 @@ h3{font-size:11px;letter-spacing:1.5px;color:var(--mute);text-transform:uppercas
 #rejected{border-top:1px solid var(--line);padding-top:16px;margin-top:20px}
 #excluded{display:grid;gap:6px}#excluded button{display:grid;gap:2px;text-align:left;min-width:0;overflow-wrap:anywhere}
 #excluded small,#work{color:var(--mute);font-size:13px}#work{margin-top:5px}
+#rank,#batchLabel{overflow-wrap:anywhere}
+#batchLabel{font-size:13px;font-weight:550;color:var(--green)}
 #excluded [aria-pressed=true]{border-color:#aa692d;background:#fff5e9}
 dl{margin:15px 0 0;font-size:13px}
 dt{color:var(--mute);font-weight:550;margin-top:12px}
@@ -55,6 +57,7 @@ footer{font-size:13px;color:var(--mute);padding:18px 0 36px}
 <div role="status" id="change"></div>
 <div class="grid">
 <section><h3 id="label">View</h3><h2 id="count"></h2><p id="rank"></p><p id="work"></p><div id="rows"></div>
+<details id="batch" hidden><summary id="batchLabel">Scoring receipt</summary><pre id="receipt"></pre></details>
 <div id="rejected" hidden><h3>Outside the shortlist</h3><div id="excluded"></div></div></section>
 <aside><h3>Inspect</h3><h2 id="selected"></h2><p id="decision"></p><div id="facts"></div><dl id="fields"></dl>
 <details id="proof"><summary>Supporting evidence</summary><pre id="witness"></pre></details></aside>
@@ -128,6 +131,15 @@ function draw(){
   if(revision.rankWork){
     const work=revision.rankWork;
     $("work").textContent+=($("work").textContent?" · ":"")+"Rows scored "+work.evaluated+" · Reused "+work.reused;
+    if(data.device&&!work.evaluated)$("work").textContent+=" · No device call";
+  }
+  const batch=data.device?.[revision.deviceBatch];
+  $("batch").hidden=!batch;
+  $("receipt").textContent=batch?pretty(batch):"";
+  if(batch){
+    const kind=batch.fallback?"CPU fallback":batch.device;
+    const comparison=batch.actual==="metal"?" · "+(batch.maxAbsError===0?"Exact match":"Max error "+batch.maxAbsError):"";
+    $("batchLabel").textContent="Scoring receipt "+(revision.deviceBatch+1)+" · "+kind+comparison;
   }
   if(data.revisions&&cursor&&f.sequence===frames[cursor-1].sequence)$("work").textContent="Same revision · No reevaluation";
   const active=document.activeElement.dataset.row;

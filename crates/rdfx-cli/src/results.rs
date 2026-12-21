@@ -143,6 +143,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Shard(vs) => {
             json!({"kind":"shard","pairs":vs.iter().map(|(x,y)|[exact::number(x),exact::number(y)]).collect::<Vec<_>>()})
         }
+        Value::Training(step) => step.report(),
         Value::TrainingCheck(report) => json!(report.as_ref()),
         Value::Linear(dtype, op) => json!({"kind":"linear","dtype":dtype,"operation":op.name()}),
         Value::DotCheck(d) => json!({"kind":"dotCheck","dtype":d.precision,"candidate":d.candidate,
@@ -186,6 +187,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Watch(w) => watch(w),
         Value::Cards(c) => json!(c.render()),
         Value::Selection(c, k) => c.select(k).expect("validated selection"),
+        Value::Preview(v) => v.report().clone(),
         Value::Interaction(v) | Value::Discovery(v) => json!(v.as_ref()),
         Value::PoolPlan(p) => p.report().clone(),
         Value::PoolRun(e) => e.report().clone(),
@@ -412,6 +414,12 @@ impl Render<'_> {
 
     fn describe(&self, text: &mut String, name: &str, value: &Value) {
         match value {
+            Value::Training(step) => writeln!(
+                text,
+                "{name} · loss {} → {} · learning rate {} · {}",
+                step.before, step.after, step.rate, step.model.expected.revision
+            )
+            .unwrap(),
             Value::Watch(w) => {
                 let delta = w.changes();
                 write!(text, "{name} · {} watch · {} keys · {} witnesses · +{} −{} · proof changes {} · rejection changes {}",
@@ -667,6 +675,7 @@ impl Render<'_> {
             Value::Execution(e) => self.discovery(text, name, &e.report()),
             Value::CountPlan(p) => self.discovery(text, name, &p.summary()),
             Value::Discovery(r) => self.discovery(text, name, r),
+            Value::Preview(p) => self.discovery(text, name, p.report()),
             Value::Tensor(t) => tensor::describe(text, name, t),
             Value::Pattern(p) => {
                 writeln!(text, "{name} = pattern({})", p.columns.join(", ")).unwrap()
@@ -713,7 +722,12 @@ fn unproven(v: &Value) -> bool {
     }
 }
 
-pub fn emit(program: &Program, report: &Report, json: bool) -> Result<bool, String> {
+pub fn emit(
+    program: &Program,
+    report: &Report,
+    json: bool,
+    receipts: Option<&[Json]>,
+) -> Result<bool, String> {
     let text = if json {
         let values: BTreeMap<_, _> = report
             .values
@@ -722,6 +736,9 @@ pub fn emit(program: &Program, report: &Report, json: bool) -> Result<bool, Stri
             .collect();
         let observations: Vec<_> = report.observations.iter().map(json_value).collect();
         let mut doc = json!({"values":values,"observations":observations});
+        if let Some(receipts) = receipts {
+            doc["device"] = json!(receipts);
+        }
         if !report.reductions.is_empty() {
             doc["reductions"] = exact::reductions(&report.reductions)
         }
@@ -736,6 +753,22 @@ pub fn emit(program: &Program, report: &Report, json: bool) -> Result<bool, Stri
         };
         for (name, v) in &report.values {
             render.describe(&mut text, name, v);
+        }
+        if let Some(receipts) = receipts {
+            for r in receipts {
+                writeln!(
+                    text,
+                    "  {} · {} · {} · max error {}",
+                    r["actual"].as_str().unwrap_or("?"),
+                    r["device"].as_str().unwrap_or("?"),
+                    r["passes"],
+                    r["maxAbsError"]
+                )
+                .unwrap();
+                if let Some(reason) = r["fallback"].as_str() {
+                    writeln!(text, "    fallback · {reason}").unwrap();
+                }
+            }
         }
         // The explicit why block will render its traces in context.
         let explained: HashSet<_> = report

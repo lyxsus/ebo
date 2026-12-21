@@ -7,7 +7,7 @@ use crate::{
     execution::{QueryPlan, digest},
 };
 pub use peer::{Command, Fragment, Shard};
-pub use schedule::{Checkpoint, Coordinator, Dispatch, Event, Grant};
+pub use schedule::{Checkpoint, Coordinator, Dispatch, Event, Grant, Preview};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::{

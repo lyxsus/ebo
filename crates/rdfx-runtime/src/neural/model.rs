@@ -206,9 +206,22 @@ impl Model {
         Ok(h)
     }
     pub fn score_header(&self, input: &Frame) -> Result<Header> {
+        self.bound_score_header(input, None)
+    }
+    pub(super) fn bound_score_header(
+        &self,
+        input: &Frame,
+        graph: Option<(&str, &str)>,
+    ) -> Result<Header> {
         input.header().require(&self.expected)?;
         let binding = format!("{}:{}", self.identity()?, input.encode()?.id());
-        self.reply(Role::Scores, content_id(binding.as_bytes()))
+        let parent = match graph {
+            Some((revision, edges)) => {
+                crate::execution::digest(&("rdfx/counts/v1", binding, revision, edges))
+            }
+            None => content_id(binding.as_bytes()),
+        };
+        self.reply(Role::Scores, parent)
     }
     pub fn cotangent_header(&self, scores: &Frame) -> Result<Header> {
         if scores.header().role != Role::Scores {

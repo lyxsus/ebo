@@ -1,6 +1,7 @@
 //! Versioned, inert tensor messages. Reading a frame never runs a model,
 //! follows a route or asserts a fact. Authority belongs to the receiving host.
 pub mod attention;
+pub mod device;
 mod frame;
 mod math;
 mod model;

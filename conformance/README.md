@@ -376,3 +376,18 @@ replays receive orders and restarts the actual local process coordinator.
 ```sh
 uv run --locked --group conformance python -m conformance.compare_distributed target/release/rdfx
 ```
+
+## M15 acceptance
+
+The [device comparison](compare_device.py) checks 37 input and model
+combinations, a three-step fit, six replay frames and three worker
+runs of the [integrated example](../examples/compiler/pipeline.rdfx).
+The oracle intersects named sets of works and differentiates the
+pointwise model in Python. The portable run uses CPU. Add
+`--device metal` to the command below to require actual hardware,
+including the scoring batches behind the live view. See the
+[device guide](../docs/accelerator.md) for bounds and failure modes.
+
+```sh
+uv run --locked --group conformance python -m conformance.compare_device target/release/rdfx
+```

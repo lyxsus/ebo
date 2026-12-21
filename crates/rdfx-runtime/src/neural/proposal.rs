@@ -36,6 +36,16 @@ impl Model {
         predicate: &str,
         object: &str,
     ) -> Result<Proposal> {
+        self.propose_on(input, subject, predicate, object, None)
+    }
+    pub(crate) fn propose_on(
+        &self,
+        input: &Frame,
+        subject: &str,
+        predicate: &str,
+        object: &str,
+        device: Option<&super::device::Runner>,
+    ) -> Result<Proposal> {
         input.header().require(&self.expected)?;
         iri(predicate)?;
         iri(object)?;
@@ -46,7 +56,12 @@ impl Model {
         if !self.expected.mask[row] {
             return Err(denied("cannot propose from a masked row"));
         }
-        let result = self.forward(input, Execution::Full)?;
+        // A proposal ID commits to the response bits. As with ranking, a
+        // small numerical discrepancy can change an observable decision.
+        let scores = match device {
+            Some(runner) => runner.exact_scores(self, input)?,
+            None => self.forward(input, Execution::Full)?.scores().clone(),
+        };
         let h = input.header();
         Ok(Proposal {
             statement: [subject.into(), predicate.into(), object.into()],
@@ -56,8 +71,8 @@ impl Model {
             revision: h.revision.clone(),
             query: h.query.clone(),
             draw: h.draw.clone(),
-            response: result.scores().encode()?.id(),
-            score: result.scores().values()[row],
+            response: scores.encode()?.id(),
+            score: scores.values()[row],
         })
     }
 }

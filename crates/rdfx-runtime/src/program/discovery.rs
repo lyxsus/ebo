@@ -10,6 +10,20 @@ use rdfx_modules::Program;
 use rdfx_syntax::{Kind, Node};
 use std::collections::BTreeMap;
 
+fn resolved(answer: &Answer) -> Result<Value> {
+    Ok(match answer {
+        Answer::Member(v) => Value::Bool(*v),
+        Answer::Witnesses(v) => Value::Integer(*v as i64),
+        Answer::Decision(v) => Value::String(v.clone()),
+        Answer::Unknown { missing } => {
+            return Err(format!(
+                "incomplete observation requires {}",
+                missing.join(", ")
+            ));
+        }
+    })
+}
+
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "place" => (2, &["replicas", "failures", "budget"]),
@@ -407,7 +421,13 @@ impl Engine<'_> {
                     } else {
                         vec![]
                     };
-                    plan.preview(view, offline)?
+                    return Ok(Value::Preview(plan.simulate(view, offline)?.into()));
+                }
+                ("answer", [Value::Preview(p)]) => {
+                    return resolved(
+                        p.answer()
+                            .ok_or("placement preview has no complete answer")?,
+                    );
                 }
                 ("discover", [f, Value::List(keys)]) => {
                     return self.count_plan(env, node, f, keys, &opts);
@@ -488,24 +508,9 @@ impl Engine<'_> {
                     return Ok(Value::Bool(plan.verify(view, run)?));
                 }
                 ("answer", [Value::Execution(run)]) => {
-                    return Ok(match run.answer() {
-                        Some(Answer::Member(v)) => Value::Bool(*v),
-                        Some(Answer::Witnesses(v)) => Value::Integer(*v as i64),
-                        Some(Answer::Decision(v)) => Value::String(v.clone()),
-                        Some(Answer::Unknown { missing }) => {
-                            return Err(format!(
-                                "incomplete observation requires {}",
-                                missing.join(", ")
-                            ));
-                        }
-                        None => {
-                            return Err(format!(
-                                "{}: {}",
-                                run.status(),
-                                run.reason().unwrap_or("no answer")
-                            ));
-                        }
-                    });
+                    return resolved(run.answer().ok_or_else(|| {
+                        format!("{}: {}", run.status(), run.reason().unwrap_or("no answer"))
+                    })?);
                 }
                 ("checkCut", [Value::List(rows)]) => {
                     let mut table = vec![];

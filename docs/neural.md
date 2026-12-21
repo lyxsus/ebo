@@ -367,3 +367,5 @@ numerical failures, `N004` denied operations and `N005` transport errors.
 This profile implements finite local inference and first derivatives.
 Distributed model scheduling, arbitrary training graphs, accelerator
 execution and general automatic representation discovery remain outside M8.
+The later [M15 runner](accelerator.md) adds local GPU execution and
+immutable parameter updates behind an explicit host choice.

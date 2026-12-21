@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M14 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M15 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -30,6 +30,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M12 · Executable plans | [Guide](docs/execution.md), [source](examples/compiler/execute.rdfx), [comparison](conformance/compare_execution.py) | Finite inputs, local immutable snapshots, forward exact weights |
 | M13 · Representation discovery | [Guide](docs/representation.md), [source](examples/compiler/retain.rdfx), [comparison](conformance/compare_representation.py) | Finite sets and query observers with up to eight variable positions |
 | M14 · Distributed execution | [Guide](docs/distributed.md), [source](examples/compiler/distributed.rdfx), [comparison](conformance/compare_distributed.py) | Local processes, immutable reads, bounded replicas and journal replay |
+| M15 · Accelerator execution | [Guide](docs/accelerator.md), [source](examples/neural/device.rdfx), [comparison](conformance/compare_device.py) | Optional macOS Metal, Float32 pointwise models and an independent full CPU check |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -52,6 +53,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M12](#m12--executable-plans) | M10, M11 | Executable read policies and exact pooling with a checked fallback |
 | [M13](#m13--representation-discovery) | M10, M12 | Observable sets, minimal state, physical layouts and packed updates |
 | [M14](#m14--distributed-execution) | M12, M13 | Placement and read-only workers with durable progress |
+| [M15](#m15--accelerator-execution) | M7, M8, M11, M14 | Checked sparse GPU execution, gradients, immutable updates and ranked views |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -70,6 +72,8 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 - **M3** — `doc` renders linked signatures. The [server](crates/rdfx-lsp/src/navigation.rs) uses resolved scopes for completion, definitions, references and conservative rename. [Tests](crates/rdfx-cli/tests/lsp.rs) cover RDF identity, shadowing and sibling importers.
 - **M4** — `typecheck` and the [editor](crates/rdfx-lsp/src/semantics.rs) share graph-free analysis. [Opt-in graph access](editors/vscode/README.md#inspect-graph-evidence) adds inferred types, obligations, validation reports and proof links in hover and code actions. See [diagnostics and repairs](docs/reasoning.md#diagnostics-and-repairs).
 - **M5** — opt-in hovers explain reductions, outstanding guards, counterexamples, solution families and the edges supporting a least fixed point. The [solver comparison](conformance/compare_solving.py) replays exact certificates independently.
+
+- **M11–M15** — inspect live explanations, chosen reads, retained states and placement previews in open buffers. The editor and CLI [report potential model calls](docs/accelerator.md#train-without-writing-the-model) and their host requirements. The replay inspector links each scored batch to its device receipt.
 
 ## M1 · One explained query
 
@@ -254,6 +258,20 @@ an explicit host with a revision and live grants.
 **Exit.** Replay all bounded worlds and receive orders. Restart between
 fragments, lose a worker and compare the completed result with the
 reference. Detect mixed revisions, revoked access and damaged history.
+
+## M15 · Accelerator execution
+
+[Score a graph and update its model](docs/accelerator.md). Preserve the
+private paper identity through contraction, bind reverse execution to
+the actual score receipt and compare the device outputs to a separate
+CPU evaluator. Require exact scores for ranking and proposals.
+
+**Exit.** Check sparse and dense inputs, masked draws, gradients and
+three successive updates. Report the device actually used. Refuse a
+stale score axis or absent return grant. The [end-to-end
+program](examples/compiler/pipeline.rdfx) agrees across the execution
+tree, stored register, placement preview, worker processes and live
+view at each of the first three snapshots.
 
 ## Decisions to revisit
 

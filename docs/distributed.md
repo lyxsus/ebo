@@ -43,7 +43,10 @@ request cost and price per bit. Bit zero is the first triple in the M12
 contract. A site mask describes a proposed placement. The CLI requires
 a separate grant for every assigned bit. `preview` is an in-memory
 calculation over a local view. Neither source evaluation nor the language
-server starts processes or creates a checkpoint.
+server starts processes or creates a checkpoint. The [combined
+example](../examples/compiler/pipeline.rdfx) uses `answer(preview(...))`
+to read a typed scalar from the simulation. An incomplete result keeps
+its explanation and fails scalar extraction.
 
 The optimizer fixes the verified read tree and collects the frequency of
 each batch over all input assignments. It enumerates capacity-feasible

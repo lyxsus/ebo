@@ -432,3 +432,16 @@ Round-local fragments and loss events form a bounded replay log. The
 host owns process launch, timeout, failure injection and atomic prefix
 publication. Recovery reconstructs the same coordinator from validated
 history. The pure preview and editor have no transport effects.
+
+## M15 · Accelerator execution
+
+The [device runner](accelerator.md) is installed by the host before
+evaluation. A graph call lowers the two-edge pattern to two sparse
+incidence relations. The CPU oracle uses M7 natural contraction and M8
+full evaluation. The Metal command buffer intersects sorted private
+indices and carries features, activations and derivatives between
+kernels. An immutable training value retains the batch and the next
+model revision. Each continuation checks the new score receipt and the
+current host grant. The language server shows call requirements without
+installing a model. A view links to the exact batch that scored it,
+independently of its graph digest and of the reference rebuild.

@@ -31,6 +31,10 @@ and their source locations. Dropping `--html` writes a JSON replay with
 concise reasons. The recorded selection and the row being inspected are
 independent.
 
+For [scoring receipts](accelerator.md), put `--device auto` immediately
+after `--live-ranker "$model"`. The inspector distinguishes a Metal batch,
+a CPU fallback and a frame where all remaining scores were reused.
+
 | Step | Graph edit | Order and scores | Bo's decision | Rows evaluated / reused |
 | --- | --- | --- | --- | --- |
 | 0 | Load | Eli 0, Bo −1 | b1 matches graphs and logic, b2 matches logic | 2 / 0 |

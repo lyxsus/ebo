@@ -110,6 +110,9 @@ Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or
 - [Replacement](compiler/replacement.rdfx) finds an edit that distinguishes two currently valid records.
 - [Observations](compiler/observations.rdfx) derives state counts and linear dimensions from the operations a consumer may perform.
 - [Rank](compiler/rank.rdfx) needs 64 deterministic states and 42 linear coordinates. Two mixtures with identical marginals give opposite answers.
+- [One policy end to end](compiler/pipeline.rdfx) compares the compiled plan, edit-aware index, worker placement and ranked live view across the same graph edits.
+- [Graph scoring and training](neural/device.rdfx) runs a sparse contraction, checks the model and takes an authorized in-memory gradient step.
+- [Repeated updates](neural/fit.rdfx) trains on the same graph for three steps, binding labels to the new score receipt each time.
 - [Merge weights](neural/merge.rdfx) executes a discovered exact pooling rule and checks the direct calculation.
 - [Distribute reads](compiler/distributed.rdfx) places a checked policy across three workers. A separate [host grant](compiler/workers.json) allows local process execution.
 - [Represent sets](compiler/represent.rdfx) chooses a data layout from observations and edits. [Retain a decision](compiler/retain.rdfx) separates two identical decisions with one change.

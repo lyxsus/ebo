@@ -442,3 +442,83 @@ fn live_policy_hovers_track_rejections_and_link_nested_witnesses_in_open_buffers
         }));
     }
 }
+
+#[test]
+fn editor_exposes_read_plans_index_and_local_preview_only_with_opt_in() {
+    let uri = "file:///closed/discovery.rdfx";
+    let src = r#":: = <urn:rev:>.
+g=graph { q optedIn bo. }.
+s=snapshot(g).
+p=pattern(?r) { q optedIn ?r. }.
+reads=compileQuery(s,p,[bo],varying:g).
+layout=represent(reads,edits:"mutable").
+stored=buildIndex(layout,s).
+placement=place(reads,[[east,1,1,1,1]]).
+result=preview(placement,s).
+resolved=answer(result)."#;
+    let hover = |id: u32, line: u32| json!({"id":id,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":line,"character":1}}});
+    for mode in ["off", "openDocuments"] {
+        let output = exchange([
+            json!({"id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"graphAccess":mode}}}),
+            json!({"method":"initialized","params":{}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"rdfx","text":src}}}),
+            hover(2, 4),
+            hover(3, 5),
+            hover(4, 6),
+            hover(5, 7),
+            hover(6, 8),
+            json!({"id":7,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ]);
+        for (id, term) in [
+            (2, "2 worlds"),
+            (3, "2 states"),
+            (4, "true"),
+            (5, "host permission required"),
+            (6, "Local preview"),
+            (6, "true"),
+        ] {
+            let result = output.iter().find(|v| v["id"] == id).unwrap()["result"].to_string();
+            assert_eq!(
+                result.contains(term),
+                mode == "openDocuments",
+                "{id} {mode} {result}"
+            );
+        }
+    }
+}
+
+#[test]
+fn host_call_hovers_require_no_scorer_or_backward_authority() {
+    let uri = "file:///closed/learn.rdfx";
+    let text = r#":: = <urn:rev:>.
+ctx = snapshot(graph {w {author bo;topic graphs}.}).
+p = pattern(?r,?t){?w {author ?r;topic ?t}.}.
+pred = scoreGraph(ctx,p,s7).
+labels = keyed(keys(pred),[1]).
+step = trainGraph(ctx,p,s7,labels,1/32)."#;
+    for mode in ["off", "openDocuments"] {
+        let hover = |id: u32, line: u32| json!({"id":id,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":line,"character":9}}});
+        let output = exchange([
+            json!({"id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"graphAccess":mode}}}),
+            json!({"method":"initialized","params":{}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"rdfx","text":text}}}),
+            hover(2, 3),
+            hover(3, 5),
+            json!({"id":4,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ]);
+        assert!(
+            output[1]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            "{output:?}"
+        );
+        for (id, reverse) in [(2, false), (3, true)] {
+            let result = output.iter().find(|v| v["id"] == id).unwrap()["result"].to_string();
+            assert!(result.contains("--model"), "{result}");
+            assert_eq!(result.contains("--allow-backward"), reverse);
+        }
+    }
+}

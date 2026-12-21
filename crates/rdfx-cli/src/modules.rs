@@ -1,6 +1,7 @@
 use crate::{host::Host, results, write_stdout};
 use rdfx_analysis::Analysis;
 use rdfx_modules::{BindingId, KindOfBinding, Program};
+use rdfx_runtime::neural::device::{Device, Runner};
 use rdfx_runtime::{program::Engine, types::Type};
 use serde_json::{Value, json};
 use std::fmt::Write;
@@ -22,9 +23,19 @@ pub fn single_request(analysis: &Analysis) -> bool {
     })
 }
 
+pub(super) fn device(name: &str) -> Result<Device, String> {
+    match name {
+        "auto" => Ok(Device::Auto),
+        "metal" => Ok(Device::Metal),
+        "cpu" => Ok(Device::Cpu),
+        _ => Err("expected cpu, auto or metal".into()),
+    }
+}
+
 #[derive(Default)]
 pub struct Execution {
     pub strict: bool,
+    pub device: Option<Device>,
     pub model: Option<String>,
     pub live: bool,
     pub backward: Option<String>,
@@ -59,6 +70,12 @@ pub fn execute(
     }
     let mut reader = |from: &str, req: &str| host.graph(from, req);
     let mut engine = Engine::new(&program, &mut reader);
+    let device = execution.device.map(Runner::new);
+    if let Some(runner) = &device {
+        engine = engine
+            .with_device(runner.clone())
+            .map_err(|e| e.to_string())?;
+    }
     if let Some(config) = execution.model {
         let model = crate::neural::model(&config)?;
         let grant = execution
@@ -78,7 +95,13 @@ pub fn execute(
     } else {
         engine.run(select)
     } {
-        Ok(report) => results::emit(&program, &report, json),
+        Ok(report) => {
+            let receipts = device.as_ref().map(Runner::take_receipts);
+            if let Some(runner) = &device {
+                runner.check().map_err(|e| e.to_string())?;
+            }
+            results::emit(&program, &report, json, receipts.as_deref())
+        }
         Err(e) => {
             eprintln!("{e}");
             Ok(false)
@@ -103,18 +126,31 @@ fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
             .iter()
             .map(|(_, d)| json!({"site":d.site,"code":d.code,"message":d.message}))
             .collect();
-        writeln!(
-            text,
-            "{}",
-            json!({"ok":ok,"bindings":types,"deferred":deferred,"diagnostics":diagnostics})
-        )
-        .unwrap();
+        let mut report =
+            json!({"ok":ok,"bindings":types,"deferred":deferred,"diagnostics":diagnostics});
+        if !result.host_calls.is_empty() {
+            report["hostCalls"] = Value::Array(result.host_calls.iter().map(|call|
+                json!({"site":site(&call.site),"operation":call.operation,"backward":call.backward,
+                       "requirement":call.requirement()})
+            ).collect());
+        }
+        writeln!(text, "{report}").unwrap();
     } else {
         for (id, sort) in &result.bindings {
             writeln!(text, "{} · {sort}", program.signature(*id)).unwrap();
         }
         for (s, msg) in &result.deferred {
             writeln!(text, "{} · deferred · {msg}", site(s)).unwrap();
+        }
+        for call in &result.host_calls {
+            writeln!(
+                text,
+                "{} · {} {}",
+                site(&call.site),
+                call.operation,
+                call.requirement()
+            )
+            .unwrap();
         }
         for (_, diag) in &result.diagnostics {
             eprintln!("{diag}")

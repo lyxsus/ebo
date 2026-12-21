@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Accelerator execution](docs/accelerator.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -15,7 +15,10 @@ CPU plans against a reference. It can send keyed neural frames to a separate
 process and check both predictions and gradients. Its local view inspector
 follows selection, evidence and pending actions across graph edits.
 The full reviewer policy can update one group at a time and rescore
-only the eligible rows whose inputs changed.
+only the eligible rows whose inputs changed. The [combined example](examples/compiler/pipeline.rdfx)
+compares one decision across a query plan, a mutable index, read-only
+workers and a ranked view. A macOS Metal backend can compute sparse
+counts, scores, gradients and parameter updates with a full CPU check.
 It can derive a finite summary from a consumer, check the update laws and
 show the shortest edit separating two inputs. It also ships an offline
 frontend, formatter and language server. The independent
@@ -233,6 +236,26 @@ Use `target/release/rdfx run --checked examples/compiler/distributed.rdfx`
 to inspect a three-worker placement. [Run the local processes](docs/distributed.md)
 to interrupt a read, recover the remaining fragments and verify the result.
 
+## Accelerator execution
+
+Run the [combined policy](examples/compiler/pipeline.rdfx) across
+the query plan, stored index, worker placement and live view. Compare it
+with the [training example](examples/neural/device.rdfx), which scores
+a graph, computes gradients and produces an immutable model update.
+
+```sh
+cargo build --release --locked
+target/release/rdfx run --checked --live-ranker examples/ui/ranker.json \
+  --device auto examples/compiler/pipeline.rdfx
+target/release/rdfx run --checked --model examples/neural/scorer.json \
+  --allow-backward https://example.org/review/backward7 \
+  --device auto examples/neural/fit.rdfx
+```
+
+Use `--device metal` on macOS to require GPU execution for these
+operations. The [M15 guide](docs/accelerator.md) covers receipts, scope,
+the independent CPU check and the browser replay.
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five
@@ -383,7 +406,9 @@ optional. Run these commands from the RDFx checkout.
 
 ```sh
 cargo build --locked
+cargo build --locked --release
 uv run --locked --group conformance python -m conformance.request
+uv run --locked --group conformance python -m conformance.compare_datasets target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
@@ -397,6 +422,7 @@ uv run --locked --group conformance python -m conformance.compare_live target/de
 uv run --locked --group conformance python -m conformance.compare_execution target/release/rdfx
 uv run --locked --group conformance python -m conformance.compare_representation target/release/rdfx
 uv run --locked --group conformance python -m conformance.compare_distributed target/release/rdfx
+uv run --locked --group conformance python -m conformance.compare_device target/release/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

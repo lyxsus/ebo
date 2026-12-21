@@ -2,7 +2,7 @@
 //! reproduce a partial batch. Recovery replays it under a new host grant.
 use super::{Command, Deployment, Fragment, Json, Result, Shard, digest, json};
 use crate::{
-    execution::{Access, Reply, Request, Session, Step, revision},
+    execution::{Access, Answer, Reply, Request, Session, Step, revision},
     view::View,
 };
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,23 @@ pub enum Dispatch {
     Done(Json),
 }
 
+/// A pure placement result. Preserve the typed observation independently
+/// of its serialized explanation, including an unknown or absent answer.
+#[derive(Debug)]
+pub struct Preview {
+    report: Json,
+    answer: Option<Answer>,
+}
+
+impl Preview {
+    pub fn report(&self) -> &Json {
+        &self.report
+    }
+    pub fn answer(&self) -> Option<&Answer> {
+        self.answer.as_ref()
+    }
+}
+
 pub struct Coordinator<'a> {
     plan: &'a Deployment,
     view: &'a View,
@@ -84,7 +101,7 @@ pub struct Coordinator<'a> {
     answered: usize,
     values: usize,
     cost: u64,
-    done: Option<Json>,
+    done: Option<(Json, Option<Answer>)>,
 }
 
 impl Deployment {
@@ -158,6 +175,10 @@ impl Deployment {
 
     /// Pure in-process preview. No transport or grants escape this call.
     pub fn preview(&self, view: &View, offline: Vec<String>) -> Result<Json> {
+        Ok(self.simulate(view, offline)?.report)
+    }
+
+    pub fn simulate(&self, view: &View, offline: Vec<String>) -> Result<Preview> {
         let host = Grant {
             grants: self
                 .sites
@@ -171,9 +192,10 @@ impl Deployment {
         loop {
             match job.dispatch()? {
                 Dispatch::Done(result) => {
-                    return Ok(
-                        json!({"domain":"preview","result":result,"progress":job.checkpoint(),"cost":job.cost()}),
-                    );
+                    return Ok(Preview {
+                        report: json!({"domain":"preview","result":result,"progress":job.checkpoint(),"cost":job.cost()}),
+                        answer: job.answer().cloned(),
+                    });
                 }
                 Dispatch::Send(requests) => {
                     for req in requests {
@@ -187,6 +209,9 @@ impl Deployment {
 }
 
 impl Coordinator<'_> {
+    pub fn answer(&self) -> Option<&Answer> {
+        self.done.as_ref()?.1.as_ref()
+    }
     pub fn checkpoint(&self) -> &Checkpoint {
         &self.checkpoint
     }
@@ -209,7 +234,7 @@ impl Coordinator<'_> {
     }
 
     pub fn dispatch(&mut self) -> Result<Dispatch> {
-        if let Some(done) = &self.done {
+        if let Some((done, _)) = &self.done {
             return Ok(Dispatch::Done(done.clone()));
         }
         if !self.pending.is_empty() {
@@ -219,7 +244,7 @@ impl Coordinator<'_> {
             match self.session.poll()? {
                 Step::Done(exec) => {
                     let report = exec.report();
-                    self.done = Some(report.clone());
+                    self.done = Some((report.clone(), exec.answer().cloned()));
                     return Ok(Dispatch::Done(report));
                 }
                 Step::Read(req) => self.current = Some(req),
@@ -237,7 +262,7 @@ impl Coordinator<'_> {
                 };
                 let report = json!({"status":if reference.is_some(){"fallback"}else{"residual"},
                     "plan":req.plan,"revision":req.revision,"reason":reason,"unavailable":remaining,"answer":reference});
-                self.done = Some(report.clone());
+                self.done = Some((report.clone(), reference));
                 return Ok(Dispatch::Done(report));
             }
         };

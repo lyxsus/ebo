@@ -16,6 +16,24 @@ pub struct Analysis {
     pub bindings: Vec<(BindingId, Sort)>,
     pub diagnostics: Vec<(Site, Problem)>,
     pub deferred: Vec<(Site, String)>,
+    /// Potential scorer calls in linked declarations. A branch can remain
+    /// unevaluated and a higher-order value can reveal more calls at runtime.
+    pub host_calls: Vec<HostCall>,
+}
+
+pub struct HostCall {
+    pub site: Site,
+    pub operation: String,
+    pub backward: bool,
+}
+impl HostCall {
+    pub fn requirement(&self) -> &'static str {
+        if self.backward {
+            "needs --model, the forward score axis and a matching --allow-backward grant"
+        } else {
+            "needs --model and a matching feature contract"
+        }
+    }
 }
 
 struct Checker<'a> {
@@ -343,7 +361,7 @@ impl Checker<'_> {
                     "enumerate" => "List",
                     "size" => "Int",
                     "place" => "Deployment",
-                    "preview" => "Discovery",
+                    "preview" => "Preview",
                     "compileQuery" => "QueryPlan",
                     "execute" => "Execution",
                     "verifyExecution" => "Bool",
@@ -373,7 +391,10 @@ impl Checker<'_> {
                     | "anyOver" | "asNat" => "Tensor",
                     "applyMany" => "Placement",
                     "frame" | "scoreFrame" | "featureGradients" | "parameterGradients" => "Frame",
-                    "framePullback" => "Backward",
+                    "framePullback" | "graphPullback" => "Backward",
+                    "trainFrame" | "trainGraph" | "continueTraining" => "Training",
+                    "updatedScores" | "scoreGraph" => "Frame",
+                    "lossBefore" | "lossAfter" => "Float",
                     "propose" => "Graph",
                     "linearAlgebra" => "Namespace",
                     "Float32" | "Float64" => "Float",
@@ -781,6 +802,17 @@ impl Checker<'_> {
         if matches!(name, "watch" | "advance") {
             self.watch_source(m, &pos[usize::from(name == "advance")], args);
         }
+        let backward = matches!(
+            name,
+            "framePullback" | "graphPullback" | "trainFrame" | "trainGraph" | "continueTraining"
+        );
+        if backward || matches!(name, "scoreFrame" | "scoreGraph" | "propose") {
+            self.report.host_calls.push(HostCall {
+                site: site(m, &n.first_child().unwrap()),
+                operation: name.into(),
+                backward,
+            });
+        }
         if name == "atLeast" && (!seen.contains("by") || !seen.contains("distinct")) {
             self.diagnostic(m, n, "P001", "atLeast requires by and distinct".into());
         }
@@ -800,7 +832,27 @@ impl Checker<'_> {
             "frame" => &[&["Graph"]],
             "scoreFrame" => &[&["Frame"]],
             "framePullback" => &[&["Frame"], &["Keyed"]],
-            "featureGradients" | "parameterGradients" => &[&["Backward"]],
+            "featureGradients" | "parameterGradients" => &[&["Backward", "Training"]],
+            "scoreGraph" => &[&["Snapshot"], &["Pattern"], &["IRI"]],
+            "graphPullback" => &[&["Snapshot"], &["Pattern"], &["IRI"], &["Keyed"]],
+            "trainGraph" => &[
+                &["Snapshot"],
+                &["Pattern"],
+                &["IRI"],
+                &["Keyed"],
+                &["Int", "Rational", "Float", "Decimal"],
+            ],
+            "trainFrame" => &[
+                &["Frame"],
+                &["Keyed"],
+                &["Int", "Rational", "Float", "Decimal"],
+            ],
+            "continueTraining" => &[
+                &["Training"],
+                &["Keyed"],
+                &["Int", "Rational", "Float", "Decimal"],
+            ],
+            "updatedScores" | "lossBefore" | "lossAfter" => &[&["Training"]],
             "propose" => &[&["Frame"], &["IRI"], &["IRI"], &["IRI"]],
             "align" => &[&["Keyed", "Tensor"], &["Axis"]],
             "checkDot" => &[&["Keyed"], &["Keyed"]],
@@ -828,7 +880,7 @@ impl Checker<'_> {
             "preview" => &[&["Deployment"], &["Snapshot"]],
             "execute" => &[&["QueryPlan"], &["Snapshot"]],
             "verifyExecution" => &[&["QueryPlan"], &["Snapshot"], &["Execution"]],
-            "answer" => &[&["Execution", "PoolRun", "Index"]],
+            "answer" => &[&["Execution", "PoolRun", "Index", "Preview"]],
             "represent" => &[&["List", "CountPlan", "QueryPlan"]],
             "buildIndex" => &[&["Representation"], &["List", "Snapshot"]],
             "verifyIndex" => &[&["Index"], &["List", "Snapshot"]],

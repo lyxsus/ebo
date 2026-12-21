@@ -19,7 +19,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--select name] [--model MODEL [--allow-backward ROUTE] | --live-ranker MODEL] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange compare PIN TRANSCRIPT PROGRAM\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--complete IRI ...] [--shapes FILE] [--verify]\n       rdfx neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       rdfx neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       rdfx neural attention POOL\n       rdfx neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       rdfx neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       rdfx cluster <run|resume> FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]\n       rdfx cluster audit FILE DEPLOYMENT | cluster worker\n       rdfx plan audit FILE PLAN VIEW | plan replay FILE PLAN VIEW SCRIPT [--readable MASK] [--allow-reference]\n       rdfx ui [--html] replay FILE HISTORY [--model MODEL | --live-ranker MODEL] [KEY_IRI ...]\n       rdfx ui [--html] inspect FILE [GRAPH_IRI ...]\n       rdfx ui [--html] trace DATA PROGRAM POLICY SCRIPT [--permit ID ...] [--live-ranker MODEL --features PATTERN]\n       rdfx lsp";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--device cpu|auto|metal] [--select name] [--model MODEL [--allow-backward ROUTE] | --live-ranker MODEL] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange compare PIN TRANSCRIPT PROGRAM\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--complete IRI ...] [--shapes FILE] [--verify]\n       rdfx neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       rdfx neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       rdfx neural attention POOL\n       rdfx neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       rdfx neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       rdfx cluster <run|resume> FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]\n       rdfx cluster audit FILE DEPLOYMENT | cluster worker\n       rdfx plan audit FILE PLAN VIEW | plan replay FILE PLAN VIEW SCRIPT [--readable MASK] [--allow-reference]\n       rdfx ui [--html] replay FILE HISTORY [--model MODEL | --live-ranker MODEL [--device cpu|auto|metal]] [KEY_IRI ...]\n       rdfx ui [--html] inspect FILE [GRAPH_IRI ...]\n       rdfx ui [--html] trace DATA PROGRAM POLICY SCRIPT [--permit ID ...] [--live-ranker MODEL --features PATTERN]\n       rdfx lsp";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -77,6 +77,9 @@ fn run() -> Result<bool, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if modules && !json => json = true,
+            "--device" if command == "run" && execution.device.is_none() => {
+                execution.device = Some(modules::device(&args.next().ok_or(USAGE)?)?);
+            }
             "--checked" if command == "run" && !execution.strict => execution.strict = true,
             "--model" | "--live-ranker" if command == "run" && execution.model.is_none() => {
                 execution.live = arg == "--live-ranker";
@@ -132,6 +135,9 @@ fn run() -> Result<bool, String> {
     } else {
         None
     };
+    if execution.device.is_some() && execution.model.is_none() {
+        return Err("--device requires --model or --live-ranker".into());
+    }
     if execution.backward.is_some() && (execution.model.is_none() || execution.live) {
         return Err("--allow-backward requires --model".into());
     }

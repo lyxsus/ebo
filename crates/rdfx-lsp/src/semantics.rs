@@ -195,6 +195,19 @@ impl Session {
         };
         let info = static_check::analyze(&program);
         let mut items = Vec::new();
+        for call in &info.host_calls {
+            if call.site.module == 0 {
+                items.push(Insight::new(
+                    range(file, call.site.range),
+                    format!(
+                        "{} {}\nThe editor never invokes a model.",
+                        call.operation,
+                        call.requirement()
+                    ),
+                    None,
+                ));
+            }
+        }
         for (id, kind) in info.bindings {
             let binding = program.binding(id);
             if binding.owner == 0 {
@@ -244,6 +257,9 @@ impl Session {
             Ok(Source::new(uri.as_str(), doc.analysis(&uri).source()))
         };
         match Engine::new(&program, &mut reader).run(None) {
+            // Host grants are intentionally absent in this process. A
+            // missing scorer is an execution requirement, not a type error.
+            Err(problem) if problem.code == "N004" && !info.host_calls.is_empty() => (),
             Err(problem) => {
                 if let Some(span) = at(file, uri, &problem.site) {
                     let mut hint = Insight::new(span, problem.message, Some(problem.code));
@@ -572,8 +588,35 @@ impl Editor<'_> {
                 self.items.push(Insight::new(span, text, None));
             }
             Output::Deployment(plan) => {
-                self.items.push(Insight::new(span,format!("Placement · {} sites · {} candidates · optimal {}\nAssignments {:?} · host permission required",plan.sites().len(),plan.report()["tested"],plan.report()["optimal"],plan.assignments()),None));
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "Placement · {} sites · {} candidates · optimal {}\nAssignments {:?} · host permission required",
+                        plan.sites().len(), plan.report()["tested"], plan.report()["optimal"], plan.assignments()
+                    ),None
+                ));
             }
+            Output::Preview(p) => {
+                let result = &p.report()["result"];
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "Local preview · {} · cost {}\n{}",
+                        result["status"].as_str().unwrap_or("unresolved"),
+                        p.report()["cost"],
+                        result["answer"]
+                    ),
+                    None,
+                ));
+            }
+            Output::Training(step) => self.items.push(Insight::new(
+                span,
+                format!(
+                    "Local training step · loss {} → {}\nRevision {}",
+                    step.before, step.after, step.model.expected.revision
+                ),
+                None,
+            )),
             Output::QueryPlan(p) => {
                 let report = p.report();
                 let status = report["status"].as_str().unwrap_or("unknown");

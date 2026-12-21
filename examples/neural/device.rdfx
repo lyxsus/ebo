@@ -1,0 +1,20 @@
+# Use the review scorer and grant its backward7 route on the command line.
+:: = <https://example.org/review/>.
+ctx = snapshot(load("../review.ttl"), infer: subclass).
+features = pattern(?r, ?t) {
+    ?w { author ?r; topic ?t }.
+}.
+prediction = scoreGraph(ctx, features, s7).
+scores = values(prediction).
+upstream = keyed(keys(prediction), [1, 2, 3, 4]).
+back = graphPullback(ctx, features, s7, upstream).
+dx = values(featureGradients(back)).
+dw = values(parameterGradients(back)).
+
+# One immutable update. Labels live on the prediction's ordered reviewer axis.
+targets = keyed(keys(prediction), [2, 1, 1, 1]).
+step = trainGraph(ctx, features, s7, targets, 1 / 32).
+losses = [lossBefore(step), lossAfter(step)].
+updated = values(updatedScores(step)).
+# Expect scores 5, 3, 3, 3 and parameter cotangents 10, 11, 10.
+# Training uses a different upstream vector, the derivative of half squared error.

@@ -45,6 +45,7 @@ pub struct Cards {
     features: Option<(Plan, Vec<Ground>)>,
     input: Option<Rc<Frame>>,
     evaluated: usize,
+    batch: Option<usize>,
     watch: Option<Rc<Watch>>,
     feature_watch: Option<Rc<Watch>>,
 }
@@ -104,6 +105,7 @@ impl Cards {
             features: None,
             input: None,
             evaluated: 0,
+            batch: None,
             watch,
             feature_watch: None,
         })
@@ -122,6 +124,11 @@ impl Cards {
     }
     pub fn ranker_input(&self) -> Option<&Frame> {
         self.input.as_deref()
+    }
+    /// Index in the current run's device log. Reused rows produce no
+    /// dispatch. Multiple occurrences can have the same snapshot digest.
+    pub fn device_batch(&self) -> Option<usize> {
+        self.batch
     }
     pub fn watch(&self) -> Option<&Watch> {
         self.watch.as_deref()
@@ -152,7 +159,7 @@ impl Cards {
         )?;
         let reference = Self::new(fresh.into(), self.policy.clone(), self.scope.clone())?;
         let fresh = match &self.features {
-            Some((plan, keys)) => reference.score(ranker, plan, keys.clone(), None),
+            Some((plan, keys)) => reference.score_impl(ranker, plan, keys.clone(), None, true),
             None => reference,
         };
         if self.input != fresh.input {
@@ -242,6 +249,7 @@ impl Cards {
         next.features = Some(request.features.clone());
         next.input = Some(Rc::new(request.input.clone()));
         next.evaluated = request.input.header().dimensions[0];
+        next.batch = None;
         next.feature_watch = None;
         let by_key: std::collections::BTreeMap<_, _> = scores.header().axes[0]
             .iter()
@@ -298,6 +306,16 @@ impl Cards {
         columns: Vec<Ground>,
         watch: Option<&Watch>,
     ) -> Self {
+        self.score_impl(ranker, features, columns, watch, false)
+    }
+    fn score_impl(
+        &self,
+        ranker: Option<Ranker<'_>>,
+        features: &Plan,
+        columns: Vec<Ground>,
+        watch: Option<&Watch>,
+        reference: bool,
+    ) -> Self {
         let outcome = (|| {
             let bound;
             let model = match ranker.ok_or_else(|| err("no ranker supplied"))? {
@@ -308,10 +326,14 @@ impl Cards {
                 }
             };
             let request = self.prepare_with(model, features, columns.clone(), watch)?;
-            if let (Some(Ranker::Live(host)), Some(_)) = (ranker, watch) {
-                let (scores, evaluated) = host.score(model, request.input())?;
+            if let Some(Ranker::Live(host)) = ranker
+                && !reference
+            {
+                let (scores, evaluated, batch) =
+                    host.score(model, request.input(), watch.is_some())?;
                 let mut result = self.ranked(&request, &scores)?;
                 result.evaluated = evaluated;
+                result.batch = batch;
                 Ok(result)
             } else {
                 // Rebuilds and pinned models always take the full path.
@@ -322,6 +344,7 @@ impl Cards {
         let mut result = outcome.unwrap_or_else(|e| {
             let mut next = self.clone();
             next.input = None;
+            next.batch = None;
             next.feature_watch = None;
             next.render.items.sort_by(|a, b| a.key.cmp(&b.key));
             for (i, v) in next.render.items.iter_mut().enumerate() {

@@ -27,6 +27,10 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
     Some(match name {
         "frame" | "scoreFrame" | "featureGradients" | "parameterGradients" => (1, &[]),
         "framePullback" => (2, &[]),
+        "scoreGraph" | "trainFrame" | "continueTraining" => (3, &[]),
+        "graphPullback" => (4, &[]),
+        "trainGraph" => (5, &[]),
+        "updatedScores" | "lossBefore" | "lossAfter" => (1, &[]),
         "propose" => (4, &[]),
         "log" | "exp" | "stopGradient" | "gradient" | "uniform" | "mean" | "sum" => (1, &[]),
         "expectation" | "gather" | "shard" | "topByScore" => (2, &[]),
@@ -260,7 +264,8 @@ impl Engine<'_> {
         match (name, values.as_slice()) {
             (
                 "frame" | "scoreFrame" | "featureGradients" | "parameterGradients"
-                | "framePullback" | "propose",
+                | "framePullback" | "propose" | "scoreGraph" | "graphPullback" | "trainFrame"
+                | "trainGraph" | "continueTraining" | "updatedScores" | "lossBefore" | "lossAfter",
                 args,
             ) => self.message_value(env, node, name, args),
             ("exp" | "log" | "stopGradient", [x]) => Unary::named(name)

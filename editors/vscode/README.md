@@ -72,6 +72,19 @@ for the zero counterexample. [Closure](../../examples/queries/closure.rdfx)
 shows inferred edge evidence for successive rounds. See the
 [solver guide](../../docs/solving.md) for the result statuses.
 
+To inspect a plan, open [execute.rdfx](../../examples/compiler/execute.rdfx)
+with its imported modules and Turtle graph. With open-document evaluation
+enabled, hover `pair` or `decide` to see the number of worlds and reads.
+The [retained index](../../examples/compiler/retain.rdfx) exposes its state
+count. The [placement](../../examples/compiler/distributed.rdfx) shows the
+worker masks and a local preview. The server never starts workers.
+
+In [device.rdfx](../../examples/neural/device.rdfx), hover `scoreGraph`
+and `trainGraph` to compare host requirements. Both hints work with graph
+access off. The editor has no scorer or backward grant. The
+[device guide](../../docs/accelerator.md) shows how to run the program
+and inspect a recorded batch in the browser.
+
 The [headless test](extension.test.js) checks the language registration and
 sends a formatting request through the configured server command. It runs
 without a GUI and accepts an absolute binary path in `RDFX_BIN`.

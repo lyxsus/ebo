@@ -41,10 +41,19 @@ pub fn run(args: Vec<String>) -> Result<bool> {
 
 fn replay(file: &str, export: &str, key: &[&str], html: bool) -> Result<Json> {
     let (fixed, live);
+    let mut runner = None;
     let (ranker, key) = match key {
         ["--model", path, rest @ ..] => {
             fixed = crate::neural::model(path)?;
             (Some(Ranker::Fixed(&fixed)), rest)
+        }
+        ["--live-ranker", path, "--device", kind, rest @ ..] => {
+            let device = rdfx_runtime::neural::device::Runner::new(crate::modules::device(kind)?);
+            live = LiveRanker::new(crate::neural::model(path)?)
+                .map_err(explain)?
+                .with_device(device.clone());
+            runner = Some(device);
+            (Some(Ranker::Live(&live)), rest)
         }
         ["--live-ranker", path, rest @ ..] => {
             live = LiveRanker::new(crate::neural::model(path)?).map_err(explain)?;
@@ -60,6 +69,9 @@ fn replay(file: &str, export: &str, key: &[&str], html: bool) -> Result<Json> {
     };
     if list.is_empty() {
         return Err("empty replay".into());
+    }
+    if let Some(r) = &runner {
+        r.check().map_err(explain)?;
     }
     let mut screen = Screen::default();
     let mut frames = Vec::new();
@@ -95,7 +107,11 @@ fn replay(file: &str, export: &str, key: &[&str], html: bool) -> Result<Json> {
         info["verified"] = json!(true);
         frames.push(info);
     }
-    Ok(json!({"frames":frames}))
+    let mut result = json!({"frames":frames});
+    if let Some(r) = runner {
+        result["device"] = json!(r.take_receipts());
+    }
+    Ok(result)
 }
 
 // Keep each revision's evidence once, even when a script dispatches and
@@ -143,6 +159,10 @@ fn details(
     let input = cards.and_then(Cards::ranker_input).map(|frame| {
         json!({"snapshot":frame.header().snapshot, "axes":frame.header().axes, "values":frame.rows().collect::<Vec<_>>()})
     });
-    json!({"proofs":proofs, "rejected":rejected, "reasonChanged":changed, "maintenance":maintenance,
-        "features":features, "rankerInput":input, "rankWork":work})
+    let mut detail = json!({"proofs":proofs, "rejected":rejected, "reasonChanged":changed, "maintenance":maintenance,
+        "features":features, "rankerInput":input, "rankWork":work});
+    if let Some(index) = cards.and_then(Cards::device_batch) {
+        detail["deviceBatch"] = json!(index);
+    }
+    detail
 }
