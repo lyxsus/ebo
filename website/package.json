@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "preflight": "node preflight.mjs",
     "build": "node build.mjs",
     "test": "node test.mjs && node lsp-test.mjs",
     "wasm": "node wasm.mjs",
-    "release": "npm run wasm && npm test"
+    "release": "npm run preflight && npm run wasm && npm test"
   },
   "dependencies": {
     "@bjorn3/browser_wasi_shim": "0.4.2",

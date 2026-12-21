@@ -1,37 +1,34 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 
 // Recover the accepted arguments from Rust, including guarded overloads
 // and multi-line option lists. Refuse a partially understood table.
 function signatures() {
   const map = new Map()
-  for (const file of [
-    'calls',
-    'binary',
-    'logic',
-    'discovery',
-    'discovery/index',
-    'cards',
-    'computation',
-    'tensor',
-    'neural',
-  ]) {
-    const rust = readFileSync('../crates/ebo-runtime/src/program/' + file + '.rs', 'utf8')
+  const root = '../crates/ebo-runtime/src/program/'
+  for (const path of readdirSync(root, { recursive: true })
+    .filter((p) => p.endsWith('.rs'))
+    .sort()) {
+    const file = path.slice(0, -3)
+    const rust = readFileSync(root + path, 'utf8')
+    if (!/^(?:pub(?:\([^)]*\))? )?fn (?:builtin_)?signature\(/m.test(rust)) continue
     const table = rust.match(
       /fn (?:builtin_)?signature\([\s\S]*?Some\(match name \{([\s\S]*?)_ =>/,
     )?.[1]
     if (!table) throw Error('Missing signature table ' + file)
-    const remainder = table.replace(
-      /((?:"\w+"\s*\|\s*)*"\w+")\s*(?:if (?:positional|n) == \d+\s*)?=>\s*\(\s*(\d+|positional(?:\.max\(1\))?),\s*&\[([^\]]*)\],?\s*\),/g,
-      (_, labels, arity, options) => {
-        for (const [, key] of labels.matchAll(/"(\w+)"/g)) {
-          if (!map.has(key)) map.set(key, { arities: [], options: [], file })
-          const sig = map.get(key)
-          sig.arities.push(arity.startsWith('positional') ? '…' : Number(arity))
-          sig.options.push(...[...options.matchAll(/"(\w+)"/g)].map((m) => m[1]))
-        }
-        return ''
-      },
-    )
+    const remainder = table
+      .replace(/=>\s*\{\s*(\([^{}]+?\))\s*\},?/g, '=> $1,')
+      .replace(
+        /((?:"\w+"\s*\|\s*)*"\w+")\s*(?:if (?:positional|n) == \d+\s*)?=>\s*\(\s*(\d+|(?:positional|n)(?:\.max\(1\))?),\s*&\[([^\]]*)\],?\s*\),/g,
+        (_, labels, arity, options) => {
+          for (const [, key] of labels.matchAll(/"(\w+)"/g)) {
+            if (!map.has(key)) map.set(key, { arities: [], options: [], file })
+            const sig = map.get(key)
+            sig.arities.push(/^\d+$/.test(arity) ? Number(arity) : '…')
+            sig.options.push(...[...options.matchAll(/"(\w+)"/g)].map((m) => m[1]))
+          }
+          return ''
+        },
+      )
     if (remainder.trim()) throw Error('Unrecognized signature in ' + file + ': ' + remainder)
   }
   return map
@@ -79,7 +76,8 @@ export function builtins() {
           ? '…'
           : args.split(', ').filter((a) => !a.startsWith('…')).length
       })
-    if (arities.sort().join() !== sig.arities.sort().join()) throw Error('Check arities ' + name)
+    if (arities.sort().join() !== sig.arities.sort().join())
+      throw Error('Check arities ' + name + '. Expected ' + sig.arities.join(' or ') + '.')
     const demo =
       example === '-'
         ? null

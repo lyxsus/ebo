@@ -16,6 +16,9 @@ The release build compiles the local language crates in an isolated Cargo worksp
 
 ## Verification
 
+- Run `npm run preflight` from `website` before pushing a language or example change. This works with Node alone. It checks the Rust signature tables against `api.txt` and checks that every example has a walkthrough and an edit in `tours.txt`. The release runs it before compiling either WASM module.
+- For a new builtin, include the positional arguments, result, purpose and a working example key. For a new example, use the path as its walkthrough key. Follow it with a question, how the program works, the expected result, a change to try and a line of the form `> original ~~ replacement ~~ expected output`. An optional fourth field selects a project file. Run the release to execute the original and the change.
+
 - After the first release build, run `npm test` to regenerate the pages, check local links and execute every rendered Ebo example and catalog entry against the WASM file. Rebuild WASM when Rust changes.
 - `node browser.mjs` launches Chrome and a temporary loopback server. It tests desktop and mobile widths, the diagram, search, edits, evidence changes, compilation, diagnostics, data export, modules and neural training. Set `SWEEP=1` to run every inline program. Pass a URL with trailing slash to test a deployment.
 - Build the native CLI first with `cargo build --locked` from the repository root, then run `node parity.mjs` from here. Use EBO_BIN to override the binary path. The comparison supplies the same source identity to each evaluator. It compares the review program's keys across two output formats, diagnostic codes on rejected files, TriG for datasets and JSON otherwise. It checks the same number of timing samples instead of wall-clock equality. It renames blank nodes consistently and aligns unordered assertion lists in two fixtures. These are checks on the examples, not a general equivalence proof.
@@ -24,7 +27,9 @@ The release build compiles the local language crates in an isolated Cargo worksp
 
 The worker gets an in-memory project with no filesystem mounts. Relative imports and loads use the same project paths as the examples. The overview's people module URL resolves to a bundled local copy. No arbitrary URLs are fetched. Project file edits last until an example is reset or changed. Only the chosen local CPU model receives its example's scoring inputs. The training demo supplies the local backward7 route. No model call leaves the tab.
 
-The default program mode uses the Rust engine. Other modes expose checked execution, static type analysis, parser trees, dataset export, reviewer evidence, verified scalar compilation and attention merging. The review inspector displays the first 100 keys. A 15-second timeout stops workers. CLI host services such as shell commands, live networking, persistent stores, external processes and Metal are outside this browser host.
+The default program mode uses the Rust engine. Other modes expose checked execution, static type analysis, parser trees, dataset export, reviewer evidence, verified scalar compilation, attention merging and skill replay. The review inspector displays the first 100 keys. A 15-second timeout stops workers. CLI host services such as shell commands, live networking, persistent stores, external processes and Metal are outside this browser host.
+
+Skill replay compiles a fixed teaching fixture from `crates/ebo-cli/tests/fixtures/e183` into the host. It packs the source, verifies an independent pin, checks the plan and compares the complete trace with the reference. JSON settings supply the starting state, payload, events and cost assumptions. The browser accepts no external archive. Check updated pins and traces with the independent native verifier before changing the test constants.
 
 The examples include intentional syntax errors, one unavailable URL and an illustrative physical-process program whose operations the evaluator does not implement. The alias-cycle examples select Fellow. The expressions sampler selects roots. Clear the Binding field to run the entire module.
 
