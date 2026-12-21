@@ -1,0 +1,14 @@
+# A union loses which feed said what.
+:: = <https://example.org/review/>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+
+graph directory { bo { employer west; office _:room }. }.
+graph survey { bo { employer west; office _:room }. }.
+graph corrections {}.
+
+c1 { rdf::reifies <<(bo employer west)>>; source directory }.
+c2 { rdf::reifies <<(bo employer west)>>; source survey }.
+c3 { rdf::reifies <<(bo employer east)>>; status disputed }.
+c4 { rdf::reifies <<(c3 rdf::reifies <<(bo employer east)>>)>>; source editor }.
+
+# Expect two sources for west, no assertion of east, one shared room and an empty named graph.

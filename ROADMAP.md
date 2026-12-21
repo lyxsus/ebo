@@ -1,0 +1,144 @@
+# RDFx implementation roadmap
+
+**First destination** — load [review.ttl](examples/review.ttl) from [one RDFx file](examples/review.rdfx), return seven typed rows, and show exactly why Bo and b1 matched. A reader should be able to edit one fact and predict which row or explanation changes.
+
+This is a proposed delivery order. Milestone numbers describe dependencies, not dates or released versions. The repository owns executable examples and acceptance tests. The language hub holds design discussion and unresolved choices. TransDisco owns the separate research protocols, measurements and scientific conclusions.
+
+[Example guide](examples/README.md) · [Current grammar](rdfx.lark) · [Syntax checks](test_grammar.py) · [Fixture checks](test_examples.py)
+
+## Where we are
+
+| Capability | Evidence today | Remaining boundary |
+| --- | --- | --- |
+| M0 · Syntax | Strict LALR parser, source spans, three entry points, binder checks, positive and negative fixtures | Surface syntax is provisional |
+| Reference answers | Independent Python checks read selected literals, matrices, routes and counts from examples | They do not execute RDFx functions |
+| M1 onward | Examples with expected observations and counterexamples | Evaluator, serializer, database, solver, neural protocol and UI runtime are planned |
+
+Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
+
+## Order of work
+
+| Milestone | Needs | Deliverable |
+| --- | --- | --- |
+| [M1](#m1--one-explained-query) | M0 | One source file evaluates against a local Turtle graph |
+| [M2](#m2--lossless-data) | M1 term identities | RDFx dataset reader, writer and round-trip corpus |
+| [M3](#m3--modules-and-pattern-algebra) | M1 | Reusable scopes, joins, projection and policy |
+| [M4](#m4--types-inference-and-validation) | M2, M3 | Explicit RDFS, OWL and SHACL views |
+| [M5](#m5--reduction-and-solving) | M3 | Residual expressions, exact solving, proof obligations |
+| [M6](#m6--exchange-and-incremental-queries) | M2, M3, M4 | Portable descriptions, versioned storage, incremental results |
+| [M7](#m7--linear-algebra-and-planning) | M3, M5 | Keyed tensor execution checked against a reference |
+| [M8](#m8--neural-messages) | M6, M7 | Forward and backward contracts across a transport boundary |
+| [M9](#m9--interactive-views) | M6, then M8 for learned ranking | A shortlist that survives edits and stale events |
+| [M10](#m10--discovery-and-integration) | M5, M7, then M8 | Checked representation discovery and a TransDisco adapter |
+
+M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
+
+## M1 · One explained query
+
+Implement in this order. Stop the first slice when the example works from a fresh checkout. Keep every intermediate result inspectable.
+
+1. **Lower the existing tree.** Introduce source-located nodes for references, literals, calls, definitions, pattern signatures and facts. Reject unknown constructs at their spans. Keep bare RDF terms, lexical variables, query variables and captures distinct. Avoid dispatch by example filename or hardcoded query text.
+2. **Resolve one file.** Expand the default namespace. Resolve `./review.ttl` relative to the source location under an explicit local read capability. A parse must work offline even when the dependency is missing. Execution should name the failed path and source span.
+3. **Read facts.** Use a Turtle reader behind a small set-of-triples interface. Keep asserted triples and origin information. Initially support the fixture's IRIs and subclass edges. Build a snapshot with a declared reasoning profile.
+4. **Prove membership.** Follow explicit subclass edges with cycle detection. Attach a derivation to each inferred membership. Bo is a Fellow and Fellow is a subclass of Researcher. A direct type assertion such as Cy's has a different explanation.
+5. **Match and project.** Evaluate the pattern as compatible bindings. Its private topic variable must match on both works. Project distinct ordered columns `?r, ?w` and retain all witness links per output key.
+6. **Expose the result.** Add an evaluation entry point separate from parsing. Provide deterministic machine-readable bindings and a readable `why` trace with references to the underlying triples. Return a clear diagnostic for an unsupported call or an absent requested row.
+
+**Acceptance fixture**
+
+| Run on a fresh copy unless specified | Rows | Topic witnesses | Expected trace |
+| --- | ---: | ---: | --- |
+| Original with subclass reasoning | 7 | 9 | Bo/b1 has graphs and logic plus the subclass step |
+| Remove b1's logic edge | 7 | 8 | Bo/b1 remains with graphs |
+| Also remove b1's graphs edge | 6 | 7 | Bo/b1 disappears, Bo/b2 remains |
+| Original with inference disabled | 5 | 6 | Bo lacks a direct Researcher assertion |
+
+Run from a different working directory. Reverse triple order, rename the private variable and reformat onto one line. Compare projected keys and supporting RDF terms. A model, remote loader, general OWL reasoner and optimizer are unnecessary for this milestone.
+
+## M2 · Lossless data
+
+- Lower the dataset entry to default graph, named graph catalogue and triples per graph. Preserve empty graphs, repeated list items, blank-node sharing across graphs and lexical forms. Keep independently loaded blank labels disjoint.
+- Expand anonymous objects and collections. Preserve triple terms and reifier identity. Record which RDF features each interchange target can express. Refuse lossy export unless explicitly requested.
+- Add a writer, a formatter and dataset-level isomorphism tests. Agree on supported IRI syntax, escaping, language direction and file versioning before freezing the exchange profile.
+
+**Exit.** Round-trip [identity](examples/data/identity.rdfx), [sources](examples/data/sources.rdfx) and [itinerary](examples/data/itinerary.rdfx). Confirm that a quoted employer stays unasserted, the shared room stays shared and the empty graph survives. Distinguish the two badge terms. Compare data in a second implementation where supported.
+
+## M3 · Modules and pattern algebra
+
+- Register local names and exports before following imports. Resolve vocabulary suffixes by exact concatenation and module names by export lookup. Support lexical shadowing, explicit default lookup, chained static names and checked dynamic selection. Missing or ambiguous bindings need origin traces.
+- Resolve [positive re-exports](examples/names/cycle-a.rdfx) by finite least fixed point. Keep ungrounded names unresolved and diagnose strict initialization cycles separately. Verify the [independent propagation model](test_namespaces.py) against the linker on all 1,728 three-module cases. For the first module the reference gives 224 missing, 1,024 unique and 480 ambiguous results.
+- Track source location, pinned content, instance, RDF term identity and blank-node scope separately. Test [shared vs fresh instances](examples/names/instances.rdfx). Link without executing top-level queries. Support local sources first. Require explicit network access, pinned content and an offline cache for remote modules.
+- Allocate lexical binding identities and fresh private variables per invocation. Define projection, compatible joins, union over matching schemas, anti-join with declared completeness, and grouping by distinct keys.
+- Explain exclusions from a finite candidate pool. Preserve the difference between missing positive evidence, a policy exclusion and incomplete input.
+
+**Exit.** Link [library](examples/queries/library.rdfx) through both import forms. [Shared witnesses](examples/queries/witnesses.rdfx) returns Bo and Cy versus all four. [Shortlist](examples/queries/shortlist.rdfx) returns Bo and Eli. Give Cy's single work and Di's shared employer as separate reasons. [Remote](examples/queries/remote.rdfx) must parse offline and fail to link without the pinned module.
+
+## M4 · Types, inference and validation
+
+- Separate a type assertion in data, a condition in a match, a signature obligation and a SHACL target. Infer optional hints and retain unresolved obligations. Decide whether an unproven signature blocks the whole result or returns rows with diagnostics before stabilizing the API.
+- Add declared RDFS domain, range and subclass support. Publish a support table for an OWL RL subset. Separate equality propagation from explicit alias canonicalization. Keep inconsistency distinct from a failed search.
+- Validate against a selected view. Start with target nodes, target classes, paths, counts and class membership. Add qualified counts and logical shapes. Preserve focus node, path, originating constraint and witness in reports. Compare to an independent SHACL implementation on the supported fragment.
+
+**Exit.** Exercise [hints](examples/queries/hints.rdfx), [targets](examples/reasoning/targets.rdfx), [qualified counts](examples/reasoning/qualified.rdfx), [existence](examples/reasoning/existence.rdfx), [aliases](examples/reasoning/aliases.rdfx) and [anonymous employers](examples/reasoning/anonymous.rdfx). Refuse to manufacture a named employer from an existential. Detect a shape whose inferred target set changes.
+
+## M5 · Reduction and solving
+
+- Share demanded pure nodes within a compatible snapshot and arithmetic policy. Reduce closed subexpressions, retain free variables and obligations, and resume with new bindings. Avoid evaluating unchosen branches.
+- Implement directed reductions with evidence. An ordinary RDF statement about a law grants no rewrite authority. Check assumptions such as a nonzero denominator. Reject inconsistent proof environments for global rewrites.
+- Distinguish a witness, unique answer, family, proved emptiness, unsupported operation and budget exhaustion. Add bounded enumeration and exact linear solving before considering general search. Give monotone recursive patterns explicit least-fixed-point semantics.
+
+**Exit.** [Reduction](examples/math/reduction.rdfx) resumes to 22 without rescoring. [Open questions](examples/math/open.rdfx) preserves an infinite threshold range. [Matrix](examples/math/matrix.rdfx) yields a unique solution, family and contradiction. [Recursion](examples/queries/recursion.rdfx) excludes d. A failed solver must never silently return zero rows.
+
+## M6 · Exchange and incremental queries
+
+- Specify a portable RDF vocabulary for expressions, binder references, explicit captures, dependency versions and capabilities. Decode as inert data. Check authority independently before executing a description. Preserve free variables in [binder round trips](examples/math/binders.rdfx).
+- Retain asserted facts, derived facts and proof dependencies separately. Add immutable snapshots, named additions and removals, stale-base rejection and a rebuildable index. A deletion retracts a conclusion only after the last support disappears.
+- Maintain selected projections and counts. Compare incremental evaluation with a clean rebuild after every edit, including a changed ontology or target set. Track evidence-only changes even when result keys stay identical.
+
+**Exit.** Reproduce [what-if](examples/queries/what-if.rdfx) and the deletion in [aliases](examples/reasoning/aliases.rdfx). Round-trip [code as data](examples/data/program.rdfx) without invoking it. Recover the last committed snapshot after an interrupted update. Decide the text and binary compatibility policy before shipping a persistent store.
+
+## M7 · Linear algebra and planning
+
+- Describe a weighted relation by axes, key order, element algebra, missing value and snapshot. Lower a suitable fragment to sparse contraction. Keep Boolean existence, path counts, distinct work counts and provenance as separate requests.
+- Require axis alignment and explicit conversion. Keep exact arithmetic separate from tolerance-based kernels. Validate inverse, adjoint and gradient contracts independently.
+- Introduce a reference plan followed by alternatives using indexed joins, bitsets, sparse and dense kernels. Record legality, estimated work, transferred bytes and measured costs. Fall back to the reference when a law lacks evidence.
+
+**Exit.** [Contraction](examples/math/contraction.rdfx) gives distinct counts 2, 1, 2, 2. [Axes](examples/neural/axes.rdfx) catches the 4 versus 5 error. [Placement](examples/compiler/placement.rdfx) changes dense multiplication preference at the second vector. Use device measurements before making any speed claims.
+
+## M8 · Neural messages
+
+- Specify a versioned frame with keys, dimensions, dtype, model identity, snapshot, space, masks and optional backward route. Serialize metadata and payload separately. Check alignment before compute. Distinguish a proposal from an accepted assertion.
+- Test transport in one process, then between two independent endpoints. Compare to a single-host reference with identical inputs, parameters and stochastic choices. Measure payload, metadata, latency, memory and numerical deviation.
+- Verify gradients for repeated rows and shared choice. For pooled attention, require disjoint shards, a fixed query and head, an empty-pool policy and stable log mass. Decide tolerances per dtype.
+
+**Exit.** [Routing](examples/neural/routing.rdfx) sums gradients to 1 and 9. [Backward](examples/neural/backward.rdfx) rejects a forward-only optimization. [Attention](examples/neural/attention.rdfx) separates 5 from 3.5. [Stable merge](examples/neural/stable.rdfx) avoids overflow. Reject a stale frame, incompatible model revision and missing key.
+
+## M9 · Interactive views
+
+- Build a pure view from an immutable result. Identify each occurrence by a stable semantic key. Reconcile reranks, selection, focus, pending state and evidence updates independently.
+- Emit event descriptions with a base snapshot. Check policy and capability at commit. Require a fresh eligibility check for stale events. Keep hypotheses visibly separate from approvals.
+- First render a deterministic shortlist. Add a ranker only after M8. Define fallback behavior when a model is unavailable. A score may reorder eligible rows and cannot silently grant eligibility.
+
+**Exit.** [Cards](examples/ui/cards.rdfx) preserves selection across reranking. [Review](examples/ui/review.rdfx) rejects a stale click after Bo loses b2. [Assignment](examples/ui/assignment.rdfx) keeps Eli's key. [Hypotheses](examples/ui/hypotheses.rdfx) adds no employer edge without an explicit authorized action.
+
+## M10 · Discovery and integration
+
+1. **Derive observations.** Start with a finite consumer, an explicit edit policy and a fixed view. Infer relevant keys and distinguishing operations. Enumerate worlds only in the reference model. Given an unsafe merge, return the smallest separating edit.
+2. **Discover a representation.** Group identical observation columns. For normalized mixtures with linear encoders, extend the constant row to a basis, derive an affine decoder and verify reconstruction exactly. Reproduce 2, 6 and 16 deterministic states and 1, 5 and 15 linear coordinates for [asserted employers](examples/compiler/observations.rdfx). Report bits and scalar dimensions separately.
+3. **Search beyond linear summaries.** Discover the missing shared-choice statistic and attention mass without supplying the answers as primitives. Expose the search grammar, counterexamples and budgets. Reject the [top-two shortcut](examples/neural/top-two.rdfx). Compare a value-sensitive summary with requesting a second message.
+4. **Connect to TransDisco.** Pin an RDFx revision. Map one existing operation to typed input, forward output, gradient contract and evidence. Compare against its existing implementation before replacing anything. Keep measurements and negative findings in the research project. A shared implementation needs agreement on supported inputs, behavior, reproducibility and ownership.
+
+**Exit.** Every chosen replacement comes with assumptions, a checkable decoder or equivalence argument, and a reference fallback. A failed search reports its limits. Quantum and photonic [process examples](examples/compiler/processes.rdfx) remain design stress tests outside this delivery sequence.
+
+## Decisions to revisit
+
+| Before | Question | Test that exposes the choice |
+| --- | --- | --- |
+| M2 | Which RDF constructs and encodings are guaranteed lossless? | Shared blanks across two graphs and a quoted triple |
+| M3 | Which names are exported and when can an import do I/O? | Two aliases for one source and an unavailable URL |
+| M3 | Should qualification ever traverse RDF properties? | [Two cities](examples/names/traversal.rdfx) require explicit graph scope and cardinality |
+| M4 | What happens to an unproved output hint? | Cy has opted in but lacks class evidence |
+| M5 | What proof or trust policy can authorize a law? | Integer addition vs signed zero |
+| M6 | What is public evidence and what may a cache discard? | Delete one of two alternative supports |
+| M8 | Which precision, stochastic and gradient observations matter? | Two equal forward outputs with different backward rules |
+| M10 | When may projects share a runtime? | One independently reproduced operation with matching evidence |

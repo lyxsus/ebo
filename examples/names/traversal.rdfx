@@ -1,0 +1,15 @@
+# A namespace can have a single binding. An RDF path may return many values.
+:: = <https://example.org/review/>.
+source = graph {
+    bo { employer west, lab }.
+    west address office1. lab address office2.
+    office1 city tbilisi. office2 city batumi.
+}.
+cities = pattern(?city) {
+    bo employer ?org.
+    ?org address ?office.
+    ?office city ?city.
+}.
+match(snapshot(source, infer: none), cities).
+# Expect both cities. bo::employer::address::city currently selects names.
+# Traversal through qualification is an open question and would need a graph.

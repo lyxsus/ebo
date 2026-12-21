@@ -1,0 +1,2 @@
+# One name cannot label two output columns.
+p = pattern(?r, ?r) { ?r: Person. }.

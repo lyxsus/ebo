@@ -1,0 +1,8 @@
+# The parameter can be the answer.
+AtLeast(n)(x) = x >= n.
+works = [2, 1, 2, 2].
+eligible(n)(i) = AtLeast(n)(at(works, i)).
+separate = solve((?n in Int) & eligible(?n)(0) & !eligible(?n)(1)).
+excludeAll = solve((?n in Int) & (?n > max(works))).
+# Expect n = 2 for the first query. Keep n >= 3 symbolic for the second.
+# at uses zero-based positions in this sketch.

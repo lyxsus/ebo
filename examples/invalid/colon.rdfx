@@ -1,0 +1,2 @@
+# Missing colon. Repair with bo: Researcher { employer lab }.
+bo Researcher { employer lab }.

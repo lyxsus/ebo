@@ -1,0 +1,8 @@
+# Equal lengths do not establish the same coordinates.
+:: = <https://example.org/review/>.
+features = keyed([graphs, logic], [1, 2]).
+incoming = keyed([logic, graphs], [2, 1]).
+unchecked = dot(values(features), values(incoming)).
+aligned = dot(features, align(incoming, keys(features))).
+# Expect 4 from positional multiplication, 5 after alignment.
+# Reject mismatched spaces or missing keys. Never guess an ordering.

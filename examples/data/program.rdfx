@@ -1,0 +1,8 @@
+# An inert, inspectable description of square(x) = x * x.
+:: = <https://example.org/code/>.
+op:: = <https://example.org/operators/>.
+square: Function { parameters [arg]; body product }.
+arg: Parameter { label "x"; domain Int }.
+product: Application { operator op::multiply; arguments [arg, arg] }.
+# Expect two references to the same binder and zero invocations.
+# This vocabulary is an example. A portable expression encoding remains open.

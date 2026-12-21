@@ -1,0 +1,5 @@
+# A closed module that exports one specific IRI and one shared graph.
+v:: = <https://example.org/people/>.
+Researcher = v::Researcher.
+directory = graph { v::bo v::office _:room. }.
+# Expect people::Researcher to retain its original IRI when re-exported.

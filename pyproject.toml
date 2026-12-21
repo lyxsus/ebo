@@ -1,6 +1,6 @@
 [project]
 name = "rdfx-grammar"
-version = "0.1.0"
+version = "0.2.0"
 description = "Executable grammar checks for the RDFx language draft"
 requires-python = ">=3.12"
 dependencies = ["lark==1.2.2", "interegular==0.3.3"]

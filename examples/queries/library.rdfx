@@ -1,0 +1,10 @@
+# A module of reusable patterns. Only signature variables are public.
+:: = <https://example.org/review/>.
+
+pool(p) = pattern(?r) { $p optedIn ?r. ?r: Researcher. }.
+authored = pattern(?r, ?w) { ?w author ?r. }.
+tags = pattern(?w, ?t) { ?w topic ?t. }.
+interests(p) = pattern(?t) { $p topic ?t. }.
+evidence(p) = pool(p) & authored & tags & interests(p).
+works(p) = project(evidence(p), ?r, ?w).
+# Expect works(q) to hide the topic but retain its witness for why().

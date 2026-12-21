@@ -1,0 +1,20 @@
+# Existence does not supply a routable identifier.
+:: = <https://example.org/review/>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+g = graph {
+    Employee rdfs::subClassOf _:restriction.
+    _:restriction: owl::Restriction { owl::onProperty employer; owl::someValuesFrom Company }.
+    bo: Employee.
+    lab: Company.
+    west: Company.
+}.
+needsEdge = graph {
+    s: sh::NodeShape { sh::targetNode bo; sh::property { sh::path employer; sh::minCount 1 } }.
+}.
+employers = pattern(?org) { bo employer ?org. }.
+validate(g, needsEdge).
+match(snapshot(g, infer: none), employers).
+# Expect a missing-value violation and no named result. An OWL model can give Bo
+# an employer without forcing either lab or west to be the chosen company.

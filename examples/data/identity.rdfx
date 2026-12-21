@@ -1,0 +1,16 @@
+# Which occurrences must survive a round trip?
+:: = <https://example.org/review/>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+
+bo: Fellow, Reviewer {
+    label "Bo"@en, "ბო"@ka, "بو"@ar--rtl;
+    office _:room; meetingPlace _:room;
+    priorOffice { floor 2 }; backupOffice { floor 2 };
+    badge "01"^^xsd::integer, "1"^^xsd::integer;
+    topic logic, logic;
+    route [west, lab, west]; emptyRoute []
+}.
+_:room: Room { floor 2; link <https://example.org/rooms#2> }.
+
+# Expect one shared room and two independent anonymous offices.
+# The two badge terms differ. The topic triple occurs once, the route has three stops.

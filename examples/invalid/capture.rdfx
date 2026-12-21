@@ -1,0 +1,2 @@
+# A capture is meaningful only inside a pattern.
+value = $outside.

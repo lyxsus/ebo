@@ -1,0 +1,11 @@
+# A description may be reused. A live resource may have a single owner.
+:: = <https://example.org/process/>.
+h: Gate { capability unitary }.
+measure: Operation { consumes Qubit; yields Bit }.
+identityCandidate = sequential(h, h).
+observed = sequential(h, measureAndPrepare, h).
+pair = parallel(h, h).
+equivalent(identityCandidate, identity, finalBit).
+counterexample(observed, identity, finalBit).
+# Expect H followed by H on |0> to return 0. An intervening computational
+# measurement and re-preparation gives a fair bit. Ideal model, no backend.

@@ -1,0 +1,10 @@
+# The same expression can stop and resume.
+score(x) = x * x.
+z = score(?x).
+total = z + z + ?y.
+partial = reduce(total, x: 3).
+answer = reduce(partial, y: 4).
+ratio(x) = x / x.
+safe = forall(Rational, x => (x != 0) implies (ratio(x) == 1)).
+unsafe = forall(Rational, x => ratio(x) == 1).
+# Expect 18 + ?y after one score, then 22. The unsafe law loses the zero case.

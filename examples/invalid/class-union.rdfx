@@ -1,0 +1,2 @@
+# A class assertion cannot silently choose a branch. Define a union expression.
+bo: Fellow | Researcher.

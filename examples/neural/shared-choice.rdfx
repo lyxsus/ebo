@@ -1,0 +1,13 @@
+# Select one function per message and reuse the same choice twice.
+zero(x) = 0.
+one(x) = 1.
+same(x) = x.
+flip(x) = 1 - x.
+twice(f)(x) = f(f(x)).
+a = uniform([same, flip]).
+b = uniform([zero, one]).
+first(d) = expectation(d, f => f(0)).
+second(d) = expectation(d, f => twice(f)(0)).
+extra(d) = expectation(d, f => f(0) * f(1)).
+# Expect first = 1/2 for both. second = 0 vs 1/2. extra also separates them.
+# Squaring the mean transition would draw a fresh function on each use.

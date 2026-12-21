@@ -1,0 +1,10 @@
+# The same exact computation has two physical plans.
+perVector(n) = n * (7 * 2 + 4 * 7).
+cached(n) = 4 * 7 * 2 + n * 4 * 2.
+uses = solve((?n in Int) & (?n >= 1) & (cached(?n) < perVector(?n))).
+
+plan(goal, host) = minimize(cost(?p, host),
+    implements(?p, goal) & available(host, requires(?p)) &
+    preserves(?p, goal, exactArithmetic)).
+# Expect n >= 2 under dense multiplication counts. Device transfers, sparse
+# storage or floating-point ordering can invalidate this cost model or rewrite.

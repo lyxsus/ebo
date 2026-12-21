@@ -1,4 +1,4 @@
-namespace "https://example.org/review/".
+:: = <https://example.org/review/>.
 about(t: Topic) = pattern(?r: Researcher, ?w) {
     ?w { author ?r; topic $t }.
 }.

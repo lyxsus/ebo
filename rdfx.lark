@@ -1,10 +1,12 @@
-// RDFx 0.1 draft. Three entry points share a lexer and one expression grammar.
+// RDFx 0.2 draft. Three entry points share a lexer and one expression grammar.
 program: (statement ".")*
 dataset: ((namespace | named_graph | fact) ".")*
 expression: expr
 
 ?statement: namespace | import_stmt | named_graph | fact | definition | expr
-namespace: "namespace" NAME? STRING
+// One concrete declaration, plus the 0.1 compatibility spelling.
+namespace: NAME? "::" "=" IRI
+         | "namespace" NAME? STRING
 import_stmt: "import" (STRING "as" NAME | "{" NAME ("," NAME)* "}" "from" STRING)
 named_graph: "graph" (ref | BLANK) graph_body
 graph_body: "{" (fact ".")* "}"
@@ -74,6 +76,9 @@ call: postfix "(" [argument ("," argument)*] ")"
 ?argument: NAME ":" expr                     -> named_arg
          | expr
 ?atom: ref | literal | NUMBER | VAR | BLANK | CAPTURE | pattern | triple_term
+     | "import" "(" expr ")"                 -> import_value
+     | (NAME | QUALIFIED) "::" "(" expr ")" -> lookup
+     | "::"                                  -> default_namespace
      | "(" expr ")"                          -> grouped
      | "graph" graph_body                    -> graph_value
      | "[" [expr ("," expr)*] "]"            -> list_expr
@@ -97,7 +102,9 @@ ref: NAME | QUALIFIED | IRI
 
 COMP: "==" | "!=" | "<=" | ">=" | "<:" | "<" | ">"
 BLANK.3: /_:\w+/
-QUALIFIED.3: /[^\W\d]\w*::[^\W\d]\w*/
+// A static path is a single lexical name. Whitespace may separate RDF terms,
+// so a ::b ::c is a triple, while a::b::c is one reference.
+QUALIFIED.4: /(?:[^\W\d]\w*)?(?:::[^\W\d]\w*)+/
 NAME: /[^\W\d]\w*/
 VAR: /\?[^\W\d]\w*/
 CAPTURE: /\$[^\W\d]\w*/

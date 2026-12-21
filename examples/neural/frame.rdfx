@@ -1,0 +1,11 @@
+# A data-only message. Each row belongs to a reviewer in a particular snapshot.
+:: = <https://example.org/review/>.
+nn:: = <https://example.org/neural/>.
+frame7: nn::Frame {
+    snapshot s7; query q; model scorerV2;
+    axes [[bo, cy, di, eli], [graphs, logic]];
+    dtype nn::Int32; values [[1, 2], [1, 1], [1, 1], [1, 1]];
+    returnPath backward7
+}.
+backward7: nn::GradientRoute { forwardFrame frame7; space topicCountsV2 }.
+# Expect four rows and two named columns. Receipt of a route grants no authority to send.

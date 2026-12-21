@@ -1,0 +1,112 @@
+# RDFx by example
+
+**Start with [review.rdfx](review.rdfx).** A reviewer wrote two papers. One of them covers both subjects of the submitted paper. How many works should the reviewer get credit for? [The Turtle fixture](review.ttl) makes the difference observable.
+
+Run from the repository root. The first command prints syntax, the second enforces the data-only boundary, and the last checks the whole collection.
+
+```sh
+uv run --locked python grammar.py examples/review.rdfx --tree
+uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
+uv run --locked python -m unittest -v
+```
+
+**What works today.** The checker accepts the positive files and rejects the deliberate errors. Comments beginning with `# Expect` describe proposed evaluation behavior. Calls such as `why`, `materialize`, `solve` and `batch` sketch library contracts. They parse as ordinary calls. There is no RDFx runtime or automatic module loader yet. The [reference tests](../test_examples.py) check selected expectations independently using Python. Follow the [roadmap](../ROADMAP.md) to see which behaviors become executable together.
+
+Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
+
+## One story, six stops
+
+1. [Retrieve the evidence](review.rdfx). Nine matches project to seven reviewer–work pairs. The projection hides the topic but keeps it available to an explanation.
+2. [Move the projection](queries/witnesses.rdfx). Requiring one shared paper gives a different answer from allowing one paper per topic.
+3. [Apply the review policy](queries/shortlist.rdfx). Require two distinct works, an opt-in, evidence of class membership and no author or employer conflict.
+4. [Encode the reviewer features](neural/frame.rdfx). This diagnostic frame includes all four reviewers **before** conflicts. The actual ranking path must filter first.
+5. [Make a correction](queries/what-if.rdfx). Removing the first matching topic changes a proof. Removing the second deletes a row.
+6. [Update the assignment view](ui/assignment.rdfx). Removing a different fact drops Bo below the threshold. Eli keeps the same key.
+
+| Reviewer | Topic witnesses | Works | Both topics on one work | Shortlist reason |
+| --- | ---: | ---: | --- | --- |
+| Bo | 3 | 2 | Yes | Fellow implies Researcher |
+| Cy | 2 | 1 | Yes | Below two works |
+| Di | 2 | 2 | No | Shares Ada's employer |
+| Eli | 2 | 2 | No | Eligible |
+
+## Data-only files
+
+Use `--start dataset`. Operational vocabulary can be carried as ordinary RDF.
+
+| Example | What to inspect |
+| --- | --- |
+| [Records and shapes](data.rdfx) | Multiple classes, comma vs list, a reifier and an empty graph |
+| [Identity](data/identity.rdfx) | Repeated blanks, lexical integers, a directed language string and duplicate stops |
+| [Sources](data/sources.rdfx) | Two assertions, an unasserted claim, nested triple terms and a shared blank node |
+| [Ontology](data/ontology.rdfx) | Separate graphs for an ontology, shapes and staff |
+| [Travel itinerary](data/itinerary.rdfx) | Language tags, datetimes, nested contacts and revisiting the same station |
+| [Code as data](data/program.rdfx) | A proposed RDF encoding with one binder used twice |
+| [Concrete vocabularies](names/defaults.rdfx) | Explicit default lookup, a URN and exact concatenation |
+| [Tensor frame](neural/frame.rdfx) | Row keys, feature axes, model revision and gradient return route |
+| [Card revisions](ui/cards.rdfx) | Logical identity across snapshots and stale action handling |
+| [Neural hypothesis](ui/hypotheses.rdfx) | A scored suggestion cannot assert its own conclusion |
+
+## Programs
+
+Use the default program entry. Namespaces resolve vocabulary. Imports link code. The URL in the remote example intentionally cannot resolve.
+
+### Names and modules
+
+- [Overview](names/overview.rdfx) imports [people](names/people.rdfx) and passes an algebra as a function argument.
+- [Templates](names/templates.rdfx) uses a computed vocabulary and a dynamic key. [Shadowing](names/shadow.rdfx) distinguishes a parameter, the default IRI and a re-export.
+- [Collisions](names/collisions.rdfx) preserves source paths for a unique binding and exposes an ambiguity. [Instances](names/instances.rdfx) distinguishes sharing a module from creating a fresh dataset.
+- [Cycle A](names/cycle-a.rdfx) and [cycle B](names/cycle-b.rdfx) distinguish a grounded export, an unresolved forwarding loop and a strict cycle.
+- [Traversal](names/traversal.rdfx) keeps multi-valued properties in a graph pattern. Whether qualification should support paths is open.
+
+### Queries
+
+- [Review](review.rdfx) and [expression sampler](expressions.rdfx) show the surface language.
+- [Library](queries/library.rdfx) exports reusable patterns to [shortlist](queries/shortlist.rdfx) and [witnesses](queries/witnesses.rdfx) through a local module binding.
+- [Hints](queries/hints.rdfx) removes Cy's type evidence. An output obligation must not silently filter Cy.
+- [What if](queries/what-if.rdfx) compares immutable graph versions. [Recursion](queries/recursion.rdfx) isolates a disconnected self-loop.
+- [Remote dependency](queries/remote.rdfx) exercises offline parsing and a missing-module diagnostic.
+
+### OWL, SHACL and types
+
+- [Anonymous employers](reasoning/anonymous.rdfx) and [aliases](reasoning/aliases.rdfx) show two ways logical equivalence can lose storage behavior.
+- [Existence](reasoning/existence.rdfx) separates an existential promise from a named witness.
+- [Qualified counts](reasoning/qualified.rdfx) combines a qualified minimum with exclusive contact methods.
+- [Targets](reasoning/targets.rdfx) adds a validation obligation by deriving a class.
+- [Variance](reasoning/variance.rdfx) reverses the subtype question for validator inputs.
+
+### Logic and mathematics
+
+- [Open questions](math/open.rdfx) solves for a threshold. [Reduction](math/reduction.rdfx) resumes a shared partial expression.
+- [Domains](math/domains.rdfx) varies the meaning of a scalar equation. [Matrix](math/matrix.rdfx) yields one answer, infinitely many or none.
+- [Contraction](math/contraction.rdfx) changes the algebra and retains the work axis long enough to count distinct works.
+- [Adjoint](math/adjoint.rdfx) separates transposition, adjunction and inversion.
+- [Logic](math/logic.rdfx) derives implication in a finite model. [Binders](math/binders.rdfx) checks what a serializer must preserve.
+
+### Compiler questions
+
+- [Replacement](compiler/replacement.rdfx) finds an edit that distinguishes two currently valid records.
+- [Observations](compiler/observations.rdfx) derives state counts and linear dimensions from the operations a consumer may perform.
+- [Laws](compiler/laws.rdfx) separates claims from evidence. [Placement](compiler/placement.rdfx) compares two contraction orders.
+- [Processes](compiler/processes.rdfx) tests whether measurement changes an ideal circuit. This is a future boundary case.
+
+### Neural communication and views
+
+- [Axes](neural/axes.rdfx) repairs an input permutation. [Routing](neural/routing.rdfx) merges identical feature rows and sums the returning gradients.
+- [Backward contract](neural/backward.rdfx) gives equal forward outputs and different updates.
+- [Attention](neural/attention.rdfx) needs one extra scalar per nonempty pool. [Stable merge](neural/stable.rdfx) works with log mass.
+- [Shared choice](neural/shared-choice.rdfx) preserves a sampled function across two calls. [Top two](neural/top-two.rdfx) defeats every score-only repair.
+- [Review card](ui/review.rdfx) rechallenges a stale selection. [Assignment](ui/assignment.rdfx) combines symbolic filtering, a model invocation and keyed updates.
+
+## Deliberate syntax failures
+
+Each file contains one broken statement and a repair hint. Try `uv run --locked python grammar.py examples/invalid/binding.rdfx`. A nonzero exit is expected.
+
+| Broken examples | Repair |
+| --- | --- |
+| [Missing colon](invalid/colon.rdfx), [missing separator](invalid/separator.rdfx) | Restore the class colon or property separator |
+| [Union in a header](invalid/class-union.rdfx), [graph hole](invalid/graph-hole.rdfx) | Use an expression or a pattern |
+| [Binding vs constraint](invalid/binding.rdfx), [chained comparison](invalid/comparison.rdfx) | Use equality or two comparisons joined by conjunction |
+| [Free capture](invalid/capture.rdfx), [duplicate projection](invalid/outputs.rdfx) | Restore scope or choose a distinct output name |
+
+A SHACL violation, an inconsistent goal, an unavailable solver and an empty match are all legitimate things to express. Their sources belong with the positive files.

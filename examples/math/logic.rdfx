@@ -1,0 +1,12 @@
+# A finite model of extensional equality. Every function is total on Bool.
+id(x: Bool) = x.
+top = id == id.
+always(x: Bool) = top.
+bottom = id == always.
+neg(p) = p == bottom.
+pair(p, q)(observer) = observer(p, q).
+both(p, q) = pair(p, q) == pair(top, top).
+entails(p, q) = both(p, q) == p.
+truth = [entails(false, false), entails(false, true), entails(true, false), entails(true, true)].
+# Expect [true, true, false, true]. Compare pairs with every binary Boolean observer.
+# Extensional equality over arbitrary programs may be undecidable.

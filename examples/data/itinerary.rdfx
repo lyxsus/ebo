@@ -1,0 +1,13 @@
+# A second domain. Stay identity, place identity and position are different.
+:: = <https://example.org/travel/>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+
+journey: Trip {
+    visits [outbound, transfer, returnLeg];
+    contacts [{ name "Ana"; speaks [ka, en] }, { name "Sam"; speaks [] }]
+}.
+outbound: Stop { station tbilisi; at "2026-12-20T07:30:00+04:00"^^xsd::dateTime }.
+transfer: Stop { station kutaisi; at "2026-12-20T12:10:00+04:00"^^xsd::dateTime }.
+returnLeg: Stop { station tbilisi; at "2026-12-21T19:00:00+04:00"^^xsd::dateTime }.
+tbilisi { name "თბილისი"@ka, "Tbilisi"@en }.
+# Expect three visits to two distinct stations, even after reordering the facts.

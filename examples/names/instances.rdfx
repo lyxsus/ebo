@@ -1,0 +1,8 @@
+# A shared module and a fresh dataset instance have different lifetimes.
+a = import("./people.rdfx").
+b = import("./people.rdfx").
+fresh = instantiate(a).
+same = sameInstance(a, b).
+shape = isomorphic(a::directory, fresh::directory).
+# Proposed shared-instance policy for the same pinned module in one link session.
+# Expect the same shared room through a and b, and a fresh room in the new instance.

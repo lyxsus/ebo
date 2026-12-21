@@ -1,0 +1,14 @@
+# Inference can add a validation target.
+:: = <https://example.org/review/>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+g = graph { q optedIn bo. optedIn rdfs::range Researcher. }.
+policy = graph {
+    contact: sh::NodeShape {
+        sh::targetClass Researcher;
+        sh::property { sh::path email; sh::minCount 1 }
+    }.
+}.
+validate(g, policy).
+validate(materialize(g, rdfsClosure), policy).
+# Expect zero targets on raw data. After range inference Bo lacks an email.

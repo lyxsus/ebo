@@ -1,0 +1,13 @@
+# Keep work identity until the last dependent operation.
+:: = <https://example.org/review/>.
+ctx = snapshot(load("../review.ttl"), infer: subclass).
+reviewers = [bo, cy, di, eli].
+papers = [b1, b2, c1, d1, d2, e1, e2].
+topics = [graphs, logic].
+A = transpose(incidence(ctx, author, papers, reviewers)).
+T = incidence(ctx, topic, papers, topics).
+reachable = contract(A, T, Boolean).
+paths = contract(A, T, Natural).
+distinct = asNat(A) @ asNat(anyOver(topics, T)).
+# Expect all eight reachable cells true. Row sums of paths are [3,2,2,2].
+# Distinct works are [2,1,2,2]. A two-paper rule must reject Cy.

@@ -1,0 +1,25 @@
+# One qualifying employer vs every employer, with a condition on the reviewer.
+:: = <https://example.org/review/>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+g = graph {
+    bo: Reviewer { employer west, lab; email "bo@example.org" }.
+    cy: Reviewer { employer east; phone "555"; email "cy@example.org" }.
+    west: Company. east: Company. lab: University.
+}.
+policy = graph {
+    reviewerCheck: sh::NodeShape {
+        sh::targetClass Reviewer;
+        sh::property {
+            sh::path employer;
+            sh::qualifiedValueShape { sh::class Company };
+            sh::qualifiedMinCount 1
+        };
+        sh::xone [
+            { sh::property { sh::path email; sh::minCount 1 } },
+            { sh::property { sh::path phone; sh::minCount 1 } }
+        ]
+    }.
+}.
+validate(g, policy).
+# Expect Bo to pass. Cy has both contact methods and fails xone.
+# Requiring every employer to be a Company would also reject Bo.

@@ -1,0 +1,8 @@
+# Send log mass and local answer for one fixed query and head.
+logMass(s) = max(s) + log(sum(map(x => exp(x - max(s)), s))).
+merge(a, x, b, y) = combine(a, x, b, y, max(a, b)).
+combine(a, x, b, y, m) = finish(exp(a-m), x, exp(b-m), y, m).
+finish(u, x, v, y, m) = [m + log(u+v), (u*x + v*y)/(u+v)].
+result = merge(logMass([1000]), 2, logMass([1000]), 8).
+# Expect [1000 + log(2), 5]. Empty pools need a separate identity case.
+# The formula assumes finite scores. A new query invalidates the summaries.

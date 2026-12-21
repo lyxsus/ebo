@@ -1,0 +1,7 @@
+# Capture-avoiding substitution must survive a trip across the wire.
+openGoal = exists(Int, y => ?x != y).
+filled = substitute(openGoal, x: ?y).
+restored = decode(encode(filled)).
+expected = exists(Int, z => ?y != z).
+equivalent(restored, expected, integerLogic).
+# Expect one free variable ?y. The receiver must not capture it as the witness.

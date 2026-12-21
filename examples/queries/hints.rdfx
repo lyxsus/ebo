@@ -1,0 +1,11 @@
+# An output promise and a membership filter have different jobs.
+:: = <https://example.org/review/>.
+ctx = snapshot(load("../review.ttl"), infer: subclass).
+trial = remove(ctx, graph { cy: Researcher. }).
+promised = pattern(?r: Researcher) { q optedIn ?r. }.
+selected = pattern(?r) { q optedIn ?r. ?r: Researcher. }.
+
+checkTypes(trial, promised).
+match(trial, selected).
+# Expect an unproved obligation for Cy in promised, three matches in selected.
+# Whether to block the whole promised result is still open.

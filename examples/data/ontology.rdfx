@@ -1,0 +1,20 @@
+# Keep an ontology and validation rules as exchangeable data.
+:: = <https://example.org/review/>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+
+graph ontology {
+    Fellow rdfs::subClassOf Researcher.
+    Employee rdfs::subClassOf _:employment.
+    _:employment: owl::Restriction { owl::onProperty employer; owl::someValuesFrom Company }.
+    affiliatedWith rdfs::range Organization.
+}.
+graph checks {
+    employment: sh::NodeShape {
+        sh::targetClass Employee;
+        sh::property { sh::path employer; sh::minCount 1; sh::class Company }
+    }.
+}.
+graph staff { bo: Employee. }.
+# Expect an OWL existential obligation. No concrete employer edge appears in staff.

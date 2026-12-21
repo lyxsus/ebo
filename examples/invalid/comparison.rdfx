@@ -1,0 +1,2 @@
+# Split the comparison into two propositions joined with &.
+answer = 1 < ?n < 4.

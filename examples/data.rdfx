@@ -1,7 +1,7 @@
-namespace "https://example.org/review/".
-namespace rdf "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
-namespace sh "http://www.w3.org/ns/shacl#".
-namespace xsd "http://www.w3.org/2001/XMLSchema#".
+:: = <https://example.org/review/>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
 
 bo: Researcher, Reviewer { employer lab, west; topic graphs, logic }.
 bo { name "Bo"@en; num "01"^^xsd::integer; address { city "თბილისი"@ka } }.

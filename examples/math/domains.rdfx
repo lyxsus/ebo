@@ -1,0 +1,10 @@
+# A domain chooses the available laws.
+half(t) = solve((?x in t) & (2 * ?x == 1)).
+integers = half(Int).
+rationals = half(Rational).
+clock = half(GF(5)).
+roots(t) = solve((?z in t) & (?z ^ 2 == -1)).
+reals = roots(Real).
+complexes = roots(Complex).
+# Expect no integer, 1/2 rational, 3 modulo 5. The last two give no real roots
+# and two complex roots. An unsupported solver must return a residual goal.

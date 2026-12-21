@@ -1,0 +1,2 @@
+# A variable in a call is not a formal parameter. Use == for the goal.
+square(?x) = 9.

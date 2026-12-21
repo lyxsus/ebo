@@ -1,0 +1,9 @@
+# Only concrete vocabulary bindings belong to the data-only profile.
+:: = <https://example.org/review/>.
+org:: = <https://example.org/org/>.
+tag:: = <urn:tag:>.
+bare:: = <https://example.org/root>.
+::bo: org::Researcher { employer org::lab; topic tag::logic }.
+bo ::employer org::lab.
+::bo ::seeAlso bare::leaf.
+# Expect one employer edge. bare::leaf ends in rootleaf. No slash is added.

@@ -1,0 +1,14 @@
+# Synthesize a representation for a declared set of future operations.
+:: = <https://example.org/review/>.
+keys = [west, lab, east, north].
+worlds = subsets(keys).
+accepts(s) = count(s) <= 1.
+observe(edit)(s) = accepts(apply(edit, s)).
+table(edits) = tabulate(edits, worlds, observe).
+dimension(O) = rank(stack(ones(16), O)) - 1.
+states(O) = count(distinctColumns(O)).
+now = table([identity]).
+insert = table(insertions(keys)).
+mutable = table(editsOf(keys, [keep, add, remove])).
+# Expect 2, 6, 16 distinct deterministic states. For arbitrary normalized
+# mixtures and exact linear messages, expect 1, 5, 15 scalar coordinates.

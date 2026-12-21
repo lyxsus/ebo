@@ -1,0 +1,13 @@
+# Recording a claim is harmless. Which trusted evidence enables a rewrite?
+:: = <https://example.org/review/>.
+claim: Law { domain Int; source textbook; status proposed }.
+addZero = forall(Int, x => x + 0 == x).
+evidence = prove(addZero).
+rule = orient(evidence, forward).
+simplify(?n + 0, rule).
+
+visible(x) = signbit(x).
+sameZero = -0.0 == 0.0.
+sameSign = visible(-0.0) == visible(0.0).
+# Expect the integer identity. For IEEE signed zeros, numeric comparison agrees
+# while signbit disagrees. Keep this observer out of an integer-only proof.

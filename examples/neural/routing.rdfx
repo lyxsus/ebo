@@ -1,0 +1,11 @@
+# Reuse equal rows for a pure pointwise scorer. Retain every recipient.
+:: = <https://example.org/review/>.
+keys = [bo, cy, di, eli].
+full = [[1, 2], [1, 1], [1, 1], [1, 1]].
+sent = [[1, 2], [1, 1]].
+route = [0, 1, 1, 1].
+restored = gather(sent, route).
+incoming = [1, 2, 3, 4].
+back = scatterAdd(incoming, route, size: 2).
+# Expect restored == full and back == [1,9]. Overwriting repeated indices loses 5.
+# Reject reuse for independently sampled dropout or per-reviewer private inputs.

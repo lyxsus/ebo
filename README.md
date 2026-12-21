@@ -1,12 +1,14 @@
 # RDFx
 
+[Examples and counterexamples](examples/README.md) · [Implementation roadmap](ROADMAP.md)
+
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
-This repository contains an executable **v0.1 grammar** and a syntax checker.
+This repository contains an executable **v0.2 grammar** and a syntax checker.
 The name is provisional. The checker builds a source-positioned tree. It never
 fetches imports, reads a graph named in a program, evaluates a query or infers a fact.
 
 ```text
-namespace "https://example.org/review/".
+:: = <https://example.org/review/>.
 bo: Researcher, Reviewer { employer lab, west; topic graphs, logic }.
 ```
 
@@ -43,7 +45,7 @@ to reproduce the syntax checks.
 Its input is [review.ttl](examples/review.ttl).
 
 ```text
-namespace "https://example.org/review/".
+:: = <https://example.org/review/>.
 ctx = snapshot(load("./review.ttl"), infer: subclass).
 
 works = pattern(?r, ?w) {
@@ -65,11 +67,13 @@ remove the pair. The syntax checker only parses this file.
 ## Data and code
 
 ```text
-namespace ex "https://example.org/".
-import "./rules.rdfx" as rules.
-import {Researcher, Reviewer} from "https://example.org/people.rdfx".
+:: = <https://example.org/review/>.
+ex:: = <https://example.org/>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+rules = import("./rules.rdfx").
+people = import("https://example.org/people.rdfx").
 
-ex::bo: Researcher.
+ex::bo: people::Researcher.
 ex::bo employer lab.
 ex::bo { home _:a; office _:a; trip [lab, west, lab]; badge {} }.
 _:a: Address { city "თბილისი"@ka }.
@@ -93,6 +97,55 @@ proposed = graph { ex::bo: Reviewer. }.
 - Commas in a class header assert every class. Use an expression to form a union
   or an intersection. `Fellow <: Researcher.` is a subtype proposition.
   Use `Fellow rdfs::subClassOf Researcher.` to write the RDF fact.
+
+## Names are values
+
+```text
+:: = <https://example.org/review/>.
+org:: = <https://example.org/org/>.
+people = import("./people.rdfx").
+math = linearAlgebra(Float32).
+
+bo: people::Researcher { employer org::lab }.
+score = math::norm(features).
+calculate(math, x, y) = math::add(x, y).
+select(ns, key) = ns::(key).
+invert(A) = std::math::linear::inverse(A).
+```
+
+The [namespace examples](examples/names/overview.rdfx) separate three ideas.
+
+| Spelling | Meaning proposed for the linker |
+| --- | --- |
+| `:: = <urn:r:>.` | Bind the default vocabulary. `::bo` explicitly selects the default even if a local definition shadows `bo`. |
+| `org:: = <urn:o:>.` | Concrete vocabulary declaration. In code this abbreviates `org = vocabulary(<urn:o:>).` |
+| `base = <urn:o:>.` | Bind an ordinary IRI value. No implicit conversion or network access. |
+| `people = import("./people.rdfx").` | Bind the module value, with exports determined at link time. |
+| `ns::lab` and `ns::(key)` | Look up the literal name lab or evaluate the key first. |
+| `::` | Refer to the default vocabulary value in code. |
+
+The data entry accepts concrete IRI declarations and static names. Imports,
+dynamic lookup and computed vocabulary bindings require a program. The checker
+also accepts the 0.1 spellings `namespace org "urn:o:".`, `import "./people.rdfx" as people.`
+and `import {A, B} from "./people.rdfx".` for compatibility.
+
+**Token boundaries.** Keep a static path together. `a::b::c` is one qualified
+reference. `a ::b ::c.` is a triple with two explicitly default-qualified terms.
+Use `bo: ::Person.` with a space to keep the class colon distinct. Whitespace
+around declaration punctuation and between complete tokens is insignificant.
+
+**Linking contract under discussion.** A namespace relates local names to typed
+values and their origins. A vocabulary constructs IRIs by exact concatenation,
+without inserting a slash or hash. A closed module must report missing exports.
+Unqualified RDF terms need a declared or host-supplied default when linked.
+Never turn the current file path into an RDF identity. Pure code and qualified
+data need no default. Re-exporting preserves the original term. Merge identical
+bindings while retaining origins, and report competing values at unique lookup.
+Import order and OWL equivalence cannot resolve an RDF term collision.
+
+The grammar only records these forms. See [M3](ROADMAP.md#m3--modules-and-pattern-algebra)
+for the proposed resolution algorithm, including cyclic modules. Following
+multi-valued RDF edges still uses an explicit graph pattern.
 
 ## Expressions and types
 

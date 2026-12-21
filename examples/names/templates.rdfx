@@ -1,0 +1,11 @@
+# The same IRI can be a value or the base passed to a vocabulary constructor.
+base = <https://example.org/org/>.
+org = vocabulary(base).
+members(version) = vocabulary(concat("https://example.org/", version, "/")).
+v2 = members("v2").
+choose(ns, local) = ns::(local).
+dynamic = choose(org, "lab").
+fixed = org::lab.
+topic = v2::logic.
+# Expect dynamic == fixed, and topic at https://example.org/v2/logic.
+# Missing exports of a closed module are errors, even for valid IRI suffixes.

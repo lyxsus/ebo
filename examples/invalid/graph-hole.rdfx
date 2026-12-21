@@ -1,0 +1,2 @@
+# A graph value is ground. Use a pattern to bind an unknown employer.
+g = graph { bo employer ?org. }.

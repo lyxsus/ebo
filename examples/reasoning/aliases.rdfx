@@ -1,0 +1,18 @@
+# Same closure now. Different closure after a deletion.
+:: = <https://example.org/review/>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+same = graph { west owl::sameAs lab. }.
+a = same | graph { bo employer west. }.
+b = a | graph { bo employer lab. }.
+check = graph {
+    limit: sh::NodeShape { sh::targetNode bo; sh::property { sh::path employer; sh::maxCount 1 } }.
+}.
+passes(g) = conforms(g, check).
+closed(g) = materialize(g, owlRL).
+dropWest(g) = g - graph { bo employer west. }.
+
+raw = [passes(a), passes(b)].
+inferred = [passes(closed(a)), passes(closed(b))].
+edited = [passes(closed(dropWest(a))), passes(closed(dropWest(b)))].
+# Expect [true,false], [false,false], [true,false]. Rebuild from assertions.

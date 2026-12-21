@@ -1,0 +1,12 @@
+# Counts by [graphs, logic] for [bo, cy, di, eli].
+:: = <https://example.org/review/>.
+people = [bo, cy, di, eli].
+topics = [graphs, logic].
+M: Matrix(Rational, people, topics) = matrix([[1, 2], [1, 1], [1, 1], [1, 1]]).
+scores(w) = M @ w.
+forward = scores(vec([1, 2])).
+unique = solve(scores(?w) == vec([5, 3, 3, 3])).
+family = solve((dropRows(M, 1) @ ?w) == vec([3, 3, 3])).
+impossible = solve(scores(?w) == vec([5, 3, 3, 4])).
+# Expect [5,3,3,3], [1,2], [3-t,t] for rational t, and no solution.
+# Cy and Eli have identical rows. They cannot have different linear scores.

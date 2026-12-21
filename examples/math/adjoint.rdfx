@@ -1,0 +1,10 @@
+# A reverse pass, a transpose and solving for an input are separate requests.
+A = matrix([[i, 2], [1, i]]).
+x = vec([1, 2*i]).
+y = vec([i, 3]).
+lhs = inner(A @ x, y).
+rhs = inner(x, adjoint(A) @ y).
+plain = inner(x, transpose(A) @ y).
+recover = solve((A @ ?input) == (A @ x)).
+# Expect lhs == rhs, lhs != plain, unique recovery of x.
+# i is the imaginary unit and inner conjugates its first argument.

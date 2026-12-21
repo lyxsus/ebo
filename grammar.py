@@ -55,12 +55,24 @@ def _definition_name(head: Tree) -> str:
 
 def _check(root: Tree) -> None:
     defined = set()
-    for definition in root.find_data("definition"):
-        head = definition.children[0]
-        name = _definition_name(head)
-        if name in defined:
-            raise _error(head, f"Duplicate definition of {name}")
-        defined.add(name)
+    for statement in root.children:
+        if not isinstance(statement, Tree):
+            continue
+        if statement.data == "namespace":
+            # A declaration binds the default slot or a local vocabulary name.
+            names = [str(statement.children[0]) if len(statement.children) == 2 else "::"]
+        elif statement.data == "import_stmt":
+            names = [
+                str(t) for t in statement.children if isinstance(t, Token) and t.type == "NAME"
+            ]
+        elif statement.data == "definition":
+            names = [_definition_name(statement.children[0])]
+        else:
+            continue
+        for name in names:
+            if name in defined:
+                raise _error(statement, f"Duplicate definition of {name}")
+            defined.add(name)
     for pattern in root.find_data("pattern"):
         outputs = set()
         for item in pattern.children:

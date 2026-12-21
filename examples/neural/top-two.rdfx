@@ -1,0 +1,9 @@
+# Two shards with identical visible scores and local means.
+a = shard([4, 1], [1, 0]).
+b = shard([4, 1], [0, 1]).
+other = shard([3, 2], [0, 0]).
+globalMean(left) = mean(values(topByScore(concat(left, other), 2))).
+x = globalMean(a).
+y = globalMean(b).
+# Expect x = 1/2 and y = 0. A score-only extra scalar cannot distinguish a and b.
+# Retain score/value pairings or request the winning values in a second round.
