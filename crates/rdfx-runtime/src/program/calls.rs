@@ -353,6 +353,24 @@ impl Engine<'_> {
                 .map_err(|e| {
                     self.error(env, node, "M007", format!("invalid vocabulary base ({e})"))
                 }),
+            ("concat", parts) if matches!(parts.first(), Some(Value::List(_))) => {
+                let mut joined = Vec::new();
+                for part in parts {
+                    let Value::List(values) = part else {
+                        return Err(self.error(env, node, "M007", "expected only lists"));
+                    };
+                    if joined.len() + values.len() > 65536 {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "M007",
+                            "list concatenation exceeds 65536 elements",
+                        ));
+                    }
+                    joined.extend_from_slice(values);
+                }
+                Ok(Value::List(joined))
+            }
             ("concat", parts) if matches!(parts.first(), Some(Value::Shard(_))) => {
                 let mut joined = vec![];
                 for part in parts {

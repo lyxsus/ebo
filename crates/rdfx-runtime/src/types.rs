@@ -106,6 +106,7 @@ impl Type {
             "RuleProof" => "RuleProof",
             "RuleDiscovery" => "RuleDiscovery",
             "RulePlan" => "RulePlan",
+            "VerifiedCode" => "VerifiedCode",
             "Syntax" => "Syntax",
             "Clause" => "Clause",
             "Theory" => "Theory",

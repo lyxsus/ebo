@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M19 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M20 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -35,6 +35,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M17 · Rules and reflection | [Rules](docs/logic.md), [review example](examples/logic/rules.rdfx), [tests](crates/rdfx-runtime/tests/logic.rs) | IRI triples and first-round supports |
 | M18 · Self-hosted analysis | [Guide](docs/self-hosting.md), [RDFS](examples/logic/rdfs.rdfx), [typing](examples/logic/types.rdfx) | Six RDFS rules over IRI triples and a scalar expression fragment |
 | M19 · Verified rule discovery | [Guide](docs/rule-discovery.md), [program](examples/logic/discovery.rdfx), [tests](crates/rdfx-runtime/tests/rule_discovery.rs) | Predicate specialization under explicit positive Horn templates |
+| M20 · Verified compiler | [Guide](docs/verified-compiler.md), [source](examples/logic/compiler.rdfx), [standalone verifier](crates/rdfx-code/src/lib.rs) | Typed scalar expressions, fixed lowering policy and separate execution |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -62,7 +63,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M17](#m17--rules-and-reflection) | M16 | First-class rules, evidence and reflection |
 | [M18](#m18--self-hosted-analysis) | M17 | Inference and type rules written in RDFx |
 | [M19](#m19--verified-rule-discovery) | M17, M18 | Verified rule discovery and reusable transformations |
-| M20 | M16–M19 | RDFx compiler pipeline with independently checked outputs |
+| [M20](#m20--verified-compiler) | M16–M19 | RDFx compiler pipeline with independently checked outputs |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -83,6 +84,7 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 - **M5** — opt-in hovers explain reductions, outstanding guards, counterexamples, solution families and the edges supporting a least fixed point. The [solver comparison](conformance/compare_solving.py) replays exact certificates independently.
 
 - **M11–M15** — inspect live explanations, chosen reads, retained states and placement previews in open buffers. The editor and CLI [report potential model calls](docs/accelerator.md#train-without-writing-the-model) and their host requirements. The replay inspector links each scored batch to its device receipt.
+- **M16–M20** — inspect rule judgments, closure sizes, evidence, syntax nodes and verified instruction counts. Certificates and compiler artifacts also have offline CLI checkers.
 
 ## M1 · One explained query
 
@@ -315,6 +317,16 @@ the original theory. Keep discovery limits distinct from counterexamples.
 
 **Exit.** Recover 4 proved candidates out of 30. Expand all shortcut
 applications and replay 158 membership claims on 68 held graphs.
+
+## M20 · Verified compiler
+
+Select and wire scalar instructions in [RDFx](examples/logic/compiler.rdfx).
+Replay each compiled register in a separate process using the original
+source, pinned policy and M16 kernel. Keep execution explicit.
+
+**Exit.** Match the native evaluator and Python oracle on 104 programs.
+Reject altered operands, proof omissions, stale inputs and producer rules.
+Verify 31 obligations for the nine-instruction sample and return true.
 
 ## Decisions to revisit
 

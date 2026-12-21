@@ -15,6 +15,8 @@ locked dependencies, the fixtures use local data and need no network.
 
 ```sh
 cargo build --locked
+cargo build --locked -p rdfx-code
+uv run --locked python -m conformance.compare_compiler target/debug/rdfx target/debug/rdfx-verify
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_datasets target/debug/rdfx

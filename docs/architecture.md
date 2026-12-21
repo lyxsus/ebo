@@ -446,3 +446,28 @@ model revision. Each continuation checks the new score receipt and the
 current host grant. The language server shows call requirements without
 installing a model. A view links to the exact batch that scored it,
 independently of its graph digest and of the reference rebuild.
+
+## M16–M20 · From a proof to verified code
+
+The dependency-free [logical kernel](proofs.md) owns positive Horn replay.
+Its inputs are symbols in a caller's context. It neither interprets RDF
+vocabularies nor searches for proofs. Each caller fixes the policy,
+assumptions and observation before supplying evidence. The M1 certificate
+adapter binds raw source occurrences to private query slots and a selected
+row. The [rule engine](logic.md) shares facts in a finite closure and
+retains alternative first-round supports. The editor can display evidence
+or reflect it as triples without treating those triples as axioms.
+
+[Source analysis](self-hosting.md) supplies the first ordinary modules for
+RDFS and scalar type judgments. [Discovery](rule-discovery.md) proposes
+specializations, proves them on rigid variables and expands each use into
+base applications. Search can be replaced independently of the checker.
+
+The [scalar compiler](verified-compiler.md) emits a graph of typed registers
+with proof references. The runtime embeds the compiler modules and assembles
+that graph. The independent `rdfx-code` crate contains the inert source
+reader, a pinned copy of the accepted rules, obligation reconstruction and
+a bounded register machine. Its `rdfx-verify` executable can check the wire
+without linking `rdfx-runtime`. Both paths invoke the same logical kernel.
+Only verified code can run. A new policy needs independent review before
+it can change what the checker accepts.

@@ -241,6 +241,14 @@ impl Derivation {
     pub fn rows(&self) -> impl Iterator<Item = Row> + '_ {
         self.result.facts.iter().map(|f| self.symbols.decode(f))
     }
+    /// One base firing per derived row, in the same order as rows().
+    /// The original rules suffice even when the producer used shortcuts.
+    pub(crate) fn firings(&self) -> impl Iterator<Item = Option<(usize, &[usize])>> {
+        self.result
+            .supports
+            .iter()
+            .map(|choices| choices.first().map(|f| (f.rule, f.inputs.as_slice())))
+    }
     /// New facts produced by one synchronous application of the chosen plan,
     /// excluding inputs. This measures logical depth, not physical work.
     pub fn first_round(&self) -> impl Iterator<Item = Row> + '_ {

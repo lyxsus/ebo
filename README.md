@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Accelerator execution](docs/accelerator.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Accelerator execution](docs/accelerator.md) · [Proofs](docs/proofs.md) · [Rules](docs/logic.md) · [Self-hosted analysis](docs/self-hosting.md) · [Rule discovery](docs/rule-discovery.md) · [Verified compiler](docs/verified-compiler.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -20,7 +20,9 @@ compares one decision across a query plan, a mutable index, read-only
 workers and a ranked view. A macOS Metal backend can compute sparse
 counts, scores, gradients and parameter updates with a full CPU check.
 It can derive a finite summary from a consumer, check the update laws and
-show the shortest edit separating two inputs. It also ships an offline
+show the shortest edit separating two inputs. RDFx rules can derive types,
+propose and prove shortcuts, and compile scalar expressions to instructions
+that a standalone verifier checks against source. It also ships an offline
 frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
@@ -284,6 +286,20 @@ infers Bool without executing the input program.
 `target/debug/rdfx run --checked examples/logic/discovery.rdfx`.
 Every accepted shortcut expands to a proof in the original theory.
 
+## Verified scalar compiler
+
+[Compile with RDFx rules](docs/verified-compiler.md) and independently
+verify the instructions and proof before executing them.
+
+```sh
+cargo build --locked --workspace
+target/debug/rdfx compile examples/logic/scalar.rdfx | target/debug/rdfx-verify examples/logic/scalar.rdfx - --run
+```
+
+The example returns `true` after checking 31 proof steps. Omit `--run` for
+verification alone. [Inspect the generated graph](examples/logic/emit.rdfx)
+from an ordinary program.
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five
@@ -435,6 +451,8 @@ optional. Run these commands from the RDFx checkout.
 ```sh
 cargo build --locked
 cargo build --locked --release
+cargo build --locked -p rdfx-code
+uv run --locked python -m conformance.compare_compiler target/debug/rdfx target/debug/rdfx-verify
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_datasets target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx

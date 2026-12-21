@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
-        "rule" | "evidenceFor" => (2, &[]),
+        "rule" | "evidenceFor" | "assembleCode" | "verifyCode" => (2, &[]),
+        "executeCode" => (1, &[]),
         "parseSource" | "syntaxRoot" | "theory" | "reflect" | "conclusions" => (1, &[]),
         "derive" | "proveRule" => (2, &["budget"]),
         "discoverRules" => (4, &["budget"]),
@@ -124,6 +125,18 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
                 Value::Evidence(e),
             ],
         ) => Value::Bool(e.verify(s, t, &row(expected)?)),
+        ("assembleCode", [Value::Syntax(tree), Value::Derivation(d)]) => {
+            Value::String(crate::compiler::encode(tree, d)?)
+        }
+        ("verifyCode", [Value::String(src), Value::String(wire)]) => {
+            Value::VerifiedCode(Rc::new(rdfx_code::verify(src, wire.as_bytes())?))
+        }
+        ("executeCode", [Value::VerifiedCode(code)]) => match code.evaluate()? {
+            rdfx_code::Scalar::Bool(b) => Value::Bool(b),
+            rdfx_code::Scalar::Int(n) => Value::from_atom(crate::exact::Atom::Num(
+                crate::exact::Number::from_integer(n),
+            )),
+        },
         ("parseSource", [Value::String(src)]) => {
             Value::Syntax(Rc::new(crate::syntax_graph::Syntax::parse(src)?))
         }

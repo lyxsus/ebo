@@ -1,0 +1,18 @@
+[package]
+name = "rdfx-code"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rdfx-kernel.workspace = true
+rdfx-syntax.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+num-bigint = "0.4"
+oxrdf.workspace = true
+sha2 = "0.10"
+
+[[bin]]
+name = "rdfx-verify"
+path = "src/main.rs"

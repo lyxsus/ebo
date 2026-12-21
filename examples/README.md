@@ -166,3 +166,7 @@ typechecker. Compare its inferred type with the ordinary `run` result.
 [Discover shortcuts](logic/discovery.rdfx) specializes predicate slots from
 examples, rejects misleading aliases and replays optimized answers in the
 original theory.
+
+[The scalar compiler](logic/compiler.rdfx) imports the typing theory and
+emits code through rules. [Inspect instructions and wiring](logic/emit.rdfx)
+with ordinary RDFx queries.

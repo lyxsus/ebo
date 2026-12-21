@@ -5,6 +5,7 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
+rdfx-code.workspace = true
 oxrdf.workspace = true
 rdfx-analysis.workspace = true
 rdfx-core.workspace = true

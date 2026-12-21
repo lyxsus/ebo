@@ -589,6 +589,19 @@ impl Editor<'_> {
                 ),
                 None,
             )),
+            Output::VerifiedCode(code) => {
+                let r = code.receipt();
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "Verified code · {} instructions · {} proof steps · {}",
+                        r["instructions"],
+                        r["steps"],
+                        r["resultType"].as_str().unwrap_or("?")
+                    ),
+                    None,
+                ));
+            }
             Output::Syntax(tree) => self.items.push(Insight::new(
                 span,
                 format!(

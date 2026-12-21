@@ -192,6 +192,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::RuleProof(d) => d.report(),
         Value::RuleDiscovery(d) => d.report(),
         Value::RulePlan(d) => d.report(),
+        Value::VerifiedCode(c) => c.receipt(),
         Value::Syntax(s) => s.report(),
         Value::Clause(c) => c.report(),
         Value::Theory(t) => t.report(),

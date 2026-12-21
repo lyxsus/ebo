@@ -1,0 +1,19 @@
+# Inspect compiler output with an ordinary query.
+compiler = import("./compiler.rdfx").
+c:: = <urn:rdfx:code:>.
+a:: = <urn:rdfx:syntax:>.
+
+tree = parseSource("twice = x + x. x = 7. twice * 3 == 42.").
+compilation = compiler::compile(tree).
+code = snapshot(conclusions(compilation)).
+instructions = match(code, pattern(?n, ?op, ?sort) {
+    ?n { c::op ?op; a::type ?sort }.
+}).
+wiring = match(code, pattern(?n, ?l, ?r) {
+    ?n { c::arg0 ?l; c::arg1 ?r }.
+}).
+output = match(code, pattern(?n) { ?doc c::result ?n. }).
+
+text = "twice = x + x. x = 7. twice * 3 == 42.".
+verified = verifyCode(text, assembleCode(tree, compilation)).
+answer = executeCode(verified).

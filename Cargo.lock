@@ -590,6 +590,7 @@ version = "0.1.0"
 dependencies = [
  "oxrdf",
  "rdfx-analysis",
+ "rdfx-code",
  "rdfx-core",
  "rdfx-data",
  "rdfx-lsp",
@@ -601,6 +602,19 @@ dependencies = [
  "tempfile",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "rdfx-code"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "oxrdf",
+ "rdfx-kernel",
+ "rdfx-syntax",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -674,6 +688,7 @@ dependencies = [
  "objc2-metal",
  "oxrdf",
  "oxttl",
+ "rdfx-code",
  "rdfx-core",
  "rdfx-data",
  "rdfx-kernel",

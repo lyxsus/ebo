@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/rdfx-kernel",
+    "crates/rdfx-code",
     "crates/rdfx-syntax",
     "crates/rdfx-core",
     "crates/rdfx-data",
@@ -20,6 +21,7 @@ version = "0.1.0"
 publish = false
 
 [workspace.dependencies]
+rdfx-code = { path = "crates/rdfx-code" }
 rdfx-kernel = { path = "crates/rdfx-kernel" }
 rdfx-syntax = { path = "crates/rdfx-syntax" }
 rdfx-core = { path = "crates/rdfx-core" }
