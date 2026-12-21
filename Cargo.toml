@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/ebo-binary",
+    "crates/ebo-skill",
     "crates/ebo-kernel",
     "crates/ebo-code",
     "crates/ebo-syntax",
@@ -22,6 +23,7 @@ version = "0.1.0"
 publish = false
 
 [workspace.dependencies]
+ebo-skill = { path = "crates/ebo-skill" }
 ebo-binary = { path = "crates/ebo-binary" }
 ebo-code = { path = "crates/ebo-code" }
 ebo-kernel = { path = "crates/ebo-kernel" }

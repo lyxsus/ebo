@@ -1,0 +1,11 @@
+model = import("./controller/tables.ebo").
+identifiers = model::identifiers.
+probeSeed = 72829.
+probeCount = 8.
+shape = [4,4,4].
+
+advance(s,e) = [model::states[0,s[0],e], model::states[1,s[1],e]].
+order(s,e) = toList(concat(model::orders[0,s[0],e], model::orders[1,s[1],e])).
+kernel(s,e) = [advance(s,e),order(s,e)].
+perform(bank,x,q) = x[bank[q[0]]][bank[q[1]]][bank[q[2]]][bank[q[3]]].
+turn(bank,z,e) = [advance(z[0],e),perform(bank,z[1],order(z[0],e))].

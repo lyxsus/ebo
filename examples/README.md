@@ -28,6 +28,7 @@ Each example stands alone except for explicit dependencies. Several use the same
 
 - [Dense tensors](binary/tensors.ebo) compares inline binary and literal values, including unaligned views and repeated gathers.
 - [E183](binary/controller.ebo) runs the two-controller skill with 32 bytes of packed state and action tables.
+- [Package the skill](../docs/skills.md) and replay the original 24-event demo using the [portable contract](../crates/ebo-cli/tests/fixtures/e183/skill.json).
 
 ## One story, seven stops
 

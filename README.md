@@ -40,6 +40,8 @@ semicolons separate properties and a period ends the statement.
 
 [Binary values and native tensors](docs/binary.md) · Typed packed buffers, tensor views and SafeTensors imports
 
+[Executable skill packages](docs/skills.md) · Portable Ebo programs, content-addressed resources and independent replay
+
 ## Try Ebo
 
 Use stable Rust from the repository root. The binary is called `ebo`.

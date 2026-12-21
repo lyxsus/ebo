@@ -172,6 +172,7 @@ dependencies = [
  "ebo-lsp",
  "ebo-modules",
  "ebo-runtime",
+ "ebo-skill",
  "ebo-syntax",
  "oxrdf",
  "serde",
@@ -263,6 +264,7 @@ dependencies = [
  "ebo-data",
  "ebo-kernel",
  "ebo-modules",
+ "ebo-skill",
  "ebo-syntax",
  "num-bigint",
  "num-integer",
@@ -277,6 +279,18 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+]
+
+[[package]]
+name = "ebo-skill"
+version = "0.1.0"
+dependencies = [
+ "ebo-binary",
+ "ebo-modules",
+ "ebo-syntax",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

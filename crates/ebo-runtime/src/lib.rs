@@ -23,6 +23,7 @@ pub mod proof;
 pub mod reason;
 pub mod representation;
 pub mod self_host;
+pub mod skill;
 pub mod static_check;
 pub mod store;
 pub mod syntax_graph;

@@ -1,0 +1,234 @@
+{
+  "format": "ebo-skill/1",
+  "entry": "main.ebo",
+  "origin": {
+    "source": "skill.ebo",
+    "run": "20261221T223200Z-d74849",
+    "sha256": "7daadeeab42a769c6705d2297886b95c6063b9a154f78704b6eddfaf45940c3e"
+  },
+  "domain": {
+    "actions": 4,
+    "events": 4,
+    "states": [
+      4,
+      4
+    ]
+  },
+  "evidence": "kernel.json",
+  "tensors": [
+    {
+      "path": "controller/weights.safetensors",
+      "name": "states",
+      "dtype": "UInt2",
+      "shape": [
+        2,
+        4,
+        4
+      ]
+    },
+    {
+      "path": "controller/weights.safetensors",
+      "name": "orders",
+      "dtype": "UInt3",
+      "shape": [
+        2,
+        4,
+        4,
+        2
+      ]
+    },
+    {
+      "path": "controller/weights.safetensors",
+      "name": "identifiers",
+      "dtype": "UInt16",
+      "shape": [
+        8
+      ]
+    }
+  ],
+  "bank": {
+    "challenges": [
+      [
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        1,
+        0,
+        0,
+        1,
+        1
+      ],
+      [
+        1,
+        0,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1,
+        1,
+        0,
+        1,
+        0,
+        1,
+        0,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        0,
+        1,
+        0,
+        1,
+        1,
+        0,
+        1,
+        0,
+        0,
+        1,
+        1,
+        1,
+        0,
+        1,
+        0
+      ]
+    ],
+    "operations": [
+      {
+        "id": 26929,
+        "sha256": "39e7f253777ca12187f35022c00edc249342bcd959d9ea019957e6d707684354"
+      },
+      {
+        "id": 64329,
+        "sha256": "0248648ecf7b92bc8b1ebd5591bf48574aa1e984e89a7c52e7e1f9474cfa46ed"
+      },
+      {
+        "id": 42796,
+        "sha256": "374a1df69b264602a56be39dddb68f64d21272967f7a0cdc856813b521f7864a"
+      },
+      {
+        "id": 29152,
+        "sha256": "e679e8bb70cce5042de9e56c1672c37d3226e7a3e33b43c3f78d6fde33af70db"
+      },
+      {
+        "id": 2171,
+        "sha256": "0ebb729fe8e9f69cd94988a362e20d9e4079861c2a4e0b94685e83dcd2971cde"
+      },
+      {
+        "id": 7908,
+        "sha256": "3e1253dd310801b303c0f7ba86a3c59a1ea3ba279a7ef68b6fd1c467bffe3805"
+      },
+      {
+        "id": 12724,
+        "sha256": "927a5cf9152da46ab88965291a5ed018ab73c3753f9d36faac76385591478632"
+      },
+      {
+        "id": 13514,
+        "sha256": "9e4aea5d79925a00bc0172b7d8b01064a4c57a46206a881eed72868b27950bcc"
+      }
+    ],
+    "probeCount": 8,
+    "probeSeed": 72829,
+    "width": 16
+  }
+}

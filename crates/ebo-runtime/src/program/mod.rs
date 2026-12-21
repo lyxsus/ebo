@@ -517,3 +517,23 @@ pub(crate) fn offline_call(program: &Program, name: &str, values: Vec<Value>) ->
     };
     engine.invoke(&env, &site, target, &args, Some(values))
 }
+
+// One prepared session can replay a finite domain without reparsing the
+// program or rechecking every unused definition on each transition.
+impl Engine<'_> {
+    pub(crate) fn prepare_skill(&mut self) -> Result<()> {
+        self.strict = true;
+        self.preflight(&Env::default())
+    }
+    pub(crate) fn skill_call(&mut self, name: &str, values: Vec<Value>) -> Result<Value> {
+        self.evidence = Evidence::default();
+        self.mapping_remaining = neural::LIMIT;
+        let target = self.select(name)?;
+        let site = self.program.module(0).parse.root();
+        let args = calls::Args {
+            positional: vec![site.clone(); values.len()],
+            named: BTreeMap::new(),
+        };
+        self.invoke(&Env::default(), &site, target, &args, Some(values))
+    }
+}

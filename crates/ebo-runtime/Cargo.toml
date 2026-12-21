@@ -5,6 +5,7 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ebo-skill.workspace = true
 ebo-binary.workspace = true
 ebo-code.workspace = true
 ebo-kernel.workspace = true

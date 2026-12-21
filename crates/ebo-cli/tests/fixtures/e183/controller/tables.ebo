@@ -1,0 +1,4 @@
+t = import("./weights.safetensors").
+states: UInt2[2,4,4] = t::states.
+orders: UInt3[2,4,4,2] = t::orders.
+identifiers: UInt16[8] = t::identifiers.
