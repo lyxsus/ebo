@@ -8,6 +8,7 @@ mod entailment;
 mod evidence;
 pub mod exact;
 pub mod exchange;
+pub mod execution;
 mod graph;
 pub mod incremental;
 mod inference;

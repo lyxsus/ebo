@@ -39,100 +39,121 @@ fn explain(e: impl ToString) -> String {
     e.to_string()
 }
 
+pub(crate) fn dependencies(
+    view: &View,
+    plan: &Plan,
+    key: &Key,
+) -> Result<(Vec<oxrdf::Triple>, Vec<Json>, usize)> {
+    if !positive(plan)
+        || view.is_canonical()
+        || !matches!(view.profile, Regime::None | Regime::Subclass)
+    {
+        return Err(
+            "need a positive, unannotated join/union/projection under none or subclass".into(),
+        );
+    }
+    if key.len() != plan.columns.len() {
+        return Err("selected key arity does not match pattern".into());
+    }
+    let data = view.asserted();
+    let name = oxrdf::GraphName::DefaultGraph;
+    let graph = data.dataset.graph(&name).ok_or("missing assertions")?;
+    if graph.triples().len() > 128 {
+        return Err("finite query audit supports at most 128 assertion triples".into());
+    }
+    let tracked = View::tracked(
+        data.clone().into(),
+        view.profile,
+        name.clone(),
+        view.complete.clone(),
+    )
+    .map_err(explain)?;
+    let rows = tracked.evaluate(plan).map_err(explain)?;
+    let proofs = rows
+        .keys
+        .get(key)
+        .ok_or("select a present key on the maximal graph")?;
+    let mut pending = vec![];
+    for step in proofs.iter().flatten() {
+        let Step::Body { derivations, .. } = step.as_ref() else {
+            return Err("unsupported proof observation".into());
+        };
+        pending.extend(derivations.iter().flat_map(|p| p.roots().iter().copied()));
+    }
+    // Follow *all* direct firings, including alternative subclass
+    // paths and cycles. A single display proof would miss alternatives.
+    let mut parents = BTreeMap::<usize, Vec<usize>>::new();
+    for d in tracked.supports().ok_or("missing derivations")? {
+        parents.entry(d.conclusion).or_default().extend(&d.premises);
+    }
+    let mut seen = BTreeSet::new();
+    let mut positions = vec![];
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(edges) = parents.get(&id) {
+            pending.extend_from_slice(edges);
+        }
+        if let Basis::Asserted(a) = &tracked.fact(id).basis {
+            let p = a.triple[1].text();
+            let layer = if p == rdf::TYPE.as_str() {
+                1
+            } else if p == rdfs::SUB_CLASS_OF.as_str() {
+                2
+            } else {
+                0
+            };
+            positions.push((layer, a.events.first().copied().unwrap_or(id), id));
+        }
+    }
+    positions.sort();
+    let n = positions.len();
+    if !(1..=8).contains(&n) {
+        return Err(format!(
+            "audit requires 1..8 relevant assertions, found {n}"
+        ));
+    }
+    let mut triples = vec![];
+    let mut bits = vec![];
+    for (i, (_, _, id)) in positions.into_iter().enumerate() {
+        let Basis::Asserted(a) = &tracked.fact(id).basis else {
+            return Err("expected assertion".into());
+        };
+        triples.push(
+            graph
+                .triples()
+                .nth(id)
+                .ok_or("missing asserted triple")?
+                .clone(),
+        );
+        let origins:Vec<_>=a.origins.iter().map(|o|json!({"source":o.source.as_ref(),"events":o.events,
+                "ranges":o.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()})).collect();
+        bits.push(json!({"bit":i,"triple":a.triple.each_ref().map(|x|x.text()),"origins":origins}));
+    }
+    Ok((triples, bits, proofs.len()))
+}
+
 impl Reference {
     fn new(view: &View, plan: &Plan, key: &Key) -> Result<Self> {
-        if !positive(plan)
-            || view.is_canonical()
-            || !matches!(view.profile, Regime::None | Regime::Subclass)
-        {
-            return Err(
-                "need a positive, unannotated join/union/projection under none or subclass".into(),
-            );
-        }
-        if key.len() != plan.columns.len() {
-            return Err("selected key arity does not match pattern".into());
-        }
+        let (triples, bits, proof_count) = dependencies(view, plan, key)?;
+        let n = triples.len();
+        let axes: std::collections::HashMap<_, _> = triples
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t, 1usize << i))
+            .collect();
         let data = view.asserted();
         let name = oxrdf::GraphName::DefaultGraph;
         let graph = data.dataset.graph(&name).ok_or("missing assertions")?;
-        if graph.triples().len() > 128 {
-            return Err("finite query audit supports at most 128 assertion triples".into());
-        }
-        let tracked = View::tracked(
-            data.clone().into(),
-            view.profile,
-            name.clone(),
-            view.complete.clone(),
-        )
-        .map_err(explain)?;
-        let rows = tracked.evaluate(plan).map_err(explain)?;
-        let proofs = rows
-            .keys
-            .get(key)
-            .ok_or("select a present key on the maximal graph")?;
-        let mut pending = vec![];
-        for step in proofs.iter().flatten() {
-            let Step::Body { derivations, .. } = step.as_ref() else {
-                return Err("unsupported proof observation".into());
-            };
-            pending.extend(derivations.iter().flat_map(|p| p.roots().iter().copied()));
-        }
-        // Follow *all* direct firings, including alternative subclass
-        // paths and cycles. A single display proof would miss alternatives.
-        let mut parents = BTreeMap::<usize, Vec<usize>>::new();
-        for d in tracked.supports().ok_or("missing derivations")? {
-            parents.entry(d.conclusion).or_default().extend(&d.premises);
-        }
-        let mut seen = BTreeSet::new();
-        let mut positions = vec![];
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            if let Some(edges) = parents.get(&id) {
-                pending.extend_from_slice(edges);
-            }
-            if let Basis::Asserted(a) = &tracked.fact(id).basis {
-                let p = a.triple[1].text();
-                let layer = if p == rdf::TYPE.as_str() {
-                    1
-                } else if p == rdfs::SUB_CLASS_OF.as_str() {
-                    2
-                } else {
-                    0
-                };
-                positions.push((layer, a.events.first().copied().unwrap_or(id), id));
-            }
-        }
-        positions.sort();
-        let n = positions.len();
-        if !(1..=8).contains(&n) {
-            return Err(format!(
-                "audit requires 1..8 relevant assertions, found {n}"
-            ));
-        }
-        let mut axes = BTreeMap::new();
-        let mut bits = vec![];
-        for (i, (_, _, id)) in positions.into_iter().enumerate() {
-            let Basis::Asserted(a) = &tracked.fact(id).basis else {
-                return Err("expected assertion".into());
-            };
-            axes.insert(id, 1usize << i);
-            let origins:Vec<_>=a.origins.iter().map(|o|json!({"source":o.source.as_ref(),"events":o.events,
-                "ranges":o.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()})).collect();
-            bits.push(
-                json!({"bit":i,"triple":a.triple.each_ref().map(|x|x.text()),"origins":origins}),
-            );
-        }
         // Only the finite reference oracle enumerates assertion subsets.
         // Rebuild from the original triples, never filter an inferred view.
         let mut witnesses = vec![];
         for mask in 0..1usize << n {
             let triples = graph
                 .triples()
-                .enumerate()
-                .filter(|(id, _)| axes.get(id).is_none_or(|bit| mask & bit != 0))
-                .map(|(_, t)| t.clone());
+                .filter(|t| axes.get(*t).is_none_or(|bit| mask & bit != 0))
+                .cloned();
             let source = Data::new(format!("audit/{mask}"), Dataset::from_triples(triples));
             let trial = View::new(
                 source.into(),
@@ -144,7 +165,7 @@ impl Reference {
             let result = trial.evaluate(plan).map_err(explain)?;
             witnesses.push(result.keys.get(key).map_or(0, Vec::len));
         }
-        if witnesses.last() != Some(&proofs.len()) {
+        if witnesses.last() != Some(&proof_count) {
             return Err("maximal view changed during audit".into());
         }
         let answers: Vec<_> = witnesses.iter().map(|&k| k != 0).collect();

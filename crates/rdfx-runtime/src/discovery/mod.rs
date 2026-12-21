@@ -2,9 +2,9 @@
 //! evaluation rules, confer authority, or replace the reference program.
 mod choice;
 mod counts;
-mod pool;
-mod protocol;
-mod query;
+pub(crate) mod pool;
+pub(crate) mod protocol;
+pub(crate) mod query;
 mod span;
 mod top;
 

@@ -346,3 +346,13 @@ Only the stated fragments are exercised. The tests do not establish general
 OWL or SHACL conformance, universal optimization, a GPU speedup, a neural
 training result or a persistent database. The exact linear bounds require the
 domains and edit policies in [the derivation](../docs/discovery.md).
+
+## M12 acceptance
+
+[The execution comparison](compare_execution.py) uses SPARQL, the M11
+decision oracle, a prefix check and exact rational arithmetic. Replay all
+three query plans, then compare 72 two-pool reductions.
+
+```sh
+uv run --locked --group conformance python -m conformance.compare_execution target/release/rdfx
+```

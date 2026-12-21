@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -215,6 +215,12 @@ introduces a conflict. Inspect the rejected keys as well as the ranked
 shortlist. The [M11 guide](docs/live.md) includes the watched policy,
 fresh comparisons and a script that rechecks pending actions at delivery.
 
+## Executable plans
+
+Run `target/release/rdfx run --checked examples/compiler/execute.rdfx`
+to see how the required observation changes the reads. The [M12 guide](docs/execution.md)
+covers replay, permissions, drift and a discovered attention reduction.
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five
@@ -376,6 +382,7 @@ uv run --locked python -m conformance.compare_neural target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_interactive target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_discovery target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_live target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_execution target/release/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

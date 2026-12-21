@@ -1,0 +1,14 @@
+# Each entry identifies a token, its positive weight after exp, and its value.
+:: = <https://example.org/tokens/>.
+meanOf(scores, values) = dot(map(exp, scores), values) / sum(map(exp, scores)).
+pooled = compilePool(meanOf).
+limited = compilePool(meanOf, depth: 0).
+chunks = [[[a, 1, 2], [b, 2, 2]], [[c, 1, 8]]].
+merged = executeWeights(pooled, chunks).
+direct = executeWeights(limited, chunks).
+exact = answer(merged).
+checks = [
+    verifyWeights(pooled, chunks, merged),
+    verifyWeights(limited, chunks, direct)
+].
+# Two scalars per shard. The result is 7/2, while averaging the local means gives 5.

@@ -1,4 +1,4 @@
-//! Optimal batch reads for a small Boolean observer. Cost is counted in
+//! Optimal batch reads for a small finite observer. Cost is counted in
 //! total reads over all compatible assignments, so no rounding affects ties.
 use super::{Result, residual};
 use crate::exact::integer;
@@ -13,21 +13,21 @@ fn subsets(bits: Mask) -> impl Iterator<Item = Mask> {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Cost {
+struct Cost<A> {
     reads: usize,
     worst: usize,
     batch: Mask,
-    answer: Option<bool>,
+    answer: Option<A>,
 }
 
-struct Search<'a> {
-    answers: &'a [bool],
-    memo: BTreeMap<State, Cost>,
+struct Search<'a, A> {
+    answers: &'a [A],
+    memo: BTreeMap<State, Cost<A>>,
     remaining: usize,
 }
 
-impl Search<'_> {
-    fn solve(&mut self, state: State) -> Option<Cost> {
+impl<A: Copy + Default + Eq + serde::Serialize> Search<'_, A> {
+    fn solve(&mut self, state: State) -> Option<Cost<A>> {
         let (known, bits, rounds) = state;
         if let Some(cost) = self.memo.get(&state) {
             return Some(*cost);
@@ -86,8 +86,8 @@ impl Search<'_> {
 
     /// Replay the frozen choices, including every response a sender can
     /// supply. Unreachable candidates in the search cache stay private.
-    fn replay(&self, rounds: usize, allowed: Mask) -> Result<(Vec<Json>, usize, usize)> {
-        let mut nodes = BTreeMap::new();
+    fn replay(&self, rounds: usize, allowed: Mask) -> Result<(BTreeSet<State>, usize, usize)> {
+        let mut nodes = BTreeSet::new();
         let mut total = 0;
         let mut worst = 0;
         for (world, &reference) in self.answers.iter().enumerate() {
@@ -97,7 +97,7 @@ impl Search<'_> {
                 let (known, bits, left) = state;
                 let step = self.memo.get(&state).ok_or("incomplete decision policy")?;
                 let batch = step.batch;
-                nodes.entry(state).or_insert_with(||json!({"known":known,"bits":bits,"left":left,"batch":batch,"answer":step.answer}));
+                nodes.insert(state);
                 if let Some(result) = step.answer {
                     if reference != result {
                         return Err("policy differs from direct answer".into());
@@ -113,7 +113,7 @@ impl Search<'_> {
             total += reads;
             worst = worst.max(reads);
         }
-        Ok((nodes.into_values().collect(), total, worst))
+        Ok((nodes, total, worst))
     }
 }
 
@@ -123,6 +123,37 @@ pub(super) fn batches(
     allowed: usize,
     budget: usize,
 ) -> Result<Json> {
+    compile(answers, rounds, allowed, budget).map(|(report, _)| report)
+}
+
+/// Only the verified reachable program escapes the optimizer.
+pub(crate) struct Tree<A> {
+    nodes: BTreeMap<State, Cost<A>>,
+}
+
+impl<A: Copy> Tree<A> {
+    pub(crate) fn node(
+        &self,
+        known: usize,
+        bits: usize,
+        left: usize,
+    ) -> Result<(usize, Option<A>)> {
+        self.nodes
+            .get(&(known, bits, left))
+            .map(|c| (c.batch, c.answer))
+            .ok_or_else(|| "invalid policy state".into())
+    }
+}
+
+pub(crate) fn compile<A: Copy + Default + Eq + serde::Serialize>(
+    answers: &[A],
+    rounds: usize,
+    allowed: usize,
+    budget: usize,
+) -> Result<(Json, Option<Tree<A>>)> {
+    if !answers.len().is_power_of_two() || answers.len() > 256 {
+        return Err("protocol table needs 1 to 256 power-of-two outcomes".into());
+    }
     let all = answers.len() - 1;
     if allowed > all || !(1..=8).contains(&rounds) {
         return Err("invalid read mask or round bound (1..8)".into());
@@ -132,10 +163,11 @@ pub(super) fn batches(
         if let Some((a, b)) = seen.insert(mask & allowed, (mask, answer))
             && b != answer
         {
-            return Ok(
+            return Ok((
                 json!({"status":"impossible","scope":"only reads in allowed mask","allowed":allowed,
                 "indistinguishable":[a,mask],"answers":[b,answer],"rounds":rounds}),
-            );
+                None,
+            ));
         }
     }
     let mut search = Search {
@@ -147,17 +179,20 @@ pub(super) fn batches(
         let mut r = residual("batch policy", budget, "candidate batches");
         r["allowed"] = json!(allowed);
         r["rounds"] = json!(rounds);
-        return Ok(r);
+        return Ok((r, None));
     };
     let (nodes, reads, worst) = search.replay(rounds, allowed)?;
     if reads != best.reads || worst != best.worst {
         return Err("batch cost mismatch".into());
     }
-    Ok(
+    search.memo.retain(|k, _| nodes.contains(k));
+    let nodes: Vec<_> = search.memo.iter().map(|(&(known,bits,left), step)| json!({"known":known,"bits":bits,"left":left,"batch":step.batch,"answer":step.answer})).collect();
+    Ok((
         json!({"status":"verified","assumptions":"static independent fair bits, unit reads, arbitrary batches, exact answer",
         "worlds":answers.len(),"rounds":rounds,"allowed":allowed,"candidates":budget-search.remaining,
         "budget":budget,"expectedReads":(integer(reads)/integer(answers.len())).to_string(),"worst":worst,"nodes":nodes}),
-    )
+        Some(Tree { nodes: search.memo }),
+    ))
 }
 
 // A sender may erase its input in isolation if the other side can still

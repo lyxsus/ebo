@@ -1,0 +1,56 @@
+# Plans are values. Asking a different question can change what must be read.
+:: = <https://example.org/review/>.
+lib = import("../queries/library.rdfx").
+policy = import("../queries/shortlist.rdfx").
+ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]).
+works = lib::works(q).
+pair = compileQuery(ctx, works, [bo, b1], rounds: 8).
+support = compileQuery(ctx, works, [bo, b1], observe: "witnesses").
+one = remove(
+    ctx,
+    graph {
+        b1 topic logic.
+    }
+).
+same = answer(execute(pair, one)).
+before = answer(execute(support, ctx)).
+after = answer(execute(support, one)).
+
+# This finite contract also permits insertion and negative tests.
+vary = graph {
+    b1 { topic graphs, logic }.
+    b2 { topic graphs, logic }.
+    bo: Fellow { employer lab, west }.
+    q author bo.
+}.
+decide = compileQuery(ctx, policy::eligible(q, 2), [bo], varying: vary, observe: "decision").
+short = remove(
+    one,
+    graph {
+        b1 topic graphs.
+    }
+).
+conflict = add(
+    ctx,
+    graph {
+        bo employer lab.
+    }
+).
+outside = add(
+    ctx,
+    graph {
+        extra topic logic.
+    }
+).
+accepted = execute(decide, ctx).
+shortfall = execute(decide, short).
+excluded = execute(decide, conflict).
+drift = execute(decide, outside).
+bounded = execute(decide, ctx, limit: 0).
+checks = [
+    verifyExecution(decide, ctx, accepted),
+    verifyExecution(decide, short, shortfall),
+    verifyExecution(decide, conflict, excluded),
+    verifyExecution(decide, outside, drift),
+    verifyExecution(decide, ctx, bounded)
+].

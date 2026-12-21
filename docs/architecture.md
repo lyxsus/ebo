@@ -405,3 +405,12 @@ uses scores only for presentation and evaluates eligibility again during
 delivery. No effect is granted by the serialized view. See [the guide](live.md)
 for the distinction between a journal head, visible snapshot, key and
 evidence revision.
+
+## M12 · Executable plans
+
+[Execution](execution.md) consumes a typed policy and the original algebra.
+A finite oracle and the optimizer share an answer dictionary. Only the
+reachable, replayed portion of the search becomes executable. The host
+checks scope and authority, then supplies the requested bits. An audit
+has a separate full-view path. A proof of additive weighted coordinates
+similarly produces an exact rational kernel for a single forward pass.

@@ -2,6 +2,7 @@
 //! Never choose a rule by file name, consumer spelling or example output.
 use super::{Engine, Env, Value, calls::Args};
 use crate::discovery::{self, CountPlan, Edits, Profile, Result};
+use crate::execution::{Access, Answer, Observe, Options as CompileOptions, QueryPlan};
 use crate::static_check::ungroup;
 use oxrdf::{NamedOrBlankNode, Term, Triple};
 use rdfx_modules::Program;
@@ -13,8 +14,14 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "discover" => (2, &["edits", "view", "sameAs", "budget"]),
         "distinguish" | "runPlan" | "expectPlan" => (3, &[]),
         "discoverChoice" => (2, &["budget"]),
-        "discoverPool" => (1, &["budget", "depth"]),
+        "executeWeights" => (2, &[]),
+        "verifyWeights" => (3, &[]),
+        "compilePool" | "discoverPool" => (1, &["budget", "depth"]),
         "discoverTop" => (4, &["budget"]),
+        "compileQuery" => (3, &["observe", "varying", "rounds", "readable", "budget"]),
+        "execute" => (2, &["limit"]),
+        "verifyExecution" => (3, &[]),
+        "answer" => (1, &[]),
         "discoverQuery" => (3, &["questions", "rounds", "readable", "budget"]),
         "checkCut" => (1, &[]),
         "checkRetry" => (2, &[]),
@@ -52,6 +59,27 @@ fn list(v: &Value) -> Result<&[Value]> {
         Value::List(items) => Ok(items),
         _ => Err("expected a list".into()),
     }
+}
+fn tokens(v: &Value) -> Result<Vec<Vec<crate::execution::Token>>> {
+    use crate::execution::Token;
+    list(v)?
+        .iter()
+        .map(|pool| {
+            list(pool)?
+                .iter()
+                .map(|t| {
+                    let [id, w, x] = list(t)? else {
+                        return Err("expected [IRI, positive weight, value]".into());
+                    };
+                    Ok(Token {
+                        id: iri(id)?.to_owned(),
+                        weight: super::tensor::number(w).map_err(|e| e.to_string())?,
+                        value: super::tensor::number(x).map_err(|e| e.to_string())?,
+                    })
+                })
+                .collect()
+        })
+        .collect()
 }
 fn mask(plan: &CountPlan, v: &Value) -> Result<usize> {
     if let Value::Graph(g) = v {
@@ -333,7 +361,7 @@ impl Engine<'_> {
                     return self.count_plan(env, node, f, keys, &opts);
                 }
                 (
-                    "discoverQuery",
+                    "discoverQuery" | "compileQuery",
                     [
                         Value::Snapshot(view),
                         Value::Pattern(plan),
@@ -347,6 +375,36 @@ impl Engine<'_> {
                                 .ok_or_else(|| String::from("expected RDF keys"))
                         })
                         .collect::<Result<_>>()?;
+                    if name == "compileQuery" {
+                        let observe = match opts
+                            .get("observe")
+                            .map(text)
+                            .transpose()?
+                            .unwrap_or("member")
+                        {
+                            "member" => Observe::Member,
+                            "witnesses" => Observe::Witnesses,
+                            "decision" => Observe::Decision,
+                            _ => return Err("observe expects member, witnesses or decision".into()),
+                        };
+                        let varying = match opts.get("varying") {
+                            None => None,
+                            Some(Value::Graph(g)) if g.dataset.named_graphs().len() == 0 => {
+                                Some(g.dataset.default_graph().triples().cloned().collect())
+                            }
+                            _ => return Err("varying needs a single default graph".into()),
+                        };
+                        let options = CompileOptions {
+                            observe,
+                            varying,
+                            rounds: opts.get("rounds").map_or(Ok(2), size)?,
+                            budget: budget(&opts, 1_000_000)?,
+                            readable: opts.get("readable").map(size).transpose()?,
+                        };
+                        return Ok(Value::QueryPlan(
+                            QueryPlan::compile(view, plan, key, options)?.into(),
+                        ));
+                    }
                     let rounds = if let Some(r) = opts.get("rounds") {
                         list(r)?.iter().map(size).collect::<Result<_>>()?
                     } else {
@@ -359,6 +417,43 @@ impl Engine<'_> {
                         allowed: opts.get("readable").map(size).transpose()?,
                     };
                     discovery::query(view, plan, key, options)?
+                }
+                ("execute", [Value::QueryPlan(plan), Value::Snapshot(view)]) => {
+                    let mut access = Access::local();
+                    if let Some(v) = opts.get("limit") {
+                        access.limit = size(v)?;
+                    }
+                    return Ok(Value::Execution(plan.execute(view, access)?.into()));
+                }
+                (
+                    "verifyExecution",
+                    [
+                        Value::QueryPlan(plan),
+                        Value::Snapshot(view),
+                        Value::Execution(run),
+                    ],
+                ) => {
+                    return Ok(Value::Bool(plan.verify(view, run)?));
+                }
+                ("answer", [Value::Execution(run)]) => {
+                    return Ok(match run.answer() {
+                        Some(Answer::Member(v)) => Value::Bool(*v),
+                        Some(Answer::Witnesses(v)) => Value::Integer(*v as i64),
+                        Some(Answer::Decision(v)) => Value::String(v.clone()),
+                        Some(Answer::Unknown { missing }) => {
+                            return Err(format!(
+                                "incomplete observation requires {}",
+                                missing.join(", ")
+                            ));
+                        }
+                        None => {
+                            return Err(format!(
+                                "{}: {}",
+                                run.status(),
+                                run.reason().unwrap_or("no answer")
+                            ));
+                        }
+                    });
                 }
                 ("checkCut", [Value::List(rows)]) => {
                     let mut table = vec![];
@@ -388,6 +483,25 @@ impl Engine<'_> {
                         );
                     }
                     discovery::top(a, b, partner, budget(&opts, 36)?)?
+                }
+                ("executeWeights", [Value::PoolPlan(plan), pools]) => {
+                    return Ok(Value::PoolRun(plan.execute(&tokens(pools)?)?.into()));
+                }
+                ("verifyWeights", [Value::PoolPlan(plan), pools, Value::PoolRun(run)]) => {
+                    return Ok(Value::Bool(plan.verify(&tokens(pools)?, run)?));
+                }
+                ("answer", [Value::PoolRun(run)]) => {
+                    return Ok(Value::from_atom(crate::exact::Atom::Num(
+                        run.answer().clone(),
+                    )));
+                }
+                ("compilePool", [f]) => {
+                    pool_target(self.program, f)?;
+                    let plan = crate::execution::PoolPlan::compile(
+                        opts.get("depth").map_or(Ok(3), size)?,
+                        budget(&opts, 20000)?,
+                    )?;
+                    return Ok(Value::PoolPlan(plan.into()));
                 }
                 ("discoverPool", [f]) => {
                     pool_target(self.program, f)?;

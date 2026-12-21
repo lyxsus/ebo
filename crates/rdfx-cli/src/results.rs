@@ -187,6 +187,10 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Cards(c) => json!(c.render()),
         Value::Selection(c, k) => c.select(k).expect("validated selection"),
         Value::Interaction(v) | Value::Discovery(v) => json!(v.as_ref()),
+        Value::PoolPlan(p) => p.report().clone(),
+        Value::PoolRun(e) => e.report().clone(),
+        Value::QueryPlan(p) => p.report().clone(),
+        Value::Execution(e) => e.report(),
         Value::CountPlan(p) => p.report(),
         Value::Graph(g) => {
             json!({"kind":"graph","source":g.source,"triples":g.dataset.triple_count(),"blank_nodes":g.dataset.blank_count()})
@@ -651,6 +655,10 @@ impl Render<'_> {
                     }
                 }
             }
+            Value::PoolPlan(p) => self.discovery(text, name, p.report()),
+            Value::PoolRun(e) => self.discovery(text, name, e.report()),
+            Value::QueryPlan(p) => self.discovery(text, name, p.report()),
+            Value::Execution(e) => self.discovery(text, name, &e.report()),
             Value::CountPlan(p) => self.discovery(text, name, &p.summary()),
             Value::Discovery(r) => self.discovery(text, name, r),
             Value::Tensor(t) => tensor::describe(text, name, t),

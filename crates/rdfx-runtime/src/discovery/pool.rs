@@ -166,7 +166,7 @@ fn linear(all: &[Feature], id: usize) -> Option<(Q, Q)> {
     (p.scaled(a.denom() * b.denom()) == q.times(&expected)).then_some((a, b))
 }
 
-fn fits(all: &[Feature], compatible: &[(usize, Vec<char>)]) -> Option<Json> {
+fn fits(all: &[Feature], compatible: &[(usize, Vec<char>)]) -> Option<(Json, Q)> {
     // Prefer a positive mass coordinate, but keep a sign-reversed
     // certificate when the budget stops before its positive counterpart.
     let mut reversed = None;
@@ -195,9 +195,9 @@ fn fits(all: &[Feature], compatible: &[(usize, Vec<char>)]) -> Option<Json> {
                         "reduced":["scale*N","scale*Z"],"scale":a.to_string(),"extraScalars":1,
                         "check":"all probe divisions guarded on Z>0, cross-multiply each encoder against scale*N or scale*Z, scale nonzero"});
                     if d > Q::zero() {
-                        return Some(proof);
+                        return Some((proof, a));
                     }
-                    reversed.get_or_insert(proof);
+                    reversed.get_or_insert((proof, a));
                 }
             }
         }
@@ -206,6 +206,10 @@ fn fits(all: &[Feature], compatible: &[(usize, Vec<char>)]) -> Option<Json> {
 }
 
 pub fn pool(depth: usize, budget: usize) -> Result<Json> {
+    search(depth, budget).map(|(r, _)| r)
+}
+
+pub(crate) fn search(depth: usize, budget: usize) -> Result<(Json, Option<crate::exact::Number>)> {
     if depth > 3 {
         return Err("pool grammar is bounded to depth 0..3 binary operations".into());
     }
@@ -257,8 +261,12 @@ pub fn pool(depth: usize, budget: usize) -> Result<Json> {
             (!laws.is_empty()).then_some((i, laws))
         })
         .collect();
-    let mut out = match fits(&all, &compatible) {
-        Some(plan) => json!({"domain":"weighted pool","status":"verified","plan":plan,
+    let found = fits(&all, &compatible);
+    let scale = found
+        .as_ref()
+        .map(|(_, a)| crate::exact::Number::new((*a.numer()).into(), (*a.denom()).into()));
+    let mut out = match found {
+        Some((plan, _)) => json!({"domain":"weighted pool","status":"verified","plan":plan,
             "realization":"symbolic forward identity only, no kernel substitution"}),
         None => residual(
             "weighted pool",
@@ -297,5 +305,5 @@ pub fn pool(depth: usize, budget: usize) -> Result<Json> {
             })
         });
     out["meanOnlyCollision"] = json!(collision);
-    Ok(out)
+    Ok((out, scale))
 }

@@ -332,6 +332,13 @@ impl Checker<'_> {
                     "encode" => "Graph",
                     "watch" | "advance" => "Watch",
                     "cards" | "rankCards" => "Cards",
+                    "compilePool" => "PoolPlan",
+                    "executeWeights" => "PoolRun",
+                    "verifyWeights" => "Bool",
+                    "compileQuery" => "QueryPlan",
+                    "execute" => "Execution",
+                    "verifyExecution" => "Bool",
+                    "answer" => UNKNOWN,
                     "discover" => "CountPlan",
                     "expectPlan" => "Rational",
                     "discoverTop" | "discoverPool" | "distinguish" | "discoverChoice"
@@ -709,6 +716,12 @@ impl Checker<'_> {
             let expected = match (name, label.text()) {
                 ("snapshot" | "materialize", "incremental") => Some("Bool"),
                 ("snapshot" | "materialize", "complete") => Some("List"),
+                ("compilePool", "depth" | "budget") => Some("Int"),
+                ("compileQuery", "observe") => Some("String"),
+                ("compileQuery", "varying") => Some("Graph"),
+                ("compileQuery", "rounds" | "budget" | "readable") | ("execute", "limit") => {
+                    Some("Int")
+                }
                 ("discover", "edits" | "view") => Some("String"),
                 ("discover", "sameAs") | ("discoverQuery", "rounds") => Some("List"),
                 ("discoverQuery", "questions" | "readable") | ("discoverPool", "depth") => {
@@ -794,9 +807,14 @@ impl Checker<'_> {
             "cards" => &[&["Snapshot"], &["Pattern"], &["IRI"]],
             "discover" => &[&["Function"], &["List"]],
             "discoverChoice" => &[&["Function"], &["Int"]],
-            "discoverPool" => &[&["Function"]],
+            "discoverPool" | "compilePool" => &[&["Function"]],
             "discoverTop" => &[&["Function"], &["Shard"], &["Shard"], &["Shard"]],
-            "discoverQuery" => &[&["Snapshot"], &["Pattern"], &["List"]],
+            "execute" => &[&["QueryPlan"], &["Snapshot"]],
+            "verifyExecution" => &[&["QueryPlan"], &["Snapshot"], &["Execution"]],
+            "answer" => &[&["Execution", "PoolRun"]],
+            "executeWeights" => &[&["PoolPlan"], &["List"]],
+            "verifyWeights" => &[&["PoolPlan"], &["List"], &["PoolRun"]],
+            "compileQuery" | "discoverQuery" => &[&["Snapshot"], &["Pattern"], &["List"]],
             "checkCut" => &[&["List"]],
             "checkRetry" => &[&["Bool"], &["Bool"]],
             "expectPlan" => &[&["CountPlan"], &["List"], &["List"]],

@@ -549,6 +549,38 @@ impl Editor<'_> {
                 }
             }
             Output::Check(c) => self.check(c, span, &[]),
+            Output::QueryPlan(p) => {
+                let report = p.report();
+                let status = report["status"].as_str().unwrap_or("unknown");
+                let mut text = format!(
+                    "{:?} plan · {status} · {} worlds · {} answers",
+                    p.observation(),
+                    p.table().len(),
+                    p.classes().len()
+                );
+                let policy = &report["policy"];
+                if let Some(reads) = policy["expectedReads"].as_str() {
+                    write!(text, "\nExpected reads {reads} · worst {}", policy["worst"]).unwrap();
+                } else if let Some(pair) = policy.get("indistinguishable") {
+                    write!(text, "\nIndistinguishable worlds {pair}").unwrap();
+                }
+                self.items.push(Insight::new(span, text, None));
+            }
+            Output::Execution(e) => {
+                let mut text = format!(
+                    "{} · {} reads · {} batches",
+                    e.status(),
+                    e.reads(),
+                    e.receipts().len()
+                );
+                if let Some(a) = e.answer() {
+                    write!(text, "\n{a:?}").unwrap();
+                }
+                if let Some(reason) = e.reason() {
+                    write!(text, "\n{reason}").unwrap();
+                }
+                self.items.push(Insight::new(span, text, None));
+            }
             Output::Watch(w) => {
                 let d = w.changes();
                 let mut text = format!(

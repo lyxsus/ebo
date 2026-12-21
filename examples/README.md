@@ -110,6 +110,8 @@ Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or
 - [Replacement](compiler/replacement.rdfx) finds an edit that distinguishes two currently valid records.
 - [Observations](compiler/observations.rdfx) derives state counts and linear dimensions from the operations a consumer may perform.
 - [Rank](compiler/rank.rdfx) needs 64 deterministic states and 42 linear coordinates. Two mixtures with identical marginals give opposite answers.
+- [Merge weights](neural/merge.rdfx) executes a discovered exact pooling rule and checks the direct calculation.
+- [Execution](compiler/execute.rdfx) runs checked trees for membership, witness counts and policy decisions. [Delivery script](compiler/delivery.json) exercises retries and rejection of stale replies.
 - [Query contract](compiler/contract.rdfx) checks evidence coverage, witness multiplicity, batch reads, correlated inputs and pending retries.
 - [Footprint](compiler/footprint.rdfx) exposes a typed, portable function for the [pinned read-only comparison](../docs/checked-discovery.md#compare-a-pinned-operation-with-transdisco).
 - [Reuse](compiler/reuse.rdfx) preserves the keys and changes the private witnesses. [Certainty](queries/certain.rdfx) shows why projecting a witness before comparing cases matters.

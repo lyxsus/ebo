@@ -88,7 +88,7 @@ fn query(text: &mut String, name: &str, report: &Json) {
 impl Render<'_> {
     pub(super) fn discovery(&self, text: &mut String, name: &str, r: &Json) {
         let domain = label(&r["domain"]);
-        if r["status"] == "residual" {
+        if r["status"] == "residual" && r["unit"].is_string() {
             writeln!(
                 text,
                 "{name} · {domain} · residual · {} limited to {}",
@@ -101,6 +101,56 @@ impl Render<'_> {
         }
         let status = label(&r["status"]);
         match domain {
+            "poolExecution" => writeln!(
+                text,
+                "{name} · {status} · {} pools · mean {}",
+                r["pools"],
+                label(&r["answer"])
+            )
+            .unwrap(),
+            "execution" => {
+                writeln!(
+                    text,
+                    "{name} · {} · {status} · {} worlds · {} answers",
+                    label(&r["observe"]),
+                    r["worlds"],
+                    items(&r["classes"]).len()
+                )
+                .unwrap();
+                let p = &r["policy"];
+                if status == "verified" {
+                    writeln!(
+                        text,
+                        "  {} rounds · expected reads {} · worst {}",
+                        p["rounds"],
+                        label(&p["expectedReads"]),
+                        p["worst"]
+                    )
+                    .unwrap();
+                } else if status == "impossible" {
+                    writeln!(
+                        text,
+                        "  indistinguishable masks {} · permitted reads {}",
+                        p["indistinguishable"], p["allowed"]
+                    )
+                    .unwrap();
+                } else {
+                    writeln!(text, "  {} · reference required", label(&p["reason"])).unwrap();
+                }
+            }
+            "executionResult" => {
+                writeln!(
+                    text,
+                    "{name} · {status} · {} reads · {} rounds · {}",
+                    r["reads"],
+                    items(&r["receipts"]).len(),
+                    r["answer"]
+                )
+                .unwrap();
+                if let Some(reason) = r["reason"].as_str() {
+                    writeln!(text, "  {reason}").unwrap();
+                }
+            }
             "count" => {
                 writeln!(
                     text,
