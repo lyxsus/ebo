@@ -823,3 +823,17 @@ The controller and the list of allowed operations are fixed. You supply the init
 With eight expected visits, 32 bytes store the controller and 512 store shortcuts. Ebo checks all 64 transitions and 1,024 bit positions. It also runs the original source and compares each step. The first state is [0, 1] after event 0 and the last is [0, 3].
 Lower the forecast to one visit. Sequential dispatch applies the operations in order and needs only the 32 controller bytes. The 24 states and payloads must still agree. For a refusal, try a budget of 31.
 > "uses": 8 ~~ "uses": 1 ~~ sequential dispatch
+
+## transformers/gpt2 Read a GPT-2 block
+How does a row of token IDs become a prediction? Start at `embedded` and follow one trip through `block`. This example opens in Syntax tree mode so you can inspect the entire model without downloading its weights.
+The input adds token and position vectors. A layer mixes information from earlier tokens, then processes each position independently. Both steps add a correction to the previous value. The final projection reuses the input embedding table.
+Look for `fold`, which repeats the block for each layer, and `logits`, one score per vocabulary item and position. Syntax accepted means the program parsed. To compute those scores with real weights, run the linked local example.
+Multiply the attention correction by zero. Find `attentionScale` in the new tree. The source still parses and the feed-forward correction remains active. Compare the output scores on the same prompt in the local runner.
+> block(x, i) = finish(x + mix( ~~ attentionScale = 0.\nblock(x, i) = finish(x + attentionScale * mix( ~~ attentionScale
+
+## transformers/qwen3 Follow two kinds of attention head
+Why can a decoder have more query heads than key heads? This Qwen3 example shows how several queries share one set of keys and values. The playground opens the syntax tree without loading a checkpoint.
+Start at `query` and `key`. Each uses its own head count. Both rotate pairs of coordinates to carry positions. `expandHeads` then repeats keys and values so each query can read the matching head. The mask blocks later tokens.
+Find `kvHeads` and `repeatAxis` in the tree. The last projection reads a separate output weight. Parsing checks the expression structure. A local run with compatible weights produces the actual vocabulary scores.
+Give the repeated key groups a name. Look for `groupsPerHead` in the tree. The ratio still uses the same two configuration values, so this edit should preserve the arithmetic for the same checkpoint.
+> expandHeads(x) = repeatAxis(x, heads / kvHeads, 0). ~~ groupsPerHead = heads / kvHeads.\nexpandHeads(x) = repeatAxis(x, groupsPerHead, 0). ~~ groupsPerHead

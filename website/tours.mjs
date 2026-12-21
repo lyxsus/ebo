@@ -9,6 +9,7 @@ export const groups = {
   ui: 'Interactive views',
   neural: 'Neural computation',
   binary: 'Binary tensors',
+  transformers: 'Transformer programs',
   logic: 'Rules and proofs',
   compiler: 'Inside the compiler',
   ref: 'Built-in recipes',
@@ -45,6 +46,9 @@ export function tours(demos, files) {
     if (!group) throw Error('Missing category for ' + name)
     demo.tour = {
       title,
+      ...(key.startsWith('transformers/')
+        ? { link: 'transformers.html', linkText: 'Run with local weights' }
+        : {}),
       lead,
       read,
       result,

@@ -56,6 +56,17 @@ const cases = process.argv.includes('--repeat-blanks')
     ).flat()
   : examples
 for (const s of cases) {
+  if (s.mode === 'syntax') {
+    const native = spawnSync(bin, ['check', root + s.path], { encoding: 'utf8' })
+    if (native.error) throw native.error
+    const wasm = await execute(s)
+    if (native.status === 0 && wasm.summary === 'Syntax accepted') same++
+    else {
+      diff++
+      console.error(s.path, native.stderr, wasm.error)
+    }
+    continue
+  }
   const args =
     s.mode === 'dataset'
       ? ['export', '--format', 'trig', '--rdf-version', '1.2']

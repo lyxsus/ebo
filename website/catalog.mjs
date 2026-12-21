@@ -17,7 +17,11 @@ const data = new Set([
   'ui/hypotheses.ebo',
 ])
 export function sample(path) {
-  const mode = data.has(path) || path.startsWith('data/') ? 'dataset' : 'program'
+  const mode = path.startsWith('transformers/')
+    ? 'syntax'
+    : data.has(path) || path.startsWith('data/')
+      ? 'dataset'
+      : 'program'
   const host = /neural\/(device|fit|messages)\./.test(path)
     ? 'score'
     : /ui\/live|compiler\/pipeline/.test(path)
