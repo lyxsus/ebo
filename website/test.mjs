@@ -1,4 +1,5 @@
 import './build.mjs'
+import { scenes } from './visual-programs.mjs'
 import { files, demos } from './catalog.mjs'
 import { execute } from './probe.mjs'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -15,8 +16,11 @@ for (const page of html) {
     if (/^(https?:|mailto:)/.test(url)) continue
     const [file, hash] = url.split('#')
     assert(existsSync('dist/' + (file || page)), page + ' ' + url)
-    if (file === 'playground.html' && hash) assert(Object.hasOwn(demos, hash), url)
-    else if (hash) assert(read(file || page).includes('id="' + hash + '"'), page + ' ' + url)
+    if (file === 'playground.html' && hash) {
+      const [kind, name, pos] = hash.split('/')
+      if (kind === 'viz') assert.equal(Number(pos), scenes[name].initial, url)
+      else assert(Object.hasOwn(demos, hash), url)
+    } else if (hash) assert(read(file || page).includes('id="' + hash + '"'), page + ' ' + url)
     links++
   }
 }
@@ -26,51 +30,8 @@ assert.equal(w.pages.length, html.length - 2)
 for (const [k] of w.pages) assert(html.includes(k + '.html'))
 console.log(html.length + ' pages, ' + links + ' local references checked')
 
-const elements = new Map()
-const el = (key) => {
-  if (!elements.has(key))
-    elements.set(key, {
-      value: '',
-      click() {
-        this.onclick()
-      },
-      replaceChildren(...nodes) {
-        this.children = nodes
-      },
-    })
-  return elements.get(key)
-}
-const toggles = [
-  ...read('index.html')
-    .split('<pre')[1]
-    .split('</pre>')[0]
-    .matchAll(/<button>(\w+)<\/button>/g),
-].map(([, textContent]) => ({ textContent }))
-const document = {
-  documentElement: { dataset: {} },
-  querySelector: (s) => (s === '#menu' ? null : el(s)),
-  querySelectorAll: () => toggles,
-  createElement: () => ({}),
-  addEventListener() {},
-}
-runInNewContext(read('app.js'), {
-  document,
-  window: w,
-  localStorage: { getItem: () => null },
-  matchMedia: () => ({ matches: false }),
-})
-assert.equal(el('output').textContent, '6 triples')
-for (const t of toggles) t.onclick()
-assert.equal(el('output').textContent, '0 triples')
-toggles[0].onclick()
-assert.equal(el('output').textContent, '1 triple')
-el('#reset').onclick()
-assert.equal(el('output').textContent, '6 triples')
-el('input').value = 'subclass'
-el('input').oninput()
-assert(el('#hits').children.some((r) => r.href === 'intro.html'))
-console.log('Diagram toggles, reset and guide search passed in a simulated DOM')
-
+for (const name of Object.keys(scenes))
+  assert(read('visuals.html').includes('data-scene="' + name + '"'))
 let inline = 0
 for (const page of html) {
   const content = read(page)

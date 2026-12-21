@@ -1,3 +1,4 @@
+import { checkVisuals } from './browser-viz.mjs'
 import { checkEditor } from './browser-tools.mjs'
 import { chromium } from 'playwright-core'
 import { strict as assert } from 'node:assert'
@@ -41,6 +42,7 @@ try {
     console.log(await p.locator('#result').innerText(), await p.locator('#meta').innerText())
     assert.equal(await p.locator('#result').innerText(), expected)
   }
+  await checkVisuals(p, base)
   await p.goto(base + 'playground.html')
   await result('7 answers')
   assert.match(await p.locator('#meta').innerText(), /9 witnesses · 2/)
@@ -117,7 +119,15 @@ try {
   assert.equal(await snip.locator('.cm-editor').count(), 0)
   for (const width of [390, 1280]) {
     await p.setViewportSize({ width, height: 850 })
-    for (const name of ['index', 'intro', 'playground', 'labs', 'examples', 'overview']) {
+    for (const name of [
+      'index',
+      'intro',
+      'playground',
+      'labs',
+      'examples',
+      'overview',
+      'visuals',
+    ]) {
       await p.goto(base + name + '.html')
       await p.evaluate(() => document.fonts.ready)
       assert(
@@ -126,7 +136,7 @@ try {
       )
       if (name === 'index') {
         await p.click('button:text-is("Researcher")')
-        assert.equal(await p.innerText('output'), '5 triples')
+        assert.equal(await p.innerText('.finding strong'), '5 triples')
         await p.click('#find')
         await p.fill('input', 'subclass')
         assert(await p.locator('#hits a').count())

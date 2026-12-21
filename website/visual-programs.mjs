@@ -1,0 +1,269 @@
+// Each position has a small, closed input domain. The site build runs every
+// position with Ebo. The playground reconstructs the same editable source
+// from the bookmark, never arbitrary code from a URL.
+const ns = ':: = <https://example.org/review/>.'
+const term = (s) => s.split('/').pop()
+const picks = (names, mask) => names.filter((_, i) => mask & (1 << i))
+const list = (names, mask) => picks(names, mask).join(', ')
+export const topics = ['maps', 'music']
+export const fields = ['Researcher', 'Reviewer', 'lab', 'west', 'graphs', 'logic']
+export const revisions = [
+  'Original',
+  'Drop logic',
+  'Drop graphs',
+  'Restore topics',
+  'Add conflict',
+  'Clear conflict',
+]
+export const policies = ['snapshot', 'insert', 'mutable']
+export const profiles = ['none', 'rdfsClosure', 'owlRL']
+export const modes = ['One paper', 'Allow different papers']
+const dataset = (source) => ({ mode: 'dataset', source })
+const subject = (name, field, values) => (values ? name + ' { ' + field + ' ' + values + ' }.' : '')
+function record(mask) {
+  const types = list(fields.slice(0, 2), mask)
+  const props = ['employer', 'topic']
+    .map((p, i) => {
+      const s = list(fields.slice(2 + 2 * i, 4 + 2 * i), mask >> (2 + 2 * i))
+      return s && p + ' ' + s
+    })
+    .filter(Boolean)
+  return dataset(
+    ns +
+      (mask
+        ? '\nbo' +
+          (types ? ': ' + types : '') +
+          (props.length ? ' { ' + props.join('; ') + ' }' : '') +
+          '.'
+        : ''),
+  )
+}
+const rowKeys = (rows) => rows.keys.map(([key]) => term(key))
+export const scenes = {
+  record: {
+    title: 'One record, six facts',
+    guide: 'data',
+    count: 64,
+    initial: 63,
+    hint: 'Switch off any underlined value. Which edges disappear?',
+    program: record,
+    read: (r) => Number.parseInt(r.summary),
+  },
+  books: {
+    title: 'A book worth reading',
+    guide: 'intro',
+    count: 4,
+    initial: 3,
+    hint: 'Choose Ada’s interests. Can one book match twice?',
+    program: (mask) => ({
+      source: `:: = <https://example.org/books/>.
+shelf = graph {
+    ${subject('ada', 'likes', list(topics, mask)) || '# No interests recorded.'}
+    atlas { topic maps, music }.
+    songs topic music.
+}.
+picks = pattern(?book) {
+    ada likes ?topic.
+    ?book topic ?topic.
+}.
+books = match(snapshot(shelf), picks).
+why(books, book: atlas).`,
+    }),
+    read: (_, v) => [rowKeys(v.books), v.books.witness_count],
+  },
+  join: {
+    title: 'One paper or several?',
+    guide: 'modules',
+    count: 2,
+    initial: 0,
+    hint: 'Keep the paper in the join, then let each topic choose a paper.',
+    program: (any) => ({
+      source: `${ns}
+ctx = snapshot(load("./review.ttl"), infer: subclass).
+onTopic(t) = pattern(?r, ?w) {
+    ?w { author ?r; topic $t }.
+}.
+both = ${any ? 'project(onTopic(graphs), ?r) & project(onTopic(logic), ?r)' : 'project(onTopic(graphs) & onTopic(logic), ?r)'}.
+pool = pattern(?r) { q optedIn ?r. }.
+rows = match(ctx, pool & both).`,
+    }),
+    read: (_, v) => rowKeys(v.rows),
+  },
+  proof: {
+    title: 'Two reasons, one answer',
+    guide: 'intro',
+    count: 8,
+    initial: 7,
+    hint: 'Remove one topic from b1. Then remove the other.',
+    program: (mask) => {
+      const drop = list(['graphs', 'logic'], ~mask)
+      const base = 'snapshot(load("./review.ttl")' + (mask & 4 ? ', infer: subclass' : '') + ')'
+      return {
+        source: `${ns}
+ctx = ${drop ? 'remove(' + base + ', graph { b1 { topic ' + drop + ' }. })' : base}.
+works = pattern(?r, ?w) {
+    q { optedIn ?r; topic ?t }.
+    ?r: Researcher.
+    ?w { author ?r; topic ?t }.
+}.
+rows = match(ctx, works).
+why(rows, r: bo, w: b1).`,
+      }
+    },
+    read: (r, v) => [
+      v.rows.keys.length,
+      v.rows.witness_count,
+      r.json.observations[0].witnesses.length,
+    ],
+  },
+  infer: {
+    title: 'Follow an inference',
+    guide: 'reasoning',
+    count: 6,
+    initial: 5,
+    hint: 'Change the rule profile or reverse the original fact.',
+    program: (i) => ({
+      source: `${ns}
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+g = graph {
+    ${i < 3 ? 'bo employer lab' : 'lab employs bo'}.
+    employs owl::inverseOf employer.
+    employer rdfs::domain Fellow.
+    Fellow rdfs::subClassOf Researcher.
+}.
+s = snapshot(g${i % 3 ? ', infer: ' + profiles[i % 3] : ''}).
+jobs = match(s, pattern(?r) { ?r employer lab. }).
+fellows = match(s, pattern(?r) { ?r: Fellow. }).
+staff = match(s, pattern(?r) { ?r: Researcher. }).
+why(staff, r: bo).`,
+    }),
+    read: (_, v) => [v.jobs, v.fellows, v.staff].map((x) => x.keys.length),
+  },
+  shape: {
+    title: 'A rule for the directory',
+    guide: 'reasoning',
+    count: 8,
+    initial: 3,
+    hint: 'Bo needs at least one employer. Edit the record or the limit.',
+    program: (i) => ({
+      source: `${ns}
+sh:: = <http://www.w3.org/ns/shacl#>.
+facts = graph {
+    bo: Person.
+    ${subject('bo', 'employer', list(['lab', 'west'], i)) || '# No employers recorded.'}
+}.
+policy = graph {
+    check: sh::NodeShape {
+        sh::targetNode bo;
+        sh::property {
+            sh::path employer;
+            sh::minCount 1;
+            sh::maxCount ${i < 4 ? 1 : 2}
+        }
+    }.
+}.
+report = validate(snapshot(facts), snapshot(policy)).`,
+    }),
+    read: (_, v) => [v.report.conforms, v.report.results[0]?.message || 'All constraints met'],
+  },
+  solve: {
+    title: 'Exactly enough seats',
+    guide: 'solving',
+    count: 19,
+    initial: 12,
+    hint: 'Mix tables for four and six. Can you seat 25 with no gaps?',
+    program: (i) => ({
+      source: `room = (?x in 0..7) & (?y in 0..5).
+full = 4 * ?x + 6 * ?y == ${12 + i}.
+tables = solve(room & full).`,
+    }),
+    read: (_, v) => (v.tables.complete ? v.tables.answers.map((a) => [a['?x'], a['?y']]) : null),
+  },
+  rank: {
+    title: 'A shortlist in motion',
+    guide: 'live',
+    count: 6,
+    initial: 0,
+    hint: 'Step through six revisions. Who gets scored on each one?',
+    program: (i, files) => ({
+      path: 'ui/live.ebo',
+      host: 'rank',
+      source: files['ui/live.ebo'] + '\nselectedRevision = show(w' + i + ', f' + i + ').\n',
+      select: 'selectedRevision',
+    }),
+    read: (_, v) => v.selectedRevision.items.map((row) => [term(row.key[1]), row.score]),
+  },
+  axes: {
+    title: 'Which columns line up?',
+    guide: 'planning',
+    count: 4,
+    initial: 1,
+    hint: 'Reverse the features. Compare pairing by position and by name.',
+    program: (i) => ({
+      source: `weights = keyed(["art", "math"], [2, 7]).
+features = keyed(${i & 1 ? '["math", "art"], [1, 5]' : '["art", "math"], [5, 1]'}).
+result = ${i & 2 ? 'dot(weights, align(features, keys(weights)))' : 'dot(values(weights), values(features))'}.`,
+    }),
+    read: (_, v) => v.result,
+  },
+  pool: {
+    title: 'Merge two attention pools',
+    guide: 'neural',
+    count: 25,
+    initial: 2,
+    hint: 'Keep the local means fixed at 2 and 8. Change their weights.',
+    program: (i) => ({
+      source: `:: = <urn:pool:>.
+meanOf(s, v) = dot(map(exp, s), v) / sum(map(exp, s)).
+plan = compilePool(meanOf).
+chunks = [[[a, ${1 + (i % 5)}, 2]], [[b, ${1 + Math.floor(i / 5)}, 8]]].
+merged = executeWeights(plan, chunks).
+exact = answer(merged).
+checked = verifyWeights(plan, chunks, merged).`,
+    }),
+    read: (_, v) => (v.checked ? String(v.exact) : null),
+  },
+  memory: {
+    title: 'How much must we keep?',
+    guide: 'checked-discovery',
+    count: 3,
+    initial: 0,
+    hint: 'At most one of four employers is allowed. Which edits come next?',
+    program: (i) => ({
+      source: `${ns}
+keys = [west, lab, east, north].
+accepts(s) = count(s) <= 1.
+plan = discover(accepts, keys, edits: "${policies[i]}").`,
+    }),
+    read: (_, v) =>
+      v.plan.status === 'verified' ? [v.plan.states, v.plan.bits, v.plan.dimensions] : null,
+  },
+  code: {
+    title: 'A program with a proof',
+    guide: 'verified-compiler',
+    count: 9,
+    initial: 4,
+    hint: 'Change x. Trace both uses of the same definition.',
+    program: (i) => ({
+      mode: 'scalar',
+      source: `twice = x + x.
+x = ${3 + i}.
+twice * 3 == 42.`,
+    }),
+    read: (r) => [r.value, r.instructions, r.steps],
+  },
+}
+export const sceneNames = Object.keys(scenes)
+export const sceneLink = (key, i) => 'viz/' + key + '/' + i
+export function visualExample(key, i, files) {
+  const scene = scenes[key]
+  return {
+    mode: 'program',
+    host: 'none',
+    path: key + '.ebo',
+    label: scene.title,
+    note: scene.hint,
+    ...scene.program(i, files),
+  }
+}

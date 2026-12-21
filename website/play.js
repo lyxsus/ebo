@@ -1,3 +1,4 @@
+import { scenes, visualExample } from './visual-programs.mjs'
 import { languageTools, refreshEditor } from './language-tools.js'
 import { basicSetup } from 'codemirror'
 import { EditorView, keymap } from '@codemirror/view'
@@ -139,6 +140,7 @@ function render(parent, r) {
 }
 
 function playground() {
+  const choices = { ...demos }
   const choose = $('#example'),
     mode = $('#mode'),
     host = $('#host'),
@@ -205,7 +207,7 @@ function playground() {
     edited()
   }
   function load() {
-    current = demos[choose.value] || demos.review
+    current = choices[choose.value] || choices.review
     project = { ...files }
     mode.value = current.mode
     host.value = current.host || 'none'
@@ -250,7 +252,17 @@ function playground() {
   }
   function fromHash() {
     const key = location.hash.slice(1)
-    choose.value = Object.hasOwn(demos, key) ? key : 'review'
+    const viz = key.match(/^viz\/([a-z]+)\/(\d{1,2})$/)
+    if (
+      viz &&
+      Object.hasOwn(scenes, viz[1]) &&
+      Number(viz[2]) < scenes[viz[1]].count &&
+      !choices[key]
+    ) {
+      choices[key] = visualExample(viz[1], Number(viz[2]), files)
+      add(choose, key, 'Diagram · ' + choices[key].label)
+    }
+    choose.value = Object.hasOwn(choices, key) ? key : 'review'
     load()
   }
   choose.onchange = () => {

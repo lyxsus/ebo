@@ -1,3 +1,6 @@
+import { visual } from './visuals.mjs'
+import { evaluateScenes } from './visual-build.mjs'
+const sceneData = await evaluateScenes()
 import {
   mkdirSync,
   readFileSync,
@@ -22,7 +25,7 @@ const esc = (s) =>
     .replaceAll('"', '&quot;')
 const cli = 'ebo'
 const groups = {
-  'Start here': ['intro', 'labs', 'overview', 'examples'],
+  'Start here': ['intro', 'visuals', 'labs', 'overview', 'examples'],
   Language: [
     'data',
     'modules',
@@ -92,7 +95,13 @@ Try [patterns and modules](docs/modules.md), [type checking](docs/reasoning.md) 
 const texts = Object.fromEntries(
   pages.map((k) => [
     k,
-    k === 'intro' ? intro : k === 'labs' ? read('labs.md') : read('../' + files[k]),
+    k === 'intro'
+      ? intro
+      : k === 'visuals'
+        ? read('guides/visuals.md')
+        : k === 'labs'
+          ? read('labs.md')
+          : read('../' + files[k]),
   ]),
 )
 for (const k of pages)
@@ -118,15 +127,16 @@ const slug = (s) =>
     .replace(/[^\p{L}\p{N} _-]/gu, '')
     .replaceAll(' ', '-')
 mkdirSync('dist', { recursive: true })
-for (const f of ['style.css', 'app.js', 'mark.svg']) copyFileSync(f, 'dist/' + f)
+for (const f of ['style.css', 'visuals.css', 'mark.svg']) copyFileSync(f, 'dist/' + f)
 out('.nojekyll', '')
+out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
 out(
   'search.js',
   'window.pages=' + JSON.stringify(pages.map((k) => [k, titles[k], texts[k].toLowerCase()])) + ';',
 )
 const a = (k) => `<a href="${k}.html">${esc(titles[k])}</a>`
 function shell(title, body) {
-  return `<!doctype html><html lang="en"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Ebo</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="search.js"></script><script defer src="app.js"></script>
+  return `<!doctype html><html lang="en"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Ebo</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="search.js"></script><link rel="stylesheet" href="visuals.css"><script defer src="visual-data.js"></script><script defer src="app.js"></script>
  <script defer src="samples.js"></script><script defer src="play.js"></script><header><nav><a class="brand" href="index.html"><img width="33" height="33" src="mark.svg" alt="">Ebo</a><a href="intro.html">Docs</a><a href="playground.html">Playground</a><a class="github" href="https://github.com/lyxsus/ebo">GitHub ↗</a><button id="find">Search <kbd>/</kbd></button><button id="theme" aria-label="Toggle theme">◐</button></nav></header>
  <dialog><form method="dialog"><input type="search" placeholder="Find a guide…" aria-label="Search documentation"><button>Close</button></form><div id="hits"></div></dialog>
  ${body}</html>`
@@ -142,11 +152,12 @@ for (const [i, k] of pages.entries()) {
         },
       }),
     })
+    .replace(/<!--visual:([a-z]+)-->/g, (_, name) => visual(name, sceneData))
     .replace(/href="([^"]+)"/g, (m, url) => {
       if (/^([a-z]+:|#|\/)/i.test(url)) return m
       const [p, hash] = url.split('#')
       const dest = relative('.', resolve(dirname(path), p))
-      if (url.startsWith('playground.html#')) return m
+      if (/^[\w-]+\.html(#|$)/.test(url)) return m
       if (dest.startsWith('examples/') && demos[dest.slice(9)])
         return 'href="playground.html#' + dest.slice(9) + '"'
       if (dest === 'examples/neural/pool.json') return 'href="playground.html#pool"'
@@ -182,10 +193,16 @@ for (const [i, k] of pages.entries()) {
     ),
   )
 }
-out('index.html', shell('Knowledge you can execute', read('home.html')))
+out(
+  'index.html',
+  shell(
+    'Knowledge you can execute',
+    read('home.html').replace('<!--deck-->', visual('record', sceneData, true)),
+  ),
+)
 import { buildSync } from 'esbuild'
 buildSync({
-  entryPoints: ['worker.js', 'lsp-worker.js'],
+  entryPoints: ['app.js', 'worker.js', 'lsp-worker.js'],
   bundle: true,
   minify: true,
   outdir: 'dist',
