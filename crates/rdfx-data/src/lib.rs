@@ -1,0 +1,104 @@
+//! Data-only RDFx. Lower one source into a dataset without resolving imports,
+//! executing code or consulting a graph store. Source order guides output,
+//! while graph membership and isomorphism ignore order and duplicate assertions.
+mod iso;
+mod lower;
+mod write;
+
+pub use write::{ExportError, Format, RdfVersion};
+
+use indexmap::IndexMap;
+use oxrdf::{GraphName, Triple};
+use rdfx_syntax::{Diagnostic, Entry, Parse, TextRange, parse};
+
+/// Exchange profile for this reader and writer. The host may pin this value
+/// without changing the RDFx document or interpreting a comment as metadata.
+pub const DATA_PROFILE: &str = "rdfx-data/0.2";
+
+/// A set of triples with a separate occurrence list for each assertion.
+#[derive(Clone, Default, Debug)]
+pub struct Graph {
+    assertions: IndexMap<Triple, Vec<TextRange>>,
+}
+
+impl Graph {
+    pub fn triples(&self) -> impl ExactSizeIterator<Item = &Triple> {
+        self.assertions.keys()
+    }
+
+    pub fn contains(&self, triple: &Triple) -> bool {
+        self.assertions.contains_key(triple)
+    }
+
+    /// Source byte ranges of the values that produced this triple. For
+    /// generated list cells these point at the corresponding collection items.
+    pub fn origins(&self, triple: &Triple) -> &[TextRange] {
+        self.assertions.get(triple).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// A snapshot has exactly one default graph and an explicit named graph
+/// catalogue. Cloning keeps blank node identity. Parsing allocates a new scope.
+#[derive(Clone, Debug)]
+pub struct Dataset {
+    graphs: IndexMap<GraphName, Graph>,
+    blank_count: usize,
+}
+
+impl Default for Dataset {
+    fn default() -> Self {
+        Self {
+            graphs: IndexMap::from([(GraphName::DefaultGraph, Graph::default())]),
+            blank_count: 0,
+        }
+    }
+}
+
+impl Dataset {
+    /// Parse one complete RDFx data document in a fresh scope.
+    ///
+    /// ```
+    /// use rdfx_data::Dataset;
+    /// let data = Dataset::parse(":: = <urn:x:>. s p [a, a]. graph pending {}.").unwrap();
+    /// assert_eq!(data.triple_count(), 5);
+    /// assert_eq!(data.named_graphs().len(), 1);
+    /// let copy = Dataset::parse(&data.to_rdfx()).unwrap();
+    /// assert!(data.is_isomorphic_to(&copy));
+    /// ```
+    pub fn parse(source: &str) -> Result<Self, Diagnostic> {
+        Self::from_parse(&parse(source, Entry::Dataset))
+    }
+
+    /// Reuse a checked syntax tree. No partially lowered graph escapes on error.
+    pub fn from_parse(parsed: &Parse) -> Result<Self, Diagnostic> {
+        lower::lower(parsed)
+    }
+
+    pub fn default_graph(&self) -> &Graph {
+        &self.graphs[&GraphName::DefaultGraph]
+    }
+
+    /// An empty named graph is present even when it has no triples.
+    pub fn graph(&self, name: &GraphName) -> Option<&Graph> {
+        self.graphs.get(name)
+    }
+
+    /// Default graph first, followed by named graphs in first declaration order.
+    pub fn graphs(&self) -> impl ExactSizeIterator<Item = (&GraphName, &Graph)> {
+        self.graphs.iter()
+    }
+
+    pub fn named_graphs(&self) -> impl ExactSizeIterator<Item = (&GraphName, &Graph)> {
+        self.graphs().skip(1)
+    }
+
+    /// Count distinct graph/triple pairs. Quoted triples add no assertions.
+    pub fn triple_count(&self) -> usize {
+        self.graphs.values().map(|g| g.assertions.len()).sum()
+    }
+
+    /// Includes blank graph names, list cells and blanks inside triple terms.
+    pub fn blank_count(&self) -> usize {
+        self.blank_count
+    }
+}

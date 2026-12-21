@@ -1,4 +1,4 @@
-"""Replay the reference suite against a built RDFx binary. Compare acceptance only."""
+"""Replay the reference suite against a built RDFx binary. Compare acceptance, formatting and tree shape."""
 
 import argparse
 import subprocess
@@ -35,6 +35,26 @@ def main() -> int:
         counts[start] += 1
         return result.returncode == 0
 
+    @cache
+    def formatted(source, start):
+        args = [binary, "fmt", "--start", start, "-"]
+        result = subprocess.run(
+            args, input=source, encoding="utf-8", capture_output=True, timeout=5, check=False
+        )
+        if result.returncode:
+            raise AssertionError(f"Failed to format {start} {source!r}: {result.stderr}")
+        again = subprocess.run(
+            [*args[:-1], "--check", "-"],
+            input=result.stdout,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        if again.returncode:
+            raise AssertionError(f"Unstable format for {start} {source!r}: {again.stderr}")
+        return parse(result.stdout, start)
+
     def compare(source, start="program"):
         accepted = rust_accepts(source, start)
         try:
@@ -45,6 +65,8 @@ def main() -> int:
             raise
         if not accepted:
             raise AssertionError(f"Only Python accepted {start} {source!r}")
+        if tree != formatted(source, start):
+            raise AssertionError(f"Formatting changed the reference tree for {start} {source!r}")
         return tree
 
     suite = unittest.TestSuite()
@@ -54,6 +76,7 @@ def main() -> int:
             suite.addTests(unittest.defaultTestLoader.loadTestsFromModule(module))
         outcome = unittest.TextTestRunner(failfast=True).run(suite)
     print(f"{counts.total()} distinct inputs by entry point: {dict(counts)}")
+    print(f"{formatted.cache_info().currsize} accepted inputs checked for stable formatting")
     return int(not outcome.wasSuccessful())
 
 

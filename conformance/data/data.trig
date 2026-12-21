@@ -1,0 +1,23 @@
+@prefix : <https://example.org/review/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:bo a :Researcher, :Reviewer ;
+    :employer :lab, :west ;
+    :topic :graphs, :logic ;
+    :name "Bo"@en ;
+    :num "01"^^xsd:integer ;
+    :address [ :city "თბილისი"@ka ] ;
+    :itinerary ( :lab :west :lab ) ;
+    :home _:shared ;
+    :office _:shared .
+_:shared a :Address .
+:claim rdf:reifies <<( :bo :employer :lab )>> ; :source :feed .
+
+GRAPH :shapes {
+    :check a sh:NodeShape ;
+        sh:targetNode :bo ;
+        sh:property [ sh:path :employer ; sh:maxCount 1 ] .
+}
+GRAPH :pending {}

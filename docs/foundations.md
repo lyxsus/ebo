@@ -253,9 +253,9 @@ value-optimizing stores. Record occurrence ordinals when a reader provides
 no per-triple source span. Do not fabricate offsets.
 
 For M1, reject inputs outside the admitted fragment with a clear diagnostic.
-Reserve a graph catalogue for empty named graphs, dataset-scoped blank IDs
-and an explicit interchange version when implementing M2. A term's local
-integer ID must never silently change its meaning across snapshots.
+The [M2 reader](data.md) uses a graph catalogue, dataset-scoped blank nodes
+and the explicit `rdfx-data/0.2` profile. A term's local integer ID must
+never silently change its meaning across snapshots.
 
 ### 3. Prove membership in one declared profile
 

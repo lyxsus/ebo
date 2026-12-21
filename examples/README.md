@@ -2,17 +2,20 @@
 
 **Start with [review.rdfx](review.rdfx).** A reviewer wrote two papers. One of them covers both subjects of the submitted paper. How many works should the reviewer get credit for? [The Turtle fixture](review.ttl) makes the difference observable.
 
-Run the review program from the repository root. Then inspect the syntax, check a data-only file and run the example tests.
+From the repository root, run the review program, verify two datasets and inspect the syntax.
 
 ```sh
 cargo run --locked -- run examples/review.rdfx
 cargo run --locked -- run --json examples/review.rdfx
+cargo run --locked -- roundtrip --check examples/data.rdfx
+cargo run --locked -- roundtrip examples/data/sources.rdfx | cmp - examples/data/sources.rdfx
+cargo run --locked -- export --format trig examples/data/sources.rdfx
 uv run --locked python grammar.py examples/review.rdfx --tree
 uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). The other files explore the grammar. Comments beginning with `# Expect` describe intended behavior. `materialize`, `solve`, `batch` and module loading remain on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The remaining programs explore the grammar. Comments beginning with `# Expect` describe intended behavior. `materialize`, `solve`, `batch` and module loading remain on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
@@ -34,7 +37,9 @@ Each example stands alone except for explicit dependencies. Several use the same
 
 ## Data-only files
 
-Use `--start dataset`. Operational vocabulary can be carried as ordinary RDF.
+Use `roundtrip --check` for dataset identity and `check --start dataset` for syntax.
+The [data profile](../docs/data.md) preserves these messages and descriptions as inert RDF.
+A successful round trip makes no claim about model execution, validation or UI behavior.
 
 | Example | What to inspect |
 | --- | --- |

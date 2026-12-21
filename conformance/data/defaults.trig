@@ -1,0 +1,5 @@
+@prefix : <https://example.org/review/> .
+:bo a <https://example.org/org/Researcher> ;
+    :seeAlso <https://example.org/rootleaf> ;
+    :employer <https://example.org/org/lab> ;
+    :topic <urn:tag:logic> .

@@ -1,6 +1,8 @@
 # RDFx implementation roadmap
 
-**M1 runs in Rust.** From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
+**M1 and M2 run in Rust.** Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+
+From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
 This is a proposed delivery order. Milestone numbers describe dependencies, not dates or released versions. The repository owns executable examples and acceptance tests. The language hub holds design discussion and unresolved choices. TransDisco owns the separate research protocols, measurements and scientific conclusions.
 
@@ -15,7 +17,8 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | Reference answers | Independent Python checks read selected literals, matrices, routes and counts from examples | They do not execute RDFx functions |
 | [Conformance probes](conformance/README.md) | Test-only model of the first request, Rust tree and Turtle checks, comparisons with SPARQL, OWL-RL and SHACL, finite discovery algorithms | Python dependencies are optional test oracles |
 | M1 · Explained query | [Rust execution](README.md#first-program), proof replay, [differential tests](conformance/compare_evaluator.py) and offline editor server | One local IRI graph and positive fixed-predicate patterns |
-| M2 onward | Examples with expected observations and counterexamples | Serializer, database, solver, neural protocol and UI runtime are planned |
+| M2 · Lossless data | [Rust datasets](docs/data.md), [interchange checks](conformance/compare_datasets.py), [formatter](crates/rdfx-syntax/tests/formatter.rs) and [VS Code client](editors/vscode/README.md) | In-memory data profile 0.2 and standard RDF exports |
+| M3 onward | Examples with expected observations and counterexamples | Modules, database, solver, neural protocol and UI runtime are planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -48,7 +51,7 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 
 - **Now** — use `check`, `tree`, `symbols` and `lint`. Run [both parsers](README.md#check-the-frontend-against-the-grammar) after each grammar change.
 - **M1** — `run` links atom paths and output obligations to their source ranges. `rdfx lsp` serves syntax diagnostics, lint warnings and document symbols. [Tests](crates/rdfx-cli/tests/lsp.rs) exercise edits, UTF-16 positions and stale versions. The server tests cover pending cancellation.
-- **M2** — add comment-preserving formatting. Require idempotence and an unchanged parse after stripping trivia. Add a first editor extension that launches the shared server.
+- **M2** — `fmt` and LSP formatting share the comment-preserving [Rust formatter](crates/rdfx-syntax/src/format.rs). [Check idempotence and tree equality](compare_parsers.py). The [VS Code client](editors/vscode/README.md) launches the same server.
 - **M3** — use resolved scopes for completion, definitions, references, rename and documentation pages. Test rename against RDF identity and shadowing. Run documented examples as fixtures.
 - **M4** — show inferred types, unresolved obligations, validation reports and proof links in hover and code actions. Keep graph access opt-in. Give each diagnostic a stable code and a worked repair.
 
@@ -82,11 +85,11 @@ Run from a different working directory. Reverse triple order, rename the private
 
 ## M2 · Lossless data
 
-- Lower the dataset entry to default graph, named graph catalogue and triples per graph. Preserve empty graphs, repeated list items, blank-node sharing across graphs and lexical forms. Keep independently loaded blank labels disjoint.
-- Expand anonymous objects and collections. Preserve triple terms and reifier identity. Record which RDF features each interchange target can express. Refuse lossy export unless explicitly requested.
-- Add a writer, a formatter and dataset-level isomorphism tests. Agree on supported IRI syntax, escaping, language direction and file versioning before freezing the exchange profile.
+**Implemented in Rust.** The [reader](crates/rdfx-data/src/lower.rs) builds a default graph and a named graph catalogue with one scope for blank nodes per load. The [writer](crates/rdfx-data/src/write.rs) regenerates triples with explicit list cells and preserves quotation. The [data profile](docs/data.md) specifies IRI spelling, escapes, language direction, lexical forms, version selection and when to refuse an export.
 
-**Exit.** Round-trip [identity](examples/data/identity.rdfx), [sources](examples/data/sources.rdfx) and [itinerary](examples/data/itinerary.rdfx). Confirm that a quoted employer stays unasserted, the shared room stays shared and the empty graph survives. Distinguish the two badge terms. Compare data in a second implementation where supported.
+**Exit checks.** [Reader tests](crates/rdfx-data/tests/data.rs) cover the two badge terms in [identity](examples/data/identity.rdfx), the shared room, empty graph and unasserted employer in [sources](examples/data/sources.rdfx), and the nested lists in [itinerary](examples/data/itinerary.rdfx). [Isomorphism tests](crates/rdfx-data/tests/isomorphism.rs) check a single mapping across the catalogue and all graphs. The [interchange suite](conformance/README.md#m2-acceptance) compares all ten data examples with handwritten TriG and checks the export matrix.
+
+M2 reads RDFx data directly. The M1 evaluator retains its IRI-only Turtle input. Exposing dataset graphs to patterns requires an explicit graph selection and evidence policy.
 
 ## M3 · Modules and pattern algebra
 

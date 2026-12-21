@@ -9,11 +9,12 @@ requires it. Keep the language implementation in this repository.
 
 | Component | Owns | Exercise it |
 | --- | --- | --- |
-| [rdfx-syntax](../crates/rdfx-syntax/src/lib.rs) | Tokens, source ranges, lossless trees, binder restrictions, recovery | [Frontend tests](../crates/rdfx-syntax/tests/frontend.rs) |
+| [rdfx-syntax](../crates/rdfx-syntax/src/lib.rs) | Tokens, source ranges, lossless trees, binder restrictions, recovery and formatting | [Frontend tests](../crates/rdfx-syntax/tests/frontend.rs) |
 | [rdfx-core](../crates/rdfx-core/src/lib.rs) | Checked M1 request, names, slots, columns, hints and source-linked atoms | [Lowering tests](../crates/rdfx-core/tests/lower.rs) |
-| [rdfx-analysis](../crates/rdfx-analysis/src/lib.rs) | Immutable file snapshots, cached parses and requests, outlines, lints and position conversion | [Database tests](../crates/rdfx-analysis/tests/database.rs) |
+| [rdfx-data](../crates/rdfx-data/src/lib.rs) | Dataset lowering, graph catalogue, blank scope, serialization and isomorphism | [Data tests](../crates/rdfx-data/tests/data.rs) |
+| [rdfx-analysis](../crates/rdfx-analysis/src/lib.rs) | Immutable file snapshots, cached parses, requests and datasets, outlines, lints and position conversion | [Database tests](../crates/rdfx-analysis/tests/database.rs) |
 | [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph snapshots, indexed matches, inference, proof generation and replay | [Review tests](../crates/rdfx-runtime/tests/review.rs) |
-| [rdfx-lsp](../crates/rdfx-lsp/src/lib.rs) | Offline editor diagnostics and document symbols | [Protocol test](../crates/rdfx-cli/tests/lsp.rs) |
+| [rdfx-lsp](../crates/rdfx-lsp/src/lib.rs) | Offline editor diagnostics, document symbols and formatting | [Protocol test](../crates/rdfx-cli/tests/lsp.rs) |
 | [rdfx-cli](../crates/rdfx-cli/src/main.rs) | File and stdin access, diagnostic rendering, process status | [Execution tests](../crates/rdfx-cli/tests/run.rs) |
 
 The handwritten lexer keeps trivia and malformed tokens. Recursive descent
@@ -31,17 +32,49 @@ Subtract one from the line for an LSP position using that encoding.
 
 Clone a database to retain a snapshot. A new file version invalidates the
 whole file. Unchanged files share cached work. Parsing the same text as a
-dataset and a program produces separate results. No graph is loaded and no
-import is executed by any query in this layer.
+dataset and a program produces separate results. Analysis uses only the
+supplied source. It never opens an external graph or executes an import.
+
+## Dataset boundary
+
+The [M2 data profile](data.md) uses a separate data entry on the same syntax
+tree infrastructure. `rdfx-core::Vocabularies` validates absolute IRIs and
+expands concrete prefixes for both query and data lowering. The evaluator
+continues to check lexical shadowing. The data reader has no executable names.
+
+1. `Analysis::dataset()` caches a complete dataset or diagnostic. One loader
+   owns the label table for a single parse. It constructs the default graph
+   first, then registers each named graph before visiting any triples in it.
+2. `rdfx-data` uses OxRDF terms and insertion-ordered maps. Each graph maps
+   a distinct triple to all contributing value ranges. Expansion of anonymous
+   objects and lists writes to the enclosing graph. Quoted terms are built
+   without a graph handle.
+3. The [writer](../crates/rdfx-data/src/write.rs) takes only a dataset.
+   It checks format capabilities before emitting text and assigns output
+   labels across the whole document. The [identity check](../crates/rdfx-data/src/iso.rs)
+   treats graph declarations as records alongside the graph/triple pairs.
+   Blank positions include graph names, subjects and nested quoted terms.
+4. The [CLI](../crates/rdfx-cli/src/data.rs) verifies a regenerated dataset
+   and source replay separately. Formatting reparses the candidate text and
+   compares the full syntax traversal, excluding whitespace only.
+
+The [M1 runtime](../crates/rdfx-runtime/src/graph.rs) still indexes a single
+Turtle snapshot of IRI triples. It has no implicit union of dataset graphs.
+A future query over M2 data must select a graph view and retain the graph name,
+snapshot and assertion occurrence in the evidence.
 
 ## Editor access
 
 Use `rdfx lsp` over stdio. The server supports [full document changes](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_didChange),
 [push diagnostics](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_publishDiagnostics)
-and [document symbols](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol).
+[document symbols](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol)
+and [formatting](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_formatting).
+The [VS Code client](../editors/vscode/README.md) starts this server. A
+formatting request can produce one whole-buffer edit, an empty edit list
+when unchanged, or null for invalid or unopened buffers.
 Each open URI gets a separate file cache. Diagnostics carry the buffer version.
 Closing a document clears the diagnostics. Older changes cannot replace a newer
-buffer. Requests run serially. A queued cancellation can suppress a symbol
+buffer. Requests run serially. A queued cancellation can suppress a
 response before publication. Clients that support hierarchical symbols get
 both definition and selection ranges. Others get a flat outline. There is no
 graph reader, module loader or execution command in the server.
@@ -145,8 +178,9 @@ Retired. Track the requested observation when deciding which facts to fetch.
 
 1. Extend source-linked lowering to captures and modules. Retain the tree
    for editing and formatting.
-2. Extend the graph boundary to datasets, blank-node scopes and exact literal
-   identities. Keep the current evaluator as a reference for its fragment.
+2. Connect the M2 dataset boundary to query evaluation with explicit graph
+   selection and term-aware evidence. Keep the current evaluator as a
+   reference for its fragment.
 3. Let clients query that shared analysis. Extend the file cache to track
    definition and import dependencies. Version dataset snapshots separately.
    Compare incremental execution against full recomputation after edits.

@@ -1,8 +1,7 @@
-use crate::{Iri, Located, Pattern, Profile, Request, Snapshot};
-use oxrdf::NamedNode;
-use rdfx_syntax::{Diagnostic, Entry, Kind, Node, Parse, TextRange, Token};
+use crate::{Iri, Located, Pattern, Profile, Request, Snapshot, Vocabularies};
+use rdfx_syntax::{Diagnostic, Entry, Kind, Node, Parse, TextRange};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     sync::Arc,
 };
 
@@ -16,85 +15,27 @@ pub(crate) fn error(node: &Node, code: &'static str, message: impl Into<String>)
     }
 }
 
-fn iri(token: &Token, text: &str) -> Result<Iri> {
-    NamedNode::new(text).map(Arc::new).map_err(|e| Diagnostic {
-        code: "R002",
-        range: token.text_range(),
-        message: format!("invalid absolute IRI {text:?} ({e})"),
-    })
-}
-
 #[derive(Default)]
 pub(crate) struct Scope {
-    vocabularies: BTreeMap<String, Iri>,
+    vocabularies: Vocabularies,
     definitions: HashMap<String, Node>,
 }
 
 impl Scope {
-    fn namespace(&mut self, node: &Node) -> Result<()> {
-        let prefix = node
-            .first_token()
-            .filter(|t| t.kind() == Kind::Name)
-            .map(|t| t.text().to_owned())
-            .unwrap_or_default();
-        let token = node
-            .last_token()
-            .filter(|t| t.kind() == Kind::Iri)
-            .ok_or_else(|| {
-                error(
-                    node,
-                    "R001",
-                    "use a concrete vocabulary such as :: = <urn:example:>.",
-                )
-            })?;
-        let text = token.text();
-        self.vocabularies
-            .insert(prefix, iri(&token, &text[1..text.len() - 1])?);
-        Ok(())
-    }
-
     /// In RDF positions a shadowed name must be qualified explicitly.
     pub(crate) fn term(&self, node: &Node) -> Result<Located<Iri>> {
-        let expected = || error(node, "R002", "expected a fixed RDF IRI in this position");
-        let token = node
-            .first_token()
-            .filter(|_| node.kind() == Kind::Reference)
-            .ok_or_else(expected)?;
-        let text = token.text();
-        let value = match token.kind() {
-            Kind::Iri => iri(&token, &text[1..text.len() - 1])?,
-            Kind::Name | Kind::Path => {
-                if token.kind() == Kind::Name && self.definitions.contains_key(text) {
-                    return Err(error(
-                        node,
-                        "R002",
-                        format!("{text} is a local binding. Use ::{text} for the RDF term"),
-                    ));
-                }
-                let (prefix, suffix) = text.split_once("::").unwrap_or(("", text));
-                if suffix.contains("::") {
-                    return Err(error(
-                        node,
-                        "R001",
-                        "chained namespace lookups are unsupported in M1",
-                    ));
-                }
-                let base = self.vocabularies.get(prefix).ok_or_else(|| {
-                    error(
-                        node,
-                        "R002",
-                        format!("no vocabulary declared for {prefix}:: in {text}"),
-                    )
-                })?;
-                iri(&token, &format!("{}{suffix}", base.as_str()))?
-            }
-            Kind::Capture => return Err(error(node, "R002", format!("unbound capture {text}"))),
-            _ => return Err(expected()),
-        };
-        Ok(Located {
-            value,
-            range: token.text_range(),
-        })
+        if let Some(token) = node.first_token()
+            && token.kind() == Kind::Name
+            && self.definitions.contains_key(token.text())
+        {
+            let text = token.text();
+            return Err(error(
+                node,
+                "R002",
+                format!("{text} is a local binding. Use ::{text} for the RDF term"),
+            ));
+        }
+        self.vocabularies.resolve(node)
     }
 }
 
@@ -312,7 +253,7 @@ impl Resolver {
             snapshot: rows.snapshot,
             pattern: rows.pattern,
             selected,
-            vocabularies: self.scope.vocabularies,
+            vocabularies: self.scope.vocabularies.0,
             match_range: rows.range,
             why_range: call.text_range(),
         })
@@ -335,7 +276,14 @@ pub fn prepare(parsed: &Parse) -> Result<Request> {
     let mut observation = None;
     while let Some(node) = nodes.next() {
         match node.kind() {
-            Kind::Namespace => resolver.scope.namespace(&node)?,
+            Kind::Namespace if node.first_token().unwrap().kind() == Kind::NamespaceKw => {
+                return Err(error(
+                    &node,
+                    "R001",
+                    "use a concrete vocabulary such as :: = <urn:example:>.",
+                ));
+            }
+            Kind::Namespace => resolver.scope.vocabularies.declare(&node)?,
             Kind::Definition => {
                 let name = node.first_token().unwrap().text().to_owned();
                 if matches!(name.as_str(), "load" | "snapshot" | "match" | "why") {

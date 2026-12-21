@@ -69,3 +69,36 @@ fn prepared_requests_are_cached_only_for_their_file_revision() {
     assert_eq!(current.prepare().unwrap_err().code, "R003");
     assert_eq!(req.snapshot().profile.value, rdfx_core::Profile::Subclass);
 }
+
+#[test]
+fn a_dataset_is_cached_per_input_snapshot_and_entry() {
+    let path = Path::new("a.rdfx");
+    let mut db = Database::default();
+    let src = ":: = <urn:x:>. a p _:blank.";
+    db.set_source(path, src);
+    let old = db.clone();
+    let first = old.analyze(path, Dataset).unwrap().dataset().unwrap();
+    db.set_source(path, src);
+    assert!(ptr::eq(
+        first,
+        db.analyze(path, Dataset).unwrap().dataset().unwrap()
+    ));
+    assert!(db.analyze(path, Program).unwrap().dataset().is_err());
+    db.set_source(path, format!("{src} # edited"));
+    let new = db.analyze(path, Dataset).unwrap().dataset().unwrap();
+    assert!(first.is_isomorphic_to(new));
+    assert_ne!(
+        first.default_graph().triples().next(),
+        new.default_graph().triples().next()
+    );
+    db.set_source(path, "a p b.");
+    assert_eq!(
+        db.analyze(path, Dataset)
+            .unwrap()
+            .dataset()
+            .unwrap_err()
+            .code,
+        "R002"
+    );
+    assert_eq!(first.triple_count(), 1);
+}

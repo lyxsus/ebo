@@ -26,6 +26,36 @@ fn editor_session_uses_buffer_text_utf16_and_ordered_versions() {
         json!({"id": 5, "method":"shutdown"}),
         json!({"method":"exit"}),
     ];
+    let received = exchange(messages);
+    assert_eq!(received.len(), 8, "{received:#?}");
+    assert_eq!(
+        received[0]["result"]["capabilities"]["positionEncoding"],
+        "utf-16"
+    );
+    let diagnostic = &received[1]["params"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "S001");
+    assert_eq!(
+        diagnostic["range"]["start"],
+        json!({"line":0, "character":11})
+    );
+    let symbol = &received[2]["result"][0];
+    assert_eq!(symbol["name"], "kept");
+    assert_eq!(symbol["range"]["end"], json!({"line":1,"character":8}));
+    assert_eq!(
+        symbol["selectionRange"]["end"],
+        json!({"line":1, "character":4})
+    );
+    assert_eq!(
+        received[3]["params"],
+        json!({"uri":uri, "version":4, "diagnostics":[]})
+    );
+    assert_eq!(received[4]["result"][0]["name"], "people");
+    assert_eq!(received[5]["params"]["diagnostics"], json!([]));
+    assert_eq!(received[6]["result"], Value::Null);
+    assert_eq!(received[7]["id"], 5);
+}
+
+fn exchange(messages: impl IntoIterator<Item = Value>) -> Vec<Value> {
     let mut process = Command::new(env!("CARGO_BIN_EXE_rdfx"))
         .arg("lsp")
         .stdin(Stdio::piped())
@@ -60,30 +90,49 @@ fn editor_session_uses_buffer_text_utf16_and_ordered_versions() {
         received.push(serde_json::from_str(frame).unwrap());
         wire = rest;
     }
-    assert_eq!(received.len(), 8, "{received:#?}");
+    received
+}
+
+#[test]
+fn formatting_uses_the_open_revision_utf16_and_the_cli_formatter() {
+    let uri = "untitled:example.rdfx";
+    let params = json!({"textDocument":{"uri":uri},"options":{"tabSize":4,"insertSpaces":true}});
+    let request = |id| json!({"id":id,"method":"textDocument/formatting","params":params});
+    let change = |version, text| {
+        json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
+        }})
+    };
+    let input = "a:Class.\r\nb p \"😀\".# end";
+    let formatted = "a: Class.\r\nb p \"😀\". # end\r\n";
+    let messages = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        request(2),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":uri, "version":1,"languageId":"rdfx","text":input
+        }}}),
+        request(3),
+        change(2, formatted),
+        request(4),
+        change(3, "a p ."),
+        request(5),
+        json!({"id":6,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let response = |id| &messages.iter().find(|r| r["id"] == json!(id)).unwrap()["result"];
     assert_eq!(
-        received[0]["result"]["capabilities"]["positionEncoding"],
-        "utf-16"
+        response(1)["capabilities"]["documentFormattingProvider"],
+        true
     );
-    let diagnostic = &received[1]["params"]["diagnostics"][0];
-    assert_eq!(diagnostic["code"], "S001");
+    assert_eq!(response(2), &Value::Null);
     assert_eq!(
-        diagnostic["range"]["start"],
-        json!({"line":0, "character":11})
+        response(3),
+        &json!([{
+            "newText":formatted,
+            "range":{"start":{"line":0,"character":0},"end":{"line":1,"character":14}}
+        }])
     );
-    let symbol = &received[2]["result"][0];
-    assert_eq!(symbol["name"], "kept");
-    assert_eq!(symbol["range"]["end"], json!({"line":1,"character":8}));
-    assert_eq!(
-        symbol["selectionRange"]["end"],
-        json!({"line":1, "character":4})
-    );
-    assert_eq!(
-        received[3]["params"],
-        json!({"uri":uri, "version":4, "diagnostics":[]})
-    );
-    assert_eq!(received[4]["result"][0]["name"], "people");
-    assert_eq!(received[5]["params"]["diagnostics"], json!([]));
-    assert_eq!(received[6]["result"], Value::Null);
-    assert_eq!(received[7]["id"], 5);
+    assert_eq!(response(4), &json!([]));
+    assert_eq!(response(5), &Value::Null);
 }

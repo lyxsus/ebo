@@ -1,0 +1,106 @@
+use rdfx_syntax::{
+    Entry::{self, *},
+    Kind, format, parse,
+};
+
+fn checked(source: &str, entry: Entry) -> String {
+    let tree = parse(source, entry);
+    let output = format(&tree).unwrap_or_else(|d| panic!("{source:?} ({entry:?}) {d:?}"));
+    let after = parse(&output, entry);
+    let comments = |p: &rdfx_syntax::Parse| {
+        p.root()
+            .descendants_with_tokens()
+            .filter(|t| t.kind() == Kind::Comment)
+            .map(|t| t.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(comments(&tree), comments(&after));
+    assert_eq!(format(&after).unwrap(), output, "{source:?}");
+    output
+}
+
+#[test]
+fn preserve_comments_and_lexical_boundaries() {
+    let source = "   # lead\r\n::=<urn:x:>.# vocabulary\r\n\r\n\
+        graph _:g{a ::p ::o.# statement\r\n\
+        b : ::C{n - 01; # sign\r\n\
+        link <<(a ::p ::o)>>;label \"a#b\"@ar--rtl;values [2,3,2]} .}.# end";
+    let expected = [
+        "# lead",
+        ":: = <urn:x:>. # vocabulary",
+        "",
+        "graph _:g {",
+        "    a ::p ::o. # statement",
+        "    b: ::C {",
+        "        n -01; # sign",
+        "        link <<(a ::p ::o)>>;",
+        "        label \"a#b\"@ar--rtl;",
+        "        values [2, 3, 2]",
+        "    }.",
+        "}. # end",
+        "",
+    ]
+    .join("\r\n");
+    assert_eq!(checked(source, Dataset), expected);
+    assert_eq!(checked(source, Program), expected);
+}
+
+#[test]
+fn declarations_lookups_operators_and_comments_in_groups() {
+    for (source, expected) in [
+        (
+            "org :: =<urn:o:>.a:org::Role.",
+            "org:: = <urn:o:>.\na: org::Role.\n",
+        ),
+        ("f (x:T) =ns :: (x)( 1, 2 ).", "f(x: T) = ns::(x)(1, 2).\n"),
+        (
+            "x={ name :String ?;role: Role+}.",
+            "x = { name: String?; role: Role+ }.\n",
+        ),
+        ("x=\"abc\" @ y.", "x = \"abc\" @ y.\n"),
+        ("a p \"abc\" ^^ ::type.", "a p \"abc\"^^::type.\n"),
+        (
+            "a {p {};q []}.graph g{ }.",
+            "a { p {}; q [] }.\ngraph g {}.\n",
+        ),
+        (
+            "x=f(pattern(?x){?x:A.}).",
+            "x = f(\n    pattern(?x) {\n        ?x: A.\n    }\n).\n",
+        ),
+        (
+            "x=[a,# order\n b,c].",
+            "x = [\n    a, # order\n    b,\n    c\n].\n",
+        ),
+        ("# only  ", "# only  \n"),
+        (" \n ", ""),
+    ] {
+        assert_eq!(checked(source, Program), expected);
+    }
+    assert_eq!(
+        checked(" -2 ^ 3 + 4* (5- 1)", Expression),
+        "-2 ^ 3 + 4 * (5 - 1)\n"
+    );
+}
+
+#[test]
+fn syntax_corpus_and_main_examples_are_stable() {
+    for line in include_str!("../../../syntax-cases.tsv").lines() {
+        let (label, source) = line.split_once('\t').unwrap();
+        checked(source, Program);
+        if !label.contains("pattern") {
+            checked(source, Dataset);
+        }
+    }
+    for (src, entry) in [
+        (include_str!("../../../examples/review.rdfx"), Program),
+        (include_str!("../../../examples/data.rdfx"), Dataset),
+    ] {
+        assert_eq!(checked(src, entry), src);
+    }
+}
+
+#[test]
+fn invalid_source_returns_the_original_diagnostic() {
+    let parsed = parse("graph g { a p . }.", Dataset);
+    assert_eq!(format(&parsed).unwrap_err(), parsed.diagnostics[0]);
+}

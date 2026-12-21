@@ -1,0 +1,15 @@
+@prefix : <https://example.org/review/> .
+@prefix ui: <https://example.org/ui/> .
+
+GRAPH :second {
+    :card8 a ui:Card ;
+        :action [ :intent :select ; :base :s8 ; :key ( :q :bo ) ] ;
+        :evidence ( :b1 :b2 ) ;
+        :base :s8 ; :rank 1 ; :score 0.81 ; :key ( :q :bo ) .
+}
+GRAPH :first {
+    :card7 a ui:Card ;
+        :action [ :intent :select ; :base :s7 ; :key ( :q :bo ) ] ;
+        :evidence ( :b1 :b2 ) ;
+        :base :s7 ; :rank 2 ; :score 0.72 ; :key ( :q :bo ) .
+}

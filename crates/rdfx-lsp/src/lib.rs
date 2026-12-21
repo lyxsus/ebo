@@ -2,7 +2,8 @@
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DocumentSymbolParams, Position, Range, SymbolKind, TextDocumentSyncKind, Uri,
+    DocumentFormattingParams, DocumentSymbolParams, Position, Range, SymbolKind,
+    TextDocumentSyncKind, TextEdit, Uri,
 };
 use rdfx_analysis::{Analysis, Database};
 use rdfx_syntax::{Entry, TextRange};
@@ -112,21 +113,42 @@ impl Session {
     }
 
     fn request(&self, req: Request) -> Response {
-        if req.method != "textDocument/documentSymbol" {
-            return Response::new_err(req.id, ErrorCode::MethodNotFound as i32, req.method);
-        }
-        let Ok(params) = from_value::<DocumentSymbolParams>(req.params) else {
+        let uri = match req.method.as_str() {
+            "textDocument/documentSymbol" => {
+                from_value::<DocumentSymbolParams>(req.params).map(|p| p.text_document.uri)
+            }
+            "textDocument/formatting" => {
+                from_value::<DocumentFormattingParams>(req.params).map(|p| p.text_document.uri)
+            }
+            _ => return Response::new_err(req.id, ErrorCode::MethodNotFound as i32, req.method),
+        };
+        let Ok(uri) = uri else {
             return Response::new_err(
                 req.id,
                 ErrorCode::InvalidParams as i32,
-                "expected textDocument.uri".into(),
+                "invalid text document request parameters".into(),
             );
         };
-        let uri = params.text_document.uri;
         let Some(doc) = self.open.get(&uri) else {
             return Response::new_ok(req.id, Value::Null);
         };
         let file = doc.analysis(&uri);
+        if req.method == "textDocument/formatting" {
+            if !file.parse.diagnostics.is_empty() {
+                return Response::new_ok(req.id, Value::Null);
+            }
+            let text = match rdfx_syntax::format(&file.parse) {
+                Ok(text) => text,
+                Err(d) => {
+                    return Response::new_err(req.id, ErrorCode::InternalError as i32, d.message);
+                }
+            };
+            let edits: Vec<_> = (text != file.source())
+                .then(|| TextEdit::new(range(file, file.parse.root().text_range()), text))
+                .into_iter()
+                .collect();
+            return Response::new_ok(req.id, edits);
+        }
         let symbols: Vec<_> = file
             .definitions()
             .iter()
@@ -164,7 +186,8 @@ fn serve(connection: &Connection) -> Result<()> {
     let params = connection.initialize(json!({
         "positionEncoding":"utf-16",
         "textDocumentSync":{"openClose":true, "change":TextDocumentSyncKind::FULL},
-        "documentSymbolProvider":true
+        "documentSymbolProvider":true,
+        "documentFormattingProvider":true
     }))?;
     let mut session = Session {
         hierarchical: params
@@ -175,7 +198,7 @@ fn serve(connection: &Connection) -> Result<()> {
     };
     let mut pending = VecDeque::new();
     let mut shutdown = false;
-    // Process edits and requests in wire order. A canceled outline still gets
+    // Process edits and requests in wire order. A canceled request still gets
     // exactly one response. No reply can race a later revision of a document.
     while let Some(message) = pending
         .pop_front()

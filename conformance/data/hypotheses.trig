@@ -1,0 +1,11 @@
+@prefix : <https://example.org/review/> .
+@prefix nn: <https://example.org/neural/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+GRAPH :approved {}
+GRAPH :asserted { :bo a :Fellow . }
+GRAPH :suggested {
+    :guess a nn:Hypothesis ;
+        :base :s7 ; :model :scorerV2 ; :confidence 0.81 ;
+        rdf:reifies <<( :bo :employer :west )>> .
+}

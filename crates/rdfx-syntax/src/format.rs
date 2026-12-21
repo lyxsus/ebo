@@ -1,0 +1,181 @@
+use crate::{
+    Diagnostic,
+    Kind::{self, *},
+    Node, Parse, Token, parse,
+};
+use rowan::{NodeOrToken, WalkEvent};
+
+/// Format only complete inputs. Check the new tree before returning text to
+/// either the CLI or an editor. No name resolution or evaluation is involved.
+pub fn format(parsed: &Parse) -> Result<String, Diagnostic> {
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(error.clone());
+    }
+    let root = parsed.root();
+    let output = layout(&root);
+    let after = parse(&output, parsed.entry());
+    if !after.diagnostics.is_empty() || !same_syntax(&root, &after.root()) {
+        return Err(Diagnostic {
+            code: "F001",
+            range: root.text_range(),
+            message: "formatting would change the syntax tree".into(),
+        });
+    }
+    Ok(output)
+}
+
+fn same_syntax(left: &Node, right: &Node) -> bool {
+    fn events(root: &Node) -> impl Iterator<Item = (Kind, bool, Option<rowan::GreenToken>)> {
+        root.preorder_with_tokens().filter_map(|event| match event {
+            WalkEvent::Enter(NodeOrToken::Node(n)) => Some((n.kind(), true, None)),
+            WalkEvent::Leave(NodeOrToken::Node(n)) => Some((n.kind(), false, None)),
+            WalkEvent::Enter(NodeOrToken::Token(t)) if t.kind() != Space => {
+                Some((t.kind(), true, Some(t.green().to_owned())))
+            }
+            _ => None,
+        })
+    }
+    events(left).eq(events(right))
+}
+
+struct Item {
+    token: Token,
+    parent: Kind,
+    breaks: usize,
+    expanded: bool,
+}
+
+impl Item {
+    fn kind(&self) -> Kind {
+        self.token.kind()
+    }
+
+    fn attaches_to(&self, previous: &Item) -> bool {
+        match self.kind() {
+            Dot | Comma | Semi | Colon | RParen | RBracket | QuoteClose | Datatype => return true,
+            RBrace => return previous.kind() == LBrace,
+            LParen if matches!(self.parent, Call | Parameters | Pattern | Lookup | Import) => {
+                return true;
+            }
+            Scope
+                if matches!(self.parent, Namespace | Lookup)
+                    && matches!(previous.kind(), Name | Path) =>
+            {
+                return true;
+            }
+            Star | Plus | Question if self.parent == ShapeField => return true,
+            _ => (),
+        }
+        match previous.kind() {
+            LParen | LBracket | QuoteOpen | Datatype => true,
+            Plus | Minus | Bang => matches!(previous.parent, Literal | Unary),
+            _ => false,
+        }
+    }
+}
+
+// Decide block breaks before emitting whitespace. Propagate multiline child
+// blocks outwards so formatting a nested pattern twice yields the same text.
+fn items(root: &Node) -> (Vec<Item>, &'static str) {
+    let mut items: Vec<Item> = Vec::new();
+    let mut opens: Vec<(usize, usize)> = Vec::new();
+    let mut breaks = 0;
+    let mut width = 0;
+    let mut newline = "\n";
+    for token in root
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+    {
+        let kind = token.kind();
+        if kind == Space {
+            let text = token.text();
+            if text.contains("\r\n") {
+                newline = "\r\n";
+            }
+            breaks += text.matches(['\r', '\n']).count() - text.matches("\r\n").count();
+            continue;
+        }
+        if breaks > 0
+            && let Some(&(i, _)) = opens.last()
+        {
+            items[i].expanded = true;
+        }
+        let parent = token.parent().unwrap().kind();
+        let mut expanded = false;
+        match kind {
+            LBrace | LBracket | LParen => opens.push((items.len(), width)),
+            RBrace | RBracket | RParen => {
+                let (i, start) = opens.pop().unwrap();
+                let nonempty = i + 1 < items.len();
+                expanded = nonempty
+                    && (items[i].expanded
+                        || width - start > 88
+                        || (kind == RBrace && matches!(parent, Pattern | GraphBody)));
+                items[i].expanded = expanded;
+                if expanded && let Some(&(outer, _)) = opens.last() {
+                    items[outer].expanded = true;
+                }
+            }
+            _ => (),
+        }
+        width += token.text().chars().count() + 1;
+        items.push(Item {
+            token,
+            parent,
+            breaks,
+            expanded,
+        });
+        breaks = 0;
+    }
+    (items, newline)
+}
+
+fn layout(root: &Node) -> String {
+    let (items, newline) = items(root);
+    let mut out = String::new();
+    let mut groups = Vec::new();
+    let mut depth = 0;
+    for (i, item) in items.iter().enumerate() {
+        let kind = item.kind();
+        let closing = matches!(kind, RBrace | RBracket | RParen);
+        if closing {
+            groups.pop();
+            depth -= usize::from(item.expanded);
+        }
+        if i != 0 {
+            let prev = &items[i - 1];
+            let separator = matches!(
+                (prev.kind(), groups.last()),
+                (Semi, Some((LBrace, true))) | (Comma, Some((LParen | LBracket, true)))
+            );
+            let line = if kind == Comment {
+                item.breaks > 0 || prev.kind() == Comment
+            } else {
+                matches!(prev.kind(), Comment | Dot)
+                    || (closing && item.expanded)
+                    || (matches!(prev.kind(), LBrace | LBracket | LParen) && prev.expanded)
+                    || separator
+            };
+            if line {
+                out.push_str(newline);
+                if item.breaks > 1 && matches!(prev.kind(), Dot | Comment) && !closing {
+                    out.push_str(newline);
+                }
+                for _ in 0..depth {
+                    out.push_str("    ");
+                }
+            } else if kind == Comment || !item.attaches_to(prev) {
+                out.push(' ');
+            }
+        }
+        out.push_str(item.token.text());
+        if matches!(kind, LBrace | LBracket | LParen) {
+            groups.push((kind, item.expanded));
+            depth += usize::from(item.expanded);
+        }
+    }
+    if !out.is_empty() {
+        out.push_str(newline);
+    }
+    out
+}

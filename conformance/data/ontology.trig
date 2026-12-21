@@ -1,0 +1,17 @@
+@prefix : <https://example.org/review/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+GRAPH :staff { :bo a :Employee . }
+GRAPH :checks {
+    :employment a sh:NodeShape ; sh:targetClass :Employee ;
+        sh:property [ sh:path :employer ; sh:minCount 1 ; sh:class :Company ] .
+}
+GRAPH :ontology {
+    :Employee rdfs:subClassOf [
+        a owl:Restriction ; owl:onProperty :employer ; owl:someValuesFrom :Company
+    ] .
+    :Fellow rdfs:subClassOf :Researcher .
+    :affiliatedWith rdfs:range :Organization .
+}

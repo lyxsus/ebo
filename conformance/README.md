@@ -17,6 +17,7 @@ locked dependencies, the fixtures use local data and need no network.
 cargo build --locked
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_datasets target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -47,6 +48,33 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M2 acceptance
+
+[compare_datasets.py](compare_datasets.py) runs the CLI from a temporary working
+directory and compares each [data example](../examples/README.md#data-only-files)
+with a [handwritten TriG fixture](data/). The fixtures use Turtle collection
+and property-list syntax and different blank labels. The test compares
+the actual output bytes of `roundtrip`, reloads fresh RDFx, requires a stable
+second export, and tries all four standard formats for both RDF versions.
+
+- PyOxigraph parses the TriG expectations and the output for all supported
+  cases. The suite canonicalizes in-memory quad sets with literal spelling
+  intact. It avoids a store that could normalize the two integer badges.
+- A second pass adds a sentinel triple to every explicit graph block in both
+  TriG documents. Ordinary quad equality misses a removed empty graph. The
+  sentinel comparison must catch deletion of `pending`. The header matcher
+  is specific to these fixtures and writer output.
+- RDFLib independently parses the RDF 1.1 subset with literal normalization
+  disabled. Each quad becomes a fresh node with four labeled arcs, so the
+  comparison requires one blank-node renaming across all graphs.
+- A refused export must return status 1, diagnostic `D004` and empty stdout.
+
+The current ten fixtures contain 229 graph/triple pairs. The 80 export cases
+include 47 matching outputs and 33 expected refusals. Six RDF 1.1 datasets
+also pass through RDFLib. The [Rust tests](../crates/rdfx-data/tests/) check
+nested quotes, blank graph names, cycles, exact literal terms and global
+isomorphism separately.
 
 ## M1 acceptance
 

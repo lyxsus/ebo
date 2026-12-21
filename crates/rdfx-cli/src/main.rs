@@ -1,15 +1,24 @@
+mod data;
 mod output;
 mod run;
 use rdfx_analysis::{Analysis, Database};
 use rdfx_syntax::{Diagnostic, Entry};
 use std::{
     env, fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     path::Path,
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx run [--json] <file>\n       rdfx lsp";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx lsp";
+
+fn write_stdout(text: &str) -> Result<bool, String> {
+    io::stdout()
+        .lock()
+        .write_all(text.as_bytes())
+        .map(|_| true)
+        .map_err(|e| e.to_string())
+}
 
 fn diagnostic(path: &str, analysis: &Analysis, d: &Diagnostic) -> String {
     let pos = analysis.position(d.range.start()).unwrap();
@@ -30,16 +39,35 @@ fn run() -> Result<bool, String> {
             println!("{USAGE}");
             return Ok(true);
         }
-        "check" | "tree" | "symbols" | "lint" | "run" => (),
+        "check" | "tree" | "symbols" | "lint" | "fmt" | "run" | "roundtrip" | "export" => (),
         _ => return Err(USAGE.into()),
     }
-    let mut entry = Entry::Program;
+    let data_only = matches!(command.as_str(), "roundtrip" | "export");
+    let mut entry = if data_only {
+        Entry::Dataset
+    } else {
+        Entry::Program
+    };
+    let mut check = false;
+    let mut format = None;
+    let mut version = None;
+    let mut profile = None;
     let mut path = None;
     let mut json = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if command == "run" && !json => json = true,
-            "--start" if command != "run" => {
+            "--check" if matches!(command.as_str(), "fmt" | "roundtrip") && !check => check = true,
+            "--profile" if data_only && profile.is_none() => {
+                profile = Some(args.next().ok_or(USAGE)?)
+            }
+            "--format" if command == "export" && format.is_none() => {
+                format = Some(args.next().ok_or(USAGE)?)
+            }
+            "--rdf-version" if command == "export" && version.is_none() => {
+                version = Some(args.next().ok_or(USAGE)?)
+            }
+            "--start" if !data_only && command != "run" => {
                 entry = match args.next().as_deref() {
                     Some("program") => Entry::Program,
                     Some("dataset") => Entry::Dataset,
@@ -51,6 +79,22 @@ fn run() -> Result<bool, String> {
             _ => return Err(USAGE.into()),
         }
     }
+    if let Some(profile) = profile
+        && profile != rdfx_data::DATA_PROFILE
+    {
+        return Err(format!(
+            "unsupported data profile {profile:?}. This build reads {}",
+            rdfx_data::DATA_PROFILE
+        ));
+    }
+    let target = if command == "export" {
+        Some(data::target(
+            format.as_deref().unwrap_or("rdfx"),
+            version.as_deref(),
+        )?)
+    } else {
+        None
+    };
     let path = path.ok_or(USAGE)?;
     if command == "run" && path == "-" {
         return Err("run requires a source file to scope local reads".into());
@@ -79,6 +123,18 @@ fn run() -> Result<bool, String> {
     }
     match command.as_str() {
         "run" if ok => return run::execute(&path, analysis, json),
+        "roundtrip" | "export" if ok => return data::execute(&path, analysis, target, check),
+        "fmt" if ok => {
+            let formatted =
+                rdfx_syntax::format(parsed).map_err(|d| diagnostic(&path, analysis, &d))?;
+            if !check {
+                return write_stdout(&formatted);
+            }
+            if formatted != analysis.source() {
+                eprintln!("{path} would be reformatted");
+                return Ok(false);
+            }
+        }
         "tree" => println!("{:#?}", parsed.root()),
         "symbols" => {
             for symbol in analysis.definitions() {

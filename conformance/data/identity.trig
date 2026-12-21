@@ -1,0 +1,11 @@
+@prefix : <https://example.org/review/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+_:shared a :Room ; :floor 2 ; :link <https://example.org/rooms#2> .
+:bo a :Fellow, :Reviewer ;
+    :label "بو"@ar--rtl, "ბო"@ka, "Bo"@en ;
+    :office _:shared ; :meetingPlace _:shared ;
+    :priorOffice [ :floor 2 ] ; :backupOffice [ :floor 2 ] ;
+    :badge "01"^^xsd:integer, "1"^^xsd:integer ;
+    :topic :logic ;
+    :route ( :west :lab :west ) ; :emptyRoute () .

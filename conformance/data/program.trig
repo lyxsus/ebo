@@ -1,0 +1,6 @@
+@prefix : <https://example.org/code/> .
+@prefix op: <https://example.org/operators/> .
+
+:product a :Application ; :operator op:multiply ; :arguments ( :arg :arg ) .
+:square a :Function ; :parameters ( :arg ) ; :body :product .
+:arg a :Parameter ; :label "x" ; :domain :Int .

@@ -1,5 +1,6 @@
 //! Queries shared by command-line and editor clients. No graph access.
 use rdfx_core::Request;
+use rdfx_data::Dataset;
 use rdfx_syntax::{Diagnostic, Entry, Kind, Parse, TextRange, ast::Definition, parse};
 use std::{
     collections::HashMap,
@@ -45,6 +46,7 @@ impl Database {
             lines: OnceLock::new(),
             parse: parse(&file.source, entry),
             request: OnceLock::new(),
+            dataset: OnceLock::new(),
             definitions: OnceLock::new(),
             lints: OnceLock::new(),
         }))
@@ -64,11 +66,25 @@ pub struct Analysis {
     lines: OnceLock<Vec<usize>>,
     pub parse: Parse,
     request: OnceLock<Result<Request, Diagnostic>>,
+    dataset: OnceLock<Result<Dataset, Diagnostic>>,
     definitions: OnceLock<Vec<Symbol>>,
     lints: OnceLock<Vec<Diagnostic>>,
 }
 
 impl Analysis {
+    /// The original UTF-8 source of this snapshot.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// Lower a dataset at most once per snapshot, preserving blank identity
+    /// across observations of the same load.
+    pub fn dataset(&self) -> Result<&Dataset, &Diagnostic> {
+        self.dataset
+            .get_or_init(|| Dataset::from_parse(&self.parse))
+            .as_ref()
+    }
+
     /// Resolve and type-check the M1 observation without acquiring a graph.
     pub fn prepare(&self) -> Result<&Request, &Diagnostic> {
         self.request

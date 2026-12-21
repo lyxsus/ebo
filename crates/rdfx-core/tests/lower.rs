@@ -103,6 +103,11 @@ fn unsupported_or_ambiguous_programs_fail_during_preflight() {
         ("?r: Researcher.", "?r: a::b::Researcher.", "R001"),
         ("q {", "q { extra \"abc\"; ", "R002"),
         (":: = <https://example.org/review/>.", "", "R002"),
+        (
+            ":: = <https://example.org/review/>.",
+            "namespace \"https://example.org/review/\".",
+            "R001",
+        ),
         ("works =", "works(t) =", "R001"),
         ("works =", "works: Thing =", "R001"),
         (

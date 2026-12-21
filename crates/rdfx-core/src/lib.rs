@@ -1,12 +1,14 @@
 //! Offline lowering of an RDFx program to a single checked observation.
 mod pattern;
 mod resolve;
+mod vocabulary;
 
 use oxrdf::NamedNode;
 use rdfx_syntax::TextRange;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub use resolve::prepare;
+pub use vocabulary::Vocabularies;
 
 /// Identity is the exact RDF IRI. Allocation identity has no significance.
 pub type Iri = Arc<NamedNode>;

@@ -1,0 +1,11 @@
+@prefix : <https://example.org/review/> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+GRAPH :survey { :bo :office _:shared ; :employer :west . }
+GRAPH :directory { :bo :office _:shared ; :employer :west . }
+GRAPH :corrections {}
+
+:c3 rdf:reifies <<( :bo :employer :east )>> ; :status :disputed .
+:c4 rdf:reifies <<( :c3 rdf:reifies <<( :bo :employer :east )>> )>> ; :source :editor .
+:c1 rdf:reifies <<( :bo :employer :west )>> ; :source :directory .
+:c2 rdf:reifies <<( :bo :employer :west )>> ; :source :survey .

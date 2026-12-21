@@ -1,10 +1,11 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
-The **Rust evaluator** runs one explained query over a local Turtle graph.
-It also ships an offline frontend and a language server. The independent
+The Rust implementation reads and writes **RDFx datasets** and runs an
+**explained query** over a local Turtle graph. It also ships an offline
+frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
 
@@ -23,6 +24,10 @@ Use stable Rust from the repository root. The binary is called `rdfx`.
 
 ```sh
 cargo build --locked
+target/debug/rdfx roundtrip --check examples/data.rdfx
+target/debug/rdfx roundtrip examples/data.rdfx | cmp - examples/data.rdfx
+target/debug/rdfx export --format trig examples/data.rdfx
+target/debug/rdfx fmt --check examples/data.rdfx
 target/debug/rdfx run examples/review.rdfx
 target/debug/rdfx run --json examples/review.rdfx
 cargo run --locked -- check examples/review.rdfx
@@ -39,10 +44,33 @@ namespace spelling. These four commands accept a file or stdin (`-`) and
 never open graph dependencies. Only `run` evaluates an RDFx program.
 It requires a source file to scope local reads.
 
-Point an editor's language server command at `target/debug/rdfx` with the
+## Lossless datasets
+
+[The main data example](examples/data.rdfx) contains 22 default triples, five
+in `shapes`, an empty graph named `pending` and six blank nodes. Try the
+[identity, reification and collection examples](examples/README.md#data-only-files)
+with the same commands.
+
+- `roundtrip` rebuilds the dataset, reads it again and checks equality up to a single
+  renaming of blank nodes. It then writes the original bytes reconstructed from
+  the syntax tree. Add `--check` for the counts alone.
+- `export` regenerates RDFx using full IRIs and explicit list cells. Select a
+  standard format with `--format trig|nquads|turtle|ntriples`. The command
+  refuses a target that would lose information, including an empty graph.
+- `fmt` writes a formatted document with the same tokens and comments.
+  `fmt --check` exits with status 1 when the source would change.
+
+All three commands take a path or `-` and write to stdout. See the
+[data profile](docs/data.md) for the identity rules, interchange matrix,
+version selection, Rust API and diagnostics.
+
+## Editor support
+
+Use the [VS Code extension](editors/vscode/README.md) or point an editor's
+language server command at `target/debug/rdfx` with the
 argument `lsp` for `.rdfx` files. The server communicates over stdio and
 uses full-document synchronization, UTF-16 positions, syntax and lint
-diagnostics, and document symbols. It only sees buffers the client opens.
+diagnostics, document symbols and formatting. It only sees buffers the client opens.
 
 Try an editor recovery case. The command reports the error, prints `kept` on
 line two and exits with status 1.
@@ -73,8 +101,9 @@ binders described below. Import `parse(source, start="program")` to obtain a tre
 Use [test_grammar.py](test_grammar.py) and [syntax-cases.tsv](syntax-cases.tsv)
 to reproduce the syntax checks. The comparison script runs every distinct
 source and entry point seen by the reference tests through the Rust CLI.
-It checks acceptance. Rust tests separately exercise precedence, exact text
-round trips, recovery, diagnostics and cache invalidation.
+It checks acceptance and verifies that formatting every accepted input keeps
+the reference tree and reaches a stable result in one pass. Rust tests also
+exercise precedence, exact text round trips, recovery, diagnostics and cache invalidation.
 
 | Entry | Accepts |
 | --- | --- |
@@ -319,8 +348,8 @@ Strings use double quotes and JSON-style escapes. Language tags attach directly
 as in `"Bo"@en`. For matrix multiplication following a string, separate `@`
 from the string with whitespace. A decimal point requires a digit on each side.
 
-The M1 resolver checks absolute IRIs in executable queries. RDFx data
-round-tripping, module resolution and broader inference remain on the
-[roadmap](ROADMAP.md). A syntactically valid edit can change meaning.
+Executable queries and [datasets](docs/data.md) share absolute IRI
+validation and concrete vocabulary expansion. Module resolution and broader
+inference remain on the [roadmap](ROADMAP.md). A syntactically valid edit can change meaning.
 Replacing the comma in `bo: A, B { p v }.` with a period creates two legal
 statements.

@@ -1,0 +1,34 @@
+{
+  "name": "rdfx",
+  "displayName": "RDFx",
+  "description": "RDFx syntax diagnostics, document symbols and formatting from the Rust language server.",
+  "publisher": "lyxsus",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "vscode": "^1.82.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "rdfx",
+        "aliases": ["RDFx", "rdfx"],
+        "extensions": [".rdfx"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configuration": {
+      "title": "RDFx",
+      "properties": {
+        "rdfx.serverPath": {
+          "type": "string",
+          "default": "rdfx",
+          "scope": "machine",
+          "description": "Absolute path to the RDFx executable or rdfx to search PATH. Reload the window after changing this setting."
+        }
+      }
+    }
+  },
+  "scripts": { "test": "node --test extension.test.js" },
+  "dependencies": { "vscode-languageclient": "9.0.1" }
+}
