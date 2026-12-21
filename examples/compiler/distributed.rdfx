@@ -1,0 +1,13 @@
+# A placement is inert. Each row gives the potential holder, assertion
+# mask, available slots, request cost and per-bit price.
+:: = <https://example.org/review/>.
+src = import("./execute.rdfx").
+sites = [[east, 63, 6, 2, 2], [west, 255, 6, 5, 1], [north, 255, 6, 4, 2]].
+deployment = place(src::decide, sites, replicas: 2, failures: 1).
+currentView = src::ctx.
+otherView = src::short.
+changedScope = src::outside.
+clean = preview(deployment, currentView).
+withoutWest = preview(deployment, currentView, offline: [west]).
+dropped = preview(deployment, otherView).
+# Both complete executions of currentView must agree. The other view has one work.

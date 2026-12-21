@@ -366,3 +366,13 @@ snapshot and mutable reviewer records with the M11 oracle.
 ```sh
 uv run --locked --group conformance python -m conformance.compare_representation target/release/rdfx
 ```
+
+## M14 acceptance
+
+[The deployment comparison](compare_distributed.py) enumerates legal
+holders and all owners per batch. It checks the objective independently,
+replays receive orders and restarts the actual local process coordinator.
+
+```sh
+uv run --locked --group conformance python -m conformance.compare_distributed target/release/rdfx
+```

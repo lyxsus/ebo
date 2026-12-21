@@ -145,6 +145,8 @@ impl Render<'_> {
                 count(&r["bytes"], "byte")
             )
             .unwrap(),
+            "deployment"=>writeln!(text,"{name} · {status} · {} placements tested · assigned {} · total modeled cost {} · optimal {}",r["tested"],r["assignments"],r["totalCost"],r["optimal"]).unwrap(),
+            "preview"=>writeln!(text,"{name} · {} · {} · {} deliveries · cost {}",label(&r["result"]["status"]),r["result"]["answer"],items(&r["progress"]["events"]).len(),r["cost"]).unwrap(),
             "execution" => {
                 writeln!(
                     text,

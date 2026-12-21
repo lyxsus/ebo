@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "place" => (2, &["replicas", "failures", "budget"]),
+        "preview" => (2, &["offline"]),
         "discover" => (2, &["edits", "view", "sameAs", "budget"]),
         "distinguish" | "runPlan" | "expectPlan" => (3, &[]),
         "discoverChoice" => (2, &["budget"]),
@@ -367,6 +369,46 @@ impl Engine<'_> {
                 return index::apply(name, &pos, &opts);
             }
             let report = match (name, pos.as_slice()) {
+                ("place", [Value::QueryPlan(plan), Value::List(sites)]) => {
+                    use crate::distributed::{Deployment, Options, Site};
+                    let mut hosts = vec![];
+                    for site in sites {
+                        let [id, allowed, capacity, start, read] = list(site)? else {
+                            return Err(
+                                "expected [site IRI, allowed mask, capacity, startup, per bit]"
+                                    .into(),
+                            );
+                        };
+                        hosts.push(Site {
+                            name: iri(id)?.to_owned(),
+                            allowed: size(allowed)?,
+                            capacity: size(capacity)?,
+                            start: size(start)? as u64,
+                            read: size(read)? as u64,
+                        });
+                    }
+                    let options = Options {
+                        replicas: opts.get("replicas").map_or(Ok(1), size)?,
+                        failures: opts.get("failures").map_or(Ok(0), size)?,
+                        budget: budget(&opts, 100_000)?,
+                    };
+                    return Ok(Value::Deployment(Deployment::place(
+                        plan.clone(),
+                        hosts,
+                        options,
+                    )?));
+                }
+                ("preview", [Value::Deployment(plan), Value::Snapshot(view)]) => {
+                    let offline = if let Some(v) = opts.get("offline") {
+                        list(v)?
+                            .iter()
+                            .map(|x| iri(x).map(str::to_owned))
+                            .collect::<Result<_>>()?
+                    } else {
+                        vec![]
+                    };
+                    plan.preview(view, offline)?
+                }
                 ("discover", [f, Value::List(keys)]) => {
                     return self.count_plan(env, node, f, keys, &opts);
                 }

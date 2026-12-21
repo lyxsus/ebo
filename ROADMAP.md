@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M13 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M14 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -29,6 +29,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M11 · Live eligibility | [Six revisions](examples/ui/live.rdfx), [ranked actions](examples/ui/live-trace.json), [reference comparison](conformance/compare_live.py) | Finite local policies, shared-draw CPU ranking and opt-in editor proofs |
 | M12 · Executable plans | [Guide](docs/execution.md), [source](examples/compiler/execute.rdfx), [comparison](conformance/compare_execution.py) | Finite inputs, local immutable snapshots, forward exact weights |
 | M13 · Representation discovery | [Guide](docs/representation.md), [source](examples/compiler/retain.rdfx), [comparison](conformance/compare_representation.py) | Finite sets and query observers with up to eight variable positions |
+| M14 · Distributed execution | [Guide](docs/distributed.md), [source](examples/compiler/distributed.rdfx), [comparison](conformance/compare_distributed.py) | Local processes, immutable reads, bounded replicas and journal replay |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -50,6 +51,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M11](#m11--live-eligibility) | M3, M4, M6 through M9 | Incremental policy, keyed evidence, live scores and journal-backed actions |
 | [M12](#m12--executable-plans) | M10, M11 | Executable read policies and exact pooling with a checked fallback |
 | [M13](#m13--representation-discovery) | M10, M12 | Observable sets, minimal state, physical layouts and packed updates |
+| [M14](#m14--distributed-execution) | M12, M13 | Placement and read-only workers with durable progress |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -241,6 +243,17 @@ logical state count from actual serialized bytes.
 partitions. Every selectable layout round-trips and commutes with every
 allowed edit. Present a distinguishing sequence when merging two states
 would lose an answer. Reject invalid payloads, operations and revisions.
+
+## M14 · Distributed execution
+
+[Place the reviewer query](docs/distributed.md) across permitted sites.
+Minimize modeled read costs subject to capacity and declared failures.
+Keep source previews inert. Run separate worker processes only through
+an explicit host with a revision and live grants.
+
+**Exit.** Replay all bounded worlds and receive orders. Restart between
+fragments, lose a worker and compare the completed result with the
+reference. Detect mixed revisions, revoked access and damaged history.
 
 ## Decisions to revisit
 

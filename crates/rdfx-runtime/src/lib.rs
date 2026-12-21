@@ -4,6 +4,7 @@
 pub mod algebra;
 mod datatype;
 pub mod discovery;
+pub mod distributed;
 mod entailment;
 mod evidence;
 pub mod exact;

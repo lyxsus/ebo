@@ -423,3 +423,12 @@ a reference state machine. Concrete encoders and transitions must commute
 on the whole finite domain. The chosen register stores no hidden raw
 history. A separate byte objective accounts for layout-specific tables
 and packed records. An opt-in editor session exposes width and state count.
+
+## M14 · Distributed execution
+
+[Placement](distributed.md) works on the verified batching policy.
+The coordinator checks each worker's assigned mask and pins one revision.
+Round-local fragments and loss events form a bounded replay log. The
+host owns process launch, timeout, failure injection and atomic prefix
+publication. Recovery reconstructs the same coordinator from validated
+history. The pure preview and editor have no transport effects.

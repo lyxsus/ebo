@@ -249,6 +249,9 @@ impl QueryPlan {
     pub fn report(&self) -> &Json {
         &self.report
     }
+    pub fn rounds(&self) -> usize {
+        self.rounds
+    }
     pub fn axes(&self) -> &[Triple] {
         &self.axes
     }

@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -227,6 +227,12 @@ Run `target/release/rdfx run --checked examples/compiler/retain.rdfx`
 to see why preserving six answers can require 256 mutable states. The
 [M13 guide](docs/representation.md) includes byte costs and packed sets.
 
+## Distributed execution
+
+Use `target/release/rdfx run --checked examples/compiler/distributed.rdfx`
+to inspect a three-worker placement. [Run the local processes](docs/distributed.md)
+to interrupt a read, recover the remaining fragments and verify the result.
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five
@@ -390,6 +396,7 @@ uv run --locked --group conformance python -m conformance.compare_discovery targ
 uv run --locked --group conformance python -m conformance.compare_live target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_execution target/release/rdfx
 uv run --locked --group conformance python -m conformance.compare_representation target/release/rdfx
+uv run --locked --group conformance python -m conformance.compare_distributed target/release/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

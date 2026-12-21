@@ -571,6 +571,9 @@ impl Editor<'_> {
                 }
                 self.items.push(Insight::new(span, text, None));
             }
+            Output::Deployment(plan) => {
+                self.items.push(Insight::new(span,format!("Placement · {} sites · {} candidates · optimal {}\nAssignments {:?} · host permission required",plan.sites().len(),plan.report()["tested"],plan.report()["optimal"],plan.assignments()),None));
+            }
             Output::QueryPlan(p) => {
                 let report = p.report();
                 let status = report["status"].as_str().unwrap_or("unknown");

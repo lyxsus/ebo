@@ -1,0 +1,8 @@
+{
+  "grants": {
+    "https://example.org/review/east": 63,
+    "https://example.org/review/west": 255,
+    "https://example.org/review/north": 255
+  },
+  "allowReference": true
+}
