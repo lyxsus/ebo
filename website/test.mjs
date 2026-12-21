@@ -16,7 +16,7 @@ for (const page of html) {
     if (/^(https?:|mailto:)/.test(url)) continue
     const [file, hash] = url.split('#')
     assert(existsSync('dist/' + (file || page)), page + ' ' + url)
-    if (file === 'playground.html' && hash) {
+    if (file === 'playground.html' && hash && !['settings-help', 'models', 'main'].includes(hash)) {
       const [kind, name, pos] = hash.split('/')
       if (kind === 'viz') assert.equal(Number(pos), scenes[name].initial, url)
       else assert(Object.hasOwn(demos, hash), url)

@@ -201,9 +201,30 @@ function playground() {
       { path: name, project: () => project },
     )
   }
+  const modes = {
+    program: 'Evaluate expressions and show the results, including any unmet checks.',
+    checked: 'Withhold results if a required check fails.',
+    types: 'Analyze the source without running it. Some checks need data at runtime.',
+    syntax: 'See the parser’s tree without executing the program.',
+    dataset: 'Read facts only. Export them as TriG or Ebo data.',
+    review: 'Trace the reviewer query. Choose Run for a general program.',
+    scalar: 'Compile a small scalar expression and verify its instructions.',
+    attention: 'Merge the JSON attention pools and compare with a direct calculation.',
+  }
+  const models = {
+    none: 'No model needed for ordinary queries or calculations.',
+    score:
+      'Scores topic counts on this CPU and can compute how inputs and weights affect the score.',
+    rank: 'Orders eligible reviewers by graphs minus logic matches. It cannot change eligibility.',
+  }
   function settings() {
     binding.disabled = !['program', 'checked'].includes(mode.value)
     host.disabled = binding.disabled
+    host.closest('div').hidden = binding.closest('div').hidden = binding.disabled
+    $('#mode-note').textContent = modes[mode.value]
+    $('#host-note').textContent = models[host.value]
+    $('#binding-note').textContent =
+      'Evaluate one named definition or leave blank to run the whole program.'
     edited()
   }
   function load() {
@@ -218,7 +239,7 @@ function playground() {
     source = editor(
       $('#source'),
       current.source,
-      'ebo',
+      current.path.endsWith('.json') ? 'json' : 'ebo',
       (text) => {
         project[current.path] = text
         edited()
@@ -252,6 +273,7 @@ function playground() {
   }
   function fromHash() {
     const key = location.hash.slice(1)
+    if (['settings-help', 'models', 'main'].includes(key)) return
     const viz = key.match(/^viz\/([a-z]+)\/(\d{1,2})$/)
     if (
       viz &&
@@ -264,6 +286,7 @@ function playground() {
     }
     choose.value = Object.hasOwn(choices, key) ? key : 'review'
     load()
+    if (window.scrollY > 300) $('#main').scrollIntoView()
   }
   choose.onchange = () => {
     history.replaceState(null, '', '#' + choose.value)
@@ -275,7 +298,10 @@ function playground() {
   mode.onchange = host.onchange = settings
   binding.oninput = edited
   file.onchange = dependency
-  fromHash()
+  if (['settings-help', 'models', 'main'].includes(location.hash.slice(1))) {
+    choose.value = 'review'
+    load()
+  } else fromHash()
 }
 
 function snippet(box) {

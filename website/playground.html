@@ -1,28 +1,157 @@
-<main class="lab">
-<small>EBO / WEBASSEMBLY</small>
-<h1>Playground</h1>
-<p>Run Ebo locally in your browser. Try <a href="labs.html">eight guided experiments</a>, open a complete project or write your own program.</p>
-<div class="toolbar">
-<label>Example <select id="example"></select></label>
-<button id="restore">Reset</button><button class="go" id="run">▶ Run</button></div>
-<div class="settings">
-<label>Mode <select id="mode"><option value="program">Run</option><option value="checked">Run checked</option><option value="types">Type check</option><option value="syntax">Syntax tree</option><option value="dataset">RDF dataset</option><option value="review">Reviewer evidence</option><option value="scalar">Verified scalar</option><option value="attention">Attention pool</option></select></label>
-<label>CPU model <select id="host"><option value="none">None</option><option value="score">Scorer + gradients</option><option value="rank">Live ranker</option></select></label>
-<label>Binding <input id="select" placeholder="All exports"></label>
-</div>
-<p id="hint"></p>
-<div class="workbench">
-<div class="editor">
-<label id="entry"></label>
-<div id="source"></div>
-<details id="fixture"><summary>Project files</summary>
-<select id="file" aria-label="Dependency"></select><div id="data"></div></details>
-</div>
-<section class="output"><small>RESULT</small>
-<h2 role="status" id="result"></h2>
-<p id="meta"></p>
-<div id="inspect"></div>
-</section>
-</div>
-<p>Use Ctrl + Space for suggestions, Shift + Alt + F to format, F8 for diagnostics and ⌘ or Ctrl + Enter to run. Hover over a name for documentation. Types toggles inferred hints. Open project files to edit imports, models and graph data. Changing examples resets local edits. The browser uses CPU execution, in-memory files and a 15-second worker timeout. Remote fetching, persistent stores, native processes and Metal require a native host.</p>
+<main id="main" class="lab">
+  <small>Ebo / WebAssembly</small>
+  <h1>Playground</h1>
+  <p>
+    Edit a program and press <strong>Run</strong>. Your code stays in this tab. Try a
+    <a href="visuals.html">visual experiment</a> or a <a href="labs.html">guided exercise</a>.
+  </p>
+  <div class="toolbar">
+    <label
+      >Example
+      <select id="example"></select
+    ></label>
+    <a class="options-link" href="playground.html#settings-help">How settings work</a>
+    <button id="restore">Reset</button><button class="go" id="run">▶ Run</button>
+  </div>
+  <section class="settings run-options" aria-label="Run settings">
+    <div>
+      <label
+        >Mode
+        <select id="mode" aria-describedby="mode-note">
+          <option value="program">Run</option>
+          <option value="checked">Run checked</option>
+          <option value="types">Type check</option>
+          <option value="syntax">Syntax tree</option>
+          <option value="dataset">RDF dataset</option>
+          <option value="review">Reviewer evidence</option>
+          <option value="scalar">Verified scalar</option>
+          <option value="attention">Attention pool</option>
+        </select></label
+      >
+      <p id="mode-note"></p>
+    </div>
+    <div>
+      <label
+        >Example model
+        <select id="host" aria-describedby="host-note">
+          <option value="none">None</option>
+          <option value="score">Scorer + gradients</option>
+          <option value="rank">Live ranker</option>
+        </select></label
+      >
+      <p id="host-note" aria-live="polite"></p>
+    </div>
+    <div>
+      <label
+        >Binding
+        <input
+          id="select"
+          placeholder="All exports"
+          aria-describedby="binding-note"
+          autocomplete="off"
+          spellcheck="false"
+      /></label>
+      <p id="binding-note"></p>
+    </div>
+  </section>
+  <p id="hint"></p>
+  <div class="workbench">
+    <div class="editor">
+      <strong id="entry"></strong>
+      <div id="source"></div>
+      <details id="fixture">
+        <summary>Project files</summary>
+        <select id="file" aria-label="Dependency"></select>
+        <div id="data"></div>
+      </details>
+    </div>
+    <section class="output">
+      <small>Result</small>
+      <h2 role="status" id="result"></h2>
+      <p id="meta"></p>
+      <div id="inspect"></div>
+    </section>
+  </div>
+  <section class="lab-help">
+    <h2 id="settings-help">How settings work</h2>
+    <p>
+      Start with the defaults. Each example chooses a mode, a model if needed and sometimes a single
+      binding. Changing examples or pressing <strong>Reset</strong> restores the example’s original
+      files and settings.
+    </p>
+    <h3>Which mode should I use?</h3>
+    <dl>
+      <dt>Run or Run checked</dt>
+      <dd>
+        Run shows values and explanations, including reports about failed checks. Run checked
+        withholds results when a required type promise, exclusion or validation fails. Compare both
+        on the <a href="playground.html#queries/hints.ebo">missing type example</a>.
+      </dd>
+      <dt>Type check or Syntax tree</dt>
+      <dd>
+        Check types without executing code, or see how the parser grouped your text. Graph-dependent
+        checks may be deferred until evaluation.
+      </dd>
+      <dt>RDF dataset</dt>
+      <dd>
+        Read facts and named graphs without executing a program. Compare the TriG and Ebo exports in
+        <a href="playground.html#data.ebo">a sample dataset</a>.
+      </dd>
+      <dt>Reviewer evidence, Verified scalar and Attention pool</dt>
+      <dd>
+        These are specialized inspectors for
+        <a href="playground.html#review">one reviewer query</a>,
+        <a href="playground.html#scalar">a small compiler</a> and
+        <a href="playground.html#pool">a JSON pool of attention inputs</a>. For your own general Ebo
+        program, choose Run.
+      </dd>
+    </dl>
+    <h3 id="models">What is an example model?</h3>
+    <p>
+      It’s a small scoring function that the browser can supply to your program. Choosing one makes
+      it available. Only a program that asks for a score, ranking or training step uses it. Both
+      examples run locally on the CPU.
+    </p>
+    <dl>
+      <dt>None</dt>
+      <dd>
+        Use this for graphs, ordinary queries and calculations. A view can still list eligible
+        people in key order. An explicit request to score a frame needs a model.
+      </dd>
+      <dt>Scorer + gradients</dt>
+      <dd>
+        The bundled scorer gives one point per graphs match and two per logic match. Bo’s counts of
+        1 and 2 give a score of 5. A gradient tells you how a change to an input or weight would
+        affect a result.
+        <a href="playground.html#neural/messages.ebo">Inspect scores and gradients</a> or
+        <a href="playground.html#neural/fit.ebo">try three training steps</a>. View the weights in
+        <code>neural/scorer.json</code> under Project files.
+      </dd>
+      <dt>Live ranker</dt>
+      <dd>
+        For the <a href="playground.html#ui/live.ebo">live shortlist</a>, eligibility comes first.
+        The bundled ranker subtracts logic matches from graphs matches for each permitted reviewer.
+        Compare with None to see key order. This ranker cannot add people to the list. Its settings
+        are in <code>ui/ranker.json</code>.
+      </dd>
+    </dl>
+    <h3>What’s a binding?</h3>
+    <p>
+      A binding is a named definition like <code>total = 3 * 7.</code> Enter <code>total</code> to
+      evaluate just that definition and what it needs. Leave the field empty to evaluate all entry
+      values and top-level questions. Selecting one name can skip unrelated checks.
+    </p>
+    <h3>Editing tips</h3>
+    <p>
+      Hover over a name for help. The blue type labels are editor hints. Toggle
+      <strong>Types</strong> to hide them. Press Ctrl + Space for suggestions, Shift + Alt + F to
+      format, F8 to visit diagnostics and ⌘ or Ctrl + Enter to run.
+    </p>
+    <p>
+      Open <strong>Project files</strong> to edit an import, a model or a graph. Files live in
+      memory. A worker stops after 15 seconds. Remote fetching, persistent stores, external
+      processes and Metal need a native host.
+    </p>
+    <a href="playground.html#main">Back to the editor ↑</a>
+  </section>
 </main>
