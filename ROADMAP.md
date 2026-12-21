@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M12 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M13 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -28,6 +28,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M10 · Discovery | [Checked summaries](docs/checked-discovery.md), [read policies](examples/compiler/contract.rdfx), [pinned comparison](conformance/compare_adapter.py) | Finite consumers, forward-only integration and local replay |
 | M11 · Live eligibility | [Six revisions](examples/ui/live.rdfx), [ranked actions](examples/ui/live-trace.json), [reference comparison](conformance/compare_live.py) | Finite local policies, shared-draw CPU ranking and opt-in editor proofs |
 | M12 · Executable plans | [Guide](docs/execution.md), [source](examples/compiler/execute.rdfx), [comparison](conformance/compare_execution.py) | Finite inputs, local immutable snapshots, forward exact weights |
+| M13 · Representation discovery | [Guide](docs/representation.md), [source](examples/compiler/retain.rdfx), [comparison](conformance/compare_representation.py) | Finite sets and query observers with up to eight variable positions |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -48,6 +49,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M10](#m10--discovery-and-integration) | M5, M7, then M8 | Checked representation discovery and a TransDisco adapter |
 | [M11](#m11--live-eligibility) | M3, M4, M6 through M9 | Incremental policy, keyed evidence, live scores and journal-backed actions |
 | [M12](#m12--executable-plans) | M10, M11 | Executable read policies and exact pooling with a checked fallback |
+| [M13](#m13--representation-discovery) | M10, M12 | Observable sets, minimal state, physical layouts and packed updates |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -227,6 +229,18 @@ unknown decision and cancelled request.
 independent checks on every assignment of their respective eight bits.
 Reject stale or conflicting replies. Execute the discovered two-scalar
 weighted mean and compare it with the ordinary normalized sum.
+
+## M13 · Representation discovery
+
+[Derive a representation](docs/representation.md) from observations
+under the declared point edits. Compare bitmap, index, minimized state,
+residual program and a checked predictor on the same inputs. Separate
+logical state count from actual serialized bytes.
+
+**Exit.** The set and assertion fixtures have independently reproduced
+partitions. Every selectable layout round-trips and commutes with every
+allowed edit. Present a distinguishing sequence when merging two states
+would lose an answer. Reject invalid payloads, operations and revisions.
 
 ## Decisions to revisit
 

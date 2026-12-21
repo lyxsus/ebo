@@ -356,3 +356,13 @@ three query plans, then compare 72 two-pool reductions.
 ```sh
 uv run --locked --group conformance python -m conformance.compare_execution target/release/rdfx
 ```
+
+## M13 acceptance
+
+[The layout comparison](compare_representation.py) checks all final
+point assignments, decodes the five physical layouts and compares
+snapshot and mutable reviewer records with the M11 oracle.
+
+```sh
+uv run --locked --group conformance python -m conformance.compare_representation target/release/rdfx
+```

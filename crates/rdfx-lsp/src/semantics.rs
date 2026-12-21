@@ -549,6 +549,28 @@ impl Editor<'_> {
                 }
             }
             Output::Check(c) => self.check(c, span, &[]),
+            Output::Representation(plan) => {
+                let r = plan.report();
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "{} · {} observations → {} states · {} bits at most",
+                        r["strategy"].as_str().unwrap_or("representation"),
+                        r["initialStates"],
+                        plan.states(),
+                        r["width"]
+                    ),
+                    None,
+                ));
+            }
+            Output::Index(index) => {
+                let mut text = format!("Index · {}\n{}", index.revision(), index.observe());
+                if text.chars().count() > 800 {
+                    text = text.chars().take(800).collect();
+                    text.push('…');
+                }
+                self.items.push(Insight::new(span, text, None));
+            }
             Output::QueryPlan(p) => {
                 let report = p.report();
                 let status = report["status"].as_str().unwrap_or("unknown");

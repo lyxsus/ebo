@@ -17,6 +17,7 @@ mod join;
 pub mod neural;
 pub mod program;
 pub mod reason;
+pub mod representation;
 pub mod static_check;
 pub mod store;
 pub mod tensor;

@@ -1,0 +1,47 @@
+# An index keeps only what its declared observations and edits need.
+:: = <https://example.org/review/>.
+domain = [west, east, north, lab].
+onlySize = represent(domain, observe: ["size"], complete: true, edits: "snapshot", copies: 1024).
+liveSize = represent(domain, observe: ["size"], complete: true, edits: "mutable").
+changed = distinguish(liveSize, [west], [east]).
+team = represent(
+    domain,
+    observe: ["size", "contains", "enumerate"],
+    complete: true,
+    edits: "mutable"
+).
+old = buildIndex(team, [lab, west, west]).
+updated = updateIndex(old, [["remove", lab], ["add", north]], base: indexRevision(old)).
+checks = [
+    size(old),
+    size(updated),
+    contains(updated, north),
+    enumerate(updated),
+    verifyIndex(updated, [north, west])
+].
+partial = represent(
+    domain,
+    observe: ["size", "contains"],
+    contains: [west, lab],
+    complete: false,
+    edits: "insert"
+).
+known = buildIndex(partial, [west]).
+
+# The same count consumer as M10, with actual bit packing.
+limit(xs) = count(xs) <= 1.
+compact = represent(discover(limit, domain, edits: "snapshot"), copies: 2048).
+block = packIndex(
+    compact,
+    [
+        [],
+        [west],
+        [east, west],
+        [lab],
+        [west, north],
+        [],
+        [north],
+        [lab, east]
+    ]
+).
+# Eight Boolean observations fit in one payload byte. The shared plan costs extra.

@@ -303,7 +303,7 @@ impl CountPlan {
         }))
     }
 
-    fn raw(&self, mask: usize) -> bool {
+    pub(crate) fn raw(&self, mask: usize) -> bool {
         let count = self
             .groups
             .iter()
@@ -394,6 +394,12 @@ impl CountPlan {
         word.iter().map(|&id| self.op_label(id)).collect()
     }
 
+    pub(crate) fn domain(&self) -> &[String] {
+        &self.keys
+    }
+    pub(crate) fn edits(&self) -> Edits {
+        self.policy
+    }
     pub fn key(&self, iri: &str) -> Result<usize> {
         self.keys
             .iter()

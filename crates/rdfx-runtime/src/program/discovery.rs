@@ -1,5 +1,6 @@
 //! Lower a deliberately small, closed observer from its resolved declaration.
 //! Never choose a rule by file name, consumer spelling or example output.
+mod index;
 use super::{Engine, Env, Value, calls::Args};
 use crate::discovery::{self, CountPlan, Edits, Profile, Result};
 use crate::execution::{Access, Answer, Observe, Options as CompileOptions, QueryPlan};
@@ -25,7 +26,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "discoverQuery" => (3, &["questions", "rounds", "readable", "budget"]),
         "checkCut" => (1, &[]),
         "checkRetry" => (2, &[]),
-        _ => return None,
+        _ => return index::signature(name),
     })
 }
 
@@ -356,6 +357,15 @@ impl Engine<'_> {
             .map(|(k, n)| Ok((k.clone(), self.eval(env, n)?)))
             .collect::<rdfx_modules::Result<Options>>()?;
         (|| {
+            if index::signature(name).is_some()
+                || matches!(
+                    (name, pos.first()),
+                    ("answer", Some(Value::Index(_)))
+                        | ("distinguish", Some(Value::Representation(_)))
+                )
+            {
+                return index::apply(name, &pos, &opts);
+            }
             let report = match (name, pos.as_slice()) {
                 ("discover", [f, Value::List(keys)]) => {
                     return self.count_plan(env, node, f, keys, &opts);

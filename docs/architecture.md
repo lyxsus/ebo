@@ -414,3 +414,12 @@ reachable, replayed portion of the search becomes executable. The host
 checks scope and authority, then supplies the requested bits. An audit
 has a separate full-view path. A proof of additive weighted coordinates
 similarly produces an exact rational kernel for a single forward pass.
+
+## M13 · Representation discovery
+
+The [representation compiler](representation.md) consumes set operations,
+a count observer or a checked query contract. Partition refinement gives
+a reference state machine. Concrete encoders and transitions must commute
+on the whole finite domain. The chosen register stores no hidden raw
+history. A separate byte objective accounts for layout-specific tables
+and packed records. An opt-in editor session exposes width and state count.

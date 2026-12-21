@@ -108,6 +108,43 @@ impl Render<'_> {
                 label(&r["answer"])
             )
             .unwrap(),
+            "representation" => {
+                writeln!(
+                    text,
+                    "{name} · {} · {} observations → {} states · {} · {} bits max",
+                    label(&r["edits"]),
+                    r["initialStates"],
+                    r["states"],
+                    label(&r["strategy"]),
+                    r["width"]
+                )
+                .unwrap();
+                writeln!(
+                    text,
+                    "  {} bytes for the program and {} packed records at worst",
+                    r["costBytes"], r["copies"]
+                )
+                .unwrap();
+            }
+            "index" => writeln!(
+                text,
+                "{name} · {} · {}{}",
+                label(&r["strategy"]),
+                r["answer"],
+                if r["corrected"] == true {
+                    " · corrected prediction"
+                } else {
+                    ""
+                }
+            )
+            .unwrap(),
+            "packed" => writeln!(
+                text,
+                "{name} · {status} · {} records · {} of payload",
+                r["records"],
+                count(&r["bytes"], "byte")
+            )
+            .unwrap(),
             "execution" => {
                 writeln!(
                     text,
@@ -176,7 +213,13 @@ impl Render<'_> {
                     if index > 0 {
                         text.push_str(" → ");
                     }
-                    write!(text, "{} {}", label(&edit[0]), self.short(label(&edit[1]))).unwrap();
+                    if let Some(triple) = edit[1].as_array() {
+                        let terms = triple.iter().map(label).collect::<Vec<_>>().join(" ");
+                        write!(text, "{} {terms}", label(&edit[0])).unwrap();
+                    } else {
+                        write!(text, "{} {}", label(&edit[0]), self.short(label(&edit[1])))
+                            .unwrap();
+                    }
                 }
                 writeln!(text, " → {}", r["answers"]).unwrap();
             }
