@@ -42,6 +42,7 @@ pub struct Candidate {
 
 #[derive(Clone)]
 pub enum Value {
+    Syntax(Rc<crate::syntax_graph::Syntax>),
     Clause(Rc<crate::logic::Clause>),
     Theory(Rc<crate::logic::Policy>),
     Derivation(Rc<crate::logic::Derivation>),
@@ -123,6 +124,7 @@ pub enum Value {
 impl Value {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Syntax(_) => "syntax",
             Self::Clause(_) => "clause",
             Self::Theory(_) => "theory",
             Self::Derivation(_) => "derivation",
@@ -484,4 +486,21 @@ impl<'p> Engine<'p> {
         self.depth -= 1;
         result
     }
+}
+
+/// Run one source-defined transformation with host-owned arguments. This
+/// entry point has no graph loader, network resolver or neural grants.
+pub(crate) fn offline_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
+    let mut deny = |_: &str, _: &str| Err("offline transformation cannot read graphs".into());
+    let mut engine = Engine::new(program, &mut deny);
+    let env = Env::default();
+    engine.strict = true;
+    engine.preflight(&env)?;
+    let target = engine.select(name)?;
+    let site = program.module(0).parse.root();
+    let args = calls::Args {
+        positional: vec![site.clone(); values.len()],
+        named: BTreeMap::new(),
+    };
+    engine.invoke(&env, &site, target, &args, Some(values))
 }

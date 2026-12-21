@@ -565,6 +565,15 @@ impl Editor<'_> {
                 }
             }
             Output::Check(c) => self.check(c, span, &[]),
+            Output::Syntax(tree) => self.items.push(Insight::new(
+                span,
+                format!(
+                    "Inert syntax · {} nodes · {} bindings",
+                    tree.nodes().len(),
+                    tree.bindings().len()
+                ),
+                None,
+            )),
             Output::Clause(c) => self.items.push(Insight::new(
                 span,
                 format!(

@@ -1,0 +1,4 @@
+# One scalar observation. Both references to x share its definition.
+twice = x + x.
+x = 7.
+twice * 3 == 42.

@@ -154,3 +154,11 @@ A SHACL violation, an inconsistent goal, an unavailable solver and an empty matc
 
 [Rules and evidence](logic/rules.rdfx) uses the review graph, derives seven
 answer pairs and queries the two alternative supports for Bo and b1 as RDF.
+
+[Six RDFS rules](logic/rdfs.rdfx) and [scalar type analysis](logic/types.rdfx)
+are importable libraries. [Self-hosted reasoning](logic/selfhost.rdfx)
+demonstrates a domain-derived type, a typed expression, an error and an
+unresolved cycle.
+
+[Scalar program](logic/scalar.rdfx) is a source file for the self-hosted
+typechecker. Compare its inferred type with the ordinary `run` result.

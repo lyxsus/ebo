@@ -189,6 +189,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Selection(c, k) => c.select(k).expect("validated selection"),
         Value::Preview(v) => v.report().clone(),
         Value::Interaction(v) | Value::Discovery(v) => json!(v.as_ref()),
+        Value::Syntax(s) => s.report(),
         Value::Clause(c) => c.report(),
         Value::Theory(t) => t.report(),
         Value::Derivation(d) => d.report(),

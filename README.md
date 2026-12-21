@@ -272,6 +272,12 @@ and checks the selected row using a dependency-free Horn kernel. See the
 Run `target/debug/rdfx run --checked examples/logic/rules.rdfx` for the
 seven reviewer pairs and two supports for the selected answer.
 
+## Self-hosted analysis
+
+[Run RDFx-written RDFS and scalar typing rules](docs/self-hosting.md).
+`target/debug/rdfx typecheck --self-hosted --json examples/logic/scalar.rdfx`
+infers Bool without executing the input program.
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five

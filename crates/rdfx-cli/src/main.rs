@@ -20,7 +20,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--device cpu|auto|metal] [--select name] [--model MODEL [--allow-backward ROUTE] | --live-ranker MODEL] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange compare PIN TRANSCRIPT PROGRAM\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--complete IRI ...] [--shapes FILE] [--verify]\n       rdfx neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       rdfx neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       rdfx neural attention POOL\n       rdfx neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       rdfx neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       rdfx cluster <run|resume> FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]\n       rdfx cluster audit FILE DEPLOYMENT | cluster worker\n       rdfx proof issue SOURCE | rdfx proof verify SOURCE CERTIFICATE|-\n       rdfx plan audit FILE PLAN VIEW | plan replay FILE PLAN VIEW SCRIPT [--readable MASK] [--allow-reference]\n       rdfx ui [--html] replay FILE HISTORY [--model MODEL | --live-ranker MODEL [--device cpu|auto|metal]] [KEY_IRI ...]\n       rdfx ui [--html] inspect FILE [GRAPH_IRI ...]\n       rdfx ui [--html] trace DATA PROGRAM POLICY SCRIPT [--permit ID ...] [--live-ranker MODEL --features PATTERN]\n       rdfx lsp";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--device cpu|auto|metal] [--select name] [--model MODEL [--allow-backward ROUTE] | --live-ranker MODEL] [--allow-network] <file>\n       rdfx typecheck --self-hosted [--json] FILE\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange compare PIN TRANSCRIPT PROGRAM\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--complete IRI ...] [--shapes FILE] [--verify]\n       rdfx neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       rdfx neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       rdfx neural attention POOL\n       rdfx neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       rdfx neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       rdfx cluster <run|resume> FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]\n       rdfx cluster audit FILE DEPLOYMENT | cluster worker\n       rdfx proof issue SOURCE | rdfx proof verify SOURCE CERTIFICATE|-\n       rdfx plan audit FILE PLAN VIEW | plan replay FILE PLAN VIEW SCRIPT [--readable MASK] [--allow-reference]\n       rdfx ui [--html] replay FILE HISTORY [--model MODEL | --live-ranker MODEL [--device cpu|auto|metal]] [KEY_IRI ...]\n       rdfx ui [--html] inspect FILE [GRAPH_IRI ...]\n       rdfx ui [--html] trace DATA PROGRAM POLICY SCRIPT [--permit ID ...] [--live-ranker MODEL --features PATTERN]\n       rdfx lsp";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -74,10 +74,12 @@ fn run() -> Result<bool, String> {
     let mut json = false;
     let modules = matches!(command.as_str(), "link" | "doc" | "typecheck" | "run");
     let mut network = false;
+    let mut self_hosted = false;
     let mut select = None;
     let mut execution = modules::Execution::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--self-hosted" if command == "typecheck" && !self_hosted => self_hosted = true,
             "--json" if modules && !json => json = true,
             "--device" if command == "run" && execution.device.is_none() => {
                 execution.device = Some(modules::device(&args.next().ok_or(USAGE)?)?);
@@ -158,6 +160,31 @@ fn run() -> Result<bool, String> {
     } else {
         fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?
     };
+    if self_hosted {
+        if network {
+            return Err("self-hosted analysis is offline".into());
+        }
+        let tree = rdfx_runtime::syntax_graph::Syntax::parse(&source)?;
+        let result = rdfx_runtime::self_host::typecheck(&tree.into())?;
+        if json {
+            write_stdout(&format!("{result}\n"))?;
+        } else {
+            println!(
+                "Self-hosted scalar analysis · {}",
+                result["result"].as_str().unwrap_or("unresolved")
+            );
+            for row in result["diagnostics"].as_array().unwrap() {
+                println!(
+                    "{} bytes {} · {} · {}",
+                    path, row["span"], row["status"], row["reason"]
+                );
+            }
+            if let Some(e) = result["evidence"]["proof"].as_array() {
+                println!("{} checked proof steps", e.len());
+            }
+        }
+        return Ok(result["ok"] == true);
+    }
     let mut db = Database::default();
     db.set_source(&path, source);
     let analysis = db.analyze(Path::new(&path), entry).unwrap();

@@ -1,0 +1,32 @@
+# Positive, named-IRI fragment of RDFx's RDFS closure.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+
+inherit = rule(
+    [[?x, rdf::type, ?a], [?a, rdfs::subClassOf, ?b]],
+    [?x, rdf::type, ?b]
+).
+domain = rule(
+    [[?p, rdfs::domain, ?c], [?x, ?p, ?y]],
+    [?x, rdf::type, ?c]
+).
+range = rule(
+    [[?p, rdfs::range, ?c], [?x, ?p, ?y]],
+    [?y, rdf::type, ?c]
+).
+lift = rule(
+    [[?p, rdfs::subPropertyOf, ?q], [?x, ?p, ?y]],
+    [?x, ?q, ?y]
+).
+transitive(p: IRI): Clause = rule(
+    [[?x, p, ?y], [?y, p, ?z]],
+    [?x, p, ?z]
+).
+subclass = theory([inherit]).
+rules = [
+    inherit, domain, range, lift,
+    transitive(rdfs::subPropertyOf),
+    transitive(rdfs::subClassOf)
+].
+closure = theory(rules).
+infer(view: Snapshot): Derivation = derive(view, closure).

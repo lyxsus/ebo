@@ -103,6 +103,7 @@ impl Type {
             "Graph" => "Graph",
             "Snapshot" => "Snapshot",
             "Pattern" => "Pattern",
+            "Syntax" => "Syntax",
             "Clause" => "Clause",
             "Theory" => "Theory",
             "Derivation" => "Derivation",

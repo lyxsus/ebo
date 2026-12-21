@@ -7,7 +7,7 @@ use std::rc::Rc;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "rule" | "evidenceFor" => (2, &[]),
-        "theory" | "reflect" | "conclusions" => (1, &[]),
+        "parseSource" | "syntaxRoot" | "theory" | "reflect" | "conclusions" => (1, &[]),
         "derive" => (2, &["budget"]),
         "verifyEvidence" => (4, &[]),
         _ => return None,
@@ -75,6 +75,11 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
                 Value::Evidence(e),
             ],
         ) => Value::Bool(e.verify(s, t, &row(expected)?)),
+        ("parseSource", [Value::String(src)]) => {
+            Value::Syntax(Rc::new(crate::syntax_graph::Syntax::parse(src)?))
+        }
+        ("syntaxRoot", [Value::Syntax(tree)]) => Value::Iri(tree.nodes()[tree.root()].id.clone()),
+        ("reflect", [Value::Syntax(tree)]) => Value::Graph(Rc::new(tree.reflect())),
         ("reflect", [Value::Clause(c)]) => Value::Graph(Rc::new(c.reflect())),
         ("reflect", [Value::Theory(t)]) => Value::Graph(Rc::new(t.reflect())),
         ("reflect", [Value::Evidence(e)]) => Value::Graph(Rc::new(e.reflect())),
