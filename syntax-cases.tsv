@@ -1,0 +1,32 @@
+one type	bo: Researcher.
+many types	bo: Researcher, Reviewer.
+record	bo: Researcher { employer lab }.
+many values	bo: Researcher, Reviewer { employer lab, west; topic graphs, logic }.
+plain facts	b1 { author bo; topic graphs, logic }.
+qualified	ex::bo: uni::Researcher { org::employer ex::lab }.
+literal	bo { name "Bo. Li, Jr."@en; age "01"^^xsd::integer; weight 0.75; homepage <https://example.org/a.b> }.
+named blank	_:x: Address { city Tbilisi }.
+anonymous	bo { address { city Tbilisi; zip "0102" } }.
+ordered list	bo { plan [graphs, logic, graphs] }.
+empty list	bo { plan [] }.
+empty blank	bo { address { } }.
+mixed	bo { address { street "X"; tags [one, two] }, { street "Y" } }.
+shared id	bo { home _:x; office _:x }.
+pattern	about(t) = pattern(?w, ?r) { ?w { author ?r; topic $t }. }.
+typed pattern	roles = pattern(?r, ?org) { ?r: Researcher, Reviewer { employer ?org }. }.
+reifier	claim { rdf::reifies <<(bo employer lab)>>; source feed }.
+shape	check: sh::NodeShape { sh::targetClass Researcher; sh::property { sh::path employer; sh::minCount 1 } }.
+model message	m: nn::Frame { axis [bo, cy, bo]; space nn::v2; snapshot s1 }.
+ui intent	i: ui::Select { key [q, bo]; base s1 }.
+nested list	m { tensor [[1, 2], [3, 4]] }.
+local name	a { ex::a a; is is; type type }.
+unicode	ქალაქი { name "თბილისი"@ka; country საქართველო }.
+class as value	bo { topic Researcher, Reviewer }.
+nested constraint	check { sh::or [{ sh::class Employee }, { sh::class Member }] }.
+same lexical value	bo { n "01"^^xsd::integer, "1"^^xsd::integer }.
+punctuation inside strings	book { title "A/B: [x]; \"y\"."; url "https://example.org/1.2" }.
+same occurrence twice	m { axis [bo, bo]; target bo }.
+graph reference	result { source data::feed; snapshot s2 }.
+evidence	proof { fact <<(bo rdf::type Researcher)>>; premise p1, p2 }.
+type as data	Eligible: owl::Class { rdfs::subClassOf Researcher }.
+typed UI	card: ui::Card { props { title "Bo"; action i }; key [q, bo] }.

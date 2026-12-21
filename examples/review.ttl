@@ -1,0 +1,17 @@
+@prefix : <https://example.org/review/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+:Fellow rdfs:subClassOf :Researcher .
+:q :optedIn :bo, :cy, :di, :eli ; :topic :graphs, :logic ; :author :ada .
+:ada :employer :lab .
+:bo a :Fellow ; :employer :west .
+:cy a :Researcher ; :employer :east .
+:di a :Researcher ; :employer :lab .
+:eli a :Researcher ; :employer :north .
+:b1 :author :bo ; :topic :graphs, :logic .
+:b2 :author :bo ; :topic :logic .
+:c1 :author :cy ; :topic :graphs, :logic .
+:d1 :author :di ; :topic :graphs .
+:d2 :author :di ; :topic :logic .
+:e1 :author :eli ; :topic :logic .
+:e2 :author :eli ; :topic :graphs .

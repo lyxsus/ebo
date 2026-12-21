@@ -1,0 +1,109 @@
+// RDFx 0.1 draft. Three entry points share a lexer and one expression grammar.
+program: (statement ".")*
+dataset: ((namespace | named_graph | fact) ".")*
+expression: expr
+
+?statement: namespace | import_stmt | named_graph | fact | definition | expr
+namespace: "namespace" NAME? STRING
+import_stmt: "import" (STRING "as" NAME | "{" NAME ("," NAME)* "}" "from" STRING)
+named_graph: "graph" (ref | BLANK) graph_body
+graph_body: "{" (fact ".")* "}"
+
+// Data has no expression holes. Graph and pattern blocks share fact structure.
+fact: (ref | BLANK) tail{ref, object, short_object}
+?object: short_object | blank{ref, object}
+?short_object: ref | BLANK | literal | signed_number | collection{object} | triple_term
+triple_term: "<<(" (ref | BLANK) ref triple_object ")>>"
+?triple_object: ref | BLANK | literal | signed_number | triple_term
+
+// A short triple cannot end in a brace object. Otherwise a missing class
+// colon in 'bo: Person { ... }.' silently turns Person into a predicate.
+tail{pred, value, simple}: ":" pred ("," pred)* fields{pred, value}?
+                         | fields{pred, value}
+                         | pred simple
+fields{pred, value}: "{" properties{pred, value} "}"
+blank{pred, value}: "{" properties{pred, value}? "}"
+properties{pred, value}: field{pred, value} (";" field{pred, value})*
+field{pred, value}: pred value ("," value)*
+collection{value}: "[" [value ("," value)*] "]"
+
+// Pattern outputs are explicit. Additional variables are local witnesses.
+pattern: "pattern" "(" [output ("," output)*] ")" "{" ((pattern_fact | expr) ".")* "}"
+output: VAR [":" expr]
+pattern_fact: (ref | BLANK | VAR | CAPTURE) tail{pattern_ref, pattern_object, short_pattern_object}
+?pattern_ref: ref | VAR | CAPTURE
+?pattern_object: short_pattern_object | blank{pattern_ref, pattern_object}
+?short_pattern_object: pattern_ref | BLANK | literal | signed_number
+                     | collection{pattern_object} | pattern_triple
+pattern_triple: "<<(" (pattern_ref | BLANK) pattern_ref pattern_triple_object ")>>"
+?pattern_triple_object: pattern_ref | BLANK | literal | signed_number | pattern_triple
+
+// Definitions reuse call syntax. The head check in grammar.py requires local
+// names for binders, including typed and curried parameters.
+definition: (ref | call) [":" expr] "=" expr
+?expr: NAME "=>" expr                        -> lambda_expr
+     | arrow
+?arrow: implication "->" arrow                -> arrow_type
+      | implication
+?implication: union "implies" implication     -> implies
+            | union
+?union: union "|" intersection               -> union
+      | intersection
+?intersection: intersection "&" comparison   -> intersection
+             | comparison
+?comparison: interval COMP interval           -> compare
+           | interval "in" interval           -> membership
+           | interval
+?interval: sum ".." sum                      -> interval
+         | sum
+?sum: sum "+" product                        -> plus
+    | sum "-" product                        -> minus
+    | product
+?product: product "*" unary                  -> multiply
+        | product "/" unary                  -> divide
+        | product "@" unary                  -> contract
+        | unary
+?unary: "!" unary                            -> negate
+      | "-" unary                            -> negative
+      | "+" unary                            -> positive
+      | power
+?power: postfix "^" unary                    -> power
+      | postfix
+?postfix: atom | call
+call: postfix "(" [argument ("," argument)*] ")"
+?argument: NAME ":" expr                     -> named_arg
+         | expr
+?atom: ref | literal | NUMBER | VAR | BLANK | CAPTURE | pattern | triple_term
+     | "(" expr ")"                          -> grouped
+     | "graph" graph_body                    -> graph_value
+     | "[" [expr ("," expr)*] "]"            -> list_expr
+     | structure
+
+// In an expression, braces construct a structural type. In an RDF object
+// position they construct a blank node. Group a compound field type with ().
+structure: "{" shape_field (";" shape_field)* "}"
+shape_field: ref ":" postfix multiplicity?
+?multiplicity: "?"                           -> optional
+             | "*"                           -> many
+             | "+"                           -> one_or_more
+
+ref: NAME | QUALIFIED | IRI
+?literal: STRING "^^" ref                    -> typed_literal
+        | STRING | LOCALIZED
+        | "true"                             -> true
+        | "false"                            -> false
+?signed_number: NUMBER | "-" NUMBER          -> negative
+              | "+" NUMBER                   -> positive
+
+COMP: "==" | "!=" | "<=" | ">=" | "<:" | "<" | ">"
+BLANK.3: /_:\w+/
+QUALIFIED.3: /[^\W\d]\w*::[^\W\d]\w*/
+NAME: /[^\W\d]\w*/
+VAR: /\?[^\W\d]\w*/
+CAPTURE: /\$[^\W\d]\w*/
+IRI.3: /<[A-Za-z][A-Za-z0-9+.\-]*:[^<>"{}|^\\\x00-\x20]*>/
+STRING: /"(?:[^"\\\x00-\x1f]|\\(?:["\\\/bfnrt]|u[0-9A-Fa-f]{4}))*"/
+LOCALIZED.3: STRING /@[A-Za-z]+(?:-[A-Za-z0-9]+)*(?:--(?:ltr|rtl))?/
+NUMBER: /[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/
+%ignore /[ \t\f\r\n]+/
+%ignore /#[^\r\n]*/

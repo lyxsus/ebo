@@ -1,0 +1,110 @@
+"""Parse RDFx source with source positions. No linking, inference or execution."""
+
+import argparse
+import sys
+from functools import cache
+from pathlib import Path
+
+from lark import Lark, Token, Tree, UnexpectedInput
+
+STARTS = ("program", "dataset", "expression")
+
+
+@cache
+def parser() -> Lark:
+    return Lark(
+        Path(__file__).with_name("rdfx.lark").read_text(encoding="utf-8"),
+        start=list(STARTS),
+        parser="lalr",
+        lexer="basic",
+        strict=True,
+        maybe_placeholders=False,
+        propagate_positions=True,
+    )
+
+
+def _error(node: Tree | Token, message: str) -> SyntaxError:
+    pos = node.meta if isinstance(node, Tree) else node
+    return SyntaxError(f"{pos.line}:{pos.column}  {message}")
+
+
+def _local(node: Tree | Token) -> str:
+    if isinstance(node, Tree) and node.data == "ref":
+        spelling = node.children[0]
+        if isinstance(spelling, Token) and spelling.type == "NAME":
+            return str(spelling)
+    raise _error(node, "Expected a local name in a definition. Use == for a constraint.")
+
+
+def _definition_name(head: Tree) -> str:
+    seen = set()
+    while head.data == "call":
+        for arg in head.children[1:]:
+            if isinstance(arg, Tree) and arg.data == "named_arg":
+                name = str(arg.children[0])
+            else:
+                name = _local(arg)
+            if name in seen:
+                raise _error(arg, f"Duplicate parameter {name}")
+            seen.add(name)
+        head = head.children[0]
+        if not isinstance(head, Tree):
+            raise _error(head, "Expected a local function name")
+    return _local(head)
+
+
+def _check(root: Tree) -> None:
+    defined = set()
+    for definition in root.find_data("definition"):
+        head = definition.children[0]
+        name = _definition_name(head)
+        if name in defined:
+            raise _error(head, f"Duplicate definition of {name}")
+        defined.add(name)
+    for pattern in root.find_data("pattern"):
+        outputs = set()
+        for item in pattern.children:
+            if isinstance(item, Tree) and item.data == "output":
+                variable = str(item.children[0])
+                if variable in outputs:
+                    raise _error(item, f"Duplicate output {variable}")
+                outputs.add(variable)
+    stack = [(root, False)]
+    while stack:
+        node, inside = stack.pop()
+        if isinstance(node, Tree):
+            stack.extend((child, inside or node.data == "pattern") for child in node.children)
+        elif node.type == "CAPTURE" and not inside:
+            raise _error(node, "A $capture belongs inside a pattern")
+
+
+def parse(source: str, start: str = "program") -> Tree:
+    """Recognize the selected surface language and check definition heads."""
+    if start not in STARTS:
+        raise ValueError(f"Expected one of {STARTS}")
+    try:
+        tree = parser().parse(source, start=start)
+    except UnexpectedInput as exc:
+        raise SyntaxError(f"{exc.line}:{exc.column}  {exc}") from exc
+    _check(tree)
+    return tree
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("source", help="UTF-8 file or - for stdin")
+    cli.add_argument("--start", choices=STARTS, default="program")
+    cli.add_argument("--tree", action="store_true", help="Print the syntax tree")
+    args = cli.parse_args()
+    try:
+        text = sys.stdin.read() if args.source == "-" else Path(args.source).read_text("utf-8")
+        result = parse(text, args.start)
+    except (OSError, UnicodeError, SyntaxError) as exc:
+        print(f"{args.source}:{exc}", file=sys.stderr)
+        return 1
+    print(result.pretty() if args.tree else f"{args.source} parses as {args.start}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

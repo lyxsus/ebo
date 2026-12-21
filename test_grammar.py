@@ -1,0 +1,267 @@
+"""Standalone syntax checks. No RDF store, solver or network access."""
+
+import unittest
+from collections import Counter
+from functools import cache
+from itertools import groupby, permutations
+from pathlib import Path
+
+from lark import Token
+
+from grammar import parse, parser
+
+HERE = Path(__file__).parent
+
+
+@cache
+def lex(source: str) -> tuple[str, ...]:
+    return tuple(map(str, parser().lex(source)))
+
+
+def corpus():
+    return [
+        line.split("\t", 1)
+        for line in (HERE / "syntax-cases.tsv").read_text(encoding="utf-8").splitlines()
+    ]
+
+
+class GrammarTests(unittest.TestCase):
+    def test_32_cases_in_four_layouts(self):
+        cases = corpus()
+        self.assertEqual(len(cases), 32)
+        for label, source in cases:
+            entry = "program" if "pattern" in label else "dataset"
+            tokens = lex(source)
+            tight = ""
+            prev = ""
+            for t in tokens:
+                if (
+                    prev
+                    and prev not in ("{", "[", "(", "<<(", ":", ";", ",", "=", "^^")
+                    and t not in ("}", "]", ")", ")>>", ".", ":", ";", ",", "=", "^^", "{", "(")
+                ):
+                    tight += " "
+                tight += t
+                prev = t
+            baseline = parse(source, entry)
+            for variant in (source, tight, " ".join(tokens), "\n".join(tokens)):
+                with self.subTest(label=label, source=variant):
+                    self.assertEqual(parse(variant, entry), baseline)
+                    if entry == "dataset":
+                        self.assertEqual(parse(variant).children, baseline.children)
+
+    def test_single_punctuation_changes(self):
+        edits = 0
+        accepted = []
+        for label, source in corpus():
+            tokens = lex(source)
+            pattern = "pattern" in label
+            # Mutate the fact inside the pattern, keeping its enclosing scope.
+            first, end = (tokens.index("{") + 1, len(tokens) - 2) if pattern else (0, len(tokens))
+            for i in range(first, end):
+                if tokens[i] not in {
+                    ":",
+                    "=",
+                    ".",
+                    ";",
+                    ",",
+                    "&",
+                    "{",
+                    "}",
+                    "[",
+                    "]",
+                    "<<(",
+                    ")>>",
+                }:
+                    continue
+                for replacement in ("", ",", ";", ".", ":", "=", "&"):
+                    if replacement == tokens[i]:
+                        continue
+                    edits += 1
+                    text = " ".join([*tokens[:i], replacement, *tokens[i + 1 :]])
+                    try:
+                        parse(text, "program" if pattern else "dataset")
+                    except SyntaxError:
+                        continue
+                    accepted.append((label, tokens[i], replacement))
+        self.assertEqual(edits, 1254)
+        self.assertEqual(accepted, [("many values", ",", "."), ("typed pattern", ",", ".")])
+
+    def test_all_six_fact_permutations(self):
+        facts = [
+            ("type", "Researcher"),
+            ("type", "Reviewer"),
+            ("employer", "lab"),
+            ("employer", "west"),
+            ("topic", "graphs"),
+            ("topic", "logic"),
+        ]
+        for order in permutations(facts):
+            classes = [o for p, o in order if p == "type"]
+            fields = [(p, o) for p, o in order if p != "type"]
+            body = "; ".join(
+                p + " " + ", ".join(o for _, o in group)
+                for p, group in groupby(fields, key=lambda pair: pair[0])
+            )
+            source = "bo: " + ", ".join(classes) + " { " + body + " }."
+            tree = parse(source, "dataset")
+            tail = next(tree.find_data("tail"))
+            parsed = [("type", str(ref.children[0])) for ref in tail.children[:-1]]
+            for field in tree.find_data("field"):
+                prop, *objects = [str(ref.children[0]) for ref in field.children]
+                parsed.extend((prop, o) for o in objects)
+            self.assertEqual(Counter(parsed), Counter(facts))
+            tokens = lex(source)
+            tight = source.replace(": ", ":").replace(", ", ",").replace("; ", ";")
+            tight = tight.replace(" { ", "{").replace(" }", "}")
+            for variant in (tight, " ".join(tokens), "\n".join(tokens)):
+                self.assertEqual(parse(variant, "dataset"), tree)
+
+    def test_examples(self):
+        examples = HERE / "examples"
+        for name in ("data", "expressions", "review"):
+            text = (examples / f"{name}.rdfx").read_text(encoding="utf-8")
+            parse(text)
+            if name == "data":
+                parse(text, "dataset")
+            else:
+                with self.assertRaises(SyntaxError):
+                    parse(text, "dataset")
+
+    def test_the_three_colon_positions(self):
+        tree = parse(
+            "bo: Person. employee: Person = bo. people = pattern(?r: Person) { ?r: Person. }."
+        )
+        self.assertEqual([n.data for n in tree.children], ["fact", "definition", "definition"])
+        self.assertEqual(len(list(tree.find_data("output"))), 1)
+        self.assertEqual(len(list(tree.find_data("pattern_fact"))), 1)
+
+    def test_expressions(self):
+        for source, root in (
+            ("square(?x) == 9", "compare"),
+            ("Fellow <: Researcher", "compare"),
+            ("?n in 1..4", "membership"),
+            ("AtLeast(2)(?n)", "call"),
+            ("x => x + 1", "lambda_expr"),
+            ("A -> B -> C", "arrow_type"),
+            ("x in A implies x in B", "implies"),
+            ("[1, -2, 3e-2]", "list_expr"),
+            ("graph { bo: Fellow. }", "graph_value"),
+            ("{ location: { city: String }; label: (Name | Tag)* }", "structure"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(parse(source, "expression").children[0].data, root)
+
+    def test_precedence_and_associativity(self):
+        def shape(node):
+            if isinstance(node, str):
+                return str(node)
+            if node.data == "ref":
+                return str(node.children[0])
+            return (str(node.data), *map(shape, node.children))
+
+        def read(s):
+            return shape(parse(s, "expression").children[0])
+
+        self.assertEqual(read("A | B & C"), ("union", "A", ("intersection", "B", "C")))
+        self.assertEqual(read("a-b-c"), ("minus", ("minus", "a", "b"), "c"))
+        self.assertEqual(read("-2^3^4"), ("negative", ("power", "2", ("power", "3", "4"))))
+        self.assertEqual(read("A@B@x+b"), ("plus", ("contract", ("contract", "A", "B"), "x"), "b"))
+        self.assertEqual(read("a & b == c"), ("intersection", "a", ("compare", "b", "==", "c")))
+        self.assertEqual(read("A -> B -> C"), ("arrow_type", "A", ("arrow_type", "B", "C")))
+
+    def test_lexical_boundaries_and_locations(self):
+        tree = parse('# test\nx=1. y=2.5. z=1..3. s { p "#."@en; x <urn:x#1> }.')
+        self.assertEqual(len(tree.children), 4)
+        self.assertEqual(tree.children[0].meta.line, 2)
+        self.assertEqual(parse("a<b", "expression").children[0].data, "compare")
+        tagged = parse('"Hi"@en--ltr', "expression").children[0]
+        assert isinstance(tagged, Token)
+        self.assertEqual(tagged.type, "LOCALIZED")
+        self.assertEqual(parse('"Hi" @ v', "expression").children[0].data, "contract")
+        self.assertEqual(parse("bo:Person."), parse("bo : Person ."))
+        self.assertNotEqual(parse("bo:Person."), parse("bo::Person."))
+
+    def test_modules_are_syntax_only(self):
+        parse('import "https://example.invalid/no-fetch" as ext.')
+        parse('import {Researcher, Reviewer} from "./missing".')
+        parse('namespace p "urn:review:". graph p::g {}.', "dataset")
+
+    def test_dataset_rejects_code_and_holes(self):
+        for source in (
+            'import "./people" as p.',
+            "x = 42.",
+            "f(3).",
+            "Fellow <: Researcher.",
+            "bo { employer ?org }.",
+            "bo { employer $org }.",
+            "?x: Researcher.",
+            "graph g { value = 3. }.",
+            "check { rule <<(?x p q)>> }.",
+        ):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source, "dataset")
+
+    def test_definition_heads(self):
+        parse("square(x: Int): Int = x * x. Square(x, y) = y == square(x).")
+        parse("AtLeast(n)(x) = x >= n. x = 2. y: Int = 3.")
+        with self.assertRaisesRegex(SyntaxError, "Use =="):
+            parse("square(?x) = 9.")
+        for source in (
+            "x = 1. x = 2.",
+            "let z = 3.",
+            "f(3) = 4.",
+            "f(x + 1) = 2.",
+            "f(a, a) = 0.",
+            "f(x: Int)(x) = x.",
+            "p::x = 2.",
+            "p::f(x) = x.",
+            "42(x) = x.",
+            "people = pattern(?x, ?x) { ?x: Person. }.",
+            "a = $outside.",
+            "?x = 2.",
+        ):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source)
+
+    def test_never_guess_missing_separators(self):
+        for source in (
+            "bo: Researcher | Reviewer.",
+            "bo: Researcher & Reviewer.",
+            "bo: Researcher, .",
+            "bo { employer lab west north }.",
+            "bo { employer lab topic graphs }.",
+            "bo { employer lab, }.",
+            "bo { employer lab; }.",
+            "bo { employer lab }",
+            "bo { topic [graphs logic] }.",
+            "bo { employer lab # }.",
+            'bo { title "bad\\q" }.',
+            "bo { employer lab; ; topic graphs }.",
+            "1 < x < 2.",
+            "a == b == c.",
+            "s = pattern(?r) { ?r: Researcher }.",
+            'bo { name "hi"@en^^xsd::string }.',
+        ):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source)
+
+    def test_missing_colon_must_not_change_a_class_into_a_predicate(self):
+        parse("bo: Researcher { employer lab }.", "dataset")
+        parse("bo { employer { name lab } }.", "dataset")
+        for source in ("bo Researcher { employer lab }.", "ex::bo uni::Researcher { p v }."):
+            with self.assertRaises(SyntaxError):
+                parse(source, "dataset")
+            with self.assertRaises(SyntaxError):
+                parse(source)
+        with self.assertRaises(SyntaxError):
+            parse("p = pattern(?r) { ?r Researcher { employer ?org }. }.")
+
+    def test_a_period_can_legitimately_start_another_statement(self):
+        one = parse("bo: Researcher, Reviewer { employer lab }.", "dataset")
+        two = parse("bo: Researcher. Reviewer { employer lab }.", "dataset")
+        self.assertEqual((len(one.children), len(two.children)), (1, 2))
+
+
+if __name__ == "__main__":
+    unittest.main()
