@@ -1,0 +1,12 @@
+# Read a policy from a named graph and query an RDF validation report.
+:: = <https://example.org/review/>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+source = load("../data.rdfx").
+policy = snapshot(source, named: shapes).
+result = validate(snapshot(source), policy).
+issues = pattern(?focus, ?path, ?rule) {
+    ?report sh::result ?issue.
+    ?issue { sh::focusNode ?focus; sh::resultPath ?path; sh::sourceConstraintComponent ?rule }.
+}.
+match(snapshot(reportGraph(result)), issues).
+# Expect Bo, employer, MaxCountConstraintComponent. Two employer IRIs are present.

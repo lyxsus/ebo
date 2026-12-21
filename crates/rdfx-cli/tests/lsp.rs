@@ -230,3 +230,122 @@ fn navigation_links_only_open_buffers_and_renames_resolved_references() {
     );
     assert!(reply(12)["result"].is_null());
 }
+
+#[test]
+fn static_checks_are_offline_and_buffer_proofs_are_recomputed_only_on_opt_in() {
+    let uri = "file:///absent/validate.rdfx";
+    let ttl = "file:///absent/input.ttl";
+    let src = r#":: = <urn:t:>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+ctx = snapshot(load("./input.ttl"),infer:rdfsClosure).
+promise = pattern(?s: Person) { q candidate ?s. }.
+checkTypes(ctx,promise).
+policy = graph { form { sh::targetClass Person; sh::property { sh::path email; sh::minCount 1 } }. }.
+validate(ctx,policy)."#;
+    let triple = "@prefix : <urn:t:> . :candidate <http://www.w3.org/2000/01/rdf-schema#range> :Person . :q :candidate :bo .";
+    for opt_in in [false, true] {
+        let mode = if opt_in { "openDocuments" } else { "off" };
+        let pos = |line: u32, character: u32| json!({"line":line,"character":character});
+        let hover = |id: u32, line: u32, c: u32| json!({"id":id,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":pos(line,c)}});
+        let action = |id: u32| json!({"id":id,"method":"textDocument/codeAction","params":{"textDocument":{"uri":uri},"range":{"start":pos(6,1),"end":pos(6,1)},"context":{"diagnostics":[]}}});
+        let edit = |version: u32, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":ttl,"version":version},"contentChanges":[{"text":text}]}});
+        let received = exchange([
+            json!({"id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"graphAccess":mode}}}),
+            json!({"method":"initialized","params":{}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"rdfx","text":src}}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":ttl,"version":1,"languageId":"turtle","text":triple}}}),
+            hover(2, 2, 1),
+            hover(3, 3, 23),
+            hover(4, 6, 1),
+            action(5),
+            edit(2, &format!("{triple} :bo :email \"ok\" .")),
+            hover(6, 6, 1),
+            action(7),
+            edit(3, "@prefix : <urn:t:> . :q :candidate :bo ."),
+            hover(8, 3, 23),
+            json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":ttl}}}),
+            json!({"id":9,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ]);
+        let result = |id: u32| &received.iter().find(|r| r["id"] == id).unwrap()["result"];
+        let history: Vec<_> = received
+            .iter()
+            .filter(|r| r["params"]["uri"] == uri)
+            .map(|r| {
+                r["params"]["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|d| d["code"].as_str().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if opt_in {
+            assert_eq!(
+                history,
+                [
+                    vec!["R003"],
+                    vec!["V004"],
+                    vec![],
+                    vec!["E004"],
+                    vec!["R003"]
+                ]
+            );
+            for (id, expected) in [
+                (2, "Inferred urn:t:bo"),
+                (3, "established"),
+                (4, "rdfs3"),
+                (6, "0 violations"),
+                (8, "unknown"),
+            ] {
+                assert!(
+                    result(id).to_string().contains(expected),
+                    "{id}: {}",
+                    result(id)
+                );
+            }
+            assert!(result(4).to_string().contains("#L6"));
+            assert!(
+                result(8).to_string().contains(ttl),
+                "unknown hint links to the candidate source"
+            );
+            let links = result(5).as_array().unwrap();
+            assert!(links.iter().all(|l| l["command"] == "rdfx.openEvidence"));
+            assert!(
+                links
+                    .iter()
+                    .any(|l| l["arguments"][0]["uri"] == ttl && l["arguments"][0]["version"] == 1)
+            );
+            assert!(links.iter().any(|l| l["arguments"][0]["uri"] == uri
+                && l["arguments"][0]["range"]["start"]["line"] == 5));
+            assert_eq!(result(7), &json!([]));
+        } else {
+            assert_eq!(history.len(), 1);
+            assert!(history[0].is_empty());
+            assert!(result(3).to_string().contains("Deferred"));
+            assert!(!result(2).to_string().contains("urn:t:bo"));
+            assert_eq!(result(4), &Value::Null);
+            assert_eq!(result(5), &json!([]));
+        }
+    }
+}
+
+#[test]
+fn static_type_diagnostic_uses_utf16_and_reads_no_graph() {
+    let uri = "file:///absent/types.rdfx";
+    let text = "x=\"😀\". wrong: Bool = x. g=load(\"absent.ttl\").";
+    let r = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"rdfx","text":text}}}),
+        json!({"id":2,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let d = r[1]["params"]["diagnostics"].as_array().unwrap();
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0]["code"], "T001");
+    assert_eq!(
+        d[0]["range"]["start"]["character"],
+        text.split("Bool").next().unwrap().encode_utf16().count()
+    );
+}

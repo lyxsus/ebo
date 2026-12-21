@@ -585,13 +585,13 @@ fn repeated_subplans_do_not_unroll_an_exponential_empty_search_or_publish_partia
 }
 
 #[test]
-fn unsupported_value_annotations_cannot_disappear_through_forwarding() {
+fn unmet_value_annotations_cannot_disappear_through_forwarding() {
     for source in [
         "age: Person = 17.",
         "other = 17. age: Person = other. copied = age.",
         "read(n: Person) = n. age = read(17).",
     ] {
-        assert_eq!(inline(source).err().unwrap().code, "R001");
+        assert_eq!(inline(source).err().unwrap().code, "T001");
     }
     let p = Program::link(Source::new("root", r#"x = import("typed")."#), |_, path| {
         Ok(Source::new(
@@ -603,5 +603,5 @@ fn unsupported_value_annotations_cannot_disappear_through_forwarding() {
     let mut reader = read;
     let mut engine = Engine::new(&p, &mut reader);
     assert!(matches!(engine.select("x::other").unwrap(), Value::Iri(_)));
-    assert_eq!(engine.select("x::X").err().unwrap().code, "R001");
+    assert_eq!(engine.select("x::X").err().unwrap().code, "T002");
 }

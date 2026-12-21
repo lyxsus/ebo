@@ -20,7 +20,7 @@ uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. `materialize`, `solve` and `batch` remain on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. `solve` and `batch` remain on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
@@ -81,6 +81,13 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 - [Remote dependency](queries/remote.rdfx) exercises offline parsing and a missing-module diagnostic.
 
 ### OWL, SHACL and types
+
+Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or validation failure.
+
+- [Contracts](reasoning/contracts.rdfx) checks a structural type on a value, a function call and a query result. Inspect the evidence for both Bo and the employer.
+- [Inference](reasoning/inference.rdfx) compares RDFS and OWL views, then explains the newly matched reviewer.
+- [Reports](reasoning/reports.rdfx) queries a validation result as an RDF graph.
+- [Scoped validation](reasoning/scoped.rdfx) chooses named data, schema and policy graphs, then tests a removal.
 
 - [Anonymous employers](reasoning/anonymous.rdfx) and [aliases](reasoning/aliases.rdfx) show two ways logical equivalence can lose storage behavior.
 - [Existence](reasoning/existence.rdfx) separates an existential promise from a named witness.

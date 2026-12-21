@@ -1,0 +1,458 @@
+//! One set of observations per open revision. Only an explicitly opted-in
+//! session may evaluate, and the reader has no filesystem or network fallback.
+use super::{Session, navigation::resolve, range};
+use lsp_server::{ErrorCode, Request, Response};
+use lsp_types::{Position, Range, Uri};
+use rdfx_analysis::Analysis;
+use rdfx_modules::{Program, Source};
+use rdfx_runtime::{
+    algebra::Step,
+    program::{Engine, Value as Output},
+    reason::{Basis, Trace},
+    static_check,
+    types::{Check, Status},
+};
+use rdfx_syntax::{Kind, TextSize};
+use serde_json::{Value, json};
+use std::fmt::Write;
+
+#[derive(PartialEq)]
+struct Link {
+    uri: Uri,
+    version: i32,
+    span: Option<Range>,
+    title: String,
+}
+
+pub(super) struct Insight {
+    span: Range,
+    text: String,
+    code: Option<&'static str>,
+    links: Vec<Link>,
+}
+
+impl Insight {
+    fn new(span: Range, text: impl Into<String>, code: Option<&'static str>) -> Self {
+        Self {
+            span,
+            text: text.into(),
+            code,
+            links: vec![],
+        }
+    }
+
+    pub fn diagnostic(&self) -> Option<Value> {
+        let code = self.code?;
+        Some(
+            json!({"range":self.span,"severity":1,"source":"rdfx","code":code,"message":self.text,
+                "relatedInformation":self.links.iter().filter_map(|l|Some(json!({
+                    "location":{"uri":l.uri,"range":l.span?},"message":l.title}))).collect::<Vec<_>>()
+            }),
+        )
+    }
+
+    fn proof(mut self, session: &Session, t: &Trace) -> Self {
+        for (_, fact) in t.steps().into_iter().take(32) {
+            match &fact.basis {
+                Basis::Derived { rule, .. } => {
+                    let [s, _, o] = &fact.triple;
+                    write!(self.text, "\n{rule} · {} → {}", s.text(), o.text()).unwrap();
+                }
+                Basis::Asserted(a) => {
+                    for origin in &a.origins {
+                        let Some((uri, doc)) = session.open.iter().find(|(uri, _)| {
+                            origin
+                                .source
+                                .strip_prefix(uri.as_str())
+                                .is_some_and(|suffix| suffix.starts_with(['@', ':']))
+                        }) else {
+                            continue;
+                        };
+                        let file = doc.analysis(uri);
+                        let title = format!(
+                            "{} {} {}",
+                            a.triple[0].text(),
+                            a.triple[1].text(),
+                            a.triple[2].text()
+                        );
+                        let mut add = |span: Option<Range>, title: String| {
+                            let link = Link {
+                                uri: uri.clone(),
+                                version: doc.version,
+                                span,
+                                title,
+                            };
+                            if self.links.len() < 32 && !self.links.contains(&link) {
+                                self.links.push(link)
+                            }
+                        };
+                        for r in &origin.ranges {
+                            if file.position(r.start()).is_some()
+                                && file.position(r.end()).is_some()
+                            {
+                                add(Some(range(file, *r)), title.clone());
+                            }
+                        }
+                        if !origin.events.is_empty() {
+                            add(None, format!("{title} · Turtle events {:?}", origin.events))
+                        }
+                    }
+                }
+            }
+        }
+        self
+    }
+}
+
+fn at(file: &Analysis, uri: &Uri, site: &str) -> Option<Range> {
+    let (line, col) = site
+        .strip_prefix(uri.as_str())?
+        .strip_prefix(':')?
+        .split_once(':')?;
+    let start = usize::from(file.offset(line.parse::<usize>().ok()?.checked_sub(1)?, 0)?);
+    let skip = col.parse::<usize>().ok()?.checked_sub(1)?;
+    let prefix = file.source()[start..]
+        .chars()
+        .take(skip)
+        .map(char::len_utf8)
+        .sum::<usize>();
+    let pos = TextSize::try_from(start + prefix).ok()?;
+    let token = file.parse.root().token_at_offset(pos).right_biased()?;
+    Some(range(file, token.text_range()))
+}
+
+impl Session {
+    pub(super) fn refresh(&mut self, changed: &Uri) {
+        let mut docs: Vec<_> = self.open.keys().cloned().collect();
+        docs.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        for uri in docs {
+            if uri.as_str().ends_with(".ttl") {
+                continue;
+            }
+            let hints = self.insights(&uri);
+            let doc = self.open.get_mut(&uri).unwrap();
+            let edited = doc
+                .insights
+                .iter()
+                .filter_map(Insight::diagnostic)
+                .ne(hints.iter().filter_map(Insight::diagnostic));
+            doc.insights = hints;
+            if &uri != changed && edited {
+                self.refreshes.push(doc.diagnostics(&uri))
+            }
+        }
+    }
+
+    fn insights(&self, uri: &Uri) -> Vec<Insight> {
+        let file = self.open[uri].analysis(uri);
+        if !file.parse.diagnostics.is_empty() {
+            return vec![];
+        }
+        let Ok(program) = self.linked(Source::new(uri.as_str(), file.source()), false) else {
+            return vec![];
+        };
+        let info = static_check::analyze(&program);
+        let mut items = Vec::new();
+        for (id, kind) in info.bindings {
+            let binding = program.binding(id);
+            if binding.owner == 0 {
+                let span = range(file, binding.name.text_range());
+                items.push(Insight::new(
+                    span,
+                    format!("{} · {kind}", program.signature(id)),
+                    None,
+                ));
+            }
+        }
+        for (site, diag) in info.diagnostics {
+            if site.module == 0 {
+                items.push(Insight::new(
+                    range(file, site.range),
+                    diag.message,
+                    Some(diag.code),
+                ))
+            }
+        }
+        if !self.graphs || items.iter().any(|i| i.code.is_some()) {
+            for (s, message) in info.deferred {
+                if s.module == 0 {
+                    items.push(Insight::new(
+                        range(file, s.range),
+                        format!("Deferred · {message}"),
+                        None,
+                    ))
+                }
+            }
+            return items;
+        }
+        let mut reader = |from: &str, path: &str| {
+            let location = resolve(from, path).ok_or("invalid graph URI")?;
+            let uri = location
+                .parse::<Uri>()
+                .map_err(|_| "invalid document URI")?;
+            if !location.starts_with("file:")
+                || !(location.ends_with(".rdfx") || location.ends_with(".ttl"))
+            {
+                return Err("only open local .rdfx or .ttl graph buffers are available".into());
+            }
+            let doc = self
+                .open
+                .get(&uri)
+                .ok_or_else(|| format!("open {location} to inspect graph evidence"))?;
+            Ok(Source::new(uri.as_str(), doc.analysis(&uri).source()))
+        };
+        match Engine::new(&program, &mut reader).run(None) {
+            Err(problem) => {
+                if let Some(span) = at(file, uri, &problem.site) {
+                    let mut hint = Insight::new(span, problem.message, Some(problem.code));
+                    for note in problem.notes.iter().take(12) {
+                        write!(hint.text, "\n{note}").unwrap()
+                    }
+                    items.push(hint);
+                }
+            }
+            Ok(report) => {
+                let mut editor = Editor {
+                    session: self,
+                    file,
+                    uri,
+                    items: &mut items,
+                };
+                editor.report(&program, &report);
+            }
+        }
+        items
+    }
+
+    pub(super) fn meaning(&self, req: Request) -> Response {
+        let params = &req.params;
+        let response = || -> Option<Value> {
+            let uri: Uri = serde_json::from_value(params["textDocument"]["uri"].clone()).ok()?;
+            let Some(doc) = self.open.get(&uri) else {
+                return Some(Value::Null);
+            };
+            if req.method == "textDocument/hover" {
+                let p: Position = serde_json::from_value(params["position"].clone()).ok()?;
+                let mut text = String::new();
+                for hint in doc
+                    .insights
+                    .iter()
+                    .filter(|i| i.span.start <= p && p < i.span.end)
+                    .take(32)
+                {
+                    for line in hint.text.lines() {
+                        writeln!(text, "    {line}").unwrap()
+                    }
+                    for (i, l) in hint.links.iter().enumerate() {
+                        if l.uri.as_str().starts_with("file:") {
+                            let line = l
+                                .span
+                                .map_or(String::new(), |s| format!("#L{}", s.start.line + 1));
+                            let url = l.uri.as_str().replace('>', "%3E");
+                            write!(text, " [Evidence {}](<{url}{line}>)", i + 1).unwrap();
+                        }
+                    }
+                    text.push_str("\n\n");
+                }
+                return Some(if text.is_empty() {
+                    Value::Null
+                } else {
+                    json!({"contents":{"kind":"markdown","value":text}})
+                });
+            }
+            let r: Range = serde_json::from_value(params["range"].clone()).ok()?;
+            let mut out = Vec::new();
+            for hint in doc
+                .insights
+                .iter()
+                .filter(|i| i.span.start <= r.end && r.start <= i.span.end)
+            {
+                for l in &hint.links {
+                    let action = json!({"title":format!("RDFx · {}",l.title),"command":"rdfx.openEvidence",
+                        "arguments":[{"uri":l.uri,"version":l.version,"range":l.span}]});
+                    if !out.contains(&action) {
+                        out.push(action)
+                    }
+                    if out.len() == 32 {
+                        return Some(Value::Array(out));
+                    }
+                }
+            }
+            Some(Value::Array(out))
+        };
+        match response() {
+            Some(result) => Response::new_ok(req.id, result),
+            None => Response::new_err(
+                req.id,
+                ErrorCode::InvalidParams as i32,
+                "invalid evidence request".into(),
+            ),
+        }
+    }
+}
+
+struct Editor<'a> {
+    file: &'a Analysis,
+    session: &'a Session,
+    uri: &'a Uri,
+    items: &'a mut Vec<Insight>,
+}
+
+impl Editor<'_> {
+    fn report(&mut self, program: &Program, report: &rdfx_runtime::program::Report) {
+        for (name, v) in &report.values {
+            let Some(id) = program.module(0).locals.get(name) else {
+                continue;
+            };
+            let b = program.binding(*id);
+            self.value(v, range(self.file, b.statement.text_range()));
+        }
+        let queries = program
+            .module(0)
+            .statements
+            .iter()
+            .filter(|n| !matches!(n.kind(), Kind::Fact | Kind::NamedGraph));
+        for (n, v) in queries.zip(&report.observations) {
+            self.value(v, range(self.file, n.text_range()));
+        }
+        for c in &report.checks {
+            if let Some(span) = at(self.file, self.uri, &c.site) {
+                self.check(c, span, &[])
+            }
+        }
+    }
+    fn check(&mut self, c: &Check, fallback: Range, candidate: &[Trace]) {
+        let span = at(self.file, self.uri, &c.site).unwrap_or(fallback);
+        let mut insight = Insight::new(
+            span,
+            format!(
+                "{} = {} · {} as {}\n{}",
+                c.variable,
+                c.value,
+                c.status.name(),
+                c.expected,
+                c.reason
+            ),
+            (c.status != Status::Established).then_some("E004"),
+        );
+        if let Some(trace) = &c.evidence {
+            insight = insight.proof(self.session, trace)
+        }
+        // Even an unknown type has a positive witness for the candidate.
+        for trace in candidate.iter().take(8) {
+            insight = insight.proof(self.session, trace);
+        }
+        if !self
+            .items
+            .iter()
+            .any(|i| i.span == insight.span && i.text == insight.text)
+        {
+            self.items.push(insight)
+        }
+    }
+    fn value(&mut self, v: &Output, span: Range) {
+        match v {
+            Output::Snapshot(view) => {
+                for (f, t) in view
+                    .inferred()
+                    .filter(|(f, _)| {
+                        f.triple[1].text() == "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+                    })
+                    .take(32)
+                {
+                    self.items.push(
+                        Insight::new(
+                            span,
+                            format!("Inferred {} as {}", f.triple[0].text(), f.triple[2].text()),
+                            None,
+                        )
+                        .proof(self.session, &t),
+                    );
+                }
+            }
+            Output::Check(c) => self.check(c, span, &[]),
+            Output::Rows(r) => {
+                let mut shown = std::collections::HashSet::new();
+                let mut established = 0usize;
+                let mut issues = 0usize;
+                r.visit_bodies(|step| {
+                    let Step::Body {
+                        checks,
+                        derivations,
+                        ..
+                    } = step
+                    else {
+                        return;
+                    };
+                    for c in checks {
+                        let positive = c.status == Status::Established;
+                        if (positive && established >= 32)
+                            || (!positive && issues >= 128)
+                            || !shown.insert((
+                                &c.site,
+                                &c.value,
+                                &c.expected,
+                                &c.snapshot,
+                                c.status.name(),
+                            ))
+                        {
+                            continue;
+                        }
+                        if positive {
+                            established += 1;
+                            self.check(c, span, &[]);
+                        } else {
+                            issues += 1;
+                            self.check(c, span, derivations);
+                        }
+                    }
+                });
+            }
+            Output::Validation(r) => {
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "SHACL · {} targets · {} violations",
+                        r.targets.len(),
+                        r.results.len()
+                    ),
+                    None,
+                ));
+                for issue in r.results.iter().take(128) {
+                    let path = issue.path_text.as_deref().unwrap_or("");
+                    let msg = format!(
+                        "{} {} · {} · {}",
+                        issue.focus.text(),
+                        path,
+                        issue.component,
+                        issue.message
+                    );
+                    self.items.push(
+                        Insight::new(span, msg, Some("V004"))
+                            .proof(self.session, &issue.source)
+                            .proof(self.session, &issue.evidence),
+                    );
+                }
+            }
+            Output::Explanation { rows, key, .. } => {
+                if let Some(proofs) = rows.keys.get(key) {
+                    for step in proofs.iter().take(8).flatten() {
+                        if let Step::Body { derivations, .. } = step.as_ref() {
+                            let mut hint = Insight::new(span, "Supporting assertions", None);
+                            for t in derivations {
+                                hint = hint.proof(self.session, t)
+                            }
+                            self.items.push(hint);
+                        }
+                    }
+                }
+            }
+            Output::List(values) => {
+                for item in values.iter().take(32) {
+                    self.value(item, span)
+                }
+            }
+            _ => (),
+        }
+    }
+}

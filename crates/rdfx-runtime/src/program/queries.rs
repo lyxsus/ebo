@@ -1,10 +1,10 @@
 use super::{Engine, Env, Value, calls::Args};
+use crate::reason::Regime;
 use crate::{
     algebra::Operator,
     view::{Data, View},
 };
 use oxrdf::GraphName;
-use rdfx_core::Profile;
 use rdfx_modules::Result;
 use rdfx_syntax::{Kind, Node};
 use std::{collections::BTreeSet, rc::Rc};
@@ -23,6 +23,89 @@ impl Engine<'_> {
                 .error(self.module_of(env.instance), node, "P001", text)
         };
         match name {
+            "validate" | "conforms" | "equivalent" => {
+                if name == "equivalent"
+                    && (pos[2].kind() != Kind::Reference
+                        || pos[2].first_token().unwrap().text() != "simpleEntailment")
+                {
+                    return Err(self.error(
+                        env,
+                        &pos[2],
+                        "I003",
+                        "only simpleEntailment equivalence is implemented",
+                    ));
+                }
+                let a = self.view_arg(env, &pos[0])?;
+                let b = self.view_arg(env, &pos[1])?;
+                if name == "equivalent" {
+                    return crate::entailment::equivalent(&a, &b)
+                        .map(Value::Bool)
+                        .map_err(|f| self.fault(env, node, f));
+                }
+                let report =
+                    crate::validation::validate(&a, &b).map_err(|f| self.fault(env, node, f))?;
+                if name == "validate" {
+                    if let Some(first) = report.results.first() {
+                        let summary = match report.results.len() {
+                            1 => "1 violation".to_owned(),
+                            n => format!("{n} violations. First finding"),
+                        };
+                        let mut problem = self.error(
+                            env,
+                            node,
+                            "V004",
+                            format!("{summary} · {} · {}", first.focus.text(), first.message),
+                        );
+                        problem.notes.push(format!(
+                            "{} from {}{}. Omit --checked to inspect all findings.",
+                            first.component,
+                            first.shape.text(),
+                            first
+                                .path_text
+                                .as_ref()
+                                .map_or(String::new(), |p| format!(" on {p}"))
+                        ));
+                        self.unmet(problem)?;
+                    }
+                    Ok(Value::Validation(Rc::new(report)))
+                } else {
+                    Ok(Value::Bool(report.conforms()))
+                }
+            }
+            "asserted" | "canonicalize" => {
+                let Value::Snapshot(view) = self.eval(env, &pos[0])? else {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "P001",
+                        format!("{name} expects a snapshot"),
+                    ));
+                };
+                if name == "asserted" {
+                    return Ok(Value::Graph(Rc::new(view.asserted())));
+                }
+                view.canonicalize()
+                    .map(|v| Value::Snapshot(Rc::new(v)))
+                    .map_err(|f| self.fault(env, node, f))
+            }
+            "reportGraph" => {
+                let Value::Validation(r) = self.eval(env, &pos[0])? else {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "P001",
+                        "reportGraph requires a validation report",
+                    ));
+                };
+                let dataset = r.as_dataset().map_err(|f| self.fault(env, node, f))?;
+                Ok(self.own_graph(
+                    env,
+                    Data::new(
+                        format!("validation of {} against {}", r.view, r.shapes),
+                        dataset,
+                    ),
+                ))
+            }
             "load" => {
                 let Value::String(path) = self.eval(env, &pos[0])? else {
                     return Err(self.error(env, node, "R003", "load requires a local path"));
@@ -52,7 +135,7 @@ impl Engine<'_> {
                 }
                 Ok(self.own_graph(env, data))
             }
-            "snapshot" => self.snapshot(env, node, args),
+            "snapshot" | "materialize" => self.snapshot(env, node, args),
             "remove" => {
                 let (Value::Snapshot(view), Value::Graph(delta)) =
                     (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?)
@@ -66,7 +149,7 @@ impl Engine<'_> {
                 };
                 let data = view
                     .data
-                    .difference(&delta)
+                    .remove(&view.name, &delta)
                     .map_err(|e| self.error(env, node, "P001", e))?;
                 View::new(
                     Rc::new(data),
@@ -74,8 +157,33 @@ impl Engine<'_> {
                     view.name.clone(),
                     view.complete.clone(),
                 )
+                .and_then(|v| {
+                    if view.is_canonical() {
+                        v.canonicalize()
+                    } else {
+                        Ok(v)
+                    }
+                })
                 .map(|v| Value::Snapshot(Rc::new(v)))
-                .map_err(|e| self.error(env, node, "P001", e))
+                .map_err(|e| self.fault(env, node, e))
+            }
+            "checkTypes" if pos.len() == 3 => {
+                let view = self.view_arg(env, &pos[0])?;
+                let value = self.eval(env, &pos[1])?;
+                let ty = self.type_expr(env, &pos[2])?;
+                let check = ty
+                    .check(
+                        Some(&view),
+                        value.as_ground().as_ref(),
+                        value.kind(),
+                        "value",
+                        self.site(env, &pos[2]),
+                    )
+                    .map_err(|f| self.fault(env, node, f))?;
+                if check.status != crate::types::Status::Established {
+                    self.unmet(self.error(env, &pos[2], "E004", check.reason.clone()))?;
+                }
+                Ok(Value::Check(Rc::new(check)))
             }
             "match" | "checkTypes" => {
                 let (Value::Snapshot(view), Value::Pattern(pattern)) =
@@ -88,9 +196,44 @@ impl Engine<'_> {
                         format!("{name} requires a snapshot and pattern"),
                     ));
                 };
-                view.evaluate(&pattern)
-                    .map(|rows| Value::Rows(Rc::new(rows)))
-                    .map_err(|e| self.error(env, node, "P001", e))
+                let rows = view
+                    .evaluate(&pattern)
+                    .map_err(|f| self.fault(env, node, f))?;
+                if self.evidence.failure.is_none() {
+                    let unproven = rows.unproven();
+                    if let Some(first) = unproven.first() {
+                        let mut err = self.error(
+                            env,
+                            node,
+                            "E004",
+                            format!(
+                                "{} unmet output promise{}. {} · {}",
+                                unproven.len(),
+                                if unproven.len() == 1 { "" } else { "s" },
+                                first.variable,
+                                first.reason
+                            ),
+                        );
+                        err.notes.push(format!(
+                            "annotation at {}. Omit --checked to inspect candidates.",
+                            first.site
+                        ));
+                        self.unmet(err)?;
+                    }
+                    if rows
+                        .rejected
+                        .values()
+                        .any(crate::algebra::Reason::incomplete)
+                    {
+                        self.unmet(self.error(
+                            env,
+                            node,
+                            "P004",
+                            "incomplete anti-join input. Inspect the unresolved keys",
+                        ))?;
+                    }
+                }
+                Ok(Value::Rows(Rc::new(rows)))
             }
             "project" => {
                 let cols = pos[1..]
@@ -163,18 +306,38 @@ impl Engine<'_> {
         }
     }
 
+    pub(super) fn view_arg(&mut self, env: &Env, node: &Node) -> Result<Rc<View>> {
+        match self.eval(env, node)? {
+            Value::Snapshot(v) => Ok(v),
+            Value::Graph(d) => View::new(d, Regime::None, GraphName::DefaultGraph, BTreeSet::new())
+                .map(Rc::new)
+                .map_err(|f| self.fault(env, node, f)),
+            other => Err(self.error(
+                env,
+                node,
+                "P001",
+                format!("expected a graph or snapshot, got {}", other.kind()),
+            )),
+        }
+    }
+
     fn snapshot(&mut self, env: &Env, node: &Node, args: &Args) -> Result<Value> {
-        let profile = match args.named.get("infer") {
-            None => Profile::None,
-            Some(n) if n.kind() == Kind::Reference && n.first_token().unwrap().text() == "none" => {
-                Profile::None
-            }
-            Some(n)
-                if n.kind() == Kind::Reference && n.first_token().unwrap().text() == "subclass" =>
-            {
-                Profile::Subclass
-            }
-            Some(n) => return Err(self.error(env, n, "P001", "infer expects none or subclass")),
+        let profile = match args.positional.get(1).or_else(|| args.named.get("infer")) {
+            None => Regime::None,
+            Some(n) => match (n.kind(), n.first_token().unwrap().text()) {
+                (Kind::Reference, "none") => Regime::None,
+                (Kind::Reference, "subclass") => Regime::Subclass,
+                (Kind::Reference, "rdfs" | "rdfsClosure") => Regime::Rdfs,
+                (Kind::Reference, "owlRL") => Regime::OwlRl,
+                _ => {
+                    return Err(self.error(
+                        env,
+                        n,
+                        "P001",
+                        "infer expects none, subclass, rdfsClosure or owlRL",
+                    ));
+                }
+            },
         };
         let mut graph = GraphName::DefaultGraph;
         if let Some(n) = args.named.get("named") {
@@ -200,7 +363,7 @@ impl Engine<'_> {
         };
         View::new(data, profile, graph, complete)
             .map(|v| Value::Snapshot(Rc::new(v)))
-            .map_err(|e| self.error(env, node, "P001", e))
+            .map_err(|e| self.fault(env, node, e))
     }
 
     fn column(&self, env: &Env, n: &Node) -> Result<String> {

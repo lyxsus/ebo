@@ -66,7 +66,7 @@ def graphs(name):
         return graph
 
     for definition in program.find_data("definition"):
-        head, expr = definition.children
+        head, *_, expr = definition.children
         if isinstance(expr, Tree) and expr.data in ("graph_value", "union"):
             result[str(head.children[0])] = build(expr)
     return result

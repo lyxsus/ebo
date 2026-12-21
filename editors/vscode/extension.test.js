@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const { resolve } = require("node:path");
 const test = require("node:test");
-const { serverOptions } = require("./extension");
+const { serverOptions, clientOptions } = require("./extension");
 const { contributes } = require("./package.json");
 
 test("RDFx activates for .rdfx with a machine-scoped executable", () => {
@@ -45,4 +45,19 @@ test("configured server formats an unsaved document over stdio", () => {
   assert.deepEqual(frames[1].params.diagnostics, []);
   assert.equal(frames[2].result[0].newText, "bo: Person. # note\n");
   assert.equal(frames[3].id, 3);
+});
+
+test("graph evidence requires both an explicit user choice and workspace trust", () => {
+  const settings = contributes.configuration.properties["rdfx.graphAccess"];
+  assert.equal(settings.default, "off");
+  assert.equal(settings.scope, "machine");
+  for (const [mode, trusted, enabled] of [
+    [settings.default, true, false],
+    ["openDocuments", false, false],
+    ["openDocuments", true, true],
+  ]) {
+    const options = clientOptions(mode, trusted);
+    assert.equal(options.documentSelector.some((d) => d.pattern === "**/*.ttl"), enabled);
+    assert.equal(options.initializationOptions.graphAccess, enabled ? "openDocuments" : "off");
+  }
 });

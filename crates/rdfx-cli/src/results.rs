@@ -1,4 +1,4 @@
-//! M3 renders named observations alongside explicit why/whyNot requests.
+//! Render named observations alongside explicit why/whyNot requests.
 //! Keys remain small. Expand complete proof assignments only on demand.
 use crate::write_stdout;
 use rdfx_modules::Program;
@@ -6,9 +6,14 @@ use rdfx_runtime::{
     Ground,
     algebra::{Proof, Reason, Step},
     program::{Report, Value},
+    reason::{Basis, Trace},
+    types::{Check, Status},
 };
 use serde_json::{Value as Json, json};
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt::Write,
+};
 
 fn key(row: &[Ground]) -> Vec<&str> {
     row.iter().map(Ground::text).collect()
@@ -21,17 +26,42 @@ fn grouped(items: &BTreeMap<Ground, Vec<Proof>>) -> Vec<Json> {
         .collect()
 }
 
+fn trace(t: &Trace) -> Json {
+    let steps:Vec<_>=t.steps().into_iter().map(|(id,f)|{
+        let triple=key(&f.triple);
+        match &f.basis {
+            Basis::Asserted(a)=>json!({"id":id,"triple":triple,"rule":"asserted",
+                "origins":a.origins.iter().map(|o|json!({"source":o.source.as_ref(),"events":o.events,
+                    "ranges":o.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()
+                })).collect::<Vec<_>>()}),
+            Basis::Derived{rule,premises}=>json!({"id":id,"triple":triple,"rule":rule,"premises":premises}),
+        }
+    }).collect();
+    json!({"roots":t.roots(),"steps":steps})
+}
+
+fn type_check(c: &Check) -> Json {
+    json!({"kind":"typeCheck","column":c.variable,"value":c.value,"expected":c.expected,"site":c.site,
+    "snapshot":c.snapshot,"status":c.status.name(),"reason":c.reason,"evidence":c.evidence.as_ref().map(trace)})
+}
+
+fn obligation(o: &rdfx_runtime::algebra::Obligation) -> Json {
+    json!({"column":o.variable,"value":o.value.text(),"class":o.class,"status":o.status.name(),"reason":o.reason,"site":o.site})
+}
+
 fn evidence(proofs: &[Proof]) -> Vec<Vec<Json>> {
     proofs.iter().map(|proof| proof.iter().map(|step| match step.as_ref() {
-        Step::Body{site,snapshot,terms,paths,unproven} => json!({
+        Step::Body{site,snapshot,terms,paths,derivations,checks,unproven} => json!({
             "kind":"body","site":site,"snapshot":snapshot.as_ref(),
             "bindings":terms.iter().map(|(var,v)|(var,v.text())).collect::<BTreeMap<_,_>>(),
+            "derivations":derivations.iter().map(trace).collect::<Vec<_>>(),
             "paths":paths.iter().map(|path|path.iter().map(|a|key(&a.triple)).collect::<Vec<_>>()).collect::<Vec<_>>(),
             "origins":paths.iter().map(|path|path.iter().map(|a|json!({
                 "events":a.events,
                 "ranges":a.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()
             })).collect::<Vec<_>>()).collect::<Vec<_>>(),
-            "unproven":unproven.iter().map(|o|json!({"column":o.variable,"value":o.value.text(),"class":o.class.as_str()})).collect::<Vec<_>>()
+            "checks":checks.iter().map(type_check).collect::<Vec<_>>(),
+            "unproven":unproven.iter().map(obligation).collect::<Vec<_>>()
         }),
         Step::Group{column,required,groups} => json!({"kind":"atLeast","column":column,
             "required":required,"count":groups.len(),"groups":grouped(groups)}),
@@ -82,14 +112,35 @@ fn json_value(value: &Value) -> Json {
         }
         Value::Snapshot(v) => {
             json!({"kind":"snapshot","source":v.data.source,"graph":v.name.to_string(),
-            "infer":format!("{:?}",v.profile).to_lowercase(),"complete":v.complete.iter().map(|i|i.as_str()).collect::<Vec<_>>()})
+            "infer":v.profile.name(),"canonical":v.is_canonical(),"triples":v.facts().len(),"complete":v.complete.iter().map(|i|i.as_str()).collect::<Vec<_>>()})
         }
         Value::Pattern(plan) => json!({"kind":"pattern","columns":plan.columns}),
+        Value::Type(t) => json!({"kind":"type","expression":t.to_string()}),
+        Value::Check(c) => type_check(c),
+        Value::Validation(r) => json!({
+            "kind":"validation","conforms":r.conforms(),"view":r.view,"shapes":r.shapes,
+            "targets":r.targets.iter().map(|t|json!({
+                "shape":t.shape.text(),"focus":t.focus.text(),"conforms":t.conforms,
+                "selection":trace(&t.selection),"evidence":trace(&t.evidence)
+            })).collect::<Vec<_>>(),
+            "results":r.results.iter().map(|v|json!({
+                "code":"V004","focus":v.focus.text(),"sourceShape":v.shape.text(),
+                "path":v.path.as_ref().map(Ground::text),"pathText":v.path_text,
+                "component":v.component,"severity":v.severity.text(),"message":v.message,"messages":key(&v.messages),
+                "value":v.value.as_ref().map(Ground::text),"values":key(&v.values),
+                "parameter":v.parameter.text(),"count":v.count,"source":trace(&v.source),
+                "evidence":trace(&v.evidence),
+                "branches":v.branches.iter().map(|b|json!({
+                    "shape":b.shape.text(),"value":b.value.text(),"conforms":b.conforms,
+                    "evidence":trace(&b.evidence),"problems":b.problems
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>()
+        }),
         Value::Rows(rows) => json!({
             "kind":"rows","columns":rows.columns,
             "keys":rows.keys.keys().map(|k|key(k)).collect::<Vec<_>>(),
             "witness_count":rows.witness_count(),
-            "unproven":rows.unproven().into_iter().map(|o|json!({"column":o.variable,"value":o.value.text(),"class":o.class.as_str()})).collect::<Vec<_>>(),
+            "unproven":rows.unproven().into_iter().map(obligation).collect::<Vec<_>>(),
             "rejected":rows.rejected.iter().map(|(k,r)|json!({"key":key(k),"reason":reason(r)})).collect::<Vec<_>>()
         }),
         Value::Explanation {
@@ -110,11 +161,30 @@ struct Render<'a> {
 }
 
 impl Render<'_> {
-    fn term<'a>(&self, g: &'a Ground) -> &'a str {
-        self.base
-            .and_then(|p| g.text().strip_prefix(p))
+    fn short(&self, name: &str) -> String {
+        if let Some(local) = self
+            .base
+            .and_then(|p| name.strip_prefix(p))
             .filter(|s| !s.is_empty())
-            .unwrap_or(g.text())
+        {
+            return local.to_owned();
+        }
+        for (prefix, ns) in [
+            ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+            ("rdfs", "http://www.w3.org/2000/01/rdf-schema#"),
+            ("owl", "http://www.w3.org/2002/07/owl#"),
+            ("sh", "http://www.w3.org/ns/shacl#"),
+            ("xsd", "http://www.w3.org/2001/XMLSchema#"),
+        ] {
+            if let Some(local) = name.strip_prefix(ns) {
+                return format!("{prefix}::{local}");
+            }
+        }
+        name.to_owned()
+    }
+
+    fn term(&self, g: &Ground) -> String {
+        self.short(g.text())
     }
 
     fn bindings(&self, columns: &[String], k: &[Ground]) -> String {
@@ -126,6 +196,40 @@ impl Render<'_> {
             .join(", ")
     }
 
+    fn derivation(&self, text: &mut String, t: &Trace, indent: &str) {
+        self.derivations(text, [t], indent);
+    }
+
+    // Fact numbers are local to one body evaluation in one snapshot.
+    fn derivations<'t>(
+        &self,
+        text: &mut String,
+        traces: impl IntoIterator<Item = &'t Trace>,
+        indent: &str,
+    ) {
+        let mut seen = HashSet::new();
+        for (id, f) in traces.into_iter().flat_map(Trace::steps) {
+            if !seen.insert(id) {
+                continue;
+            }
+            let [s, p, o] = &f.triple;
+            write!(
+                text,
+                "{indent}#{id} {} {} {}.",
+                self.term(s),
+                self.term(p),
+                self.term(o)
+            )
+            .unwrap();
+            match &f.basis {
+                Basis::Asserted(_) => text.push_str(" asserted\n"),
+                Basis::Derived { rule, premises } => {
+                    writeln!(text, " {rule} from {premises:?}").unwrap()
+                }
+            }
+        }
+    }
+
     fn proofs(&self, text: &mut String, proofs: &[Proof], indent: &str) {
         for (index, proof) in proofs.iter().enumerate() {
             if proofs.len() > 1 {
@@ -135,8 +239,8 @@ impl Render<'_> {
                 match step.as_ref() {
                     Step::Body {
                         terms,
-                        paths,
-                        unproven,
+                        derivations,
+                        checks,
                         ..
                     } => {
                         let terms = terms
@@ -145,24 +249,16 @@ impl Render<'_> {
                             .collect::<Vec<_>>()
                             .join(", ");
                         writeln!(text, "{indent}  {terms}").unwrap();
-                        for assertion in paths.iter().flatten() {
-                            let t = &assertion.triple;
-                            writeln!(
-                                text,
-                                "{indent}    {} {} {}.",
-                                self.term(&t[0]),
-                                self.term(&t[1]),
-                                self.term(&t[2])
-                            )
-                            .unwrap();
-                        }
-                        for o in unproven {
-                            writeln!(
-                                text,
-                                "{indent}  no evidence for {} as {}",
-                                o.variable, o.class
-                            )
-                            .unwrap();
+                        let nested = format!("{indent}    ");
+                        self.derivations(
+                            text,
+                            derivations
+                                .iter()
+                                .chain(checks.iter().filter_map(|c| c.evidence.as_ref())),
+                            &nested,
+                        );
+                        for check in checks {
+                            self.decision(text, check, &nested);
                         }
                     }
                     Step::Group {
@@ -198,8 +294,119 @@ impl Render<'_> {
         }
     }
 
+    fn decision(&self, text: &mut String, c: &Check, indent: &str) {
+        write!(
+            text,
+            "{indent}{} = {} · {} as {}",
+            c.variable,
+            self.short(&c.value),
+            c.status.name(),
+            self.short(&c.expected),
+        )
+        .unwrap();
+        if c.status != Status::Established {
+            write!(text, " · {}", c.reason).unwrap();
+        }
+        if let Some(t) = &c.evidence
+            && !t.roots().is_empty()
+        {
+            write!(text, " from {:?}", t.roots()).unwrap();
+        }
+        text.push('\n');
+    }
+
+    fn check(&self, text: &mut String, c: &Check, indent: &str) {
+        self.decision(text, c, indent);
+        if let Some(e) = &c.evidence {
+            self.derivation(text, e, &format!("{indent}  "));
+        }
+    }
+
     fn describe(&self, text: &mut String, name: &str, value: &Value) {
         match value {
+            Value::Type(t) => writeln!(text, "{name} = {t}").unwrap(),
+            Value::Check(c) => self.check(text, c, ""),
+            Value::Validation(report) => {
+                writeln!(
+                    text,
+                    "{name} · {} · {} target{} · {} violation{}",
+                    if report.conforms() {
+                        "conforms"
+                    } else {
+                        "does not conform"
+                    },
+                    report.targets.len(),
+                    if report.targets.len() == 1 { "" } else { "s" },
+                    report.results.len(),
+                    if report.results.len() == 1 { "" } else { "s" }
+                )
+                .unwrap();
+                for t in &report.targets {
+                    writeln!(
+                        text,
+                        "  {} · {} · {}",
+                        self.term(&t.focus),
+                        self.term(&t.shape),
+                        if t.conforms { "pass" } else { "fail" }
+                    )
+                    .unwrap();
+                    // Policy and data traces can use the same fact numbers.
+                    text.push_str("    selected by policy\n");
+                    self.derivation(text, &t.selection, "      ");
+                    if !t.evidence.roots().is_empty() {
+                        text.push_str("    data evidence\n");
+                        self.derivation(text, &t.evidence, "      ");
+                    }
+                }
+                for v in &report.results {
+                    let component = v.component.rsplit('#').next().unwrap();
+                    let path = match &v.path {
+                        Some(Ground::Iri(i)) => format!(" {}", self.short(i.as_str())),
+                        Some(_) => format!(" {}", v.path_text.as_deref().unwrap_or("")),
+                        None => String::new(),
+                    };
+                    writeln!(
+                        text,
+                        "  [V004] {}{path} · {component} · {} · {}",
+                        self.term(&v.focus),
+                        self.term(&v.severity),
+                        v.message
+                    )
+                    .unwrap();
+                    if let Some(value) = &v.value {
+                        writeln!(text, "    affected value · {}", self.term(value)).unwrap();
+                    }
+                    if !v.values.is_empty() && (v.value.is_none() || v.values.len() > 1) {
+                        writeln!(
+                            text,
+                            "    values · {}",
+                            v.values
+                                .iter()
+                                .map(|n| self.term(n))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                        .unwrap();
+                    }
+                    writeln!(text, "    shape · {}", self.term(&v.shape)).unwrap();
+                    self.derivation(text, &v.source, "      ");
+                    for b in &v.branches {
+                        writeln!(
+                            text,
+                            "    {} · {} · {}",
+                            self.term(&b.value),
+                            self.term(&b.shape),
+                            if b.conforms {
+                                "pass".to_owned()
+                            } else {
+                                b.problems.join(", ")
+                            }
+                        )
+                        .unwrap();
+                        self.derivation(text, &b.evidence, "      ");
+                    }
+                }
+            }
             Value::Rows(rows) => {
                 writeln!(
                     text,
@@ -220,10 +427,11 @@ impl Render<'_> {
                 for o in rows.unproven() {
                     writeln!(
                         text,
-                        "  no evidence for {} = {} as {}",
+                        "  {} = {} · {} · {}",
                         o.variable,
                         self.term(&o.value),
-                        o.class
+                        o.status.name(),
+                        o.reason
                     )
                     .unwrap();
                 }
@@ -303,7 +511,14 @@ impl Render<'_> {
                 g.dataset.blank_count()
             )
             .unwrap(),
-            Value::Snapshot(v) => writeln!(text, "{name} · {} · {:?}", v.name, v.profile).unwrap(),
+            Value::Snapshot(v) => writeln!(
+                text,
+                "{name} · {} · {} · {} triples",
+                v.name,
+                v.profile.name(),
+                v.facts().len()
+            )
+            .unwrap(),
             _ => writeln!(text, "{name} = {}", json_value(value)).unwrap(),
         }
     }
@@ -320,6 +535,7 @@ fn incomplete(value: &Value) -> bool {
 
 fn unproven(v: &Value) -> bool {
     match v {
+        Value::Check(c) => c.status != Status::Established,
         Value::Rows(r) => !r.unproven().is_empty(),
         Value::Explanation { rows, .. } => !rows.unproven().is_empty(),
         Value::List(vs) => vs.iter().any(unproven),
@@ -335,7 +551,11 @@ pub fn emit(program: &Program, report: &Report, json: bool) -> Result<bool, Stri
             .map(|(name, v)| (name, json_value(v)))
             .collect();
         let observations: Vec<_> = report.observations.iter().map(json_value).collect();
-        format!("{}\n", json!({"values":values,"observations":observations}))
+        let mut doc = json!({"values":values,"observations":observations});
+        if !report.checks.is_empty() {
+            doc["checks"] = Json::Array(report.checks.iter().map(type_check).collect())
+        }
+        format!("{doc}\n")
     } else {
         let mut text = String::new();
         let render = Render {
@@ -343,6 +563,9 @@ pub fn emit(program: &Program, report: &Report, json: bool) -> Result<bool, Stri
         };
         for (name, v) in &report.values {
             render.describe(&mut text, name, v);
+        }
+        for check in &report.checks {
+            render.check(&mut text, check, "");
         }
         for v in &report.observations {
             render.describe(&mut text, "result", v);
@@ -352,7 +575,9 @@ pub fn emit(program: &Program, report: &Report, json: bool) -> Result<bool, Stri
     write_stdout(&text)?;
     let mut checked = true;
     if report.values.iter().any(|(_, v)| unproven(v)) || report.observations.iter().any(unproven) {
-        eprintln!("[E004] some output type promises have no evidence in this snapshot");
+        eprintln!(
+            "[E004] type promises remain unknown or refuted in this snapshot. Check the selected view and supporting facts."
+        );
         checked = false;
     }
     if report.values.iter().any(|(_, v)| incomplete(v))

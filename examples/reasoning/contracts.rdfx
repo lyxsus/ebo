@@ -1,0 +1,20 @@
+# The same promise can check a value, a call and a pattern column.
+:: = <https://example.org/review/>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+g = graph {
+    Fellow rdfs::subClassOf Researcher.
+    employer rdfs::range Company.
+    bo: Fellow { employer lab; email "bo@example.org" }.
+}.
+ctx = snapshot(g, infer: rdfsClosure).
+Employed = Researcher & { employer: Company+; email: String? }.
+reviewer: at(ctx, Employed) = bo.
+pick(v: Snapshot, x: at(v, Researcher)): IRI = x.
+chosen = pick(ctx, reviewer).
+jobs = pattern(?r: Employed) {
+    ?r employer ?where.
+}.
+rows = checkTypes(ctx, jobs).
+checkTypes(ctx, chosen, Employed | Retired).
+why(rows, r: bo).
+# Expect established promises, with a range proof for lab and a subclass proof for Bo.

@@ -101,7 +101,11 @@ class ExampleTests(unittest.TestCase):
                 head = call.children[0]
                 if isinstance(head, Tree) and head.data == "ref" and literal(head) == "load":
                     target = path.parent / json.loads(str(call.children[1]))
-                    expected = "data.rdfx" if path.name == "dataset.rdfx" else "review.ttl"
+                    expected = {
+                        "dataset.rdfx": "data.rdfx",
+                        "reports.rdfx": "data.rdfx",
+                        "scoped.rdfx": "data/ontology.rdfx",
+                    }.get(path.name, "review.ttl")
                     self.assertEqual(target.resolve(), (ROOT / expected).resolve())
                     self.assertTrue(target.is_file())
 

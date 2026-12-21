@@ -11,6 +11,30 @@ pub(super) struct Args {
     pub named: BTreeMap<String, Node>,
 }
 
+/// Positional arity and allowed labels for each native operation. Explanation
+/// keys are resolved against the row schema at evaluation time.
+pub(crate) fn builtin_signature(
+    name: &str,
+    positional: usize,
+) -> Option<(usize, &'static [&'static str])> {
+    Some(match name {
+        "instantiate" | "vocabulary" | "mergeExports" | "load" | "intersectAll" => (1, &[]),
+        "checkTypes" if positional == 3 => (3, &[]),
+        "sameInstance" | "isomorphic" | "moduleOf" | "candidates" | "remove" | "match"
+        | "checkTypes" | "map" => (2, &[]),
+        "snapshot" => (1, &["infer", "named", "complete"]),
+        "materialize" => (2, &["named", "complete"]),
+        "validate" | "conforms" => (2, &[]),
+        "reportGraph" | "asserted" | "canonicalize" => (1, &[]),
+        "equivalent" => (3, &[]),
+        "atLeast" => (2, &["by", "distinct"]),
+        "project" => (positional.max(1), &[]),
+        "concat" => (positional, &[]),
+        "why" | "whyNot" => (1, &[]),
+        _ => return None,
+    })
+}
+
 impl Engine<'_> {
     fn arguments(&self, env: &Env, node: &Node) -> Result<(Node, Args)> {
         let mut children = node.children();
@@ -53,8 +77,12 @@ impl Engine<'_> {
     /// unused functions and calls through a parameter remain demand driven.
     pub(super) fn preflight(&self, env: &Env) -> Result<()> {
         let entry = self.program.module(0);
-        for &id in entry.locals.values() {
-            self.check_annotation(id)?;
+        if let Some((_, problem)) = crate::static_check::analyze(self.program)
+            .diagnostics
+            .into_iter()
+            .find(|(site, _)| site.module == 0)
+        {
+            return Err(problem);
         }
         for root in entry.statements.iter().cloned().chain(
             self.program
@@ -81,34 +109,26 @@ impl Engine<'_> {
     }
 
     fn check_builtin(&self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<()> {
-        let (n, labels): (usize, &[&str]) = match name {
-            "instantiate" | "vocabulary" | "mergeExports" | "load" | "intersectAll" => (1, &[]),
-            "sameInstance" | "isomorphic" | "moduleOf" | "candidates" | "remove" | "match"
-            | "checkTypes" | "map" => (2, &[]),
-            "snapshot" => (1, &["infer", "named", "complete"]),
-            "atLeast" => (2, &["by", "distinct"]),
-            "project" if args.positional.is_empty() => {
-                return Err(self.error(env, node, "P001", "project needs a pattern or rows"));
-            }
-            "project" | "concat" => (args.positional.len(), &[]),
-            "why" | "whyNot" if args.positional.len() == 1 => return Ok(()),
-            "why" | "whyNot" => {
-                return Err(self.error(
+        let Some((n, labels)) = builtin_signature(name, args.positional.len()) else {
+            return Err(self.error(
+                env,
+                node,
+                "R001",
+                format!("unknown function or unsupported call {name}"),
+            ));
+        };
+        if matches!(name, "why" | "whyNot") {
+            return if args.positional.len() == 1 {
+                Ok(())
+            } else {
+                Err(self.error(
                     env,
                     node,
                     "R003",
                     "expected rows followed by a labelled key",
-                ));
-            }
-            _ => {
-                return Err(self.error(
-                    env,
-                    node,
-                    "R001",
-                    format!("unknown function or unsupported call {name}"),
-                ));
-            }
-        };
+                ))
+            };
+        }
         self.signature(env, node, args, n, labels)
     }
 
@@ -139,16 +159,12 @@ impl Engine<'_> {
             .filter(|n| n.kind() == Kind::Parameters)
             .count()
             != 1
-            || b.annotation().is_some()
-            || params
-                .iter()
-                .any(|p| p.parent().unwrap().first_child().is_some())
         {
             return Err(self.program.error(
                 b.owner,
                 &b.statement,
                 "R001",
-                "M3 functions require a single unannotated parameter list",
+                "expected a single parameter list",
             ));
         }
         self.signature(env, node, &args, params.len(), &[])?;
@@ -157,12 +173,24 @@ impl Engine<'_> {
             ..Env::default()
         };
         for (param, arg) in params.iter().zip(&args.positional) {
-            frame
-                .locals
-                .insert(param.text().to_owned(), self.eval(env, arg)?);
+            let annotation = param.parent().unwrap().first_child();
+            let value = self.argument(env, arg, &frame, annotation.as_ref())?;
+            if let Some(ann) = annotation {
+                self.enforce(&frame, &ann, &value, param.text())
+                    .map_err(|mut e| {
+                        e.notes.push(format!("argument at {}", self.site(env, arg)));
+                        e
+                    })?;
+            }
+            frame.locals.insert(param.text().to_owned(), value);
         }
-        self.eval(&frame, &b.body().unwrap())
-            .map(|v| v.label(b.name.text()))
+        self.argument(&frame, &b.body().unwrap(), &frame, b.annotation().as_ref())
+            .and_then(|v| {
+                if let Some(ann) = b.annotation() {
+                    self.enforce(&frame, &ann, &v, b.name.text())?;
+                }
+                Ok(v.label(b.name.text()))
+            })
             .map_err(|mut e| {
                 e.notes.push(format!(
                     "calling {} at {}",

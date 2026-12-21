@@ -1,6 +1,9 @@
 //! Finite set-valued pattern operations. A key and its complete witnesses
 //! are deliberately separate. No private variable can join across a boundary.
-use crate::Ground;
+use crate::{
+    Ground,
+    types::{Check, Contract, Status, Type},
+};
 use rdfx_core::{Iri, Pattern};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -28,13 +31,24 @@ type Groups = BTreeMap<Ground, Vec<Proof>>;
 pub struct Obligation {
     pub variable: String,
     pub value: Ground,
-    pub class: Iri,
+    pub class: String,
+    pub status: Status,
+    pub site: String,
+    pub reason: String,
 }
 
 /// One distinct assertion with its original occurrences. Turtle has
 /// one-based event numbers and RDFx supplies UTF-8 source byte ranges.
 #[derive(Debug)]
+pub struct Origin {
+    pub source: Rc<str>,
+    pub events: Vec<usize>,
+    pub ranges: Vec<rdfx_syntax::TextRange>,
+}
+
+#[derive(Debug)]
 pub struct Assertion {
+    pub origins: Vec<Rc<Origin>>,
     pub triple: [Ground; 3],
     pub events: Vec<usize>,
     pub ranges: Vec<rdfx_syntax::TextRange>,
@@ -47,6 +61,8 @@ pub enum Step {
         snapshot: Rc<str>,
         terms: BTreeMap<String, Ground>,
         paths: Vec<Vec<Rc<Assertion>>>,
+        derivations: Vec<crate::reason::Trace>,
+        checks: Vec<Check>,
         unproven: Vec<Obligation>,
     },
     Group {
@@ -103,6 +119,7 @@ pub(crate) enum Operation {
     Leaf {
         pattern: Pattern,
         site: String,
+        contracts: Vec<Contract>,
     },
     Project(Plan, Vec<usize>),
     Combine(Operator, Plan, Plan),
@@ -151,11 +168,29 @@ fn schema(op: Operator, left: &[String], right: &[String]) -> Result<Vec<String>
 
 impl Plan {
     pub fn leaf(pattern: Pattern, site: String) -> Self {
+        let contracts = pattern
+            .columns()
+            .iter()
+            .filter_map(|c| {
+                Some(Contract {
+                    slot: c.slot.value,
+                    site: site.clone(),
+                    ty: Type::Class(c.hint.as_ref()?.value.clone()),
+                })
+            })
+            .collect();
+        Self::typed_leaf(pattern, site, contracts)
+    }
+    pub(crate) fn typed_leaf(pattern: Pattern, site: String, contracts: Vec<Contract>) -> Self {
         let columns = pattern.names().map(String::from).collect();
         Self {
             columns,
             label: site.clone(),
-            op: Rc::new(Operation::Leaf { pattern, site }),
+            op: Rc::new(Operation::Leaf {
+                pattern,
+                site,
+                contracts,
+            }),
         }
     }
     pub fn project(self, columns: Vec<String>) -> Result<Self, String> {
@@ -227,21 +262,31 @@ impl Rows {
     /// Grouping and projection hide columns, never their obligations.
     pub fn unproven(&self) -> BTreeSet<&Obligation> {
         let mut out = BTreeSet::new();
+        self.visit_bodies(|step| {
+            if let Step::Body { unproven, .. } = step {
+                out.extend(unproven);
+            }
+        });
+        out
+    }
+
+    /// Visit the supporting body steps once, including witnesses under a
+    /// grouping. Keeps a check alongside the atoms that produced its value.
+    pub fn visit_bodies<'a>(&'a self, mut visit: impl FnMut(&'a Step)) {
         let mut seen = std::collections::HashSet::new();
-        let mut todo: Vec<_> = self.keys.values().collect();
+        let mut todo: Vec<_> = self.keys.values().rev().collect();
         while let Some(proofs) = todo.pop() {
             for step in proofs.iter().flatten() {
                 if !seen.insert(Rc::as_ptr(step)) {
                     continue;
                 }
                 match step.as_ref() {
-                    Step::Body { unproven, .. } => out.extend(unproven),
+                    Step::Body { .. } => visit(step.as_ref()),
                     Step::Group { groups, .. } => todo.extend(groups.values()),
                     Step::Absent { .. } => (),
                 }
             }
         }
-        out
     }
 
     pub fn reason(&self, key: &[Ground]) -> Option<&Reason> {

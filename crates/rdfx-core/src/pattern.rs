@@ -23,7 +23,24 @@ impl Scope {
 /// and captures, while this pass owns the local slots and atom order.
 pub fn lower_pattern(
     node: &Node,
+    resolve: impl FnMut(&Node) -> Result<Located<Ground>>,
+) -> Result<Pattern> {
+    lower(node, resolve, true)
+}
+
+/// Lower the relational body and output slots. The linked evaluator
+/// compiles its expression-valued contracts in their lexical scope.
+pub fn lower_body(
+    node: &Node,
+    resolve: impl FnMut(&Node) -> Result<Located<Ground>>,
+) -> Result<Pattern> {
+    lower(node, resolve, false)
+}
+
+fn lower(
+    node: &Node,
     mut resolve: impl FnMut(&Node) -> Result<Located<Ground>>,
+    class_hints: bool,
 ) -> Result<Pattern> {
     if node.kind() != Kind::Pattern {
         return Err(error(node, "R001", "expected a pattern literal"));
@@ -57,6 +74,7 @@ pub fn lower_pattern(
                 };
                 let hint = child
                     .first_child()
+                    .filter(|_| class_hints)
                     .map(|annotation| {
                         iri(&annotation, resolve(&annotation.first_child().unwrap())?)
                     })

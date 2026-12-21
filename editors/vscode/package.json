@@ -1,7 +1,7 @@
 {
   "name": "rdfx",
   "displayName": "RDFx",
-  "description": "RDFx syntax diagnostics, document symbols and formatting from the Rust language server.",
+  "description": "RDFx type checks, graph evidence, validation, navigation and formatting from the Rust language server.",
   "publisher": "lyxsus",
   "version": "0.1.0",
   "private": true,
@@ -20,6 +20,13 @@
     "configuration": {
       "title": "RDFx",
       "properties": {
+        "rdfx.graphAccess": {
+          "type": "string",
+          "default": "off",
+          "enum": ["off", "openDocuments"],
+          "scope": "machine",
+          "description": "Evaluate RDFx using open RDFx and Turtle buffers in trusted workspaces for graph diagnostics, hovers and evidence links. Reload after changing this setting."
+        },
         "rdfx.serverPath": {
           "type": "string",
           "default": "rdfx",

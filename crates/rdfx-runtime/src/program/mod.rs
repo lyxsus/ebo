@@ -1,9 +1,11 @@
 //! Demand-driven evaluation of linked modules. A session owns its instances,
 //! lexical environments and graph revisions. Only the entry has observations.
 mod calls;
+pub(crate) use calls::builtin_signature;
 mod expr;
 mod names;
 mod queries;
+mod typing;
 
 use crate::{
     Ground,
@@ -50,6 +52,9 @@ pub enum Value {
     Snapshot(Rc<View>),
     Pattern(Plan),
     Rows(Rc<Rows>),
+    Validation(Rc<crate::validation::Report>),
+    Type(crate::types::Type),
+    Check(Rc<crate::types::Check>),
     Explanation {
         negative: bool,
         rows: Rc<Rows>,
@@ -75,6 +80,9 @@ impl Value {
             Self::Snapshot(_) => "snapshot",
             Self::Pattern(_) => "pattern",
             Self::Rows(_) => "rows",
+            Self::Validation(_) => "validation report",
+            Self::Type(_) => "type",
+            Self::Check(_) => "type check",
             Self::Explanation { .. } => "explanation",
         }
     }
@@ -86,7 +94,7 @@ impl Value {
         self
     }
 
-    fn as_ground(&self) -> Option<Ground> {
+    pub(crate) fn as_ground(&self) -> Option<Ground> {
         match self {
             Self::Iri(i) => Some(Ground::Iri(i.clone())),
             Self::Term(t) => Some(t.clone()),
@@ -101,6 +109,7 @@ impl Value {
 }
 
 pub struct Report {
+    pub checks: Vec<crate::types::Check>,
     pub values: Vec<(String, Value)>,
     pub observations: Vec<Value>,
 }
@@ -111,15 +120,50 @@ struct Env {
     locals: BTreeMap<String, Value>,
 }
 
+// Keep the evidence of a forced binding with its value. A later selection
+// may reach a cached declaration through several aliases or in checked mode.
+#[derive(Default)]
+struct Evidence {
+    checks: BTreeMap<usize, Rc<crate::types::Check>>,
+    failure: Option<Rc<Problem>>,
+}
+
+impl Evidence {
+    fn include(&mut self, source: &Self, strict: bool) -> Result<()> {
+        if let Some(err) = &source.failure {
+            if strict {
+                return Err(err.as_ref().clone());
+            }
+            self.failure.get_or_insert_with(|| err.clone());
+        }
+        for (&id, check) in &source.checks {
+            self.checks.entry(id).or_insert_with(|| check.clone());
+        }
+        Ok(())
+    }
+
+    fn report(&self) -> Vec<crate::types::Check> {
+        self.checks.values().map(|c| c.as_ref().clone()).collect()
+    }
+}
+
+struct Cached {
+    value: Value,
+    evidence: Evidence,
+}
+
 pub struct Engine<'p> {
     program: &'p Program,
     read: &'p mut Reader<'p>,
     instances: Vec<ModuleId>,
-    cache: HashMap<(Instance, BindingId), Value>,
+    cache: HashMap<(Instance, BindingId), Cached>,
     active: Vec<(Instance, BindingId)>,
     graph_inputs: HashMap<String, String>,
     graph_scope: usize,
+    evidence: Evidence,
+    next_check: usize,
     depth: usize,
+    strict: bool,
 }
 
 impl<'p> Engine<'p> {
@@ -132,7 +176,10 @@ impl<'p> Engine<'p> {
             active: Vec::new(),
             graph_inputs: HashMap::new(),
             graph_scope: 0,
+            evidence: Evidence::default(),
+            next_check: 0,
             depth: 0,
+            strict: false,
         }
     }
 
@@ -162,6 +209,12 @@ impl<'p> Engine<'p> {
             .error(self.module_of(env.instance), node, code, message)
     }
 
+    fn fault(&self, env: &Env, node: &Node, f: crate::reason::Fault) -> Problem {
+        let mut p = self.error(env, node, f.code, f.message);
+        p.notes = f.notes;
+        p
+    }
+
     fn site(&self, env: &Env, node: &Node) -> String {
         self.program
             .module(self.module_of(env.instance))
@@ -181,13 +234,35 @@ impl<'p> Engine<'p> {
         Ok(value)
     }
 
+    /// Require every evaluated promise and explicit validation to succeed
+    /// before a result escapes, including results consumed by another call.
+    pub fn run_checked(&mut self, select: Option<&str>) -> Result<Report> {
+        self.strict = true;
+        let result = self.run(select);
+        self.strict = false;
+        result
+    }
+
+    fn unmet(&mut self, failure: Problem) -> Result<()> {
+        if self.strict {
+            return Err(failure);
+        }
+        self.evidence
+            .failure
+            .get_or_insert_with(|| Rc::new(failure));
+        Ok(())
+    }
+
     pub fn run(&mut self, select: Option<&str>) -> Result<Report> {
+        self.evidence = Evidence::default();
         let mut report = Report {
+            checks: Vec::new(),
             values: Vec::new(),
             observations: Vec::new(),
         };
         if let Some(name) = select {
             report.values.push((name.into(), self.select(name)?));
+            report.checks = self.evidence.report();
             return Ok(report);
         }
         let env = Env::default();
@@ -212,6 +287,7 @@ impl<'p> Engine<'p> {
                 .observations
                 .push(self.graph(&env, &entry.parse.root())?);
         }
+        report.checks = self.evidence.report();
         Ok(report)
     }
 

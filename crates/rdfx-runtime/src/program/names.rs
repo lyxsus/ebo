@@ -6,21 +6,11 @@ use rdfx_syntax::{Kind, Node};
 use std::{collections::BTreeSet, rc::Rc, sync::Arc};
 
 impl Engine<'_> {
-    pub(super) fn check_annotation(&self, id: BindingId) -> Result<()> {
-        let b = self.program.binding(id);
-        if b.kind == KindOfBinding::Value
-            && let Some(annotation) = b.annotation()
-        {
-            return Err(self.program.error(b.owner,&annotation,"R001",
-                "M3 checks pattern output hints only. An annotated value requires the extended type checker"));
-        }
-        Ok(())
-    }
-
     pub(super) fn force(&mut self, instance: Instance, id: BindingId) -> Result<Value> {
         let key = (instance, id);
-        if let Some(v) = self.cache.get(&key) {
-            return Ok(v.clone());
+        if let Some(entry) = self.cache.get(&key) {
+            self.evidence.include(&entry.evidence, self.strict)?;
+            return Ok(entry.value.clone());
         }
         let b = self.program.binding(id);
         if let Some(start) = self.active.iter().position(|k| k == &key) {
@@ -39,12 +29,20 @@ impl Engine<'_> {
             }
             return Err(problem);
         }
-        self.check_annotation(id)?;
         self.active.push(key);
+        let parent = std::mem::take(&mut self.evidence);
         let result = self.initialize(instance, id);
+        let evidence = std::mem::replace(&mut self.evidence, parent);
         self.active.pop();
         let value = result?.label(b.name.text());
-        self.cache.insert(key, value.clone());
+        self.evidence.include(&evidence, self.strict)?;
+        self.cache.insert(
+            key,
+            super::Cached {
+                value: value.clone(),
+                evidence,
+            },
+        );
         Ok(value)
     }
 
@@ -97,7 +95,14 @@ impl Engine<'_> {
             KindOfBinding::Module(dep) => Ok(Value::Module(dep)),
             KindOfBinding::Function => Ok(Value::Function(instance, id)),
             KindOfBinding::Selective(_) => unreachable!("selective import has a forwarding edge"),
-            KindOfBinding::Value => self.eval(&env, &b.body().unwrap()),
+            KindOfBinding::Value => {
+                let value =
+                    self.argument(&env, &b.body().unwrap(), &env, b.annotation().as_ref())?;
+                if let Some(ann) = b.annotation() {
+                    self.enforce(&env, &ann, &value, name)?;
+                }
+                Ok(value)
+            }
         }
     }
 
@@ -334,6 +339,9 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Function(a, x), Value::Function(b, y)) => a == b && x == y,
         (Value::Graph(a), Value::Graph(b)) => Rc::ptr_eq(a, b),
         (Value::Rows(a), Value::Rows(b)) => Rc::ptr_eq(a, b),
+        (Value::Validation(a), Value::Validation(b)) => Rc::ptr_eq(a, b),
+        (Value::Type(a), Value::Type(b)) => a == b,
+        (Value::Check(a), Value::Check(b)) => Rc::ptr_eq(a, b),
         (Value::Pattern(a), Value::Pattern(b)) => Rc::ptr_eq(&a.op, &b.op),
         (Value::Snapshot(a), Value::Snapshot(b)) => Rc::ptr_eq(a, b),
         (Value::List(a), Value::List(b)) => {

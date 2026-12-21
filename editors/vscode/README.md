@@ -3,9 +3,8 @@
 This local extension opens `.rdfx` files in RDFx language mode. It starts
 `rdfx lsp` over stdio for file and untitled buffers. The Rust server supplies
 syntax diagnostics, the legacy namespace warning, document symbols, formatting,
-completion, definitions, references and rename. It resolves imports among open
-buffers only. It cannot read the disk, fetch a module or run a program on behalf
-of a document.
+completion, definitions, references, rename and static type checks. It
+resolves imports among open buffers only. Graph access is off by default.
 
 ## Run from the checkout
 
@@ -36,6 +35,25 @@ completion after `lib::`. Rename edits statically resolved lexical names in
 the connected open files. It declines changes that risk capture, ambiguity,
 dynamic lookup, RDF term identity or implicit joins. Closed files are outside
 the edit, so open all relevant clients before renaming an export.
+
+## Inspect graph evidence
+
+Open [contracts.rdfx](../../examples/reasoning/contracts.rdfx). Hover a
+definition to see the signature and value kind. Graph-dependent promises
+are marked deferred. To inspect graph evidence in a trusted workspace,
+set `"rdfx.graphAccess": "openDocuments"` in **User Settings** and reload
+the window. This setting is machine-scoped. Other LSP clients can send
+`{"graphAccess":"openDocuments"}` in initialization options.
+
+Open [targets.rdfx](../../examples/reasoning/targets.rdfx). Hover the second
+`validate` to inspect the range rule and missing email. An evidence action
+jumps to the assertion or shape. The client checks the document version
+before following the action. Turtle sources link to the open document with
+parser event numbers. For [hints.rdfx](../../examples/queries/hints.rdfx)
+open [review.ttl](../../examples/review.ttl) alongside the program.
+Only open local `.rdfx` and `.ttl` buffers supply graph data. Closing or
+editing a dependency recomputes diagnostics. There is no disk or network
+fallback. See [contracts and diagnostic codes](../../docs/reasoning.md).
 
 The [headless test](extension.test.js) checks the language registration and
 sends a formatting request through the configured server command. It runs

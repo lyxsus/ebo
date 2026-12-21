@@ -13,16 +13,35 @@ function serverOptions(command) {
 
 let client;
 
-async function activate() {
+function clientOptions(graphAccess, trusted) {
+  const enabled = trusted && graphAccess === "openDocuments";
+  const documentSelector = [
+    { language: "rdfx", scheme: "file" },
+    { language: "rdfx", scheme: "untitled" },
+  ];
+  if (enabled) documentSelector.push({ scheme: "file", pattern: "**/*.ttl" });
+  return {
+    documentSelector,
+    initializationOptions: { graphAccess: enabled ? "openDocuments" : "off" },
+  };
+}
+
+async function activate(context) {
   const vscode = require("vscode");
   const { LanguageClient } = require("vscode-languageclient/node");
-  const command = vscode.workspace.getConfiguration("rdfx").get("serverPath", "rdfx");
-  client = new LanguageClient("rdfx", "RDFx", serverOptions(command), {
-    documentSelector: [
-      { language: "rdfx", scheme: "file" },
-      { language: "rdfx", scheme: "untitled" },
-    ],
-  });
+  const config = vscode.workspace.getConfiguration("rdfx");
+  const command = config.get("serverPath", "rdfx");
+  const options = clientOptions(config.get("graphAccess"), vscode.workspace.isTrusted);
+  context.subscriptions.push(vscode.commands.registerCommand("rdfx.openEvidence", async (link) => {
+    const source = vscode.workspace.textDocuments.find((d) => d.uri.toString() === link?.uri);
+    if (!source || source.version !== link.version) {
+      return vscode.window.showInformationMessage("RDFx evidence changed. Request the proof again.");
+    }
+    const r = link.range;
+    const selection = r && new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
+    await vscode.window.showTextDocument(source, { selection: selection || undefined });
+  }));
+  client = new LanguageClient("rdfx", "RDFx", serverOptions(command), options);
   await client.start();
 }
 
@@ -31,4 +50,4 @@ async function deactivate() {
   client = undefined;
 }
 
-module.exports = { activate, deactivate, serverOptions };
+module.exports = { activate, deactivate, serverOptions, clientOptions };

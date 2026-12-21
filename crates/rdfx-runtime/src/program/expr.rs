@@ -3,7 +3,7 @@ use crate::{
     algebra::{Operator, Plan},
     view::Data,
 };
-use rdfx_core::{Located, lower_pattern};
+use rdfx_core::{Located, lower_body};
 use rdfx_data::Dataset;
 use rdfx_modules::{Result, string};
 use rdfx_syntax::{Diagnostic, Kind, Node};
@@ -83,9 +83,7 @@ impl Engine<'_> {
                     .text()
                     .parse::<i64>()
                     .map(Value::Integer)
-                    .map_err(|_| {
-                        self.error(env, node, "R001", "expected an integer within the M3 range")
-                    }),
+                    .map_err(|_| self.error(env, node, "R001", "expected a signed 64-bit integer")),
                 _ => string(node).map(Value::String).ok_or_else(|| {
                     self.error(
                         env,
@@ -102,9 +100,10 @@ impl Engine<'_> {
                 .map(Value::List),
             Kind::Group => self.eval(env, &node.first_child().unwrap()),
             Kind::Graph => self.graph(env, &node.first_child().unwrap()),
+            Kind::Structure => self.type_expr(env, node).map(Value::Type),
             Kind::Pattern => {
                 let mut problem = None;
-                let result = lower_pattern(node, |n| match self.constant(env, n) {
+                let result = lower_body(node, |n| match self.constant(env, n) {
                     Ok(value) => Ok(Located {
                         value,
                         range: n.text_range(),
@@ -127,7 +126,12 @@ impl Engine<'_> {
                             .diagnostic(d)
                     })
                 })?;
-                Ok(Value::Pattern(Plan::leaf(pattern, self.site(env, node))))
+                let contracts = self.contracts(env, node, &pattern)?;
+                Ok(Value::Pattern(Plan::typed_leaf(
+                    pattern,
+                    self.site(env, node),
+                    contracts,
+                )))
             }
             Kind::Call => self.call(env, node),
             Kind::Binary => {
@@ -136,6 +140,22 @@ impl Engine<'_> {
                     .filter_map(|e| e.into_token())
                     .find(|t| !matches!(t.kind(), Kind::Space | Kind::Comment))
                     .unwrap();
+                if op.kind() == Kind::Arrow
+                    || (matches!(op.kind(), Kind::Amp | Kind::Pipe)
+                        && node
+                            .children()
+                            .any(|part| self.primitive(env, &part).is_some()))
+                {
+                    return self.type_expr(env, node).map(Value::Type);
+                }
+                if op.text() == "<:" {
+                    let a = self.type_expr(env, &node.first_child().unwrap())?;
+                    let b = self.type_expr(env, &node.last_child().unwrap())?;
+                    return a
+                        .subtype(&b)
+                        .map(Value::Bool)
+                        .map_err(|f| self.fault(env, node, f));
+                }
                 let left = self.eval(env, &node.first_child().unwrap())?;
                 let right = self.eval(env, &node.last_child().unwrap())?;
                 let invalid = || {
@@ -170,6 +190,20 @@ impl Engine<'_> {
                 };
                 let err = |text| self.error(env, node, "P001", text);
                 match (&left, &right) {
+                    (Value::Type(_) | Value::Iri(_), Value::Type(_) | Value::Iri(_))
+                        if operator != Operator::Minus =>
+                    {
+                        let a = self.as_type(env, node, left)?.into();
+                        let b = self.as_type(env, node, right)?.into();
+                        let ty = if operator == Operator::Union {
+                            crate::types::Type::Either(a, b)
+                        } else {
+                            crate::types::Type::Both(a, b)
+                        };
+                        ty.bounded()
+                            .map(Value::Type)
+                            .map_err(|f| self.fault(env, node, f))
+                    }
                     (Value::Pattern(l), Value::Pattern(r)) => l
                         .clone()
                         .combine(operator, r.clone())
@@ -179,6 +213,9 @@ impl Engine<'_> {
                         .combine(operator, r)
                         .map(|v| Value::Rows(Rc::new(v)))
                         .map_err(err),
+                    (Value::Graph(l), Value::Graph(r)) if operator == Operator::Union => {
+                        l.union(r).map(|v| Value::Graph(Rc::new(v))).map_err(err)
+                    }
                     (Value::Graph(l), Value::Graph(r)) if operator == Operator::Minus => l
                         .difference(r)
                         .map(|v| Value::Graph(Rc::new(v)))
@@ -190,7 +227,7 @@ impl Engine<'_> {
                 env,
                 node,
                 "R001",
-                format!("unsupported M3 expression {:?}", node.kind()),
+                format!("unsupported expression {:?}", node.kind()),
             )),
         }
     }

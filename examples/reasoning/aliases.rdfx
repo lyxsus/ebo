@@ -16,3 +16,6 @@ raw = [passes(a), passes(b)].
 inferred = [passes(closed(a)), passes(closed(b))].
 edited = [passes(closed(dropWest(a))), passes(closed(dropWest(b)))].
 # Expect [true,false], [false,false], [true,false]. Rebuild from assertions.
+# Projecting equivalent IRIs is an explicit change to what a count observes.
+canonical = [passes(canonicalize(closed(a))), passes(canonicalize(closed(b)))].
+# Expect [true,true]. The original snapshots still expose west and lab.

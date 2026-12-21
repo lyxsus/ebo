@@ -560,6 +560,7 @@ dependencies = [
  "lsp-types",
  "rdfx-analysis",
  "rdfx-modules",
+ "rdfx-runtime",
  "rdfx-syntax",
  "serde_json",
  "url",

@@ -137,7 +137,7 @@ test only under a specified view.
 | `Fellow <: Researcher` | Ask about inclusion in a declared theory |
 | `Fellow rdfs::subClassOf Researcher.` | Assert a schema triple |
 
-**M1 output policy.** A hint never inserts a triple or silently
+**Output policy in [M1](../README.md#what-runs-in-m1) and [M4](reasoning.md).** A hint never inserts a triple or silently
 removes a row. Preserve every candidate in an inspection result with unmet
 obligations. Release a result as fully checked only after all applicable
 promises have evidence. An unhinted expression has no such promise. In
@@ -326,8 +326,8 @@ Only the host may commit an action against the current authorized view.
 
 ### 5. Keep later theories behind the same questions
 
-A later SHACL validator must name its target view and preserve focus node,
-path, component and evidence. In [targets](../examples/reasoning/targets.rdfx),
+The [M4 validator](reasoning.md#validation-support-table) names its target
+view and preserves focus node, path, component and evidence. In [targets](../examples/reasoning/targets.rdfx),
 range inference creates a focus node. In [aliases](../examples/reasoning/aliases.rdfx),
 two equal OWL RL materializations diverge after retracting an assertion.
 In [anonymous](../examples/reasoning/anonymous.rdfx), collapsing blank nodes

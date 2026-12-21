@@ -7,7 +7,7 @@ use oxrdf::{NamedNode, Term};
 use rdfx_syntax::TextRange;
 use std::{collections::BTreeMap, sync::Arc};
 
-pub use pattern::lower_pattern;
+pub use pattern::{lower_body, lower_pattern};
 pub use resolve::prepare;
 pub use vocabulary::Vocabularies;
 

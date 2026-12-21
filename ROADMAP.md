@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M3 run in Rust.** Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M4 run in Rust.** See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -19,7 +19,8 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M1 · Explained query | [Rust execution](README.md#first-program), proof replay, [differential tests](conformance/compare_evaluator.py) and offline editor server | One local IRI graph and positive fixed-predicate patterns |
 | M2 · Lossless data | [Rust datasets](docs/data.md), [interchange checks](conformance/compare_datasets.py), [formatter](crates/rdfx-syntax/tests/formatter.rs) and [VS Code client](editors/vscode/README.md) | In-memory data profile 0.2 and standard RDF exports |
 | M3 · Modules and patterns | [Linker](crates/rdfx-modules/src/lib.rs), [pattern execution](crates/rdfx-runtime/src/algebra.rs), [CLI and editor checks](crates/rdfx-cli/tests/modules.rs), [independent comparisons](conformance/compare_modules.py) | Finite in-memory execution, explicit predicate completeness and open-buffer navigation |
-| M4 onward | Examples with expected observations and counterexamples | Extended inference, validation, database, solver, neural protocol and UI runtime remain planned |
+| M4 · Types, inference and validation | [Contracts and profiles](docs/reasoning.md), [runtime](crates/rdfx-runtime/tests/reasoning.rs), [CLI](crates/rdfx-cli/tests/reasoning.rs), [comparisons](conformance/compare_reasoning.py) | Explicit graph views, bounded RDFS, OWL RL and SHACL Core fragments |
+| M5 onward | Examples with expected observations and counterexamples | Database, solver, neural protocol and UI runtime remain planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -54,7 +55,7 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 - **M1** — `run` links atom paths and output obligations to their source ranges. `rdfx lsp` serves syntax diagnostics, lint warnings and document symbols. [Tests](crates/rdfx-cli/tests/lsp.rs) exercise edits, UTF-16 positions and stale versions. The server tests cover pending cancellation.
 - **M2** — `fmt` and LSP formatting share the comment-preserving [Rust formatter](crates/rdfx-syntax/src/format.rs). [Check idempotence and tree equality](compare_parsers.py). The [VS Code client](editors/vscode/README.md) launches the same server.
 - **M3** — `doc` renders linked signatures. The [server](crates/rdfx-lsp/src/navigation.rs) uses resolved scopes for completion, definitions, references and conservative rename. [Tests](crates/rdfx-cli/tests/lsp.rs) cover RDF identity, shadowing and sibling importers.
-- **M4** — show inferred types, unresolved obligations, validation reports and proof links in hover and code actions. Keep graph access opt-in. Give each diagnostic a stable code and a worked repair.
+- **M4** — `typecheck` and the [editor](crates/rdfx-lsp/src/semantics.rs) share graph-free analysis. [Opt-in graph access](editors/vscode/README.md#inspect-graph-evidence) adds inferred types, obligations, validation reports and proof links in hover and code actions. See [diagnostics and repairs](docs/reasoning.md#diagnostics-and-repairs).
 
 ## M1 · One explained query
 
@@ -106,7 +107,9 @@ M2 reads RDFx data directly. The M1 evaluator retains its IRI-only Turtle input.
 
 ## M4 · Types, inference and validation
 
-- Separate a type assertion in data, a condition in a match, a signature obligation and a SHACL target. Test the proposal to keep all candidates with diagnostics during inspection and require every promise for a fully checked result.
+**Implemented.** [Run the independent comparisons](conformance/README.md#m4-acceptance) or inspect [the support tables](docs/reasoning.md). The implementation uses the following acceptance criteria.
+
+- Separate a type assertion in data, a condition in a match, a signature obligation and a SHACL target. Keep all candidates with diagnostics during inspection and require every promise for a fully checked result.
 - Add declared RDFS domain, range and subclass support. Publish a support table for an OWL RL subset. Separate equality propagation from explicit alias canonicalization. Keep inconsistency distinct from a failed search.
 - Validate against a selected view. Start with target nodes, target classes, paths, counts and class membership. Add qualified counts and logical shapes. Preserve focus node, path, originating constraint and witness in reports. Compare to an independent SHACL implementation on the supported fragment.
 
@@ -172,7 +175,7 @@ RDFx programs, with explicit search limits and independently checked results.
 | M2 | Which RDF constructs and encodings are guaranteed lossless? | Shared blanks across two graphs and a quoted triple |
 | M3 | Top-level bindings are exported. Linking reads static imports under the explicit [project policy](docs/modules.md#where-sources-come-from). | Two aliases for one source and an unavailable URL |
 | M3 | Should qualification ever traverse RDF properties? | [Two cities](examples/names/traversal.rdfx) require explicit graph scope and cardinality |
-| M4 | What happens to an unproved output hint? | Cy has opted in but lacks class evidence |
+| M4 | Inspection keeps candidates with E004. `run --checked` withholds unproved results. | [Cy](examples/queries/hints.rdfx) has opted in but lacks class evidence |
 | M5 | What proof or trust policy can authorize a law? | Integer addition vs signed zero |
 | M6 | What is public evidence and what may a cache discard? | Delete one of two alternative supports |
 | M8 | Which precision, stochastic and gradient observations matter? | Two equal forward outputs with different backward rules |

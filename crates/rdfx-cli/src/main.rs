@@ -13,7 +13,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--select name] [--allow-network] <file>\n       rdfx <link|doc> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx lsp";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--select name] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx lsp";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -42,8 +42,8 @@ fn run() -> Result<bool, String> {
             println!("{USAGE}");
             return Ok(true);
         }
-        "check" | "tree" | "symbols" | "lint" | "fmt" | "run" | "link" | "doc" | "roundtrip"
-        | "export" => (),
+        "check" | "tree" | "symbols" | "lint" | "fmt" | "run" | "link" | "doc" | "typecheck"
+        | "roundtrip" | "export" => (),
         _ => return Err(USAGE.into()),
     }
     let data_only = matches!(command.as_str(), "roundtrip" | "export");
@@ -58,12 +58,14 @@ fn run() -> Result<bool, String> {
     let mut profile = None;
     let mut path = None;
     let mut json = false;
-    let modules = matches!(command.as_str(), "link" | "doc" | "run");
+    let modules = matches!(command.as_str(), "link" | "doc" | "typecheck" | "run");
     let mut network = false;
     let mut select = None;
+    let mut strict = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if modules && !json => json = true,
+            "--checked" if command == "run" && !strict => strict = true,
             "--allow-network" if modules && !network => network = true,
             "--select" if command == "run" && select.is_none() => {
                 select = Some(
@@ -140,10 +142,18 @@ fn run() -> Result<bool, String> {
     }
     match command.as_str() {
         "run" if ok && select.is_none() && modules::single_request(analysis) => {
-            return run::execute(&path, analysis, json);
+            return run::execute(&path, analysis, json, strict);
         }
-        "run" | "link" | "doc" if ok => {
-            return modules::execute(&command, &path, analysis, select.as_deref(), json, network);
+        "run" | "link" | "doc" | "typecheck" if ok => {
+            return modules::execute(
+                &command,
+                &path,
+                analysis,
+                select.as_deref(),
+                json,
+                network,
+                strict,
+            );
         }
         "roundtrip" | "export" if ok => return data::execute(&path, analysis, target, check),
         "fmt" if ok => {

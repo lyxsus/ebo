@@ -9,7 +9,7 @@ use serde_json::{Value, from_value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
 
-fn resolve(from: &str, path: &str) -> Option<String> {
+pub(super) fn resolve(from: &str, path: &str) -> Option<String> {
     Url::parse(from)
         .ok()?
         .join(path)
@@ -18,7 +18,7 @@ fn resolve(from: &str, path: &str) -> Option<String> {
 }
 
 impl Session {
-    fn linked(&self, entry: Source, clients: bool) -> Result<Program, String> {
+    pub(super) fn linked(&self, entry: Source, clients: bool) -> Result<Program, String> {
         let mut sources = Vec::new();
         if clients {
             // A rename initiated at an import use must also reach sibling

@@ -7,7 +7,7 @@ use std::{
     io::{self, Write},
 };
 
-pub fn execute(path: &str, analysis: &Analysis, json: bool) -> Result<bool, String> {
+pub fn execute(path: &str, analysis: &Analysis, json: bool, strict: bool) -> Result<bool, String> {
     let report = |d: &Diagnostic| diagnostic(path, analysis, d);
     let request = match analysis.prepare() {
         Ok(request) => request,
@@ -74,6 +74,9 @@ pub fn execute(path: &str, analysis: &Analysis, json: bool) -> Result<bool, Stri
                 ),
             })
         );
+    }
+    if strict && !result.unproven().is_empty() {
+        return Ok(false);
     }
     let mut stdout = io::stdout().lock();
     let written = if json {

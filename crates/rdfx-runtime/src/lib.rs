@@ -2,11 +2,17 @@
 //! M3 evaluates linked modules over explicitly selected dataset snapshots.
 //! Neither API supplies implicit graph or network authority.
 pub mod algebra;
+mod datatype;
+mod entailment;
 mod evidence;
 mod graph;
 mod inference;
 mod join;
 pub mod program;
+pub mod reason;
+pub mod static_check;
+pub mod types;
+pub mod validation;
 pub mod view;
 
 use graph::{Graph, Support};

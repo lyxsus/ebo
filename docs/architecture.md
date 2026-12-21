@@ -14,7 +14,7 @@ requires it. Keep the language implementation in this repository.
 | [rdfx-modules](../crates/rdfx-modules/src/lib.rs) | Source digests, lexical scopes, export propagation, origins and navigation | [Link tests](../crates/rdfx-modules/tests/link.rs) |
 | [rdfx-data](../crates/rdfx-data/src/lib.rs) | Dataset lowering, graph catalogue, blank scope, serialization and isomorphism | [Data tests](../crates/rdfx-data/tests/data.rs) |
 | [rdfx-analysis](../crates/rdfx-analysis/src/lib.rs) | Immutable file snapshots, cached parses, requests and datasets, outlines, lints and position conversion | [Database tests](../crates/rdfx-analysis/tests/database.rs) |
-| [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph views, patterns, typed matches, inference, policy evidence and module instances | [Review](../crates/rdfx-runtime/tests/review.rs) and [M3 tests](../crates/rdfx-runtime/tests/modules.rs) |
+| [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph views, patterns, typed matches, inference, policy evidence and module instances | [Review](../crates/rdfx-runtime/tests/review.rs), [modules](../crates/rdfx-runtime/tests/modules.rs) and [reasoning](../crates/rdfx-runtime/tests/reasoning.rs) |
 | [rdfx-lsp](../crates/rdfx-lsp/src/lib.rs) | Open-buffer navigation, diagnostics, document symbols and formatting | [Protocol test](../crates/rdfx-cli/tests/lsp.rs) |
 | [rdfx-cli](../crates/rdfx-cli/src/main.rs) | Project roots, local and pinned HTTPS imports, graph input, diagnostics and output | [CLI](../crates/rdfx-cli/tests/run.rs) and [module tests](../crates/rdfx-cli/tests/modules.rs) |
 
@@ -77,7 +77,9 @@ retains its own trace. Linking has no graph reader and forces no calls.
 
 The [engine](../crates/rdfx-runtime/src/program/mod.rs) takes a linked
 program and a separate graph reader. It caches forced bindings by module
-instance and declaration ID. An active binding stack identifies strict value
+instance and declaration ID. Cached values include their transitive checks
+and the first obstacle to checked publication. Repeated selections reuse the
+same graph and present only relevant evidence. An active binding stack identifies strict value
 cycles. A function receives evaluated positional arguments and resolves its
 body in the defining module. Explicit captures cross into a pattern as ground
 terms. The original syntax tree remains available to the editor.
@@ -95,6 +97,30 @@ joins until another condition decides the answer. See the
 reads `rdfx.json`, confines local dependencies to the root and verifies
 remote content against caller-supplied pins. A detached link can therefore
 serve both `doc` and `link` without evaluating a graph or top-level query.
+
+## M4 evidence and graph views
+
+[Static analysis](../crates/rdfx-runtime/src/static_check.rs) needs a linked
+program only. The CLI and language server can use it with no graph reader.
+It follows known signatures through the module graph and records checks
+that require runtime values or a specific graph. The evaluator enforces
+[contracts](../crates/rdfx-runtime/src/types.rs) on parameters and outputs
+in the declaration's scope. Pattern lowering allocates slots independently
+of the type expression on each column.
+
+A [view](../crates/rdfx-runtime/src/view.rs) seeds an immutable proof arena
+with the selected graph's asserted facts and their origins. The
+[rule engine](../crates/rdfx-runtime/src/reason/saturate.rs) drives indexed
+joins from a worklist. Each firing belongs to its latest premise. New facts
+point only to earlier facts. Matching, type checks and the
+[SHACL evaluator](../crates/rdfx-runtime/src/validation/evaluate.rs) share
+that index. A trace holds the arena and root IDs. Iterative postorder
+traversal recovers a proof even when the schema has cycles.
+
+Graph edits rebuild the closure. Canonical IRI projection uses another
+index over the same evidence. Validation keeps a separate shapes arena
+so each result can explain both the rule it checks and the observed
+data. Read the [M4 guide](reasoning.md) for profiles, budgets and diagnostics.
 
 ## Editor access
 
@@ -115,7 +141,11 @@ both definition and selection ranges. Others get a flat outline.
 in memory. Completion and definitions follow imports. References and rename
 also include open clients of the same export. A rename refuses ambiguous
 or dynamic uses, public join keys and potential changes to RDF identity.
-The server has no disk reader, graph reader, fetcher or execution command.
+[Type diagnostics and hover](../crates/rdfx-lsp/src/semantics.rs) default
+to static analysis. With explicit opt-in, evaluation may read open local
+RDFx or Turtle buffers only. Refresh on edits to any open dependency.
+Evidence actions carry the source version and, for RDFx, the exact range.
+There is no filesystem fallback, network fetcher or arbitrary execution command.
 
 ## Meaning and evidence
 
@@ -214,8 +244,8 @@ Retired. Track the requested observation when deciding which facts to fetch.
 
 ## Evolution of the engine
 
-1. Extend graph-scoped checks to the explicit RDFS, OWL and SHACL profiles.
-   Keep the current evaluators as references for their fragments.
+1. Extend the [profiles](reasoning.md) only with named rules and independent
+   comparisons. Keep the current evaluators as references for their fragments.
 2. Extend the file cache to track
    definition and import dependencies. Version dataset snapshots separately.
    Compare incremental execution against full recomputation after edits.

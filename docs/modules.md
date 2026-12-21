@@ -219,12 +219,12 @@ Ground literals and quoted triples preserve RDF term identity. Bind a blank
 through a variable. Nested variables in quoted terms, variable predicates
 and collection syntax inside a pattern remain outside this evaluator.
 
-The engine supports positive triple bodies and `infer: none` or
-`infer: subclass`. [Hints](../examples/queries/hints.rdfx) checks output
-promises separately from body membership. Ordinary value and function
-annotations are outside this profile. Forcing an annotated value or calling
-an annotated function reports R001. Full type checking, OWL, SHACL,
-recursive functions and numerical kernels remain on the [roadmap](../ROADMAP.md).
+[M4](reasoning.md) adds `infer: rdfsClosure` and `infer: owlRL` to the
+`none` and `subclass` profiles. [Hints](../examples/queries/hints.rdfx) checks
+output promises separately from body membership. Value and function
+annotations are enforced at use. `typecheck` links without evaluating a
+graph. `run --checked` gates publication of checked results.
+Recursive functions and numerical kernels remain on the [roadmap](../ROADMAP.md).
 The [namespace overview](../examples/names/overview.rdfx) can be linked and
 inspected. Executing its numerical calls needs a future host module.
 

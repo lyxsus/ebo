@@ -1,5 +1,6 @@
 //! Small, offline language server. Documents come exclusively from the client.
 mod navigation;
+mod semantics;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
@@ -28,6 +29,7 @@ fn range(analysis: &Analysis, range: TextRange) -> Range {
 struct Document {
     version: i32,
     database: Database,
+    insights: Vec<semantics::Insight>,
 }
 
 impl Document {
@@ -39,7 +41,7 @@ impl Document {
 
     fn diagnostics(&self, uri: &Uri) -> Notification {
         let file = self.analysis(uri);
-        let diagnostics: Vec<_> = file
+        let mut diagnostics: Vec<_> = file
             .parse
             .diagnostics
             .iter()
@@ -52,6 +54,14 @@ impl Document {
                 })
             })
             .collect();
+        if uri.as_str().ends_with(".ttl") {
+            diagnostics.clear()
+        }
+        diagnostics.extend(
+            self.insights
+                .iter()
+                .filter_map(semantics::Insight::diagnostic),
+        );
         Notification::new(
             "textDocument/publishDiagnostics".into(),
             json!({"uri":uri, "version":self.version, "diagnostics":diagnostics}),
@@ -65,6 +75,8 @@ struct Session {
     // would normalize to the same filesystem path.
     open: HashMap<Uri, Document>,
     hierarchical: bool,
+    graphs: bool,
+    refreshes: Vec<Notification>,
 }
 
 impl Session {
@@ -79,10 +91,11 @@ impl Session {
                 let file = Document {
                     version: doc.version,
                     database,
+                    insights: Vec::new(),
                 };
-                let reply = file.diagnostics(&doc.uri);
-                self.open.insert(doc.uri, file);
-                Some(reply)
+                self.open.insert(doc.uri.clone(), file);
+                self.refresh(&doc.uri);
+                Some(self.open[&doc.uri].diagnostics(&doc.uri))
             }
             "textDocument/didChange" => {
                 let change: DidChangeTextDocumentParams = from_value(event.params).ok()?;
@@ -96,7 +109,8 @@ impl Session {
                 let text = change.content_changes.into_iter().next_back()?.text;
                 file.database.set_source(id.uri.as_str(), text);
                 file.version = id.version;
-                Some(file.diagnostics(&id.uri))
+                self.refresh(&id.uri);
+                Some(self.open[&id.uri].diagnostics(&id.uri))
             }
             "textDocument/didClose" => {
                 let uri = from_value::<DidCloseTextDocumentParams>(event.params)
@@ -104,6 +118,7 @@ impl Session {
                     .text_document
                     .uri;
                 self.open.remove(&uri)?;
+                self.refresh(&uri);
                 Some(Notification::new(
                     "textDocument/publishDiagnostics".into(),
                     json!({"uri":uri, "diagnostics":[]}),
@@ -114,7 +129,16 @@ impl Session {
     }
 
     fn request(&self, req: Request) -> Response {
+        if req
+            .params
+            .pointer("/textDocument/uri")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.ends_with(".ttl"))
+        {
+            return Response::new_ok(req.id, Value::Null);
+        }
         let uri = match req.method.as_str() {
+            "textDocument/hover" | "textDocument/codeAction" => return self.meaning(req),
             "textDocument/definition"
             | "textDocument/references"
             | "textDocument/rename"
@@ -193,12 +217,18 @@ fn serve(connection: &Connection) -> Result<()> {
         "textDocumentSync":{"openClose":true, "change":TextDocumentSyncKind::FULL},
         "documentSymbolProvider":true,
         "documentFormattingProvider":true,
+        "hoverProvider":true,
+        "codeActionProvider":true,
         "definitionProvider":true,
         "referencesProvider":true,
         "renameProvider":true,
         "completionProvider":{"triggerCharacters":[":"]}
     }))?;
     let mut session = Session {
+        graphs: params
+            .pointer("/initializationOptions/graphAccess")
+            .and_then(Value::as_str)
+            == Some("openDocuments"),
         hierarchical: params
             .pointer("/capabilities/textDocument/documentSymbol/hierarchicalDocumentSymbolSupport")
             .and_then(Value::as_bool)
@@ -255,6 +285,9 @@ fn serve(connection: &Connection) -> Result<()> {
             _ => continue,
         };
         connection.sender.send(reply)?;
+        for n in session.refreshes.drain(..) {
+            connection.sender.send(n.into())?;
+        }
     }
     Err("language client disconnected before exit".into())
 }

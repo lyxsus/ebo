@@ -1,16 +1,25 @@
 use crate::{host::Host, results, write_stdout};
 use rdfx_analysis::Analysis;
 use rdfx_modules::{BindingId, KindOfBinding, Program};
-use rdfx_runtime::program::Engine;
+use rdfx_runtime::{program::Engine, types::Type};
 use serde_json::{Value, json};
 use std::fmt::Write;
 
 /// Keep the original single-request streaming output and diagnostics. The
 /// general entry also supports libraries, multiple observations and selectors.
 pub fn single_request(analysis: &Analysis) -> bool {
-    analysis
-        .prepare()
-        .is_ok_and(|request| !request.snapshot().resource.value.ends_with(".rdfx"))
+    analysis.prepare().is_ok_and(|request| {
+        !request.snapshot().resource.value.ends_with(".rdfx")
+            && request.pattern().columns().iter().all(|col| {
+                col.hint.as_ref().is_none_or(|hint| {
+                    // The streaming evaluator understands only nominal class hints.
+                    // Bare IRI is a primitive, while ::IRI names an RDF class.
+                    let name = &analysis.source()[hint.range];
+                    Type::primitive(name).is_none()
+                        && matches!(Type::named(hint.value.clone()), Ok(Type::Class(_)))
+                })
+            })
+    })
 }
 
 pub fn execute(
@@ -20,6 +29,7 @@ pub fn execute(
     select: Option<&str>,
     json: bool,
     network: bool,
+    strict: bool,
 ) -> Result<bool, String> {
     let (host, entry) = Host::open(path, analysis.source(), network)?;
     let program = match Program::link(entry, |from, req| host.import(from, req)) {
@@ -29,6 +39,9 @@ pub fn execute(
             return Ok(false);
         }
     };
+    if command == "typecheck" {
+        return typecheck(&program, json);
+    }
     if command != "run" {
         let text = if json {
             format!("{}\n", json!({"modules":summary(&program)}))
@@ -39,13 +52,62 @@ pub fn execute(
     }
     let mut reader = |from: &str, req: &str| host.graph(from, req);
     let mut engine = Engine::new(&program, &mut reader);
-    match engine.run(select) {
+    match if strict {
+        engine.run_checked(select)
+    } else {
+        engine.run(select)
+    } {
         Ok(report) => results::emit(&program, &report, json),
         Err(e) => {
             eprintln!("{e}");
             Ok(false)
         }
     }
+}
+
+fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
+    let result = rdfx_runtime::static_check::analyze(program);
+    let mut text = String::new();
+    let site = |s: &rdfx_modules::Site| program.module(s.module).source.site(s.range);
+    let ok = result.diagnostics.is_empty();
+    if json {
+        let types:Vec<_>=result.bindings.iter().map(|(id,sort)|json!({"site":program.site(*id),"binding":program.signature(*id),"type":sort})).collect();
+        let deferred: Vec<_> = result
+            .deferred
+            .iter()
+            .map(|(s, m)| json!({"site":site(s),"message":m}))
+            .collect();
+        let diagnostics: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|(_, d)| json!({"site":d.site,"code":d.code,"message":d.message}))
+            .collect();
+        writeln!(
+            text,
+            "{}",
+            json!({"ok":ok,"bindings":types,"deferred":deferred,"diagnostics":diagnostics})
+        )
+        .unwrap();
+    } else {
+        for (id, sort) in &result.bindings {
+            writeln!(text, "{} · {sort}", program.signature(*id)).unwrap();
+        }
+        for (s, msg) in &result.deferred {
+            writeln!(text, "{} · deferred · {msg}", site(s)).unwrap();
+        }
+        for (_, diag) in &result.diagnostics {
+            eprintln!("{diag}")
+        }
+        writeln!(
+            text,
+            "{} static errors · {} deferred checks",
+            result.diagnostics.len(),
+            result.deferred.len()
+        )
+        .unwrap();
+    }
+    write_stdout(&text)?;
+    Ok(ok)
 }
 
 fn category(program: &Program, id: BindingId) -> &'static str {

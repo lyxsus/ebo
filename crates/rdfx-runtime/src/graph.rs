@@ -23,7 +23,7 @@ impl Terms {
     pub fn intern(&mut self, node: NamedNode) -> Id {
         self.add(Ground::Iri(Arc::new(node)))
     }
-    fn add(&mut self, value: Ground) -> Id {
+    pub(crate) fn add(&mut self, value: Ground) -> Id {
         if let Some(&id) = self.ids.get(&value) {
             return id;
         }
@@ -51,6 +51,8 @@ impl Terms {
 
 pub(crate) enum Support {
     Asserted(Vec<usize>),
+    // A materialized view owns the arena with this fact and its premises.
+    Derived(usize),
     // Fixed class. Follow shared successor links from the asserted type.
     FromTarget { first: usize },
     // Variable class. Follow the final edge back to the preceding membership.

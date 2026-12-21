@@ -19,6 +19,7 @@ uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_datasets target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -49,6 +50,40 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M4 acceptance
+
+[compare_reasoning.py](compare_reasoning.py) invokes the Rust binary in
+another working directory. The Python libraries are test oracles only.
+Read the [supported profiles](../docs/reasoning.md) before interpreting
+the results.
+
+- Compare 12 validation decisions on five examples against pySHACL,
+  including raw, materialized and edited graphs. Also check the two
+  [inline evidence examples](../examples/reasoning/contracts.rdfx) against
+  the independent parser, source ranges and rule closures.
+- Toggle seven schema assertions on 128 Turtle inputs. Compare five
+  relations on the declared individuals and classes under each of two
+  profiles against RDFLib with OWL-RL. For each nonempty projection ask
+  `why` for one selected key. Replay the 816 traces in premise order.
+  Check asserted facts against the original graph. Test each derived fact
+  against a fresh closure of just its cited premises. This checks sufficiency,
+  leaving proof minimality and completeness outside the comparison.
+- Toggle seven groups of data facts on 128 inputs. Compare the multiset of
+  752 top-level SHACL findings with pySHACL using focus, component, path,
+  value, source shape and severity. The comparison abstracts blank labels.
+  [Rust tests](../crates/rdfx-runtime/tests/reasoning.rs) also query the
+  report graph and verify complex path structure, shape errors, alias
+  handling, disjoint counts, datatype checks and contradictory views.
+- Run 128 further combinations through a library that loads its own schema
+  and policy. Join each input graph to that schema, materialize OWL,
+  check every typed employee and validate through an imported function.
+  Compare all projected keys and 168 findings including a qualified count
+  over a two-step path that uses a transitive property.
+
+[CLI tests](../crates/rdfx-cli/tests/reasoning.rs) check inspection and
+checked publication separately. [LSP tests](../crates/rdfx-cli/tests/lsp.rs)
+cover graph opt-in, document edits, proof links and diagnostics.
 
 ## M3 acceptance
 

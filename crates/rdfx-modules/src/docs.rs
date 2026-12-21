@@ -6,6 +6,10 @@ impl Program {
     pub fn signature(&self, binding: BindingId) -> String {
         let b = self.binding(binding);
         let name = b.name.text();
+        let annotation = b
+            .annotation()
+            .map(|a| a.text().to_string())
+            .unwrap_or_default();
         match b.kind {
             KindOfBinding::Vocabulary => format!("{name}::"),
             KindOfBinding::Function => {
@@ -15,7 +19,7 @@ impl Program {
                     .filter(|n| n.kind() == Kind::Parameters)
                     .map(|p| p.text().to_string())
                     .collect();
-                format!("{name}{params}")
+                format!("{name}{params}{annotation}")
             }
             KindOfBinding::Value if b.body().is_some_and(|n| n.kind() == Kind::Pattern) => {
                 let cols: Vec<_> = b
@@ -25,9 +29,9 @@ impl Program {
                     .filter(|c| c.kind() == Kind::Output)
                     .map(|c| c.text().to_string())
                     .collect();
-                format!("{name} = pattern({})", cols.join(", "))
+                format!("{name}{annotation} = pattern({})", cols.join(", "))
             }
-            _ => name.to_owned(),
+            _ => format!("{name}{annotation}"),
         }
     }
 

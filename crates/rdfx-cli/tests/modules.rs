@@ -1,50 +1,9 @@
+mod common;
+use common::*;
 use rdfx_modules::content_id;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::{Command, Output},
-};
+use std::fs;
 use tempfile::tempdir;
-
-fn example(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(path)
-}
-fn invoke(dir: &Path, path: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rdfx"))
-        .current_dir(dir)
-        .args(args)
-        .arg(path)
-        .output()
-        .unwrap()
-}
-fn success(out: Output) -> String {
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(out.stderr.is_empty());
-    String::from_utf8(out.stdout).unwrap()
-}
-fn failure(out: Output, code: &str) -> String {
-    assert!(!out.status.success());
-    assert!(out.stdout.is_empty());
-    let err = String::from_utf8(out.stderr).unwrap();
-    assert!(err.contains(code), "expected {code} in {err}");
-    err
-}
-fn report(dir: &Path, path: &Path, args: &[&str]) -> Value {
-    serde_json::from_str(&success(invoke(dir, path, args))).unwrap()
-}
-fn put(dir: &Path, name: &str, text: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, text).unwrap();
-    path
-}
 
 #[test]
 fn review_examples_keep_answer_keys_and_explanations_separate() {
@@ -233,6 +192,7 @@ fn missing_evidence_exclusion_and_unknown_absence_are_observable() {
     let out = invoke(dir, &src, &["run", "--json"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("P004"));
+    failure(invoke(dir, &src, &["run", "--checked", "--json"]), "P004");
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["values"]["rows"]["keys"], json!([]));
     for (i, expected) in ["incomplete", "excluded", "missing_positive_evidence"]

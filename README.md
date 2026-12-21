@@ -1,11 +1,13 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
-and evaluates **composable patterns** over Turtle and RDFx graphs. Answers
-retain their witnesses and policy exclusions. It also ships an offline
+and evaluates **composable patterns** over Turtle and RDFx graphs. It checks
+type contracts, derives facts in explicit RDFS and OWL profiles, and validates
+a SHACL Core subset. Answers retain their witnesses, rule steps and policy
+exclusions. It also ships an offline
 frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
@@ -35,6 +37,9 @@ target/debug/rdfx link examples/queries/shortlist.rdfx
 target/debug/rdfx run examples/queries/witnesses.rdfx
 target/debug/rdfx run examples/queries/shortlist.rdfx
 target/debug/rdfx doc examples/queries/library.rdfx
+target/debug/rdfx typecheck examples/reasoning/contracts.rdfx
+target/debug/rdfx run --checked examples/reasoning/inference.rdfx
+target/debug/rdfx run --json examples/reasoning/targets.rdfx
 cargo run --locked -- check examples/review.rdfx
 cargo run --locked -- check --start dataset examples/data.rdfx
 cargo run --locked -- symbols examples/review.rdfx
@@ -46,8 +51,8 @@ echo 'namespace org "urn:org:".' | cargo run --locked -- lint -
 including comments and erroneous fragments. `symbols` lists complete top-level
 definitions with one-based positions. `lint` adds a warning for the legacy
 namespace spelling. These four commands accept a file or stdin (`-`) and
-never open graph dependencies. Only `run` evaluates an RDFx program.
-It requires a source file to scope local reads.
+never open graph dependencies. The `run` command evaluates a program from
+a source file so the host can scope local reads.
 
 ## Modules and pattern algebra
 
@@ -71,6 +76,34 @@ Use `link` to inspect dependencies, `doc` to print Markdown or
 All three accept `--json`. Network access defaults to off. Read the
 [M3 guide](docs/modules.md) for project roots, pinned imports, named
 graph selection, cycles, evidence and limits.
+
+## Types, inference and validation
+
+[Inference](examples/reasoning/inference.rdfx) starts with `lab employs bo`.
+An inverse property gives `bo employer lab`. A domain and subclass establish
+that Bo is a Researcher. `why` shows the premises for each step.
+
+```text
+staff = pattern(?who: Researcher, ?where: Organization) {
+    ?who employer ?where.
+    ?who: Researcher.
+}.
+ctx = snapshot(g, infer: owlRL).
+after = match(ctx, staff).
+why(after, who: bo, where: lab).
+```
+
+The body filters candidates. The signature checks each returned row.
+`typecheck` checks linked declarations and calls without loading graph data.
+`run` retains inspection results when a promise is unresolved. Add
+`--checked` to require all evaluated promises and explicit validations
+before printing results.
+
+[Targets](examples/reasoning/targets.rdfx) validates a raw graph and its
+RDFS closure. The range declaration adds a target for whom email is missing.
+[Reports](examples/reasoning/reports.rdfx) queries a report as RDF.
+See the [M4 guide](docs/reasoning.md) for the supported rule and constraint
+tables, explanation format, diagnostics and limits.
 
 ## Lossless datasets
 
@@ -100,7 +133,9 @@ argument `lsp` for `.rdfx` files. The server communicates over stdio and
 uses full-document synchronization, UTF-16 positions, syntax and lint
 diagnostics, document symbols and formatting. Open a library and its client
 together for scoped completion, definitions, references and rename. Semantic
-requests see only open buffers and never fetch imports.
+requests see only open buffers and never fetch imports. Hovers show types
+and deferred checks. [Opt in](editors/vscode/README.md#inspect-graph-evidence)
+for inferred types, validation results and links to proof sources.
 
 Try an editor recovery case. The command reports the error, prints `kept` on
 line two and exits with status 1.
@@ -223,6 +258,7 @@ cargo build --locked
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 
@@ -381,7 +417,8 @@ as in `"Bo"@en`. For matrix multiplication following a string, separate `@`
 from the string with whitespace. A decimal point requires a digit on each side.
 
 Executable queries and [datasets](docs/data.md) share absolute IRI
-validation and concrete vocabulary expansion. Module resolution and broader
-inference remain on the [roadmap](ROADMAP.md). A syntactically valid edit can change meaning.
+validation and concrete vocabulary expansion. [Modules](docs/modules.md)
+and [reasoning](docs/reasoning.md) have separate execution boundaries.
+A syntactically valid edit can change meaning.
 Replacing the comma in `bo: A, B { p v }.` with a period creates two legal
 statements.

@@ -8,4 +8,4 @@ selected = pattern(?r) { q optedIn ?r. ?r: Researcher. }.
 checkTypes(trial, promised).
 match(trial, selected).
 # Expect an unproved obligation for Cy in promised, three matches in selected.
-# Whether to block the whole promised result is still open.
+# Inspection returns all candidates with E004. Run --checked to withhold the result.
