@@ -256,6 +256,16 @@ Use `--device metal` on macOS to require GPU execution for these
 operations. The [M15 guide](docs/accelerator.md) covers receipts, scope,
 the independent CPU check and the browser replay.
 
+## Independent proof replay
+
+```sh
+target/debug/rdfx proof issue examples/review.rdfx | target/debug/rdfx proof verify examples/review.rdfx -
+```
+
+A verifier reloads the request and raw assertions, reconstructs each binding
+and checks the selected row using a dependency-free Horn kernel. See the
+[certificate format and trust boundary](docs/proofs.md).
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five

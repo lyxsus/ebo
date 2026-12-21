@@ -9,6 +9,7 @@ requires it. Keep the language implementation in this repository.
 
 | Component | Owns | Exercise it |
 | --- | --- | --- |
+| [rdfx-kernel](../crates/rdfx-kernel/src/lib.rs) | Ground and symbolic positive proof replay, no dependencies | [File verification and authority](proofs.md) |
 | [rdfx-syntax](../crates/rdfx-syntax/src/lib.rs) | Tokens, source ranges, lossless trees, binder restrictions, recovery and formatting | [Frontend tests](../crates/rdfx-syntax/tests/frontend.rs) |
 | [rdfx-core](../crates/rdfx-core/src/lib.rs) | Checked M1 request, names, slots, columns, hints and source-linked atoms | [Lowering tests](../crates/rdfx-core/tests/lower.rs) |
 | [rdfx-modules](../crates/rdfx-modules/src/lib.rs) | Source digests, lexical scopes, export propagation, origins and navigation | [Link tests](../crates/rdfx-modules/tests/link.rs) |

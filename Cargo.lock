@@ -634,6 +634,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdfx-kernel"
+version = "0.1.0"
+
+[[package]]
 name = "rdfx-lsp"
 version = "0.1.0"
 dependencies = [
@@ -672,6 +676,7 @@ dependencies = [
  "oxttl",
  "rdfx-core",
  "rdfx-data",
+ "rdfx-kernel",
  "rdfx-modules",
  "rdfx-syntax",
  "serde",
