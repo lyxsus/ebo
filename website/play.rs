@@ -1,0 +1,195 @@
+use serde_json::{Value, json};
+use std::io::{self, Read};
+
+fn query(source: &str, turtle: &str) -> Result<Value, String> {
+    let parsed = ebo_syntax::parse(source, ebo_syntax::Entry::Program);
+    let req = ebo_core::prepare(&parsed).map_err(|e| e.message)?;
+    let data = ebo_runtime::observe(&req, |path| {
+        if path == "./review.ttl" {
+            Ok(turtle.as_bytes().to_vec())
+        } else {
+            Err(io::Error::other("Only ./review.ttl is available"))
+        }
+    })
+    .map_err(|e| e.message)?;
+    let names = |row: &[ebo_core::Iri]| {
+        row.iter()
+            .map(|n| n.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let evidence=data.explain(req.selected()).into_iter().map(|w|json!({
+ "verified":data.verify(req.selected(),&w),
+ "bindings":req.pattern().variables().iter().zip(names(&w.values)).collect::<std::collections::BTreeMap<_,_>>(),
+ "paths":w.paths.iter().map(|p|p.iter().map(|&id|data.occurrence(id).map(|row|row.map(|x|x.as_str()))).collect::<Vec<_>>()).collect::<Vec<_>>()
+ })).collect::<Vec<_>>();
+    Ok(
+        json!({"keys":data.keys().iter().take(100).map(|r|names(r)).collect::<Vec<_>>(),"pairs":data.keys().len(),"witnesses":data.witness_count(),"selected":names(req.selected()),"evidence":evidence}),
+    )
+}
+
+fn run(input: &str) -> Result<Value, String> {
+    let args: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let source = args["source"].as_str().ok_or("missing program")?;
+    match args["mode"].as_str() {
+        Some("program" | "checked" | "types") => return program(&args, source),
+        Some("attention") => {
+            let pool: ebo_runtime::neural::attention::Pool =
+                serde_json::from_str(source).map_err(|e| e.to_string())?;
+            let r = pool.evaluate().map_err(|e| e.to_string())?;
+            return Ok(
+                json!({"summary":"Merged attention","output":serde_json::to_string_pretty(&r).map_err(|e|e.to_string())?}),
+            );
+        }
+        Some("dataset") => return dataset(source),
+        Some("syntax") => {
+            let parsed = ebo_syntax::parse(source, ebo_syntax::Entry::Program);
+            if let Some(d) = parsed.diagnostics.first() {
+                return Err(d.message.clone());
+            }
+            return Ok(
+                json!({"summary":"Syntax accepted","output":format!("{:#?}",parsed.root())}),
+            );
+        }
+        _ => (),
+    }
+    if let Some(ttl) = args["data"].as_str() {
+        return query(source, ttl);
+    }
+    let wire = ebo_runtime::compiler::compile(source)?;
+    let verified = ebo_code::verify(source, wire.as_bytes())?;
+    let mut report = verified.receipt();
+    report["value"] = verified.execute()?;
+    report["artifact"] = serde_json::from_str(&wire).map_err(|e| e.to_string())?;
+    Ok(report)
+}
+fn main() {
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input).unwrap();
+    println!("{}", run(&input).unwrap_or_else(|e| json!({"error":e})));
+}
+
+#[path = ".wasm/results/mod.rs"]
+mod results;
+use ebo_modules::{Program, Source};
+use ebo_runtime::{
+    interactive::LiveRanker,
+    neural::{
+        Grant, Model,
+        device::{Device, Runner},
+    },
+    program::Engine,
+};
+use std::cell::RefCell;
+thread_local! {static BUFFER:RefCell<String>=const{RefCell::new(String::new())};}
+fn write_stdout(text: &str) -> Result<bool, String> {
+    if text.len() > 4 * 1024 * 1024 {
+        return Err("Output exceeds 4 MiB. Select a binding.".into());
+    }
+    BUFFER.with(|b| b.replace(text.into()));
+    Ok(true)
+}
+
+fn dataset(source: &str) -> Result<Value, String> {
+    use ebo_data::{Dataset, Format, RdfVersion};
+    let data = Dataset::parse(source).map_err(|d| format!("{} {}", d.code, d.message))?;
+    let export = data
+        .export(Format::TriG(RdfVersion::V12))
+        .map_err(|e| e.to_string())?;
+    Ok(
+        json!({"summary":format!("{} triples",data.triple_count()),"detail":format!("{} named graphs · {} blank nodes",data.named_graphs().len(),data.blank_count()),"output":export,"json":data.to_ebo()}),
+    )
+}
+
+fn load(files: &Value, from: &str, path: &str) -> Result<Source, String> {
+    if path.starts_with("https://")
+        && let Some(text) = files[path].as_str()
+    {
+        return Ok(Source::new(path, text));
+    }
+    if path.starts_with('/') || path.contains(':') || path.contains('\\') {
+        return Err(format!(
+            "Only relative project files are available in this browser: {path}"
+        ));
+    }
+    let mut parts: Vec<_> = from.split('/').collect();
+    parts.pop();
+    for part in path.split('/') {
+        match part {
+            "" | "." => (),
+            ".." => {
+                parts.pop().ok_or("Path outside the sample project")?;
+            }
+            other => parts.push(other),
+        }
+    }
+    let key = parts.join("/");
+    let text = files[&key]
+        .as_str()
+        .ok_or_else(|| format!("Missing project file {key}"))?;
+    Ok(Source::new(key, text))
+}
+
+fn program(args: &Value, source: &str) -> Result<Value, String> {
+    let files = &args["files"];
+    let entry = args["path"].as_str().unwrap_or("scratch.ebo");
+    let program = Program::link(Source::new(entry, source), |from, path| {
+        load(files, from, path)
+    })
+    .map_err(|e| e.to_string())?;
+    if args["mode"] == "types" {
+        let a = ebo_runtime::static_check::analyze(&program);
+        let errors = a
+            .diagnostics
+            .iter()
+            .map(|(_, p)| p.to_string())
+            .collect::<Vec<_>>();
+        let types = a
+            .bindings
+            .iter()
+            .map(|(i, t)| format!("{}   {}", program.site(*i), t))
+            .collect::<Vec<_>>();
+        return Ok(
+            json!({"summary":format!("{} diagnostics", errors.len()),"output":([errors,types].concat()).join("\n"),"detail":format!("{} deferred checks",a.deferred.len())}),
+        );
+    }
+    let mut reader = |from: &str, path: &str| load(files, from, path);
+    let mut engine = Engine::new(&program, &mut reader)
+        .with_device(Runner::new(Device::Cpu))
+        .map_err(|e| e.to_string())?;
+    if let Some(host @ ("score" | "rank")) = args["host"].as_str() {
+        let key = if host == "rank" {
+            "ui/ranker.json"
+        } else {
+            "neural/scorer.json"
+        };
+        let model: Model = serde_json::from_str(files[key].as_str().ok_or("Missing model")?)
+            .map_err(|e| e.to_string())?;
+        engine = if host == "rank" {
+            engine.with_live_ranker(LiveRanker::new(model).map_err(|e| e.to_string())?)
+        } else {
+            engine.with_scorer(
+                model,
+                Some(Grant::for_route(
+                    "https://example.org/review/backward7".to_string(),
+                )),
+            )
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    let select = args["select"].as_str().filter(|s| !s.is_empty());
+    let report = if args["mode"] == "checked" {
+        engine.run_checked(select)
+    } else {
+        engine.run(select)
+    }
+    .map_err(|e| e.to_string())?;
+    let render = |structured| -> Result<String, String> {
+        results::emit(&program, &report, structured, None)?;
+        Ok(BUFFER.with(|b| b.take()))
+    };
+    let text = render(false)?;
+    let json: Value = serde_json::from_str(&render(true)?).map_err(|e| e.to_string())?;
+    Ok(
+        json!({"summary":"Evaluated","detail":format!("{} bindings · {} observations · {} modules",report.values.len(),report.observations.len(),program.modules().len()),"output":text,"json":json}),
+    )
+}

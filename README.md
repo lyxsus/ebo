@@ -1,5 +1,7 @@
 # Ebo
 
+[Documentation](https://lyxsus.github.io/ebo/) · [Playground](https://lyxsus.github.io/ebo/playground.html) · [Interactive experiments](https://lyxsus.github.io/ebo/labs.html)
+
 [Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Accelerator execution](docs/accelerator.md) · [Proofs](docs/proofs.md) · [Rules](docs/logic.md) · [Self-hosted analysis](docs/self-hosting.md) · [Rule discovery](docs/rule-discovery.md) · [Verified compiler](docs/verified-compiler.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
 Ebo is a draft language for writing RDF data and querying it with typed expressions.

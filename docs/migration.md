@@ -1,6 +1,6 @@
 # Moving to Ebo
 
-The private [Ebo repository](https://github.com/lyxsus/ebo) retains the
+The [Ebo repository](https://github.com/lyxsus/ebo) retains the
 history through [M20](https://github.com/lyxsus/ebo/commit/e319f7f49a55b250472b6b0b04d1b65b86547ce6).
 That revision is the final checkpoint before the rename. The language
 grammar and evaluation rules are unchanged. Names on disk and on the wire

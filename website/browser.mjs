@@ -1,0 +1,169 @@
+import { checkEditor } from './browser-tools.mjs'
+import { chromium } from 'playwright-core'
+import { strict as assert } from 'node:assert'
+import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+const server = createServer((req, res) => {
+  const f = req.url.slice(1) || 'index.html'
+  if (!/^[\w.-]+$/.test(f)) {
+    res.writeHead(404).end()
+    return
+  }
+  try {
+    const bytes = readFileSync('dist/' + f)
+    res.setHeader(
+      'Content-Type',
+      {
+        js: 'text/javascript',
+        html: 'text/html',
+        css: 'text/css',
+        wasm: 'application/wasm',
+        svg: 'image/svg+xml',
+        woff2: 'font/woff2',
+      }[f.split('.').pop()] || 'text/plain',
+    )
+    res.end(bytes)
+  } catch {
+    res.writeHead(404).end()
+  }
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const base = process.argv[2] || 'http://127.0.0.1:' + server.address().port + '/'
+const browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true })
+try {
+  const p = await browser.newPage()
+  p.on('pageerror', (e) => console.log('Page error', e.message))
+  p.on('console', (m) => {
+    if (m.type() === 'error') console.log(m.text())
+  })
+  const result = async (expected) => {
+    await p.waitForFunction(() => document.querySelector('#result').textContent !== 'Running…')
+    console.log(await p.locator('#result').innerText(), await p.locator('#meta').innerText())
+    assert.equal(await p.locator('#result').innerText(), expected)
+  }
+  await p.goto(base + 'playground.html')
+  await result('7 answers')
+  assert.match(await p.locator('#meta').innerText(), /9 witnesses · 2/)
+  await p.locator('summary').first().click()
+  const ttl = p.locator('#data .cm-content')
+  const setEditor = async (editor, text) => {
+    await editor.focus()
+    await editor.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
+    await p.keyboard.insertText(text)
+  }
+  await setEditor(
+    ttl,
+    (await ttl.innerText()).replace(
+      ':b1 :author :bo ; :topic :graphs, :logic',
+      ':b1 :author :bo ; :topic :graphs',
+    ),
+  )
+  await p.locator('#run').click()
+  await result('7 answers')
+  assert.match(await p.locator('#meta').innerText(), /8 witnesses · 1/)
+  await setEditor(
+    ttl,
+    (await ttl.innerText()).replace(':b1 :author :bo ; :topic :graphs .', ':b1 :author :bo .'),
+  )
+  await p.locator('#run').click()
+  await result('6 answers')
+  assert.match(await p.locator('#meta').innerText(), /7 witnesses · 0/)
+  await p.click('#restore')
+  await result('7 answers')
+  assert.match(await p.locator('#meta').innerText(), /9 witnesses · 2/)
+  await p.selectOption('#example', 'scalar')
+  await result('true')
+  assert.match(await p.locator('#meta').innerText(), /31 proof/)
+  await setEditor(p.locator('#source .cm-content'), 'x = 9. x * x.')
+  await p.click('#run')
+  await result('81')
+  await p.selectOption('#example', 'invalid')
+  await result('Couldn’t run')
+  assert.match(await p.locator('#meta').innerText(), /ExpectedInt|integer|type/i)
+  await p.selectOption('#example', 'queries/shortlist.ebo')
+  await result('Evaluated')
+  assert.match(await p.innerText('#inspect'), /2 rows/)
+  await p.selectOption('#example', 'neural/fit.ebo')
+  await result('Evaluated')
+  assert.match(await p.innerText('#inspect'), /losses/)
+  await p.selectOption('#example', 'data.ebo')
+  await p.waitForFunction(() => document.querySelector('#result').innerText.includes('triples'))
+  await p.selectOption('#example', 'review.ebo')
+  await result('Evaluated')
+  await checkEditor(p, p.locator('#source'), setEditor)
+  await setEditor(
+    p.locator('#source .cm-content'),
+    'lib = import("./queries/library.ebo").\nresult = lib::',
+  )
+  await p.locator('#source .cm-content').press('Control+Space')
+  await p
+    .locator('.cm-completionLabel')
+    .filter({ hasText: 'works' })
+    .first()
+    .waitFor({ timeout: 5000 })
+  await p.keyboard.press('Escape')
+  await p.goto(base + 'labs.html')
+  const snip = p.locator('.snippet').first()
+  assert(await snip.locator('.tok-keyword').count())
+  await snip.locator('[data-run]').click()
+  await snip.locator('.inline-result details').first().waitFor()
+  assert.match(await snip.innerText(), /5 rows/)
+  await setEditor(snip.locator('.cm-content'), 'answer = 12 * 7.')
+  await snip.locator('[data-run]').click()
+  await snip.locator('.inline-result details').first().waitFor()
+  assert.match(await snip.innerText(), /84/)
+  await checkEditor(p, snip, setEditor)
+  await snip.locator('[data-edit]').click()
+  assert.equal(await snip.locator('.cm-editor').count(), 0)
+  for (const width of [390, 1280]) {
+    await p.setViewportSize({ width, height: 850 })
+    for (const name of ['index', 'intro', 'playground', 'labs', 'examples', 'overview']) {
+      await p.goto(base + name + '.html')
+      await p.evaluate(() => document.fonts.ready)
+      assert(
+        await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        name + width,
+      )
+      if (name === 'index') {
+        await p.click('button:text-is("Researcher")')
+        assert.equal(await p.innerText('output'), '5 triples')
+        await p.click('#find')
+        await p.fill('input', 'subclass')
+        assert(await p.locator('#hits a').count())
+      }
+    }
+  }
+  if (process.env.SWEEP) {
+    let count = 0
+    await p.setViewportSize({ width: 1280, height: 900 })
+    const pages = await p.evaluate(() => window.pages.map(([k]) => k))
+    for (const slug of pages) {
+      await p.goto(base + slug + '.html')
+      const snippets = p.locator('.snippet[data-program]')
+      const n = await snippets.count()
+      if (!n) continue
+      for (let i = 0; i < n; i++) {
+        const node = snippets.nth(i)
+        await node.locator('[data-run]').click()
+        await node.locator('.inline-result > div').waitFor()
+        const status = await node.locator('.inline-result > div').innerText()
+        assert(!(await node.locator('.failure').count()), slug + ' ' + status)
+        assert(await node.locator('.cm-content').count(), slug)
+        await node
+          .locator('.language-status:not(:text("Checking…"))')
+          .first()
+          .waitFor({ timeout: 6000 })
+        assert.doesNotMatch(await node.locator('.language-status').innerText(), /unavailable/, slug)
+        assert(await node.locator('button:text-is("Format")').count())
+        await node.locator('[data-edit]').click()
+        count++
+      }
+    }
+    console.log(count + ' browser snippets passed')
+    assert(count >= 45)
+  }
+  console.log('Passed', base)
+} finally {
+  await browser.close()
+  server.close()
+}

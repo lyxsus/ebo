@@ -1,0 +1,55 @@
+import { readFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { createServer } from './lsp-adapter.mjs'
+import { files, examples } from './catalog.mjs'
+
+const send = await createServer(readFileSync('dist/ebo-lsp.wasm'))
+let revision = 0
+const edit = (source, path = 'test.ebo', project = files) =>
+  send({ method: 'analyze', revision: ++revision, path, source, files: project })
+const ask = (method, line = 0, character = 0) =>
+  send({ revision, method, position: { line, character } })
+
+const source = '# Count boxes\nboxes=7. y=boxes*2.'
+assert.deepEqual(
+  edit(source).hints.map((h) => h.label),
+  [': Int', ': Int'],
+)
+assert.equal(ask('inlayHint').length, 2)
+assert.match(ask('hover', 1, 12).contents.value, /Count boxes/)
+const formatted = ask('formatting')[0].newText
+assert.equal(formatted, '# Count boxes\nboxes = 7.\ny = boxes * 2.\n')
+edit(formatted)
+assert.deepEqual(ask('formatting'), [])
+assert.equal(edit('x = .').diagnostics[0].code, 'S001')
+assert.equal(ask('formatting'), null)
+const bad = 's = "🌻". x: Int = false.'
+const diag = edit(bad).diagnostics[0]
+assert.equal(diag.code, 'T001')
+assert.equal(diag.range.start.character, bad.indexOf('Int'))
+assert.equal(edit('x: Int = 8.').hints.length, 0)
+assert.deepEqual(ask('analyze').diagnostics, [])
+const partial = 'm = import("./queries/library.ebo").\nresult = m::'
+edit(partial)
+assert(ask('completion', 1, 12).some((c) => c.label === 'works'))
+const project = { 'helper.ebo': '# Answer from a module\nnumber = 42.' }
+const client = 'h = import("./helper.ebo").\nout = h::number.'
+edit(client, 'main.ebo', project)
+assert.match(ask('hover', 1, 10).contents.value, /Answer from a module/)
+project['helper.ebo'] = 'number = false.'
+edit(client, 'main.ebo', project)
+assert.match(ask('hover', 1, 10).contents.value, /Bool/)
+assert(edit(client, 'main.ebo', {}).diagnostics.some((d) => d.code === 'M001'))
+assert.equal(edit('g = load("./not-open.ttl").').diagnostics.length, 0)
+for (const { source, path } of examples) {
+  const report = edit(source, path)
+  assert(Array.isArray(report.diagnostics), path)
+  assert(Array.isArray(report.hints), path)
+  if (path.startsWith('invalid/')) assert(report.diagnostics.length, path)
+  else assert(Array.isArray(ask('formatting')), path)
+}
+console.log(
+  'Language server passed across ' +
+    examples.length +
+    ' documents, edits, imports and UTF-16 positions',
+)
