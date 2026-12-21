@@ -128,6 +128,25 @@ impl Dataset {
         Some(out)
     }
 
+    /// Add a single default-graph delta to an explicit selection, creating
+    /// the graph when necessary. Empty named graphs are part of the dataset.
+    pub fn union_at(&self, name: &GraphName, other: &Self) -> Option<Self> {
+        if other.named_graphs().len() != 0 {
+            return None;
+        }
+        let mut out = self.clone();
+        let graph = out.graphs.entry(name.clone()).or_default();
+        for (t, ranges) in &other.default_graph().assertions {
+            graph
+                .assertions
+                .entry(t.clone())
+                .or_default()
+                .extend_from_slice(ranges);
+        }
+        out.recount_blanks();
+        Some(out)
+    }
+
     /// Construct one default graph from already scoped RDF terms. No source
     /// ranges are invented for assertions supplied by a host or a Turtle reader.
     pub fn from_triples(triples: impl IntoIterator<Item = Triple>) -> Self {

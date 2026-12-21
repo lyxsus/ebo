@@ -74,6 +74,8 @@ struct Pending {
     seen: HashSet<Triple>,
     facts: Vec<(Triple, Basis)>,
     remaining: usize,
+    supports: Option<Vec<(Triple, &'static str, Vec<usize>)>>,
+    left: usize,
 }
 struct Join<'a> {
     graph: &'a Graph,
@@ -83,6 +85,7 @@ struct Join<'a> {
     latest: usize,
     anchor: usize,
     pending: &'a mut Pending,
+    stable: &'a [bool],
 }
 
 fn budget() -> Fault {
@@ -116,7 +119,9 @@ impl Join<'_> {
                     continue;
                 };
                 let id = fact_id(self.graph, &t).unwrap();
-                if id > self.latest || (id == self.latest && i < self.anchor) {
+                if (id > self.latest && !self.stable.get(id).copied().unwrap_or(false))
+                    || (id == self.latest && i < self.anchor)
+                {
                     continue;
                 }
                 used[i] = id;
@@ -130,13 +135,17 @@ impl Join<'_> {
             return Err(self.arena.conflict(rule, premises));
         };
         let row = head.map(|s| resolve(s, &b).expect("range-restricted rule"));
-        if self.graph.index.support(&row).is_some() {
-            return Ok(());
-        }
         // This profile is restricted to RDF triples. In particular a literal
         // object of a ranged property never becomes an RDF subject.
         let terms = &self.graph.terms;
         if !resource(terms.value(row[0])) || !matches!(terms.value(row[1]), Ground::Iri(_)) {
+            return Ok(());
+        }
+        if let Some(supports) = &mut self.pending.supports {
+            self.pending.left = self.pending.left.checked_sub(1).ok_or_else(budget)?;
+            supports.push((row, rule, premises.to_vec()));
+        }
+        if self.graph.index.support(&row).is_some() {
             return Ok(());
         }
         if self.pending.seen.insert(row) {
@@ -159,20 +168,34 @@ fn resource(t: &Ground) -> bool {
     matches!(t, Ground::Iri(_)) || t.text().starts_with("_:")
 }
 
-pub(super) fn run(graph: &mut Graph, arena: &mut Arena, profile: Regime) -> Result<(), Fault> {
+pub(super) fn run(
+    graph: &mut Graph,
+    arena: &mut Arena,
+    profile: Regime,
+    stable: &[bool],
+) -> Result<(), Fault> {
     let rules = rules::table(graph, profile);
     let owl = profile == Regime::OwlRl;
     let mut agenda = Agenda::default();
-    for &t in &graph.occurrences {
-        agenda.push(t, owl)
+    for f in &arena.facts {
+        agenda.push(
+            f.triple.each_ref().map(|t| graph.terms.lookup(t).unwrap()),
+            owl,
+        )
     }
     let mut pending = Pending {
         seen: HashSet::new(),
         facts: Vec::new(),
         remaining: MAX_VISITS,
+        supports: arena.supports.as_ref().map(|_| Vec::new()),
+        left: (1usize << 20).saturating_sub(arena.supports.as_ref().map_or(0, Vec::len)),
     };
     let mut latest = 0;
     while latest < agenda.rows.len() {
+        if stable.get(latest) == Some(&true) {
+            latest += 1;
+            continue;
+        }
         let t = agenda.rows[latest];
         for rule in &rules {
             for (anchor, &atom) in rule.body.iter().enumerate() {
@@ -189,21 +212,36 @@ pub(super) fn run(graph: &mut Graph, arena: &mut Arena, profile: Regime) -> Resu
                     latest,
                     anchor,
                     pending: &mut pending,
+                    stable,
                 }
                 .extend(b, used)?;
             }
         }
         pending.seen.clear();
         for (row, basis) in pending.facts.drain(..) {
-            if arena.0.len() - graph.occurrences.len() >= MAX_DERIVED {
+            if arena.facts.len() - graph.occurrences.len() >= MAX_DERIVED {
                 return Err(budget());
             }
-            graph.index.insert(row, Support::Derived(arena.0.len()));
-            arena.0.push(Fact {
+            graph.index.insert(row, Support::Derived(arena.facts.len()));
+            arena.facts.push(Fact {
                 triple: row.map(|id| graph.terms.value(id).clone()),
                 basis,
             });
             agenda.push(row, owl);
+        }
+        if let Some(firings) = &mut pending.supports {
+            for (row, rule, premises) in firings.drain(..) {
+                let conclusion = fact_id(graph, &row).unwrap();
+                // Reasserting one's own premise is not a justification.
+                if premises.contains(&conclusion) {
+                    continue;
+                }
+                arena.supports.as_mut().unwrap().push(super::Derivation {
+                    conclusion,
+                    rule,
+                    premises,
+                });
+            }
         }
         latest += 1;
     }

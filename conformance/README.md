@@ -21,6 +21,7 @@ uv run --locked --group conformance python -m conformance.compare_datasets targe
 uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
 uv run --locked python -m conformance.compare_solving target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_exchange target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -51,6 +52,18 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M6 acceptance
+
+[compare_exchange.py](compare_exchange.py) transports an inert program between
+processes, verifies authority failures and checks seven journal snapshots
+against fresh SPARQL queries, reviewer counts and expected SHACL targets.
+The two alias histories agree before removal and differ afterward.
+[Runtime tests](../crates/rdfx-runtime/tests/incremental.rs) compare every
+ground support after 128 edits each in RDFS and OWL. [Store tests](../crates/rdfx-runtime/tests/store.rs)
+exercise conflicting writers, scopes, corruption and named edits. A separate
+[process interruption test](../crates/rdfx-runtime/src/store.rs) exits between
+file sync and publication and then reopens the directory.
 
 ## M5 acceptance
 

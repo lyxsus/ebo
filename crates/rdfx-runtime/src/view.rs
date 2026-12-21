@@ -20,13 +20,15 @@ use std::{
     sync::Arc,
 };
 
+type Origins = HashMap<GraphName, HashMap<Triple, Vec<Rc<Origin>>>>;
+
 #[derive(Clone)]
 pub struct Data {
     pub source: String,
     pub dataset: Dataset,
     original: Option<Rc<str>>,
     events: Rc<HashMap<Triple, Vec<usize>>>,
-    origins: Rc<HashMap<Triple, Vec<Rc<Origin>>>>,
+    origins: Rc<Origins>,
 }
 
 impl Data {
@@ -68,14 +70,24 @@ impl Data {
         })
     }
 
-    fn origins(&self, graph: &rdfx_data::Graph, t: &Triple, source: &Rc<str>) -> Vec<Rc<Origin>> {
-        self.origins.get(t).cloned().unwrap_or_else(|| {
-            vec![Rc::new(Origin {
-                source: self.original.clone().unwrap_or_else(|| source.clone()),
-                events: self.events.get(t).cloned().unwrap_or_default(),
-                ranges: graph.origins(t).to_vec(),
-            })]
-        })
+    fn origins(
+        &self,
+        name: &GraphName,
+        graph: &rdfx_data::Graph,
+        t: &Triple,
+        source: &Rc<str>,
+    ) -> Vec<Rc<Origin>> {
+        self.origins
+            .get(name)
+            .and_then(|m| m.get(t))
+            .cloned()
+            .unwrap_or_else(|| {
+                vec![Rc::new(Origin {
+                    source: self.original.clone().unwrap_or_else(|| source.clone()),
+                    events: self.events.get(t).cloned().unwrap_or_default(),
+                    ranges: graph.origins(t).to_vec(),
+                })]
+            })
     }
 
     /// Set union keeps a shared blank node shared. Independently loaded
@@ -90,7 +102,7 @@ impl Data {
             let g = data.dataset.default_graph();
             for t in g.triples() {
                 let all = origins.entry(t.clone()).or_default();
-                for origin in data.origins(g, t, &source) {
+                for origin in data.origins(&GraphName::DefaultGraph, g, t, &source) {
                     if !all.iter().any(|old| old.source == origin.source) {
                         all.push(origin)
                     }
@@ -107,7 +119,7 @@ impl Data {
                     .chain(other.dataset.default_graph().triples())
                     .cloned(),
             ),
-            origins: Rc::new(origins),
+            origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
             events: Rc::default(),
         })
     }
@@ -119,11 +131,53 @@ impl Data {
         self.remove(&GraphName::DefaultGraph, other)
     }
 
-    pub(crate) fn remove(&self, name: &GraphName, other: &Data) -> Result<Self, String> {
+    /// Set insertion preserves duplicate sources independently of membership.
+    pub fn add(&self, name: &GraphName, other: &Data) -> Result<Self, String> {
+        let dataset = self
+            .dataset
+            .union_at(name, &other.dataset)
+            .ok_or("select a single default graph delta")?;
+        let source = Rc::from(self.source.as_str());
+        let extra = Rc::from(other.source.as_str());
+        let mut origins = self.origins.clone();
+        let bucket = Rc::make_mut(&mut origins).entry(name.clone()).or_default();
+        for t in other.dataset.default_graph().triples() {
+            let all = bucket.entry(t.clone()).or_insert_with(|| {
+                self.dataset
+                    .graph(name)
+                    .filter(|g| g.contains(t))
+                    .map(|g| self.origins(name, g, t, &source))
+                    .unwrap_or_default()
+            });
+            for o in other.origins(
+                &GraphName::DefaultGraph,
+                other.dataset.default_graph(),
+                t,
+                &extra,
+            ) {
+                if !all.contains(&o) {
+                    all.push(o);
+                }
+            }
+        }
+        Ok(Self {
+            source: format!("({} {name} + {})", self.source, other.source),
+            original: Some(self.original.clone().unwrap_or(source)),
+            dataset,
+            events: self.events.clone(),
+            origins,
+        })
+    }
+
+    pub fn remove(&self, name: &GraphName, other: &Data) -> Result<Self, String> {
         let dataset = self
             .dataset
             .difference_at(name, &other.dataset)
             .ok_or("select an existing graph and a single default graph delta")?;
+        let mut origins = self.origins.clone();
+        if let Some(known) = Rc::make_mut(&mut origins).get_mut(name) {
+            known.retain(|t, _| !other.dataset.default_graph().contains(t));
+        }
         Ok(Self {
             source: format!("({} {name} - {})", self.source, other.source),
             original: Some(
@@ -133,7 +187,7 @@ impl Data {
             ),
             dataset,
             events: self.events.clone(),
-            origins: self.origins.clone(),
+            origins,
         })
     }
 }
@@ -155,7 +209,7 @@ pub struct View {
     pub profile: Regime,
     pub name: GraphName,
     pub complete: BTreeSet<Iri>,
-    graph: Graph,
+    pub(crate) graph: Graph,
     identity: Rc<str>,
     arena: Rc<Arena>,
     visible: Option<Rc<[usize]>>,
@@ -168,7 +222,51 @@ impl View {
         name: GraphName,
         complete: BTreeSet<Iri>,
     ) -> Result<Self, Fault> {
-        let profile = profile.into();
+        Self::build(data, profile.into(), name, complete, false, None)
+    }
+
+    /// Retain all direct rule firings for incremental maintenance.
+    pub fn tracked(
+        data: Rc<Data>,
+        profile: Regime,
+        name: GraphName,
+        complete: BTreeSet<Iri>,
+    ) -> Result<Self, Fault> {
+        Self::build(data, profile, name, complete, true, None)
+    }
+
+    pub fn supports(&self) -> Option<&[crate::reason::Derivation]> {
+        self.arena.supports.as_deref()
+    }
+
+    pub fn reused_facts(&self) -> usize {
+        self.arena.reused
+    }
+
+    pub fn revise(&self, data: Rc<Data>) -> Result<Self, Fault> {
+        let view = Self::build(
+            data,
+            self.profile,
+            self.name.clone(),
+            self.complete.clone(),
+            self.supports().is_some(),
+            Some(&self.arena),
+        )?;
+        if self.is_canonical() {
+            view.canonicalize()
+        } else {
+            Ok(view)
+        }
+    }
+
+    fn build(
+        data: Rc<Data>,
+        profile: Regime,
+        name: GraphName,
+        complete: BTreeSet<Iri>,
+        track: bool,
+        previous: Option<&Arena>,
+    ) -> Result<Self, Fault> {
         let source = Rc::from(data.source.as_str());
         let selected = data.dataset.graph(&name).ok_or_else(|| {
             Fault::new("P001", format!("missing graph {name} in {}", data.source))
@@ -179,7 +277,7 @@ impl View {
             graph.add(t.clone());
             let triple =
                 graph.occurrences[assertions.len()].map(|id| graph.terms.value(id).clone());
-            let origins = data.origins(selected, t, &source);
+            let origins = data.origins(&name, selected, t, &source);
             assertions.push(Rc::new(Assertion {
                 triple,
                 events: origins
@@ -193,8 +291,8 @@ impl View {
                 origins,
             }));
         }
-        let mut arena = Arena::seed(assertions);
-        arena.close(&mut graph, profile)?;
+        let mut arena = Arena::seed(assertions, track);
+        arena.close(&mut graph, profile, previous)?;
         let identity = format!("{} {name} {}", data.source, profile.name()).into();
         Ok(Self {
             data,
@@ -234,7 +332,7 @@ impl View {
             .map(move |(id, fact)| (fact, self.trace(vec![id])))
     }
 
-    pub(crate) fn fact(&self, id: usize) -> &Fact {
+    pub fn fact(&self, id: usize) -> &Fact {
         &self.arena.facts()[id]
     }
 
@@ -288,14 +386,19 @@ impl View {
         let source = Rc::from(format!("{} {}", self.data.source, self.name));
         let origins = selected
             .triples()
-            .map(|t| (t.clone(), self.data.origins(selected, t, &source)))
+            .map(|t| {
+                (
+                    t.clone(),
+                    self.data.origins(&self.name, selected, t, &source),
+                )
+            })
             .collect();
         Data {
             source: format!("asserted({})", self.identity),
             original: None,
             dataset: Dataset::from_triples(selected.triples().cloned()),
             events: Rc::default(),
-            origins: Rc::new(origins),
+            origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
         }
     }
 

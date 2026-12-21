@@ -322,7 +322,12 @@ impl Checker<'_> {
                     return UNKNOWN;
                 }
                 match t.text() {
-                    "snapshot" | "materialize" | "remove" | "canonicalize" => "Snapshot",
+                    "snapshot" | "materialize" | "remove" | "add" | "canonicalize" => "Snapshot",
+                    "encode" => "Graph",
+                    "watch" | "advance" => "Watch",
+                    "current" => "Rows",
+                    "verifyWatch" => "Bool",
+                    "decode" | "exists" => "Description",
                     "validate" => "Validation",
                     "solve" | "witness" => "Solution",
                     "forall" => match n.children().nth(1).map(ungroup) {
@@ -585,7 +590,7 @@ impl Checker<'_> {
                     format!("duplicate argument {}", label.text()),
                 );
             } else if !labels.contains(&label.text())
-                && !matches!(name, "why" | "whyNot" | "reduce" | "substitute")
+                && !matches!(name, "why" | "whyNot" | "reduce" | "substitute" | "encode")
             {
                 self.diagnostic(
                     m,
@@ -603,8 +608,10 @@ impl Checker<'_> {
             "load" => &[&["String"]],
             "snapshot" | "materialize" => &[&["Graph"]],
             "asserted" | "canonicalize" => &[&["Snapshot"]],
-            "remove" => &[&["Snapshot"], &["Graph"]],
-            "match" => &[&["Snapshot"], &["Pattern"]],
+            "remove" | "add" => &[&["Snapshot"], &["Graph"]],
+            "match" | "watch" => &[&["Snapshot"], &["Pattern"]],
+            "advance" => &[&["Watch"], &["Snapshot"]],
+            "current" | "verifyWatch" => &[&["Watch"]],
             "checkTypes" if pos.len() == 3 => {
                 self.inspect_type(m, &pos[2], args);
                 self.report
@@ -620,10 +627,17 @@ impl Checker<'_> {
             {
                 &[view, view]
             }
+            "decode" => &[&["Graph"]],
+            "equivalent"
+                if pos[2].kind() == Kind::Reference
+                    && pos[2].first_token().unwrap().text() == "integerLogic" =>
+            {
+                &[&["Description"], &["Description"]]
+            }
             "equivalent" => {
                 self.report.deferred.push((
                     site(m, n),
-                    "only simpleEntailment equivalence is implemented".into(),
+                    "equivalence requires simpleEntailment or integerLogic".into(),
                 ));
                 return;
             }

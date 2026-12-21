@@ -1,6 +1,7 @@
 //! Evidence for one selected graph. Number facts in discovery order, with
 //! all input facts first. Every premise precedes its conclusion, including
 //! on cyclic inputs. The proof arena is immutable after saturation.
+mod reuse;
 mod rules;
 mod saturate;
 
@@ -83,8 +84,21 @@ pub struct Fact {
     pub basis: Basis,
 }
 
+/// A ground rule firing. IDs refer to the current view only. All direct
+/// supports may contain cycles. A Trace uses just one grounded, acyclic proof.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Derivation {
+    pub conclusion: usize,
+    pub rule: &'static str,
+    pub premises: Vec<usize>,
+}
+
 #[derive(Debug, Default)]
-pub(crate) struct Arena(Vec<Fact>);
+pub(crate) struct Arena {
+    facts: Vec<Fact>,
+    pub(crate) supports: Option<Vec<Derivation>>,
+    pub(crate) reused: usize,
+}
 
 /// Fact IDs are local to this snapshot. A trace can keep several roots,
 /// for example all the edges along a property path.
@@ -96,7 +110,7 @@ pub struct Trace {
 
 impl Trace {
     pub fn conclusions(&self) -> impl Iterator<Item = &Fact> {
-        self.roots.iter().map(|&id| &self.arena.0[id])
+        self.roots.iter().map(|&id| &self.arena.facts[id])
     }
 
     pub fn roots(&self) -> &[usize] {
@@ -120,21 +134,38 @@ impl Trace {
 }
 
 impl Arena {
-    pub fn seed(assertions: Vec<Rc<Assertion>>) -> Self {
-        Self(
-            assertions
+    pub fn seed(assertions: Vec<Rc<Assertion>>, track: bool) -> Self {
+        Self {
+            supports: track.then(Vec::new),
+            reused: 0,
+            facts: assertions
                 .into_iter()
                 .map(|a| Fact {
                     triple: a.triple.clone(),
                     basis: Basis::Asserted(a),
                 })
                 .collect(),
-        )
+        }
     }
 
-    pub fn close(&mut self, graph: &mut Graph, profile: Regime) -> Result<(), Fault> {
+    pub fn close(
+        &mut self,
+        graph: &mut Graph,
+        profile: Regime,
+        previous: Option<&Self>,
+    ) -> Result<(), Fault> {
+        let stable = match previous {
+            Some(old) if self.supports.is_some() && old.supports.is_some() => {
+                self.reuse(graph, old)
+            }
+            _ => Vec::new(),
+        };
         if profile != Regime::None {
-            saturate::run(graph, self, profile)?;
+            saturate::run(graph, self, profile, &stable)?;
+        }
+        if let Some(supports) = &mut self.supports {
+            supports.sort_unstable();
+            supports.dedup();
         }
         Ok(())
     }
@@ -147,7 +178,7 @@ impl Arena {
     }
 
     pub fn facts(&self) -> &[Fact] {
-        &self.0
+        &self.facts
     }
 
     fn walk(&self, roots: &[usize]) -> Vec<(usize, &Fact)> {
@@ -155,7 +186,7 @@ impl Arena {
         let mut stack: Vec<_> = roots.iter().rev().map(|&k| (k, false)).collect();
         let mut out = Vec::new();
         while let Some((k, after)) = stack.pop() {
-            let fact = &self.0[k];
+            let fact = &self.facts[k];
             if after {
                 out.push((k, fact));
             } else if visited.insert(k) {

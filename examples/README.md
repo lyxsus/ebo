@@ -20,7 +20,7 @@ uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. `batch` remains on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. The [M6 guide](../docs/exchange.md) covers inert expressions, immutable revisions and maintained projections. `batch` remains on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
@@ -53,7 +53,7 @@ A successful round trip makes no claim about model execution, validation or UI b
 | [Sources](data/sources.rdfx) | Two assertions, an unasserted claim, nested triple terms and a shared blank node |
 | [Ontology](data/ontology.rdfx) | Separate graphs for an ontology, shapes and staff |
 | [Travel itinerary](data/itinerary.rdfx) | Language tags, datetimes, nested contacts and revisiting the same station |
-| [Code as data](data/program.rdfx) | A proposed RDF encoding with one binder used twice |
+| [Code as data](data/program.rdfx) | An inert RDF expression graph with one binder used twice |
 | [Concrete vocabularies](names/defaults.rdfx) | Explicit default lookup, a URN and exact concatenation |
 | [Tensor frame](neural/frame.rdfx) | Row keys, feature axes, model revision and gradient return route |
 | [Card revisions](ui/cards.rdfx) | Logical identity across snapshots and stale action handling |
@@ -77,7 +77,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 - [Review](review.rdfx) and [expression sampler](expressions.rdfx) show the surface language.
 - [Library](queries/library.rdfx) exports reusable patterns to [shortlist](queries/shortlist.rdfx) and [witnesses](queries/witnesses.rdfx) through a local module binding.
 - [Hints](queries/hints.rdfx) removes Cy's type evidence. It returns four candidates with one unmet promise and three filtered matches. The command exits 1 with E004.
-- [What if](queries/what-if.rdfx) compares immutable graph versions. [Recursion](queries/recursion.rdfx) isolates a disconnected self-loop. [Closure](queries/closure.rdfx) follows RDFS-derived edges and solves a capacity constraint.
+- [What if](queries/what-if.rdfx) compares immutable graph versions. [Live](queries/live.rdfx) maintains the same query across deletions and an insertion. [Recursion](queries/recursion.rdfx) isolates a disconnected self-loop. [Closure](queries/closure.rdfx) follows RDFS-derived edges and solves a capacity constraint.
 - [Remote dependency](queries/remote.rdfx) exercises offline parsing and a missing-module diagnostic.
 
 ### OWL, SHACL and types
@@ -102,7 +102,7 @@ Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or
 - [Constraints](math/constraints.rdfx) runs a typed equation both ways, swaps free variables and checks integer divisibility. [Search](math/search.rdfx) retries an exhausted request and restricts an unsupported cubic to a finite range. Run it in inspection mode.
 - [Contraction](math/contraction.rdfx) changes the algebra and retains the work axis long enough to count distinct works.
 - [Adjoint](math/adjoint.rdfx) separates transposition, adjunction and inversion.
-- [Logic](math/logic.rdfx) derives implication in a finite model. [Binders](math/binders.rdfx) checks what a serializer must preserve.
+- [Logic](math/logic.rdfx) derives implication in a finite model. [Binders](math/binders.rdfx) preserves a free variable. [Exchange](math/exchange.rdfx) quotes a function with an explicit capture.
 
 ### Compiler questions
 

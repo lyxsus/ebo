@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -9,6 +9,7 @@ type contracts, derives facts in explicit RDFS and OWL profiles, and validates
 a SHACL Core subset. Answers retain their witnesses, rule steps and policy
 exclusions. The same evaluator reduces open expressions, solves exact
 constraints, checks guarded rewrites and explains recursive reachability.
+It tracks changing answers and proofs across edits to a local journal.
 It also ships an offline frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
@@ -128,6 +129,15 @@ and `(3, 9)`. Each explicit answer is checked against the original goal.
 An incomplete search retains the problem and reports why it stopped.
 See the [M5 guide](docs/solving.md) for statuses, certificates, limits and
 the distinction between `least(step)` and all solutions of a recursive equation.
+
+## Exchange and incremental queries
+
+Run `target/debug/rdfx run --json examples/queries/live.rdfx`. The first
+correction removes a witness. Only the second removes Bo's first work
+from the results. Every step checks against a clean rebuild.
+Try `target/debug/rdfx exchange inspect examples/data/program.rdfx` to read
+a function without invoking it. The [M6 guide](docs/exchange.md) covers
+explicit execution, the portable RDF vocabulary and the local store.
 
 ## Lossless datasets
 
@@ -284,6 +294,7 @@ uv run --locked --group conformance python -m conformance.compare_evaluator targ
 uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
 uv run --locked python -m conformance.compare_solving target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_exchange target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

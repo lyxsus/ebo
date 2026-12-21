@@ -2,6 +2,7 @@
 //! Every symbolic argument is already scoped. No solver resolves a name or
 //! obtains host authority when replaying a residual.
 mod contracts;
+mod exchange;
 mod finite;
 mod graph;
 mod pattern;
@@ -15,6 +16,8 @@ use std::{collections::BTreeMap, rc::Rc};
 
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "exists" => (2, &[]),
+        "encode" | "decode" => (1, &[]),
         "solve" | "witness" | "least" => (1, &["budget"]),
         "reduce" | "substitute" | "matrix" | "vec" | "prove" | "max" | "singleton" | "signbit"
         | "GF" | "count" => (1, &[]),
@@ -397,6 +400,7 @@ impl Engine<'_> {
         let err = |msg: &str| program.error(owner, node, "K001", msg);
         match name {
             "if" => self.conditional(env, node, pos),
+            "exists" | "encode" | "decode" => self.exchange(env, node, name, args),
             "reduce" => self.reduce_call(env, node, args),
             "substitute" => self.substitution(env, node, args),
             "solve" | "witness" => self.solve_call(env, node, args, name == "witness"),

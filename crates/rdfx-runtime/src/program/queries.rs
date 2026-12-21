@@ -23,6 +23,22 @@ impl Engine<'_> {
                 .error(self.module_of(env.instance), node, "P001", text)
         };
         match name {
+            "equivalent"
+                if pos[2].kind() == Kind::Reference
+                    && pos[2].first_token().unwrap().text() == "integerLogic" =>
+            {
+                let (Value::Description(a), Value::Description(b)) =
+                    (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?)
+                else {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "X001",
+                        "integerLogic expects two inert descriptions",
+                    ));
+                };
+                Ok(Value::Bool(a.alpha_equivalent(&b)))
+            }
             "validate" | "conforms" | "equivalent" => {
                 if name == "equivalent"
                     && (pos[2].kind() != Kind::Reference
@@ -32,7 +48,7 @@ impl Engine<'_> {
                         env,
                         &pos[2],
                         "I003",
-                        "only simpleEntailment equivalence is implemented",
+                        "equivalence requires simpleEntailment or integerLogic",
                     ));
                 }
                 let a = self.view_arg(env, &pos[0])?;
@@ -144,7 +160,7 @@ impl Engine<'_> {
                 Ok(self.own_graph(env, data))
             }
             "snapshot" | "materialize" => self.snapshot(env, node, args),
-            "remove" => {
+            "remove" | "add" => {
                 let (Value::Snapshot(view), Value::Graph(delta)) =
                     (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?)
                 else {
@@ -152,28 +168,18 @@ impl Engine<'_> {
                         env,
                         node,
                         "P001",
-                        "remove requires a snapshot and graph",
+                        format!("{name} requires a snapshot and graph"),
                     ));
                 };
-                let data = view
-                    .data
-                    .remove(&view.name, &delta)
-                    .map_err(|e| self.error(env, node, "P001", e))?;
-                View::new(
-                    Rc::new(data),
-                    view.profile,
-                    view.name.clone(),
-                    view.complete.clone(),
-                )
-                .and_then(|v| {
-                    if view.is_canonical() {
-                        v.canonicalize()
-                    } else {
-                        Ok(v)
-                    }
-                })
-                .map(|v| Value::Snapshot(Rc::new(v)))
-                .map_err(|e| self.fault(env, node, e))
+                let data = if name == "add" {
+                    view.data.add(&view.name, &delta)
+                } else {
+                    view.data.remove(&view.name, &delta)
+                }
+                .map_err(|e| self.error(env, node, "P001", e))?;
+                view.revise(Rc::new(data))
+                    .map(|v| Value::Snapshot(Rc::new(v)))
+                    .map_err(|e| self.fault(env, node, e))
             }
             "checkTypes" if pos.len() == 3 => {
                 let view = self.view_arg(env, &pos[0])?;
@@ -192,6 +198,55 @@ impl Engine<'_> {
                     self.unmet(self.error(env, &pos[2], "E004", check.reason.clone()))?;
                 }
                 Ok(Value::Check(Rc::new(check)))
+            }
+            "watch" => {
+                let (Value::Snapshot(view), Value::Pattern(plan)) =
+                    (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?)
+                else {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "J001",
+                        "watch expects a snapshot and a pattern",
+                    ));
+                };
+                let by = match args.named.get("by") {
+                    None => vec![],
+                    Some(by) if by.kind() == Kind::List => by
+                        .children()
+                        .map(|c| self.column(env, &c))
+                        .collect::<Result<_>>()?,
+                    Some(by) => vec![self.column(env, by)?],
+                };
+                crate::incremental::Watch::new(view, plan, &by)
+                    .map(|w| Value::Watch(w.into()))
+                    .map_err(|e| self.fault(env, node, e))
+            }
+            "advance" => {
+                let (Value::Watch(w), Value::Snapshot(view)) =
+                    (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?)
+                else {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "J001",
+                        "advance expects a watch and a snapshot",
+                    ));
+                };
+                w.advance(view)
+                    .map(|w| Value::Watch(w.into()))
+                    .map_err(|e| self.fault(env, node, e))
+            }
+            "current" | "verifyWatch" => {
+                let Value::Watch(w) = self.eval(env, &pos[0])? else {
+                    return Err(self.error(env, node, "J001", "expected a watch"));
+                };
+                if name == "current" {
+                    Ok(Value::Rows(w.rows().into()))
+                } else {
+                    w.verify().map_err(|e| self.fault(env, node, e))?;
+                    Ok(Value::Bool(true))
+                }
             }
             "match" | "checkTypes" => {
                 let (Value::Snapshot(view), Value::Pattern(pattern)) =
@@ -369,9 +424,20 @@ impl Engine<'_> {
         let Value::Graph(data) = self.eval(env, &args.positional[0])? else {
             return Err(self.error(env, node, "P001", "snapshot requires a graph"));
         };
-        View::new(data, profile, graph, complete)
-            .map(|v| Value::Snapshot(Rc::new(v)))
-            .map_err(|e| self.fault(env, node, e))
+        let incremental = match args.named.get("incremental") {
+            None => false,
+            Some(n) => match self.eval(env, n)? {
+                Value::Bool(b) => b,
+                _ => return Err(self.error(env, n, "P001", "incremental expects a Boolean")),
+            },
+        };
+        if incremental {
+            View::tracked(data, profile, graph, complete)
+        } else {
+            View::new(data, profile, graph, complete)
+        }
+        .map(|v| Value::Snapshot(Rc::new(v)))
+        .map_err(|e| self.fault(env, node, e))
     }
 
     fn column(&self, env: &Env, n: &Node) -> Result<String> {

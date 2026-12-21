@@ -207,6 +207,18 @@ fn download(url: &Url) -> Result<Vec<u8>, String> {
     bounded(response.into_reader())
 }
 
+/// Explicit, local evaluation of a single checked export for host commands.
+pub fn selected(path: &str, name: &str) -> Result<rdfx_runtime::program::Value, String> {
+    let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let (host, entry) = Host::open(path, &source, false)?;
+    let program = rdfx_modules::Program::link(entry, |from, req| host.import(from, req))
+        .map_err(|e| e.to_string())?;
+    let mut reader = |from: &str, req: &str| host.graph(from, req);
+    let mut engine = rdfx_runtime::program::Engine::new(&program, &mut reader);
+    let mut report = engine.run_checked(Some(name)).map_err(|e| e.to_string())?;
+    Ok(report.values.pop().unwrap().1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

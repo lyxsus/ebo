@@ -9,6 +9,17 @@ impl Engine<'_> {
     pub(super) fn substitution(&mut self, env: &Env, node: &Node, args: &Args) -> Result<Value> {
         let n = &args.positional[0];
         let source = self.eval(env, n)?;
+        if let Value::Description(d) = source {
+            let mut replacements = BTreeMap::new();
+            for (label, arg) in &args.named {
+                let term = self.eval(env, arg)?;
+                replacements.insert(format!("?{label}"), self.expression_value(env, arg, &term)?);
+            }
+            return d
+                .substitute(&replacements)
+                .map(|v| Value::Description(v.into()))
+                .map_err(|e| self.error(env, node, "X001", e));
+        }
         let goal = match &source {
             Value::Solution(s) => s.goal.clone(),
             v => self.expression_value(env, n, v)?,

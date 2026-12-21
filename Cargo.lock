@@ -635,6 +635,9 @@ dependencies = [
  "rdfx-data",
  "rdfx-modules",
  "rdfx-syntax",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -88,7 +88,21 @@ fn reason(r: &Reason) -> Json {
     }
 }
 
-fn json_value(value: &Value) -> Json {
+pub(crate) fn watch(w: &rdfx_runtime::incremental::Watch) -> Json {
+    let delta = w.changes();
+    let keys = |s: &std::collections::BTreeSet<Vec<Ground>>| {
+        s.iter()
+            .map(|k| key(k).into_iter().map(String::from).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    json!({"kind":"watch","columns":w.columns(),"keys":w.keys().map(|k|key(k)).collect::<Vec<_>>(),
+        "witnesses":w.witness_count(),"counts":w.counts().iter().map(|(k,n)|json!({"by":key(k),"count":n})).collect::<Vec<_>>(),
+        "added":keys(&delta.added),"removed":keys(&delta.removed),"evidenceChanged":keys(&delta.evidence),
+        "insertedWitnesses":delta.inserted_witnesses,"deletedWitnesses":delta.deleted_witnesses,
+        "reusedFacts":w.view().reused_facts(),"directSupports":w.view().supports().unwrap().len()})
+}
+
+pub(crate) fn json_value(value: &Value) -> Json {
     match value {
         Value::Iri(i) => json!(i.as_str()),
         Value::Term(t) => json!(t.text()),
@@ -96,6 +110,12 @@ fn json_value(value: &Value) -> Json {
         Value::String(s) => json!(s),
         Value::Bool(b) => json!(b),
         Value::Integer(n) => json!(n),
+        Value::Description(d) => {
+            json!({"kind":"description","form":format!("{:?}",d.form()),"expression":d.expression_text(),"free":d.free(),
+            "parameters":d.parameters().iter().map(|p|json!({"label":p.label,"domain":p.domain.map(|d|d.to_string())})).collect::<Vec<_>>(),
+            "captures":d.captures().iter().map(|(k,v)|(k,v.to_string())).collect::<std::collections::BTreeMap<_,_>>(),
+            "dependencies":d.dependencies(),"requires":d.requirements()})
+        }
         Value::Exact(_)
         | Value::Residual(_)
         | Value::Solution(_)
@@ -117,6 +137,7 @@ fn json_value(value: &Value) -> Json {
                 .map(|x| json!({"value":json_value(&x.value),"origins":x.origins}))
                 .collect(),
         ),
+        Value::Watch(w) => watch(w),
         Value::Graph(g) => {
             json!({"kind":"graph","source":g.source,"triples":g.dataset.triple_count(),"blank_nodes":g.dataset.blank_count()})
         }

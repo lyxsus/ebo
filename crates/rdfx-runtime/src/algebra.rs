@@ -39,7 +39,7 @@ pub struct Obligation {
 
 /// One distinct assertion with its original occurrences. Turtle has
 /// one-based event numbers and RDFx supplies UTF-8 source byte ranges.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Origin {
     pub source: Rc<str>,
     pub events: Vec<usize>,

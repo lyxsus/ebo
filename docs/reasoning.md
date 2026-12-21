@@ -113,7 +113,9 @@ these operations inserts a type assertion to satisfy a promise.
 Use `asserted(view)` to extract its original assertions as a default graph.
 [Scoped validation](../examples/reasoning/scoped.rdfx) joins a schema and
 a staff graph explicitly with `asserted(schema) | asserted(people)`.
-`remove(view, delta)` rebuilds the selected graph from remaining assertions.
+`remove(view, delta)` and `add(view, delta)` update the selected graph. A
+[tracked snapshot](exchange.md) reuses grounded supports across edits.
+The default mode rebuilds from the selected assertions.
 The old snapshot remains usable. The `complete: [...]` list for exclusions
 is a promise about the selected view, including its inferred extensions.
 Check the coverage of contributing predicates before making that promise.

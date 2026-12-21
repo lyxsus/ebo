@@ -103,6 +103,7 @@ class ExampleTests(unittest.TestCase):
                     target = path.parent / json.loads(str(call.children[1]))
                     expected = {
                         "dataset.rdfx": "data.rdfx",
+                        "exchange.rdfx": "data/program.rdfx",
                         "reports.rdfx": "data.rdfx",
                         "scoped.rdfx": "data/ontology.rdfx",
                     }.get(path.name, "review.ttl")

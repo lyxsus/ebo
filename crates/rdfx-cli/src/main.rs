@@ -1,9 +1,11 @@
 mod data;
+mod exchange;
 mod host;
 mod modules;
 mod output;
 mod results;
 mod run;
+mod store;
 use rdfx_analysis::{Analysis, Database};
 use rdfx_syntax::{Diagnostic, Entry};
 use std::{
@@ -13,7 +15,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--select name] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx lsp";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--select name] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--shapes FILE] [--verify]\n       rdfx lsp";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -38,6 +40,8 @@ fn run() -> Result<bool, String> {
         "lsp" if args.next().is_none() => {
             return rdfx_lsp::stdio().map(|_| true).map_err(|e| e.to_string());
         }
+        "exchange" => return exchange::run(args.collect()),
+        "store" => return store::run(args.collect()),
         "--help" | "-h" => {
             println!("{USAGE}");
             return Ok(true);

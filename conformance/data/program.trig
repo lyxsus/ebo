@@ -1,6 +1,7 @@
-@prefix : <https://example.org/code/> .
-@prefix op: <https://example.org/operators/> .
+@prefix : <urn:rdfx:expr:1:> .
 
-:product a :Application ; :operator op:multiply ; :arguments ( :arg :arg ) .
-:square a :Function ; :parameters ( :arg ) ; :body :product .
+:product a :Application ; :operator :multiply ; :arguments ( :arg :arg ) .
+:square a :Function ; :parameters ( :arg ) ; :body :product ;
+        :requires <urn:rdfx:capability:exact> ; :dependency :kernel ; :version "1" .
+:kernel a :Dependency ; :module <urn:rdfx:kernel:exact> ; :version "1" .
 :arg a :Parameter ; :label "x" ; :domain :Int .

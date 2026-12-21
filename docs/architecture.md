@@ -117,7 +117,8 @@ point only to earlier facts. Matching, type checks and the
 that index. A trace holds the arena and root IDs. Iterative postorder
 traversal recovers a proof even when the schema has cycles.
 
-Graph edits rebuild the closure. Canonical IRI projection uses another
+By default graph edits rebuild the closure. Tracked views can reuse grounded
+supports across revisions. Canonical IRI projection uses another
 index over the same evidence. Validation keeps a separate shapes arena
 so each result can explain both the rule it checks and the observed
 data. Read the [M4 guide](reasoning.md) for profiles, budgets and diagnostics.
@@ -283,3 +284,18 @@ Retired. Track the requested observation when deciding which facts to fetch.
 
 The [roadmap](../ROADMAP.md) tracks tooling, interchange, inference,
 numerical execution and later integrations.
+
+## M6 exchange, assertion storage and maintenance
+
+[Descriptions](../crates/rdfx-runtime/src/exchange/mod.rs) quote a scalar
+fragment into a closed RDF shape. They retain separate binder slots, free
+names and explicit captures. Only a host can invoke the M5 kernel.
+[Store](../crates/rdfx-runtime/src/store.rs) replays a versioned chain of
+text assertions. Both APIs keep authorization outside the data.
+
+The [support walk](../crates/rdfx-runtime/src/reason/reuse.rs) regrounds
+prior firings under surviving assertions. Saturation anchors on new facts.
+A [watch](../crates/rdfx-runtime/src/incremental/mod.rs) holds the projected
+keys, assignment reverse index and counts. A revision reuses bindings while
+rebuilding traces against the current proof arena. The [guide](exchange.md)
+describes bounds, recovery and the compatible query fragment.

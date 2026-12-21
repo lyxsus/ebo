@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M5 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M6 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -21,7 +21,8 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M3 · Modules and patterns | [Linker](crates/rdfx-modules/src/lib.rs), [pattern execution](crates/rdfx-runtime/src/algebra.rs), [CLI and editor checks](crates/rdfx-cli/tests/modules.rs), [independent comparisons](conformance/compare_modules.py) | Finite in-memory execution, explicit predicate completeness and open-buffer navigation |
 | M4 · Types, inference and validation | [Contracts and profiles](docs/reasoning.md), [runtime](crates/rdfx-runtime/tests/reasoning.rs), [CLI](crates/rdfx-cli/tests/reasoning.rs), [comparisons](conformance/compare_reasoning.py) | Explicit graph views, bounded RDFS, OWL RL and SHACL Core fragments |
 | M5 · Reduction and solving | [Semantics and limits](docs/solving.md), [runtime](crates/rdfx-runtime/tests/solving.rs), [CLI](crates/rdfx-cli/tests/solving.rs), [comparisons](conformance/compare_solving.py) | Pure residuals, finite and exact arithmetic fragments, positive recursion |
-| M6 onward | Examples with expected observations and counterexamples | Database, tensor planning, neural protocol and UI runtime remain planned |
+| M6 · Exchange and incremental queries | [Wire and journal profiles](docs/exchange.md), [support and edit tests](crates/rdfx-runtime/tests/incremental.rs), [CLI checks](conformance/compare_exchange.py) | Scalar descriptions, single-directory text journal and positive watches |
+| M7 onward | Examples with expected observations and counterexamples | Tensor planning, neural protocol and UI runtime remain planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -129,6 +130,8 @@ Implemented in the [Rust kernel](crates/rdfx-runtime/src/exact/mod.rs). The [gui
 
 ## M6 · Exchange and incremental queries
 
+Implemented in Rust. [Send an expression and replay an edit](docs/exchange.md) or run [the live example](examples/queries/live.rdfx). The [acceptance comparison](conformance/README.md#m6-acceptance) checks the CLI against SPARQL and explicit target sets.
+
 - Specify a portable RDF vocabulary for expressions, binder references, explicit captures, dependency versions and capabilities. Decode as inert data. Check authority independently before executing a description. Preserve free variables in [binder round trips](examples/math/binders.rdfx).
 - Retain asserted facts, derived facts and proof dependencies separately. Add immutable snapshots, named additions and removals, stale-base rejection and a rebuildable index. A deletion retracts a conclusion only after the last support disappears.
 - Maintain selected projections and counts. Compare incremental evaluation with a clean rebuild after every edit, including a changed ontology or target set. Track evidence-only changes even when result keys stay identical.
@@ -181,6 +184,6 @@ RDFx programs, with explicit search limits and independently checked results.
 | M3 | Should qualification ever traverse RDF properties? | [Two cities](examples/names/traversal.rdfx) require explicit graph scope and cardinality |
 | M4 | Inspection keeps candidates with E004. `run --checked` withholds unproved results. | [Cy](examples/queries/hints.rdfx) has opted in but lacks class evidence |
 | M5 | An oriented rule requires a rechecked proof and must preserve domain and guard obligations. | [Integer addition vs signed zero](examples/compiler/laws.rdfx) and [cancellation](examples/compiler/guarded.rdfx) |
-| M6 | What is public evidence and what may a cache discard? | Delete one of two alternative supports |
+| M6 | Persist the assertion log. Rebuild alternative supports and assignment indexes. | Delete one of two alternative supports |
 | M8 | Which precision, stochastic and gradient observations matter? | Two equal forward outputs with different backward rules |
 | M10 | When may projects share a runtime? | One independently reproduced operation with matching evidence |

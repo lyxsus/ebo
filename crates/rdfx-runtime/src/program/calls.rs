@@ -21,14 +21,17 @@ pub(crate) fn builtin_signature(
         "instantiate" | "vocabulary" | "mergeExports" | "load" | "intersectAll" => (1, &[]),
         "checkTypes" if positional == 3 => (3, &[]),
         "max" if positional == 2 => (2, &[]),
-        "sameInstance" | "isomorphic" | "moduleOf" | "candidates" | "remove" | "match"
+        "sameInstance" | "isomorphic" | "moduleOf" | "candidates" | "remove" | "add" | "match"
         | "checkTypes" | "map" => (2, &[]),
-        "snapshot" => (1, &["infer", "named", "complete"]),
-        "materialize" => (2, &["named", "complete"]),
+        "snapshot" => (1, &["infer", "named", "complete", "incremental"]),
+        "materialize" => (2, &["named", "complete", "incremental"]),
         "validate" | "conforms" => (2, &[]),
         "reportGraph" | "asserted" | "canonicalize" => (1, &[]),
         "equivalent" => (3, &[]),
         "atLeast" => (2, &["by", "distinct"]),
+        "watch" => (2, &["by"]),
+        "advance" => (2, &[]),
+        "current" | "verifyWatch" => (1, &[]),
         "project" => (positional.max(1), &[]),
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
@@ -130,7 +133,7 @@ impl Engine<'_> {
                 ))
             };
         }
-        if matches!(name, "reduce" | "substitute") && args.positional.len() == 1 {
+        if matches!(name, "reduce" | "substitute" | "encode") && args.positional.len() == 1 {
             return Ok(());
         }
         self.signature(env, node, args, n, labels)
