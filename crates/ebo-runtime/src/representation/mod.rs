@@ -2,7 +2,10 @@
 //! after each permitted edit. Keep the logical quotient independent of the
 //! physical cost of encoding, updating and decoding a register.
 mod layout;
+pub mod lookup;
 mod machine;
+pub mod packing;
+pub mod routes;
 
 use crate::{
     discovery::{CountPlan, Edits, Result},

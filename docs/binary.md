@@ -77,7 +77,8 @@ nonfinite results. Half precision scalar access widens to Float32.
 Byte construction, equality, slicing, gathering and export preserve bit
 patterns, including NaNs and signed zeros. Nonfinite scalar evaluation fails
 explicitly. For exact import use bytes. Empty axes are valid. List conversion
-and runtime gather have a 1,048,576-element budget. Nested source conversion
+allows 1,048,576 entries including nested lists. Runtime gather allows
+1,048,576 output elements. Nested source conversion
 has a separate depth bound of 128. Tensor storage itself has no fixed rank.
 
 SafeTensors uses ordinary dtypes for native widths and boolean bytes.

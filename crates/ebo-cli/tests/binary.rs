@@ -79,6 +79,10 @@ fn literals_contracts_and_indexing() {
         json!([2, 0, 5])
     );
     assert_eq!(
+        value(d, r#"x: Bit[0,1048577] = hex"". test = toList(x)."#),
+        json!([])
+    );
+    assert_eq!(
         value(
             d,
             r#"x: Float16[1] = hex"017e". test = toHex(tensorBytes(x))."#
@@ -110,6 +114,10 @@ fn malformed_literals_fail_early_and_dynamic_checks_keep_source_locations() {
         failure(invoke(d, &path, &["run", "--checked"]), needle);
     }
     for (source, needle) in [
+        (
+            r#"x: Bit[524289,1,0] = hex"". test = toList(x)."#,
+            "materialization budget",
+        ),
         ("x = UInt3[1,2][2].", "bounds"),
         ("x = [1,2][-1].", "nonnegative"),
         ("x = UInt2[[1],[0,1]].", "ragged"),

@@ -5,6 +5,9 @@ use std::rc::Rc;
 
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "discoverTable" => (3, &[]),
+        "lookup" | "verifyTable" | "discoverGather" => (2, &[]),
+        "tableBytes" => (1, &[]),
         "represent" => (
             1,
             &[
@@ -154,6 +157,16 @@ fn changes(plan: &Representation, edits: &[Value]) -> Result<Vec<Edit>> {
 
 pub(super) fn apply(name: &str, args: &[Value], opts: &Options) -> Result<Value> {
     match (name, args) {
+        ("discoverTable", [source, inputs, outputs]) => {
+            crate::representation::lookup::LookupTable::discover(source, inputs, outputs)
+                .map(|t| Value::LookupTable(t.into()))
+        }
+        ("lookup", [Value::LookupTable(t), key]) => t.lookup(key),
+        ("verifyTable", [Value::LookupTable(t), source]) => t.verify(source).map(Value::Bool),
+        ("tableBytes", [Value::LookupTable(t)]) => Ok(Value::Bytes(t.bytes())),
+        ("discoverGather", [bank, actions]) => {
+            crate::representation::lookup::compose(bank, actions)
+        }
         ("represent", [src]) => build(src, opts),
         ("buildIndex", [Value::Representation(plan), input]) => {
             let index = if let Value::Snapshot(view) = input {

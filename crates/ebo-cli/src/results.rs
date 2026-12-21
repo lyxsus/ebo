@@ -204,6 +204,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::PoolRun(e) => e.report().clone(),
         Value::Representation(p) => p.report().clone(),
         Value::Index(e) => e.report(),
+        Value::LookupTable(t) => t.report().clone(),
         Value::Deployment(p) => p.report().clone(),
         Value::QueryPlan(p) => p.report().clone(),
         Value::Execution(e) => e.report(),
@@ -680,6 +681,17 @@ impl Render<'_> {
             Value::PoolPlan(p) => self.discovery(text, name, p.report()),
             Value::PoolRun(e) => self.discovery(text, name, e.report()),
             Value::Representation(p) => self.discovery(text, name, p.report()),
+            Value::LookupTable(t) => {
+                let info = &t.report()["layout"];
+                writeln!(
+                    text,
+                    "{name} · finite lookup · cases {} · blocks {} · {} B",
+                    info["cases"],
+                    info["records"].as_array().unwrap().len(),
+                    info["recordBytes"]
+                )
+                .unwrap()
+            }
             Value::Index(e) => self.discovery(text, name, &e.report()),
             Value::Deployment(p) => self.discovery(text, name, p.report()),
             Value::QueryPlan(p) => self.discovery(text, name, p.report()),

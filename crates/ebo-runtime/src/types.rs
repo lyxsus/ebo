@@ -116,6 +116,7 @@ impl Type {
             "List" => "List",
             "Bytes" | "Buffer" => "Bytes",
             "Tensor" => "Tensor",
+            "LookupTable" => "LookupTable",
             "Validation" => "Validation",
             "Type" => "Type",
             _ => return None,

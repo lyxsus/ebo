@@ -42,6 +42,8 @@ semicolons separate properties and a period ends the statement.
 
 [Executable skill packages](docs/skills.md) · Portable Ebo programs, content-addressed resources and independent replay
 
+[Representation discovery for finite tables](docs/packing.md) · Checked field projections, packed records and composed gathers
+
 ## Try Ebo
 
 Use stable Rust from the repository root. The binary is called `ebo`.

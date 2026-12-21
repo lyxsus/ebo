@@ -190,7 +190,7 @@ impl Tensor {
                 ..self.clone()
             });
         }
-        self.gather(axis, &range.collect::<Vec<_>>())
+        self.select(axis, range.len(), |i| range.start + i)
     }
     pub fn gather(&self, axis: usize, indices: &[usize]) -> Result<Self> {
         let &n = self.shape.get(axis).ok_or("gather axis out of bounds")?;
@@ -199,8 +199,14 @@ impl Tensor {
                 "gather index {i} out of bounds for axis {axis} of size {n}"
             ));
         }
+        self.select(axis, indices.len(), |i| indices[i])
+    }
+    // Slice ranges are implicit. Avoid building a potentially much larger
+    // usize index array for a contiguous range of packed bits.
+    fn select(&self, axis: usize, size: usize, index: impl Fn(usize) -> usize) -> Result<Self> {
+        let n = self.shape[axis];
         let mut shape = self.shape.to_vec();
-        shape[axis] = indices.len();
+        shape[axis] = size;
         let count = elements(&shape)?;
         let width = self.dtype.bits();
         let mut out = allocate(self.dtype.byte_len(count)?)?;
@@ -208,8 +214,7 @@ impl Tensor {
             let stride = elements(&shape[axis + 1..])?;
             for i in 0..count {
                 let block = i / stride;
-                let source = (block / indices.len() * n + indices[block % indices.len()]) * stride
-                    + i % stride;
+                let source = (block / size * n + index(block % size)) * stride + i % stride;
                 write(&mut out, i * width, width, self.bits_at(source));
             }
         }

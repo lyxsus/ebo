@@ -161,3 +161,73 @@ fn refuses_symlinks_in_the_input_tree() {
     );
     assert!(!d.join("copy.ebob").exists());
 }
+
+#[test]
+fn discovery_binds_a_checked_plan_to_an_explicit_bank_and_budget() {
+    let temp = local();
+    let d = temp.path();
+    let pin = digest(&fs::read(d.join("initial.ebob")).unwrap());
+    let args = |op, flags: &[&'static str]| {
+        let mut cmd = vec![op, "initial.ebob", "--expect", &pin, "--bank", "bank.json"];
+        cmd.extend_from_slice(flags);
+        cmd
+    };
+    let discover = args(
+        "discover",
+        &["--uses", "8", "--bytes", "544", "--output", "plan.json"],
+    );
+    let r = ok(d, &discover);
+    let receipt = &r["selected"];
+    assert_eq!(r["controller"]["widths"], json!([2, 2, 3, 3, 3, 3]));
+    assert_eq!(
+        r["sourceReplay"],
+        json!({"kernelCases":64,"taggedTurns":64})
+    );
+    assert_eq!(receipt["dispatch"], "direct");
+    assert_eq!(receipt["payloadBytes"], 544);
+    let proof = fs::read(d.join("plan.json")).unwrap();
+    assert_eq!(digest(&proof), receipt["plan"]);
+    let verify = args("verify-plan", &["--plan", "plan.json"]);
+    assert_eq!(&ok(d, &verify), receipt);
+    let replay = args("run", &["--input", "demo.json", "--plan", "plan.json"]);
+    let checked = ok(d, &replay);
+    assert_eq!(
+        checked["steps"],
+        ok(d, &args("run", &["--input", "demo.json"]))["steps"]
+    );
+    assert_eq!(&checked["plan"], receipt);
+
+    fail(d, &discover, "cannot create");
+    assert_eq!(proof, fs::read(d.join("plan.json")).unwrap());
+    fail(
+        d,
+        &args("discover", &["--bytes", "31", "--output", "forbidden.json"]),
+        "smallest searched",
+    );
+    assert!(!d.join("forbidden.json").exists());
+    fail(
+        d,
+        &args("discover", &["--uses", "0"]),
+        "positive reuse count",
+    );
+    fail(
+        d,
+        &args("discover", &["--uses", "1", "--uses", "2"]),
+        "duplicate option",
+    );
+    fail(
+        d,
+        &["discover", "initial.ebob", "--bank", "bank.json"],
+        "external --expect",
+    );
+
+    let mut plan: Value = serde_json::from_slice(&proof).unwrap();
+    plan["blocks"][0]["hex"] = json!("00".repeat(16));
+    fs::write(d.join("plan.json"), plan.to_string()).unwrap();
+    fail(d, &verify, "decoder mismatch");
+    fail(d, &replay, "decoder mismatch");
+    let mut plan: Value = serde_json::from_slice(&proof).unwrap();
+    plan["dispatch"] = json!({"kind":"sequential","routes":"00"});
+    fs::write(d.join("plan.json"), plan.to_string()).unwrap();
+    fail(d, &verify, "unknown field");
+}

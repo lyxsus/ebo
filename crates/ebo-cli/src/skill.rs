@@ -97,26 +97,78 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
             unpack(&package, dir)?;
             package.receipt()
         }
-        [
-            op,
-            path,
-            flag,
-            pin,
-            bank_flag,
-            bank_path,
-            input_flag,
-            input_path,
-        ] if op == "run"
-            && flag == "--expect"
-            && bank_flag == "--bank"
-            && input_flag == "--input" =>
-        {
-            let package = Package::verify(read(path)?, Some(pin))?;
-            let bank = Bank::parse(read(bank_path)?.as_slice())?;
-            let input = Input::parse(read(input_path)?.as_slice())?;
-            json!(skill::replay(&package, pin, &bank, &input)?)
+        [op, path, flags @ ..] if matches!(op.as_str(), "run" | "discover" | "verify-plan") => {
+            execute(op, path, flags)?
         }
         _ => return Err(crate::USAGE.into()),
     };
     crate::write_stdout(&format!("{result}\n"))
+}
+
+fn execute(op: &str, path: &str, flags: &[String]) -> Result<serde_json::Value, String> {
+    use ebo_skill::{CheckedPlan, Plan};
+    use std::collections::BTreeMap;
+    let mut options = BTreeMap::new();
+    for chunk in flags.chunks(2) {
+        let [name, value] = chunk else {
+            return Err(crate::USAGE.into());
+        };
+        if options.insert(name.as_str(), value.as_str()).is_some() {
+            return Err(format!("duplicate option {name}"));
+        }
+    }
+    let pin = options
+        .remove("--expect")
+        .ok_or("expected an external --expect SHA256 pin")?;
+    let bank_path = options.remove("--bank").ok_or("expected --bank BANK")?;
+    let package = Package::verify(read(path)?, Some(pin))?;
+    let bank = Bank::parse(read(bank_path)?.as_slice())?;
+    if op == "discover" {
+        let uses = options
+            .remove("--uses")
+            .unwrap_or("1")
+            .parse::<u32>()
+            .map_err(|_| "expected integer --uses")?;
+        let budget = options
+            .remove("--bytes")
+            .unwrap_or("16777216")
+            .parse::<usize>()
+            .map_err(|_| "expected integer --bytes")?;
+        let output = options.remove("--output");
+        if !options.is_empty() {
+            return Err(crate::USAGE.into());
+        }
+        let proposal =
+            ebo_runtime::representation::routes::discover(&package, pin, &bank, uses, budget)?;
+        if let Some(path) = output {
+            save(path, &proposal.plan.encode()?)?;
+        }
+        return Ok(proposal.report);
+    }
+    let plan = options
+        .remove("--plan")
+        .map(|path| {
+            let proof = Plan::parse(read(path)?.as_slice())?;
+            CheckedPlan::verify(&package, pin, &bank, &proof)
+        })
+        .transpose()?;
+    if op == "verify-plan" && options.is_empty() {
+        return Ok(plan.ok_or("expected --plan FILE")?.receipt().clone());
+    }
+    let path = options.remove("--input").ok_or("expected --input INPUT")?;
+    if op != "run" || !options.is_empty() {
+        return Err(crate::USAGE.into());
+    }
+    let input = Input::parse(read(path)?.as_slice())?;
+    let reference = skill::replay(&package, pin, &bank, &input)?;
+    let mut report = json!(reference);
+    if let Some(plan) = plan {
+        let steps = plan.run(&input)?;
+        if steps != reference.steps {
+            return Err("optimized execution differs from source replay".into());
+        }
+        report["plan"] = plan.receipt().clone();
+        report["steps"] = json!(steps);
+    }
+    Ok(report)
 }

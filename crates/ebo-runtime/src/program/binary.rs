@@ -152,13 +152,21 @@ fn tensor(dtype: DType, shape: Option<Vec<usize>>, v: &Value) -> Checked<Tensor>
 }
 
 fn to_list(t: &Tensor) -> Checked<Value> {
-    if t.shape().len() > 128
-        || t.shape()
-            .iter()
-            .try_fold(1usize, |n, d| n.checked_mul((*d).max(1)))
-            .is_none_or(|n| n > LIMIT)
-    {
+    // A zero-sized tensor can still expand into millions of nested lists.
+    // Charge every prefix that will actually be materialized, stopping at
+    // the first empty axis. Dimensions after it do not allocate children.
+    if t.shape().len() > 128 {
         return Err("tensor exceeds list materialization budget".into());
+    }
+    let mut remaining = LIMIT;
+    let mut prefix = 1usize;
+    for &n in t.shape() {
+        prefix = prefix
+            .checked_mul(n)
+            .ok_or("tensor exceeds list materialization budget")?;
+        remaining = remaining
+            .checked_sub(prefix)
+            .ok_or("tensor exceeds list materialization budget")?;
     }
     fn nest(t: &Tensor, shape: &[usize], i: &mut usize) -> Checked<Value> {
         if let Some((&d, rest)) = shape.split_first() {

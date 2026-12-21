@@ -18,6 +18,7 @@ cargo build --locked
 cargo build --locked -p ebo-code -p ebo-skill
 uv run --locked --group binary python -m conformance.compare_binary target/debug/ebo
 uv run --locked python -m conformance.compare_skill target/debug/ebo target/debug/ebo-skill-verify
+uv run --locked python -m conformance.compare_packing target/debug/ebo target/debug/ebo-skill-verify
 uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/ebo
@@ -61,6 +62,17 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M21–M23 acceptance
+
+[Binary interchange](compare_binary.py) compares native and packed storage
+with the Python SafeTensors reader. [Skill replay](compare_skill.py) parses
+the archive independently, checks the host maps and reconstructs E183 from
+the extracted constants. [Layout discovery](compare_packing.py) tries every
+field partition and every input projection for each block, decodes all
+records and compares the source, standalone checker and selected dispatch
+on the demo. It runs three storage and reuse policies. Only the specified
+finite family of layouts is priced. None of these checks measure device speed.
 
 ## M11 acceptance
 

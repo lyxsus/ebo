@@ -430,6 +430,17 @@ impl Editor<'_> {
     }
     fn value(&mut self, v: &Output, span: Range) {
         match v {
+            Output::LookupTable(t) => {
+                let info = &t.report()["layout"];
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "Verified finite lookup · cases {} · {} B · field widths {}",
+                        info["cases"], info["recordBytes"], info["widths"]
+                    ),
+                    None,
+                ));
+            }
             Output::Dense(t) => {
                 let preview = t.preview(12);
                 self.items.push(Insight::new(

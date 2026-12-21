@@ -372,6 +372,7 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Term(a), Value::Term(b)) => a == b,
         (Value::Term(a), v) | (v, Value::Term(a)) => v.as_ground().as_ref() == Some(a),
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
+        (Value::LookupTable(a), Value::LookupTable(b)) => Rc::ptr_eq(a, b),
         (Value::Dense(a), Value::Dense(b)) => a == b,
         (Value::String(a), Value::String(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,

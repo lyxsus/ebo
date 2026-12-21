@@ -1,7 +1,11 @@
 //! Portable gather controllers. Archive validation, binding and the reference
 //! transition interpreter are independent of the Ebo evaluator.
 mod bank;
+mod layout;
 mod package;
+mod plan;
+pub use layout::{Block, CheckedLayout};
+pub use plan::{CheckedPlan, Dispatch, Plan};
 mod spec;
 pub use bank::{Bank, Bound, Contract, Key, Operation};
 pub use package::{Package, pack, validate_path};

@@ -1,0 +1,19 @@
+# The repeated indices make the second operation non-invertible.
+bank = UInt2[[2, 0, 3, 1], [1, 1, 0, 2], [3, 0, 1, 2]].
+route = discoverGather(bank, [0, 1, 2]).
+x = [10,20,30,40].
+actual = x[route].
+reference = x[bank[0]][bank[1]][bank[2]].
+checked = actual == reference.
+
+# Derive widths from declared domains. The final field can take 8 values
+# even though only 3 of them occur in this example.
+cells = UInt3[[0, 0, 0, 5], [0, 1, 0, 4], [1, 0, 1, 5], [1, 1, 1, 6]].
+compiled = discoverTable(cells, [2, 2], [2, 8]).
+test = [
+    checked,
+    toList(route),
+    actual,
+    lookup(compiled, [1, 1]),
+    verifyTable(compiled, cells)
+].

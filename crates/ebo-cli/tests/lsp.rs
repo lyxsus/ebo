@@ -545,3 +545,26 @@ fn tensor_hover_previews_are_bounded_and_opt_in() {
         );
     }
 }
+
+#[test]
+fn lookup_hover_describes_the_checked_layout_only_when_enabled() {
+    let uri = "file:///absent/finite.ebo";
+    let src = "t: LookupTable = discoverTable([[0,0],[1,2]],[2],[3]).";
+    for mode in ["off", "openDocuments"] {
+        let received = exchange([
+            json!({"id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"graphAccess":mode}}}),
+            json!({"method":"initialized","params":{}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"ebo","text":src}}}),
+            json!({"id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":0}}}),
+            json!({"id":3,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ]);
+        let text = received.iter().find(|r| r["id"] == 2).unwrap()["result"].to_string();
+        assert!(text.contains("LookupTable"), "{text}");
+        assert_eq!(
+            text.contains("field widths [2]"),
+            mode == "openDocuments",
+            "{text}"
+        );
+    }
+}
