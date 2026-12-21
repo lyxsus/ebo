@@ -187,3 +187,9 @@ packIndex(plan, inputs) → packed block | Pack multiple inputs under a shared r
 contains(index, key) → membership | Ask whether a key is present when this operation is available. Completeness affects what absence establishes. | compiler/represent
 size(index) → size observation | Read the set size under a representation that supports it. Counting set members ignores duplicate inputs. | compiler/represent
 enumerate(index) → members | Recover members from a representation that explicitly supports enumeration. A size-only layout need not support it. | compiler/represent
+# Finite lookup tables | packing
+discoverTable(rows, inputDomains, outputDomains) → LookupTable | Compile a total finite mapping from rows with explicit key and value domains. Repeated evidence for the same answer can share one table entry. | binary/lookup
+verifyTable(table, rows) → Bool | Check the packed mapping against the original rows. Keep those rows when a reader may ask for evidence. | binary/lookup
+lookup(table, inputs) → List | Read the outputs in their declared order. Supply one key per input axis. | binary/lookup
+tableBytes(table) → Bytes | Read the packed record bytes. Keep the domain and layout description for interpretation. | binary/lookup
+discoverGather(bank, actions) → Tensor | Compose a sequence of indexed selections into a single route. Repeating an index can discard information and is allowed. | binary/routes

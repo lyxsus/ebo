@@ -802,3 +802,17 @@ The two copies agree on reviewer and paper, but each has a private topic witness
 Both queries return seven rows. Their witness totals are nine and thirteen. Look at the two explanations for Bo and b1 to see the product of the choices. A membership-only client and an evidence browser would judge this rewrite differently.
 Keep just graphs on b1 in the source file. That pair now has one explanation in each query. Another paper still has two topics, so the overall totals continue to differ.
 > :b1 :author :bo ; :topic :graphs, :logic ~~ :b1 :author :bo ; :topic :graphs ~~ twice · 7 rows · 10 witnesses ~~ review.ttl
+
+## binary/lookup A switch with two sources
+A switch has two states and two signals. Two people recorded the same transition. Can you pack the answers into a small table and still explain the duplicate observation?
+The pattern returns the previous state, event and next state. The record name stays hidden. The explicit domains tell the compiler to cover all four input combinations. The table answers lookups while the original rows still hold their evidence.
+Find four rows with five witnesses. Pressing the switch while it is off gives on. The table verifies, and the explanation for this case still names both source records. The reported byte counts the packed answers alone.
+Ask for a hold from off instead. The answer is off. The separate explanation at the bottom still refers to the original press transition because it names that event explicitly.
+> lookup(table,[off,press]) ~~ lookup(table,[off,hold]) ~~ toggle/off
+
+## binary/routes Fold three selections into one
+Can a sequence of three reorderings be replaced by a single selection, even if one step repeats an element and drops another?
+Each row of `bank` selects positions in the previous output. `discoverGather` composes the selections. The reference line still takes all three steps, providing an independent comparison. The second half packs a table with explicit input and output ranges.
+The route is [3, 0, 0, 2]. Both paths return [40, 10, 10, 30]. Position zero is used twice, so there is no unique way to invert this selection. The last table lookup returns [1, 6].
+Change the first input number from 10 to 7. The value at both repeated positions changes. The route and the equality check stay the same.
+> x = [10,20,30,40] ~~ x = [7,20,30,40] ~~ actual = [40,7,7,30]
