@@ -24,6 +24,11 @@ uv run --locked python -m unittest -v
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.ebo](data.ebo) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
+## Binary values
+
+- [Dense tensors](binary/tensors.ebo) compares inline binary and literal values, including unaligned views and repeated gathers.
+- [E183](binary/controller.ebo) runs the two-controller skill with 32 bytes of packed state and action tables.
+
 ## One story, seven stops
 
 1. [Retrieve the evidence](review.ebo). Nine matches project to seven reviewer–work pairs. The projection hides the topic but keeps it available to an explanation.

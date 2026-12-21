@@ -1,5 +1,6 @@
 //! Demand-driven evaluation of linked modules. A session owns its instances,
 //! lexical environments and graph revisions. Only the entry has observations.
+pub(crate) mod binary;
 mod calls;
 mod cards;
 mod computation;
@@ -55,6 +56,8 @@ pub enum Value {
     Term(Ground),
     Vocabulary(Iri),
     String(String),
+    Bytes(ebo_binary::Bytes),
+    Dense(ebo_binary::Tensor),
     Integer(i64),
     Axis(Rc<crate::tensor::Axis>),
     Keyed(Rc<crate::tensor::Keyed>),
@@ -141,6 +144,8 @@ impl Value {
             Self::Term(_) => "RDF term",
             Self::Vocabulary(_) => "vocabulary",
             Self::String(_) => "string",
+            Self::Bytes(_) => "bytes",
+            Self::Dense(_) => "tensor",
             Self::Integer(_) => "integer",
             Self::Axis(_) => "axis",
             Self::Keyed(_) => "keyed vector",

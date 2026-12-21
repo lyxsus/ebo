@@ -62,7 +62,19 @@ impl Parser<'_> {
         self.trivia();
         let start = self.tree.checkpoint();
         self.atom()?;
-        while self.at(LParen) {
+        while matches!(self.kind(), LParen | LBracket) {
+            if self.at(LBracket) {
+                self.tree.start_node_at(start, Index.into());
+                self.bump();
+                let result = if self.at(RBracket) {
+                    self.fail("expected an index")
+                } else {
+                    self.comma_list(RBracket, |p| p.expr(0))
+                };
+                self.tree.finish_node();
+                result?;
+                continue;
+            }
             self.tree.start_node_at(start, Call.into());
             self.bump();
             let result = self.comma_list(RParen, |p| {
@@ -92,6 +104,10 @@ impl Parser<'_> {
             }),
             Capture if self.patterns == 0 => self.fail("a $capture belongs inside a pattern"),
             Name | Path | Iri | Blank | Capture | Var | Scope => self.node(Reference, |p| {
+                p.bump();
+                Ok(())
+            }),
+            ByteLiteral => self.node(Literal, |p| {
                 p.bump();
                 Ok(())
             }),

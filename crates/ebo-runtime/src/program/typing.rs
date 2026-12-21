@@ -193,7 +193,9 @@ impl Engine<'_> {
             scope = Some(self.view_arg(env, &args[0])?);
             target = args[1].clone();
         }
-        if self.matrix_contract(env, &target, value, name)? {
+        if self.dense_contract(env, &target, value, name)?
+            || self.matrix_contract(env, &target, value, name)?
+        {
             return Ok(());
         }
         let ty = self.type_expr(env, &target)?;

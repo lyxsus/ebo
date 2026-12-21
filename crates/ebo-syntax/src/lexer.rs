@@ -49,6 +49,19 @@ fn next(s: &str) -> (Kind, usize) {
     if c == '#' {
         return (Comment, s.find(['\r', '\n']).unwrap_or(s.len()));
     }
+    for prefix in ["base64", "hex"] {
+        if let Some(tail) = s.strip_prefix(prefix).filter(|tail| tail.starts_with('"')) {
+            let (kind, len) = string(tail);
+            return (
+                if kind == StringLit {
+                    ByteLiteral
+                } else {
+                    Invalid
+                },
+                prefix.len() + len,
+            );
+        }
+    }
     if c == '"' {
         return string(s);
     }

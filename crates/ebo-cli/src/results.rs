@@ -124,6 +124,8 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Term(t) => json!(t.text()),
         Value::Vocabulary(i) => json!({"kind":"vocabulary","base":i.as_str()}),
         Value::String(s) => json!(s),
+        Value::Dense(t) => t.preview(16),
+        Value::Bytes(b) => b.preview(32),
         Value::Bool(b) => json!(b),
         Value::Integer(n) => json!(n),
         Value::Frame(f) => {

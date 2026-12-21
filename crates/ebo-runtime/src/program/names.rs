@@ -61,6 +61,15 @@ impl Engine<'_> {
             ..Env::default()
         };
         let name = b.name.text();
+        if let Some(t) = self
+            .program
+            .module(b.owner)
+            .source
+            .archive()
+            .and_then(|a| a.tensors().get(name))
+        {
+            return Ok(Value::Dense(t.clone()));
+        }
         if self.program.alias_targets(id).is_some() {
             let leaves = self.program.terminals(id);
             if leaves.is_empty() {
@@ -154,6 +163,14 @@ impl Engine<'_> {
                 Value::Module(instance) => {
                     let module = self.module_of(*instance);
                     let m = self.program.module(module);
+                    if let Some(t) = m.source.archive().and_then(|a| a.tensors().get(name)) {
+                        add(
+                            &mut out,
+                            Value::Dense(t.clone()),
+                            format!("{}::{name}", m.source.location),
+                        );
+                        continue;
+                    }
                     for id in m.declarations(name) {
                         let leaves = self.program.terminals(id);
                         if leaves.is_empty() {
@@ -354,6 +371,8 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Iri(a), Value::Iri(b)) | (Value::Vocabulary(a), Value::Vocabulary(b)) => a == b,
         (Value::Term(a), Value::Term(b)) => a == b,
         (Value::Term(a), v) | (v, Value::Term(a)) => v.as_ground().as_ref() == Some(a),
+        (Value::Bytes(a), Value::Bytes(b)) => a == b,
+        (Value::Dense(a), Value::Dense(b)) => a == b,
         (Value::String(a), Value::String(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Exact(a), Value::Exact(b)) => a == b,

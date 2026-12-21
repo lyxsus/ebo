@@ -13,7 +13,7 @@ pub(super) const LIMIT: usize = 1 << 20;
 
 // Charge scalar leaves, including one position per empty list. A nested
 // list can expand through gather even with a tiny outer route.
-fn fits(value: &Value, remaining: &mut usize) -> bool {
+pub(super) fn fits(value: &Value, remaining: &mut usize) -> bool {
     match value {
         Value::List(items) if !items.is_empty() => items.iter().all(|v| fits(v, remaining)),
         _ if *remaining == 0 => false,
@@ -284,6 +284,10 @@ impl Engine<'_> {
                 self.total(env, node, &results, true)
             }
             ("sum" | "mean", [Value::List(xs)]) => self.total(env, node, xs, name == "mean"),
+            ("gather", [x @ (Value::Dense(_) | Value::Bytes(_)), route])
+            | ("gather", [x @ Value::List(_), route @ Value::Dense(_)]) => {
+                super::binary::gather(x, route, 0).map_err(|e| self.error(env, node, "B001", e))
+            }
             ("gather" | "scatterAdd", [Value::List(xs), Value::List(route)]) => {
                 let route = route.iter().map(index).collect::<Result<Vec<_>>>()?;
                 if route.len() > LIMIT {

@@ -69,7 +69,12 @@ kinds! {
     Root, Error, Namespace, Import, NamedGraph, GraphBody, Graph, Fact, Fields,
     Field, Anonymous, Collection, Triple, Literal, Reference, Definition, Parameters,
     Parameter, Annotation, Pattern, Output, Structure, ShapeField, Group, List,
-    Lookup, Call, NamedArgument, Unary, Binary, Lambda,
+    Lookup, Call, Index, ByteLiteral, NamedArgument, Unary, Binary, Lambda,
+}
+
+/// A single bare, non-reserved name. Binary module keys need not be source text.
+pub fn is_name(text: &str) -> bool {
+    matches!(lexer::lex(text).as_slice(), [token, _] if token.kind == Kind::Name)
 }
 
 /// Typed views share the immutable tree. Incomplete nodes can lack a name token.
@@ -88,7 +93,8 @@ pub mod ast {
         )*};
     }
     views!(
-        Definition, Pattern, Output, Fact, Field, Call, Binary, Reference, Parameter, Namespace
+        Definition, Pattern, Output, Fact, Field, Call, Index, Binary, Reference, Parameter,
+        Namespace
     );
     impl Definition {
         pub fn name(&self) -> Option<Token> {

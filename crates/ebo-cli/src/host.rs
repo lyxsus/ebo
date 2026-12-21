@@ -92,6 +92,10 @@ impl Host {
 
     fn local(&self, from: &str, path: &str, module: bool) -> Result<Source, String> {
         let path = self.local_path(from, path)?;
+        if module && path.extension().is_some_and(|e| e == "safetensors") {
+            let raw = ebo_binary::Bytes::snapshot(&path)?;
+            return Source::binary(path.to_str().ok_or("dependency path must be UTF-8")?, raw);
+        }
         if module && path.metadata().map_err(|e| e.to_string())?.len() > MAX_MODULE_BYTES {
             return Err("module larger than 8 MiB".into());
         }

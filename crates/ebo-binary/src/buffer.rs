@@ -1,0 +1,143 @@
+use super::Result;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::{fmt, ops::Range, sync::Arc};
+
+enum Storage {
+    Owned(Vec<u8>),
+    #[cfg(not(target_family = "wasm"))]
+    Mapped(memmap2::Mmap, String),
+}
+
+/// An immutable shared buffer. A subrange keeps its backing store alive.
+#[derive(Clone)]
+pub struct Bytes {
+    storage: Arc<Storage>,
+    range: Range<usize>,
+}
+
+impl From<Vec<u8>> for Bytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self {
+            range: 0..bytes.len(),
+            storage: Arc::new(Storage::Owned(bytes)),
+        }
+    }
+}
+impl fmt::Debug for Bytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Bytes")
+            .field("length", &self.len())
+            .field("mapped", &self.mapped())
+            .finish()
+    }
+}
+impl PartialEq for Bytes {
+    fn eq(&self, other: &Self) -> bool {
+        (self.range == other.range && Arc::ptr_eq(&self.storage, &other.storage))
+            || self.as_slice() == other.as_slice()
+    }
+}
+impl Eq for Bytes {}
+
+impl Bytes {
+    pub fn len(&self) -> usize {
+        self.range.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.range.is_empty()
+    }
+    pub fn mapped(&self) -> bool {
+        !matches!(*self.storage, Storage::Owned(_))
+    }
+    pub fn sha256(&self) -> String {
+        #[cfg(not(target_family = "wasm"))]
+        if let Storage::Mapped(map, hash) = &*self.storage
+            && self.range == (0..map.len())
+        {
+            return hash.clone();
+        }
+        super::digest(self.as_slice())
+    }
+    pub fn as_slice(&self) -> &[u8] {
+        let data: &[u8] = match &*self.storage {
+            Storage::Owned(v) => v,
+            #[cfg(not(target_family = "wasm"))]
+            Storage::Mapped(m, _) => m,
+        };
+        &data[self.range.clone()]
+    }
+    pub fn slice(&self, range: Range<usize>) -> Result<Self> {
+        if range.start > range.end || range.end > self.len() {
+            return Err("buffer slice out of bounds".into());
+        }
+        Ok(Self {
+            storage: self.storage.clone(),
+            range: self.range.start + range.start..self.range.start + range.end,
+        })
+    }
+    pub fn from_base64(text: &str) -> Result<Self> {
+        STANDARD
+            .decode(text)
+            .map(Into::into)
+            .map_err(|e| format!("invalid base64 ({e})"))
+    }
+    pub fn base64(&self) -> String {
+        STANDARD.encode(self.as_slice())
+    }
+    pub fn from_hex(text: &str) -> Result<Self> {
+        if !text.bytes().all(|v| v.is_ascii_hexdigit()) || !text.len().is_multiple_of(2) {
+            return Err("expected pairs of hex digits".into());
+        }
+        (0..text.len())
+            .step_by(2)
+            .map(|i| {
+                u8::from_str_radix(&text[i..i + 2], 16).map_err(|_| "invalid hex byte".to_string())
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Into::into)
+    }
+    pub fn hex(&self) -> String {
+        use std::fmt::Write;
+        let mut text = String::new();
+        for b in self.as_slice() {
+            write!(&mut text, "{b:02x}").unwrap();
+        }
+        text
+    }
+
+    /// Stream a mutable host file into an unlinked, private snapshot. This costs
+    /// one sequential copy, but prevents a later write/truncate from invalidating
+    /// any live Rust references. Pages in the read-only map fault in on demand.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn snapshot(path: &std::path::Path) -> Result<Self> {
+        let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("expected a regular file".into());
+        }
+        let mut private = tempfile::tempfile().map_err(|e| e.to_string())?;
+        use sha2::{Digest, Sha256};
+        use std::io::{Read, Write};
+        let mut sha = Sha256::new();
+        let mut buffer = vec![0; 256 * 1024];
+        loop {
+            let size = file.read(&mut buffer).map_err(|e| e.to_string())?;
+            if size == 0 {
+                break;
+            }
+            sha.update(&buffer[..size]);
+            private
+                .write_all(&buffer[..size])
+                .map_err(|e| e.to_string())?;
+        }
+        if private.metadata().map_err(|e| e.to_string())?.len() == 0 {
+            return Ok(Vec::new().into());
+        }
+        // SAFETY: the snapshot is anonymous, its sole handle is local, no
+        // writable mapping is created, and the handle is dropped on return.
+        let map = unsafe { memmap2::Mmap::map(&private) }.map_err(|e| e.to_string())?;
+        Ok(Self {
+            range: 0..map.len(),
+            storage: Arc::new(Storage::Mapped(map, format!("{:x}", sha.finalize()))),
+        })
+    }
+}

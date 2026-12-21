@@ -430,6 +430,25 @@ impl Editor<'_> {
     }
     fn value(&mut self, v: &Output, span: Range) {
         match v {
+            Output::Dense(t) => {
+                let preview = t.preview(12);
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "{}{:?} · {} bytes · row-major · {}",
+                        t.dtype(),
+                        t.shape(),
+                        t.byte_len(),
+                        preview["preview"]
+                    ),
+                    None,
+                ))
+            }
+            Output::Bytes(b) => self.items.push(Insight::new(
+                span,
+                format!("{} bytes · {}", b.len(), b.preview(24)["hex"]),
+                None,
+            )),
             Output::Residual(e) => {
                 let mut text = format!(
                     "Residual · {e}\nFree · {}",

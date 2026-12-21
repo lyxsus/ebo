@@ -263,5 +263,21 @@ class GrammarTests(unittest.TestCase):
         self.assertEqual((len(one.children), len(two.children)), (1, 2))
 
 
+class BinaryGrammarTests(unittest.TestCase):
+    def test_binary_postfix(self):
+        for source in (
+            'm: UInt2[2, 2] = base64"5A==". x = m[1,0].',
+            "m = f(3)[0][[1, 2]].",
+            'b: Bytes = hex"00ff".',
+            "p(x: Int8[n, 2]) = x[0,1].",
+        ):
+            parse(source)
+            with self.assertRaises(SyntaxError):
+                parse(source, "dataset")
+        for source in ("a[].", "a[1,].", "a[,2].", "a[0] = 1.", 'x = base64"AA==".z[].'):
+            with self.assertRaises(SyntaxError):
+                parse(source)
+
+
 if __name__ == "__main__":
     unittest.main()

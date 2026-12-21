@@ -522,3 +522,26 @@ step = trainGraph(ctx,p,s7,labels,1/32)."#;
         }
     }
 }
+
+#[test]
+fn tensor_hover_previews_are_bounded_and_opt_in() {
+    let uri = "file:///absent/tensors.ebo";
+    let src = "x: UInt2[2,2] = base64\"5A==\".";
+    for mode in ["off", "openDocuments"] {
+        let received = exchange([
+            json!({"id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"graphAccess":mode}}}),
+            json!({"method":"initialized","params":{}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"ebo","text":src}}}),
+            json!({"id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":0}}}),
+            json!({"id":3,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ]);
+        let text = received.iter().find(|r| r["id"] == 2).unwrap()["result"].to_string();
+        assert!(text.contains("UInt2"), "{text}");
+        assert_eq!(
+            text.contains("[0,1,2,3]"),
+            mode == "openDocuments",
+            "{text}"
+        );
+    }
+}

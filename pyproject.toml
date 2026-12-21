@@ -12,6 +12,7 @@ package = false
 line-length = 100
 
 [dependency-groups]
+binary = ["numpy==2.5.5", "safetensors==0.8.0"]
 conformance = [
     "owlrl==7.6.2",
     "pyoxigraph==0.5.14",

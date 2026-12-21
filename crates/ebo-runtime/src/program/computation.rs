@@ -535,6 +535,11 @@ impl Engine<'_> {
                     .iter()
                     .map(|x| self.eval(env, x))
                     .collect::<Result<Vec<_>>>()?;
+                if name == "at" && matches!(values.first(), Some(Value::Dense(_) | Value::Bytes(_)))
+                {
+                    return super::binary::index(&values[0], &values[1])
+                        .map_err(|e| self.error(env, node, "B001", e));
+                }
                 self.math_op(env, node, op, &values)
             }
         }

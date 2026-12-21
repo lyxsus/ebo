@@ -1,0 +1,234 @@
+//! Strict, non-executable SafeTensors files. Nonstandard packed types use a
+//! portable U8 carrier plus a versioned string in the file's metadata.
+use super::{Bytes, DType, Result, Tensor, elements};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, MapAccess, Visitor},
+};
+use std::{collections::BTreeMap, fmt, marker::PhantomData};
+
+const PACKED: &str = "ebo.packed.v1";
+const METADATA: &str = "__metadata__";
+const MAX_HEADER: usize = 100_000_000;
+
+struct Unique<T>(BTreeMap<String, T>);
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Unique<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Entries<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
+            type Value = Unique<T>;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an object with unique keys")
+            }
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                let mut out = BTreeMap::new();
+                while let Some((key, value)) = map.next_entry::<String, T>()? {
+                    if out.insert(key, value).is_some() {
+                        return Err(de::Error::custom("duplicate key in tensor archive"));
+                    }
+                }
+                Ok(Unique(out))
+            }
+        }
+        d.deserialize_map(Entries(PhantomData))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Descriptor {
+    dtype: String,
+    shape: Vec<usize>,
+    data_offsets: [usize; 2],
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Packed {
+    dtype: String,
+    shape: Vec<usize>,
+}
+
+/// The raw file is retained for byte-exact forwarding, including unknown
+/// metadata, header whitespace, key order and NaN payloads.
+#[derive(Debug)]
+pub struct Archive {
+    raw: Bytes,
+    tensors: BTreeMap<String, Tensor>,
+    metadata: BTreeMap<String, String>,
+}
+
+impl Archive {
+    pub fn raw(&self) -> &Bytes {
+        &self.raw
+    }
+    pub fn tensors(&self) -> &BTreeMap<String, Tensor> {
+        &self.tensors
+    }
+    pub fn metadata(&self) -> &BTreeMap<String, String> {
+        &self.metadata
+    }
+    pub fn decode(raw: Bytes) -> Result<Self> {
+        let data = raw.as_slice();
+        let size = u64::from_le_bytes(
+            data.get(..8)
+                .ok_or("truncated SafeTensors header")?
+                .try_into()
+                .unwrap(),
+        );
+        if size > MAX_HEADER as u64 {
+            return Err("oversized SafeTensors header".into());
+        }
+        let end = 8 + size as usize;
+        let header = data
+            .get(8..end)
+            .filter(|v| v.first() == Some(&b'{'))
+            .ok_or("invalid SafeTensors header")?;
+        let mut entries: Unique<&serde_json::value::RawValue> =
+            serde_json::from_slice(header).map_err(|e| e.to_string())?;
+        let metadata = match entries.0.remove(METADATA) {
+            Some(value) => {
+                serde_json::from_str::<Unique<String>>(value.get())
+                    .map_err(|e| e.to_string())?
+                    .0
+            }
+            None => BTreeMap::new(),
+        };
+        let mut packed = match metadata.get(PACKED) {
+            Some(value) => {
+                serde_json::from_str::<Unique<Packed>>(value)
+                    .map_err(|e| e.to_string())?
+                    .0
+            }
+            None => BTreeMap::new(),
+        };
+        let mut tensors = BTreeMap::new();
+        let mut regions = Vec::new();
+        for (name, desc) in entries.0 {
+            let Descriptor {
+                dtype,
+                mut shape,
+                data_offsets: [start, stop],
+            } = serde_json::from_str(desc.get()).map_err(|e| format!("{name}: {e}"))?;
+            let mut dtype = DType::from_safe(&dtype)?;
+            if start > stop
+                || stop > data.len() - end
+                || dtype.byte_len(elements(&shape)?)? != stop - start
+            {
+                return Err(format!("invalid SafeTensors shape or offsets for {name}"));
+            }
+            if let Some(spec) = packed.remove(&name) {
+                if dtype.to_string() != "UInt8" || shape != [stop - start] {
+                    return Err(format!("{name}: packed storage needs a U8 vector"));
+                }
+                dtype = spec.dtype.parse()?;
+                if dtype.safe().is_some() {
+                    return Err(format!("{name}: redundant packed declaration"));
+                }
+                shape = spec.shape;
+            }
+            let tensor = Tensor::new(dtype, shape, raw.slice(end + start..end + stop)?)
+                .map_err(|e| format!("{name}: {e}"))?;
+            tensors.insert(name, tensor);
+            regions.push((start, stop));
+        }
+        if !packed.is_empty() {
+            return Err("packed metadata names a missing tensor".into());
+        }
+        regions.sort_unstable();
+        let mut next = 0;
+        for (start, stop) in regions {
+            if start != next {
+                return Err("gaps or overlapping SafeTensors data".into());
+            }
+            next = stop;
+        }
+        if next != data.len() - end {
+            return Err("unclaimed SafeTensors data".into());
+        }
+        Ok(Self {
+            raw,
+            tensors,
+            metadata,
+        })
+    }
+
+    pub fn encode(
+        tensors: &BTreeMap<String, Tensor>,
+        mut metadata: BTreeMap<String, String>,
+    ) -> Result<Bytes> {
+        if metadata.contains_key(PACKED) {
+            return Err("reserved packed tensor metadata key".into());
+        }
+        let mut header = BTreeMap::new();
+        let mut packed = BTreeMap::new();
+        let mut offset = 0usize;
+        // Larger alignments first. A zero-length tensor occupies the current boundary.
+        let mut order = tensors.iter().collect::<Vec<_>>();
+        order.sort_by_key(|(_, t)| {
+            std::cmp::Reverse(if t.dtype().safe().is_some() {
+                t.dtype().bits()
+            } else {
+                8
+            })
+        });
+        for (name, t) in &order {
+            if *name == METADATA {
+                return Err("reserved SafeTensors name".into());
+            }
+            let (dtype, shape) = if let Some(dtype) = t.dtype().safe() {
+                (dtype, t.shape().to_vec())
+            } else {
+                packed.insert(
+                    *name,
+                    Packed {
+                        dtype: t.dtype().to_string(),
+                        shape: t.shape().to_vec(),
+                    },
+                );
+                ("U8".into(), vec![t.byte_len()])
+            };
+            let stop = offset
+                .checked_add(t.byte_len())
+                .ok_or("tensor archive size overflow")?;
+            header.insert(
+                name.as_str(),
+                serde_json::to_value(Descriptor {
+                    dtype,
+                    shape,
+                    data_offsets: [offset, stop],
+                })
+                .map_err(|e| e.to_string())?,
+            );
+            offset = stop;
+        }
+        if !packed.is_empty() {
+            metadata.insert(
+                PACKED.into(),
+                serde_json::to_string(&packed).map_err(|e| e.to_string())?,
+            );
+        }
+        if !metadata.is_empty() {
+            header.insert(
+                METADATA,
+                serde_json::to_value(metadata).map_err(|e| e.to_string())?,
+            );
+        }
+        let mut out = vec![0; 8];
+        serde_json::to_writer(&mut out, &header).map_err(|e| e.to_string())?;
+        if out.len() - 8 > MAX_HEADER {
+            return Err("oversized SafeTensors header".into());
+        }
+        out.resize(out.len().next_multiple_of(8), b' ');
+        let size = (out.len() - 8) as u64;
+        out[..8].copy_from_slice(&size.to_le_bytes());
+        out.try_reserve_exact(offset)
+            .map_err(|_| "tensor archive size overflow")?;
+        for (_, t) in order {
+            out.extend_from_slice(t.bytes().as_slice());
+        }
+        Ok(out.into())
+    }
+}

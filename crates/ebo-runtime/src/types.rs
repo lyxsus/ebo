@@ -114,6 +114,8 @@ impl Type {
             "Evidence" => "Evidence",
             "Rows" => "Rows",
             "List" => "List",
+            "Bytes" | "Buffer" => "Bytes",
+            "Tensor" => "Tensor",
             "Validation" => "Validation",
             "Type" => "Type",
             _ => return None,

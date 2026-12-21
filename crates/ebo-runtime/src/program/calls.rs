@@ -37,7 +37,8 @@ pub(crate) fn builtin_signature(
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
         _ => {
-            return super::logic::signature(name)
+            return super::binary::signature(name, positional)
+                .or_else(|| super::logic::signature(name))
                 .or_else(|| super::discovery::signature(name))
                 .or_else(|| super::cards::signature(name))
                 .or_else(|| super::computation::signature(name))
@@ -301,6 +302,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if super::binary::signature(name, args.positional.len()).is_some() {
+            return self.binary_builtin(env, node, name, args);
+        }
         if super::logic::signature(name).is_some() {
             return self.logic(env, node, name, args);
         }
@@ -353,6 +357,11 @@ impl Engine<'_> {
                 .map_err(|e| {
                     self.error(env, node, "M007", format!("invalid vocabulary base ({e})"))
                 }),
+            ("concat", parts)
+                if matches!(parts.first(), Some(Value::Dense(_) | Value::Bytes(_))) =>
+            {
+                super::binary::concat(parts).map_err(|e| self.error(env, node, "B001", e))
+            }
             ("concat", parts) if matches!(parts.first(), Some(Value::List(_))) => {
                 let mut joined = Vec::new();
                 for part in parts {

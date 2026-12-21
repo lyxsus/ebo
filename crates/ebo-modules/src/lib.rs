@@ -31,6 +31,7 @@ pub fn content_id(bytes: &[u8]) -> String {
 pub struct Source {
     pub location: String,
     pub text: String,
+    binary: Option<std::sync::Arc<ebo_binary::Archive>>,
 }
 
 impl Source {
@@ -38,7 +39,40 @@ impl Source {
         Self {
             location: location.into(),
             text: text.into(),
+            binary: None,
         }
+    }
+
+    /// Only a single identifier can be interpolated into a static export.
+    /// Other keys (e.g. dotted parameter names) use dynamic lookup.
+    pub fn binary(
+        location: impl Into<String>,
+        raw: ebo_binary::Bytes,
+    ) -> std::result::Result<Self, String> {
+        use std::fmt::Write;
+        let archive = ebo_binary::Archive::decode(raw)?;
+        let mut text = String::new();
+        for name in archive.tensors().keys().filter(|s| ebo_syntax::is_name(s)) {
+            writeln!(text, "{name} = binaryResource(\"{name}\").").unwrap();
+        }
+        Ok(Self {
+            location: location.into(),
+            text,
+            binary: Some(archive.into()),
+        })
+    }
+
+    pub fn archive(&self) -> Option<&ebo_binary::Archive> {
+        self.binary.as_deref()
+    }
+
+    pub fn digest(&self) -> String {
+        self.archive()
+            .map_or_else(|| content_id(self.text.as_bytes()), |a| a.raw().sha256())
+    }
+    pub fn content(&self) -> &[u8] {
+        self.archive()
+            .map_or_else(|| self.text.as_bytes(), |a| a.raw().as_slice())
     }
 
     pub fn site(&self, range: TextRange) -> String {

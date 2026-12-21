@@ -74,7 +74,11 @@ impl Engine<'_> {
             Kind::Literal if first.kind() == Kind::Localized || node.first_child().is_some() => {
                 self.constant(env, node).map(Value::Term)
             }
+            Kind::Index => self.index_expr(env, node),
             Kind::Literal => match first.kind() {
+                Kind::ByteLiteral => super::binary::literal(first.text())
+                    .map(Value::Bytes)
+                    .map_err(|e| self.error(env, node, "B001", e)),
                 Kind::Bool => Ok(Value::Bool(first.text() == "true")),
                 Kind::Number => crate::exact::parse_number(first.text())
                     .map(Value::from_atom)

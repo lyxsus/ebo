@@ -102,6 +102,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
+name = "crunchy"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
+
+[[package]]
 name = "crypto-common"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -130,6 +136,154 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "ebo-analysis"
+version = "0.1.0"
+dependencies = [
+ "ebo-core",
+ "ebo-data",
+ "ebo-syntax",
+]
+
+[[package]]
+name = "ebo-binary"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "half",
+ "memmap2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "ebo-cli"
+version = "0.1.0"
+dependencies = [
+ "ebo-analysis",
+ "ebo-binary",
+ "ebo-code",
+ "ebo-core",
+ "ebo-data",
+ "ebo-lsp",
+ "ebo-modules",
+ "ebo-runtime",
+ "ebo-syntax",
+ "oxrdf",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+ "url",
+]
+
+[[package]]
+name = "ebo-code"
+version = "0.1.0"
+dependencies = [
+ "ebo-kernel",
+ "ebo-syntax",
+ "num-bigint",
+ "oxrdf",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "ebo-conformance"
+version = "0.1.0"
+dependencies = [
+ "ebo-syntax",
+ "oxrdf",
+ "oxttl",
+]
+
+[[package]]
+name = "ebo-core"
+version = "0.1.0"
+dependencies = [
+ "ebo-syntax",
+ "oxrdf",
+ "serde_json",
+]
+
+[[package]]
+name = "ebo-data"
+version = "0.1.0"
+dependencies = [
+ "ebo-core",
+ "ebo-syntax",
+ "indexmap",
+ "oxrdf",
+ "oxttl",
+ "serde_json",
+]
+
+[[package]]
+name = "ebo-kernel"
+version = "0.1.0"
+
+[[package]]
+name = "ebo-lsp"
+version = "0.1.0"
+dependencies = [
+ "ebo-analysis",
+ "ebo-modules",
+ "ebo-runtime",
+ "ebo-syntax",
+ "lsp-server",
+ "lsp-types",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "ebo-modules"
+version = "0.1.0"
+dependencies = [
+ "ebo-binary",
+ "ebo-core",
+ "ebo-syntax",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "ebo-runtime"
+version = "0.1.0"
+dependencies = [
+ "ebo-binary",
+ "ebo-code",
+ "ebo-core",
+ "ebo-data",
+ "ebo-kernel",
+ "ebo-modules",
+ "ebo-syntax",
+ "num-bigint",
+ "num-integer",
+ "num-rational",
+ "num-traits",
+ "objc2",
+ "objc2-foundation",
+ "objc2-metal",
+ "oxrdf",
+ "oxttl",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "ebo-syntax"
+version = "0.1.0"
+dependencies = [
+ "rowan",
 ]
 
 [[package]]
@@ -209,6 +363,17 @@ dependencies = [
  "libc",
  "r-efi",
  "rand_core",
+]
+
+[[package]]
+name = "half"
+version = "2.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b"
+dependencies = [
+ "cfg-if",
+ "crunchy",
+ "zerocopy",
 ]
 
 [[package]]
@@ -399,6 +564,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "memmap2"
+version = "0.9.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1219ed1b7f229ee7104d281dd01d6802fe28bb6e95d292942c4daacdeb798c0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -574,138 +748,6 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
-
-[[package]]
-name = "ebo-analysis"
-version = "0.1.0"
-dependencies = [
- "ebo-core",
- "ebo-data",
- "ebo-syntax",
-]
-
-[[package]]
-name = "ebo-cli"
-version = "0.1.0"
-dependencies = [
- "oxrdf",
- "ebo-analysis",
- "ebo-code",
- "ebo-core",
- "ebo-data",
- "ebo-lsp",
- "ebo-modules",
- "ebo-runtime",
- "ebo-syntax",
- "serde",
- "serde_json",
- "tempfile",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "ebo-code"
-version = "0.1.0"
-dependencies = [
- "num-bigint",
- "oxrdf",
- "ebo-kernel",
- "ebo-syntax",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "ebo-conformance"
-version = "0.1.0"
-dependencies = [
- "oxrdf",
- "oxttl",
- "ebo-syntax",
-]
-
-[[package]]
-name = "ebo-core"
-version = "0.1.0"
-dependencies = [
- "oxrdf",
- "ebo-syntax",
- "serde_json",
-]
-
-[[package]]
-name = "ebo-data"
-version = "0.1.0"
-dependencies = [
- "indexmap",
- "oxrdf",
- "oxttl",
- "ebo-core",
- "ebo-syntax",
- "serde_json",
-]
-
-[[package]]
-name = "ebo-kernel"
-version = "0.1.0"
-
-[[package]]
-name = "ebo-lsp"
-version = "0.1.0"
-dependencies = [
- "lsp-server",
- "lsp-types",
- "ebo-analysis",
- "ebo-modules",
- "ebo-runtime",
- "ebo-syntax",
- "serde_json",
- "url",
-]
-
-[[package]]
-name = "ebo-modules"
-version = "0.1.0"
-dependencies = [
- "ebo-core",
- "ebo-syntax",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "ebo-runtime"
-version = "0.1.0"
-dependencies = [
- "num-bigint",
- "num-integer",
- "num-rational",
- "num-traits",
- "objc2",
- "objc2-foundation",
- "objc2-metal",
- "oxrdf",
- "oxttl",
- "ebo-code",
- "ebo-core",
- "ebo-data",
- "ebo-kernel",
- "ebo-modules",
- "ebo-syntax",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
-]
-
-[[package]]
-name = "ebo-syntax"
-version = "0.1.0"
-dependencies = [
- "rowan",
-]
 
 [[package]]
 name = "ring"
@@ -1154,6 +1196,26 @@ dependencies = [
  "quote",
  "syn 2.0.119",
  "synstructure",
+]
+
+[[package]]
+name = "zerocopy"
+version = "0.8.57"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d35102a9f36d089ccae9e4c6802bc118be4487b80aaffc0ab4e0cf5ce92d2873"
+dependencies = [
+ "zerocopy-derive",
+]
+
+[[package]]
+name = "zerocopy-derive"
+version = "0.8.57"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "146c01f5ab44258da43cf276c74a2763db2ff3969c9c652c3f2de07041d0b2bc"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

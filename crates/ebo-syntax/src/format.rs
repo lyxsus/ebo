@@ -54,6 +54,7 @@ impl Item {
         match self.kind() {
             Dot | Comma | Semi | Colon | RParen | RBracket | QuoteClose | Datatype => return true,
             RBrace => return previous.kind() == LBrace,
+            LBracket if self.parent == Index => return true,
             LParen if matches!(self.parent, Call | Parameters | Pattern | Lookup | Import) => {
                 return true;
             }

@@ -1,0 +1,10 @@
+# The little-endian encoding of [0, 1, 2, 3].
+small = UInt2[[0,1],[2,3]].
+bits: Bytes = base64"5A==".
+same: UInt2[2,2] = bits.
+row = small[1].
+column = slice(same,1,0,1).
+repeat = small[[1,0,1]].
+weights: Float32[2,2] = [[1.5,-0.0],[2.25,4.5]].
+signed: Int3[2] = hex"1c".
+test = [toList(row), toList(column), toList(repeat), same[0,1], toHex(tensorBytes(small)), toList(signed)].

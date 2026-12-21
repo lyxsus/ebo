@@ -1,6 +1,4 @@
-use crate::{
-    Binding, KindOfBinding, Module, ModuleId, Program, Result, Source, content_id, string, tokens,
-};
+use crate::{Binding, KindOfBinding, Module, ModuleId, Program, Result, Source, string, tokens};
 use ebo_syntax::{Entry, Kind, Node, parse};
 use std::collections::{HashMap, VecDeque};
 
@@ -69,7 +67,10 @@ impl Program {
                         e
                     })?;
                     let dep = if let Some(&other) = by_location.get(&source.location) {
-                        if program.module(other).source.text != source.text {
+                        let previous = &program.module(other).source;
+                        if previous.archive().is_some() != source.archive().is_some()
+                            || program.module(other).digest != source.digest()
+                        {
                             return Err(owner.error(
                                 "M001",
                                 node.text_range(),
@@ -108,7 +109,7 @@ impl Program {
         }
         let owner = self.modules.len();
         let mut module = Module {
-            digest: content_id(source.text.as_bytes()),
+            digest: source.digest(),
             source,
             parse,
             vocabularies: Default::default(),

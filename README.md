@@ -38,6 +38,8 @@ The record describes six triples. Whitespace has no structural meaning.
 One colon introduces class assertions, two qualify a name, commas add values,
 semicolons separate properties and a period ends the statement.
 
+[Binary values and native tensors](docs/binary.md) · Typed packed buffers, tensor views and SafeTensors imports
+
 ## Try Ebo
 
 Use stable Rust from the repository root. The binary is called `ebo`.

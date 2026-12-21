@@ -66,7 +66,7 @@ impl Checker<'_> {
 
     fn literal(&self, (m, n, args): Expression<'_>) -> Option<Ground> {
         let n = ungroup(n.clone());
-        if n.kind() != Kind::Literal {
+        if n.kind() != Kind::Literal || n.first_token()?.kind() == Kind::ByteLiteral {
             return None;
         }
         let mut names = HashMap::new();
@@ -93,6 +93,17 @@ impl Checker<'_> {
         } else {
             (owner, &ty)
         };
+        if let Some(dtype) = self.dense_type(owner, &ty, parameters) {
+            match crate::program::binary::static_tensor(dtype, &ty, expr) {
+                Some(Ok(_)) => (),
+                Some(Err(message)) => self.diagnostic(m, n, "T001", format!("{name}: {message}")),
+                None => self.report.deferred.push((
+                    super::site(m, n),
+                    format!("{name} needs a runtime tensor shape and dtype check"),
+                )),
+            }
+            return;
+        }
         if (expected == UNKNOWN || actual == "Term")
             && let Some(v) = self.literal(value)
             && let Some(t) = self.static_type((owner, &ty, parameters), &mut 48)

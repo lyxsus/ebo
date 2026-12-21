@@ -142,7 +142,7 @@ impl Checker<'_> {
             && self.builtin(owner, t.text(), params)
             && let Some(Type::Primitive(p)) = Type::primitive(t.text())
         {
-            Some(p)
+            Some(if p == "Tensor" { "DenseTensor" } else { p })
         } else {
             None
         }
@@ -167,8 +167,24 @@ impl Checker<'_> {
             .map(|v| v.value)
     }
 
+    fn dense_type(&self, m: ModuleId, node: &Node, args: &Params) -> Option<ebo_binary::DType> {
+        let head = node.first_child()?;
+        let token = head.first_token()?;
+        if node.kind() != Kind::Index
+            || head.kind() != Kind::Reference
+            || token.kind() != Kind::Name
+            || !self.builtin(m, token.text(), args)
+        {
+            return None;
+        }
+        token.text().parse().ok()
+    }
+
     fn declared(&self, owner: ModuleId, ann: &Node, params: &Params) -> Sort {
         let body = self.annotation(owner, ann, params);
+        if self.dense_type(owner, &body, params).is_some() {
+            return "DenseTensor";
+        }
         if let Some(t) = self.primitive(owner, &body, params) {
             return t;
         }
@@ -257,6 +273,7 @@ impl Checker<'_> {
                 Kind::Number if !t.text().contains(['.', 'e', 'E']) => "Int",
                 Kind::Bool => "Bool",
                 Kind::StringLit => "String",
+                Kind::ByteLiteral => "Bytes",
                 _ => "Term",
             },
             Kind::Literal | Kind::Triple => "Term",
@@ -270,6 +287,7 @@ impl Checker<'_> {
             Kind::Pattern => "Pattern",
             Kind::Structure => "Type",
             Kind::List => "List",
+            Kind::Index if self.dense_type(m, n, args).is_some() => "DenseTensor",
             Kind::Reference if t.kind() == Kind::Var => UNKNOWN,
             Kind::Reference => {
                 let name = t.text();
@@ -348,6 +366,15 @@ impl Checker<'_> {
                 match t.text() {
                     "snapshot" | "materialize" | "remove" | "add" | "canonicalize" => "Snapshot",
                     "encode" => "Graph",
+                    "tensor" | "binaryResource" | "reshape" => "DenseTensor",
+                    "base64" | "hex" | "tensorBytes" => "Bytes",
+                    "toHex" | "toBase64" | "dtype" => "String",
+                    "shapeOf" => "List",
+                    "byteLength" => "Int",
+                    "slice" | "gather" => n
+                        .children()
+                        .nth(1)
+                        .map_or(UNKNOWN, |a| self.kind(m, &a, args)),
                     "watch" | "advance" => "Watch",
                     "cards" | "rankCards" => "Cards",
                     "compilePool" => "PoolPlan",
@@ -430,7 +457,7 @@ impl Checker<'_> {
                     "load" | "reportGraph" | "asserted" => "Graph",
                     "concat" => match n.children().nth(1).map(|a| self.kind(m, &a, args)) {
                         Some("Shard") => "Shard",
-                        Some("List") => "List",
+                        Some(s @ ("List" | "Bytes" | "DenseTensor")) => s,
                         Some("String") | None => "String",
                         _ => UNKNOWN,
                     },
@@ -438,7 +465,7 @@ impl Checker<'_> {
                     "match" | "intersectAll" => "Rows",
                     "checkTypes" if n.children().count() == 3 => "Rows",
                     "checkTypes" => "Check",
-                    "map" | "gather" | "scatterAdd" => "List",
+                    "map" | "scatterAdd" => "List",
                     "uniform" => "Distribution",
                     "gradient" => "Function",
                     "checkTraining" => "TrainingCheck",
@@ -554,6 +581,12 @@ impl Checker<'_> {
             );
         }
         let ty = self.annotation(m, ann, args);
+        if self.dense_type(m, &ty, args).is_some() {
+            for dim in ty.children().skip(1) {
+                self.require(m, &dim, args, "dimension", &["Int", "Rational"]);
+            }
+            return;
+        }
         if ty.kind() == Kind::Call
             && ty.first_token().unwrap().text() == "Matrix"
             && self.builtin(m, "Matrix", args)
@@ -910,7 +943,12 @@ impl Checker<'_> {
             "checkDot" => &[&["Keyed"], &["Keyed"]],
             "uniform" | "sum" | "mean" => &[&["List"]],
             "expectation" => &[&["Distribution"]],
-            "gather" | "scatterAdd" | "shard" => &[&["List"], &["List"]],
+            "gather" => &[&["List", "DenseTensor", "Bytes"], &["List", "DenseTensor"]],
+            "tensorBytes" | "shapeOf" | "dtype" | "reshape" => &[&["DenseTensor"]],
+            "byteLength" | "slice" | "toList" => &[&["DenseTensor", "Bytes"]],
+            "base64" | "hex" | "tensor" => &[&["String"]],
+            "toHex" | "toBase64" => &[&["Bytes"]],
+            "scatterAdd" | "shard" => &[&["List"], &["List"]],
             "inverse" => &[&["Matrix"]],
             "inner" => &[&["Vector"], &["Vector"]],
             "pullback" => &[&["Matrix"], &["Vector"]],

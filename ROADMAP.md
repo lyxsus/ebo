@@ -1,6 +1,6 @@
 # Ebo implementation roadmap
 
-**M1 through M20 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
+**M1 through M21 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
 
 From the checkout, use `cargo run --locked -- run examples/review.ebo` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -36,6 +36,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M18 · Self-hosted analysis | [Guide](docs/self-hosting.md), [RDFS](examples/logic/rdfs.ebo), [typing](examples/logic/types.ebo) | Six RDFS rules over IRI triples and a scalar expression fragment |
 | M19 · Verified rule discovery | [Guide](docs/rule-discovery.md), [program](examples/logic/discovery.ebo), [tests](crates/ebo-runtime/tests/rule_discovery.rs) | Predicate specialization under explicit positive Horn templates |
 | M20 · Verified compiler | [Guide](docs/verified-compiler.md), [source](examples/logic/compiler.ebo), [standalone verifier](crates/ebo-code/src/lib.rs) | Typed scalar expressions, fixed lowering policy and separate execution |
+| M21 · Binary values and native tensors | [Guide](docs/binary.md) · Typed packed buffers, tensor views and SafeTensors imports | Read-only host snapshots and row-major CPU values |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -64,6 +65,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M18](#m18--self-hosted-analysis) | M17 | Inference and type rules written in Ebo |
 | [M19](#m19--verified-rule-discovery) | M17, M18 | Verified rule discovery and reusable transformations |
 | [M20](#m20--verified-compiler) | M16–M19 | Ebo compiler pipeline with independently checked outputs |
+| [M21](#m21--binary-values-and-native-tensors) | M3–M5, M8 | Typed packed buffers, tensor views and SafeTensors imports |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -327,6 +329,14 @@ source, pinned policy and M16 kernel. Keep execution explicit.
 **Exit.** Match the native evaluator and Python oracle on 104 programs.
 Reject altered operands, proof omissions, stale inputs and producer rules.
 Verify 31 obligations for the nine-instruction sample and return true.
+
+## M21 · Binary values and native tensors
+
+Load a typed table from a literal, inline bytes or a local binary module.
+Validate dimensions, ranges, padding and offsets. Keep inspection bounded.
+
+**Exit.** Compare all 64 E183 kernel inputs in three representations. Read
+and write Python SafeTensors fixtures with byte-exact payloads.
 
 ## Decisions to revisit
 
