@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M18 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M19 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -34,6 +34,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M16 · Proof kernel | [Wire format](docs/proofs.md), [kernel](crates/rdfx-kernel/src/lib.rs), [process checks](crates/rdfx-cli/tests/proof.rs) | Positive Horn rules, concrete M1 rows and conditional theorems |
 | M17 · Rules and reflection | [Rules](docs/logic.md), [review example](examples/logic/rules.rdfx), [tests](crates/rdfx-runtime/tests/logic.rs) | IRI triples and first-round supports |
 | M18 · Self-hosted analysis | [Guide](docs/self-hosting.md), [RDFS](examples/logic/rdfs.rdfx), [typing](examples/logic/types.rdfx) | Six RDFS rules over IRI triples and a scalar expression fragment |
+| M19 · Verified rule discovery | [Guide](docs/rule-discovery.md), [program](examples/logic/discovery.rdfx), [tests](crates/rdfx-runtime/tests/rule_discovery.rs) | Predicate specialization under explicit positive Horn templates |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -60,7 +61,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M16](#m16--proof-kernel) | M1, M4 | Standalone proof replay and a versioned certificate format |
 | [M17](#m17--rules-and-reflection) | M16 | First-class rules, evidence and reflection |
 | [M18](#m18--self-hosted-analysis) | M17 | Inference and type rules written in RDFx |
-| M19 | M17, M18 | Verified rule discovery and reusable transformations |
+| [M19](#m19--verified-rule-discovery) | M17, M18 | Verified rule discovery and reusable transformations |
 | M20 | M16–M19 | RDFx compiler pipeline with independently checked outputs |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
@@ -306,6 +307,14 @@ scalar syntax with occurrence identities and shared definition references.
 
 **Exit.** Compare 256 RDFS graphs and eight addition/equality combinations.
 Replay a type error and distinguish an unknown cycle from a refutation.
+
+## M19 · Verified rule discovery
+
+Propose reusable rules from examples and reject correlations unsupported by
+the original theory. Keep discovery limits distinct from counterexamples.
+
+**Exit.** Recover 4 proved candidates out of 30. Expand all shortcut
+applications and replay 158 membership claims on 68 held graphs.
 
 ## Decisions to revisit
 

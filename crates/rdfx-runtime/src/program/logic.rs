@@ -1,6 +1,7 @@
 use super::{Engine, Env, Value, calls::Args};
 use crate::logic::{Clause, DEFAULT_BUDGET, Derivation, Part, Policy, Result, Template};
 
+use crate::logic::{RuleDiscovery, RulePlan, RuleProof};
 use rdfx_syntax::Node;
 use std::rc::Rc;
 
@@ -8,7 +9,11 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
     Some(match name {
         "rule" | "evidenceFor" => (2, &[]),
         "parseSource" | "syntaxRoot" | "theory" | "reflect" | "conclusions" => (1, &[]),
-        "derive" => (2, &["budget"]),
+        "derive" | "proveRule" => (2, &["budget"]),
+        "discoverRules" => (4, &["budget"]),
+        "extend" => (2, &[]),
+        "verifyRule" => (3, &[]),
+        "ruleResults" | "claimOf" => (1, &[]),
         "verifyEvidence" => (4, &[]),
         _ => return None,
     })
@@ -58,6 +63,50 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
                 })
                 .collect::<Result<_>>()?;
             Value::Theory(Rc::new(Policy::new(rules)?))
+        }
+        ("proveRule", [Value::Theory(policy), Value::Clause(c)]) => Value::RuleProof(Rc::new(
+            RuleProof::prove(policy.clone(), (**c).clone(), budget)?,
+        )),
+        ("verifyRule", [Value::Theory(policy), Value::Clause(c), Value::RuleProof(p)]) => {
+            Value::Bool(p.verify(policy, c))
+        }
+        (
+            "discoverRules",
+            [
+                Value::Theory(t),
+                Value::Snapshot(s),
+                Value::Iri(label),
+                Value::List(templates),
+            ],
+        ) => {
+            let clauses = templates
+                .iter()
+                .map(|v| match v {
+                    Value::Clause(c) => Ok((**c).clone()),
+                    _ => Err("expected a list of rule templates".to_string()),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Value::RuleDiscovery(Rc::new(RuleDiscovery::discover(
+                t.clone(),
+                s,
+                label,
+                &clauses,
+                budget,
+            )?))
+        }
+        ("ruleResults", [Value::RuleDiscovery(r)]) => {
+            Value::List(r.results().iter().cloned().map(Value::RuleProof).collect())
+        }
+        ("claimOf", [Value::RuleProof(p)]) => Value::Clause(Rc::new(p.claim().clone())),
+        ("reflect", [Value::RuleProof(p)]) => Value::Graph(Rc::new(p.reflect())),
+        ("extend", [Value::Theory(t), Value::RuleProof(p)]) => {
+            Value::RulePlan(Rc::new(RulePlan::one(t.clone(), p.clone())?))
+        }
+        ("extend", [Value::Theory(t), Value::RuleDiscovery(d)]) => {
+            Value::RulePlan(Rc::new(RulePlan::from_search(t.clone(), d)?))
+        }
+        ("derive", [Value::Snapshot(s), Value::RulePlan(p)]) => {
+            Value::Derivation(Rc::new(Derivation::optimized(s.clone(), p, budget)?))
         }
         ("derive", [Value::Snapshot(s), Value::Theory(t)]) => {
             Value::Derivation(Rc::new(Derivation::run(s.clone(), t.clone(), budget)?))

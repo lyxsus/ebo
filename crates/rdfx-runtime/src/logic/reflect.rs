@@ -117,3 +117,38 @@ impl Evidence {
         g.finish()
     }
 }
+
+impl super::RuleProof {
+    pub fn reflect(&self) -> Data {
+        let mut graph = Graph::default();
+        let root = graph.node("RuleProof");
+        let clause = graph.clause(self.claim());
+        graph.push(&root, "claim", clause);
+        graph.push(&root, "status", vocab(self.status()));
+        if let Ok(proof) = self.steps() {
+            let mut nodes = Vec::<BlankNode>::new();
+            for step in proof {
+                let node = match step {
+                    rdfx_kernel::Step::Assume(n) => {
+                        let node = graph.node("Assumption");
+                        graph.push(&node, "premiseIndex", Literal::from(i64::from(*n)));
+                        node
+                    }
+                    rdfx_kernel::Step::Apply { rule, inputs } => {
+                        let node = graph.node("Application");
+                        graph.push(&node, "ruleIndex", Literal::from(i64::from(*rule)));
+                        for (j, &i) in inputs.iter().enumerate() {
+                            graph.indexed(&node, "input", j, nodes[i as usize].clone());
+                        }
+                        node
+                    }
+                };
+                nodes.push(node);
+            }
+            if let Some(n) = nodes.pop() {
+                graph.push(&root, "root", n);
+            }
+        }
+        graph.finish()
+    }
+}

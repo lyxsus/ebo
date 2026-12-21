@@ -4,6 +4,7 @@ use super::Result;
 use rdfx_kernel::{Atom, MAX_STEPS, Rule, Step, Term, Theory};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(super) const EXHAUSTED: &str = "rule search budget exhausted; no closure published";
 pub const DEFAULT_BUDGET: usize = 1_000_000;
 pub const MAX_BUDGET: usize = 10_000_000;
 
@@ -18,6 +19,7 @@ pub(super) struct Closure {
     pub facts: Vec<Atom>,
     pub ids: BTreeMap<Atom, usize>,
     pub supports: Vec<Vec<Firing>>,
+    pub first_round: Vec<Atom>,
     pub rounds: usize,
     pub probes: usize,
     pub given: usize,
@@ -85,10 +87,7 @@ struct Round<'a> {
 
 impl Round<'_> {
     fn charge(&mut self) -> Result<()> {
-        *self.budget = self
-            .budget
-            .checked_sub(1)
-            .ok_or("rule search budget exhausted; no closure published")?;
+        *self.budget = self.budget.checked_sub(1).ok_or(EXHAUSTED)?;
         Ok(())
     }
 
@@ -181,6 +180,9 @@ impl Closure {
                 return Err("rule fact limit exceeded".into());
             }
             frontier = result.facts.len();
+            if result.rounds == 0 {
+                result.first_round = pending.keys().cloned().collect();
+            }
             result.rounds += 1;
             for (fact, supports) in pending {
                 let id = result.facts.len();

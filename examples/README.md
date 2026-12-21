@@ -162,3 +162,7 @@ unresolved cycle.
 
 [Scalar program](logic/scalar.rdfx) is a source file for the self-hosted
 typechecker. Compare its inferred type with the ordinary `run` result.
+
+[Discover shortcuts](logic/discovery.rdfx) specializes predicate slots from
+examples, rejects misleading aliases and replays optimized answers in the
+original theory.

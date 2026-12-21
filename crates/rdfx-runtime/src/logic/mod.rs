@@ -1,5 +1,8 @@
 //! First-class RDF clauses over an explicitly selected, assertion-only graph.
 //! Search and evidence formatting are outside the logical kernel.
+mod discovery;
+mod expand;
+pub use discovery::{RuleDiscovery, RulePlan, RuleProof};
 mod reflect;
 mod search;
 use search::Closure;
@@ -216,14 +219,15 @@ pub struct Derivation {
     policy: Rc<Policy>,
     symbols: Symbols,
     result: Closure,
+    shortcuts: usize,
 }
 
 impl Derivation {
     pub fn run(view: Rc<View>, policy: Rc<Policy>, mut budget: usize) -> Result<Self> {
         let rows = assertions(&view)?;
         let mut symbols = Symbols::default();
-        let rules = symbols.rules(&policy);
         let given: Vec<_> = rows.iter().map(|r| symbols.row(r)).collect();
+        let rules = symbols.rules(&policy);
         let result = Closure::run(given.clone(), &rules, &mut budget)?;
         result.check(&rules, &given)?;
         Ok(Self {
@@ -231,10 +235,19 @@ impl Derivation {
             policy,
             symbols,
             result,
+            shortcuts: 0,
         })
     }
     pub fn rows(&self) -> impl Iterator<Item = Row> + '_ {
         self.result.facts.iter().map(|f| self.symbols.decode(f))
+    }
+    /// New facts produced by one synchronous application of the chosen plan,
+    /// excluding inputs. This measures logical depth, not physical work.
+    pub fn first_round(&self) -> impl Iterator<Item = Row> + '_ {
+        self.result
+            .first_round
+            .iter()
+            .map(|f| self.symbols.decode(f))
     }
     pub fn graph(&self) -> Data {
         Data::new(
@@ -247,7 +260,7 @@ impl Derivation {
     }
     pub fn report(&self) -> Json {
         json!({"kind":"derivation","snapshot":self.view.identity(),"given":self.result.given,
-               "facts":self.result.facts.len(),"rounds":self.result.rounds,"probes":self.result.probes,
+               "firstRoundFacts":self.result.first_round.len(),"shortcutFirings":self.shortcuts,"facts":self.result.facts.len(),"rounds":self.result.rounds,"probes":self.result.probes,
                "supports":self.result.supports.iter().map(Vec::len).sum::<usize>()})
     }
     pub fn evidence(self: &Rc<Self>, goal: Row) -> Evidence {
@@ -282,11 +295,11 @@ impl Evidence {
             return false;
         };
         let mut symbols = Symbols::default();
+        let facts: Vec<_> = source.iter().map(|r| symbols.row(r)).collect();
         let rules = symbols.rules(policy);
         let Ok(theory) = Theory::new(&rules) else {
             return false;
         };
-        let facts: Vec<_> = source.iter().map(|r| symbols.row(r)).collect();
         let goal = symbols.row(&self.goal);
         let result = &self.owner.result;
         result.check(&rules, &facts).is_ok()

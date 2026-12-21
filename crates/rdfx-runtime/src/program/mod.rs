@@ -42,6 +42,9 @@ pub struct Candidate {
 
 #[derive(Clone)]
 pub enum Value {
+    RuleProof(Rc<crate::logic::RuleProof>),
+    RuleDiscovery(Rc<crate::logic::RuleDiscovery>),
+    RulePlan(Rc<crate::logic::RulePlan>),
     Syntax(Rc<crate::syntax_graph::Syntax>),
     Clause(Rc<crate::logic::Clause>),
     Theory(Rc<crate::logic::Policy>),
@@ -124,6 +127,9 @@ pub enum Value {
 impl Value {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::RuleProof(_) => "ruleProof",
+            Self::RuleDiscovery(_) => "ruleDiscovery",
+            Self::RulePlan(_) => "rulePlan",
             Self::Syntax(_) => "syntax",
             Self::Clause(_) => "clause",
             Self::Theory(_) => "theory",

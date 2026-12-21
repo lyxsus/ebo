@@ -565,6 +565,30 @@ impl Editor<'_> {
                 }
             }
             Output::Check(c) => self.check(c, span, &[]),
+            Output::RuleProof(p) => self.items.push(Insight::new(
+                span,
+                format!("Rule · {} · {}", p.status(), p.claim().report()["head"]),
+                None,
+            )),
+            Output::RuleDiscovery(d) => {
+                let r = d.report();
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "Discovery · {} of {} proposed rules proved · {}",
+                        r["proved"], r["proposed"], r["status"]
+                    ),
+                    None,
+                ));
+            }
+            Output::RulePlan(p) => self.items.push(Insight::new(
+                span,
+                format!(
+                    "Membership plan · {} checked shortcuts",
+                    p.report()["shortcuts"].as_array().map_or(0, Vec::len)
+                ),
+                None,
+            )),
             Output::Syntax(tree) => self.items.push(Insight::new(
                 span,
                 format!(
