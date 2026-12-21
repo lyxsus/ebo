@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -14,6 +14,8 @@ It lowers two-edge patterns to keyed contractions and checks alternative
 CPU plans against a reference. It can send keyed neural frames to a separate
 process and check both predictions and gradients. Its local view inspector
 follows selection, evidence and pending actions across graph edits.
+The full reviewer policy can update one group at a time and rescore
+only the eligible rows whose inputs changed.
 It can derive a finite summary from a consumer, check the update laws and
 show the shortest edit separating two inputs. It also ships an offline
 frontend, formatter and language server. The independent
@@ -196,6 +198,23 @@ read. The third searches for a mergeable attention message. See the
 [M10 guide](docs/checked-discovery.md) for the grammar, search limits,
 evidence, reference fallbacks and read-only comparison with TransDisco.
 
+## Live eligibility
+
+```sh
+bin=target/debug/rdfx
+model=examples/ui/ranker.json
+$bin run --checked --select history --live-ranker "$model" examples/ui/live.rdfx
+$bin ui --html replay examples/ui/live.rdfx history --live-ranker "$model" \
+  https://example.org/review/q https://example.org/review/bo > target/shortlist.html
+```
+
+Open `target/shortlist.html` to follow Bo through six revisions.
+Removing one topic changes the explanation and score. Removing the
+second leaves only one qualifying paper. A later employer change
+introduces a conflict. Inspect the rejected keys as well as the ranked
+shortlist. The [M11 guide](docs/live.md) includes the watched policy,
+fresh comparisons and a script that rechecks pending actions at delivery.
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five
@@ -226,7 +245,7 @@ diagnostics, document symbols and formatting. Open a library and its client
 together for scoped completion, definitions, references and rename. Semantic
 requests see only open buffers and never fetch imports. Hovers show types
 and deferred checks. [Opt in](editors/vscode/README.md#inspect-graph-evidence)
-for inferred types, validation results and links to proof sources.
+for inferred types, validation, watch updates, rejection reasons and links to proof sources.
 
 Try an editor recovery case. The command reports the error, prints `kept` on
 line two and exits with status 1.
@@ -356,6 +375,7 @@ uv run --locked python -m conformance.compare_planning target/debug/rdfx
 uv run --locked python -m conformance.compare_neural target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_interactive target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_discovery target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_live target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

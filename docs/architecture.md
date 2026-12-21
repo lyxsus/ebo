@@ -368,3 +368,40 @@ owns source recognition. The [CLI adapter](../crates/rdfx-cli/src/exchange/compa
 checks a host-pinned program and a forward transcript under the existing
 exact interpreter. A separate, optional Python test imports the original
 research operation. Neither project links the other's runtime.
+
+## M11 live policies
+
+[Watch](../crates/rdfx-runtime/src/incremental/mod.rs) compiles a resolved
+plan. Positive bodies retain reverse indexes over full assignments. Plans
+with signature obligations use the ordinary evaluator and report the
+reason for fallback. The [partitioned evaluator](../crates/rdfx-runtime/src/incremental/policy.rs)
+splits other plans into maintained positive inputs and relational operators.
+Repeated references to the same compiled input share an index. A positive
+subtree directly under a threshold can fuse into one assignment search.
+Other joins keep their negative explanations.
+
+A partition column must be present at every remaining operator and input.
+Consequently a join partner, blocker or distinct group for a key must
+belong to its partition. With no common column every input goes into one
+partition. Removing the last input also retires the cached partition.
+Completeness changes invalidate every remaining group. A destination
+can reuse one [support comparison](../crates/rdfx-runtime/src/incremental/delta.rs)
+across watches from the same predecessor instance. A weak reference keeps
+the comparison from retaining old views. Clean verification bypasses it.
+
+The ordinary and partitioned paths use the same relational operators.
+[Evidence recipes](../crates/rdfx-runtime/src/incremental/proof.rs)
+retain input numbers, body indexes and RDF bindings. Only the current
+view resolves them into traces. Repeated products share those traces
+within one partition, and the expansion budget still counts each use.
+A selected explanation can skip other keys. Whole-result consumers
+share a materialization confined to one watch revision.
+
+[Live ranking](../crates/rdfx-runtime/src/interactive/live.rs) prepares
+a fresh keyed request for the eligible axis. The maintained path reads
+assignment counts. The check lowers the graph independently and runs
+the whole pointwise model. The [action host](../crates/rdfx-cli/src/ui/trace.rs)
+uses scores only for presentation and evaluates eligibility again during
+delivery. No effect is granted by the serialized view. See [the guide](live.md)
+for the distinction between a journal head, visible snapshot, key and
+evidence revision.

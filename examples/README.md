@@ -20,11 +20,11 @@ uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. The [M6 guide](../docs/exchange.md) covers inert expressions, immutable revisions and maintained projections. The [M7 guide](../docs/planning.md) covers physical plans and numerical contracts. The [M8 guide](../docs/neural.md) runs the frame, model, gradient and attention examples. The [M9 guide](../docs/interactive.md) covers local replay, keyed views and action receipts. The [M10 guide](../docs/checked-discovery.md) explains finite summaries, protocols and their certificates. The [reference tests](../test_examples.py) check selected expectations independently using Python.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. The [M6 guide](../docs/exchange.md) covers inert expressions, immutable revisions and maintained projections. The [M7 guide](../docs/planning.md) covers physical plans and numerical contracts. The [M8 guide](../docs/neural.md) runs the frame, model, gradient and attention examples. The [M9 guide](../docs/interactive.md) covers local replay, keyed views and action receipts. The [M10 guide](../docs/checked-discovery.md) explains finite summaries, protocols and their certificates. The [M11 guide](../docs/live.md) follows a live shortlist, explanations, model inputs and actions. The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
-## One story, six stops
+## One story, seven stops
 
 1. [Retrieve the evidence](review.rdfx). Nine matches project to seven reviewer–work pairs. The projection hides the topic but keeps it available to an explanation.
 2. [Move the projection](queries/witnesses.rdfx). Requiring one shared paper gives a different answer from allowing one paper per topic.
@@ -32,6 +32,7 @@ Each example stands alone except for explicit dependencies. Several use the same
 4. [Encode the reviewer features](neural/frame.rdfx). This diagnostic frame includes all four reviewers **before** conflicts. The actual ranking path must filter first.
 5. [Make a correction](queries/what-if.rdfx). Removing the first matching topic changes a proof. Removing the second deletes a row.
 6. [Update the assignment view](ui/assignment.rdfx). Removing a different fact drops Bo below the threshold. Eli keeps the same key.
+7. [Watch the full policy](ui/live.rdfx). Keep paper counts, conflict checks, explanations and authorized model inputs in sync over six revisions.
 
 | Reviewer | Topic witnesses | Works | Both topics on one work | Shortlist reason |
 | --- | ---: | ---: | --- | --- |
@@ -125,6 +126,7 @@ Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or
 - [Attention](neural/attention.rdfx) needs one extra scalar per nonempty pool. [Stable merge](neural/stable.rdfx) works with log mass.
 - [Rounding](neural/rounding.rdfx) exposes a precision failure when the absolute log mass is too large for binary32 to retain the difference.
 - [Shared choice](neural/shared-choice.rdfx) preserves a sampled function across two calls. [Top two](neural/top-two.rdfx) defeats every score-only repair.
+- [Live shortlist](ui/live.rdfx) uses the [local ranker](ui/ranker.json) on eligible reviewers. Its [action trace](ui/live-trace.json) rechecks three stale intents and retries an approved one. [Run both views](../docs/live.md).
 - [Action trace](ui/trace.json) exercises cancellation, denial, delayed responses and retries in a temporary journal. [Replay it locally](../docs/interactive.md#replay-a-local-action).
 - [Review card](ui/review.rdfx) rechallenges a stale selection. [Assignment](ui/assignment.rdfx) combines symbolic filtering, a model invocation and keyed updates.
 

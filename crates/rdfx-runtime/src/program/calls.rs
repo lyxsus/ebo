@@ -30,6 +30,7 @@ pub(crate) fn builtin_signature(
         "equivalent" => (3, &[]),
         "atLeast" => (2, &["by", "distinct"]),
         "watch" => (2, &["by"]),
+        "cards" if positional == 2 => (2, &[]),
         "advance" => (2, &[]),
         "current" | "verifyWatch" => (1, &[]),
         "project" => (positional.max(1), &[]),

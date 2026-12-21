@@ -80,6 +80,7 @@ fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bo
     let mut graph = None;
     let mut profile = None;
     let mut by = vec![];
+    let mut complete = std::collections::BTreeSet::new();
     let mut shapes = None;
     let mut verify = false;
     let mut opts = args.iter().map(String::as_str);
@@ -98,6 +99,11 @@ fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bo
                     Some("owlRL") => Regime::OwlRl,
                     _ => return Err(USAGE.into()),
                 })
+            }
+            "--complete" => {
+                let predicate =
+                    NamedNode::new(opts.next().ok_or(USAGE)?).map_err(|e| e.to_string())?;
+                complete.insert(std::sync::Arc::new(predicate));
             }
             "--by" => {
                 let col = opts.next().ok_or(USAGE)?;
@@ -125,6 +131,7 @@ fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bo
     };
     let mut state: Option<Watch> = None;
     let mut history = vec![];
+    let mut unresolved = false;
     store
         .replay(|revision| {
             let view: Rc<_> = match &state {
@@ -132,7 +139,7 @@ fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bo
                     revision.data.clone(),
                     profile.unwrap_or(Regime::None),
                     graph.clone().unwrap_or(GraphName::DefaultGraph),
-                    Default::default(),
+                    complete.clone(),
                 )?,
                 Some(prior) => prior.view().revise(revision.data.clone())?,
             }
@@ -145,6 +152,7 @@ fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bo
                 next.verify()?;
             }
             let mut output = info(revision);
+            unresolved |= next.incomplete() || next.unproven();
             output["watch"] = results::watch(&next);
             output["verified"] = json!(verify);
             if let Some(shapes) = &shapes {
@@ -156,5 +164,9 @@ fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bo
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    write_stdout(&format!("{}\n", json!({"revisions":history})))
+    let written = write_stdout(&format!("{}\n", json!({"revisions":history})))?;
+    if unresolved {
+        eprintln!("[J001] unresolved watch results. Check completeness and signature obligations.");
+    }
+    Ok(written && !unresolved)
 }

@@ -26,6 +26,7 @@ uv run --locked python -m conformance.compare_planning target/debug/rdfx
 uv run --locked python -m conformance.compare_neural target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_interactive target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_discovery target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_live target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -56,6 +57,33 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M11 acceptance
+
+[compare_live.py](compare_live.py) varies eight facts in the review
+fixture. Four give b1 and b2 the two possible topics. The other four
+cover Bo's two employers, Fellow assertion and authorship of q. The
+subclass profile and other assertions stay fixed. SPARQL enumerates
+matching paper witnesses. Independent set operations check opt-in,
+counts, employers, authorship, the selected rejection and the score.
+
+The 256 graphs give 2,048 directed single-fact edits. Check every
+transition against fresh evaluation. Of those edits, 156 change the
+roster. For another 48, Bo remains admitted with a changed proof.
+For 576 the roster is unchanged and Bo's rejection evidence changes.
+Those include 348 that change the failure category. The four possible
+completeness settings over author and employer yield 1,024 initial
+decisions, including 54 unresolved decisions for Bo. A fixed eligible
+reviewer keeps the overall roster open when a declaration is missing.
+
+The comparison also checks [six displays](../examples/ui/live.rdfx) and
+[26 action steps](../examples/ui/live-trace.json). It checks scores, inputs,
+focus, selection, grants and retry outcomes. The [CLI tests](../crates/rdfx-cli/tests/ui.rs)
+also check handle continuity and restoration.
+The [runtime tests](../crates/rdfx-runtime/tests/incremental.rs) cover
+duplicate sources, alternative inference paths, changed completeness,
+reordered keys, global blockers and thresholds inside joins.
+The [guide](../docs/live.md) distinguishes these checks from cost probes.
 
 ## M10 acceptance
 

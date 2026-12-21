@@ -1,0 +1,80 @@
+# The shortlist and the two model inputs share one snapshot per step.
+:: = <https://example.org/review/>.
+policy = import("../queries/shortlist.rdfx").
+allowed = policy::eligible(q, 2).
+features = pattern(?r, ?t) {
+    ?w { author ?r; topic ?t }.
+}.
+show(pool, counts) = rankCards(cards(pool, q), counts, [graphs, logic]).
+
+s0 = snapshot(
+    load("../review.ttl"),
+    infer: subclass,
+    incremental: true,
+    complete: [author, employer]
+).
+s1 = remove(
+    s0,
+    graph {
+        b1 topic logic.
+    }
+).
+s2 = remove(
+    s1,
+    graph {
+        b1 topic graphs.
+    }
+).
+s3 = add(
+    s2,
+    graph {
+        b1 { topic graphs, logic }.
+    }
+).
+s4 = add(
+    s3,
+    graph {
+        bo employer lab.
+    }
+).
+s5 = remove(
+    s4,
+    graph {
+        bo employer lab.
+    }
+).
+
+w0 = watch(s0, allowed).
+w1 = advance(w0, s1).
+w2 = advance(w1, s2).
+w3 = advance(w2, s3).
+w4 = advance(w3, s4).
+w5 = advance(w4, s5).
+
+f0 = watch(s0, features).
+f1 = advance(f0, s1).
+f2 = advance(f1, s2).
+f3 = advance(f2, s3).
+f4 = advance(f3, s4).
+f5 = advance(f4, s5).
+
+first = show(w0, f0).
+next = show(w1, f1).
+history = [
+    first,
+    next,
+    show(w2, f2),
+    show(w3, f3),
+    show(w4, f4),
+    show(w5, f5)
+].
+changes = diffByKey(first, next).
+selected = selectCard(first, [q, bo]).
+stale = recheck(selected, s2).
+why(w1, r: bo).
+whyNot(w2, r: bo).
+whyNot(w4, r: bo).
+whyNot(w5, r: cy).
+whyNot(w5, r: di).
+# Bo stays through s1 with a new proof and feature row. Only Eli remains
+# at s2 and s4. With --live-ranker, Bo's score goes from -1 to 0 at s1.

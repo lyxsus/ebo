@@ -38,7 +38,46 @@ fn incidence(
     }
 }
 
+fn shape(query: &Query, columns: usize) -> Result<[(&str, bool); 2]> {
+    if columns != 2 || query.slots != 3 || query.atoms.len() != 2 {
+        return Err(err(
+            "lower needs two public columns, two atoms and one shared hidden key",
+        ));
+    }
+    Ok([edge(&query.atoms, 0, 2)?, edge(&query.atoms, 2, 1)?])
+}
+
 impl Relation {
+    pub(crate) fn check_watched_features(watch: &crate::incremental::Watch) -> Result<()> {
+        shape(watch.positive()?.0, watch.columns().len()).map(|_| ())
+    }
+
+    /// One assignment per private key. Probe only authorized public cells.
+    /// The normal two-edge lowering remains the independent reference.
+    pub(crate) fn watched_counts(
+        watch: &crate::incremental::Watch,
+        rows: Axis,
+        cols: Axis,
+    ) -> Result<Self> {
+        let (query, index) = watch.positive()?;
+        shape(query, watch.columns().len())?;
+        let view = watch.view();
+        let rows = rows.in_view(view)?;
+        let cols = cols.in_view(view)?;
+        if rows.keys().len().saturating_mul(cols.keys().len()) > LIMIT {
+            return Err(limit("watched feature request exceeds the cell budget"));
+        }
+        let mut entries = Vec::new();
+        for (i, reviewer) in rows.keys().iter().enumerate() {
+            for (j, topic) in cols.keys().iter().enumerate() {
+                if let Some(proofs) = index.get([reviewer.clone(), topic.clone()].as_slice()) {
+                    entries.push(((i, j), proofs.len() as u64));
+                }
+            }
+        }
+        Self::new(rows, Some(cols), Algebra::Natural, entries)
+    }
+
     /// Return the submatrix requested by the two ordered public axes. No
     /// caller-supplied list can truncate the private axis.
     pub fn lower(
@@ -50,13 +89,7 @@ impl Relation {
         permission: Permission,
     ) -> Result<Self> {
         let query = Query::compile(plan, &[])?;
-        if plan.columns.len() != 2 || query.slots != 3 || query.atoms.len() != 2 {
-            return Err(err(
-                "lower needs two public columns, two atoms and one shared hidden key",
-            ));
-        }
-        let (a, reverse_a) = edge(&query.atoms, 0, 2)?;
-        let (b, reverse_b) = edge(&query.atoms, 2, 1)?;
+        let [(a, reverse_a), (b, reverse_b)] = shape(&query, plan.columns.len())?;
         let mut via = BTreeSet::new();
         for key in rows.keys() {
             let (s, o, index) = if reverse_a {

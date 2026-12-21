@@ -1,5 +1,6 @@
 //! Finite set-valued pattern operations. A key and its complete witnesses
 //! are deliberately separate. No private variable can join across a boundary.
+pub(crate) mod revision;
 use crate::{
     Ground,
     types::{Check, Contract, Status, Type},
@@ -11,7 +12,7 @@ use std::{
 };
 
 pub type Key = Vec<Ground>;
-pub type Proof = Vec<Rc<Step>>;
+pub type Proof<S = Step> = Vec<Rc<S>>;
 
 /// This finite evaluator materializes assignments. Fail before expanding
 /// an oversized product, never return a silently truncated proof or key set.
@@ -22,10 +23,10 @@ fn charge(remaining: &mut usize, count: usize) -> Result<(), String> {
     *remaining = remaining.checked_sub(count).ok_or(PROOF_LIMIT)?;
     Ok(())
 }
-fn steps(proofs: &[Proof]) -> usize {
+pub(crate) fn steps<S>(proofs: &[Proof<S>]) -> usize {
     proofs.iter().map(Vec::len).sum()
 }
-type Groups = BTreeMap<Ground, Vec<Proof>>;
+pub(crate) type Groups<S = Step> = BTreeMap<Ground, Vec<Proof<S>>>;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Obligation {
@@ -76,17 +77,37 @@ pub enum Step {
     },
 }
 
-#[derive(Debug, Clone)]
-pub enum Reason {
+/// Algebra can either carry snapshot-local traces or portable references
+/// to indexed assignments. Grouping and absence obey the same rules for both.
+pub(crate) trait Evidence: Sized {
+    fn group(column: String, required: usize, groups: Groups<Self>) -> Self;
+    fn absent(pattern: String, complete: Vec<Iri>) -> Self;
+}
+
+impl Evidence for Step {
+    fn group(column: String, required: usize, groups: Groups<Self>) -> Self {
+        Self::Group {
+            column,
+            required,
+            groups,
+        }
+    }
+    fn absent(pattern: String, complete: Vec<Iri>) -> Self {
+        Self::Absent { pattern, complete }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reason<S = Step> {
     Missing,
     Count {
         column: String,
         required: usize,
-        groups: Groups,
+        groups: Groups<S>,
     },
     Excluded {
         pattern: String,
-        witnesses: Vec<Proof>,
+        witnesses: Vec<Proof<S>>,
     },
     Incomplete {
         pattern: String,
@@ -94,7 +115,7 @@ pub enum Reason {
     },
 }
 
-impl Reason {
+impl<S> Reason<S> {
     pub fn incomplete(&self) -> bool {
         matches!(self, Self::Incomplete { .. })
     }
@@ -131,7 +152,7 @@ pub(crate) enum Operation {
     },
 }
 
-fn indices(columns: &[String], names: &[String]) -> Result<Vec<usize>, String> {
+pub(crate) fn indices(columns: &[String], names: &[String]) -> Result<Vec<usize>, String> {
     let mut seen = BTreeSet::new();
     names
         .iter()
@@ -146,7 +167,7 @@ fn indices(columns: &[String], names: &[String]) -> Result<Vec<usize>, String> {
         .collect()
 }
 
-fn select<T: Clone>(values: &[T], positions: &[usize]) -> Vec<T> {
+pub(crate) fn select<T: Clone>(values: &[T], positions: &[usize]) -> Vec<T> {
     positions.iter().map(|&i| values[i].clone()).collect()
 }
 
@@ -235,15 +256,15 @@ impl Plan {
 }
 
 #[derive(Clone, Debug)]
-pub struct Rows {
+pub struct Rows<S = Step> {
     pub columns: Vec<String>,
-    pub keys: BTreeMap<Key, Vec<Proof>>,
-    pub rejected: BTreeMap<Key, Reason>,
+    pub keys: BTreeMap<Key, Vec<Proof<S>>>,
+    pub rejected: BTreeMap<Key, Reason<S>>,
     pub(crate) predicates: BTreeSet<Iri>,
-    fallback: Reason,
+    pub(crate) fallback: Reason<S>,
 }
 
-impl Rows {
+impl<S> Rows<S> {
     pub(crate) fn new(columns: Vec<String>) -> Self {
         Self {
             columns,
@@ -257,7 +278,9 @@ impl Rows {
     pub fn witness_count(&self) -> usize {
         self.keys.values().map(Vec::len).sum()
     }
+}
 
+impl Rows {
     /// Unestablished signature promises on the surviving assignments.
     /// Grouping and projection hide columns, never their obligations.
     pub fn unproven(&self) -> BTreeSet<&Obligation> {
@@ -289,7 +312,15 @@ impl Rows {
         }
     }
 
-    pub fn reason(&self, key: &[Ground]) -> Option<&Reason> {
+    /// For already materialized finite key sets, difference compares the
+    /// observed keys. Pattern anti-joins use a separate snapshot contract.
+    pub fn combine(&self, op: Operator, other: &Rows) -> Result<Self, String> {
+        self.combine_with(op, other, "rows", None)
+    }
+}
+
+impl<S: Clone> Rows<S> {
+    pub fn reason(&self, key: &[Ground]) -> Option<&Reason<S>> {
         (!self.keys.contains_key(key)).then(|| self.rejected.get(key).unwrap_or(&self.fallback))
     }
 
@@ -315,18 +346,21 @@ impl Rows {
         out
     }
 
-    fn reject(&mut self, key: Key, reason: Reason) {
+    fn reject(&mut self, key: Key, reason: Reason<S>) {
         // One unresolved alternative suffices to keep a projected key open.
         if reason.incomplete() || !self.rejected.contains_key(&key) {
             self.rejected.insert(key, reason);
         }
     }
 
-    pub(crate) fn group(&self, required: usize, by: &[usize], distinct: usize) -> Self {
+    pub(crate) fn group(&self, required: usize, by: &[usize], distinct: usize) -> Self
+    where
+        S: Evidence,
+    {
         let mut out = Self::new(select(&self.columns, by));
         out.predicates = self.predicates.clone();
         let column = self.columns[distinct].clone();
-        let mut groups = BTreeMap::<Key, Groups>::new();
+        let mut groups = BTreeMap::<Key, Groups<S>>::new();
         for (key, proofs) in &self.keys {
             groups
                 .entry(select(key, by))
@@ -339,11 +373,7 @@ impl Rows {
             if groups.len() >= required {
                 out.keys.insert(
                     key,
-                    vec![vec![Rc::new(Step::Group {
-                        column: column.clone(),
-                        required,
-                        groups,
-                    })]],
+                    vec![vec![Rc::new(S::group(column.clone(), required, groups))]],
                 );
             } else {
                 out.reject(
@@ -370,19 +400,16 @@ impl Rows {
         out
     }
 
-    /// For already materialized finite key sets, difference compares the
-    /// observed keys. Pattern anti-joins use a separate snapshot contract.
-    pub fn combine(&self, op: Operator, other: &Rows) -> Result<Self, String> {
-        self.combine_with(op, other, "rows", None)
-    }
-
     pub(crate) fn combine_with(
         &self,
         op: Operator,
-        other: &Rows,
+        other: &Self,
         label: &str,
         complete: Option<&BTreeSet<Iri>>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, String>
+    where
+        S: Evidence,
+    {
         let mut remaining = MAX_PROOF_STEPS;
         let mut out = Self::new(schema(op, &self.columns, &other.columns)?);
         out.predicates = self.predicates.union(&other.predicates).cloned().collect();
@@ -437,10 +464,10 @@ impl Rows {
                 .map(|closed| other.predicates.difference(closed).cloned().collect())
                 .unwrap_or_default();
             let absent = complete.map(|_| {
-                Rc::new(Step::Absent {
-                    pattern: label.into(),
-                    complete: other.predicates.iter().cloned().collect(),
-                })
+                Rc::new(S::absent(
+                    label.into(),
+                    other.predicates.iter().cloned().collect(),
+                ))
             });
             // A positive conflict is decisive even if an earlier exclusion
             // was undecidable. Never publish a key on the basis of a gap.

@@ -1,8 +1,15 @@
-//! Incrementally maintained positive projections. The reverse index stores
-//! complete assignments, including private slots. Revisions share no local
-//! numeric IDs. Reconstruct display proofs against the requested revision.
+//! Maintain positive assignments once per input and evaluate the rest of a
+//! policy only for affected partitions. No numeric fact IDs cross revisions.
 pub(crate) mod compile;
 mod delta;
+mod policy;
+mod positive;
+mod proof;
+use crate::algebra::{
+    Reason, indices,
+    revision::{digest, refusal},
+    select,
+};
 use crate::{
     Ground,
     algebra::{Key, MAX_PROOF_STEPS, PROOF_LIMIT, Plan, Rows, Step},
@@ -11,13 +18,18 @@ use crate::{
     view::View,
 };
 use compile::Query;
+use policy::{Mode, Policy};
+use positive::Positive;
+
 pub use delta::Delta;
+pub(crate) use delta::SharedDelta;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
 };
 
 pub type Row = [Ground; 3];
+type Assignments = BTreeMap<Key, BTreeSet<Rc<Key>>>;
 type Result<T> = std::result::Result<T, Fault>;
 fn err(s: impl Into<String>) -> Fault {
     Fault::new("J001", s)
@@ -31,22 +43,81 @@ pub struct Changes {
     pub inserted_witnesses: usize,
     pub deleted_witnesses: usize,
     pub facts: Delta,
+    pub reused_delta: bool,
+    /// Keys whose negative or unresolved explanation changed.
+    pub reason_changed: BTreeSet<Key>,
+    pub completeness_changed: bool,
+    pub partitions_evaluated: usize,
+    pub partitions_reused: usize,
 }
 
-#[derive(Default, Clone)]
-struct Index {
-    keys: BTreeMap<Key, BTreeSet<Rc<Key>>>,
-    uses: HashMap<Row, BTreeSet<Rc<Key>>>,
-    counts: BTreeMap<Key, usize>,
-    size: usize,
+/// Negative outcomes for a summary. Full derivations are materialized by
+/// an explicit explanation or a request for the complete relation.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Rejection<'a> {
+    MissingPositiveEvidence,
+    InsufficientCount {
+        column: &'a str,
+        required: usize,
+        count: usize,
+    },
+    Excluded {
+        pattern: &'a str,
+    },
+    Incomplete {
+        pattern: &'a str,
+        missing: Vec<&'a str>,
+    },
+}
+impl<'a, S> From<&'a Reason<S>> for Rejection<'a> {
+    fn from(r: &'a Reason<S>) -> Self {
+        match r {
+            Reason::Missing => Self::MissingPositiveEvidence,
+            Reason::Count {
+                column,
+                required,
+                groups,
+            } => Self::InsufficientCount {
+                column,
+                required: *required,
+                count: groups.len(),
+            },
+            Reason::Excluded { pattern, .. } => Self::Excluded { pattern },
+            Reason::Incomplete { pattern, missing } => Self::Incomplete {
+                pattern,
+                missing: missing.iter().map(|i| i.as_str()).collect(),
+            },
+        }
+    }
+}
+
+/// A reference watch is explicit in reports. It preserves signature
+/// obligations that the positive assignment index cannot discharge.
+enum State {
+    Positive(Positive),
+    Policy(Policy),
+    Reference {
+        rows: Rows,
+        counts: BTreeMap<Key, usize>,
+    },
 }
 
 pub struct Watch {
-    view: Rc<View>,
-    plan: Plan,
-    query: Rc<Query>,
-    index: Index,
+    pub(crate) view: Rc<View>,
+    pub(crate) plan: Plan,
+    group: Vec<usize>,
+    state: State,
     changes: Changes,
+    materialized: std::cell::OnceCell<Rc<Rows>>,
+}
+
+fn counts(rows: &Rows, by: &[usize]) -> BTreeMap<Key, usize> {
+    let mut out = BTreeMap::new();
+    for key in rows.keys.keys() {
+        *out.entry(select(key, by)).or_default() += 1;
+    }
+    out
 }
 
 impl Watch {
@@ -54,252 +125,197 @@ impl Watch {
         if view.supports().is_none() || view.is_canonical() {
             return Err(err("watch requires a tracked, uncanonicalized snapshot"));
         }
-        let query = Rc::new(Query::compile(&plan, by)?);
-        let mut watch = Self {
+        let group = indices(&plan.columns, by).map_err(err)?;
+        let mut changes = Changes::default();
+        let state = match policy::classify(&plan)? {
+            Mode::Positive => {
+                let mut source = Positive::new(view.clone(), plan.clone(), by)?;
+                changes = std::mem::take(&mut source.changes);
+                State::Positive(source)
+            }
+            Mode::Partitioned => {
+                State::Policy(Policy::new(view.clone(), &plan, &group, &mut changes)?)
+            }
+            Mode::Reference => {
+                let rows = view.evaluate(&plan)?;
+                changes.added.extend(rows.keys.keys().cloned());
+                changes.reason_changed.extend(rows.rejected.keys().cloned());
+                changes.inserted_witnesses = rows.witness_count();
+                State::Reference {
+                    counts: counts(&rows, &group),
+                    rows,
+                }
+            }
+        };
+        Ok(Self {
             view,
             plan,
-            query,
-            index: Index::default(),
-            changes: Changes::default(),
-        };
-        watch.search(None)?;
-        watch.changes.added = std::mem::take(&mut watch.changes.evidence);
-        Ok(watch)
+            group,
+            state,
+            changes,
+            materialized: Default::default(),
+        })
     }
+
+    pub fn advance(&self, view: Rc<View>) -> Result<Self> {
+        let (facts, reused_delta) = view.watch_delta.from(&self.view, &view)?;
+        let mut changes = Changes {
+            completeness_changed: self.view.complete != view.complete,
+            ..Default::default()
+        };
+        let state = match &self.state {
+            State::Positive(source) => {
+                let mut next = source.advance(view.clone(), &facts)?;
+                changes = std::mem::take(&mut next.changes);
+                changes.completeness_changed = self.view.complete != view.complete;
+                State::Positive(next)
+            }
+            State::Policy(policy) => {
+                State::Policy(policy.advance(view.clone(), &facts, &self.group, &mut changes)?)
+            }
+            State::Reference { rows: old, .. } => {
+                let rows = view.evaluate(&self.plan)?;
+                compare_reference(old, &rows, &mut changes);
+                State::Reference {
+                    counts: counts(&rows, &self.group),
+                    rows,
+                }
+            }
+        };
+        changes.facts = facts;
+        changes.reused_delta = reused_delta;
+        Ok(Self {
+            view,
+            plan: self.plan.clone(),
+            group: self.group.clone(),
+            state,
+            changes,
+            materialized: Default::default(),
+        })
+    }
+
     pub fn view(&self) -> &View {
         &self.view
     }
     pub fn columns(&self) -> &[String] {
         &self.plan.columns
     }
-    pub fn counts(&self) -> &BTreeMap<Key, usize> {
-        &self.index.counts
-    }
-    pub fn keys(&self) -> impl ExactSizeIterator<Item = &Key> {
-        self.index.keys.keys()
-    }
-    pub fn witness_count(&self) -> usize {
-        self.index.size
-    }
     pub fn changes(&self) -> &Changes {
         &self.changes
     }
-    fn key(&self, a: &[Ground]) -> Key {
-        a[..self.plan.columns.len()].to_vec()
-    }
-    fn group(&self, key: &[Ground]) -> Key {
-        self.query.group.iter().map(|&i| key[i].clone()).collect()
-    }
 
-    fn insert(&mut self, a: Key) -> Result<()> {
-        let key = self.key(&a);
-        let group = self.group(&key);
-        let witnesses = self.index.keys.entry(key.clone()).or_default();
-        let a = Rc::new(a);
-        if !witnesses.insert(a.clone()) {
-            return Ok(());
-        }
-        self.changes.evidence.insert(key);
-        if witnesses.len() == 1 {
-            *self.index.counts.entry(group).or_default() += 1;
-        }
-        self.index.size += 1;
-        self.changes.inserted_witnesses += 1;
-        if self
-            .index
-            .size
-            .saturating_mul(self.query.atoms.len().max(self.query.slots))
-            > MAX_PROOF_STEPS
-        {
-            return Err(err(PROOF_LIMIT));
-        }
-        for atom in &self.query.atoms {
-            self.index
-                .uses
-                .entry(atom.ground(&a))
-                .or_default()
-                .insert(a.clone());
-        }
-        Ok(())
-    }
-    fn delete(&mut self, a: &Key) {
-        let key = self.key(a);
-        let group = self.group(&key);
-        let witnesses = self.index.keys.get_mut(&key).unwrap();
-        witnesses.remove(a);
-        if witnesses.is_empty() {
-            self.index.keys.remove(&key);
-            let count = self.index.counts.get_mut(&group).unwrap();
-            *count -= 1;
-            if *count == 0 {
-                self.index.counts.remove(&group);
-            }
-        }
-        self.changes.evidence.insert(key);
-        self.index.size -= 1;
-        self.changes.deleted_witnesses += 1;
-        for atom in &self.query.atoms {
-            let row = atom.ground(a);
-            if let Some(users) = self.index.uses.get_mut(&row) {
-                users.remove(a);
-                if users.is_empty() {
-                    self.index.uses.remove(&row);
-                }
-            }
+    pub fn strategy(&self) -> &'static str {
+        match self.state {
+            State::Positive(_) => "positive",
+            State::Policy(_) => "partitioned",
+            State::Reference { .. } => "reference",
         }
     }
-    fn search(&mut self, added: Option<&BTreeSet<Row>>) -> Result<()> {
-        let view = self.view.clone();
-        let query = self.query.clone();
-        let graph = &view.graph;
-        let conditions: Vec<_> = query
-            .atoms
-            .iter()
-            .map(|a| Condition::for_ports(&a.subject, &a.predicate, &a.object, &graph.terms))
-            .collect();
-        let mut visit = |anchor| {
-            let mut result = Ok(());
-            visit_seeded(
-                graph,
-                &conditions,
-                vec![None; query.slots],
-                anchor,
-                |binding| {
-                    let values = binding
-                        .iter()
-                        .map(|v| graph.terms.value(v.unwrap()).clone())
-                        .collect();
-                    result = self.insert(values);
-                    result.is_ok()
-                },
-            );
-            result
-        };
-        match added {
-            None => visit(None)?,
-            Some(delta) => {
-                for row in delta {
-                    let triple = row.each_ref().map(|v| graph.terms.lookup(v).unwrap());
-                    for (i, atom) in query.atoms.iter().enumerate() {
-                        if matches!(&row[1],Ground::Iri(p) if p==&atom.predicate) {
-                            visit(Some((i, triple)))?;
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
+    pub fn fallback(&self) -> Option<&'static str> {
+        matches!(self.state, State::Reference { .. })
+            .then_some("signature obligations require fresh evaluation")
     }
-
-    /// Deletions do no join work. Each newly admitted fact is an anchor in
-    /// the post-edit index. Deduplicate assignments that used several anchors.
-    pub fn advance(&self, view: Rc<View>) -> Result<Self> {
-        let delta = Delta::between(&self.view, &view)?;
-        let mut next = Self {
-            view,
-            plan: self.plan.clone(),
-            query: self.query.clone(),
-            index: self.index.clone(),
-            changes: Changes::default(),
-        };
-        for row in &delta.deleted {
-            if let Some(users) = next.index.uses.remove(row) {
-                for a in users {
-                    next.delete(&a);
-                }
-            }
+    pub fn partition(&self) -> &[String] {
+        match &self.state {
+            State::Policy(p) => &p.partition,
+            _ => &[],
         }
-        if !delta.inserted.is_empty() {
-            next.search(Some(&delta.inserted))?;
-        }
-        for row in &delta.evidence {
-            if let Some(users) = next.index.uses.get(row) {
-                for a in users {
-                    next.changes.evidence.insert(next.key(a));
-                }
-            }
-        }
-        for key in std::mem::take(&mut next.changes.evidence) {
-            match (
-                self.index.keys.contains_key(&key),
-                next.index.keys.contains_key(&key),
-            ) {
-                (false, true) => {
-                    next.changes.added.insert(key);
-                }
-                (true, false) => {
-                    next.changes.removed.insert(key);
-                }
-                (true, true) => {
-                    next.changes.evidence.insert(key);
-                }
-                _ => (),
-            }
-        }
-        next.changes.facts = delta;
-        Ok(next)
     }
-
+    pub fn input_count(&self) -> usize {
+        match &self.state {
+            State::Policy(p) => p.input_count(),
+            State::Positive(_) => 1,
+            State::Reference { .. } => 0,
+        }
+    }
+    pub fn incomplete(&self) -> bool {
+        match &self.state {
+            State::Policy(p) => p.incomplete(),
+            State::Positive(_) => false,
+            State::Reference { rows, .. } => rows.rejected.values().any(Reason::incomplete),
+        }
+    }
+    pub fn unproven(&self) -> bool {
+        matches!(&self.state, State::Reference{rows,..} if !rows.unproven().is_empty())
+    }
+    pub fn counts(&self) -> &BTreeMap<Key, usize> {
+        match &self.state {
+            State::Positive(p) => &p.index.counts,
+            State::Policy(p) => p.counts(),
+            State::Reference { counts, .. } => counts,
+        }
+    }
+    pub fn keys(&self) -> Box<dyn ExactSizeIterator<Item = &Key> + '_> {
+        match &self.state {
+            State::Positive(p) => Box::new(p.index.keys.keys()),
+            State::Policy(p) => Box::new(p.keys()),
+            State::Reference { rows, .. } => Box::new(rows.keys.keys()),
+        }
+    }
+    pub fn witness_count(&self) -> usize {
+        match &self.state {
+            State::Positive(p) => p.index.size,
+            State::Policy(p) => p.size(),
+            State::Reference { rows, .. } => rows.witness_count(),
+        }
+    }
     /// Materialize display traces on demand, using current fact IDs.
     pub fn rows(&self) -> Rows {
-        let view = &self.view;
-        let graph = &view.graph;
-        let query = &self.query;
-        let mut rows = Rows::new(self.plan.columns.clone());
-        rows.predicates
-            .extend(query.atoms.iter().map(|t| t.predicate.clone()));
-        if view.profile == crate::reason::Regime::Subclass
-            && rows
-                .predicates
-                .iter()
-                .any(|p| p.as_str() == oxrdf::vocab::rdf::TYPE.as_str())
-        {
-            rows.predicates.insert(std::sync::Arc::new(
-                oxrdf::vocab::rdfs::SUB_CLASS_OF.into_owned(),
-            ));
+        match &self.state {
+            State::Positive(p) => p.rows(None),
+            State::Policy(p) => p.rows(None),
+            State::Reference { rows, .. } => rows.clone(),
         }
-        for (key, witnesses) in &self.index.keys {
-            for a in witnesses {
-                let proof = query
-                    .bodies
-                    .iter()
-                    .map(|body| {
-                        let derivations: Vec<_> = query.atoms[body.atoms.clone()]
-                            .iter()
-                            .map(|atom| {
-                                let row = atom.ground(a).map(|t| graph.terms.lookup(&t).unwrap());
-                                view.trace(vec![fact_id(graph, &row).unwrap()])
-                            })
-                            .collect();
-                        Rc::new(Step::Body {
-                            site: body.site.clone(),
-                            snapshot: view.identity().into(),
-                            terms: body
-                                .slots
-                                .iter()
-                                .map(|(k, &s)| (k.clone(), a[s].clone()))
-                                .collect(),
-                            paths: derivations.iter().map(|t| t.assertions()).collect(),
-                            derivations,
-                            checks: vec![],
-                            unproven: vec![],
-                        })
-                    })
-                    .collect();
-                rows.keys.entry(key.clone()).or_default().push(proof);
-            }
-        }
-        rows
     }
 
-    /// A separate saturation and the ordinary M3 plan evaluator. Compare the
-    /// whole support graph plus every public and private assignment.
+    pub fn rejections(&self) -> BTreeMap<&Key, Rejection<'_>> {
+        match &self.state {
+            State::Positive(_) => BTreeMap::new(),
+            State::Policy(p) => p
+                .rejected()
+                .map(|(key, reason)| (key, reason.into()))
+                .collect(),
+            State::Reference { rows, .. } => rows
+                .rejected
+                .iter()
+                .map(|(key, reason)| (key, reason.into()))
+                .collect(),
+        }
+    }
+
+    /// Key arity is checked by the caller. Only this key's evidence may
+    /// be inspected in the result. Reuse any already materialized traces.
+    pub(crate) fn for_explanation(&self, key: &Key) -> Rc<Rows> {
+        if let Some(rows) = self.materialized.get() {
+            return rows.clone();
+        }
+        match &self.state {
+            State::Positive(p) => Rc::new(p.rows(Some(key))),
+            State::Policy(p) => Rc::new(p.rows(Some(key))),
+            State::Reference { .. } => self.current(),
+        }
+    }
+
+    /// Share the resolved traces across consumers of this revision only.
+    pub fn current(&self) -> Rc<Rows> {
+        self.materialized
+            .get_or_init(|| Rc::new(self.rows()))
+            .clone()
+    }
+
+    pub(crate) fn positive(&self) -> Result<(&Query, &Assignments)> {
+        match &self.state {
+            State::Positive(p) => Ok((&p.query, &p.index.keys)),
+            _ => Err(err("expected positive watched features")),
+        }
+    }
+
     pub fn verify(&self) -> Result<()> {
         self.verified_rows().map(|_| ())
     }
 
-    /// Return the independently rebuilt result so a consumer can compare
-    /// its own rendering against the reference as well.
+    /// Separate saturation and ordinary M3 evaluation. Check both positive
+    /// and negative proofs, including hidden groups and completeness contracts.
     pub fn verified_rows(&self) -> Result<Rows> {
         let v = &self.view;
         let fresh = View::tracked(
@@ -312,41 +328,61 @@ impl Watch {
             return Err(err("support graph differs from clean saturation"));
         }
         let expected = fresh.evaluate(&self.plan)?;
-        let mut counts = BTreeMap::new();
-        for key in expected.keys.keys() {
-            *counts.entry(self.group(key)).or_default() += 1;
-        }
-        if self.index.counts != counts
-            || self.index.size != expected.witness_count()
-            || bindings(&self.rows()) != bindings(&expected)
+        let actual = self.rows();
+        if self.counts() != &counts(&expected, &self.group)
+            || self.witness_count() != expected.witness_count()
+            || !self.keys().eq(expected.keys.keys())
+            || actual.columns != expected.columns
+            || actual.predicates != expected.predicates
+            || actual.unproven() != expected.unproven()
+            || actual.keys.len() != expected.keys.len()
+            || actual
+                .keys
+                .iter()
+                .any(|(k, p)| expected.keys.get(k).is_none_or(|e| digest(p) != digest(e)))
         {
             return Err(err(
-                "maintained keys, witnesses or counts differ from clean evaluation",
+                "maintained keys, counts or proofs differ from clean evaluation",
+            ));
+        }
+        // Flat positive joins have only the implicit Missing reason.
+        if refusal(&actual.fallback) != refusal(&expected.fallback)
+            || actual
+                .rejected
+                .keys()
+                .chain(expected.rejected.keys())
+                .any(|k| actual.reason(k).map(refusal) != expected.reason(k).map(refusal))
+        {
+            return Err(err(
+                "maintained rejection evidence differs from clean evaluation",
             ));
         }
         Ok(expected)
     }
 }
 
-type Bindings = BTreeMap<Key, Vec<Vec<BTreeMap<String, Ground>>>>;
-fn bindings(rows: &Rows) -> Bindings {
-    rows.keys
-        .iter()
-        .map(|(key, proofs)| {
-            let mut witnesses: Vec<_> = proofs
-                .iter()
-                .map(|proof| {
-                    proof
-                        .iter()
-                        .map(|s| match s.as_ref() {
-                            Step::Body { terms, .. } => terms.clone(),
-                            _ => unreachable!("positive fragment"),
-                        })
-                        .collect()
-                })
-                .collect();
-            witnesses.sort();
-            (key.clone(), witnesses)
-        })
-        .collect()
+fn compare_reference(before: &Rows, after: &Rows, delta: &mut Changes) {
+    for (key, old) in &before.keys {
+        if let Some(new) = after.keys.get(key) {
+            if digest(new) != digest(old) {
+                delta.evidence.insert(key.clone());
+            }
+            delta.inserted_witnesses += new.len().saturating_sub(old.len());
+            delta.deleted_witnesses += old.len().saturating_sub(new.len());
+        } else {
+            delta.removed.insert(key.clone());
+            delta.deleted_witnesses += old.len();
+        }
+    }
+    for (key, new) in &after.keys {
+        if !before.keys.contains_key(key) {
+            delta.added.insert(key.clone());
+            delta.inserted_witnesses += new.len();
+        }
+    }
+    for key in before.rejected.keys().chain(after.rejected.keys()) {
+        if before.reason(key).map(refusal) != after.reason(key).map(refusal) {
+            delta.reason_changed.insert(key.clone());
+        }
+    }
 }

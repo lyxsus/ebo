@@ -278,6 +278,7 @@ pub struct Engine<'p> {
     differentiating: bool,
     mapping_remaining: usize,
     scorer: Option<(crate::neural::Model, Option<crate::neural::Grant>)>,
+    live_ranker: Option<crate::interactive::LiveRanker>,
     strict: bool,
     // Pure arithmetic inside an unresolved branch must stay suspended.
     suspended: usize,
@@ -300,6 +301,7 @@ impl<'p> Engine<'p> {
             differentiating: false,
             mapping_remaining: neural::LIMIT,
             scorer: None,
+            live_ranker: None,
             strict: false,
             suspended: 0,
             demand: Demand::Value,
@@ -361,7 +363,26 @@ impl<'p> Engine<'p> {
     /// before a result escapes, including results consumed by another call.
     pub fn run_checked(&mut self, select: Option<&str>) -> Result<Report> {
         self.strict = true;
-        let result = self.run(select);
+        let result = self.run(select).and_then(|report| {
+            // A watch is a handle. Only exposing the whole result requires
+            // every exclusion. A selected whyNot can be decisive on its own.
+            fn open(v: &Value) -> bool {
+                match v {
+                    Value::Watch(w) => w.incomplete(),
+                    Value::List(items) => items.iter().any(open),
+                    _ => false,
+                }
+            }
+            if report.values.iter().any(|(_, v)| open(v)) || report.observations.iter().any(open) {
+                return Err(self.error(
+                    &Env::default(),
+                    &self.program.module(0).parse.root(),
+                    "P004",
+                    "incomplete anti-join input in watch",
+                ));
+            }
+            Ok(report)
+        });
         self.strict = false;
         result
     }

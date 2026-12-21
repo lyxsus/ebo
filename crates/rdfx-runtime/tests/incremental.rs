@@ -218,3 +218,281 @@ fn compare_changed_ontology_and_data_on_a_gray_code_walk() {
         }
     }
 }
+
+const POLICY: &str = "
+    pool = pattern(?r) { q optedIn ?r. ?r: Researcher. }.
+    work = pattern(?r, ?w) { ?w author ?r. ?w topic ?t. q topic ?t. }.
+    enough = atLeast(work, 2, by: ?r, distinct: ?w).
+    conflict = pattern(?r) { q author ?a. ?a employer ?org. ?r employer ?org. }.
+    authors = pattern(?r) { q author ?r. }.
+    goal = (pool & enough) - conflict - authors.";
+const REVIEW: &str = "
+    Fellow r::subClassOf Researcher.
+    q {optedIn bo, eli; topic logic, graphs; author ada}.
+    ada employer lab. bo: Fellow. eli: Researcher.
+    b1 {author bo; topic logic, graphs}. b2 {author bo; topic logic}.
+    e1 {author eli; topic graphs}. e2 {author eli; topic logic}.";
+
+fn closed(data: Rc<Data>, predicates: &[&str]) -> Rc<View> {
+    View::tracked(
+        data,
+        Regime::Subclass,
+        GraphName::DefaultGraph,
+        predicates
+            .iter()
+            .map(|p| std::sync::Arc::new(oxrdf::NamedNode::new(format!("urn:r:{p}")).unwrap()))
+            .collect(),
+    )
+    .unwrap()
+    .into()
+}
+
+fn review() -> Watch {
+    Watch::new(
+        closed(data(REVIEW).into(), &["author", "employer"]),
+        plan(POLICY),
+        &["?r".into()],
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_single_group_changes_while_its_key_survives_and_other_proofs_rebind() {
+    let first = review();
+    assert_eq!(first.strategy(), "partitioned");
+    assert_eq!(first.input_count(), 4);
+    assert_eq!(first.partition(), ["?r"]);
+    assert_eq!(first.keys().len(), 2);
+    assert!(Rc::ptr_eq(&first.current(), &first.current()));
+    first.verify().unwrap();
+    let bo = first.keys().next().unwrap().clone();
+    let one = edit(&first, false, "b1 topic logic.");
+    assert_eq!(one.changes().partitions_evaluated, 1);
+    assert_eq!(one.changes().partitions_reused, 2); // Eli and the author-only group
+    assert_eq!(one.changes().evidence.iter().collect::<Vec<_>>(), [&bo]);
+    assert!(one.changes().removed.is_empty());
+    assert_eq!(one.counts(), first.counts());
+    let two = edit(&one, false, "b1 topic graphs.");
+    assert!(two.changes().removed.contains(&bo));
+    assert_eq!(two.counts().len(), 1);
+    let rows = two.rows();
+    let Some(rdfx_runtime::algebra::Reason::Count { groups, .. }) = rows.reason(&bo) else {
+        panic!()
+    };
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups.keys().next().unwrap().text(), "urn:r:b2");
+    rows.visit_bodies(|step| {
+        let Step::Body { snapshot, .. } = step else {
+            panic!()
+        };
+        assert_eq!(snapshot.as_ref(), two.view().identity());
+    });
+    let zero = edit(&two, false, "b2 topic logic.");
+    assert!(zero.changes().reason_changed.contains(&bo));
+    assert!(
+        matches!(zero.rows().reason(&bo),Some(rdfx_runtime::algebra::Reason::Count{groups,..}) if groups.is_empty())
+    );
+    let restored = edit(&zero, true, "b1 {topic graphs, logic}. b2 topic logic.");
+    assert_eq!(restored.counts(), first.counts());
+    let unrelated = edit(&restored, true, "unrelated has value.");
+    assert_eq!(unrelated.changes().partitions_evaluated, 0);
+    assert!(unrelated.changes().evidence.is_empty());
+    let same = edit(&unrelated, false, "nothing has changed.");
+    assert!(same.changes().facts.is_empty());
+    assert_eq!(same.changes().partitions_evaluated, 0);
+    first.verify().unwrap();
+}
+
+#[test]
+fn completeness_changes_only_the_absence_obligation_and_real_conflicts_win() {
+    use rdfx_runtime::algebra::Reason;
+    let initial = review();
+    let bo = initial.keys().next().unwrap().clone();
+    let partial = initial
+        .advance(closed(initial.view().data.clone(), &["author"]))
+        .unwrap();
+    partial.verify().unwrap();
+    assert!(partial.changes().facts.is_empty());
+    assert!(partial.changes().completeness_changed && partial.incomplete());
+    assert_eq!(partial.changes().removed.len(), 2);
+    assert!(
+        matches!(partial.rows().reason(&bo),Some(Reason::Incomplete{missing,..}) if missing[0].as_str()=="urn:r:employer")
+    );
+    let author = edit(&partial, true, "q author bo.");
+    assert!(author.changes().reason_changed.contains(&bo));
+    assert!(
+        matches!(author.rows().reason(&bo),Some(Reason::Excluded{pattern,..}) if pattern=="authors")
+    );
+    let lab = edit(&author, true, "bo employer lab.");
+    assert!(
+        matches!(lab.rows().reason(&bo),Some(Reason::Excluded{pattern,..}) if pattern=="conflict")
+    );
+    let restored = lab
+        .advance(closed(lab.view().data.clone(), &["author", "employer"]))
+        .unwrap();
+    restored.verify().unwrap();
+    assert!(!restored.incomplete());
+    assert_eq!(restored.keys().len(), 1);
+    assert!(!restored.changes().reason_changed.contains(&bo));
+    let both = edit(&restored, false, "bo employer lab. q author bo.");
+    assert_eq!(both.keys().len(), 2);
+    assert!(both.changes().added.contains(&bo));
+    assert!(both.advance(view(REVIEW, Regime::None)).is_err());
+}
+
+#[test]
+fn alternative_type_support_and_duplicate_origins_reach_grouped_explanations() {
+    let first = review();
+    let bo = first.keys().next().unwrap().clone();
+    let alt = edit(&first, true, "bo: Researcher.");
+    assert!(alt.changes().evidence.contains(&bo));
+    let single = edit(&alt, false, "bo: Fellow.");
+    assert!(single.changes().evidence.contains(&bo));
+    let second = Data::load("second.rdfx", format!("{NS}b2 topic logic.").as_bytes()).unwrap();
+    let view = single.view();
+    let data = view.data.add(&view.name, &second).unwrap();
+    let dup = single
+        .advance(view.revise(data.into()).unwrap().into())
+        .unwrap();
+    dup.verify().unwrap();
+    assert_eq!(dup.witness_count(), 2);
+    assert!(dup.changes().evidence.contains(&bo));
+    let current = dup.rows();
+    let mut seen = false;
+    current.visit_bodies(|s| {
+        if let Step::Body { paths, .. } = s {
+            seen |= paths.iter().flatten().any(|a| a.origins.len() == 2);
+        }
+    });
+    assert!(seen);
+    let gone = edit(&dup, false, "bo: Researcher.");
+    assert!(gone.changes().removed.contains(&bo));
+    assert!(matches!(
+        gone.rows().reason(&bo),
+        Some(rdfx_runtime::algebra::Reason::Missing)
+    ));
+}
+
+#[test]
+fn repeated_groups_reordered_columns_and_cross_group_blockers_compare_to_fresh() {
+    let sources = [
+        "a=pattern(?r,?w,?t){?w author ?r. ?w topic ?t.}. b=project(a,?t,?w,?r). goal=atLeast(a|b,2,by:[?t,?r],distinct:?w).",
+        "a=pattern(?r,?w){?w author ?r.}. c=atLeast(a,2,by:?r,distinct:?w). goal=project(c & a,?r).",
+        "a=pattern(?r,?w){?w author ?r.}. b=pattern(?org){?r employer ?org.}. goal=a - b.",
+        "a=pattern(?r,?w){?w author ?r.}. b=pattern(?w,?t){?w topic ?t.}. goal=project(a-b,?r).",
+        "a=pattern(?r,?w){?w author ?r.}. b=pattern(?r){?r employer ?org.}. goal=atLeast(a-b,2,by:?r,distinct:?w).",
+        "a=pattern(?r,?w){?w author ?r.}. goal=atLeast(a,2,by:?r,distinct:?w) & pattern(?r){q optedIn ?r.}.",
+    ];
+    for source in sources {
+        let mut w = Watch::new(
+            closed(data(REVIEW).into(), &["author", "employer", "topic"]),
+            plan(source),
+            &[],
+        )
+        .unwrap();
+        w.verify().unwrap();
+        for (add, body) in [
+            (false, "b1 topic logic."),
+            (true, "bo employer lab."),
+            (false, "b2 author bo."),
+            (false, "ada employer lab. bo employer lab."),
+            (true, "b2 author eli. b1 topic logic."),
+        ] {
+            w = edit(&w, add, body);
+        }
+    }
+}
+
+#[test]
+fn signature_obligations_explicitly_fall_back_and_can_be_discharged() {
+    let goal = plan("goal=pattern(?s: R){q optedIn ?s.}.");
+    let w = Watch::new(view("q optedIn a.", Regime::None), goal, &[]).unwrap();
+    assert_eq!(w.strategy(), "reference");
+    assert!(w.fallback().is_some() && w.unproven());
+    w.verify().unwrap();
+    let established = edit(&w, true, "a: R.");
+    assert!(!established.unproven());
+    assert_eq!(established.changes().evidence.len(), 1);
+}
+
+#[test]
+fn repeated_group_proofs_share_storage_and_bound_the_expanded_observation() {
+    let goal =
+        plan("a=pattern(?r,?w){?w author ?r.}. c=atLeast(a,2,by:?r,distinct:?w). goal=c & a.");
+    let w = Watch::new(
+        view("b1 author bo. b2 author bo.", Regime::None),
+        goal.clone(),
+        &[],
+    )
+    .unwrap();
+    let rows = w.current();
+    let mut answers = rows.keys.values();
+    let first = &answers.next().unwrap()[0][0];
+    let second = &answers.next().unwrap()[0][0];
+    assert!(matches!(first.as_ref(), Step::Group { .. }));
+    assert!(Rc::ptr_eq(first, second));
+    assert!(Rc::ptr_eq(&rows, &w.current()));
+    w.verify().unwrap();
+    let papers = (0..1024)
+        .map(|i| format!("w{i} author bo. "))
+        .collect::<String>();
+    let error = Watch::new(view(&papers, Regime::None), goal, &[])
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "J001");
+    assert!(error.to_string().contains("proof steps"));
+}
+
+#[test]
+fn one_named_explanation_resolves_only_that_key_before_materialization() {
+    let src = format!(
+        "{NS} {POLICY} s=snapshot(graph {{ {REVIEW} }},infer:subclass,incremental:true,complete:[author,employer]). result=why(watch(s,goal),r:bo)."
+    );
+    let program = Program::link(Source::new("one.rdfx", src), |_, _| panic!()).unwrap();
+    let Value::Explanation { rows, key, .. } = Engine::new(&program, &mut |_, _| panic!())
+        .select("result")
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(rows.keys.len(), 1);
+    let all = review().rows();
+    assert_eq!(all.keys.len(), 2);
+    assert_eq!(rows.keys[&key].len(), all.keys[&key].len());
+    assert!(
+        rows.keys[&key][0]
+            .iter()
+            .any(|s| matches!(s.as_ref(),Step::Group {groups,..} if groups.len()==2))
+    );
+}
+
+#[test]
+fn parallel_consumers_share_only_the_exact_same_revision_edge() {
+    let a = view("q optedIn bo.", Regime::None);
+    let weak = Rc::downgrade(&a);
+    let goal = plan("goal=pattern(?r){q optedIn ?r.}.");
+    let next = view("q { optedIn bo, eli }.", Regime::None);
+    let w = Watch::new(a.clone(), goal.clone(), &[]).unwrap();
+    let first = w.advance(next.clone()).unwrap();
+    assert!(!first.changes().reused_delta);
+    let copy = Watch::new(a.clone(), goal.clone(), &[])
+        .unwrap()
+        .advance(next.clone())
+        .unwrap();
+    assert!(copy.changes().reused_delta);
+    assert_eq!(copy.changes().added, first.changes().added);
+    drop(w);
+    drop(a);
+    assert!(weak.upgrade().is_none());
+    // Another predecessor of the same destination needs a different delta.
+    let alternate = Watch::new(view("q optedIn eli.", Regime::None), goal, &[])
+        .unwrap()
+        .advance(next.clone())
+        .unwrap();
+    assert!(!alternate.changes().reused_delta);
+    assert_ne!(alternate.changes().added, first.changes().added);
+    assert!(alternate.advance(next).unwrap().changes().facts.is_empty());
+    for watch in [first, copy, alternate] {
+        watch.verify().unwrap();
+    }
+}

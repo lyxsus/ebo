@@ -214,9 +214,9 @@ impl Engine<'_> {
                         .collect::<Result<_>>()?,
                     Some(by) => vec![self.column(env, by)?],
                 };
-                crate::incremental::Watch::new(view, plan, &by)
-                    .map(|w| Value::Watch(w.into()))
-                    .map_err(|e| self.fault(env, node, e))
+                let w = crate::incremental::Watch::new(view, plan, &by)
+                    .map_err(|e| self.fault(env, node, e))?;
+                self.watch_value(env, node, w)
             }
             "advance" => {
                 let (Value::Watch(w), Value::Snapshot(view)) =
@@ -229,16 +229,17 @@ impl Engine<'_> {
                         "advance expects a watch and a snapshot",
                     ));
                 };
-                w.advance(view)
-                    .map(|w| Value::Watch(w.into()))
-                    .map_err(|e| self.fault(env, node, e))
+                let w = w.advance(view).map_err(|e| self.fault(env, node, e))?;
+                self.watch_value(env, node, w)
             }
             "current" | "verifyWatch" => {
                 let Value::Watch(w) = self.eval(env, &pos[0])? else {
                     return Err(self.error(env, node, "J001", "expected a watch"));
                 };
                 if name == "current" {
-                    Ok(Value::Rows(w.rows().into()))
+                    let rows = w.current();
+                    self.check_output(env, node, &rows)?;
+                    Ok(Value::Rows(rows))
                 } else {
                     w.verify().map_err(|e| self.fault(env, node, e))?;
                     Ok(Value::Bool(true))
@@ -258,40 +259,7 @@ impl Engine<'_> {
                 let rows = view
                     .evaluate(&pattern)
                     .map_err(|f| self.fault(env, node, f))?;
-                if self.evidence.failure.is_none() {
-                    let unproven = rows.unproven();
-                    if let Some(first) = unproven.first() {
-                        let mut err = self.error(
-                            env,
-                            node,
-                            "E004",
-                            format!(
-                                "{} unmet output promise{}. {} · {}",
-                                unproven.len(),
-                                if unproven.len() == 1 { "" } else { "s" },
-                                first.variable,
-                                first.reason
-                            ),
-                        );
-                        err.notes.push(format!(
-                            "annotation at {}. Omit --checked to inspect candidates.",
-                            first.site
-                        ));
-                        self.unmet(err)?;
-                    }
-                    if rows
-                        .rejected
-                        .values()
-                        .any(crate::algebra::Reason::incomplete)
-                    {
-                        self.unmet(self.error(
-                            env,
-                            node,
-                            "P004",
-                            "incomplete anti-join input. Inspect the unresolved keys",
-                        ))?;
-                    }
-                }
+                self.check_output(env, node, &rows)?;
                 Ok(Value::Rows(Rc::new(rows)))
             }
             "project" => {
@@ -458,26 +426,71 @@ impl Engine<'_> {
             .map_err(|s| self.error(env, node, "P001", s))
     }
 
+    fn watch_value(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        watch: crate::incremental::Watch,
+    ) -> Result<Value> {
+        if watch.unproven() {
+            self.unmet(self.error(env, node, "E004", "unmet signature obligations in watch"))?;
+        }
+        Ok(Value::Watch(Rc::new(watch)))
+    }
+
+    fn check_output(&mut self, env: &Env, node: &Node, rows: &crate::algebra::Rows) -> Result<()> {
+        if self.evidence.failure.is_none() {
+            let unproven = rows.unproven();
+            if let Some(first) = unproven.first() {
+                let mut err = self.error(
+                    env,
+                    node,
+                    "E004",
+                    format!(
+                        "{} unmet output promise{}. {} · {}",
+                        unproven.len(),
+                        if unproven.len() == 1 { "" } else { "s" },
+                        first.variable,
+                        first.reason
+                    ),
+                );
+                err.notes.push(format!(
+                    "annotation at {}. Omit --checked to inspect candidates.",
+                    first.site
+                ));
+                self.unmet(err)?;
+            }
+            if rows
+                .rejected
+                .values()
+                .any(crate::algebra::Reason::incomplete)
+            {
+                self.unmet(self.error(
+                    env,
+                    node,
+                    "P004",
+                    "incomplete anti-join input. Inspect the unresolved keys",
+                ))?;
+            }
+        }
+        Ok(())
+    }
+
     fn explain(&mut self, env: &Env, node: &Node, args: &Args, negative: bool) -> Result<Value> {
         let (subject, reductions) = self.explained(env, &args.positional[0])?;
-        let subject = match subject {
-            Value::Cards(c) => Value::Rows(c.rows()),
-            other => other,
-        };
-        let Value::Rows(rows) = subject else {
-            if !negative && args.named.is_empty() {
+        let columns = match &subject {
+            Value::Watch(w) => w.columns(),
+            Value::Rows(rows) => &rows.columns,
+            Value::Cards(c) => &c.rows().columns,
+            _ if !negative && args.named.is_empty() => {
                 return Ok(Value::Calculation {
                     subject: Rc::new(subject),
                     reductions,
                 });
             }
-            return Err(self.error(env, node, "P001", "expected a result from match"));
+            _ => return Err(self.error(env, node, "P001", "expected rows, a watch or cards")),
         };
-        let labels: Vec<_> = rows
-            .columns
-            .iter()
-            .map(|s| s.trim_start_matches('?'))
-            .collect();
+        let labels: Vec<_> = columns.iter().map(|s| s.trim_start_matches('?')).collect();
         self.signature(env, node, args, 1, &labels)?;
         let mut key = Vec::new();
         for label in labels {
@@ -490,6 +503,20 @@ impl Engine<'_> {
                 .as_ground()
                 .ok_or_else(|| self.error(env, arg, "P001", "expected an RDF term as key"))?;
             key.push(term);
+        }
+        let from_watch = matches!(subject, Value::Watch(_));
+        let rows = match subject {
+            Value::Watch(w) => w.for_explanation(&key),
+            Value::Rows(rows) => rows,
+            Value::Cards(c) => c.rows(),
+            _ => unreachable!("checked subject"),
+        };
+        if from_watch
+            && rows
+                .reason(&key)
+                .is_some_and(crate::algebra::Reason::incomplete)
+        {
+            self.unmet(self.error(env, node, "P004", "missing completeness for this key"))?;
         }
         Ok(Value::Explanation {
             negative,

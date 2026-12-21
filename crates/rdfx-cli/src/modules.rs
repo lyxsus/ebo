@@ -26,6 +26,7 @@ pub fn single_request(analysis: &Analysis) -> bool {
 pub struct Execution {
     pub strict: bool,
     pub model: Option<String>,
+    pub live: bool,
     pub backward: Option<String>,
 }
 pub fn execute(
@@ -63,9 +64,14 @@ pub fn execute(
         let grant = execution
             .backward
             .map(rdfx_runtime::neural::Grant::for_route);
-        engine = engine
-            .with_scorer(model, grant)
-            .map_err(|e| e.to_string())?;
+        engine = if execution.live {
+            let ranker =
+                rdfx_runtime::interactive::LiveRanker::new(model).map_err(|e| e.to_string())?;
+            engine.with_live_ranker(ranker)
+        } else {
+            engine.with_scorer(model, grant)
+        }
+        .map_err(|e| e.to_string())?;
     }
     match if execution.strict {
         engine.run_checked(select)

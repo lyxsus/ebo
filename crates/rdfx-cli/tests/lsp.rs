@@ -387,3 +387,58 @@ fn exact_hovers_follow_an_edit_and_keep_execution_opt_in() {
         }
     }
 }
+
+#[test]
+fn live_policy_hovers_track_rejections_and_link_nested_witnesses_in_open_buffers() {
+    let uri = "file:///absent/live.rdfx";
+    let text = ":: = <urn:rev:>.\ng=graph { q optedIn bo. bo { wrote paper,y }. }.\ns=snapshot(g,incremental:true,complete:[author]).\np=pattern(?r) {q optedIn ?r.}.\nw=pattern(?r,?w) {?r wrote ?w.}.\nb=pattern(?r) {q author ?r.}.\nx=watch(s,(p & atLeast(w,2,by:?r,distinct:?w))-b).\na=why(x,r:bo).\nv=cards(x,q).";
+    let hover = |id: u32, line: u32| json!({"id":id,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":line,"character":0}}});
+    let edit = |version: u32, source: String| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":source}]}});
+    for mode in ["off", "openDocuments"] {
+        let received = exchange([
+            json!({"id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"graphAccess":mode}}}),
+            json!({"method":"initialized","params":{}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"rdfx","text":text}}}),
+            hover(2, 6),
+            hover(3, 7),
+            hover(4, 8),
+            edit(
+                2,
+                text.replace("wrote paper,y", "wrote y")
+                    .replace("why(", "whyNot("),
+            ),
+            hover(5, 7),
+            edit(
+                3,
+                text.replace("q optedIn bo.", "q optedIn bo. q author bo.")
+                    .replace("why(", "whyNot("),
+            ),
+            hover(6, 7),
+            edit(4, text.replace("incremental:true,", "")),
+            json!({"id":7,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ]);
+        for (id, needle) in [
+            (2, "partitioned watch"),
+            (3, "2 distinct ?w"),
+            (3, "No match for b"),
+            (3, "#L2"),
+            (4, "1 eligible"),
+            (5, "found 1"),
+            (5, "urn:rev:y"),
+            (6, "excluded by b"),
+        ] {
+            let result = received.iter().find(|r| r["id"] == id).unwrap()["result"].to_string();
+            assert_eq!(
+                result.contains(needle),
+                mode == "openDocuments",
+                "{id} {mode} {result}"
+            );
+        }
+        assert!(received.iter().any(|r| {
+            r["params"]["diagnostics"]
+                .as_array()
+                .is_some_and(|ds| ds.iter().any(|d| d["code"] == "J001"))
+        }));
+    }
+}

@@ -578,6 +578,94 @@ impl Checker<'_> {
         }
     }
 
+    /// Follow only transparent aliases and immutable edits. In particular
+    /// do not read the graph, call user code or assume a dynamic flag is false.
+    fn watch_source(&mut self, owner: ModuleId, source: &Node, params: &Params) {
+        let mut module = owner;
+        let mut node = ungroup(source.clone());
+        let empty = Params::new();
+        let mut local = params;
+        for _ in 0..48 {
+            let Some(token) = node.first_token() else {
+                break;
+            };
+            let name = token.text();
+            if local.contains_key(name.split("::").next().unwrap()) {
+                break;
+            }
+            if node.kind() == Kind::Reference {
+                let Some(id) = self.resolve(module, name) else {
+                    break;
+                };
+                let binding = self.program.binding(id);
+                if binding.kind != KindOfBinding::Value {
+                    break;
+                }
+                let Some(body) = binding.body() else { break };
+                module = binding.owner;
+                node = ungroup(body);
+                local = &empty;
+                continue;
+            }
+            if node.kind() != Kind::Call
+                || node
+                    .first_child()
+                    .is_none_or(|n| n.kind() != Kind::Reference)
+                || !self.builtin(module, name, local)
+            {
+                break;
+            }
+            match name {
+                "snapshot" | "materialize" => {
+                    let flag = node.children().find(|n| {
+                        n.kind() == Kind::NamedArgument
+                            && n.first_token().is_some_and(|t| t.text() == "incremental")
+                    });
+                    if let Some(arg) = flag {
+                        let Some(flag) = arg.first_child().map(ungroup) else {
+                            break;
+                        };
+                        if flag.kind() != Kind::Literal
+                            || flag.first_token().is_none_or(|t| t.kind() != Kind::Bool)
+                        {
+                            break;
+                        }
+                        if flag.first_token().unwrap().text() == "true" {
+                            return;
+                        }
+                    }
+                    self.diagnostic(
+                        owner,
+                        source,
+                        "J001",
+                        "a watch requires incremental: true on its snapshot".into(),
+                    );
+                    return;
+                }
+                "canonicalize" => {
+                    self.diagnostic(
+                        owner,
+                        source,
+                        "J001",
+                        "a watch requires an uncanonicalized snapshot".into(),
+                    );
+                    return;
+                }
+                "add" | "remove" => {
+                    let Some(parent) = node.children().nth(1) else {
+                        break;
+                    };
+                    node = ungroup(parent);
+                }
+                _ => break,
+            }
+        }
+        self.report.deferred.push((
+            site(owner, source),
+            "watch needs a tracked, uncanonicalized snapshot at runtime".into(),
+        ));
+    }
+
     fn inspect_builtin(&mut self, m: ModuleId, n: &Node, name: &str, args: &Params) {
         let pos: Vec<_> = n
             .children()
@@ -619,6 +707,8 @@ impl Checker<'_> {
             }
             let label = arg.first_token().unwrap();
             let expected = match (name, label.text()) {
+                ("snapshot" | "materialize", "incremental") => Some("Bool"),
+                ("snapshot" | "materialize", "complete") => Some("List"),
                 ("discover", "edits" | "view") => Some("String"),
                 ("discover", "sameAs") | ("discoverQuery", "rounds") => Some("List"),
                 ("discoverQuery", "questions" | "readable") | ("discoverPool", "depth") => {
@@ -660,6 +750,12 @@ impl Checker<'_> {
                 "discover requires an explicit edits policy".into(),
             );
         }
+        if matches!(name, "watch" | "advance") {
+            self.watch_source(m, &pos[usize::from(name == "advance")], args);
+        }
+        if name == "atLeast" && (!seen.contains("by") || !seen.contains("distinct")) {
+            self.diagnostic(m, n, "P001", "atLeast requires by and distinct".into());
+        }
         let view: &[Sort] = &["Graph", "Snapshot"];
         let requirements: &[&[Sort]] = match name {
             "solve" | "witness" => &[&["Bool", "Constraint", "Solution"]],
@@ -692,7 +788,9 @@ impl Checker<'_> {
             "asserted" | "canonicalize" => &[&["Snapshot"]],
             "remove" | "add" => &[&["Snapshot"], &["Graph"]],
             "match" | "watch" => &[&["Snapshot"], &["Pattern"]],
+            "atLeast" => &[&["Pattern"], &["Int"]],
             "advance" => &[&["Watch"], &["Snapshot"]],
+            "cards" if pos.len() == 2 => &[&["Watch"], &["IRI"]],
             "cards" => &[&["Snapshot"], &["Pattern"], &["IRI"]],
             "discover" => &[&["Function"], &["List"]],
             "discoverChoice" => &[&["Function"], &["Int"]],
@@ -704,7 +802,7 @@ impl Checker<'_> {
             "expectPlan" => &[&["CountPlan"], &["List"], &["List"]],
             "runPlan" => &[&["CountPlan"], &["List", "Graph"], &["List"]],
             "distinguish" => &[&["CountPlan"], &["List", "Graph"], &["List", "Graph"]],
-            "rankCards" => &[&["Cards"], &["Pattern"], &["List"]],
+            "rankCards" => &[&["Cards"], &["Pattern", "Watch"], &["List"]],
             "selectCard" => &[&["Cards"], &["List"]],
             "recheck" => &[&["Selection"], &["Snapshot"]],
             "diffByKey" => &[&["Cards"], &["Cards"]],
@@ -741,7 +839,7 @@ impl Checker<'_> {
             }
             "reportGraph" => &[&["Validation"]],
             "why" if seen.is_empty() => return,
-            "why" | "whyNot" => &[&["Rows", "Cards"]],
+            "why" | "whyNot" => &[&["Rows", "Cards", "Watch"]],
             "isomorphic" => &[&["Graph"], &["Graph"]],
             "project" => &[&["Rows", "Pattern"]],
             _ => return,

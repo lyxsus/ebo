@@ -73,7 +73,7 @@ pub(crate) fn evidence(proofs: &[Proof]) -> Vec<Vec<Json>> {
     }).collect()).collect()
 }
 
-fn reason(r: &Reason) -> Json {
+pub(crate) fn reason(r: &Reason) -> Json {
     match r {
         Reason::Missing => json!({"kind":"missing_positive_evidence"}),
         Reason::Count {
@@ -90,6 +90,13 @@ fn reason(r: &Reason) -> Json {
     }
 }
 
+pub(crate) fn maintenance(w: &rdfx_runtime::incremental::Watch) -> Json {
+    let d = w.changes();
+    json!({"strategy": w.strategy(),"partition":w.partition(), "inputs":w.input_count(),
+        "evaluated":d.partitions_evaluated, "reused":d.partitions_reused,
+        "completenessChanged":d.completeness_changed,"reusedDelta":d.reused_delta,"fallback":w.fallback()})
+}
+
 pub(crate) fn watch(w: &rdfx_runtime::incremental::Watch) -> Json {
     let delta = w.changes();
     let keys = |s: &std::collections::BTreeSet<Vec<Ground>>| {
@@ -97,7 +104,14 @@ pub(crate) fn watch(w: &rdfx_runtime::incremental::Watch) -> Json {
             .map(|k| key(k).into_iter().map(String::from).collect::<Vec<_>>())
             .collect::<Vec<_>>()
     };
-    json!({"kind":"watch","columns":w.columns(),"keys":w.keys().map(|k|key(k)).collect::<Vec<_>>(),
+    let rejected: Vec<_> = w
+        .rejections()
+        .into_iter()
+        .map(|(k, r)| json!({"key":key(k),"reason":r}))
+        .collect();
+    json!({"kind":"watch","columns":w.columns(),"maintenance":maintenance(w),
+        "rejected":rejected, "incomplete":w.incomplete(), "unproven":w.unproven(),
+        "reasonChanged":keys(&delta.reason_changed),"keys":w.keys().map(|k|key(k)).collect::<Vec<_>>(),
         "witnesses":w.witness_count(),"counts":w.counts().iter().map(|(k,n)|json!({"by":key(k),"count":n})).collect::<Vec<_>>(),
         "added":keys(&delta.added),"removed":keys(&delta.removed),"evidenceChanged":keys(&delta.evidence),
         "insertedWitnesses":delta.inserted_witnesses,"deletedWitnesses":delta.deleted_witnesses,
@@ -391,6 +405,67 @@ impl Render<'_> {
 
     fn describe(&self, text: &mut String, name: &str, value: &Value) {
         match value {
+            Value::Watch(w) => {
+                let delta = w.changes();
+                write!(text, "{name} · {} watch · {} keys · {} witnesses · +{} −{} · proof changes {} · rejection changes {}",
+                    w.strategy(), w.keys().len(), w.witness_count(), delta.added.len(), delta.removed.len(),
+                    delta.evidence.len(), delta.reason_changed.len()).unwrap();
+                if w.strategy() == "partitioned" {
+                    write!(
+                        text,
+                        " · groups updated {} · reused {}",
+                        delta.partitions_evaluated, delta.partitions_reused
+                    )
+                    .unwrap();
+                }
+                if let Some(cause) = w.fallback() {
+                    write!(text, " · {cause}").unwrap();
+                }
+                if w.incomplete() {
+                    text.push_str(" · incomplete exclusion");
+                }
+                if w.unproven() {
+                    text.push_str(" · unmet signature");
+                }
+                text.push('\n');
+            }
+            Value::Cards(c) => {
+                let render = c.render();
+                write!(
+                    text,
+                    "{name} · {} eligible · {}",
+                    render.items.len(),
+                    render.ranking
+                )
+                .unwrap();
+                if let Some((evaluated, reused)) = c.rank_work() {
+                    write!(text, " · scored {evaluated} · reused {reused}").unwrap();
+                }
+                text.push('\n');
+                for item in &render.items {
+                    let key = item
+                        .key
+                        .iter()
+                        .map(|s| self.short(s))
+                        .collect::<Vec<_>>()
+                        .join(" / ");
+                    write!(text, "  {}. {key}", item.rank).unwrap();
+                    if let Some(score) = item.score {
+                        write!(text, " · score {score}").unwrap();
+                    }
+                    text.push('\n');
+                }
+            }
+            Value::List(items)
+                if !items.is_empty()
+                    && items
+                        .iter()
+                        .all(|v| matches!(v, Value::Watch(_) | Value::Cards(_))) =>
+            {
+                for (i, v) in items.iter().enumerate() {
+                    self.describe(text, &format!("{name}[{i}]"), v);
+                }
+            }
             Value::Exact(_)
             | Value::Residual(_)
             | Value::Solution(_)
@@ -605,6 +680,7 @@ impl Render<'_> {
 
 fn incomplete(value: &Value) -> bool {
     match value {
+        Value::Watch(w) => w.incomplete(),
         Value::Rows(r) => r.rejected.values().any(Reason::incomplete),
         Value::Explanation { rows, key, .. } => rows.reason(key).is_some_and(Reason::incomplete),
         Value::List(v) => v.iter().any(incomplete),
@@ -615,6 +691,7 @@ fn incomplete(value: &Value) -> bool {
 fn unproven(v: &Value) -> bool {
     match v {
         Value::Check(c) => c.status != Status::Established,
+        Value::Watch(w) => w.unproven(),
         Value::Rows(r) => !r.unproven().is_empty(),
         Value::Explanation { rows, .. } => !rows.unproven().is_empty(),
         Value::List(vs) => vs.iter().any(unproven),

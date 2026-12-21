@@ -3,18 +3,47 @@
 //! part of the comparison.
 use super::{Result, Row, View, err};
 use crate::reason::Basis;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeSet, HashMap, VecDeque},
+    rc::{Rc, Weak},
+};
 type Rule<'a> = (&'static str, Vec<&'a Row>);
 
 struct Supports<'a> {
     origins: Option<&'a [std::rc::Rc<crate::algebra::Origin>]>,
     rules: BTreeSet<Rule<'a>>,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Delta {
     pub inserted: BTreeSet<Row>,
     pub deleted: BTreeSet<Row>,
     pub evidence: BTreeSet<Row>,
+}
+
+/// A destination can have several consumers, but at most one cached edge.
+/// Check the source instance, never its text or visible fact hash. Holding
+/// a weak source avoids retaining the chain of previous revisions.
+#[derive(Default)]
+pub(crate) struct SharedDelta(OnceCell<(Weak<View>, Delta)>);
+
+impl SharedDelta {
+    pub fn from(&self, source: &Rc<View>, destination: &Rc<View>) -> Result<(Delta, bool)> {
+        if Rc::ptr_eq(source, destination) {
+            return Ok((Delta::default(), true));
+        }
+        let prior = Rc::downgrade(source);
+        if let Some((v, d)) = self.0.get()
+            && v.ptr_eq(&prior)
+            && source.name == destination.name
+            && source.profile == destination.profile
+        {
+            return Ok((d.clone(), true));
+        }
+        let d = Delta::facts_between(source, destination)?;
+        self.0.get_or_init(|| (prior, d.clone()));
+        Ok((d, false))
+    }
 }
 
 fn index<'a>(
@@ -55,16 +84,22 @@ fn index<'a>(
 
 impl Delta {
     pub fn between(a: &View, b: &View) -> Result<Self> {
+        if a.complete != b.complete {
+            return Err(err("expected the same completeness declarations"));
+        }
+        Self::facts_between(a, b)
+    }
+    // The watch separately invalidates absence decisions on a contract change.
+    pub(super) fn facts_between(a: &View, b: &View) -> Result<Self> {
         if a.name != b.name
             || a.profile != b.profile
-            || a.complete != b.complete
             || a.is_canonical()
             || b.is_canonical()
             || a.supports().is_none()
             || b.supports().is_none()
         {
             return Err(err(
-                "expected tracked raw views with the same graph, profile and completeness",
+                "expected tracked raw views with the same graph and profile",
             ));
         }
         let mut dependents = HashMap::new();

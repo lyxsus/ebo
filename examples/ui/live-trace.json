@@ -1,0 +1,33 @@
+{
+  "scope": "https://example.org/review/q",
+  "predicate": "https://example.org/review/assigned",
+  "complete": ["https://example.org/review/author", "https://example.org/review/employer"],
+  "steps": [
+    {"op":"select","subject":"https://example.org/review/bo"},
+    {"op":"focus","subject":"https://example.org/review/bo"},
+    {"op":"preview","id":"first","subject":"https://example.org/review/bo"},
+    {"op":"dispatch","id":"first","attempt":"a"},
+    {"op":"edit","remove":":: = <https://example.org/review/>. b1 topic logic."},
+    {"op":"deliver","attempt":"a"},
+    {"op":"respond","attempt":"a"},
+    {"op":"preview","id":"second","subject":"https://example.org/review/bo"},
+    {"op":"dispatch","id":"second","attempt":"b"},
+    {"op":"edit","remove":":: = <https://example.org/review/>. b1 topic graphs."},
+    {"op":"deliver","attempt":"b"},
+    {"op":"respond","attempt":"b"},
+    {"op":"edit","add":":: = <https://example.org/review/>. b1 { topic graphs, logic }."},
+    {"op":"preview","id":"third","subject":"https://example.org/review/bo"},
+    {"op":"dispatch","id":"third","attempt":"c"},
+    {"op":"edit","add":":: = <https://example.org/review/>. bo employer lab."},
+    {"op":"deliver","attempt":"c"},
+    {"op":"respond","attempt":"c"},
+    {"op":"select","subject":"https://example.org/review/eli"},
+    {"op":"preview","id":"fourth","subject":"https://example.org/review/eli"},
+    {"op":"dispatch","id":"fourth","attempt":"d"},
+    {"op":"deliver","attempt":"d"},
+    {"op":"dispatch","id":"fourth","attempt":"retry"},
+    {"op":"deliver","attempt":"retry"},
+    {"op":"respond","attempt":"retry"},
+    {"op":"respond","attempt":"d"}
+  ]
+}

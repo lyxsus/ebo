@@ -27,10 +27,14 @@ section,aside{padding:20px;align-self:start}
 h2{font-size:17px;line-height:1.35;margin-bottom:6px;overflow-wrap:anywhere}
 h3{font-size:11px;letter-spacing:1.5px;color:var(--mute);text-transform:uppercase;margin:0 0 9px}
 #facts{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}#facts span{color:var(--green);padding:4px 9px;border-radius:5px;background:#e1efe7;overflow-wrap:anywhere;font-size:13px}#rows{display:grid;gap:6px;margin-top:18px}
-#rows button{display:grid;grid-template-columns:26px 1fr auto;gap:8px;align-items:center;text-align:left;font-weight:600;min-width:0;padding:11px 12px}
+#rows button{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:8px;align-items:center;text-align:left;font-weight:600;min-width:0;padding:11px 12px}
 #rows button[aria-pressed=true]{border-color:var(--green);background:#eaf6f0;color:#065045}
 #rows span{font:13px ui-monospace,monospace;color:var(--mute)}
 #rows b{overflow-wrap:anywhere}#rows small{font-size:12px;color:var(--mute);font-weight:450}
+#rejected{border-top:1px solid var(--line);padding-top:16px;margin-top:20px}
+#excluded{display:grid;gap:6px}#excluded button{display:grid;gap:2px;text-align:left;min-width:0;overflow-wrap:anywhere}
+#excluded small,#work{color:var(--mute);font-size:13px}#work{margin-top:5px}
+#excluded [aria-pressed=true]{border-color:#aa692d;background:#fff5e9}
 dl{margin:15px 0 0;font-size:13px}
 dt{color:var(--mute);font-weight:550;margin-top:12px}
 dd{margin:2px 0 0;overflow-wrap:anywhere;font-family:ui-monospace,monospace}
@@ -50,8 +54,9 @@ footer{font-size:13px;color:var(--mute);padding:18px 0 36px}
 </nav>
 <div role="status" id="change"></div>
 <div class="grid">
-<section><h3 id="label">View</h3><h2 id="count"></h2><p id="rank"></p><div id="rows"></div></section>
-<aside><h3>Inspect</h3><h2 id="selected"></h2><div id="facts"></div><dl id="fields"></dl>
+<section><h3 id="label">View</h3><h2 id="count"></h2><p id="rank"></p><p id="work"></p><div id="rows"></div>
+<div id="rejected" hidden><h3>Outside the shortlist</h3><div id="excluded"></div></div></section>
+<aside><h3>Inspect</h3><h2 id="selected"></h2><p id="decision"></p><div id="facts"></div><dl id="fields"></dl>
 <details id="proof"><summary>Supporting evidence</summary><pre id="witness"></pre></details></aside>
 </div>
 <details><summary>Recorded state and event</summary><pre id="event"></pre></details>
@@ -61,12 +66,12 @@ footer{font-size:13px;color:var(--mute);padding:18px 0 36px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id), data=JSON.parse($("data").textContent);
-const frames=data.steps?[{display:data.initial},...data.steps]:data.frames;
+const frames=data.steps?[{display:data.initial,sequence:0,verified:true},...data.steps]:data.frames;
 const hypotheses=data.hypotheses||[], key=JSON.stringify;
 const display=k=>k.map(v=>v.split(/[/#:]/).filter(Boolean).pop()||v).join("  /  ");
 const pretty=x=>JSON.stringify(x,null,2);
 const element=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;return el};
-let cursor=0,selected=null;
+let cursor=0,selected=null,manual=false;
 if(data.steps)$("title").textContent="Action history";
 if(!frames.length){
   $("title").textContent="Proposed statements";
@@ -95,14 +100,21 @@ function draw(){
   $("counter").textContent=(cursor+1)+" / "+frames.length;
   $("seek").max=frames.length-1;$("seek").value=cursor;
   $("previous").disabled=cursor===0;$("next").disabled=cursor===frames.length-1;
-  const present=new Set(items.map(i=>key(i.key)));
+  const revision=data.revisions?.[f.sequence]||f;
+  const rejected=revision.rejected||[];
+  const present=new Set([...items,...rejected].map(i=>key(i.key)));
   const visible=k=>present.has(k);
-  if(selected===null&&state.selected)selected=key(state.selected);
-  if(!visible(selected))selected="";
+  if(!visible(selected))manual=false;
+  if(!manual&&(state.selected||state.focus))selected=key(state.selected||state.focus);
+  if(!visible(selected))selected=null;
   const delta=[];
   for(const [p,label] of [["removed","Removed"],["added","Added"],["evidenceChanged","Evidence changed"],["moved","Moved"],["rescored","Rescored"]]){
     const keys=d[p]||[];
     if(keys.length)delta.push(label+" · "+(keys.length>3?keys.length:keys.map(display).join(", ")));
+  }
+  if(cursor&&(!data.revisions||f.maintenance)){
+    const updated=(revision.reasonChanged||[]).filter(k=>!(d.removed||[]).some(r=>key(k)===key(r))&&!(d.added||[]).some(r=>key(k)===key(r)));
+    if(updated.length)delta.push("Reason changed · "+updated.map(display).join(", "));
   }
   const event=e?[e.status,e.id,e.attempt,e.result?.status,e.result?.reason||e.reason].filter(Boolean).join(" · "):"";
   $("change").textContent=[event,cursor===0?"Initial view":delta.join("   ·   ")].filter(Boolean).join("   /   ")||"No visible change";
@@ -110,36 +122,80 @@ function draw(){
   const total=items.reduce((s,i)=>s+i.witnesses,0);
   $("count").textContent=items.length+(items.length===1?" row":" rows")+" · "+total+(total===1?" witness":" witnesses")+" · "+Object.keys(state.pending).length+" pending";
   $("rank").textContent=render.ranking;
+  const plan=revision.maintenance;
+  $("work").textContent=!plan?"":plan.fallback?"Fresh evaluation · "+plan.fallback:
+    plan.strategy==="partitioned"?"Groups updated "+plan.evaluated+" · Reused "+plan.reused:"Incremental matches";
+  if(revision.rankWork){
+    const work=revision.rankWork;
+    $("work").textContent+=($("work").textContent?" · ":"")+"Rows scored "+work.evaluated+" · Reused "+work.reused;
+  }
+  if(data.revisions&&cursor&&f.sequence===frames[cursor-1].sequence)$("work").textContent="Same revision · No reevaluation";
   const active=document.activeElement.dataset.row;
   const buttons=new Map(Array.from(rows.children).map(b=>[b.dataset.row,b]));
-  for(const [id,b] of buttons)if(!visible(id))b.remove();
+  for(const [id,b] of buttons)if(!items.some(i=>key(i.key)===id))b.remove();
   for(const i of items){
     const id=key(i.key),b=buttons.get(id)||element("button","");
     b.dataset.row=id;b.title=i.key.join(" / ");
     b.setAttribute("aria-pressed",id===selected);
     const note=i.score==null?i.witnesses+(i.witnesses===1?" witness":" witnesses"):"Score "+i.score;
     b.replaceChildren(element("span",i.rank),element("b",display(i.key)),element("small",note));
-    b.onclick=()=>{selected=id;draw()};rows.append(b);
+    b.onclick=()=>{selected=id;manual=true;draw()};rows.append(b);
+  }
+  $("rejected").hidden=!rejected.length;
+  const excluded=$("excluded");
+  for(const v of excluded.children)buttons.set(v.dataset.row,v);
+  for(const v of Array.from(excluded.children))if(!rejected.some(r=>key(r.key)===v.dataset.row))v.remove();
+  for(const r of rejected){
+    const id=key(r.key);
+    let b=buttons.get(id);
+    if(b?.parentNode!==excluded)b=element("button","");
+    b.dataset.row=id;b.title=r.key.join(" / ");
+    b.setAttribute("aria-pressed",id===selected);
+    b.replaceChildren(element("b",display(r.key)),element("small",r.reason));
+    b.onclick=()=>{selected=id;manual=true;draw()};excluded.append(b);
+    buttons.set(id,b);
   }
   const focus=buttons.get(active);
   if(focus?.isConnected)focus.focus({preventScroll:true});
   else if(active)$("next").disabled?$("previous").focus():$("next").focus();
   const item=items.find(i=>key(i.key)===selected);
-  $("selected").textContent=item?display(item.key):"Choose a visible row";
-  const info=item?{"Logical key":item.key.join(" / "),"View handle":handles.find(h=>key(h.key)===selected).handle}:{};
-  fields({...info,"Recorded focus":state.focus?display(state.focus):"None","Recorded selection":state.selected?display(state.selected):"None","Pending intents":Object.keys(state.pending).join(", ")||"None"});
-  const proof=f.proofs?.find(p=>key(p.key)===selected)?.witnesses||f.actions?.find(a=>key(a.key)===selected);
-  const facts=new Set();
-  if(Array.isArray(proof))for(const step of proof.flat()){
-    for(const [name,value] of Object.entries(step.bindings||{})){
-      if(!item.key.includes(value))facts.add(name+" = "+display([value]));
+  const blocked=rejected.find(v=>key(v.key)===selected), inspected=item||blocked;
+  $("selected").textContent=inspected?display(inspected.key):"Choose a row";
+  $("decision").textContent=blocked?blocked.reason:"";
+  const info=inspected?{"Logical key":inspected.key.join(" / ")}:{};
+  if(item){
+    info["View handle"]=handles.find(h=>key(h.key)===selected)?.handle;
+    const input=revision.rankerInput;
+    if(input){
+      const row=input.axes[0].indexOf(item.key.at(-1));
+      if(row>=0)info["Ranker inputs"]=input.axes[1].map((v,j)=>display([v])+" = "+input.values[row][j]).join(" · ");
     }
-    for(const g of step.groups||[])facts.add(step.column+" = "+display([g.value]));
+  }
+  fields({...info,"Recorded focus":state.focus?display(state.focus):"None","Recorded selection":state.selected?display(state.selected):"None","Pending intents":Object.keys(state.pending).join(", ")||"None"});
+  const proof=blocked?.evidence||revision.proofs?.find(p=>key(p.key)===selected)?.witnesses||f.actions?.find(a=>key(a.key)===selected);
+  const facts=new Set();
+  function collect(step, prefix=""){
+    for(const [name,value] of Object.entries(step.bindings||{})){
+      if(!inspected.key.includes(value)&&name!=="?w")facts.add(prefix+name+" = "+display([value]));
+      if(name==="?w"&&!prefix)facts.add(name+" = "+display([value]));
+    }
+    for(const g of step.groups||[]){
+      const work=display([g.value]);
+      facts.add(step.column+" = "+work);
+      for(const nested of g.witnesses.flat())collect(nested,work+" · ");
+    }
+    if(step.kind==="absent")facts.add("No match for "+step.pattern);
+  }
+  if(Array.isArray(proof)){
+    for(const step of proof.flat())collect(step);
+  }else if(blocked){
+    collect(proof);
+    for(const nested of (proof.witnesses||[]).flat())collect(nested);
   }
   for(const id of proof?.evidence||[])facts.add(display([id]));
   $("facts").replaceChildren(...Array.from(facts,v=>element("span",v)));
   $("proof").hidden=!proof;$("witness").textContent=pretty(proof||[]);
-  $("event").textContent=pretty({step:cursor+1,revision:render.base,sequence:f.sequence,state,event:e,changes:d,inspected:item});
+  $("event").textContent=pretty({step:cursor+1,revision:render.base,sequence:f.sequence,state,event:e,changes:d,maintenance:plan,rankWork:revision.rankWork,reasonChanged:revision.reasonChanged,inspected});
 }
 function go(n){cursor=Math.max(0,Math.min(n,frames.length-1));draw()}
 if(frames.length){

@@ -43,6 +43,16 @@ employer edge. The inspector lists any graphs actually asserting the edge.
 Here the list is empty. [Accepting a journal-backed neural proposal](neural.md#proposals-and-accepted-facts)
 is a separate host operation.
 
+## Follow a live policy
+
+The [M11 walkthrough](live.md) uses `cards(watchedPolicy, q)` and
+`rankCards(cards, watchedFeatures, [graphs, logic])`. The policy and
+feature watches must refer to the same tracked view. The host can supply
+`--live-ranker` to bind the current eligible subset of the original model
+axis. The inspector shows input counts, work reuse and rejected reviewers.
+The [combined action trace](live.md#recheck-a-click-against-the-journal)
+uses that same scorer and still requires independent grants.
+
 ## Build a view in RDFx
 
 ```sh

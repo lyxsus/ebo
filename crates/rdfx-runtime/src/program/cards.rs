@@ -1,6 +1,6 @@
 use super::{Engine, Env, Value, calls::Args};
 use crate::{
-    interactive::{Cards, Render},
+    interactive::{Cards, Ranker, Render},
     reason::Fault,
 };
 use rdfx_syntax::Node;
@@ -29,6 +29,11 @@ impl Engine<'_> {
         let error = || Fault::new("U001", format!("invalid arguments for {name}"));
         let result = (|| {
             let report = match (name, values.as_slice()) {
+                ("cards", [Value::Watch(w), Value::Iri(scope)]) => {
+                    return Ok(Value::Cards(
+                        Cards::from_watch(w.clone(), scope.as_str().into())?.into(),
+                    ));
+                }
                 (
                     "cards",
                     [
@@ -41,23 +46,22 @@ impl Engine<'_> {
                         Cards::new(view.clone(), plan.clone(), scope.as_str().into())?.into(),
                     ));
                 }
-                (
-                    "rankCards",
-                    [
-                        Value::Cards(cards),
-                        Value::Pattern(features),
-                        Value::List(cols),
-                    ],
-                ) => {
+                ("rankCards", [Value::Cards(cards), features, Value::List(cols)]) => {
                     let columns = cols
                         .iter()
                         .map(|v| v.as_ground().ok_or_else(error))
                         .collect::<Result<Vec<_>, _>>()?;
-                    return Ok(Value::Cards(
-                        cards
-                            .rank_or_fallback(self.scorer.as_ref().map(|s| &s.0), features, columns)
-                            .into(),
-                    ));
+                    let ranker = self
+                        .live_ranker
+                        .as_ref()
+                        .map(Ranker::Live)
+                        .or_else(|| self.scorer.as_ref().map(|s| Ranker::Fixed(&s.0)));
+                    let result = match features {
+                        Value::Pattern(plan) => cards.score(ranker, plan, columns, None),
+                        Value::Watch(w) => cards.rank_watch(ranker, w.clone(), columns)?,
+                        _ => return Err(error()),
+                    };
+                    return Ok(Value::Cards(result.into()));
                 }
                 ("selectCard", [Value::Cards(cards), Value::List(parts)]) => {
                     let key = parts

@@ -70,7 +70,7 @@ impl Engine<'_> {
     /// Install one validated local scorer. The authorization is never a
     /// member of the language namespace. Bindings cannot change it.
     pub fn with_scorer(mut self, model: Model, grant: Option<Grant>) -> Result<Self> {
-        if !self.cache.is_empty() || self.scorer.is_some() {
+        if !self.cache.is_empty() || self.scorer.is_some() || self.live_ranker.is_some() {
             return Err(denied("set a scorer only on a fresh engine"));
         }
         model.validate()?;
@@ -78,6 +78,16 @@ impl Engine<'_> {
             model.authorize(g)?;
         }
         self.scorer = Some((model, grant));
+        Ok(self)
+    }
+
+    /// Enable only local ranking. This does not authorize ordinary model
+    /// calls, message dispatch or backward routes.
+    pub fn with_live_ranker(mut self, ranker: crate::interactive::LiveRanker) -> Result<Self> {
+        if !self.cache.is_empty() || self.scorer.is_some() || self.live_ranker.is_some() {
+            return Err(denied("set a ranker only on a fresh engine"));
+        }
+        self.live_ranker = Some(ranker);
         Ok(self)
     }
 

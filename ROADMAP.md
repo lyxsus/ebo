@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M10 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M11 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -26,6 +26,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M8 · Neural messages | [Frame and gradient protocol](docs/neural.md), [source program](examples/neural/messages.rdfx), [independent peer](conformance/compare_neural.py) | CPU pointwise scorer, finite first derivatives, disjoint attention and local processes |
 | M9 · Interactive views | [Inspector and local host](docs/interactive.md), [assignment](examples/ui/assignment.rdfx), [replay checks](conformance/compare_interactive.py) | IRI keys, local journals and a scripted host |
 | M10 · Discovery | [Checked summaries](docs/checked-discovery.md), [read policies](examples/compiler/contract.rdfx), [pinned comparison](conformance/compare_adapter.py) | Finite consumers, forward-only integration and local replay |
+| M11 · Live eligibility | [Six revisions](examples/ui/live.rdfx), [ranked actions](examples/ui/live-trace.json), [reference comparison](conformance/compare_live.py) | Finite local policies, shared-draw CPU ranking and opt-in editor proofs |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -44,6 +45,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M8](#m8--neural-messages) | M6, M7 | Forward and backward contracts across a transport boundary |
 | [M9](#m9--interactive-views) | M6, then M8 for learned ranking | A shortlist that survives edits and stale events |
 | [M10](#m10--discovery-and-integration) | M5, M7, then M8 | Checked representation discovery and a TransDisco adapter |
+| [M11](#m11--live-eligibility) | M3, M4, M6 through M9 | Incremental policy, keyed evidence, live scores and journal-backed actions |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -186,6 +188,31 @@ additionally requires local access to the pinned TransDisco code.
 5. **Audit representation and reads.** Derive assertion bits from a positive query and its support paths. Replay the learner under incomplete evidence and after boundary certification. Compare direct membership with witnesses and an independent probability observer. Check bounded batch reads, correlated erasures and delayed delivery separately.
 
 **Exit.** Every chosen replacement comes with assumptions, a checkable decoder or equivalence argument, and a reference fallback. A failed search reports its limits. Quantum and photonic [process examples](examples/compiler/processes.rdfx) remain design stress tests outside this delivery sequence.
+
+## M11 · Live eligibility
+
+Run the [review policy](docs/live.md) over a tracked graph with explicit
+author and employer completeness. Keep alternative topic witnesses per
+paper, count distinct works and reevaluate blockers on insertion or
+retraction. Preserve the selected reason independently of membership.
+
+1. Maintain projections, joins, unions, thresholds and exclusions by
+   shared public columns. Expose the plan, work counters, unresolved
+   exclusions and any signature fallback.
+2. Use one revision for eligibility and ranker features. Preserve
+   evidence, score, handles, selection and pending intents separately.
+   Keep authorization and eligibility checks at the current journal head.
+3. Check each step against clean saturation, ordinary evaluation and fresh
+   scoring. Cross-check the bounded graph family independently. Measure
+   maintenance and proof expansion separately.
+
+**Exit.** [Live](examples/ui/live.rdfx) keeps Bo through the first topic
+deletion, drops Bo on the second, restores the row and explains a later
+employer conflict. The [action script](examples/ui/live-trace.json)
+distinguishes stale eligible and ineligible proposals, and one authorized
+retry returns the original receipt. All decisions and the journal contents
+agree with the unranked execution. The [acceptance suite](conformance/README.md#m11-acceptance)
+also checks authorship, inference, proof-only changes and open inputs.
 
 ## Decisions to revisit
 

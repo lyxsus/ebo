@@ -1,13 +1,21 @@
+use super::LiveRanker;
 use super::{Key, Render, Result, err, hash, reason};
 use crate::{
     Ground,
     algebra::{Plan, Rows},
+    incremental::Watch,
     neural::{Execution, Frame, Header, Model},
     tensor::{Algebra, Axis, Permission, Relation},
     view::View,
 };
 use serde_json::{Value, json};
 use std::rc::Rc;
+
+#[derive(Clone, Copy)]
+pub enum Ranker<'a> {
+    Fixed(&'a Model),
+    Live(&'a LiveRanker),
+}
 
 // Portable label for the current set of visible facts and observation policy.
 // An exact local request also binds the View instance, including its history.
@@ -35,6 +43,10 @@ pub struct Cards {
     rows: Rc<Rows>,
     render: Render,
     features: Option<(Plan, Vec<Ground>)>,
+    input: Option<Rc<Frame>>,
+    evaluated: usize,
+    watch: Option<Rc<Watch>>,
+    feature_watch: Option<Rc<Watch>>,
 }
 
 /// Host-owned request. Returned frames must match the original header and
@@ -58,6 +70,27 @@ impl Cards {
             return Err(err("cards require one public reviewer column"));
         }
         let rows = Rc::new(view.evaluate(&policy)?);
+        Self::from_rows(view, policy, scope, rows, None)
+    }
+    pub fn from_watch(watch: Rc<Watch>, scope: String) -> Result<Self> {
+        if watch.columns().len() != 1 {
+            return Err(err("cards require one public reviewer column"));
+        }
+        Self::from_rows(
+            watch.view.clone(),
+            watch.plan.clone(),
+            scope,
+            watch.current(),
+            Some(watch),
+        )
+    }
+    fn from_rows(
+        view: Rc<View>,
+        policy: Plan,
+        scope: String,
+        rows: Rc<Rows>,
+        watch: Option<Rc<Watch>>,
+    ) -> Result<Self> {
         let mut render = Render::from_rows(&version(&view), std::slice::from_ref(&scope), &rows)?;
         for item in &mut render.items {
             item.occurrence = hash((view.identity(), &item.key, &item.proof_revision));
@@ -69,13 +102,47 @@ impl Cards {
             rows,
             render,
             features: None,
+            input: None,
+            evaluated: 0,
+            watch,
+            feature_watch: None,
         })
+    }
+    pub fn scope(&self) -> &str {
+        &self.scope
+    }
+    /// Actual pointwise evaluations and reused rows in this local forward pass.
+    pub fn rank_work(&self) -> Option<(usize, usize)> {
+        self.input.as_ref().map(|frame| {
+            (
+                self.evaluated,
+                frame.header().dimensions[0] - self.evaluated,
+            )
+        })
+    }
+    pub fn ranker_input(&self) -> Option<&Frame> {
+        self.input.as_deref()
+    }
+    pub fn watch(&self) -> Option<&Watch> {
+        self.watch.as_deref()
+    }
+    pub fn feature_watch(&self) -> Option<&Watch> {
+        self.feature_watch.as_deref()
     }
     pub fn render(&self) -> &Render {
         &self.render
     }
     /// Independently saturate, evaluate and rank with the supplied host model.
     pub fn rebuild(&self, model: Option<&Model>) -> Result<Render> {
+        self.rebuild_with(model.map(Ranker::Fixed))
+    }
+    pub fn rebuild_with(&self, ranker: Option<Ranker<'_>>) -> Result<Render> {
+        if let Some(w) = &self.watch {
+            w.verify()?;
+        }
+        if let Some(w) = &self.feature_watch {
+            w.verify()?;
+        }
         let v = &self.view;
         let fresh = View::new(
             v.data.clone(),
@@ -84,10 +151,14 @@ impl Cards {
             v.complete.clone(),
         )?;
         let reference = Self::new(fresh.into(), self.policy.clone(), self.scope.clone())?;
-        Ok(match &self.features {
-            Some((plan, keys)) => reference.rank_or_fallback(model, plan, keys.clone()).render,
-            None => reference.render,
-        })
+        let fresh = match &self.features {
+            Some((plan, keys)) => reference.score(ranker, plan, keys.clone(), None),
+            None => reference,
+        };
+        if self.input != fresh.input {
+            return Err(err("ranker inputs differ from fresh lowering"));
+        }
+        Ok(fresh.render)
     }
     pub fn rows(&self) -> Rc<Rows> {
         self.rows.clone()
@@ -119,6 +190,16 @@ impl Cards {
     }
 
     pub fn prepare(&self, model: &Model, pattern: &Plan, columns: Vec<Ground>) -> Result<Ranking> {
+        self.prepare_with(model, pattern, columns, None)
+    }
+
+    fn prepare_with(
+        &self,
+        model: &Model,
+        pattern: &Plan,
+        columns: Vec<Ground>,
+        watch: Option<&Watch>,
+    ) -> Result<Ranking> {
         if model.expected.query != self.scope || model.expected.mask.iter().any(|&keep| !keep) {
             return Err(err(
                 "ranker must cover the entire eligible pool for this query",
@@ -126,14 +207,18 @@ impl Cards {
         }
         let rows = self.rows.keys.keys().map(|k| k[0].clone()).collect();
         let axis = |keys| Axis::new("rdf", keys, self.view.identity());
-        let counts = Relation::lower(
-            &self.view,
-            pattern,
-            axis(rows)?,
-            axis(columns.clone())?,
-            Algebra::Natural,
-            Permission::Exact,
-        )?;
+        let (rows, cols) = (axis(rows)?, axis(columns.clone())?);
+        let counts = match watch {
+            Some(w) => Relation::watched_counts(w, rows, cols)?,
+            None => Relation::lower(
+                &self.view,
+                pattern,
+                rows,
+                cols,
+                Algebra::Natural,
+                Permission::Exact,
+            )?,
+        };
         let input = model.features_from_counts(&self.render.base, &self.view, &counts)?;
         let expected = model.score_header(&input)?;
         Ok(Ranking {
@@ -155,6 +240,9 @@ impl Cards {
         scores.header().require(&request.expected)?;
         let mut next = self.clone();
         next.features = Some(request.features.clone());
+        next.input = Some(Rc::new(request.input.clone()));
+        next.evaluated = request.input.header().dimensions[0];
+        next.feature_watch = None;
         let by_key: std::collections::BTreeMap<_, _> = scores.header().axes[0]
             .iter()
             .zip(scores.values())
@@ -187,14 +275,54 @@ impl Cards {
         features: &Plan,
         columns: Vec<Ground>,
     ) -> Self {
+        self.score(model.map(Ranker::Fixed), features, columns, None)
+    }
+    pub fn rank_watch(
+        &self,
+        ranker: Option<Ranker<'_>>,
+        watch: Rc<Watch>,
+        columns: Vec<Ground>,
+    ) -> Result<Self> {
+        if !Rc::ptr_eq(&self.view, &watch.view) {
+            return Err(err("feature watch belongs to another snapshot"));
+        }
+        Relation::check_watched_features(&watch)?;
+        let mut out = self.score(ranker, &watch.plan, columns, Some(&watch));
+        out.feature_watch = Some(watch);
+        Ok(out)
+    }
+    pub(crate) fn score(
+        &self,
+        ranker: Option<Ranker<'_>>,
+        features: &Plan,
+        columns: Vec<Ground>,
+        watch: Option<&Watch>,
+    ) -> Self {
         let outcome = (|| {
-            let model = model.ok_or_else(|| err("no ranker supplied"))?;
-            let request = self.prepare(model, features, columns.clone())?;
-            let tape = model.forward(request.input(), Execution::Full)?;
-            self.ranked(&request, tape.scores())
+            let bound;
+            let model = match ranker.ok_or_else(|| err("no ranker supplied"))? {
+                Ranker::Fixed(m) => m,
+                Ranker::Live(template) => {
+                    bound = template.bind(self)?;
+                    &bound
+                }
+            };
+            let request = self.prepare_with(model, features, columns.clone(), watch)?;
+            if let (Some(Ranker::Live(host)), Some(_)) = (ranker, watch) {
+                let (scores, evaluated) = host.score(model, request.input())?;
+                let mut result = self.ranked(&request, &scores)?;
+                result.evaluated = evaluated;
+                Ok(result)
+            } else {
+                // Rebuilds and pinned models always take the full path.
+                let tape = model.forward(request.input(), Execution::Full)?;
+                self.ranked(&request, tape.scores())
+            }
         })();
         let mut result = outcome.unwrap_or_else(|e| {
             let mut next = self.clone();
+            next.input = None;
+            next.feature_watch = None;
             next.render.items.sort_by(|a, b| a.key.cmp(&b.key));
             for (i, v) in next.render.items.iter_mut().enumerate() {
                 v.score = None;

@@ -96,10 +96,12 @@ use of a pattern. Evidence changes include alternative rule dependencies,
 source changes and hidden witnesses, even if the visible proof still works.
 
 `verifyWatch` repeats saturation and uses the ordinary M3 evaluator. It
-compares grounded support graphs, complete bindings and grouped counts.
-Watch supports positive conjunctions and projections with fixed predicates,
-including class tests in the body. Signature hints, canonical views,
-anti-joins, unions and thresholds use ordinary `match`. Index copies, graph
+compares grounded support graphs, complete bindings, grouped counts and
+rejections. A positive watch supports conjunctions and projections with
+fixed predicates, including class tests in the body. [M11](live.md)
+also maintains anti-joins, unions and thresholds. Signature hints select
+a disclosed fresh evaluation. Canonicalized snapshots require ordinary
+`match`. Index copies, graph
 comparison and support walks can still take linear time. Tracked views have
 an additional budget of 1,048,576 ground firings. A limit reports an error.
 
@@ -127,6 +129,9 @@ handles compare datasets up to blank renaming.
 
 `show` defaults to the head and exports assertions only. `watch` replays
 one selected pattern over the history. The graph must exist at each revision.
+Use a separate `--complete IRI` argument for each known-complete predicate
+when [watching an exclusion](live.md#recheck-a-click-against-the-journal).
+Unresolved history is available for diagnosis with a failing exit status.
 Add `--shapes FILE` for full SHACL revalidation at each step, including changes
 to inferred targets. Shape validation is recomputed. A store commit only
 accepts asserted data and has no power to select an inference or validation

@@ -6,7 +6,7 @@ use lsp_types::{Position, Range, Uri};
 use rdfx_analysis::Analysis;
 use rdfx_modules::{Program, Source};
 use rdfx_runtime::{
-    algebra::Step,
+    algebra::{Proof, Reason, Step},
     exact::{Family, Reduction},
     program::{Engine, Value as Output},
     reason::{Basis, Trace},
@@ -50,6 +50,47 @@ impl Insight {
                     "location":{"uri":l.uri,"range":l.span?},"message":l.title}))).collect::<Vec<_>>()
             }),
         )
+    }
+
+    /// Link a bounded sample of the explanation. A large group should
+    /// never turn an editor hover into an expansion of every witness.
+    fn witnesses(mut self, session: &Session, proofs: &[Proof], remaining: &mut usize) -> Self {
+        for step in proofs.iter().flatten() {
+            if *remaining == 0 {
+                break;
+            }
+            *remaining -= 1;
+            match step.as_ref() {
+                Step::Body { derivations, .. } => {
+                    for t in derivations.iter().take(8) {
+                        self = self.proof(session, t);
+                    }
+                }
+                Step::Group {
+                    column,
+                    required,
+                    groups,
+                } => {
+                    write!(
+                        self.text,
+                        "\n{} distinct {column} · required {required}",
+                        groups.len()
+                    )
+                    .unwrap();
+                    for (term, nested) in groups.iter().take(8) {
+                        if *remaining == 0 {
+                            break;
+                        }
+                        write!(self.text, "\n{column} = {}", term.text()).unwrap();
+                        self = self.witnesses(session, nested, remaining);
+                    }
+                }
+                Step::Absent { pattern, .. } => {
+                    write!(self.text, "\nNo match for {pattern} on complete inputs").unwrap()
+                }
+            }
+        }
+        self
     }
 
     fn proof(mut self, session: &Session, t: &Trace) -> Self {
@@ -508,6 +549,52 @@ impl Editor<'_> {
                 }
             }
             Output::Check(c) => self.check(c, span, &[]),
+            Output::Watch(w) => {
+                let d = w.changes();
+                let mut text = format!(
+                    "{} watch · {} keys · {} witnesses",
+                    w.strategy(),
+                    w.keys().len(),
+                    w.witness_count()
+                );
+                if !w.partition().is_empty() {
+                    write!(
+                        text,
+                        "\nGrouped by {} · {} updated · {} reused",
+                        w.partition().join(", "),
+                        d.partitions_evaluated,
+                        d.partitions_reused
+                    )
+                    .unwrap();
+                }
+                if let Some(reason) = w.fallback() {
+                    write!(text, "\nFresh evaluation · {reason}").unwrap();
+                }
+                write!(
+                    text,
+                    "\n{} added · {} removed · {} proof changes · {} rejection changes",
+                    d.added.len(),
+                    d.removed.len(),
+                    d.evidence.len(),
+                    d.reason_changed.len()
+                )
+                .unwrap();
+                if w.incomplete() {
+                    text.push_str("\nIncomplete exclusion · roster withheld");
+                }
+                if w.unproven() {
+                    self.value(&Output::Rows(w.current()), span);
+                }
+                self.items.push(Insight::new(span, text, None));
+            }
+            Output::Cards(c) => {
+                let render = c.render();
+                let mut text = format!("{} eligible · {}", render.items.len(), render.ranking);
+                if let Some((scored, reused)) = c.rank_work() {
+                    write!(text, "\n{scored} scored · {reused} reused").unwrap();
+                }
+                self.items.push(Insight::new(span, text, None));
+            }
             Output::Rows(r) => {
                 let mut shown = std::collections::HashSet::new();
                 let mut established = 0usize;
@@ -572,16 +659,35 @@ impl Editor<'_> {
                 }
             }
             Output::Explanation { rows, key, .. } => {
+                let mut budget = 32;
                 if let Some(proofs) = rows.keys.get(key) {
-                    for step in proofs.iter().take(8).flatten() {
-                        if let Step::Body { derivations, .. } = step.as_ref() {
-                            let mut hint = Insight::new(span, "Supporting assertions", None);
-                            for t in derivations {
-                                hint = hint.proof(self.session, t)
-                            }
-                            self.items.push(hint);
+                    let hint = Insight::new(span, "Supporting assertions", None).witnesses(
+                        self.session,
+                        proofs,
+                        &mut budget,
+                    );
+                    self.items.push(hint);
+                } else if let Some(reason) = rows.reason(key) {
+                    let mut hint =
+                        Insight::new(span, rdfx_runtime::interactive::reason(reason), None);
+                    match reason {
+                        Reason::Excluded { witnesses, .. } => {
+                            hint = hint.witnesses(self.session, witnesses, &mut budget)
                         }
+                        Reason::Count { groups, column, .. } => {
+                            for (term, proofs) in groups.iter().take(8) {
+                                write!(hint.text, "\n{column} = {}", term.text()).unwrap();
+                                hint = hint.witnesses(self.session, proofs, &mut budget);
+                            }
+                        }
+                        Reason::Incomplete { missing, .. } => {
+                            for pred in missing.iter().take(8) {
+                                write!(hint.text, "\n{}", pred.as_str()).unwrap();
+                            }
+                        }
+                        Reason::Missing => (),
                     }
+                    self.items.push(hint);
                 }
             }
             Output::List(values) => {

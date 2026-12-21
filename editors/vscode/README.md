@@ -55,6 +55,13 @@ Only open local `.rdfx` and `.ttl` buffers supply graph data. Closing or
 editing a dependency recomputes diagnostics. There is no disk or network
 fallback. See [contracts and diagnostic codes](../../docs/reasoning.md).
 
+For the [live policy](../../docs/live.md), open
+[live.rdfx](../../examples/ui/live.rdfx), [shortlist.rdfx](../../examples/queries/shortlist.rdfx),
+[library.rdfx](../../examples/queries/library.rdfx) and [review.ttl](../../examples/review.ttl)
+together. Hover `w1` to see updated and reused groups. Inspect
+`whyNot(w2, r: bo)` to find the remaining paper. The server never loads
+a scoring model. Use the CLI for the ranked view.
+
 ## Inspect reductions and proofs
 
 The same opt-in setting enables computation hovers. Open

@@ -212,6 +212,7 @@ pub struct View {
     pub(crate) graph: Graph,
     identity: Rc<str>,
     arena: Rc<Arena>,
+    pub(crate) watch_delta: crate::incremental::SharedDelta,
     visible: Option<Rc<[usize]>>,
 }
 
@@ -302,6 +303,7 @@ impl View {
             graph,
             identity,
             arena: Rc::new(arena),
+            watch_delta: Default::default(),
             visible: None,
         })
     }
@@ -378,6 +380,7 @@ impl View {
             complete: self.complete.clone(),
             graph,
             arena: self.arena.clone(),
+            watch_delta: Default::default(),
             visible: Some(visible.into()),
             identity: format!("{} canonical IRIs", self.identity).into(),
         })
