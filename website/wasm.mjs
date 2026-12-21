@@ -35,7 +35,7 @@ lsp-types="0.97"
 lsp-server="0.10"
 url="2"
 ` +
-    ['analysis', 'runtime', 'code', 'core', 'syntax', 'modules', 'data']
+    ['analysis', 'runtime', 'code', 'core', 'syntax', 'modules', 'data', 'skill']
       .map((k) => `ebo_${k}={package="${prefix}-${k}",path="../../crates/${prefix}-${k}"}\n`)
       .join(''),
 )

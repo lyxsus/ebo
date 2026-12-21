@@ -109,6 +109,7 @@ export function snippet(page, src) {
   return { path, mode, host, source: prefix + src + suffix, setup: !!(prefix || suffix) }
 }
 
+const controller = JSON.parse(read('../crates/ebo-cli/tests/fixtures/e183/demo.json'))
 export const demos = {
   record: {
     path: 'record.ebo',
@@ -134,6 +135,17 @@ export const demos = {
     mode: 'attention',
     source: files['neural/pool.json'],
     label: 'Distributed attention',
+  },
+  skill: {
+    path: 'controller.json',
+    mode: 'skill',
+    source:
+      '{\n' +
+      Object.entries({ uses: 8, bytes: 544, ...controller })
+        .map(([key, value]) => '  "' + key + '": ' + JSON.stringify(value).replaceAll(',', ', '))
+        .join(',\n') +
+      '\n}',
+    label: 'Replay a verified skill',
   },
 }
 for (const s of examples) {

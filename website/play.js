@@ -263,7 +263,7 @@ function playground() {
     dep = editor(
       $('#data'),
       project[name],
-      name.endsWith('.ttl') ? 'ttl' : 'ebo',
+      name.endsWith('.ttl') ? 'ttl' : name.endsWith('.json') ? 'json' : 'ebo',
       (text) => {
         project[name] = text
         edited()
@@ -282,6 +282,8 @@ function playground() {
     review: 'Trace the reviewer query. Choose Run for a general program.',
     scalar: 'Compile a small scalar expression and verify its instructions.',
     attention: 'Merge the JSON attention pools and compare with a direct calculation.',
+    skill:
+      'Check the bundled controller and compare its plan with a full source replay. Edit the JSON inputs below.',
   }
   const models = {
     none: 'No model needed for ordinary queries or calculations.',
@@ -293,6 +295,7 @@ function playground() {
     binding.disabled = !['program', 'checked'].includes(mode.value)
     host.disabled = binding.disabled
     host.closest('div').hidden = binding.closest('div').hidden = binding.disabled
+    $('#fixture').hidden = ['skill', 'attention'].includes(mode.value)
     $('#mode-note').textContent = modes[mode.value]
     $('#host-note').textContent = models[host.value]
     $('#binding-note').textContent =

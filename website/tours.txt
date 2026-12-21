@@ -816,3 +816,10 @@ Each row of `bank` selects positions in the previous output. `discoverGather` co
 The route is [3, 0, 0, 2]. Both paths return [40, 10, 10, 30]. Position zero is used twice, so there is no unique way to invert this selection. The last table lookup returns [1, 6].
 Change the first input number from 10 to 7. The value at both repeated positions changes. The route and the equality check stay the same.
 > x = [10,20,30,40] ~~ x = [7,20,30,40] ~~ actual = [40,7,7,30]
+
+## skill Replay a verified skill
+A controller receives 24 events. At each step it changes two small numbers and rearranges a row of 16 bits. Would you spend 512 extra bytes to do the rearrangement in one pass?
+The controller and the list of allowed operations are fixed. You supply the initial `state`, the bits in `payload` and the `events`. The planner uses `uses` as a forecast of visits per case and `bytes` as the space available for the plan’s data. Neither setting changes the events.
+With eight expected visits, 32 bytes store the controller and 512 store shortcuts. Ebo checks all 64 transitions and 1,024 bit positions. It also runs the original source and compares each step. The first state is [0, 1] after event 0 and the last is [0, 3].
+Lower the forecast to one visit. Sequential dispatch applies the operations in order and needs only the 32 controller bytes. The 24 states and payloads must still agree. For a refusal, try a budget of 31.
+> "uses": 8 ~~ "uses": 1 ~~ sequential dispatch

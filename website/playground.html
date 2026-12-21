@@ -59,6 +59,7 @@
           <option value="review">Reviewer evidence</option>
           <option value="scalar">Verified scalar</option>
           <option value="attention">Attention pool</option>
+          <option value="skill">Skill replay</option>
         </select></label
       >
       <p id="mode-note"></p>
@@ -137,6 +138,15 @@
         <a href="playground.html#scalar">a small compiler</a> and
         <a href="playground.html#pool">a JSON pool of attention inputs</a>. For your own general Ebo
         program, choose Run.
+      </dd>
+      <dt>Skill replay</dt>
+      <dd>
+        <a href="playground.html#skill">Run a packaged controller</a>. Each event changes a pair of
+        state values and rearranges 16 bits. Edit the starting state or events (each number can be 0
+        to 3). Set <code>uses</code> to estimate how often each case will occur and
+        <code>bytes</code>
+        to limit the space for records and routes. Ebo checks the proposed plan and compares every
+        step with the original program. This example uses one fixed package and operation bank.
       </dd>
     </dl>
     <h3 id="models">What is an example model?</h3>

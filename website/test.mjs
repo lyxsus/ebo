@@ -7,6 +7,7 @@ import { files, demos, edits } from './catalog.mjs'
 import { execute } from './probe.mjs'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { runInNewContext } from 'node:vm'
 
 const read = (f) => readFileSync('dist/' + f, 'utf8')
@@ -85,3 +86,30 @@ for (const [key, expect] of edits) {
   )
 }
 console.log(edits.length + ' walkthrough edits checked against browser WASM')
+
+// Pinned independently with the native ebo-skill-verify --simulate fixture.
+const replay = (patch) =>
+  execute({
+    mode: 'skill',
+    source: JSON.stringify({ ...JSON.parse(demos.skill.source), ...patch }),
+  })
+for (const [uses, dispatch, size] of [
+  [8, 'direct', 544],
+  [1, 'sequential', 32],
+]) {
+  const { plan, reference } = (await replay({ uses })).json
+  assert.equal(plan.dispatch, dispatch)
+  assert.equal(plan.payloadBytes, size)
+  assert.equal(plan.recordsChecked, 64)
+  assert.equal(plan.coordinatesChecked, 1024)
+  assert.deepEqual(reference.finalState, [0, 3])
+  assert.equal(
+    createHash('sha256').update(JSON.stringify(reference.steps)).digest('hex'),
+    '09bda3ab866a770d227f24129a87f55c5c9f84e2687dda94b8a07dd8f04ed1e0',
+  )
+}
+assert.match((await replay({ bytes: 31 })).error, /smallest searched controller needs 32/)
+assert.match((await replay({ events: [4] })).error, /invalid event/)
+assert.match((await replay({ uses: 0 })).error, /positive reuse/)
+assert.deepEqual((await replay({ events: [0] })).json.reference.finalState, [0, 1])
+console.log('Both plans matched the native 24-event trace, one-step edit and refusals checked')

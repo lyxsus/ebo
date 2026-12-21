@@ -1,3 +1,4 @@
+mod skill;
 use serde_json::{Value, json};
 use std::io::{self, Read};
 
@@ -32,6 +33,7 @@ fn run(input: &str) -> Result<Value, String> {
     let source = args["source"].as_str().ok_or("missing program")?;
     match args["mode"].as_str() {
         Some("program" | "checked" | "types") => return program(&args, source),
+        Some("skill") => return skill::run(source),
         Some("attention") => {
             let pool: ebo_runtime::neural::attention::Pool =
                 serde_json::from_str(source).map_err(|e| e.to_string())?;
