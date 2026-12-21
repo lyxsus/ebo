@@ -1369,3 +1369,23 @@ summary,
     font-size: 13px;
   }
 }
+article .example-card h3 a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+article .example-card h3 a:hover:after {
+  content: none;
+}
+.example-tags {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 14px;
+}
+.example-tags strong {
+  font-weight: 660;
+  color: var(--kw);
+}

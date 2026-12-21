@@ -15,6 +15,7 @@ function filtered(groups, kind) {
     ${[...groups].map(([name, items]) => `<section data-category><h2>${name}</h2>${items.join('')}</section>`).join('')}</div>`
 }
 export function library(kind, sections) {
+  if (kind === 'examples') return exampleLibrary(sections)
   const groups = new Map()
   const api = builtins()
   for (const [key, item] of Object.entries(api)) {
@@ -23,7 +24,8 @@ export function library(kind, sections) {
     const id = anchor(key)
     const source = demo ? demos[demo]?.source : ''
     const token = key + (item.type === 'keyword' && key === 'graph' ? '' : '(')
-    if (demo && !source?.includes(token)) throw Error('Missing example of ' + key + ' in ' + demo)
+    if (demo && !(key === 'graph' ? /\bgraph\s*\{/.test(source) : source?.includes(token)))
+      throw Error('Missing example of ' + key + ' in ' + demo)
     const labels = options.map((t) => t + ':').join(' ')
     sections.push([id, key, detail + ' ' + labels + ' ' + info])
     if (!groups.has(group)) groups.set(group, [])
@@ -40,4 +42,27 @@ export function library(kind, sections) {
     </section>`)
   }
   return filtered(groups, kind)
+}
+
+function exampleLibrary(sections) {
+  const groups = new Map()
+  for (const [key, { tour, source, path, mode, host }] of Object.entries(demos)) {
+    const { title, group, lead, edit, diagnostic } = tour
+    if (!groups.has(group)) groups.set(group, [])
+    const id = 'example-' + key.replaceAll(/[.\/]/g, '-')
+    const link = 'playground.html#' + key
+    const quick = [
+      ...new Set([...source.matchAll(/\b([A-Za-z][\w]*)\s*\(/g)].map((m) => m[1])),
+    ].join(' ')
+    const text = lead.replaceAll('`', '')
+    const tags = [path, key, mode, host === 'none' ? '' : host, quick].join(' ')
+    sections.push([id, title, text + ' ' + tags + ' ' + edit, link])
+    groups.get(group)
+      .push(`<section class="entry example-card" data-item="${esc(tags)}" id="${id}" data-group="${esc(group)}">
+       <h3><a href="${link}">${esc(title)} ↗</a></h3>
+       <p>${esc(text)}</p>
+       <div class="example-tags"><code>${esc(path)}</code>${diagnostic ? '<strong>Intentional diagnostic</strong>' : ''}${host === 'score' || host === 'rank' ? '<span>CPU model</span>' : ''}${mode === 'dataset' ? '<span>RDF data</span>' : ''}</div>
+    </section>`)
+  }
+  return filtered(groups, 'examples')
 }

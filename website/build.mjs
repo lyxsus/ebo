@@ -108,6 +108,10 @@ const texts = Object.fromEntries(
             : read('../' + files[k]),
   ]),
 )
+texts.examples =
+  read('guides/examples.md') +
+  '\n\n## Project example notes\n\n' +
+  texts.examples.replace(/^# .+\n/, '')
 for (const k of pages)
   texts[k] = texts[k].replace(/\[([^\]]+)\]\(https:\/\/app\.notion\.com\/[^)]+\)/g, '$1')
 const titles = Object.fromEntries(
@@ -156,6 +160,7 @@ for (const [i, k] of pages.entries()) {
         },
       }),
     })
+    .replace('<!--library:examples-->', () => library('examples', []))
     .replace('<!--library:functions-->', () => library('functions', []))
     .replace(/<!--visual:([a-z]+)-->/g, (_, name) => visual(name, sceneData))
     .replace(/href="([^"]+)"/g, (m, url) => {
