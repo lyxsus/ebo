@@ -1,0 +1,13 @@
+# Ask for one witness, then all solutions of the same relation.
+goal = (?x in 1 .. 3) & (?y in [1, 2, 3]) & (?x * ?y == 6).
+one = witness(goal).
+small = solve(goal, budget: 8).
+complete = solve(small, budget: 9).
+# Expect one witness, an exhausted request and both ordered pairs.
+# Use inspection mode here. A checked run requires every demanded search to finish.
+
+cube = (?n in Int) & (?n ^ 3 == 8).
+open = solve(cube).
+bounded = solve(cube & (?n >= 0) & (?n < 4)).
+test = reduce(open, n: 2).
+# The unbounded cubic stays residual. Four candidates suffice to find n = 2.

@@ -20,6 +20,7 @@ pub(crate) fn builtin_signature(
     Some(match name {
         "instantiate" | "vocabulary" | "mergeExports" | "load" | "intersectAll" => (1, &[]),
         "checkTypes" if positional == 3 => (3, &[]),
+        "max" if positional == 2 => (2, &[]),
         "sameInstance" | "isomorphic" | "moduleOf" | "candidates" | "remove" | "match"
         | "checkTypes" | "map" => (2, &[]),
         "snapshot" => (1, &["infer", "named", "complete"]),
@@ -31,7 +32,7 @@ pub(crate) fn builtin_signature(
         "project" => (positional.max(1), &[]),
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
-        _ => return None,
+        _ => return super::computation::signature(name),
     })
 }
 
@@ -129,6 +130,9 @@ impl Engine<'_> {
                 ))
             };
         }
+        if matches!(name, "reduce" | "substitute") && args.positional.len() == 1 {
+            return Ok(());
+        }
         self.signature(env, node, args, n, labels)
     }
 
@@ -146,50 +150,86 @@ impl Engine<'_> {
                 .contains_key(name)
         {
             self.check_builtin(env, node, name, &args)?;
-            return self.builtin(env, node, name, &args);
+            // Native operators own their inputs. Tracing why(solve(...))
+            // must not turn closed domain endpoints into symbolic terms.
+            let saved = self.demand;
+            if saved == super::Demand::Trace && !matches!(name, "if" | "at" | "max" | "signbit") {
+                self.demand = super::Demand::Value;
+            }
+            let value = self.builtin(env, node, name, &args);
+            self.demand = saved;
+            return value;
         }
         let target = self.eval(env, &head)?;
-        let Value::Function(instance, id) = target else {
-            return Err(self.error(env, &head, "M007", format!("cannot call {}", target.kind())));
+        self.invoke(env, node, target, &args, None)
+    }
+
+    // A partial application owns its defining instance and the earlier
+    // parameter groups. The final result contract is checked only once.
+    pub(super) fn invoke(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        target: Value,
+        args: &Args,
+        ready: Option<Vec<Value>>,
+    ) -> Result<Value> {
+        let (mut frame, id, group) = match target {
+            Value::Function(instance, id) => (
+                Env {
+                    instance,
+                    ..Env::default()
+                },
+                id,
+                0,
+            ),
+            Value::Partial(p) => (p.frame.clone(), p.binding, p.group),
+            _ => {
+                return Err(self.error(
+                    env,
+                    node,
+                    "M007",
+                    format!("cannot call {}", target.kind()),
+                ));
+            }
         };
         let b = self.program.binding(id);
-        let params = b.parameters();
-        if b.statement
+        let mut groups = b
+            .statement
             .children()
             .filter(|n| n.kind() == Kind::Parameters)
-            .count()
-            != 1
-        {
-            return Err(self.program.error(
-                b.owner,
-                &b.statement,
-                "R001",
-                "expected a single parameter list",
-            ));
-        }
-        self.signature(env, node, &args, params.len(), &[])?;
-        let mut frame = Env {
-            instance,
-            ..Env::default()
-        };
-        for (param, arg) in params.iter().zip(&args.positional) {
-            let annotation = param.parent().unwrap().first_child();
-            let value = self.argument(env, arg, &frame, annotation.as_ref())?;
+            .skip(group);
+        let params = groups.next().unwrap();
+        self.signature(env, node, args, params.children().count(), &[])?;
+        for (i, (param, arg)) in params.children().zip(&args.positional).enumerate() {
+            let token = param.first_token().unwrap();
+            let annotation = param.first_child();
+            let mut value = match &ready {
+                Some(values) => values[i].clone(),
+                None => self.argument(env, arg, &frame, annotation.as_ref())?,
+            };
             if let Some(ann) = annotation {
-                self.enforce(&frame, &ann, &value, param.text())
+                self.enforce(&frame, &ann, &mut value, token.text())
                     .map_err(|mut e| {
                         e.notes.push(format!("argument at {}", self.site(env, arg)));
                         e
                     })?;
             }
-            frame.locals.insert(param.text().to_owned(), value);
+            frame.locals.insert(token.text().into(), value);
+        }
+        if groups.next().is_some() {
+            return Ok(Value::Partial(Rc::new(super::Partial {
+                frame,
+                binding: id,
+                group: group + 1,
+            })));
         }
         self.argument(&frame, &b.body().unwrap(), &frame, b.annotation().as_ref())
-            .and_then(|v| {
+            .and_then(|mut value| {
                 if let Some(ann) = b.annotation() {
-                    self.enforce(&frame, &ann, &v, b.name.text())?;
+                    self.enforce(&frame, &ann, &mut value, b.name.text())?
                 }
-                Ok(v.label(b.name.text()))
+                self.preserve_contracts(&frame, &b.body().unwrap(), value.label(b.name.text()))
             })
             .map_err(|mut e| {
                 e.notes.push(format!(
@@ -229,6 +269,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if super::computation::signature(name).is_some() {
+            return self.computation(env, node, name, args);
+        }
         if !matches!(
             name,
             "instantiate"

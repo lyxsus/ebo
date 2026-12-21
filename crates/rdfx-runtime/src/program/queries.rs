@@ -107,6 +107,14 @@ impl Engine<'_> {
                 ))
             }
             "load" => {
+                if self.suspended > 0 {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "K003",
+                        "select a branch before acquiring graph inputs",
+                    ));
+                }
                 let Value::String(path) = self.eval(env, &pos[0])? else {
                     return Err(self.error(env, node, "R003", "load requires a local path"));
                 };
@@ -401,7 +409,14 @@ impl Engine<'_> {
     }
 
     fn explain(&mut self, env: &Env, node: &Node, args: &Args, negative: bool) -> Result<Value> {
-        let Value::Rows(rows) = self.eval(env, &args.positional[0])? else {
+        let (subject, reductions) = self.explained(env, &args.positional[0])?;
+        let Value::Rows(rows) = subject else {
+            if !negative && args.named.is_empty() {
+                return Ok(Value::Calculation {
+                    subject: Rc::new(subject),
+                    reductions,
+                });
+            }
             return Err(self.error(env, node, "P001", "expected a result from match"));
         };
         let labels: Vec<_> = rows

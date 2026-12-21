@@ -7,6 +7,7 @@ use rdfx_analysis::Analysis;
 use rdfx_modules::{Program, Source};
 use rdfx_runtime::{
     algebra::Step,
+    exact::{Family, Reduction},
     program::{Engine, Value as Output},
     reason::{Basis, Trace},
     static_check,
@@ -315,6 +316,11 @@ impl Editor<'_> {
         for (n, v) in queries.zip(&report.observations) {
             self.value(v, range(self.file, n.text_range()));
         }
+        for r in report.reductions.iter().take(128) {
+            if let Some(span) = at(self.file, self.uri, &r.site) {
+                self.reduction(r, span);
+            }
+        }
         for c in &report.checks {
             if let Some(span) = at(self.file, self.uri, &c.site) {
                 self.check(c, span, &[])
@@ -350,8 +356,139 @@ impl Editor<'_> {
             self.items.push(insight)
         }
     }
+    fn reduction(&mut self, r: &Reduction, span: Range) {
+        let mut text = format!("Reduce {} → {}", r.input, r.result);
+        for step in r.steps.iter().take(16) {
+            write!(
+                text,
+                "\n#{} {} {:?} → {}",
+                step.id, step.operation, step.inputs, step.value
+            )
+            .unwrap();
+            if step.reused > 0 {
+                write!(text, " · reused {}×", step.reused).unwrap();
+            }
+        }
+        self.items.push(Insight::new(span, text, None));
+    }
     fn value(&mut self, v: &Output, span: Range) {
         match v {
+            Output::Residual(e) => {
+                let mut text = format!(
+                    "Residual · {e}\nFree · {}",
+                    e.variables().into_iter().collect::<Vec<_>>().join(", ")
+                );
+                for need in e.obligations().iter().take(16) {
+                    write!(text, "\nRequires {need}").unwrap();
+                }
+                self.items.push(Insight::new(span, text, None));
+            }
+            Output::Solution(s) => {
+                let mut text = format!("{} · {} · {}", s.status.name(), s.method, s.goal);
+                for answer in s.answers.iter().take(8) {
+                    let values = answer
+                        .iter()
+                        .map(|(k, v)| format!("{k} = {v}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    write!(text, "\n{values}").unwrap();
+                }
+                if let Some(family) = &s.family {
+                    for (name, v) in &s.fixed {
+                        write!(text, "\n{name} = {v}").unwrap();
+                    }
+                    match family {
+                        Family::Interval { variable, interval } => write!(
+                            text,
+                            "\n{} over {}",
+                            interval.describe(variable),
+                            interval.domain
+                        ),
+                        Family::Linear(f) => write!(
+                            text,
+                            "\n{f} over {}",
+                            if f.integral { "Int" } else { "Rational" }
+                        ),
+                    }
+                    .unwrap();
+                }
+                for step in s.steps.iter().rev().take(12).rev() {
+                    write!(text, "\n{step}").unwrap();
+                }
+                self.items.push(Insight::new(span, text, None));
+            }
+            Output::Claim(c) => {
+                self.items.push(Insight::new(
+                    span,
+                    format!(
+                        "{} over {} · {}\n{}",
+                        c.verdict.name(),
+                        c.domain,
+                        c.body,
+                        c.steps.join("\n")
+                    ),
+                    None,
+                ));
+            }
+            Output::Proof(p) => self.items.push(Insight::new(
+                span,
+                format!(
+                    "Certified · {}\n{}",
+                    p.claim().body,
+                    p.claim().steps.join("\n")
+                ),
+                None,
+            )),
+            Output::Rule(r) => self.items.push(Insight::new(
+                span,
+                format!(
+                    "{} · {}",
+                    if r.reverse() { "backward" } else { "forward" },
+                    r.proof().claim().body
+                ),
+                None,
+            )),
+            Output::Fixed(f) => {
+                let mut hint = Insight::new(
+                    span,
+                    format!(
+                        "Least fixed point · {} terms in {} growing rounds",
+                        f.values.len(),
+                        f.rounds.len()
+                    ),
+                    None,
+                );
+                for (i, round) in f.rounds.iter().take(16).enumerate() {
+                    let terms = round
+                        .added
+                        .iter()
+                        .take(8)
+                        .map(|x| x.text())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    write!(hint.text, "\nRound {} adds {terms}", i + 1).unwrap();
+                }
+                for trace in f
+                    .rounds
+                    .iter()
+                    .flat_map(|r| r.supports.values())
+                    .flatten()
+                    .flat_map(|support| &support.evidence)
+                    .take(12)
+                {
+                    hint = hint.proof(self.session, trace);
+                }
+                self.items.push(hint);
+            }
+            Output::Calculation {
+                subject,
+                reductions,
+            } => {
+                self.value(subject, span);
+                for trace in reductions.iter().take(8) {
+                    self.reduction(trace, span);
+                }
+            }
             Output::Snapshot(view) => {
                 for (f, t) in view
                     .inferred()

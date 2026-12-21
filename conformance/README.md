@@ -20,6 +20,7 @@ uv run --locked --group conformance python -m conformance.compare_evaluator targ
 uv run --locked --group conformance python -m conformance.compare_datasets target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
+uv run --locked python -m conformance.compare_solving target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -50,6 +51,37 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M5 acceptance
+
+[compare_solving.py](compare_solving.py) uses only Python's standard library
+and the Rust CLI. Its independent calculations use exact fractions, small
+determinants, greatest common divisors and finite sets. The checks exercise
+the [documented fragment](../docs/solving.md).
+
+- Resume 63 calculations and check that each evaluates the shared product
+  once. Check 25 guarded cancellations and the counterexample for each
+  unguarded version.
+- Compare 540 integer intervals with direct enumeration. Compare 525
+  correlated searches with all 25,725 candidate pairs.
+- Check integer divisibility and primitive basis steps on 441 equations.
+  A basis whose step skipped every other solution would fail this test.
+  Check 1,024 additional two-equation systems in three integer slots using
+  the greatest common divisor of the rank-two minors before and after
+  adding the target column. Expect 657 integer lines and 367 contradictions.
+- Enumerate all subsets on each of 512 directed three-node graphs. Check
+  all 712 fixed points, each least solution by set intersection, and the
+  edges cited for each new node.
+- Independently determine the ranks of 7,290 rational systems and their
+  augmented matrices by minors. Replay the elementary row operations.
+  Check 450 unique assignments, 6,052 complete affine families and 788
+  contradictions. Check basis dimension, independence, the origin and
+  every kernel direction.
+
+These are bounded checks. [Runtime tests](../crates/rdfx-runtime/tests/solving.rs)
+also cover altered certificates, unsupported and undefined goals, exhaustion,
+checked output and guard failures. [CLI tests](../crates/rdfx-cli/tests/solving.rs)
+run the published sources from another directory.
 
 ## M4 acceptance
 

@@ -5,6 +5,10 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
+num-bigint = "0.4"
+num-integer = "0.1"
+num-rational = "0.4"
+num-traits = "0.2"
 oxrdf.workspace = true
 oxttl.workspace = true
 rdfx-core.workspace = true

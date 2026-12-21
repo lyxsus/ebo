@@ -224,7 +224,9 @@ and collection syntax inside a pattern remain outside this evaluator.
 output promises separately from body membership. Value and function
 annotations are enforced at use. `typecheck` links without evaluating a
 graph. `run --checked` gates publication of checked results.
-Recursive functions and numerical kernels remain on the [roadmap](../ROADMAP.md).
+[M5](solving.md) supports curried calls, pure constraint patterns and exact
+solving. Positive recursion uses `least` on a fixed graph. General recursive
+functions and device kernels remain on the [roadmap](../ROADMAP.md).
 The [namespace overview](../examples/names/overview.rdfx) can be linked and
 inspected. Executing its numerical calls needs a future host module.
 

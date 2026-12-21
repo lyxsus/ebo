@@ -349,3 +349,41 @@ fn static_type_diagnostic_uses_utf16_and_reads_no_graph() {
         text.split("Bool").next().unwrap().encode_utf16().count()
     );
 }
+
+#[test]
+fn exact_hovers_follow_an_edit_and_keep_execution_opt_in() {
+    let uri = "file:///absent/math.rdfx";
+    let src = "z=?x*?x.\np=reduce(z+z+?y,x:3).\nsol=solve((?n in Int)&(?n>2)).\nlaw=forall(Rational,x=>x/x==1).";
+    for mode in ["off", "openDocuments"] {
+        let hover = |id: u32, line: u32, character: u32| json!({"id":id,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character}}});
+        let received = exchange([
+            json!({"id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"graphAccess":mode}}}),
+            json!({"method":"initialized","params":{}}),
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"rdfx","text":src}}}),
+            hover(2, 1, 0),
+            hover(3, 1, 3),
+            hover(4, 2, 0),
+            hover(5, 3, 0),
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":src.replace("x:3","x:4").replace(">2","==2")} ]}}),
+            hover(6, 1, 0),
+            hover(7, 2, 0),
+            json!({"id":8,"method":"shutdown"}),
+            json!({"method":"exit"}),
+        ]);
+        for (id, needle) in [
+            (2, "18 + ?y"),
+            (3, "reused 1×"),
+            (4, "?n >= 3 over Int"),
+            (5, "refuted over Rational"),
+            (6, "32 + ?y"),
+            (7, "?n = 2"),
+        ] {
+            let result = received.iter().find(|r| r["id"] == id).unwrap()["result"].to_string();
+            assert_eq!(
+                result.contains(needle),
+                mode == "openDocuments",
+                "{id} {mode} {result}"
+            );
+        }
+    }
+}

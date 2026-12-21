@@ -1,14 +1,15 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
 and evaluates **composable patterns** over Turtle and RDFx graphs. It checks
 type contracts, derives facts in explicit RDFS and OWL profiles, and validates
 a SHACL Core subset. Answers retain their witnesses, rule steps and policy
-exclusions. It also ships an offline
-frontend, formatter and language server. The independent
+exclusions. The same evaluator reduces open expressions, solves exact
+constraints, checks guarded rewrites and explains recursive reachability.
+It also ships an offline frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
 
@@ -40,6 +41,10 @@ target/debug/rdfx doc examples/queries/library.rdfx
 target/debug/rdfx typecheck examples/reasoning/contracts.rdfx
 target/debug/rdfx run --checked examples/reasoning/inference.rdfx
 target/debug/rdfx run --json examples/reasoning/targets.rdfx
+target/debug/rdfx run --select answer examples/math/reduction.rdfx
+target/debug/rdfx run --checked examples/math/constraints.rdfx
+target/debug/rdfx run --json examples/math/matrix.rdfx
+target/debug/rdfx run examples/queries/closure.rdfx
 cargo run --locked -- check examples/review.rdfx
 cargo run --locked -- check --start dataset examples/data.rdfx
 cargo run --locked -- symbols examples/review.rdfx
@@ -104,6 +109,25 @@ RDFS closure. The range declaration adds a target for whom email is missing.
 [Reports](examples/reasoning/reports.rdfx) queries a report as RDF.
 See the [M4 guide](docs/reasoning.md) for the supported rule and constraint
 tables, explanation format, diagnostics and limits.
+
+## Reduction and exact solving
+
+```text
+Square = pattern(?x: Int, ?y: Int) { ?y == ?x * ?x. }.
+forward = solve(Square & (?x == 3)).
+backward = solve(Square & (?y == 9)).
+```
+
+[Run this relation](examples/math/constraints.rdfx) in either direction.
+The forward request gives `(3, 9)`. The backward request gives `(-3, 9)`
+and `(3, 9)`. Each explicit answer is checked against the original goal.
+
+[Reduce](examples/math/reduction.rdfx) a shared expression in stages.
+[Inspect](examples/compiler/guarded.rdfx) the assumptions of a rewrite.
+[Retry](examples/math/search.rdfx) a finite search with a larger budget.
+An incomplete search retains the problem and reports why it stopped.
+See the [M5 guide](docs/solving.md) for statuses, certificates, limits and
+the distinction between `least(step)` and all solutions of a recursive equation.
 
 ## Lossless datasets
 
@@ -259,6 +283,7 @@ uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_modules target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
+uv run --locked python -m conformance.compare_solving target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

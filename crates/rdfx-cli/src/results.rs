@@ -1,5 +1,6 @@
 //! Render named observations alongside explicit why/whyNot requests.
 //! Keys remain small. Expand complete proof assignments only on demand.
+mod exact;
 use crate::write_stdout;
 use rdfx_modules::Program;
 use rdfx_runtime::{
@@ -95,6 +96,15 @@ fn json_value(value: &Value) -> Json {
         Value::String(s) => json!(s),
         Value::Bool(b) => json!(b),
         Value::Integer(n) => json!(n),
+        Value::Exact(_)
+        | Value::Residual(_)
+        | Value::Solution(_)
+        | Value::Fixed(_)
+        | Value::Proof(_)
+        | Value::Claim(_)
+        | Value::Partial(_)
+        | Value::Rule(_)
+        | Value::Calculation { .. } => exact::json_exact(value),
         Value::List(v) => Json::Array(v.iter().map(json_value).collect()),
         Value::Function(i, id) => json!({"kind":"function","instance":i,"binding":id}),
         Value::Module(i) => json!({"kind":"module","instance":i}),
@@ -324,6 +334,15 @@ impl Render<'_> {
 
     fn describe(&self, text: &mut String, name: &str, value: &Value) {
         match value {
+            Value::Exact(_)
+            | Value::Residual(_)
+            | Value::Solution(_)
+            | Value::Fixed(_)
+            | Value::Proof(_)
+            | Value::Claim(_)
+            | Value::Partial(_)
+            | Value::Rule(_)
+            | Value::Calculation { .. } => self.calculation(text, name, value),
             Value::Type(t) => writeln!(text, "{name} = {t}").unwrap(),
             Value::Check(c) => self.check(text, c, ""),
             Value::Validation(report) => {
@@ -552,6 +571,9 @@ pub fn emit(program: &Program, report: &Report, json: bool) -> Result<bool, Stri
             .collect();
         let observations: Vec<_> = report.observations.iter().map(json_value).collect();
         let mut doc = json!({"values":values,"observations":observations});
+        if !report.reductions.is_empty() {
+            doc["reductions"] = exact::reductions(&report.reductions)
+        }
         if !report.checks.is_empty() {
             doc["checks"] = Json::Array(report.checks.iter().map(type_check).collect())
         }
@@ -563,6 +585,27 @@ pub fn emit(program: &Program, report: &Report, json: bool) -> Result<bool, Stri
         };
         for (name, v) in &report.values {
             render.describe(&mut text, name, v);
+        }
+        // The explicit why block will render its traces in context.
+        let explained: HashSet<_> = report
+            .values
+            .iter()
+            .map(|(_, v)| v)
+            .chain(&report.observations)
+            .filter_map(|v| {
+                if let Value::Calculation { reductions, .. } = v {
+                    Some(reductions)
+                } else {
+                    None
+                }
+            })
+            .flatten()
+            .map(std::rc::Rc::as_ptr)
+            .collect();
+        for r in &report.reductions {
+            if !explained.contains(&std::rc::Rc::as_ptr(r)) {
+                exact::steps(&mut text, r)
+            }
         }
         for check in &report.checks {
             render.check(&mut text, check, "");

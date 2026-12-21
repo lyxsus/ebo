@@ -35,11 +35,8 @@ impl Engine<'_> {
     pub(super) fn expression(&mut self, env: &Env, node: &Node) -> Result<Value> {
         let first = node.first_token().unwrap();
         match node.kind() {
-            Kind::Reference if first.kind() == Kind::Var => Err(self.error(
-                env,
-                node,
-                "P001",
-                "a logical column needs a pattern or projection",
+            Kind::Reference if first.kind() == Kind::Var => Ok(Value::Residual(
+                crate::exact::Expr::variable(first.text(), self.site(env, node)),
             )),
             Kind::Reference if first.kind() == Kind::Blank => Err(self.error(
                 env,
@@ -79,11 +76,9 @@ impl Engine<'_> {
             }
             Kind::Literal => match first.kind() {
                 Kind::Bool => Ok(Value::Bool(first.text() == "true")),
-                Kind::Number => first
-                    .text()
-                    .parse::<i64>()
-                    .map(Value::Integer)
-                    .map_err(|_| self.error(env, node, "R001", "expected a signed 64-bit integer")),
+                Kind::Number => crate::exact::parse_number(first.text())
+                    .map(Value::from_atom)
+                    .map_err(|e| self.math_error(env, node, e)),
                 _ => string(node).map(Value::String).ok_or_else(|| {
                     self.error(
                         env,
@@ -101,6 +96,13 @@ impl Engine<'_> {
             Kind::Group => self.eval(env, &node.first_child().unwrap()),
             Kind::Graph => self.graph(env, &node.first_child().unwrap()),
             Kind::Structure => self.type_expr(env, node).map(Value::Type),
+            Kind::Pattern
+                if node
+                    .children()
+                    .any(|n| !matches!(n.kind(), Kind::Fact | Kind::Output)) =>
+            {
+                self.constraint_pattern(env, node)
+            }
             Kind::Pattern => {
                 let mut problem = None;
                 let result = lower_body(node, |n| match self.constant(env, n) {
@@ -134,6 +136,15 @@ impl Engine<'_> {
                 )))
             }
             Kind::Call => self.call(env, node),
+            Kind::Unary => {
+                let v = self.eval(env, &node.first_child().unwrap())?;
+                let op = match first.kind() {
+                    Kind::Bang => crate::exact::Op::Not,
+                    Kind::Minus => crate::exact::Op::Neg,
+                    _ => crate::exact::Op::Pos,
+                };
+                self.math_op(env, node, op, &[v])
+            }
             Kind::Binary => {
                 let op = node
                     .children_with_tokens()
@@ -157,7 +168,45 @@ impl Engine<'_> {
                         .map_err(|f| self.fault(env, node, f));
                 }
                 let left = self.eval(env, &node.first_child().unwrap())?;
-                let right = self.eval(env, &node.last_child().unwrap())?;
+                let rhs = node.last_child().unwrap();
+                let gate = matches!(op.kind(), Kind::Amp | Kind::Pipe | Kind::Implies);
+                match (&left, op.kind()) {
+                    (Value::Bool(false), Kind::Amp) => return Ok(Value::Bool(false)),
+                    (Value::Bool(false), Kind::Implies) if self.demand == super::Demand::Law => (),
+                    (Value::Bool(true), Kind::Pipe) | (Value::Bool(false), Kind::Implies) => {
+                        return Ok(Value::Bool(true));
+                    }
+                    _ => (),
+                }
+                let right = if op.kind() == Kind::In {
+                    self.domain_arg(env, &rhs)?
+                } else if gate && matches!(left, Value::Residual(_)) {
+                    self.branch(env, &rhs)?
+                } else {
+                    self.eval(env, &rhs)?
+                };
+                if (matches!(
+                    op.kind(),
+                    Kind::In
+                        | Kind::Range
+                        | Kind::At
+                        | Kind::Implies
+                        | Kind::Star
+                        | Kind::Slash
+                        | Kind::Caret
+                        | Kind::Plus
+                ) || matches!(left, Value::Residual(_) | Value::Exact(_) | Value::Fixed(_))
+                    || matches!(
+                        right,
+                        Value::Residual(_) | Value::Exact(_) | Value::Fixed(_)
+                    )
+                    || (matches!(left, Value::Integer(_)) && matches!(right, Value::Integer(_)))
+                    || (matches!(left, Value::Bool(_)) && gate)
+                    || (op.kind() == Kind::Compare && !matches!(op.text(), "==" | "!=")))
+                    && let Some(operation) = crate::exact::binary(op.text())
+                {
+                    return self.math_op(env, node, operation, &[left, right]);
+                }
                 let invalid = || {
                     self.error(
                         env,
@@ -171,15 +220,12 @@ impl Engine<'_> {
                         ),
                     )
                 };
-                if op.kind() == Kind::Plus
-                    && let (Value::Integer(a), Value::Integer(b)) = (&left, &right)
-                {
-                    return a
-                        .checked_add(*b)
-                        .map(Value::Integer)
-                        .ok_or_else(|| self.error(env, node, "P001", "integer overflow"));
-                }
                 if op.kind() == Kind::Compare && matches!(op.text(), "==" | "!=") {
+                    if matches!(left, Value::Function(..) | Value::Partial(_))
+                        && matches!(right, Value::Function(..) | Value::Partial(_))
+                    {
+                        return self.finite_equality(env, node, &left, &right, op.text() == "==");
+                    }
                     return Ok(Value::Bool(same(&left, &right) == (op.text() == "==")));
                 }
                 let operator = match op.kind() {

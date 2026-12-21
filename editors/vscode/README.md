@@ -55,6 +55,16 @@ Only open local `.rdfx` and `.ttl` buffers supply graph data. Closing or
 editing a dependency recomputes diagnostics. There is no disk or network
 fallback. See [contracts and diagnostic codes](../../docs/reasoning.md).
 
+## Inspect reductions and proofs
+
+The same opt-in setting enables computation hovers. Open
+[reduction.rdfx](../../examples/math/reduction.rdfx) and hover `partial`
+for the free slot or `reduce` for the multiplication and reuse count.
+Change `x: 3` to `x: 4` to see `18 + ?y` change to `32 + ?y`. Hover `unsafe`
+for the zero counterexample. [Closure](../../examples/queries/closure.rdfx)
+shows inferred edge evidence for successive rounds. See the
+[solver guide](../../docs/solving.md) for the result statuses.
+
 The [headless test](extension.test.js) checks the language registration and
 sends a formatting request through the configured server command. It runs
 without a GUI and accepts an absolute binary path in `RDFX_BIN`.

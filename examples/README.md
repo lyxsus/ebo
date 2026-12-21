@@ -20,7 +20,7 @@ uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. `solve` and `batch` remain on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. `batch` remains on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
@@ -77,7 +77,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 - [Review](review.rdfx) and [expression sampler](expressions.rdfx) show the surface language.
 - [Library](queries/library.rdfx) exports reusable patterns to [shortlist](queries/shortlist.rdfx) and [witnesses](queries/witnesses.rdfx) through a local module binding.
 - [Hints](queries/hints.rdfx) removes Cy's type evidence. It returns four candidates with one unmet promise and three filtered matches. The command exits 1 with E004.
-- [What if](queries/what-if.rdfx) compares immutable graph versions. [Recursion](queries/recursion.rdfx) isolates a disconnected self-loop.
+- [What if](queries/what-if.rdfx) compares immutable graph versions. [Recursion](queries/recursion.rdfx) isolates a disconnected self-loop. [Closure](queries/closure.rdfx) follows RDFS-derived edges and solves a capacity constraint.
 - [Remote dependency](queries/remote.rdfx) exercises offline parsing and a missing-module diagnostic.
 
 ### OWL, SHACL and types
@@ -99,6 +99,7 @@ Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or
 
 - [Open questions](math/open.rdfx) solves for a threshold. [Reduction](math/reduction.rdfx) resumes a shared partial expression.
 - [Domains](math/domains.rdfx) varies the meaning of a scalar equation. [Matrix](math/matrix.rdfx) yields one answer, infinitely many or none.
+- [Constraints](math/constraints.rdfx) runs a typed equation both ways, swaps free variables and checks integer divisibility. [Search](math/search.rdfx) retries an exhausted request and restricts an unsupported cubic to a finite range. Run it in inspection mode.
 - [Contraction](math/contraction.rdfx) changes the algebra and retains the work axis long enough to count distinct works.
 - [Adjoint](math/adjoint.rdfx) separates transposition, adjunction and inversion.
 - [Logic](math/logic.rdfx) derives implication in a finite model. [Binders](math/binders.rdfx) checks what a serializer must preserve.
@@ -108,6 +109,7 @@ Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or
 - [Replacement](compiler/replacement.rdfx) finds an edit that distinguishes two currently valid records.
 - [Observations](compiler/observations.rdfx) derives state counts and linear dimensions from the operations a consumer may perform.
 - [Reuse](compiler/reuse.rdfx) preserves the keys and changes the private witnesses. [Certainty](queries/certain.rdfx) shows why projecting a witness before comparing cases matters.
+- [Guarded cancellation](compiler/guarded.rdfx) proves a law, applies it once, and discharges its remaining obligations in `why(answer)`.
 - [Laws](compiler/laws.rdfx) separates claims from evidence. [Placement](compiler/placement.rdfx) compares two contraction orders.
 - [Processes](compiler/processes.rdfx) tests whether measurement changes an ideal circuit. This is a future boundary case.
 

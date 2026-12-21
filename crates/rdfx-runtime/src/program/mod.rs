@@ -1,6 +1,7 @@
 //! Demand-driven evaluation of linked modules. A session owns its instances,
 //! lexical environments and graph revisions. Only the entry has observations.
 mod calls;
+mod computation;
 pub(crate) use calls::builtin_signature;
 mod expr;
 mod names;
@@ -37,6 +38,18 @@ pub enum Value {
     Vocabulary(Iri),
     String(String),
     Integer(i64),
+    Exact(crate::exact::Atom),
+    Residual(crate::exact::Expr),
+    Solution(Rc<crate::exact::Solution>),
+    Fixed(Rc<crate::exact::Fixed>),
+    Claim(Rc<crate::exact::Claim>),
+    Proof(crate::exact::Proof),
+    Rule(crate::exact::Rule),
+    Partial(Rc<Partial>),
+    Calculation {
+        subject: Rc<Value>,
+        reductions: Vec<Rc<crate::exact::Reduction>>,
+    },
     Bool(bool),
     List(Vec<Value>),
     Module(Instance),
@@ -70,6 +83,15 @@ impl Value {
             Self::Vocabulary(_) => "vocabulary",
             Self::String(_) => "string",
             Self::Integer(_) => "integer",
+            Self::Exact(a) => a.kind(),
+            Self::Residual(_) => "residual",
+            Self::Solution(_) => "solution",
+            Self::Fixed(_) => "fixed point",
+            Self::Claim(_) => "claim",
+            Self::Proof(_) => "proof",
+            Self::Rule(_) => "rule",
+            Self::Partial(_) => "function",
+            Self::Calculation { .. } => "explanation",
             Self::Bool(_) => "boolean",
             Self::List(_) => "list",
             Self::Module(_) => "module",
@@ -103,15 +125,42 @@ impl Value {
             }
             Self::Bool(b) => Some(oxrdf::Term::Literal((*b).into()).into()),
             Self::Integer(i) => Some(oxrdf::Term::Literal((*i).into()).into()),
+            Self::Exact(crate::exact::Atom::Num(n)) if n.is_integer() => Some(
+                oxrdf::Term::Literal(oxrdf::Literal::new_typed_literal(
+                    n.to_string(),
+                    oxrdf::vocab::xsd::INTEGER,
+                ))
+                .into(),
+            ),
             _ => None,
         }
     }
 }
 
+#[derive(Clone)]
+pub struct Partial {
+    frame: Env,
+    binding: BindingId,
+    group: usize,
+}
+
 pub struct Report {
+    pub reductions: Vec<Rc<crate::exact::Reduction>>,
     pub checks: Vec<crate::types::Check>,
     pub values: Vec<(String, Value)>,
     pub observations: Vec<Value>,
+}
+
+#[derive(Copy, Clone, Default, PartialEq, Eq)]
+enum Demand {
+    #[default]
+    Value,
+    // Retain direct arithmetic so reduction can expose every step.
+    Trace,
+    // Preserve arithmetic failure as part of an inspectable solver goal.
+    Goal,
+    // Keep the antecedent so vacuous laws cannot pass as proofs.
+    Law,
 }
 
 #[derive(Default, Clone)]
@@ -124,6 +173,7 @@ struct Env {
 // may reach a cached declaration through several aliases or in checked mode.
 #[derive(Default)]
 struct Evidence {
+    reductions: BTreeMap<usize, Rc<crate::exact::Reduction>>,
     checks: BTreeMap<usize, Rc<crate::types::Check>>,
     failure: Option<Rc<Problem>>,
 }
@@ -135,6 +185,11 @@ impl Evidence {
                 return Err(err.as_ref().clone());
             }
             self.failure.get_or_insert_with(|| err.clone());
+        }
+        for (&id, reduction) in &source.reductions {
+            self.reductions
+                .entry(id)
+                .or_insert_with(|| reduction.clone());
         }
         for (&id, check) in &source.checks {
             self.checks.entry(id).or_insert_with(|| check.clone());
@@ -164,6 +219,9 @@ pub struct Engine<'p> {
     next_check: usize,
     depth: usize,
     strict: bool,
+    // Pure arithmetic inside an unresolved branch must stay suspended.
+    suspended: usize,
+    demand: Demand,
 }
 
 impl<'p> Engine<'p> {
@@ -180,6 +238,8 @@ impl<'p> Engine<'p> {
             next_check: 0,
             depth: 0,
             strict: false,
+            suspended: 0,
+            demand: Demand::Value,
         }
     }
 
@@ -256,6 +316,7 @@ impl<'p> Engine<'p> {
     pub fn run(&mut self, select: Option<&str>) -> Result<Report> {
         self.evidence = Evidence::default();
         let mut report = Report {
+            reductions: Vec::new(),
             checks: Vec::new(),
             values: Vec::new(),
             observations: Vec::new(),
@@ -263,6 +324,7 @@ impl<'p> Engine<'p> {
         if let Some(name) = select {
             report.values.push((name.into(), self.select(name)?));
             report.checks = self.evidence.report();
+            report.reductions = self.evidence.reductions.values().cloned().collect();
             return Ok(report);
         }
         let env = Env::default();
@@ -288,6 +350,7 @@ impl<'p> Engine<'p> {
                 .push(self.graph(&env, &entry.parse.root())?);
         }
         report.checks = self.evidence.report();
+        report.reductions = self.evidence.reductions.values().cloned().collect();
         Ok(report)
     }
 

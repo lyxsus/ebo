@@ -1,0 +1,537 @@
+//! Bridge the lexical RDFx evaluator and the pure reduction and solver kernel.
+//! Every symbolic argument is already scoped. No solver resolves a name or
+//! obtains host authority when replaying a residual.
+mod contracts;
+mod finite;
+mod graph;
+mod pattern;
+
+use super::{Demand, Engine, Env, Value, calls::Args};
+use crate::exact::{self, Atom, Claim, Domain, Expr, Matrix, Op, Reduction};
+use num_traits::ToPrimitive;
+use rdfx_modules::{Problem, Result};
+use rdfx_syntax::{Kind, Node};
+use std::{collections::BTreeMap, rc::Rc};
+
+pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
+    Some(match name {
+        "solve" | "witness" | "least" => (1, &["budget"]),
+        "reduce" | "substitute" | "matrix" | "vec" | "prove" | "max" | "singleton" | "signbit"
+        | "GF" | "count" => (1, &[]),
+        "at" | "dropRows" | "forall" | "orient" | "simplify" | "union" => (2, &[]),
+        "if" | "successors" | "objects" => (3, &[]),
+        _ => return None,
+    })
+}
+
+impl Value {
+    pub(super) fn from_atom(v: Atom) -> Self {
+        match v {
+            Atom::Num(ref n)
+                if n.is_integer()
+                    && let Some(i) = n.numer().to_i64() =>
+            {
+                Self::Integer(i)
+            }
+            Atom::Bool(b) => Self::Bool(b),
+            Atom::Term(crate::Ground::Iri(i)) => Self::Iri(i),
+            Atom::Term(t) => Self::Term(t),
+            Atom::List(xs) => Self::List(xs.into_iter().map(Self::from_atom).collect()),
+            v => Self::Exact(v),
+        }
+    }
+    fn from_expr(e: Expr) -> Self {
+        match e.value() {
+            Some(a) => Self::from_atom(a.clone()),
+            None => Self::Residual(e),
+        }
+    }
+    fn atom(&self) -> Option<Atom> {
+        match self {
+            Self::Exact(a) => Some(a.clone()),
+            Self::Bool(b) => Some(Atom::Bool(*b)),
+            Self::Integer(n) => Some(Atom::Num(exact::integer(*n))),
+            Self::Fixed(s) => Some(Atom::Set(s.values.clone())),
+            Self::List(xs) => xs
+                .iter()
+                .map(Self::atom)
+                .collect::<Option<_>>()
+                .map(Atom::List),
+            _ => self.as_ground().map(Atom::Term),
+        }
+    }
+}
+
+impl Engine<'_> {
+    pub(super) fn math_error(&self, env: &Env, n: &Node, e: exact::Error) -> Problem {
+        self.error(env, n, e.code(), e.message)
+    }
+
+    fn expression_value(&self, env: &Env, n: &Node, v: &Value) -> Result<Expr> {
+        match v {
+            Value::Residual(x) => Ok(x.clone()),
+            Value::List(xs) => {
+                if let Some(values) = v.atom() {
+                    return Ok(Expr::constant(values));
+                }
+                let elements = xs
+                    .iter()
+                    .map(|x| self.expression_value(env, n, x))
+                    .collect::<Result<_>>()?;
+                Expr::new(Op::List, elements, self.site(env, n))
+                    .map_err(|e| self.math_error(env, n, e))
+            }
+            _ => v.atom().map(Expr::constant).ok_or_else(|| {
+                self.error(
+                    env,
+                    n,
+                    "K001",
+                    format!("expected a pure expression, got {}", v.kind()),
+                )
+            }),
+        }
+    }
+
+    fn atom_arg(&mut self, env: &Env, n: &Node) -> Result<Atom> {
+        let v = self.eval(env, n)?;
+        v.atom().ok_or_else(|| {
+            self.error(
+                env,
+                n,
+                "K001",
+                format!("expected a closed value, got {}", v.kind()),
+            )
+        })
+    }
+
+    fn demand(&mut self, env: &Env, node: &Node, demand: Demand) -> Result<Value> {
+        let saved = std::mem::replace(&mut self.demand, demand);
+        let r = self.eval(env, node);
+        self.demand = saved;
+        r
+    }
+    pub(super) fn suspend(&mut self, env: &Env, n: &Node) -> Result<Value> {
+        self.suspended += 1;
+        let r = self.eval(env, n);
+        self.suspended -= 1;
+        r
+    }
+
+    /// Compile only the pure fragment under an unknown guard. An effect
+    /// stays at its source site. It can neither run speculatively nor be
+    /// smuggled into the solver through an apparently pure branch.
+    pub(super) fn branch(&mut self, env: &Env, n: &Node) -> Result<Value> {
+        let saved = std::mem::take(&mut self.evidence);
+        let result = self.suspend(env, n);
+        let evidence = std::mem::replace(&mut self.evidence, saved);
+        use exact::Failure;
+        let (failure, reason) = match result {
+            Err(e)
+                if matches!(
+                    e.code,
+                    "K001" | "K002" | "K003" | "K004" | "K005" | "T001" | "T002"
+                ) =>
+            {
+                (
+                    match e.code {
+                        "K001" => Failure::Invalid,
+                        "K002" => Failure::Undefined,
+                        "K003" => Failure::Unsupported,
+                        "K004" => Failure::Exhausted,
+                        _ => Failure::Obligation,
+                    },
+                    e.message,
+                )
+            }
+            Err(e) => return Err(e),
+            Ok(v) if evidence.failure.is_none() && self.expression_value(env, n, &v).is_ok() => {
+                self.evidence.include(&evidence, self.strict)?;
+                return Ok(v);
+            }
+            Ok(v) => (
+                Failure::Unsupported,
+                format!(
+                    "resolve the guard before demanding this {} in a pure residual",
+                    v.kind()
+                ),
+            ),
+        };
+        let blocked = Op::Blocked {
+            failure,
+            source: n.text().to_string(),
+            reason,
+        };
+        Ok(Value::Residual(Expr::leaf(blocked, self.site(env, n))))
+    }
+
+    pub(super) fn math_op(&self, env: &Env, n: &Node, op: Op, values: &[Value]) -> Result<Value> {
+        let args = values
+            .iter()
+            .map(|v| self.expression_value(env, n, v))
+            .collect::<Result<Vec<_>>>()?;
+        let ready = args.iter().all(|a| a.value().is_some());
+        let e = Expr::new(op, args, self.site(env, n)).map_err(|e| self.math_error(env, n, e))?;
+        if ready
+            && !(self.demand == Demand::Law && e.op() == &Op::Implies)
+            && !(self.demand == Demand::Trace
+                && matches!(
+                    e.op(),
+                    Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Neg | Op::Pos
+                ))
+        {
+            match e.fold() {
+                Ok(v) => return Ok(Value::from_expr(v)),
+                Err(error) if self.suspended == 0 && self.demand != Demand::Goal => {
+                    return Err(self.math_error(env, n, error));
+                }
+                Err(_) => (),
+            }
+        }
+        Ok(Value::Residual(e))
+    }
+    pub(super) fn domain_arg(&mut self, env: &Env, n: &Node) -> Result<Value> {
+        let first = n.first_token().unwrap();
+        if n.kind() == Kind::Reference
+            && !self
+                .program
+                .module(self.module_of(env.instance))
+                .locals
+                .contains_key(first.text())
+            && !env.locals.contains_key(first.text())
+            && let Some(d) = Domain::named(first.text())
+        {
+            return Ok(Value::Exact(Atom::Domain(d)));
+        }
+        self.eval(env, n)
+    }
+    fn budget(&mut self, env: &Env, args: &Args) -> Result<usize> {
+        let Some(arg) = args.named.get("budget") else {
+            return Ok(exact::DEFAULT_BUDGET);
+        };
+        let n = self
+            .atom_arg(env, arg)?
+            .index()
+            .map_err(|e| self.math_error(env, arg, e))?;
+        if n > exact::MAX_BUDGET {
+            return Err(self.error(
+                env,
+                arg,
+                "K001",
+                format!("maximum budget is {}", exact::MAX_BUDGET),
+            ));
+        }
+        Ok(n)
+    }
+    pub(super) fn explained(&mut self, env: &Env, n: &Node) -> Result<(Value, Vec<Rc<Reduction>>)> {
+        let prior = std::mem::take(&mut self.evidence);
+        let value = self.demand(env, n, Demand::Trace).and_then(|value| {
+            if let Value::Residual(e) = value {
+                let reduction = e
+                    .reduce(BTreeMap::new())
+                    .map_err(|err| self.math_error(env, n, err))?;
+                Ok(self.record(env, n, reduction))
+            } else {
+                Ok(value)
+            }
+        });
+        let current = std::mem::replace(&mut self.evidence, prior);
+        self.evidence.include(&current, self.strict)?;
+        Ok((value?, current.reductions.into_values().collect()))
+    }
+
+    fn record(&mut self, env: &Env, node: &Node, mut r: Reduction) -> Value {
+        r.site = self.site(env, node);
+        let out = Value::from_expr(r.result.clone());
+        self.evidence.reductions.insert(self.next_check, Rc::new(r));
+        self.next_check += 1;
+        out
+    }
+
+    fn reduce_call(&mut self, env: &Env, node: &Node, args: &Args) -> Result<Value> {
+        let n = &args.positional[0];
+        let v = self.demand(env, n, Demand::Trace)?;
+        let input = match &v {
+            Value::Solution(s) if !s.status.resolved() => s.goal.clone(),
+            _ => self.expression_value(env, n, &v)?,
+        };
+        let mut bindings = BTreeMap::new();
+        let free = input.variables();
+        for (label, arg) in &args.named {
+            let name = format!("?{label}");
+            if !free.contains(&name) {
+                return Err(self.error(
+                    env,
+                    arg,
+                    "K001",
+                    format!("unused binding {name} in {input}"),
+                ));
+            }
+            bindings.insert(name, self.atom_arg(env, arg)?);
+        }
+        if self.suspended > 0 {
+            // A nested reduce in a conditional contributes substitutions
+            // only. Demand its arithmetic when the outer guard is known.
+            let values = bindings
+                .into_iter()
+                .map(|(name, v)| (name, Expr::constant(v)))
+                .collect();
+            let e = input
+                .replace(&values)
+                .map_err(|e| self.math_error(env, node, e))?;
+            return Ok(Value::from_expr(e));
+        }
+        let r = input
+            .reduce(bindings)
+            .map_err(|e| self.math_error(env, node, e))?;
+        Ok(self.record(env, node, r))
+    }
+
+    fn solve_call(&mut self, env: &Env, node: &Node, args: &Args, first: bool) -> Result<Value> {
+        if self.suspended > 0 {
+            return Err(self.error(
+                env,
+                node,
+                "K003",
+                "select a branch before requesting a solver observation",
+            ));
+        }
+        let limit = self.budget(env, args)?;
+        let n = &args.positional[0];
+        let value = self.demand(env, n, Demand::Goal)?;
+        let goal = match &value {
+            Value::Solution(old) => old.goal.clone(),
+            v => self.expression_value(env, n, v)?,
+        };
+        let mut s = goal
+            .solve(limit, first)
+            .map_err(|e| self.math_error(env, node, e))?;
+        s.site = self.site(env, node);
+        if let Some(obstacle) = s.obstruction() {
+            self.unmet(self.math_error(env, node, obstacle))?
+        }
+        Ok(Value::Solution(Rc::new(s)))
+    }
+    fn conditional(&mut self, env: &Env, n: &Node, args: &[Node]) -> Result<Value> {
+        match self.eval(env, &args[0])? {
+            Value::Bool(b) => self.eval(env, &args[if b { 1 } else { 2 }]),
+            g @ Value::Residual(_) => {
+                let saved = std::mem::replace(&mut self.demand, Demand::Trace);
+                let branches = self
+                    .branch(env, &args[1])
+                    .and_then(|a| self.branch(env, &args[2]).map(|b| (a, b)));
+                self.demand = saved;
+                let (a, b) = branches?;
+                self.math_op(env, n, Op::If, &[g, a, b])
+            }
+            _ => Err(self.error(env, &args[0], "K001", "if expects a Boolean condition")),
+        }
+    }
+
+    fn quantify(&mut self, env: &Env, n: &Node, args: &[Node]) -> Result<Value> {
+        if args[1].kind() != Kind::Lambda {
+            return Err(self.error(
+                env,
+                &args[1],
+                "K001",
+                "forall expects a single-argument lambda",
+            ));
+        }
+        let x = args[1].first_token().unwrap().text().to_owned();
+        let body = args[1].first_child().unwrap();
+        let mut frame = env.clone();
+        match self.domain_arg(env, &args[0])? {
+            Value::Exact(Atom::Domain(d)) => {
+                frame.locals.insert(
+                    x.clone(),
+                    Value::Residual(Expr::variable(&x, self.site(env, &args[1]))),
+                );
+                self.suspended += 1;
+                let value = self.demand(&frame, &body, Demand::Law);
+                self.suspended -= 1;
+                let value = value?;
+                let goal = self.expression_value(env, &body, &value)?;
+                Ok(Value::Claim(Rc::new(Claim::check(
+                    d,
+                    x,
+                    goal,
+                    self.site(env, n),
+                ))))
+            }
+            Value::List(values) => {
+                for v in values {
+                    frame.locals.insert(x.clone(), v);
+                    match self.eval(&frame, &body)? {
+                        Value::Bool(true) => (),
+                        Value::Bool(false) => return Ok(Value::Bool(false)),
+                        _ => {
+                            return Err(self.error(
+                                env,
+                                &body,
+                                "K001",
+                                "a finite predicate must return Bool",
+                            ));
+                        }
+                    }
+                }
+                Ok(Value::Bool(true))
+            }
+            _ => Err(self.error(
+                env,
+                n,
+                "K001",
+                "forall requires an arithmetic domain or list",
+            )),
+        }
+    }
+
+    pub(super) fn computation(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        name: &str,
+        args: &Args,
+    ) -> Result<Value> {
+        let pos = &args.positional;
+        let program = self.program;
+        let owner = self.module_of(env.instance);
+        let err = |msg: &str| program.error(owner, node, "K001", msg);
+        match name {
+            "if" => self.conditional(env, node, pos),
+            "reduce" => self.reduce_call(env, node, args),
+            "substitute" => self.substitution(env, node, args),
+            "solve" | "witness" => self.solve_call(env, node, args, name == "witness"),
+            "forall" => self.quantify(env, node, pos),
+            "least" | "successors" | "singleton" | "objects" | "count" => {
+                self.set_operation(env, node, name, args)
+            }
+            "prove" => {
+                let Value::Claim(claim) = self.eval(env, &pos[0])? else {
+                    return Err(self.error(
+                        env,
+                        &pos[0],
+                        "K005",
+                        "only a checked universal claim can supply proof",
+                    ));
+                };
+                claim
+                    .prove()
+                    .map(Value::Proof)
+                    .map_err(|e| self.math_error(env, node, e))
+            }
+            "orient" => {
+                let Value::Proof(proof) = self.eval(env, &pos[0])? else {
+                    return Err(self.error(
+                        env,
+                        &pos[0],
+                        "K005",
+                        "orient requires proof from prove(law)",
+                    ));
+                };
+                let reverse = match (pos[1].kind(), pos[1].first_token().unwrap().text()) {
+                    (Kind::Reference, "forward") => false,
+                    (Kind::Reference, "backward") => true,
+                    _ => return Err(err("direction must be forward or backward")),
+                };
+                proof
+                    .orient(reverse)
+                    .map(Value::Rule)
+                    .map_err(|e| self.math_error(env, node, e))
+            }
+            "simplify" => {
+                let Value::Rule(rule) = self.eval(env, &pos[1])? else {
+                    return Err(self.error(
+                        env,
+                        &pos[1],
+                        "K005",
+                        "simplify requires an oriented, proven equality",
+                    ));
+                };
+                let v = self.demand(env, &pos[0], Demand::Trace)?;
+                let input = self.expression_value(env, &pos[0], &v)?;
+                let result = rule
+                    .apply(&input)
+                    .map_err(|e| self.math_error(env, node, e))?;
+                let claim = rule.proof().claim();
+                let step = exact::Step {
+                    id: 0,
+                    operation: format!(
+                        "rewrite by {} over {} at {}",
+                        claim.body, claim.domain, claim.site
+                    ),
+                    site: self.site(env, node),
+                    inputs: vec![],
+                    value: result.to_string(),
+                    reused: 0,
+                    also_at: vec![],
+                };
+                Ok(self.record(
+                    env,
+                    node,
+                    Reduction {
+                        input,
+                        result,
+                        steps: vec![step],
+                        bindings: BTreeMap::new(),
+                        site: String::new(),
+                        root: 0,
+                    },
+                ))
+            }
+            "matrix" => {
+                let value = self.atom_arg(env, &pos[0])?;
+                let row = |v: &Atom| {
+                    let Atom::List(xs) = v else {
+                        return Err(err("expected a list of exact entries"));
+                    };
+                    xs.iter()
+                        .map(|x| {
+                            x.number()
+                                .cloned()
+                                .map_err(|e| self.math_error(env, node, e))
+                        })
+                        .collect::<Result<Vec<_>>>()
+                };
+                let Atom::List(rows) = value else {
+                    return Err(err("matrix expects a list of rows"));
+                };
+                let m = Matrix::new(rows.iter().map(row).collect::<Result<_>>()?)
+                    .map_err(|e| self.math_error(env, node, e))?;
+                Ok(Value::Exact(Atom::Matrix(Rc::new(m))))
+            }
+            "dropRows" => {
+                let Atom::Matrix(m) = self.atom_arg(env, &pos[0])? else {
+                    return Err(err("dropRows expects a matrix"));
+                };
+                let n = self
+                    .atom_arg(env, &pos[1])?
+                    .index()
+                    .map_err(|e| self.math_error(env, node, e))?;
+                let out = m.drop_rows(n).map_err(|e| self.math_error(env, node, e))?;
+                Ok(Value::Exact(Atom::Matrix(Rc::new(out))))
+            }
+            "GF" => {
+                let a = self.atom_arg(env, &pos[0])?;
+                let d = a
+                    .number()
+                    .and_then(Domain::finite)
+                    .map_err(|e| self.math_error(env, node, e))?;
+                Ok(Value::Exact(Atom::Domain(d)))
+            }
+            _ => {
+                let op = match name {
+                    "signbit" => Op::Sign,
+                    "vec" => Op::Vector,
+                    "union" => Op::Union,
+                    "max" => Op::Max,
+                    "at" => Op::At,
+                    _ => unreachable!(),
+                };
+                let values = pos
+                    .iter()
+                    .map(|x| self.eval(env, x))
+                    .collect::<Result<Vec<_>>>()?;
+                self.math_op(env, node, op, &values)
+            }
+        }
+    }
+}

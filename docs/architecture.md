@@ -14,7 +14,7 @@ requires it. Keep the language implementation in this repository.
 | [rdfx-modules](../crates/rdfx-modules/src/lib.rs) | Source digests, lexical scopes, export propagation, origins and navigation | [Link tests](../crates/rdfx-modules/tests/link.rs) |
 | [rdfx-data](../crates/rdfx-data/src/lib.rs) | Dataset lowering, graph catalogue, blank scope, serialization and isomorphism | [Data tests](../crates/rdfx-data/tests/data.rs) |
 | [rdfx-analysis](../crates/rdfx-analysis/src/lib.rs) | Immutable file snapshots, cached parses, requests and datasets, outlines, lints and position conversion | [Database tests](../crates/rdfx-analysis/tests/database.rs) |
-| [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph views, patterns, typed matches, inference, policy evidence and module instances | [Review](../crates/rdfx-runtime/tests/review.rs), [modules](../crates/rdfx-runtime/tests/modules.rs) and [reasoning](../crates/rdfx-runtime/tests/reasoning.rs) |
+| [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph views, patterns, typed matches, inference, policy evidence, module instances and exact constraints | [Review](../crates/rdfx-runtime/tests/review.rs), [modules](../crates/rdfx-runtime/tests/modules.rs) and [reasoning](../crates/rdfx-runtime/tests/reasoning.rs), [solving](../crates/rdfx-runtime/tests/solving.rs) |
 | [rdfx-lsp](../crates/rdfx-lsp/src/lib.rs) | Open-buffer navigation, diagnostics, document symbols and formatting | [Protocol test](../crates/rdfx-cli/tests/lsp.rs) |
 | [rdfx-cli](../crates/rdfx-cli/src/main.rs) | Project roots, local and pinned HTTPS imports, graph input, diagnostics and output | [CLI](../crates/rdfx-cli/tests/run.rs) and [module tests](../crates/rdfx-cli/tests/modules.rs) |
 
@@ -121,6 +121,32 @@ Graph edits rebuild the closure. Canonical IRI projection uses another
 index over the same evidence. Validation keeps a separate shapes arena
 so each result can explain both the rule it checks and the observed
 data. Read the [M4 guide](reasoning.md) for profiles, budgets and diagnostics.
+
+## M5 exact expressions
+
+The [program evaluator](../crates/rdfx-runtime/src/program/computation.rs)
+resolves scopes, curried functions, contracts and graph operations. It hands
+an immutable expression to the [exact kernel](../crates/rdfx-runtime/src/exact/mod.rs).
+Only the caller can supply a graph or module reader. Recursive operations
+capture a fixed relation with supporting RDF traces. The kernel cannot
+reopen the source or silently choose another graph.
+
+`Expr` shares immutable nodes. A reduction memoizes by node identity under
+one substitution and arithmetic policy. The explanation trace also
+identifies repeated pure arithmetic on identical inputs. The trace stores
+source sites, dependencies and additional occurrences. A later reduction
+starts from the folded result. The engine retains traces with the binding
+that demanded them, even on a cache hit.
+
+The [solver](../crates/rdfx-runtime/src/exact/solve/mod.rs) lowers scalar
+contracts, propagates known coordinates and dispatches on the remaining
+expression. It uses arbitrary-precision integers and normalized fractions
+from `num-bigint` and `num-rational`, with `num-integer` and `num-traits`
+for exact conversions, divisibility and basis changes. It replays explicit
+answers on the original goal. Linear systems also replay row operations.
+The [proof checker](../crates/rdfx-runtime/src/exact/proof.rs) alone can
+issue the proof carried by a directed rule. Read the [execution guide](solving.md)
+for obligations, limits and failure states.
 
 ## Editor access
 

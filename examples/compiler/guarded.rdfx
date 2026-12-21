@@ -1,0 +1,11 @@
+# Cancellation is safe only away from the pole.
+ratio(x) = (x * x - 1) / (x - 1).
+unsafe = forall(Rational, x => ratio(x) == x + 1).
+safe = forall(Rational, x => (x != 1) implies (ratio(x) == x + 1)).
+inconsistent = forall(Int, x => (x > 1 & x < 2) implies (x == 0)).
+rule = orient(prove(safe), forward).
+pending = simplify(ratio(?n), rule).
+answer = reduce(pending, n: 3).
+why(answer).
+# Expect a counterexample at 1, a proof with a guard, and inconsistent assumptions.
+# The pending expression still requires a rational n distinct from 1.

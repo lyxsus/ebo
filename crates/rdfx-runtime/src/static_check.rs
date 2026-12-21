@@ -236,16 +236,23 @@ impl Checker<'_> {
         match n.kind() {
             Kind::Group => self.kind(m, &n.first_child().unwrap(), args),
             Kind::Literal if n.first_child().is_none() => match t.kind() {
-                Kind::Number if t.text().parse::<i64>().is_ok() => "Int",
+                Kind::Number if !t.text().contains(['.', 'e', 'E']) => "Int",
                 Kind::Bool => "Bool",
                 Kind::StringLit => "String",
                 _ => "Term",
             },
             Kind::Literal | Kind::Triple => "Term",
             Kind::Graph => "Graph",
+            Kind::Pattern
+                if n.children()
+                    .any(|c| !matches!(c.kind(), Kind::Fact | Kind::Output)) =>
+            {
+                "Constraint"
+            }
             Kind::Pattern => "Pattern",
             Kind::Structure => "Type",
             Kind::List => "List",
+            Kind::Reference if t.kind() == Kind::Var => UNKNOWN,
             Kind::Reference => {
                 let name = t.text();
                 if let Some(k) = args.get(name) {
@@ -269,9 +276,24 @@ impl Checker<'_> {
             Kind::Binary => {
                 let op = operator(n);
                 match op.kind() {
-                    Kind::Compare | Kind::Implies => "Bool",
+                    Kind::Compare | Kind::Implies | Kind::In => "Bool",
+                    Kind::Range => "Interval",
+                    Kind::Star | Kind::Plus | Kind::Slash | Kind::Caret => {
+                        let kinds = n
+                            .children()
+                            .map(|p| self.kind(m, &p, args))
+                            .collect::<Vec<_>>();
+                        if kinds.iter().all(|k| *k == "Int")
+                            && matches!(op.kind(), Kind::Star | Kind::Plus)
+                        {
+                            "Int"
+                        } else if kinds.iter().all(|k| matches!(*k, "Int" | "Rational")) {
+                            "Rational"
+                        } else {
+                            UNKNOWN
+                        }
+                    }
                     Kind::Arrow => "Type",
-                    Kind::Plus => "Int",
                     Kind::Pipe | Kind::Amp
                         if n.children()
                             .any(|p| self.primitive(m, &ungroup(p), args).is_some()) =>
@@ -302,6 +324,19 @@ impl Checker<'_> {
                 match t.text() {
                     "snapshot" | "materialize" | "remove" | "canonicalize" => "Snapshot",
                     "validate" => "Validation",
+                    "solve" | "witness" => "Solution",
+                    "forall" => match n.children().nth(1).map(ungroup) {
+                        Some(domain) if domain.kind() == Kind::List => "Bool",
+                        Some(domain) if self.primitive(m, &domain, args).is_some() => "Claim",
+                        _ => UNKNOWN,
+                    },
+                    "least" | "successors" | "union" | "singleton" | "objects" => "Set",
+                    "matrix" | "dropRows" => "Matrix",
+                    "vec" => "Vector",
+                    "prove" => "Proof",
+                    "orient" => "Rule",
+                    "signbit" => "Bool",
+                    "count" => "Int",
                     "conforms" | "isomorphic" | "sameInstance" | "equivalent" => "Bool",
                     "load" | "reportGraph" | "asserted" => "Graph",
                     "concat" => "String",
@@ -337,7 +372,7 @@ impl Checker<'_> {
             }
             if n.kind() == Kind::Binary && operator(&n).kind() == Kind::Plus {
                 for child in n.children() {
-                    self.require(owner, &child, args, "+", &["Int"]);
+                    self.require(owner, &child, args, "+", &["Int", "Rational"]);
                 }
             }
             if n.kind() != Kind::Call || n.first_child().unwrap().kind() != Kind::Reference {
@@ -420,6 +455,15 @@ impl Checker<'_> {
             );
         }
         let ty = self.annotation(m, ann, args);
+        if ty.kind() == Kind::Call
+            && ty.first_token().unwrap().text() == "Matrix"
+            && self.builtin(m, "Matrix", args)
+        {
+            if ty.children().count() != 4 {
+                self.diagnostic(m, &ty, "T003", "use Matrix(Rational, rows, columns)".into())
+            }
+            return;
+        }
         self.inspect_type(m, &ty, args);
     }
 
@@ -530,6 +574,9 @@ impl Checker<'_> {
                 continue;
             }
             let label = arg.first_token().unwrap();
+            if matches!(name, "solve" | "witness" | "least") && label.text() == "budget" {
+                self.require(m, &arg.first_child().unwrap(), args, "budget", &["Int"]);
+            }
             if !seen.insert(label.text().to_owned()) {
                 self.diagnostic(
                     m,
@@ -537,7 +584,9 @@ impl Checker<'_> {
                     "R003",
                     format!("duplicate argument {}", label.text()),
                 );
-            } else if !labels.contains(&label.text()) && !matches!(name, "why" | "whyNot") {
+            } else if !labels.contains(&label.text())
+                && !matches!(name, "why" | "whyNot" | "reduce" | "substitute")
+            {
                 self.diagnostic(
                     m,
                     &arg,
@@ -548,6 +597,9 @@ impl Checker<'_> {
         }
         let view: &[Sort] = &["Graph", "Snapshot"];
         let requirements: &[&[Sort]] = match name {
+            "solve" | "witness" => &[&["Bool", "Constraint", "Solution"]],
+            "matrix" | "vec" => &[&["List"]],
+            "dropRows" => &[&["Matrix"], &["Int", "Rational"]],
             "load" => &[&["String"]],
             "snapshot" | "materialize" => &[&["Graph"]],
             "asserted" | "canonicalize" => &[&["Snapshot"]],
@@ -576,6 +628,7 @@ impl Checker<'_> {
                 return;
             }
             "reportGraph" => &[&["Validation"]],
+            "why" if seen.is_empty() => return,
             "why" | "whyNot" => &[&["Rows"]],
             "isomorphic" => &[&["Graph"], &["Graph"]],
             "project" => &[&["Rows", "Pattern"]],
@@ -587,6 +640,16 @@ impl Checker<'_> {
     }
 
     fn compare_kinds(&mut self, m: ModuleId, n: &Node, actual: Sort, expected: Sort, name: &str) {
+        if (expected == "Rational" && actual == "Int")
+            || (expected == "Int" && actual == "Rational")
+        {
+            if expected == "Int" {
+                self.report
+                    .deferred
+                    .push((site(m, n), format!("{name} requires an integral value")))
+            }
+            return;
+        }
         if expected == "Type" && actual == "IRI" {
             // The annotation supplies a type context for this class or datatype IRI.
             return;

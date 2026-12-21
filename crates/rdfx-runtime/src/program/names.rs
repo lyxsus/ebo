@@ -31,11 +31,19 @@ impl Engine<'_> {
         }
         self.active.push(key);
         let parent = std::mem::take(&mut self.evidence);
+        // A caller's request to trace must not change the cached definition.
+        let demand = std::mem::take(&mut self.demand);
         let result = self.initialize(instance, id);
+        self.demand = demand;
         let evidence = std::mem::replace(&mut self.evidence, parent);
         self.active.pop();
         let value = result?.label(b.name.text());
         self.evidence.include(&evidence, self.strict)?;
+        if self.suspended > 0 && matches!(value, Value::Residual(_) | Value::Partial(_)) {
+            // A suspended definition may include an unevaluated error or read.
+            // It must not replace an ordinary later demand for the binding.
+            return Ok(value);
+        }
         self.cache.insert(
             key,
             super::Cached {
@@ -96,10 +104,10 @@ impl Engine<'_> {
             KindOfBinding::Function => Ok(Value::Function(instance, id)),
             KindOfBinding::Selective(_) => unreachable!("selective import has a forwarding edge"),
             KindOfBinding::Value => {
-                let value =
+                let mut value =
                     self.argument(&env, &b.body().unwrap(), &env, b.annotation().as_ref())?;
                 if let Some(ann) = b.annotation() {
-                    self.enforce(&env, &ann, &value, name)?;
+                    self.enforce(&env, &ann, &mut value, name)?;
                 }
                 Ok(value)
             }
@@ -278,6 +286,13 @@ impl Engine<'_> {
             v
         } else if let Some(id) = binding {
             self.force(env.instance, id)?
+        } else if !rdf
+            && !capture
+            && parts.peek().is_none()
+            && m.vocabulary("").is_none()
+            && let Some(d) = crate::exact::Domain::named(name)
+        {
+            Value::Exact(crate::exact::Atom::Domain(d))
         } else if capture {
             return Err(self.error(env, node, "R002", format!("unbound capture {base}")));
         } else if parts.peek().is_some() {
@@ -334,6 +349,12 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Term(a), v) | (v, Value::Term(a)) => v.as_ground().as_ref() == Some(a),
         (Value::String(a), Value::String(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
+        (Value::Exact(a), Value::Exact(b)) => a == b,
+        (Value::Residual(a), Value::Residual(b)) => a.id() == b.id(),
+        (Value::Partial(a), Value::Partial(b)) => Rc::ptr_eq(a, b),
+        (Value::Claim(a), Value::Claim(b)) => Rc::ptr_eq(a, b),
+        (Value::Solution(a), Value::Solution(b)) => Rc::ptr_eq(a, b),
+        (Value::Fixed(a), Value::Fixed(b)) => Rc::ptr_eq(a, b),
         (Value::Integer(a), Value::Integer(b)) => a == b,
         (Value::Module(a), Value::Module(b)) => a == b,
         (Value::Function(a, x), Value::Function(b, y)) => a == b && x == y,

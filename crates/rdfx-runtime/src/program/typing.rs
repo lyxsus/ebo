@@ -164,7 +164,7 @@ impl Engine<'_> {
         &mut self,
         env: &Env,
         ann: &Node,
-        value: &Value,
+        value: &mut Value,
         name: &str,
     ) -> Result<()> {
         let expr = ann.first_child().unwrap();
@@ -193,7 +193,23 @@ impl Engine<'_> {
             scope = Some(self.view_arg(env, &args[0])?);
             target = args[1].clone();
         }
+        if self.matrix_contract(env, &target, value, name)? {
+            return Ok(());
+        }
         let ty = self.type_expr(env, &target)?;
+        if let (Value::Residual(e), Type::Primitive(p)) = (&*value, &ty)
+            && let Some(d) = crate::exact::Domain::named(p)
+        {
+            *value = Value::Residual(
+                crate::exact::Expr::new(
+                    crate::exact::Op::Typed(d),
+                    vec![e.clone()],
+                    self.site(env, &target),
+                )
+                .map_err(|err| self.math_error(env, &target, err))?,
+            );
+            return Ok(());
+        }
         let check = ty
             .check(
                 scope.as_deref(),

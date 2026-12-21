@@ -95,6 +95,7 @@ impl Type {
     pub fn primitive(name: &str) -> Option<Self> {
         Some(Self::Primitive(match name {
             "Int" => "Int",
+            "Rational" => "Rational",
             "Bool" => "Bool",
             "String" => "String",
             "IRI" | "Iri" => "IRI",
@@ -173,6 +174,7 @@ impl Type {
                 Primitive("Int" | "Bool" | "String" | "IRI") | Class(_) | Datatype(_) | Record(_),
                 Primitive("Term"),
             ) => Ok(true),
+            (Primitive("Int"), Primitive("Rational")) => Ok(true),
             (Primitive(_), Primitive(_)) => Ok(false),
             _ => Err(Fault::new(
                 "T003",
@@ -229,6 +231,7 @@ impl Type {
                     "IRI" => matches!(value, Some(Ground::Iri(_))),
                     "Term" => value.is_some(),
                     "Int" => is(xsd::INTEGER.as_str()),
+                    "Rational" => kind == "rational" || is(xsd::INTEGER.as_str()),
                     "Bool" => is(xsd::BOOLEAN.as_str()),
                     "String" => is(xsd::STRING.as_str()),
                     "Validation" => kind == "validation report",

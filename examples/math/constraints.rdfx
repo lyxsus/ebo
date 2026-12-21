@@ -1,0 +1,15 @@
+# The same equation can run in either direction.
+Square = pattern(?x: Int, ?y: Int) {
+    ?y == ?x * ?x.
+}.
+forward = solve(Square & (?x == 3)).
+backward = solve(Square & (?y == 9)).
+restricted = solve(Square & (?y == 9) & (?x > 0)).
+# Expect one pair, two pairs and one pair. Keep both slots in each answer.
+
+# Substitute once, simultaneously, before asking for a particular value.
+swapped = substitute(?x - ?y, x: ?y, y: ?x).
+difference = reduce(swapped, x: 2, y: 5).
+integerLine = solve((?a in Int) & (?b in Int) & (2 * ?a + ?b == 1)).
+odd = solve((?a in Int) & (?b in Int) & (2 * ?a + 2 * ?b == 1)).
+# Expect 3, an integer family and a divisibility contradiction.

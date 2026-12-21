@@ -5,6 +5,7 @@ pub mod algebra;
 mod datatype;
 mod entailment;
 mod evidence;
+pub mod exact;
 mod graph;
 mod inference;
 mod join;
