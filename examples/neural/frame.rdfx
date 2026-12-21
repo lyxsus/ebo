@@ -1,11 +1,13 @@
-# A data-only message. Each row belongs to a reviewer in a particular snapshot.
+# A data-only message. Receiving a route never grants authority to send.
 :: = <https://example.org/review/>.
 nn:: = <https://example.org/neural/>.
 frame7: nn::Frame {
-    snapshot s7; query q; model scorerV2;
-    axes [[bo, cy, di, eli], [graphs, logic]];
-    dtype nn::Int32; values [[1, 2], [1, 1], [1, 1], [1, 1]];
-    returnPath backward7
+    nn::version 1; nn::snapshot s7; nn::query q; nn::model scorerV2;
+    nn::revision weights3; nn::space topicCountsV2; nn::draw draw1;
+    nn::axes [[bo, cy, di, eli], [graphs, logic]];
+    nn::dimensions [4, 2]; nn::mask [true, true, true, true];
+    nn::dtype nn::Int32; nn::values [[1, 2], [1, 1], [1, 1], [1, 1]];
+    nn::returnPath backward7
 }.
-backward7: nn::GradientRoute { forwardFrame frame7; space topicCountsV2 }.
-# Expect four rows and two named columns. Receipt of a route grants no authority to send.
+backward7: nn::GradientRoute { nn::forwardFrame frame7; nn::space topicCountsV2 }.
+# Expect four rows and two named columns at a pinned model revision.

@@ -4,7 +4,12 @@ mod calls;
 mod computation;
 pub(crate) use calls::builtin_signature;
 mod expr;
+mod messages;
 mod names;
+mod neural;
+mod numeric;
+pub use neural::TrainingCheck;
+pub use numeric::{Dual, Unary};
 mod queries;
 mod tensor;
 mod typing;
@@ -45,6 +50,15 @@ pub enum Value {
     Placement(Rc<crate::tensor::Placement>),
     DotCheck(Rc<crate::tensor::DotCheck>),
     Float(crate::tensor::Float),
+    Frame(Rc<crate::neural::Frame>),
+    Backward(Rc<crate::neural::Backward>),
+    Dual(Dual),
+    Unary(Unary),
+    Lambda(Rc<Lambda>),
+    Gradient(Rc<Value>),
+    Distribution(Rc<Vec<Value>>),
+    Shard(Rc<Vec<(crate::exact::Number, crate::exact::Number)>>),
+    TrainingCheck(Rc<TrainingCheck>),
     Linear(crate::tensor::Precision, crate::tensor::LinearOp),
     Exact(crate::exact::Atom),
     Residual(crate::exact::Expr),
@@ -99,6 +113,13 @@ impl Value {
             Self::Placement(_) => "placement",
             Self::DotCheck(_) => "numerical comparison",
             Self::Float(_) => "floating scalar",
+            Self::Frame(_) => "neural frame",
+            Self::Backward(_) => "frame pullback",
+            Self::Dual(_) => "dual number",
+            Self::Unary(_) | Self::Lambda(_) | Self::Gradient(_) => "function",
+            Self::Distribution(_) => "distribution",
+            Self::Shard(_) => "scored shard",
+            Self::TrainingCheck(_) => "training check",
             Self::Linear(..) => "linear algebra operation",
             Self::Exact(a) => a.kind(),
             Self::Residual(_) => "residual",
@@ -182,6 +203,11 @@ enum Demand {
     Law,
 }
 
+pub struct Lambda {
+    frame: Env,
+    syntax: Node,
+}
+
 #[derive(Default, Clone)]
 struct Env {
     instance: Instance,
@@ -237,6 +263,9 @@ pub struct Engine<'p> {
     evidence: Evidence,
     next_check: usize,
     depth: usize,
+    differentiating: bool,
+    mapping_remaining: usize,
+    scorer: Option<(crate::neural::Model, Option<crate::neural::Grant>)>,
     strict: bool,
     // Pure arithmetic inside an unresolved branch must stay suspended.
     suspended: usize,
@@ -256,6 +285,9 @@ impl<'p> Engine<'p> {
             evidence: Evidence::default(),
             next_check: 0,
             depth: 0,
+            differentiating: false,
+            mapping_remaining: neural::LIMIT,
+            scorer: None,
             strict: false,
             suspended: 0,
             demand: Demand::Value,
@@ -374,6 +406,9 @@ impl<'p> Engine<'p> {
     }
 
     fn eval(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        if self.depth == 0 {
+            self.mapping_remaining = neural::LIMIT;
+        }
         if self.depth >= 80 {
             return Err(self.error(
                 env,

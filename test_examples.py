@@ -104,6 +104,7 @@ class ExampleTests(unittest.TestCase):
                     expected = {
                         "dataset.rdfx": "data.rdfx",
                         "exchange.rdfx": "data/program.rdfx",
+                        "messages.rdfx": "neural/frame.rdfx",
                         "reports.rdfx": "data.rdfx",
                         "scoped.rdfx": "data/ontology.rdfx",
                     }.get(path.name, "review.ttl")
@@ -116,10 +117,15 @@ class ExampleTests(unittest.TestCase):
             for f in example("neural/frame.rdfx").find_data("field")
         }
         constants_by_name = constants("math/matrix.rdfx")
-        people, topics = literal(frame["axes"])
+        people, topics = literal(frame["nn::axes"])
         self.assertEqual(people, literal(constants_by_name["people"]))
         self.assertEqual(topics, literal(constants_by_name["topics"]))
-        matrix = literal(frame["values"])
+        matrix = literal(frame["nn::values"])
+        self.assertEqual(literal(frame["nn::version"]), 1)
+        self.assertEqual(literal(frame["nn::dimensions"]), [len(people), len(topics)])
+        self.assertEqual(len(frame["nn::mask"].children), len(people))
+        self.assertEqual(literal(frame["nn::revision"]), "weights3")
+        self.assertEqual(literal(frame["nn::forwardFrame"]), "frame7")
         self.assertEqual(matrix, literal(constants_by_name["M"].children[1]))
         weights = literal(constants_by_name["forward"].children[1].children[1])
         self.assertEqual(

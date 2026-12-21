@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -11,7 +11,9 @@ exclusions. The same evaluator reduces open expressions, solves exact
 constraints, checks guarded rewrites and explains recursive reachability.
 It tracks changing answers and proofs across edits to a local journal.
 It lowers two-edge patterns to keyed contractions and checks alternative
-CPU plans against a reference. It also ships an offline frontend, formatter and language server. The independent
+CPU plans against a reference. It can send keyed neural frames to a separate
+process and check both predictions and gradients. It also ships an offline
+frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
 
@@ -147,6 +149,22 @@ Bo and Cy each cover two topics. Counting distinct works gives Bo two
 and Cy one. `target/debug/rdfx run --json examples/compiler/plans.rdfx`
 compares the legal CPU kernels. The [M7 guide](docs/planning.md) explains
 which observations each plan preserves and how the numerical checks work.
+
+## Neural messages
+
+```sh
+target/debug/rdfx run --checked --model examples/neural/scorer.json \
+    --allow-backward https://example.org/review/backward7 examples/neural/messages.rdfx
+target/debug/rdfx neural exchange examples/neural/scorer.json examples/neural/frame.rdfx \
+    --compact --allow-backward https://example.org/review/backward7 \
+    --incoming examples/neural/incoming.json
+target/debug/rdfx neural attention examples/neural/pool.json
+```
+
+The [source program](examples/neural/messages.rdfx) returns scores and
+keyed gradients. The exchange runs the scorer in a separate process and
+checks the result against direct evaluation. The [M8 guide](docs/neural.md)
+covers the binary format, explicit grants, proposals and numerical limits.
 
 ## Lossless datasets
 
@@ -305,6 +323,7 @@ uv run --locked --group conformance python -m conformance.compare_reasoning targ
 uv run --locked python -m conformance.compare_solving target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_exchange target/debug/rdfx
 uv run --locked python -m conformance.compare_planning target/debug/rdfx
+uv run --locked python -m conformance.compare_neural target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

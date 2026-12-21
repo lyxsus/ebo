@@ -289,6 +289,12 @@ impl Checker<'_> {
                             "Int"
                         } else if kinds.iter().all(|k| matches!(*k, "Int" | "Rational")) {
                             "Rational"
+                        } else if kinds.contains(&"Float")
+                            && kinds
+                                .iter()
+                                .all(|k| matches!(*k, "Int" | "Rational" | "Float"))
+                        {
+                            "Float"
                         } else {
                             UNKNOWN
                         }
@@ -342,6 +348,9 @@ impl Checker<'_> {
                     "lower" | "incidence" | "weighted" | "contract" | "comparePlans"
                     | "anyOver" | "asNat" => "Tensor",
                     "applyMany" => "Placement",
+                    "frame" | "scoreFrame" | "featureGradients" | "parameterGradients" => "Frame",
+                    "framePullback" => "Backward",
+                    "propose" => "Graph",
                     "linearAlgebra" => "Namespace",
                     "Float32" | "Float64" => "Float",
                     "checkDot" => "DotCheck",
@@ -357,12 +366,21 @@ impl Checker<'_> {
                     "count" => "Int",
                     "conforms" | "isomorphic" | "sameInstance" | "equivalent" => "Bool",
                     "load" | "reportGraph" | "asserted" => "Graph",
-                    "concat" => "String",
+                    "concat" => match n.children().nth(1).map(|a| self.kind(m, &a, args)) {
+                        Some("Shard") => "Shard",
+                        Some("String") | None => "String",
+                        _ => UNKNOWN,
+                    },
                     "atLeast" => "Pattern",
                     "match" | "intersectAll" => "Rows",
                     "checkTypes" if n.children().count() == 3 => "Rows",
                     "checkTypes" => "Check",
-                    "map" => "List",
+                    "map" | "gather" | "scatterAdd" => "List",
+                    "uniform" => "Distribution",
+                    "gradient" => "Function",
+                    "checkTraining" => "TrainingCheck",
+                    "exp" | "log" => "Float",
+                    "shard" | "topByScore" => "Shard",
                     "project" => n
                         .children()
                         .nth(1)
@@ -390,7 +408,7 @@ impl Checker<'_> {
             }
             if n.kind() == Kind::Binary && operator(&n).kind() == Kind::Plus {
                 for child in n.children() {
-                    self.require(owner, &child, args, "+", &["Int", "Rational"]);
+                    self.require(owner, &child, args, "+", &["Int", "Rational", "Float"]);
                 }
             }
             if n.kind() != Kind::Call || n.first_child().unwrap().kind() != Kind::Reference {
@@ -624,9 +642,18 @@ impl Checker<'_> {
                 &["List", "Axis"],
             ],
             "contract" | "comparePlans" => &[&["Tensor"], &["Tensor"]],
-            "asNat" | "rowSums" | "columnKeys" => &[&["Tensor"]],
+            "asNat" | "rowSums" => &[&["Tensor"]],
+            "columnKeys" => &[&["Tensor", "Frame"]],
+            "frame" => &[&["Graph"]],
+            "scoreFrame" => &[&["Frame"]],
+            "framePullback" => &[&["Frame"], &["Keyed"]],
+            "featureGradients" | "parameterGradients" => &[&["Backward"]],
+            "propose" => &[&["Frame"], &["IRI"], &["IRI"], &["IRI"]],
             "align" => &[&["Keyed", "Tensor"], &["Axis"]],
             "checkDot" => &[&["Keyed"], &["Keyed"]],
+            "uniform" | "sum" | "mean" => &[&["List"]],
+            "expectation" => &[&["Distribution"]],
+            "gather" | "scatterAdd" | "shard" => &[&["List"], &["List"]],
             "inverse" => &[&["Matrix"]],
             "inner" => &[&["Vector"], &["Vector"]],
             "pullback" => &[&["Matrix"], &["Vector"]],

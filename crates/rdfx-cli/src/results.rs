@@ -111,7 +111,24 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::String(s) => json!(s),
         Value::Bool(b) => json!(b),
         Value::Integer(n) => json!(n),
+        Value::Frame(f) => {
+            json!({"kind":"frame","header":f.header(),"rows":f.rows().collect::<Vec<_>>()})
+        }
+        Value::Backward(g) => {
+            json!({"kind":"pullback","features":g.features.header(),"parameters":g.parameters.header(),"pooled":g.pooled})
+        }
         Value::Float(x) => json!(x.value()),
+        Value::Dual(d) => json!({"primal":d.primal(),"derivative":d.derivative()}),
+        Value::Unary(op) => json!({"kind":"function","native":format!("{op:?}")}),
+        Value::Lambda(_) => json!({"kind":"lambda"}),
+        Value::Gradient(_) => json!({"kind":"derivative","order":1}),
+        Value::Distribution(xs) => {
+            json!({"kind":"uniform","outcomes":xs.iter().map(json_value).collect::<Vec<_>>()})
+        }
+        Value::Shard(vs) => {
+            json!({"kind":"shard","pairs":vs.iter().map(|(x,y)|[exact::number(x),exact::number(y)]).collect::<Vec<_>>()})
+        }
+        Value::TrainingCheck(report) => json!(report.as_ref()),
         Value::Linear(dtype, op) => json!({"kind":"linear","dtype":dtype,"operation":op.name()}),
         Value::DotCheck(d) => json!({"kind":"dotCheck","dtype":d.precision,"candidate":d.candidate,
             "reference":exact::number(&d.reference),"absoluteError":exact::number(&d.error),

@@ -79,6 +79,15 @@ impl Axis {
         self.scope = Some(scope);
         Ok(self)
     }
+    /// An unscoped axis never establishes graph identity, even when its
+    /// printable label is identical to the requested view.
+    pub(crate) fn belongs_to(&self, view: &View) -> bool {
+        self.snapshot == view.identity()
+            && self
+                .scope
+                .as_ref()
+                .is_some_and(|s| std::rc::Rc::ptr_eq(&s.0, &view.scope()))
+    }
     pub(crate) fn for_keys(&self, keys: Vec<Ground>) -> Result<Self> {
         let mut axis = Self::new(self.space(), keys, self.snapshot())?;
         axis.scope = self.scope.clone();

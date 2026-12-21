@@ -35,7 +35,11 @@ pub(crate) fn builtin_signature(
         "project" => (positional.max(1), &[]),
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
-        _ => return super::computation::signature(name).or_else(|| super::tensor::signature(name)),
+        _ => {
+            return super::computation::signature(name)
+                .or_else(|| super::tensor::signature(name))
+                .or_else(|| super::neural::signature(name));
+        }
     })
 }
 
@@ -187,6 +191,14 @@ impl Engine<'_> {
                 0,
             ),
             Value::Partial(p) => (p.frame.clone(), p.binding, p.group),
+            Value::Unary(_) | Value::Lambda(_) | Value::Gradient(_) => {
+                self.signature(env, node, args, 1, &[])?;
+                let x = match ready {
+                    Some(mut xs) => xs.pop().unwrap(),
+                    None => self.eval(env, &args.positional[0])?,
+                };
+                return self.unary_call(env, node, &target, x);
+            }
             Value::Linear(precision, op) => {
                 self.signature(env, node, args, op.arity(), &[])?;
                 let values = match ready {
@@ -285,6 +297,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if super::neural::signature(name).is_some() {
+            return self.neural(env, node, name, args);
+        }
         if super::tensor::signature(name).is_some() {
             return self.tensor(env, node, name, args);
         }
@@ -325,6 +340,19 @@ impl Engine<'_> {
                 .map_err(|e| {
                     self.error(env, node, "M007", format!("invalid vocabulary base ({e})"))
                 }),
+            ("concat", parts) if matches!(parts.first(), Some(Value::Shard(_))) => {
+                let mut joined = vec![];
+                for part in parts {
+                    let Value::Shard(s) = part else {
+                        return Err(self.error(env, node, "N001", "expected only scored shards"));
+                    };
+                    if joined.len() + s.len() > 1 << 20 {
+                        return Err(self.error(env, node, "N001", "shard exceeds element budget"));
+                    }
+                    joined.extend(s.iter().cloned());
+                }
+                Ok(Value::Shard(joined.into()))
+            }
             ("concat", parts) => {
                 let mut s = String::new();
                 for v in parts {

@@ -136,6 +136,10 @@ impl Engine<'_> {
                 )))
             }
             Kind::Call => self.call(env, node),
+            Kind::Lambda => Ok(Value::Lambda(Rc::new(super::Lambda {
+                frame: env.clone(),
+                syntax: node.clone(),
+            }))),
             Kind::Unary => {
                 let v = self.eval(env, &node.first_child().unwrap())?;
                 let op = match first.kind() {
@@ -216,6 +220,8 @@ impl Engine<'_> {
                         right,
                         Value::Residual(_) | Value::Exact(_) | Value::Fixed(_)
                     )
+                    || super::numeric::floating(&left)
+                    || super::numeric::floating(&right)
                     || (matches!(left, Value::Integer(_)) && matches!(right, Value::Integer(_)))
                     || (matches!(left, Value::Bool(_)) && gate)
                     || (op.kind() == Kind::Compare && !matches!(op.text(), "==" | "!=")))

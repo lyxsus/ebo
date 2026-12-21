@@ -168,6 +168,19 @@ impl Engine<'_> {
     }
 
     pub(super) fn math_op(&self, env: &Env, n: &Node, op: Op, values: &[Value]) -> Result<Value> {
+        if values.iter().any(super::numeric::floating) {
+            return super::numeric::arithmetic(&op, values).map_err(|e| self.fault(env, n, e));
+        }
+        if op == Op::Max
+            && let [Value::List(vs)] = values
+            && vs.iter().any(super::numeric::floating)
+        {
+            let mut result = vs[0].clone();
+            for v in &vs[1..] {
+                result = self.math_op(env, n, Op::Max, &[result, v.clone()])?;
+            }
+            return Ok(result);
+        }
         let args = values
             .iter()
             .map(|v| self.expression_value(env, n, v))

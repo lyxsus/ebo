@@ -63,7 +63,7 @@ fn axis(v: &Value, space: Option<&str>, snapshot: Option<&str>) -> Checked<Axis>
         .collect::<Checked<_>>()?;
     Axis::new(space.unwrap_or("rdf"), keys, snapshot.unwrap_or("local"))
 }
-fn natural(v: &Value) -> Checked<u64> {
+pub(super) fn natural(v: &Value) -> Checked<u64> {
     match v.atom() {
         Some(Atom::Num(n)) if n.is_integer() => n
             .numer()
@@ -72,7 +72,7 @@ fn natural(v: &Value) -> Checked<u64> {
         _ => Err(error("expected a natural weight")),
     }
 }
-fn number(v: &Value) -> Checked<Number> {
+pub(super) fn number(v: &Value) -> Checked<Number> {
     match v.atom() {
         Some(Atom::Num(n) | Atom::Decimal(n, _)) => Ok(n),
         _ => Err(error("expected an exact rational")),
@@ -217,6 +217,11 @@ impl Engine<'_> {
                 pos.push(self.eval(env, arg)?);
             }
         }
+        if let ("dot", [Value::List(a), Value::List(b)]) = (name, pos.as_slice())
+            && (super::neural::floats(a) || super::neural::floats(b))
+        {
+            return self.floating_dot(env, node, a, b);
+        }
         let mut opts = BTreeMap::new();
         for (key, v) in &args.named {
             opts.insert(key.as_str(), self.eval(env, v)?);
@@ -271,6 +276,9 @@ fn evaluate(name: &str, args: &[Value], opts: &BTreeMap<&str, Value>) -> Checked
                 Keyed::new(scoped(axis(ks, space, snapshot)?)?, numbers(v)?)?.into(),
             ))
         }
+        ("keys", [Value::Frame(f)]) => Ok(Value::Axis(super::messages::axis(f, 0)?.into())),
+        ("columnKeys", [Value::Frame(f)]) => Ok(Value::Axis(super::messages::axis(f, 1)?.into())),
+        ("values", [Value::Frame(f)]) => super::messages::entries(f),
         ("keys", [Value::Keyed(v)]) => Ok(Value::Axis(v.axis().clone().into())),
         ("keys", [Value::Tensor(t)]) => Ok(Value::Axis(t.rows().clone().into())),
         ("columnKeys", [Value::Tensor(t)]) => Ok(Value::Axis(
@@ -279,6 +287,7 @@ fn evaluate(name: &str, args: &[Value], opts: &BTreeMap<&str, Value>) -> Checked
                 .clone()
                 .into(),
         )),
+        ("values", [Value::Shard(v)]) => Ok(super::neural::unpair(v)),
         ("values", [Value::Keyed(v)]) => Ok(Value::List(
             v.values()
                 .iter()

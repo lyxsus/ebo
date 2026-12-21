@@ -23,6 +23,7 @@ uv run --locked --group conformance python -m conformance.compare_reasoning targ
 uv run --locked python -m conformance.compare_solving target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_exchange target/debug/rdfx
 uv run --locked python -m conformance.compare_planning target/debug/rdfx
+uv run --locked python -m conformance.compare_neural target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -53,6 +54,23 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M8 acceptance
+
+[compare_neural.py](compare_neural.py) is an independent Python peer. It
+builds and parses binary messages, checks the two dtypes against row-wise
+forward and backward equations across 72 configurations, exercises 17
+refusals and compares 48 pooled results and gradients to flat softmax.
+The peer sends [three graph revisions](../examples/neural/edits.rdfx)
+through a separate Rust process. The [embedding test](../crates/rdfx-runtime/tests/modules.rs)
+also checks the revision mapping, axis identity, key order and count range.
+It compares plain and dictionary encodings across memory and process
+boundaries with the same model, data, masks, cotangents and draws.
+[Wire tests](../crates/rdfx-runtime/tests/neural.rs) include signed zeros
+and malformed dictionary indices. [Attention tests](../crates/rdfx-runtime/tests/attention.rs)
+exercise empty pools, overlaps, sender state and finite differences.
+[CLI tests](../crates/rdfx-cli/tests/neural.rs) exercise keyed programs
+and stale approval rejection. See the [measurement scope](../docs/neural.md#numerical-and-resource-checks).
 
 ## M7 acceptance
 

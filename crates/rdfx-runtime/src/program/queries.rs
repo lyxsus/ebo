@@ -18,10 +18,6 @@ impl Engine<'_> {
         args: &Args,
     ) -> Result<Value> {
         let pos = &args.positional;
-        let err = |text: &str| {
-            self.program
-                .error(self.module_of(env.instance), node, "P001", text)
-        };
         match name {
             "equivalent"
                 if pos[2].kind() == Kind::Reference
@@ -313,23 +309,11 @@ impl Engine<'_> {
             "atLeast" => self.threshold(env, node, args),
             "why" | "whyNot" => self.explain(env, node, args, name == "whyNot"),
             "map" => {
-                if pos[0].kind() != Kind::Lambda {
-                    return Err(err("map requires a single-parameter lambda"));
-                }
+                let f = self.eval(env, &pos[0])?;
                 let Value::List(values) = self.eval(env, &pos[1])? else {
                     return Err(self.error(env, node, "P001", "map requires a list"));
                 };
-                let mut frame = env.clone();
-                let param = pos[0].first_token().unwrap();
-                let body = pos[0].first_child().unwrap();
-                values
-                    .into_iter()
-                    .map(|v| {
-                        frame.locals.insert(param.text().into(), v);
-                        self.eval(&frame, &body)
-                    })
-                    .collect::<Result<_>>()
-                    .map(Value::List)
+                self.mapped(env, node, &f, values).map(Value::List)
             }
             "intersectAll" => {
                 let Value::List(values) = self.eval(env, &pos[0])? else {

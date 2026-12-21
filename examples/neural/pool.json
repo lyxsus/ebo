@@ -1,0 +1,36 @@
+{
+  "context": {
+    "model": "urn:review:attention",
+    "revision": "urn:review:v2",
+    "snapshot": "urn:review:s7",
+    "query": "urn:review:q",
+    "head": "urn:review:h0",
+    "space": "urn:review:values",
+    "mask": "urn:review:mask7",
+    "draw": "urn:review:draw1",
+    "valueKeys": ["urn:review:score"],
+    "precision": "Float32"
+  },
+  "shards": [
+    {
+      "id": "urn:review:left",
+      "tokens": [
+        {"id": "urn:review:0", "logit": 16777216, "value": [0], "active": true},
+        {"id": "urn:review:1", "logit": 16777216, "value": [0], "active": true}
+      ]
+    },
+    {
+      "id": "urn:review:right",
+      "tokens": [
+        {"id": "urn:review:2", "logit": 16777216, "value": [1], "active": true}
+      ]
+    },
+    {
+      "id": "urn:review:excluded",
+      "tokens": [
+        {"id": "urn:review:3", "logit": 20000000, "value": [99], "active": false}
+      ]
+    }
+  ],
+  "incoming": [1]
+}

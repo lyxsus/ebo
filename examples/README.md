@@ -20,7 +20,7 @@ uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. The [M6 guide](../docs/exchange.md) covers inert expressions, immutable revisions and maintained projections. The [M7 guide](../docs/planning.md) covers physical plans and numerical contracts. `batch` remains on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. The [M6 guide](../docs/exchange.md) covers inert expressions, immutable revisions and maintained projections. The [M7 guide](../docs/planning.md) covers physical plans and numerical contracts. The [M8 guide](../docs/neural.md) runs the frame, model, gradient and attention examples. `batch` remains on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
@@ -116,6 +116,8 @@ Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or
 ### Neural communication and views
 
 - [Axes](neural/axes.rdfx) repairs an input permutation. [Routing](neural/routing.rdfx) merges identical feature rows and sums the returning gradients.
+- [Edits](neural/edits.rdfx) turns three graph revisions into count matrices. Bo’s score changes even while the answer keys stay the same. The [host test](../docs/neural.md#from-graph-edits-to-gradients) checks the resulting messages and gradients.
+- [Messages](neural/messages.rdfx) scores a frame with a host-supplied [model](neural/scorer.json), keys the backward pass and queries an inert proposal.
 - [Backward contract](neural/backward.rdfx) gives equal forward outputs and different updates.
 - [Attention](neural/attention.rdfx) needs one extra scalar per nonempty pool. [Stable merge](neural/stable.rdfx) works with log mass.
 - [Rounding](neural/rounding.rdfx) exposes a precision failure when the absolute log mass is too large for binary32 to retain the difference.

@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M7 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M8 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -23,7 +23,8 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M5 · Reduction and solving | [Semantics and limits](docs/solving.md), [runtime](crates/rdfx-runtime/tests/solving.rs), [CLI](crates/rdfx-cli/tests/solving.rs), [comparisons](conformance/compare_solving.py) | Pure residuals, finite and exact arithmetic fragments, positive recursion |
 | M6 · Exchange and incremental queries | [Wire and journal profiles](docs/exchange.md), [support and edit tests](crates/rdfx-runtime/tests/incremental.rs), [CLI checks](conformance/compare_exchange.py) | Scalar descriptions, single-directory text journal and positive watches |
 | M7 · Linear algebra and planning | [Keyed contractions](docs/planning.md), [kernel tests](crates/rdfx-runtime/tests/tensor.rs), [comparisons](conformance/compare_planning.py) | Two-edge patterns, bounded CPU kernels, exact matrices and explicit numerical checks |
-| M8 onward | Examples with expected observations and counterexamples | Neural protocol and UI runtime remain planned |
+| M8 · Neural messages | [Frame and gradient protocol](docs/neural.md), [source program](examples/neural/messages.rdfx), [independent peer](conformance/compare_neural.py) | CPU pointwise scorer, finite first derivatives, disjoint attention and local processes |
+| M9 onward | Examples with expected observations and counterexamples | Interactive views and general discovery remain planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -150,6 +151,8 @@ Implemented in Rust. [Run the CPU planner](docs/planning.md) or inspect the [acc
 **Exit.** [Contraction](examples/math/contraction.rdfx) gives distinct counts 2, 1, 2, 2. [Axes](examples/neural/axes.rdfx) catches the 4 versus 5 error. [Placement](examples/compiler/placement.rdfx) changes dense multiplication preference at the second vector. Use device measurements before making any speed claims.
 
 ## M8 · Neural messages
+
+Implemented in Rust. [Run a two-way exchange](docs/neural.md) and [verify the protocol](conformance/README.md#m8-acceptance).
 
 - Specify a versioned frame with keys, dimensions, dtype, model identity, snapshot, space, masks and optional backward route. Serialize metadata and payload separately. Check alignment before compute. Distinguish a proposal from an accepted assertion.
 - Test transport in one process, then between two independent endpoints. Compare to a single-host reference with identical inputs, parameters and stochastic choices. Measure payload, metadata, latency, memory and numerical deviation.

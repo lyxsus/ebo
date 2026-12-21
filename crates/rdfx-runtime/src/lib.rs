@@ -11,6 +11,7 @@ mod graph;
 pub mod incremental;
 mod inference;
 mod join;
+pub mod neural;
 pub mod program;
 pub mod reason;
 pub mod static_check;

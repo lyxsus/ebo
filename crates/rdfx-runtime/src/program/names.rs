@@ -286,6 +286,11 @@ impl Engine<'_> {
             v
         } else if let Some(id) = binding {
             self.force(env.instance, id)?
+        } else if !rdf
+            && m.vocabulary("").is_none()
+            && let Some(unary) = super::Unary::named(text)
+        {
+            Value::Unary(unary)
         } else if !rdf && text == "i" && m.vocabulary("").is_none() {
             Value::Exact(crate::exact::Atom::Imaginary(crate::exact::integer(1)))
         } else if !rdf
@@ -360,6 +365,21 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Integer(a), Value::Integer(b)) => a == b,
         (Value::Linear(p, a), Value::Linear(q, b)) => p == q && a == b,
         (Value::Float(a), Value::Float(b)) => a == b,
+        (Value::Frame(a), Value::Frame(b)) => {
+            Rc::ptr_eq(a, b)
+                || (a.header() == b.header()
+                    && a.values()
+                        .iter()
+                        .zip(b.values())
+                        .all(|(l, r)| l.to_bits() == r.to_bits()))
+        }
+        (Value::Backward(a), Value::Backward(b)) => Rc::ptr_eq(a, b),
+        (Value::Lambda(a), Value::Lambda(b)) => Rc::ptr_eq(a, b),
+        (Value::Gradient(a), Value::Gradient(b)) => Rc::ptr_eq(a, b),
+        (Value::TrainingCheck(a), Value::TrainingCheck(b)) => Rc::ptr_eq(a, b),
+        (Value::Unary(a), Value::Unary(b)) => a == b,
+        (Value::Distribution(a), Value::Distribution(b)) => Rc::ptr_eq(a, b),
+        (Value::Shard(a), Value::Shard(b)) => a == b,
         (Value::Placement(a), Value::Placement(b)) => Rc::ptr_eq(a, b),
         (Value::DotCheck(a), Value::DotCheck(b)) => Rc::ptr_eq(a, b),
         (Value::Axis(a), Value::Axis(b)) => a == b,

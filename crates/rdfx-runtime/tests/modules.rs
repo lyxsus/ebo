@@ -605,3 +605,124 @@ fn unmet_value_annotations_cannot_disappear_through_forwarding() {
     assert!(matches!(engine.select("x::other").unwrap(), Value::Iri(_)));
     assert_eq!(engine.select("x::X").err().unwrap().code, "T002");
 }
+
+#[test]
+fn graph_edits_reach_the_wire_even_when_projected_keys_survive() {
+    use rdfx_runtime::{
+        neural::{Encoding, Execution, Frame, Grant, Model, Packet, serve},
+        tensor::{Algebra, Axis, Relation},
+    };
+    let data = run(example("neural/edits.rdfx")).unwrap();
+    let Value::List(watches) = value(&data, "watches") else {
+        panic!()
+    };
+    let Value::List(tables) = value(&data, "tables") else {
+        panic!()
+    };
+    assert_eq!((watches.len(), tables.len()), (3, 3));
+    let Value::Tensor(original) = &tables[0] else {
+        panic!()
+    };
+    let initial: Model =
+        serde_json::from_str(include_str!("../../../examples/neural/scorer.json")).unwrap();
+    let reference = Frame::from_dataset(
+        &rdfx_data::Dataset::parse(&example("neural/frame.rdfx").text).unwrap(),
+    )
+    .unwrap();
+    for (i, (watch, table)) in watches.iter().zip(tables).enumerate() {
+        let (Value::Watch(w), Value::Tensor(t)) = (watch, table) else {
+            panic!()
+        };
+        assert_eq!(
+            (w.keys().len(), w.witness_count()),
+            [(7, 9), (7, 8), (6, 7)][i]
+        );
+        let view = w.view();
+        let mut model = initial.clone();
+        let snapshot = format!("https://example.org/review/s{}", 7 + i);
+        model.expected.snapshot.clone_from(&snapshot);
+        let frame = model.features_from_counts(&snapshot, view, t).unwrap();
+        if i == 0 {
+            assert_eq!(frame, reference);
+            let axis = |a: &Axis| Axis::new("rdf", a.keys().to_vec(), view.identity()).unwrap();
+            let unscoped = Relation::new(
+                axis(t.rows()),
+                Some(axis(t.columns().unwrap())),
+                Algebra::Natural,
+                [],
+            )
+            .unwrap();
+            assert!(
+                model
+                    .features_from_counts(&snapshot, view, &unscoped)
+                    .is_err()
+            );
+            let overflow = Relation::new(
+                t.rows().clone(),
+                t.columns().cloned(),
+                Algebra::Natural,
+                [((0, 0), 1 << 31)],
+            )
+            .unwrap();
+            assert_eq!(
+                model
+                    .features_from_counts(&snapshot, view, &overflow)
+                    .unwrap_err()
+                    .code,
+                "N003"
+            );
+            let mut swapped = model.clone();
+            swapped.expected.axes[1].swap(0, 1);
+            assert!(swapped.features_from_counts(&snapshot, view, t).is_err());
+        } else {
+            // The old public IRI and the old local view are independent errors.
+            assert!(initial.features_from_counts(&snapshot, view, t).is_err());
+            assert!(
+                model
+                    .features_from_counts(&snapshot, view, original)
+                    .is_err()
+            );
+            assert!(model.forward(&reference, Execution::Full).is_err());
+        }
+        let full = model.forward(&frame, Execution::Full).unwrap();
+        let dy = Frame::new(
+            model.cotangent_header(full.scores()).unwrap(),
+            vec![1., 2., 3., 4.],
+        )
+        .unwrap();
+        let mut request = vec![];
+        for packet in [&frame, &dy] {
+            packet
+                .encode_with(Encoding::RowDictionary)
+                .unwrap()
+                .write(&mut request)
+                .unwrap();
+        }
+        let grant = Grant::for_route(model.expected.return_path.as_ref().unwrap().id.clone());
+        let mut response = vec![];
+        serve(
+            &model,
+            Some(&grant),
+            Encoding::RowDictionary,
+            &request[..],
+            &mut response,
+        )
+        .unwrap();
+        let mut input = &response[..];
+        let mut next = |h| {
+            Packet::read(&mut input, Some(h))
+                .unwrap()
+                .decode(Some(h))
+                .unwrap()
+        };
+        let scores = next(full.scores().header());
+        assert_eq!(scores.values(), [[5., 3., 2.][i], 3., 3., 3.]);
+        let [dx, dw] = model.gradient_headers(&dy).unwrap();
+        assert_eq!(next(&dx).values(), [1., 2., 2., 4., 3., 6., 4., 8.]);
+        assert_eq!(
+            next(&dw).values(),
+            [[10., 11., 10.], [10., 10., 10.], [9., 10., 10.]][i]
+        );
+        assert!(input.is_empty());
+    }
+}

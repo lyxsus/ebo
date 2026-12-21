@@ -11,3 +11,11 @@ second(d) = expectation(d, f => twice(f)(0)).
 extra(d) = expectation(d, f => f(0) * f(1)).
 # Expect first = 1/2 for both. second = 0 vs 1/2. extra also separates them.
 # Squaring the mean transition would draw a fresh function on each use.
+
+oneCall = [first(a), first(b)].
+twoCalls = [second(a), second(b)].
+correlation = [extra(a), extra(b)].
+sharedSlope = expectation(a, f => gradient(twice(f))(0)).
+freshSlope = expectation(a, f => expectation(a, g => gradient(x => f(g(x)))(0))).
+# Both one-call marginals are 1/2. Sharing the draw gives slope 1.
+# Drawing twice independently gives slope 0 in expectation.

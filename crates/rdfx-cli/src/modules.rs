@@ -22,6 +22,12 @@ pub fn single_request(analysis: &Analysis) -> bool {
     })
 }
 
+#[derive(Default)]
+pub struct Execution {
+    pub strict: bool,
+    pub model: Option<String>,
+    pub backward: Option<String>,
+}
 pub fn execute(
     command: &str,
     path: &str,
@@ -29,7 +35,7 @@ pub fn execute(
     select: Option<&str>,
     json: bool,
     network: bool,
-    strict: bool,
+    execution: Execution,
 ) -> Result<bool, String> {
     let (host, entry) = Host::open(path, analysis.source(), network)?;
     let program = match Program::link(entry, |from, req| host.import(from, req)) {
@@ -52,7 +58,16 @@ pub fn execute(
     }
     let mut reader = |from: &str, req: &str| host.graph(from, req);
     let mut engine = Engine::new(&program, &mut reader);
-    match if strict {
+    if let Some(config) = execution.model {
+        let model = crate::neural::model(&config)?;
+        let grant = execution
+            .backward
+            .map(rdfx_runtime::neural::Grant::for_route);
+        engine = engine
+            .with_scorer(model, grant)
+            .map_err(|e| e.to_string())?;
+    }
+    match if execution.strict {
         engine.run_checked(select)
     } else {
         engine.run(select)

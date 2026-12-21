@@ -314,3 +314,20 @@ is separate and checks each execution against enumeration.
 row certificates. Floating operations have a separate scalar type. An
 explicit tolerance check records the candidate, rational reference, error
 and bound. See [planning](planning.md) for costs and supported observations.
+
+## M8 numerical execution and transport
+
+The [frame boundary](../crates/rdfx-runtime/src/neural/frame.rs) validates
+typed ordered inputs against an independent host contract. The RDF reader
+and physical packet decoders both construct that same frame type. A
+[session](../crates/rdfx-runtime/src/neural/session.rs) checks the full
+pointwise model against shared execution. The reverse pass consumes a
+tape and checks the cotangent's parent. Wire compression preserves every
+recipient independently of the scorer's permission to share work.
+
+The expression evaluator accepts an optional host model and a separate
+backward grant. It can inspect a frame without either. [Programs](../examples/neural/messages.rdfx)
+use M7 keys bound to a score receipt. A proposed triple remains quoted.
+Approval is a host operation with an M6 journal base check. The
+[protocol guide](neural.md) describes the v1 wire contract, finite numerical
+policy, checks and independent peer.

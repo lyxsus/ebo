@@ -6,3 +6,6 @@ forwardAnswers = [map(f, xs), map(g, xs)].
 backwardAnswers = [map(gradient(f), xs), map(gradient(g), xs)].
 # Expect identical forward zeros, then [1,1,1] versus [0,0,0].
 # This uses the declared backward rule for stopGradient.
+
+comparison = checkTraining(f, g, xs).
+# A forward-only check passes. The first derivative counterexample is at -3.

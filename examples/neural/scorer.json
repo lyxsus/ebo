@@ -1,0 +1,33 @@
+{
+  "expected": {
+    "version": 1,
+    "role": "features",
+    "id": "https://example.org/review/frame7",
+    "snapshot": "https://example.org/review/s7",
+    "query": "https://example.org/review/q",
+    "model": "https://example.org/review/scorerV2",
+    "revision": "https://example.org/review/weights3",
+    "space": "https://example.org/review/topicCountsV2",
+    "draw": "https://example.org/review/draw1",
+    "axes": [
+      ["https://example.org/review/bo", "https://example.org/review/cy", "https://example.org/review/di", "https://example.org/review/eli"],
+      ["https://example.org/review/graphs", "https://example.org/review/logic"]
+    ],
+    "dimensions": [4, 2],
+    "dtype": "Int32",
+    "mask": [true, true, true, true],
+    "returnPath": {
+      "id": "https://example.org/review/backward7",
+      "forwardFrame": "https://example.org/review/frame7",
+      "space": "https://example.org/review/topicCountsV2"
+    }
+  },
+  "precision": "Float32",
+  "weights": [1, 2],
+  "bias": 0,
+  "activation": "identity",
+  "scoreKey": "https://example.org/review/score",
+  "scoreSpace": "https://example.org/review/reviewScoreV2",
+  "choiceScope": "shared",
+  "multipliers": [1]
+}

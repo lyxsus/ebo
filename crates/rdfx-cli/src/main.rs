@@ -2,6 +2,7 @@ mod data;
 mod exchange;
 mod host;
 mod modules;
+mod neural;
 mod output;
 mod results;
 mod run;
@@ -15,7 +16,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--select name] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--shapes FILE] [--verify]\n       rdfx lsp";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx fmt [--check] [--start program|dataset|expression] <file|->\n       rdfx run [--json] [--checked] [--select name] [--model MODEL [--allow-backward ROUTE]] [--allow-network] <file>\n       rdfx <link|doc|typecheck> [--json] [--allow-network] <file>\n       rdfx roundtrip [--check] [--profile rdfx-data/0.2] <file|->\n       rdfx export [--profile rdfx-data/0.2] [--format rdfx|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       rdfx exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       rdfx store init DIR FILE | store head DIR | store show DIR [REVISION]\n       rdfx store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       rdfx store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--shapes FILE] [--verify]\n       rdfx neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       rdfx neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       rdfx neural attention POOL\n       rdfx neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       rdfx neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       rdfx lsp";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -40,6 +41,7 @@ fn run() -> Result<bool, String> {
         "lsp" if args.next().is_none() => {
             return rdfx_lsp::stdio().map(|_| true).map_err(|e| e.to_string());
         }
+        "neural" => return neural::run(args.collect()),
         "exchange" => return exchange::run(args.collect()),
         "store" => return store::run(args.collect()),
         "--help" | "-h" => {
@@ -65,11 +67,18 @@ fn run() -> Result<bool, String> {
     let modules = matches!(command.as_str(), "link" | "doc" | "typecheck" | "run");
     let mut network = false;
     let mut select = None;
-    let mut strict = false;
+    let mut execution = modules::Execution::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if modules && !json => json = true,
-            "--checked" if command == "run" && !strict => strict = true,
+            "--checked" if command == "run" && !execution.strict => execution.strict = true,
+            "--model" if command == "run" && execution.model.is_none() => {
+                execution.model = Some(args.next().filter(|v| !v.starts_with("--")).ok_or(USAGE)?)
+            }
+            "--allow-backward" if command == "run" && execution.backward.is_none() => {
+                execution.backward =
+                    Some(args.next().filter(|v| !v.starts_with("--")).ok_or(USAGE)?)
+            }
             "--allow-network" if modules && !network => network = true,
             "--select" if command == "run" && select.is_none() => {
                 select = Some(
@@ -116,6 +125,9 @@ fn run() -> Result<bool, String> {
     } else {
         None
     };
+    if execution.backward.is_some() && execution.model.is_none() {
+        return Err("--allow-backward requires --model".into());
+    }
     let path = path.ok_or(USAGE)?;
     if modules && path == "-" {
         return Err(format!(
@@ -145,8 +157,13 @@ fn run() -> Result<bool, String> {
         eprintln!("{}", diagnostic(&path, analysis, d));
     }
     match command.as_str() {
-        "run" if ok && select.is_none() && modules::single_request(analysis) => {
-            return run::execute(&path, analysis, json, strict);
+        "run"
+            if ok
+                && select.is_none()
+                && execution.model.is_none()
+                && modules::single_request(analysis) =>
+        {
+            return run::execute(&path, analysis, json, execution.strict);
         }
         "run" | "link" | "doc" | "typecheck" if ok => {
             return modules::execute(
@@ -156,7 +173,7 @@ fn run() -> Result<bool, String> {
                 select.as_deref(),
                 json,
                 network,
-                strict,
+                execution,
             );
         }
         "roundtrip" | "export" if ok => return data::execute(&path, analysis, target, check),

@@ -16,5 +16,6 @@ rdfx-syntax.workspace = true
 rdfx-modules.workspace = true
 rdfx-data.workspace = true
 serde = { version = "1", features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = "0.10"
 tempfile = "3"
