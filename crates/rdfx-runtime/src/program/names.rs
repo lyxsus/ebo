@@ -286,6 +286,8 @@ impl Engine<'_> {
             v
         } else if let Some(id) = binding {
             self.force(env.instance, id)?
+        } else if !rdf && text == "i" && m.vocabulary("").is_none() {
+            Value::Exact(crate::exact::Atom::Imaginary(crate::exact::integer(1)))
         } else if !rdf
             && !capture
             && parts.peek().is_none()
@@ -356,6 +358,13 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Solution(a), Value::Solution(b)) => Rc::ptr_eq(a, b),
         (Value::Fixed(a), Value::Fixed(b)) => Rc::ptr_eq(a, b),
         (Value::Integer(a), Value::Integer(b)) => a == b,
+        (Value::Linear(p, a), Value::Linear(q, b)) => p == q && a == b,
+        (Value::Float(a), Value::Float(b)) => a == b,
+        (Value::Placement(a), Value::Placement(b)) => Rc::ptr_eq(a, b),
+        (Value::DotCheck(a), Value::DotCheck(b)) => Rc::ptr_eq(a, b),
+        (Value::Axis(a), Value::Axis(b)) => a == b,
+        (Value::Keyed(a), Value::Keyed(b)) => a == b,
+        (Value::Tensor(a), Value::Tensor(b)) => a.equivalent(b),
         (Value::Module(a), Value::Module(b)) => a == b,
         (Value::Function(a, x), Value::Function(b, y)) => a == b && x == y,
         (Value::Graph(a), Value::Graph(b)) => Rc::ptr_eq(a, b),

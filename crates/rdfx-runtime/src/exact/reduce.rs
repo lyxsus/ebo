@@ -374,6 +374,14 @@ pub(crate) fn compute(op: &Op, args: &[&Atom], field: Option<u32>) -> Result<Ato
     {
         return decimal(op, args);
     }
+    if field.is_none()
+        && matches!(op, Add | Sub | Mul | Div | Neg | Pos | Pow)
+        && args
+            .iter()
+            .any(|x| matches!(x, Atom::Imaginary(_) | Atom::Complex(_)))
+    {
+        return super::complex::calc(op, a, args.get(1).copied());
+    }
     let n = match op {
         Neg => -a.number()?,
         Pos => a.number()?.clone(),
@@ -386,16 +394,7 @@ pub(crate) fn compute(op: &Op, args: &[&Atom], field: Option<u32>) -> Result<Ato
         }
         Add => a.number()? + b().number()?,
         Sub => a.number()? - b().number()?,
-        Mul => match (a, b()) {
-            (Atom::Imaginary(x), Atom::Imaginary(y)) => -(x * y),
-            _ => a.number()? * b().number()?,
-        },
-        Pow if matches!(a, Atom::Imaginary(_)) && *b().number()? == integer(2) => {
-            let Atom::Imaginary(x) = a else {
-                unreachable!()
-            };
-            -(x * x)
-        }
+        Mul => a.number()? * b().number()?,
         Pow => power(a.number()?, b().number()?)?,
         Not => return Ok(Atom::Bool(!a.boolean()?)),
         Sign => {
@@ -453,18 +452,9 @@ pub(crate) fn compute(op: &Op, args: &[&Atom], field: Option<u32>) -> Result<Ato
             let Atom::List(xs) = a else {
                 return Err(invalid("vec requires a list of exact entries"));
             };
-            return Ok(Atom::Vector(
-                xs.iter()
-                    .map(|v| v.number().cloned())
-                    .collect::<Result<_>>()?,
-            ));
+            return super::complex::make_vector(xs);
         }
-        Dot => {
-            let (Atom::Matrix(m), Atom::Vector(v)) = (a, b()) else {
-                return Err(unsupported("@ expects a matrix and vector"));
-            };
-            return m.multiply(v).map(Atom::Vector);
-        }
+        Dot => return super::complex::multiply(a, b()),
         Union => {
             let (Atom::Set(x), Atom::Set(y)) = (a, b()) else {
                 return Err(invalid("union expects two RDF sets"));

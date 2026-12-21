@@ -22,6 +22,7 @@ uv run --locked --group conformance python -m conformance.compare_modules target
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
 uv run --locked python -m conformance.compare_solving target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_exchange target/debug/rdfx
+uv run --locked python -m conformance.compare_planning target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -52,6 +53,18 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M7 acceptance
+
+[compare_planning.py](compare_planning.py) checks the Rust CLI against
+independent Python calculations. It enumerates all 512 Boolean 1×3 and
+3×2 input pairs under three observations, checks all four RDF edge
+orientations, evaluates 81 weighted batches by direct triple sums, and
+compares 64 Gaussian integer systems with direct inner products, pullbacks
+and known preimages. [Runtime tests](../crates/rdfx-runtime/tests/tensor.rs)
+include bitset boundaries, wide sparse products, absent permissions,
+overflow and rejected tolerances. [CLI tests](../crates/rdfx-cli/tests/planning.rs)
+inspect evidence, refusals and the placement crossover.
 
 ## M6 acceptance
 

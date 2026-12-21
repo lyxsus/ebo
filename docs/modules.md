@@ -227,8 +227,8 @@ graph. `run --checked` gates publication of checked results.
 [M5](solving.md) supports curried calls, pure constraint patterns and exact
 solving. Positive recursion uses `least` on a fixed graph. General recursive
 functions and device kernels remain on the [roadmap](../ROADMAP.md).
-The [namespace overview](../examples/names/overview.rdfx) can be linked and
-inspected. Executing its numerical calls needs a future host module.
+The [namespace overview](../examples/names/overview.rdfx) runs with the
+[M7 numeric namespace](planning.md). Its uncalled `std` example is provisional.
 
 Evaluation is in memory. Expression depth is bounded at 80 and pattern
 composition at 96. The current evaluator limits materialized proof steps

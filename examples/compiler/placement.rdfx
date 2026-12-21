@@ -8,3 +8,12 @@ plan(goal, host) = minimize(cost(?p, host),
     preserves(?p, goal, exactArithmetic)).
 # Expect n >= 2 under dense multiplication counts. Device transfers, sparse
 # storage or floating-point ordering can invalidate this cost model or rewrite.
+
+# Execute both orders on the same named topic axis.
+data = import("../math/contraction.rdfx").
+x = keyed(columnKeys(data::T), [1, 2]).
+y = keyed(columnKeys(data::T), [2, 1]).
+single = applyMany(data::A, data::T, [x]).
+pair = applyMany(data::A, data::T, [x, y]).
+baseline = applyMany(data::A, data::T, [x, y], optimize: false).
+# Expect direct at 42 vs 64. For two vectors cache at 72 vs 84.

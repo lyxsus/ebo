@@ -46,7 +46,7 @@ impl Domain {
             (Self::Bool, Atom::Bool(_)) => true,
             (Self::Int, Atom::Num(n)) => n.is_integer(),
             (Self::Rational | Self::Real | Self::Complex, Atom::Num(_)) => true,
-            (Self::Complex, Atom::Imaginary(_)) => true,
+            (Self::Complex, Atom::Imaginary(_) | Atom::Complex(_)) => true,
             (Self::Field(p), Atom::Num(n)) => n.is_integer() && !n.is_negative() && n < &integer(p),
             _ => false,
         }
@@ -143,6 +143,9 @@ pub enum Atom {
     /// rewrite contracts cannot consume a decimal, even when it equals 0.
     Decimal(Number, bool),
     Imaginary(Number),
+    Complex(super::Complex),
+    ComplexVector(Vec<super::Complex>),
+    ComplexMatrix(Rc<super::ComplexMatrix>),
     Term(Ground),
     Domain(Domain),
     Range(BigInt, BigInt),
@@ -195,6 +198,9 @@ impl Atom {
             Self::Term(_) => "RDF term",
             Self::Decimal(..) => "decimal",
             Self::Imaginary(_) => "imaginary",
+            Self::Complex(_) => "complex",
+            Self::ComplexVector(_) => "vector",
+            Self::ComplexMatrix(_) => "matrix",
             Self::Domain(_) => "domain",
             Self::Range(..) => "interval",
             Self::Vector(_) => "vector",
@@ -262,6 +268,13 @@ impl fmt::Display for Atom {
             Self::Imaginary(n) if n.is_one() => f.write_str("i"),
             Self::Imaginary(n) if n == &-Number::one() => f.write_str("-i"),
             Self::Imaginary(n) => write!(f, "{n}i"),
+            Self::Complex(z) => z.fmt(f),
+            Self::ComplexVector(v) => write!(f, "vec([{}])", joined(v)),
+            Self::ComplexMatrix(m) => write!(
+                f,
+                "matrix([{}])",
+                joined(m.entries().iter().map(|r| format!("[{}]", joined(r))))
+            ),
             Self::Term(Ground::Iri(i)) => write!(f, "{i}"),
             Self::Term(t) => f.write_str(t.text()),
             Self::Domain(d) => write!(f, "{d}"),

@@ -299,3 +299,18 @@ A [watch](../crates/rdfx-runtime/src/incremental/mod.rs) holds the projected
 keys, assignment reverse index and counts. A revision reuses bindings while
 rebuilding traces against the current proof arena. The [guide](exchange.md)
 describes bounds, recovery and the compatible query fragment.
+
+## M7 keyed execution
+
+[Relations](../crates/rdfx-runtime/src/tensor/mod.rs) attach ordered RDF
+terms, space and snapshot to weighted coordinates. The compiler reuses
+the M6 query slots for a two-edge join. Grounded incidence retains links
+to the shared proof arena. A [planner](../crates/rdfx-runtime/src/tensor/plan.rs)
+admits alternatives only under the caller's permissions, requested algebra
+and resource bounds. Kernel selection is deterministic. Timed comparison
+is separate and checks each execution against enumeration.
+
+[Exact linear maps](../crates/rdfx-runtime/src/exact/complex.rs) reuse M5
+row certificates. Floating operations have a separate scalar type. An
+explicit tolerance check records the candidate, rational reference, error
+and bound. See [planning](planning.md) for costs and supported observations.

@@ -20,7 +20,7 @@ uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. The [M6 guide](../docs/exchange.md) covers inert expressions, immutable revisions and maintained projections. `batch` remains on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). All ten [data examples](#data-only-files) round-trip in Rust. The [M3 guide](../docs/modules.md) covers module loading, dataset queries, pattern algebra, grouping, edits and `whyNot`. Comments beginning with `# Expect` describe intended behavior across the wider grammar. The [M4 guide](../docs/reasoning.md) covers typed contracts, inference, validation and proof traces. The [M5 guide](../docs/solving.md) covers `reduce`, `solve`, `least` and guarded rewrites. The [M6 guide](../docs/exchange.md) covers inert expressions, immutable revisions and maintained projections. The [M7 guide](../docs/planning.md) covers physical plans and numerical contracts. `batch` remains on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
@@ -65,7 +65,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 
 ### Names and modules
 
-- [Overview](names/overview.rdfx) imports [people](names/people.rdfx) and passes an algebra as a function argument. Use `link` to inspect it. The numerical host functions belong to M7.
+- [Overview](names/overview.rdfx) imports [people](names/people.rdfx) and passes an algebra as a function argument. Use `link` to inspect it. Use `run` to evaluate `math::norm` and `math::add`.
 - [Templates](names/templates.rdfx) uses a computed vocabulary and a dynamic key. [Shadowing](names/shadow.rdfx) distinguishes a parameter, the default IRI and a re-export.
 - [Collisions](names/collisions.rdfx) preserves source paths for a unique binding and exposes an ambiguity. [Instances](names/instances.rdfx) distinguishes sharing a module from creating a fresh dataset.
 - [Cycle A](names/cycle-a.rdfx) and [cycle B](names/cycle-b.rdfx) distinguish a grounded export, an unresolved forwarding loop and a strict cycle.
@@ -110,7 +110,7 @@ Run these with `rdfx run --json`. Add `--checked` to stop at an unmet promise or
 - [Observations](compiler/observations.rdfx) derives state counts and linear dimensions from the operations a consumer may perform.
 - [Reuse](compiler/reuse.rdfx) preserves the keys and changes the private witnesses. [Certainty](queries/certain.rdfx) shows why projecting a witness before comparing cases matters.
 - [Guarded cancellation](compiler/guarded.rdfx) proves a law, applies it once, and discharges its remaining obligations in `why(answer)`.
-- [Laws](compiler/laws.rdfx) separates claims from evidence. [Placement](compiler/placement.rdfx) compares two contraction orders.
+- [Laws](compiler/laws.rdfx) separates claims from evidence. [Placement](compiler/placement.rdfx) executes two contraction orders. [Plans](compiler/plans.rdfx) measures admissible CPU kernels against pairwise enumeration.
 - [Processes](compiler/processes.rdfx) tests whether measurement changes an ideal circuit. This is a future boundary case.
 
 ### Neural communication and views

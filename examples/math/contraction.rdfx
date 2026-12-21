@@ -11,3 +11,12 @@ paths = contract(A, T, Natural).
 distinct = asNat(A) @ asNat(anyOver(topics, T)).
 # Expect all eight reachable cells true. Row sums of paths are [3,2,2,2].
 # Distinct works are [2,1,2,2]. A two-paper rule must reject Cy.
+
+# Ask the compiler to discover the shared axis from a pattern.
+onTopic = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
+observed = match(ctx, onTopic).
+lowered = lower(ctx, onTopic, reviewers, topics, Natural).
+explained = lower(ctx, onTopic, reviewers, topics, Provenance).
+counts = rowSums(paths).
+sameCounts = lowered == paths.
+# The lowered path counts agree. The explanation retains all nine works/topics.

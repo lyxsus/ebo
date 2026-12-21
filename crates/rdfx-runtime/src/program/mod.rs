@@ -6,6 +6,7 @@ pub(crate) use calls::builtin_signature;
 mod expr;
 mod names;
 mod queries;
+mod tensor;
 mod typing;
 
 use crate::{
@@ -38,6 +39,13 @@ pub enum Value {
     Vocabulary(Iri),
     String(String),
     Integer(i64),
+    Axis(Rc<crate::tensor::Axis>),
+    Keyed(Rc<crate::tensor::Keyed>),
+    Tensor(Rc<crate::tensor::Relation>),
+    Placement(Rc<crate::tensor::Placement>),
+    DotCheck(Rc<crate::tensor::DotCheck>),
+    Float(crate::tensor::Float),
+    Linear(crate::tensor::Precision, crate::tensor::LinearOp),
     Exact(crate::exact::Atom),
     Residual(crate::exact::Expr),
     Solution(Rc<crate::exact::Solution>),
@@ -85,6 +93,13 @@ impl Value {
             Self::Vocabulary(_) => "vocabulary",
             Self::String(_) => "string",
             Self::Integer(_) => "integer",
+            Self::Axis(_) => "axis",
+            Self::Keyed(_) => "keyed vector",
+            Self::Tensor(_) => "weighted relation",
+            Self::Placement(_) => "placement",
+            Self::DotCheck(_) => "numerical comparison",
+            Self::Float(_) => "floating scalar",
+            Self::Linear(..) => "linear algebra operation",
             Self::Exact(a) => a.kind(),
             Self::Residual(_) => "residual",
             Self::Solution(_) => "solution",

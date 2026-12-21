@@ -8,7 +8,7 @@ mod graph;
 mod pattern;
 
 use super::{Demand, Engine, Env, Value, calls::Args};
-use crate::exact::{self, Atom, Claim, Domain, Expr, Matrix, Op, Reduction};
+use crate::exact::{self, Atom, Claim, Domain, Expr, Op, Reduction};
 use num_traits::ToPrimitive;
 use rdfx_modules::{Problem, Result};
 use rdfx_syntax::{Kind, Node};
@@ -49,7 +49,7 @@ impl Value {
             None => Self::Residual(e),
         }
     }
-    fn atom(&self) -> Option<Atom> {
+    pub(super) fn atom(&self) -> Option<Atom> {
         match self {
             Self::Exact(a) => Some(a.clone()),
             Self::Bool(b) => Some(Atom::Bool(*b)),
@@ -483,24 +483,12 @@ impl Engine<'_> {
             }
             "matrix" => {
                 let value = self.atom_arg(env, &pos[0])?;
-                let row = |v: &Atom| {
-                    let Atom::List(xs) = v else {
-                        return Err(err("expected a list of exact entries"));
-                    };
-                    xs.iter()
-                        .map(|x| {
-                            x.number()
-                                .cloned()
-                                .map_err(|e| self.math_error(env, node, e))
-                        })
-                        .collect::<Result<Vec<_>>>()
-                };
                 let Atom::List(rows) = value else {
                     return Err(err("matrix expects a list of rows"));
                 };
-                let m = Matrix::new(rows.iter().map(row).collect::<Result<_>>()?)
-                    .map_err(|e| self.math_error(env, node, e))?;
-                Ok(Value::Exact(Atom::Matrix(Rc::new(m))))
+                exact::matrix(&rows)
+                    .map(Value::from_atom)
+                    .map_err(|e| self.math_error(env, node, e))
             }
             "dropRows" => {
                 let Atom::Matrix(m) = self.atom_arg(env, &pos[0])? else {

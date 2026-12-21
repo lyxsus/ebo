@@ -8,7 +8,7 @@ use rdfx_runtime::{
 use serde_json::json;
 use std::{collections::BTreeMap, fmt::Write, rc::Rc};
 
-fn number(q: &Number) -> Json {
+pub(super) fn number(q: &Number) -> Json {
     let s = q.to_string();
     match s.parse::<i64>() {
         Ok(i) => json!(i),
@@ -28,6 +28,10 @@ fn atom(a: &Atom) -> Json {
         Atom::Bool(b) => json!(b),
         Atom::List(xs) => Json::Array(xs.iter().map(atom).collect()),
         Atom::Vector(xs) => numbers(xs),
+        Atom::ComplexVector(xs) => Json::Array(xs.iter().map(|z| atom(&z.atom())).collect()),
+        Atom::ComplexMatrix(m) => {
+            json!({"kind":"matrix","domain":"Complex","entries":m.entries().iter().map(|r|r.iter().map(|z|atom(&z.atom())).collect::<Vec<_>>()).collect::<Vec<_>>()})
+        }
         Atom::Matrix(m) => json!({"kind":"matrix","entries":matrix(&m.rows),"columns":m.columns,
             "rowKeys":super::key(&m.row_keys),"columnKeys":super::key(&m.column_keys)}),
         Atom::Set(xs) => json!(xs.iter().map(|v| v.text()).collect::<Vec<_>>()),

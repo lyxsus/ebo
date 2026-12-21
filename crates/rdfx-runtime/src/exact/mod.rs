@@ -1,6 +1,7 @@
 //! Exact, pure expressions. The graph evaluator supplies closed values and
 //! captures. No solver can load a module, read a graph or mint a rewrite rule.
 mod atom;
+mod complex;
 mod expr;
 mod linear;
 mod polynomial;
@@ -10,6 +11,8 @@ mod sets;
 mod solve;
 
 pub use atom::{Atom, Domain, Matrix, Number};
+pub(crate) use complex::matrix;
+pub use complex::{Complex, ComplexMatrix, inner, inverse, pullback, transpose};
 pub use expr::Expr;
 pub use linear::{Elimination, LinearFamily, RowOp};
 pub use proof::{Claim, Proof, Rule, Verdict};
@@ -95,7 +98,7 @@ fn obligation(msg: impl Into<String>) -> Error {
 // Keep repeated squaring, deep terms and large requests from exhausting
 // the host. Reaching a limit never constitutes a proof of emptiness.
 const MAX_BITS: u64 = 16_384;
-fn checked(n: Number) -> Result<Number> {
+pub(crate) fn checked(n: Number) -> Result<Number> {
     if n.numer().bits().max(n.denom().bits()) > MAX_BITS {
         Err(exhausted("exact arithmetic exceeds the 16384-bit limit"))
     } else {

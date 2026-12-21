@@ -336,7 +336,20 @@ impl Checker<'_> {
                         _ => UNKNOWN,
                     },
                     "least" | "successors" | "union" | "singleton" | "objects" => "Set",
-                    "matrix" | "dropRows" => "Matrix",
+                    "matrix" | "inverse" | "dropRows" => "Matrix",
+                    "axis" | "keys" | "columnKeys" => "Axis",
+                    "keyed" => "Keyed",
+                    "lower" | "incidence" | "weighted" | "contract" | "comparePlans"
+                    | "anyOver" | "asNat" => "Tensor",
+                    "applyMany" => "Placement",
+                    "linearAlgebra" => "Namespace",
+                    "Float32" | "Float64" => "Float",
+                    "checkDot" => "DotCheck",
+                    "values" | "rowSums" => "List",
+                    "transpose" | "adjoint" | "align" => n
+                        .children()
+                        .nth(1)
+                        .map_or(UNKNOWN, |x| self.kind(m, &x, args)),
                     "vec" => "Vector",
                     "prove" => "Proof",
                     "orient" => "Rule",
@@ -604,6 +617,19 @@ impl Checker<'_> {
         let requirements: &[&[Sort]] = match name {
             "solve" | "witness" => &[&["Bool", "Constraint", "Solution"]],
             "matrix" | "vec" => &[&["List"]],
+            "incidence" => &[
+                &["Snapshot"],
+                &["IRI"],
+                &["List", "Axis"],
+                &["List", "Axis"],
+            ],
+            "contract" | "comparePlans" => &[&["Tensor"], &["Tensor"]],
+            "asNat" | "rowSums" | "columnKeys" => &[&["Tensor"]],
+            "align" => &[&["Keyed", "Tensor"], &["Axis"]],
+            "checkDot" => &[&["Keyed"], &["Keyed"]],
+            "inverse" => &[&["Matrix"]],
+            "inner" => &[&["Vector"], &["Vector"]],
+            "pullback" => &[&["Matrix"], &["Vector"]],
             "dropRows" => &[&["Matrix"], &["Int", "Rational"]],
             "load" => &[&["String"]],
             "snapshot" | "materialize" => &[&["Graph"]],

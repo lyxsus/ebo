@@ -285,6 +285,52 @@ pub(super) fn matrix(goal: &Expr, out: &mut Solution, budget: &mut Budget) -> Re
         if product.op() != &Op::Dot {
             continue;
         }
+        let map = product.args()[0].value();
+        if matches!(map, Some(Atom::ComplexMatrix(_)))
+            || (matches!(map, Some(Atom::Matrix(_)))
+                && matches!(goal.args()[right].value(), Some(Atom::ComplexVector(_))))
+        {
+            let m = super::ComplexMatrix::read(map.unwrap())?;
+            let var = product.args()[1]
+                .var()
+                .ok_or_else(|| unsupported("complex solving expects M @ ?x"))?;
+            let target = goal.args()[right]
+                .value()
+                .ok_or_else(|| unsupported("expected a closed vector"))?;
+            let rhs = super::complex::as_vector(target)?;
+            if rhs.len() != m.entries().len() {
+                return Err(invalid("complex target length mismatch"));
+            }
+            let mut rows = m.block()?;
+            for (i, v) in rhs.iter().enumerate() {
+                rows[i].push(v.re.clone());
+                rows[i + rhs.len()].push(v.im.clone());
+            }
+            let n = m.entries()[0].len();
+            let variables = ["re", "im"]
+                .into_iter()
+                .flat_map(|part| (0..n).map(move |i| format!("{part}({var}[{i}])")))
+                .collect();
+            let system = Elimination::new(variables, Some(var.into()), rows)?;
+            out.steps
+                .push("embed complex system as [Re -Im; Im Re] with real coordinates first".into());
+            system.finish(out, budget, false)?;
+            for answer in &mut out.answers {
+                let Some(Atom::Vector(v)) = answer.get(var) else {
+                    return Err(invalid("invalid complex certificate"));
+                };
+                let packed = super::complex::vector(
+                    (0..n)
+                        .map(|i| super::Complex {
+                            re: v[i].clone(),
+                            im: v[n + i].clone(),
+                        })
+                        .collect(),
+                );
+                answer.insert(var.into(), packed);
+            }
+            return Ok(true);
+        }
         let (Some(Atom::Matrix(m)), Some(Atom::Vector(rhs))) =
             (product.args()[0].value(), goal.args()[right].value())
         else {
@@ -475,4 +521,35 @@ impl std::fmt::Display for LinearFamily {
             .collect::<Vec<_>>();
         write!(out, "[{}]", terms.join(", "))
     }
+}
+
+/// Reduce [A | 0], replay its certificate and apply the same elementary
+/// operations to I. The caller separately checks both matrix products.
+pub(super) fn inverse(a: &[Vec<Number>]) -> Result<Table> {
+    let n = a.len();
+    if n == 0 || n > 128 {
+        return Err(exhausted("inverse requires 1 to 128 rational coordinates"));
+    }
+    let mut rows = a.to_vec();
+    for row in &mut rows {
+        row.push(Number::zero());
+    }
+    let mut e = Elimination::new((0..n).map(|i| i.to_string()).collect(), None, rows)?;
+    e.eliminate(&mut Budget {
+        left: super::DEFAULT_BUDGET,
+    })?;
+    if e.pivots.len() != n {
+        return Err(undefined("singular matrix has no inverse"));
+    }
+    if !e.verify(&e.original) {
+        return Err(invalid("inverse certificate failed replay"));
+    }
+    let mut out = vec![vec![Number::zero(); n]; n];
+    for (i, row) in out.iter_mut().enumerate() {
+        row[i] = Number::one();
+    }
+    for op in e.operations {
+        op.apply(&mut out)?;
+    }
+    Ok(out)
 }

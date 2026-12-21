@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M6 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M7 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -22,7 +22,8 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M4 · Types, inference and validation | [Contracts and profiles](docs/reasoning.md), [runtime](crates/rdfx-runtime/tests/reasoning.rs), [CLI](crates/rdfx-cli/tests/reasoning.rs), [comparisons](conformance/compare_reasoning.py) | Explicit graph views, bounded RDFS, OWL RL and SHACL Core fragments |
 | M5 · Reduction and solving | [Semantics and limits](docs/solving.md), [runtime](crates/rdfx-runtime/tests/solving.rs), [CLI](crates/rdfx-cli/tests/solving.rs), [comparisons](conformance/compare_solving.py) | Pure residuals, finite and exact arithmetic fragments, positive recursion |
 | M6 · Exchange and incremental queries | [Wire and journal profiles](docs/exchange.md), [support and edit tests](crates/rdfx-runtime/tests/incremental.rs), [CLI checks](conformance/compare_exchange.py) | Scalar descriptions, single-directory text journal and positive watches |
-| M7 onward | Examples with expected observations and counterexamples | Tensor planning, neural protocol and UI runtime remain planned |
+| M7 · Linear algebra and planning | [Keyed contractions](docs/planning.md), [kernel tests](crates/rdfx-runtime/tests/tensor.rs), [comparisons](conformance/compare_planning.py) | Two-edge patterns, bounded CPU kernels, exact matrices and explicit numerical checks |
+| M8 onward | Examples with expected observations and counterexamples | Neural protocol and UI runtime remain planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -139,6 +140,8 @@ Implemented in Rust. [Send an expression and replay an edit](docs/exchange.md) o
 **Exit.** Reproduce [what-if](examples/queries/what-if.rdfx) and the deletion in [aliases](examples/reasoning/aliases.rdfx). Round-trip [code as data](examples/data/program.rdfx) without invoking it. Recover the last committed snapshot after an interrupted update. Decide the text and binary compatibility policy before shipping a persistent store.
 
 ## M7 · Linear algebra and planning
+
+Implemented in Rust. [Run the CPU planner](docs/planning.md) or inspect the [acceptance checks](conformance/README.md#m7-acceptance).
 
 - Describe a weighted relation by axes, key order, element algebra, missing value and snapshot. Lower a suitable fragment to sparse contraction. Keep Boolean existence, path counts, distinct work counts and provenance as separate requests.
 - Require axis alignment and explicit conversion. Keep exact arithmetic separate from tolerance-based kernels. Validate inverse, adjoint and gradient contracts independently.

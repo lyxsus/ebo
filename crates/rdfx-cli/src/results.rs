@@ -1,6 +1,7 @@
 //! Render named observations alongside explicit why/whyNot requests.
 //! Keys remain small. Expand complete proof assignments only on demand.
 mod exact;
+mod tensor;
 use crate::write_stdout;
 use rdfx_modules::Program;
 use rdfx_runtime::{
@@ -110,6 +111,19 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::String(s) => json!(s),
         Value::Bool(b) => json!(b),
         Value::Integer(n) => json!(n),
+        Value::Float(x) => json!(x.value()),
+        Value::Linear(dtype, op) => json!({"kind":"linear","dtype":dtype,"operation":op.name()}),
+        Value::DotCheck(d) => json!({"kind":"dotCheck","dtype":d.precision,"candidate":d.candidate,
+            "reference":exact::number(&d.reference),"absoluteError":exact::number(&d.error),
+            "bound":exact::number(&d.bound),"withinTolerance":d.within_tolerance(),"accepted":d.accepted()}),
+        Value::Tensor(t) => tensor::relation(t),
+        Value::Keyed(v) => {
+            json!({"kind":"keyed","axis":tensor::axis(v.axis()),"values":v.values().iter().map(exact::number).collect::<Vec<_>>()})
+        }
+        Value::Axis(a) => tensor::axis(a),
+        Value::Placement(p) => {
+            json!({"kind":"placement","directWork":p.direct_work,"cachedWork":p.cached_work,"cached":p.cached,"refused":p.refused,"outputs":p.outputs.iter().map(tensor::relation).collect::<Vec<_>>()})
+        }
         Value::Description(d) => {
             json!({"kind":"description","form":format!("{:?}",d.form()),"expression":d.expression_text(),"free":d.free(),
             "parameters":d.parameters().iter().map(|p|json!({"label":p.label,"domain":p.domain.map(|d|d.to_string())})).collect::<Vec<_>>(),
@@ -540,6 +554,7 @@ impl Render<'_> {
                     }
                 }
             }
+            Value::Tensor(t) => tensor::describe(text, name, t),
             Value::Pattern(p) => {
                 writeln!(text, "{name} = pattern({})", p.columns.join(", ")).unwrap()
             }

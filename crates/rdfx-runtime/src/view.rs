@@ -306,6 +306,10 @@ impl View {
         })
     }
 
+    pub(crate) fn scope(&self) -> Rc<str> {
+        self.identity.clone()
+    }
+
     pub fn identity(&self) -> &str {
         &self.identity
     }

@@ -35,7 +35,7 @@ pub(crate) fn builtin_signature(
         "project" => (positional.max(1), &[]),
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
-        _ => return super::computation::signature(name),
+        _ => return super::computation::signature(name).or_else(|| super::tensor::signature(name)),
     })
 }
 
@@ -187,6 +187,19 @@ impl Engine<'_> {
                 0,
             ),
             Value::Partial(p) => (p.frame.clone(), p.binding, p.group),
+            Value::Linear(precision, op) => {
+                self.signature(env, node, args, op.arity(), &[])?;
+                let values = match ready {
+                    Some(values) => values,
+                    None => args
+                        .positional
+                        .iter()
+                        .map(|n| self.eval(env, n))
+                        .collect::<Result<Vec<_>>>()?,
+                };
+                return super::tensor::linear(precision, op, &values)
+                    .map_err(|e| self.fault(env, node, e));
+            }
             _ => {
                 return Err(self.error(
                     env,
@@ -272,6 +285,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if super::tensor::signature(name).is_some() {
+            return self.tensor(env, node, name, args);
+        }
         if super::computation::signature(name).is_some() {
             return self.computation(env, node, name, args);
         }

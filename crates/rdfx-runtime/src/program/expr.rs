@@ -185,6 +185,22 @@ impl Engine<'_> {
                 } else {
                     self.eval(env, &rhs)?
                 };
+                if op.kind() == Kind::At
+                    && let (Value::Tensor(a), Value::Tensor(b)) = (&left, &right)
+                {
+                    if a.algebra() != b.algebra() {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "A001",
+                            "@ requires equal element algebras. Convert explicitly",
+                        ));
+                    }
+                    return a
+                        .contract(b, a.algebra(), crate::tensor::Permission::Exact)
+                        .map(|t| Value::Tensor(t.into()))
+                        .map_err(|e| self.fault(env, node, e));
+                }
                 if (matches!(
                     op.kind(),
                     Kind::In

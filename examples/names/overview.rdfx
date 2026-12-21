@@ -9,5 +9,6 @@ features = vec([3, 4]).
 score = math::norm(features).
 calculate(math, x, y) = math::add(x, y).
 inverseOf(A) = std::math::linear::inverse(A).
-# Expect score 5 with Euclidean norm. std is a proposed host module.
+sum = calculate(math, 2, 3).
+# Expect score and sum 5. std is a proposed host module.
 # The local parameter math shadows the outer binding only inside calculate.

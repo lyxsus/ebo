@@ -15,6 +15,7 @@ pub mod program;
 pub mod reason;
 pub mod static_check;
 pub mod store;
+pub mod tensor;
 pub mod types;
 pub mod validation;
 pub mod view;

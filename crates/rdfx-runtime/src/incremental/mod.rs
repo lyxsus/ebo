@@ -1,7 +1,7 @@
 //! Incrementally maintained positive projections. The reverse index stores
 //! complete assignments, including private slots. Revisions share no local
 //! numeric IDs. Reconstruct display proofs against the requested revision.
-mod compile;
+pub(crate) mod compile;
 mod delta;
 use crate::{
     Ground,

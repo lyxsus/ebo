@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -10,7 +10,8 @@ a SHACL Core subset. Answers retain their witnesses, rule steps and policy
 exclusions. The same evaluator reduces open expressions, solves exact
 constraints, checks guarded rewrites and explains recursive reachability.
 It tracks changing answers and proofs across edits to a local journal.
-It also ships an offline frontend, formatter and language server. The independent
+It lowers two-edge patterns to keyed contractions and checks alternative
+CPU plans against a reference. It also ships an offline frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
 
@@ -138,6 +139,14 @@ from the results. Every step checks against a clean rebuild.
 Try `target/debug/rdfx exchange inspect examples/data/program.rdfx` to read
 a function without invoking it. The [M6 guide](docs/exchange.md) covers
 explicit execution, the portable RDF vocabulary and the local store.
+
+## Linear algebra and planning
+
+Run `target/debug/rdfx run --checked examples/math/contraction.rdfx`.
+Bo and Cy each cover two topics. Counting distinct works gives Bo two
+and Cy one. `target/debug/rdfx run --json examples/compiler/plans.rdfx`
+compares the legal CPU kernels. The [M7 guide](docs/planning.md) explains
+which observations each plan preserves and how the numerical checks work.
 
 ## Lossless datasets
 
@@ -295,6 +304,7 @@ uv run --locked --group conformance python -m conformance.compare_modules target
 uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/rdfx
 uv run --locked python -m conformance.compare_solving target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_exchange target/debug/rdfx
+uv run --locked python -m conformance.compare_planning target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

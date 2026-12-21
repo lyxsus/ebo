@@ -5,7 +5,7 @@ use crate::algebra::{Operation, Operator};
 use rdfx_core::{Iri, Port};
 use std::ops::Range;
 
-pub(super) struct Atom {
+pub(crate) struct Atom {
     pub subject: Port,
     pub predicate: Iri,
     pub object: Port,
@@ -24,14 +24,14 @@ impl Atom {
     }
 }
 
-pub(super) struct Body {
+pub(crate) struct Body {
     pub site: String,
     pub atoms: Range<usize>,
     pub slots: BTreeMap<String, usize>,
 }
 
 #[derive(Default)]
-pub(super) struct Query {
+pub(crate) struct Query {
     pub slots: usize,
     pub atoms: Vec<Atom>,
     pub bodies: Vec<Body>,
