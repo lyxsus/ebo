@@ -1,3 +1,4 @@
+mod compare;
 use crate::{USAGE, host, results::json_value, write_stdout};
 use rdfx_data::Dataset;
 use rdfx_runtime::{
@@ -10,6 +11,12 @@ use serde_json::json;
 pub fn run(mut args: Vec<String>) -> Result<bool, String> {
     let path = args.pop().ok_or(USAGE)?;
     let (cmd, options) = args.split_first().ok_or(USAGE)?;
+    if cmd == "compare" {
+        let [pin, transcript] = options else {
+            return Err(USAGE.into());
+        };
+        return compare::run(pin, transcript, &path);
+    }
     let d = if cmd == "emit" {
         let [name] = options else {
             return Err(USAGE.into());

@@ -1,0 +1,8 @@
+# Synthetic ordinary lots only. Both inputs are positive whole square metres.
+# The adapter checks the unit, input range, pins and forward-only contract.
+footprint(area: Int, cap: Int) = if(2 * area <= 5 * cap, 2 * area / 5, cap).
+portable = encode(footprint).
+below = footprint(624, 250).
+atCap = footprint(625, 250).
+above = footprint(626, 250).
+# Expect 1248/5, 250 and 250. A corner site needs a different contract.

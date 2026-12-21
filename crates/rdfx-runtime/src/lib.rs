@@ -3,6 +3,7 @@
 //! Neither API supplies implicit graph or network authority.
 pub mod algebra;
 mod datatype;
+pub mod discovery;
 mod entailment;
 mod evidence;
 pub mod exact;

@@ -14,7 +14,8 @@ target/debug/rdfx exchange invoke 7 target/affine.rdfx
 
 The [function](../examples/math/exchange.rdfx) computes `3*x + 1`. The last
 command explicitly grants exact evaluation and prints 22 with its reduction
-steps. The other exchange commands never invoke a received description.
+steps. [Compare](checked-discovery.md#compare-a-pinned-operation-with-transdisco)
+also invokes an exact description, after checking a host pin and transcript.
 `emit` runs a selected local export under the ordinary offline host policy.
 `inspect` and `roundtrip` accept only inert data. The latter writes regenerated
 RDFx after checking dataset isomorphism and structural equivalence.
@@ -46,7 +47,7 @@ expanded term and scalar bit limits. The profile allows 128 parameters and 128
 captures. Labels use letters, digits and underscore and cannot start with a digit.
 
 `encode(f, scale: 3)` quotes a single parameter group with scalar operators
-and explicit capture values. The body cannot load a file or call an arbitrary
+and explicit capture values. The builtin `if` can select one branch. The body cannot load a file or call an arbitrary
 function. Quotations with return contracts, nested binders and other scalar
 types are outside this profile. `encode(residual)` encodes a previously
 constructed pure expression. `decode(graph)` always returns an inert description.

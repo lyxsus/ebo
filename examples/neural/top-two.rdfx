@@ -2,7 +2,9 @@
 a = shard([4, 1], [1, 0]).
 b = shard([4, 1], [0, 1]).
 other = shard([3, 2], [0, 0]).
-globalMean(left) = mean(values(topByScore(concat(left, other), 2))).
+topMean(items) = mean(values(topByScore(items, 2))).
+globalMean(left) = topMean(concat(left, other)).
+comparison = discoverTop(topMean, a, b, other).
 x = globalMean(a).
 y = globalMean(b).
 # Expect x = 1/2 and y = 0. A score-only extra scalar cannot distinguish a and b.

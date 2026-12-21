@@ -1,0 +1,11 @@
+{
+  "operation": "ordinary-lot-footprint",
+  "sourceRevision": "f36d1d878d68873a6f315d6e13b4d18267003d9e",
+  "rdfxBaseline": "284f087b4a0715218b7044598f9112690bf5d4bc",
+  "expressionSha256": "58f7c77e6d470ee188a6c91b7bfe77cbe786dcc4ac1c62b3655970de846acad8",
+  "parameters": ["area", "cap"],
+  "minimum": 1,
+  "maximum": 99999,
+  "unit": "m2",
+  "gradient": "none"
+}

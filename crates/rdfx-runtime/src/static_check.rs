@@ -77,7 +77,7 @@ pub fn analyze(program: &Program) -> Analysis {
     c.report
 }
 
-fn ungroup(mut n: Node) -> Node {
+pub(crate) fn ungroup(mut n: Node) -> Node {
     while n.kind() == Kind::Group {
         n = n.first_child().unwrap();
     }
@@ -332,6 +332,11 @@ impl Checker<'_> {
                     "encode" => "Graph",
                     "watch" | "advance" => "Watch",
                     "cards" | "rankCards" => "Cards",
+                    "discover" => "CountPlan",
+                    "expectPlan" => "Rational",
+                    "discoverTop" | "discoverPool" | "distinguish" | "discoverChoice"
+                    | "discoverQuery" | "checkCut" | "checkRetry" => "Discovery",
+                    "runPlan" => "Bool",
                     "selectCard" => "Selection",
                     "diff" | "diffByKey" | "recheck" => "Interaction",
                     "current" => "Rows",
@@ -613,8 +618,21 @@ impl Checker<'_> {
                 continue;
             }
             let label = arg.first_token().unwrap();
-            if matches!(name, "solve" | "witness" | "least") && label.text() == "budget" {
-                self.require(m, &arg.first_child().unwrap(), args, "budget", &["Int"]);
+            let expected = match (name, label.text()) {
+                ("discover", "edits" | "view") => Some("String"),
+                ("discover", "sameAs") | ("discoverQuery", "rounds") => Some("List"),
+                ("discoverQuery", "questions" | "readable") | ("discoverPool", "depth") => {
+                    Some("Int")
+                }
+                (
+                    "solve" | "witness" | "least" | "discover" | "discoverQuery" | "discoverPool"
+                    | "discoverChoice" | "discoverTop",
+                    "budget",
+                ) => Some("Int"),
+                _ => None,
+            };
+            if let Some(sort) = expected {
+                self.require(m, &arg.first_child().unwrap(), args, label.text(), &[sort]);
             }
             if !seen.insert(label.text().to_owned()) {
                 self.diagnostic(
@@ -633,6 +651,14 @@ impl Checker<'_> {
                     format!("unexpected argument {}", label.text()),
                 );
             }
+        }
+        if name == "discover" && !seen.contains("edits") {
+            self.diagnostic(
+                m,
+                n,
+                "C001",
+                "discover requires an explicit edits policy".into(),
+            );
         }
         let view: &[Sort] = &["Graph", "Snapshot"];
         let requirements: &[&[Sort]] = match name {
@@ -668,6 +694,16 @@ impl Checker<'_> {
             "match" | "watch" => &[&["Snapshot"], &["Pattern"]],
             "advance" => &[&["Watch"], &["Snapshot"]],
             "cards" => &[&["Snapshot"], &["Pattern"], &["IRI"]],
+            "discover" => &[&["Function"], &["List"]],
+            "discoverChoice" => &[&["Function"], &["Int"]],
+            "discoverPool" => &[&["Function"]],
+            "discoverTop" => &[&["Function"], &["Shard"], &["Shard"], &["Shard"]],
+            "discoverQuery" => &[&["Snapshot"], &["Pattern"], &["List"]],
+            "checkCut" => &[&["List"]],
+            "checkRetry" => &[&["Bool"], &["Bool"]],
+            "expectPlan" => &[&["CountPlan"], &["List"], &["List"]],
+            "runPlan" => &[&["CountPlan"], &["List", "Graph"], &["List"]],
+            "distinguish" => &[&["CountPlan"], &["List", "Graph"], &["List", "Graph"]],
             "rankCards" => &[&["Cards"], &["Pattern"], &["List"]],
             "selectCard" => &[&["Cards"], &["List"]],
             "recheck" => &[&["Selection"], &["Snapshot"]],

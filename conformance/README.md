@@ -25,6 +25,7 @@ uv run --locked --group conformance python -m conformance.compare_exchange targe
 uv run --locked python -m conformance.compare_planning target/debug/rdfx
 uv run --locked python -m conformance.compare_neural target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_interactive target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_discovery target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
 cargo test --locked --workspace
 ```
@@ -55,6 +56,17 @@ The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
+
+## M10 acceptance
+
+[compare_discovery.py](compare_discovery.py) reconstructs the rational
+coordinate and state tables, checks graph profiles against M4 and explicit
+sets, replays all query decisions against SPARQL, and checks the neural
+counterexamples and held pool merges. It decodes the chosen top-two layouts
+in all six receive orders and recomputes their modeled byte costs. It omits the shared-choice example's
+handwritten extra coordinate. The [integration check](compare_adapter.py)
+runs separately with the parent project's interpreter and pinned sources.
+See [the procedure](../docs/checked-discovery.md#compare-a-pinned-operation-with-transdisco).
 
 ## M9 acceptance
 

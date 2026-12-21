@@ -1,7 +1,7 @@
 //! Quote scalar syntax without running or resolving the function body.
 use super::*;
 use crate::exact::{binary, parse_number};
-use rdfx_modules::Binding;
+use rdfx_modules::{Binding, Program};
 use rdfx_syntax::{Kind, Node};
 
 impl Description {
@@ -20,7 +20,11 @@ impl Description {
             lambda.first_child().unwrap(),
         )
     }
-    pub(crate) fn function(b: &Binding, captures: BTreeMap<String, Atom>) -> Result<Self> {
+    pub(crate) fn function(
+        program: &Program,
+        b: &Binding,
+        captures: BTreeMap<String, Atom>,
+    ) -> Result<Self> {
         let groups: Vec<_> = b
             .statement
             .children()
@@ -45,12 +49,13 @@ impl Description {
                 domain,
             });
         }
-        Self::quote(
-            Form::Function,
-            params,
-            captures,
-            b.body().ok_or("missing function body")?,
-        )
+        let body = b.body().ok_or("missing function body")?;
+        if body.descendants().any(|n| n.kind() == Kind::Call)
+            && program.module(b.owner).locals.contains_key("if")
+        {
+            return Err("cannot quote a shadowed conditional".into());
+        }
+        Self::quote(Form::Function, params, captures, body)
     }
     fn quote(
         form: Form,
@@ -89,6 +94,20 @@ fn read(node: &Node, slots: &BTreeMap<String, String>, depth: usize) -> Result<E
                 .get(text)
                 .ok_or_else(|| format!("provide explicit capture {text}"))?;
             return Ok(Expr::variable(slot, "<slot>"));
+        }
+        Kind::Call
+            if !slots.contains_key("if")
+                && node
+                    .first_child()
+                    .is_some_and(|n| n.kind() == Kind::Reference && n.to_string() == "if")
+                && node.children().count() == 4 =>
+        {
+            let branches = node
+                .children()
+                .skip(1)
+                .map(|n| read(&n, slots, depth + 1))
+                .collect::<Result<_>>()?;
+            return Expr::new(Op::If, branches, "<quoted>").map_err(|e| e.to_string());
         }
         Kind::Binary => {
             let token = node

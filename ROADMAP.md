@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M9 run in Rust.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M10 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -25,7 +25,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M7 · Linear algebra and planning | [Keyed contractions](docs/planning.md), [kernel tests](crates/rdfx-runtime/tests/tensor.rs), [comparisons](conformance/compare_planning.py) | Two-edge patterns, bounded CPU kernels, exact matrices and explicit numerical checks |
 | M8 · Neural messages | [Frame and gradient protocol](docs/neural.md), [source program](examples/neural/messages.rdfx), [independent peer](conformance/compare_neural.py) | CPU pointwise scorer, finite first derivatives, disjoint attention and local processes |
 | M9 · Interactive views | [Inspector and local host](docs/interactive.md), [assignment](examples/ui/assignment.rdfx), [replay checks](conformance/compare_interactive.py) | IRI keys, local journals and a scripted host |
-| M10 · Discovery | Bounded examples and counterexamples | General discovery and the TransDisco adapter remain planned |
+| M10 · Discovery | [Checked summaries](docs/checked-discovery.md), [read policies](examples/compiler/contract.rdfx), [pinned comparison](conformance/compare_adapter.py) | Finite consumers, forward-only integration and local replay |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -173,14 +173,17 @@ Implemented for local execution. [Replay the edits and actions](docs/interactive
 
 ## M10 · Discovery and integration
 
-The [bounded checks](docs/discovery.md) already demonstrate some of these
-steps on fixed domains. The milestone requires applying them to resolved
-RDFx programs, with explicit search limits and independently checked results.
+The [Rust implementation](docs/checked-discovery.md) lowers selected resolved
+consumers and audits finite protocols. The [design study](docs/discovery.md)
+covers the mathematical arguments. Run the [independent comparison](conformance/compare_discovery.py)
+to replay the certificates. The [adapter test](conformance/compare_adapter.py)
+additionally requires local access to the pinned TransDisco code.
 
 1. **Derive observations.** Start with a finite consumer, an explicit edit policy and a fixed view. Infer relevant keys and distinguishing operations. Enumerate worlds only in the reference model. Given an unsafe merge, return the smallest separating edit.
 2. **Discover a representation.** Group identical observation columns. For normalized mixtures with linear encoders, extend the constant row to a basis, derive an affine decoder and verify reconstruction exactly. Reproduce 2, 6 and 16 deterministic states and 1, 5 and 15 linear coordinates for [asserted employers](examples/compiler/observations.rdfx). Report bits and scalar dimensions separately.
 3. **Search beyond linear summaries.** Discover the missing shared-choice statistic and attention mass without supplying the answers as primitives. Expose the search grammar, counterexamples and budgets. Reject the [top-two shortcut](examples/neural/top-two.rdfx). Compare a value-sensitive summary with requesting a second message.
 4. **Connect to TransDisco.** Pin an RDFx revision. Map one existing operation to typed input, forward output, gradient contract and evidence. Compare against its existing implementation before replacing anything. Keep measurements and negative findings in the research project. A shared implementation needs agreement on supported inputs, behavior, reproducibility and ownership.
+5. **Audit representation and reads.** Derive assertion bits from a positive query and its support paths. Replay the learner under incomplete evidence and after boundary certification. Compare direct membership with witnesses and an independent probability observer. Check bounded batch reads, correlated erasures and delayed delivery separately.
 
 **Exit.** Every chosen replacement comes with assumptions, a checkable decoder or equivalence argument, and a reference fallback. A failed search reports its limits. Quantum and photonic [process examples](examples/compiler/processes.rdfx) remain design stress tests outside this delivery sequence.
 

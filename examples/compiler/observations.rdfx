@@ -1,14 +1,31 @@
-# Synthesize a representation for a declared set of future operations.
+# Observe one employer set. All edits affect assertions before projection.
 :: = <https://example.org/review/>.
 keys = [west, lab, east, north].
-worlds = subsets(keys).
 accepts(s) = count(s) <= 1.
-observe(edit)(s) = accepts(apply(edit, s)).
-table(edits) = tabulate(edits, worlds, observe).
-dimension(O) = rank(stack(ones(16), O)) - 1.
-states(O) = count(distinctColumns(O)).
-now = table([identity]).
-insert = table(insertions(keys)).
-mutable = table(editsOf(keys, [keep, add, remove])).
-# Expect 2, 6, 16 distinct deterministic states. For arbitrary normalized
-# mixtures and exact linear messages, expect 1, 5, 15 scalar coordinates.
+now = discover(accepts, keys, edits: "snapshot").
+insert = discover(accepts, keys, edits: "insert").
+mutable = discover(accepts, keys, edits: "mutable").
+# Expect 2, 6, 16 states and 1, 5, 15 nonconstant linear coordinates.
+employers(g) = count(objects(g, bo, employer)) <= 1.
+aliases = [[west, lab]].
+materialized = discover(employers, keys, view: "owlSameAs", sameAs: aliases, edits: "insert").
+projected = discover(employers, keys, view: "alias", sameAs: aliases, edits: "insert").
+# Expect 4 and 5 states respectively. A count is not a SHACL report.
+collision = distinguish(mutable, [west, lab], [west, lab, east]).
+after = runPlan(mutable, [west, lab], [["remove", west]]).
+# Expect a single deletion separates the two counts. after is true.
+
+# Two identical closures can diverge after deleting one assertion.
+editable = discover(employers, keys, view: "owlSameAs", sameAs: aliases, edits: "mutable").
+one = graph { bo employer west. }.
+both = graph { bo { employer west, lab }. }.
+dropWest = [["remove", west]].
+separated = distinguish(editable, one, both).
+rechecked = [runPlan(editable, one, dropWest), runPlan(editable, both, dropWest)].
+# Expect [true, false]. A small budget keeps an executable reference.
+limited = discover(employers, keys, edits: "mutable", budget: 1).
+fallback = runPlan(limited, both, dropWest).
+
+# Apply the same public deletion to each branch of a normalized mixture.
+expected = expectPlan(editable, [[one, 1/3], [both, 2/3]], dropWest).
+# Expect 1/3. The decoder gets only the updated linear coordinates.

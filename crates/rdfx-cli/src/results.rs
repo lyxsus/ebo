@@ -1,5 +1,6 @@
 //! Render named observations alongside explicit why/whyNot requests.
 //! Keys remain small. Expand complete proof assignments only on demand.
+mod discovery;
 mod exact;
 mod tensor;
 use crate::write_stdout;
@@ -171,7 +172,8 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Watch(w) => watch(w),
         Value::Cards(c) => json!(c.render()),
         Value::Selection(c, k) => c.select(k).expect("validated selection"),
-        Value::Interaction(v) => json!(v.as_ref()),
+        Value::Interaction(v) | Value::Discovery(v) => json!(v.as_ref()),
+        Value::CountPlan(p) => p.report(),
         Value::Graph(g) => {
             json!({"kind":"graph","source":g.source,"triples":g.dataset.triple_count(),"blank_nodes":g.dataset.blank_count()})
         }
@@ -574,6 +576,8 @@ impl Render<'_> {
                     }
                 }
             }
+            Value::CountPlan(p) => self.discovery(text, name, &p.summary()),
+            Value::Discovery(r) => self.discovery(text, name, r),
             Value::Tensor(t) => tensor::describe(text, name, t),
             Value::Pattern(p) => {
                 writeln!(text, "{name} = pattern({})", p.columns.join(", ")).unwrap()

@@ -1,6 +1,6 @@
 # One fixed query and head. Merge nonempty, disjoint, unmasked token pools.
-mass(scores) = sum(map(exp, scores)).
-meanOf(scores, values) = dot(map(exp, scores), values) / mass(scores).
+meanOf(scores, values) = dot(map(exp, scores), values) / sum(map(exp, scores)).
+summary = discoverPool(meanOf).
 merge(a, x, b, y) = (a*x + b*y) / (a+b).
 left = meanOf([0], [2]).
 right = meanOf([0], [8]).

@@ -3,6 +3,7 @@
 mod calls;
 mod cards;
 mod computation;
+mod discovery;
 pub(crate) use calls::builtin_signature;
 mod expr;
 mod messages;
@@ -60,6 +61,8 @@ pub enum Value {
     Distribution(Rc<Vec<Value>>),
     Shard(Rc<Vec<(crate::exact::Number, crate::exact::Number)>>),
     TrainingCheck(Rc<TrainingCheck>),
+    CountPlan(Rc<crate::discovery::CountPlan>),
+    Discovery(Rc<serde_json::Value>),
     Linear(crate::tensor::Precision, crate::tensor::LinearOp),
     Exact(crate::exact::Atom),
     Residual(crate::exact::Expr),
@@ -124,6 +127,8 @@ impl Value {
             Self::Distribution(_) => "distribution",
             Self::Shard(_) => "scored shard",
             Self::TrainingCheck(_) => "training check",
+            Self::Discovery(_) => "discovery report",
+            Self::CountPlan(_) => "count plan",
             Self::Linear(..) => "linear algebra operation",
             Self::Exact(a) => a.kind(),
             Self::Residual(_) => "residual",

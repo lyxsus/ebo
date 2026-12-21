@@ -2,6 +2,8 @@
 
 [First evaluator contract](foundations.md) · [Joint search for codes and composition](composition.md) · [Reproduce the checks](../conformance/README.md)
 
+For executable Rust examples and their limits see [Checked discovery](checked-discovery.md).
+
 **Design study.** Start with the consumer's observation and ask which inputs
 can affect it. A successful search returns a proposed implementation, a
 checkable reason it is sufficient and the conditions under which that reason

@@ -1,0 +1,219 @@
+//! Show the decision and a small witness. The complete certificates and
+//! policy tables are available through run --json.
+use super::{Json, Render};
+use std::fmt::Write;
+
+fn label(x: &Json) -> &str {
+    x.as_str().unwrap_or("?")
+}
+
+fn items(x: &Json) -> &[Json] {
+    x.as_array().map_or(&[], Vec::as_slice)
+}
+
+fn count(n: &Json, singular: &str) -> String {
+    let plural = if n == 1 { "" } else { "s" };
+    format!("{n} {singular}{plural}")
+}
+
+fn query(text: &mut String, name: &str, report: &Json) {
+    let learning = &report["learning"];
+    let unresolved = items(&learning["unresolved"]).len();
+    writeln!(
+        text,
+        "{name} · {} · {} · {}",
+        count(&Json::from(items(&report["bits"]).len()), "assertion"),
+        count(&Json::from(items(&learning["questions"]).len()), "question"),
+        label(&learning["status"])
+    )
+    .unwrap();
+    writeln!(
+        text,
+        "  candidate matches {}/{} · {unresolved} unresolved",
+        learning["candidateCorrect"], report["worlds"]
+    )
+    .unwrap();
+    if unresolved != 0 {
+        writeln!(text, "  fallback · {}", label(&learning["fallback"])).unwrap();
+    }
+    let reuse = &report["reuse"];
+    if reuse["preservesWitnesses"] == false {
+        writeln!(
+            text,
+            "  self-join keeps membership · witnesses {} → {} at mask {}",
+            reuse["one"], reuse["two"], reuse["mask"]
+        )
+        .unwrap();
+    }
+    let halves = &report["independentHalves"];
+    if let Some(relu) = halves["clippedRelu"].as_str() {
+        writeln!(
+            text,
+            "  independent fair bits · probability {} · clipped ReLU {relu}",
+            label(&halves["exact"])
+        )
+        .unwrap();
+    }
+    for policy in items(&report["policies"]) {
+        write!(
+            text,
+            "  round limit {} · {} · ",
+            policy["rounds"],
+            label(&policy["status"])
+        )
+        .unwrap();
+        match policy["status"].as_str() {
+            Some("verified") => writeln!(
+                text,
+                "expected reads {} · worst case {}",
+                label(&policy["expectedReads"]),
+                policy["worst"]
+            ),
+            Some("impossible") => writeln!(
+                text,
+                "indistinguishable masks {} give {}",
+                policy["indistinguishable"], policy["answers"]
+            ),
+            _ => writeln!(
+                text,
+                "{} · {}",
+                label(&policy["reason"]),
+                label(&policy["fallback"])
+            ),
+        }
+        .unwrap();
+    }
+}
+
+impl Render<'_> {
+    pub(super) fn discovery(&self, text: &mut String, name: &str, r: &Json) {
+        let domain = label(&r["domain"]);
+        if r["status"] == "residual" {
+            writeln!(
+                text,
+                "{name} · {domain} · residual · {} limited to {}",
+                label(&r["unit"]),
+                r["limit"]
+            )
+            .unwrap();
+            writeln!(text, "  fallback · {}", label(&r["fallback"])).unwrap();
+            return;
+        }
+        let status = label(&r["status"]);
+        match domain {
+            "count" => {
+                writeln!(
+                    text,
+                    "{name} · {} / {} · {status} · {} · {} · {}",
+                    label(&r["profile"]),
+                    label(&r["policy"]),
+                    count(&r["states"], "state"),
+                    count(&r["bits"], "bit"),
+                    count(&r["dimensions"], "linear coordinate")
+                )
+                .unwrap();
+            }
+            "distinguish" if r["equivalent"] == true => {
+                writeln!(text, "{name} · equivalent under the declared edits").unwrap();
+            }
+            "distinguish" => {
+                let edits = items(&r["edits"]);
+                write!(text, "{name} · ").unwrap();
+                if edits.is_empty() {
+                    text.push_str("already distinct");
+                }
+                for (index, edit) in edits.iter().enumerate() {
+                    if index > 0 {
+                        text.push_str(" → ");
+                    }
+                    write!(text, "{} {}", label(&edit[0]), self.short(label(&edit[1]))).unwrap();
+                }
+                writeln!(text, " → {}", r["answers"]).unwrap();
+            }
+            "query" => query(text, name, r),
+            "shared choice" => {
+                writeln!(
+                    text,
+                    "{name} · shared choice · {status} · {} · {} → {} linear coordinates",
+                    count(&r["calls"], "call"),
+                    r["singleDimensions"],
+                    r["dimensions"]
+                )
+                .unwrap();
+                if let Some(delta) = r["collision"]["delta"].as_str() {
+                    writeln!(
+                        text,
+                        "  equal one-call marginals · output probability delta {delta}"
+                    )
+                    .unwrap();
+                }
+            }
+            "weighted pool" => {
+                let p = &r["plan"];
+                writeln!(
+                    text,
+                    "{name} · {status} · exact forward mean · {} extra scalar",
+                    p["extraScalars"]
+                )
+                .unwrap();
+                writeln!(
+                    text,
+                    "  x = {} · y = {} · add both coordinates · decode {}",
+                    label(&p["encoder"][0]),
+                    label(&p["encoder"][1]),
+                    label(&p["decoder"])
+                )
+                .unwrap();
+                writeln!(
+                    text,
+                    "  p and q append a unit-weight token of value 0 or 1 respectively"
+                )
+                .unwrap();
+                writeln!(
+                    text,
+                    "  equal local means can merge to {}",
+                    r["meanOnlyCollision"]["merged"]
+                )
+                .unwrap();
+            }
+            "top two" => {
+                let s = &r["shortcut"];
+                writeln!(
+                    text,
+                    "{name} · score-only shortcut {} · merged means {}",
+                    label(&s["status"]),
+                    s["merged"]
+                )
+                .unwrap();
+                let bytes = &r["audit"]["payloadBytes"];
+                writeln!(
+                    text,
+                    "  {status} · {} partitions · modeled bytes {} in one round, {} in two",
+                    r["audit"]["partitions"], bytes["oneRound"], bytes["twoRounds"]
+                )
+                .unwrap();
+            }
+            "cut" => {
+                writeln!(
+                    text,
+                    "{name} · drop both {status} · can drop left {} · can drop right {}",
+                    r["canDropLeft"], r["canDropRight"]
+                )
+                .unwrap();
+            }
+            "retry" => {
+                let outcomes = items(&r["histories"])
+                    .iter()
+                    .map(|h| &h["afterRetryAndDrain"])
+                    .collect::<Vec<_>>();
+                writeln!(
+                    text,
+                    "{name} · single increment {status} · final counts {}",
+                    serde_json::json!(outcomes)
+                )
+                .unwrap();
+            }
+            _ => writeln!(text, "{name} = {r}").unwrap(),
+        }
+    }
+}

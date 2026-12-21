@@ -20,6 +20,13 @@ impl Engine<'_> {
             let Value::Exact(Atom::Domain(domain)) = self.domain_arg(env, &pos[0])? else {
                 return Err(err("expected a scalar domain".into()));
             };
+            if pos[1]
+                .descendants()
+                .any(|n| n.kind() == rdfx_syntax::Kind::Call)
+                && (program.module(m).locals.contains_key("if") || env.locals.contains_key("if"))
+            {
+                return Err(err("cannot quote a shadowed conditional".into()));
+            }
             return Description::exists(domain, &pos[1])
                 .map(|d| Value::Description(d.into()))
                 .map_err(err);
@@ -38,7 +45,7 @@ impl Engine<'_> {
             for (label, arg) in &args.named {
                 captures.insert(label.clone(), self.atom_arg(env, arg)?);
             }
-            Description::function(self.program.binding(id), captures)
+            Description::function(self.program, self.program.binding(id), captures)
                 .map_err(err)?
                 .encode()
         } else {

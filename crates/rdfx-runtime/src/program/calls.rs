@@ -36,7 +36,8 @@ pub(crate) fn builtin_signature(
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
         _ => {
-            return super::cards::signature(name)
+            return super::discovery::signature(name)
+                .or_else(|| super::cards::signature(name))
                 .or_else(|| super::computation::signature(name))
                 .or_else(|| super::tensor::signature(name))
                 .or_else(|| super::neural::signature(name));
@@ -298,6 +299,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if super::discovery::signature(name).is_some() {
+            return self.discover(env, node, name, args);
+        }
         if super::cards::signature(name).is_some() {
             return self.cards(env, node, name, args);
         }

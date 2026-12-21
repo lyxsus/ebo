@@ -1,0 +1,15 @@
+# Count materialized employer names after edits to the original assertions.
+:: = <https://example.org/review/>.
+keys = [a, b, c, d, e, f].
+aliases = [[a, b], [b, c], [d, e]].
+three(g) = count(objects(g, bo, employer)) == 3.
+plan = discover(three, keys, view: "owlSameAs", sameAs: aliases, edits: "mutable").
+# Expect 64 deterministic states, 6 bits and 42 nonconstant coordinates.
+
+# Both mixtures have identical marginal probabilities for every assertion.
+split = [[[a], 1/2], [[d, f], 1/2]].
+together = [[[a, d, f], 1/2], [[], 1/2]].
+before = [expectPlan(plan, split, []), expectPlan(plan, together, [])].
+dropF = [["remove", f]].
+after = [expectPlan(plan, split, dropF), expectPlan(plan, together, dropF)].
+# Expect [1, 0] before the edit and [1/2, 0] after it.

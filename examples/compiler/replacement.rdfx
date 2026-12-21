@@ -10,3 +10,8 @@ replaces(candidate, original, tests) =
 now = replaces(b, a, [check]).
 later = replaces(b, a, [check, after]).
 # Expect true now, false later. Inserting west twice is idempotent.
+
+# Now give the compiler the allowed operations instead of a witness.
+plan = discover(check, [west, east], edits: "insert").
+separation = distinguish(plan, a, b).
+# Expect add west to separate the two records.

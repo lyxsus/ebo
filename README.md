@@ -1,6 +1,6 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
+[Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
 The Rust implementation reads and writes **RDFx datasets**, links modules
@@ -14,7 +14,8 @@ It lowers two-edge patterns to keyed contractions and checks alternative
 CPU plans against a reference. It can send keyed neural frames to a separate
 process and check both predictions and gradients. Its local view inspector
 follows selection, evidence and pending actions across graph edits.
-It also ships an offline
+It can derive a finite summary from a consumer, check the update laws and
+show the shortest edit separating two inputs. It also ships an offline
 frontend, formatter and language server. The independent
 **v0.2 grammar** and the reference evaluator use Python. The grammar covers
 more of the draft language than the runtime. The name is provisional.
@@ -181,6 +182,20 @@ removes a witness and preserves selection. The next removes the row.
 The [M9 guide](docs/interactive.md) explains local ranking, scriptable
 actions, approvals and durable receipts.
 
+## Checked discovery
+
+```sh
+target/debug/rdfx run --checked --select separated examples/compiler/observations.rdfx
+target/debug/rdfx run --checked --select observed examples/compiler/contract.rdfx
+target/debug/rdfx run --checked --select summary examples/neural/attention.rdfx
+```
+
+The first example finds an assertion deletion that separates two identical
+OWL closures. The second asks how many facts a reviewer query needs to
+read. The third searches for a mergeable attention message. See the
+[M10 guide](docs/checked-discovery.md) for the grammar, search limits,
+evidence, reference fallbacks and read-only comparison with TransDisco.
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five
@@ -340,6 +355,7 @@ uv run --locked --group conformance python -m conformance.compare_exchange targe
 uv run --locked python -m conformance.compare_planning target/debug/rdfx
 uv run --locked python -m conformance.compare_neural target/debug/rdfx
 uv run --locked --group conformance python -m conformance.compare_interactive target/debug/rdfx
+uv run --locked --group conformance python -m conformance.compare_discovery target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 

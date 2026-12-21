@@ -349,3 +349,22 @@ On a retry the journal supplies the original receipt or rejects a reused
 identifier. [The scripted transport](../crates/rdfx-cli/src/ui/trace.rs)
 uses an isolated directory and makes response delivery a separate step.
 The read-only HTML inspector only traverses serialized states.
+
+## M10 bounded discovery
+
+[Discovery](checked-discovery.md) is explicit in source. The evaluator
+inspects the resolved function binding and refuses unsupported forms or
+shadowed builtins. Counts use exact coefficient rows, explicit view
+functions and a verified deterministic transition table. An exhausted
+search retains a reference count path. A positive key audit walks tracked
+derivations, projects the supported assertion axes and builds a finite
+reference separately from the learner and batch planner. Reports carry
+evidence and no execution authority.
+
+The [runtime module](../crates/rdfx-runtime/src/discovery/mod.rs) keeps
+the rational elimination code independent of graph loading. The
+[expression bridge](../crates/rdfx-runtime/src/program/discovery.rs)
+owns source recognition. The [CLI adapter](../crates/rdfx-cli/src/exchange/compare.rs)
+checks a host-pinned program and a forward transcript under the existing
+exact interpreter. A separate, optional Python test imports the original
+research operation. Neither project links the other's runtime.

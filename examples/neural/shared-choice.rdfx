@@ -19,3 +19,6 @@ sharedSlope = expectation(a, f => gradient(twice(f))(0)).
 freshSlope = expectation(a, f => expectation(a, g => gradient(x => f(g(x)))(0))).
 # Both one-call marginals are 1/2. Sharing the draw gives slope 1.
 # Drawing twice independently gives slope 0 in expectation.
+
+# The search receives only the consumer and alphabet size.
+summary = discoverChoice(twice, 2).
