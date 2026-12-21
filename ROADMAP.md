@@ -11,6 +11,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | Capability | Evidence today | Remaining boundary |
 | --- | --- | --- |
 | M0 · Syntax | Strict LALR parser, source spans, three entry points, binder checks, positive and negative fixtures | Surface syntax is provisional |
+| M0.5 · Rust frontend | Lossless trees, recovery, syntax checks, cached outline and a namespace lint | File-level invalidation only. No semantic resolution or editor server yet |
 | Reference answers | Independent Python checks read selected literals, matrices, routes and counts from examples | They do not execute RDFx functions |
 | M1 onward | Examples with expected observations and counterexamples | Evaluator, serializer, database, solver, neural protocol and UI runtime are planned |
 
@@ -20,7 +21,8 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 
 | Milestone | Needs | Deliverable |
 | --- | --- | --- |
-| [M1](#m1--one-explained-query) | M0 | One source file evaluates against a local Turtle graph |
+| [M0.5](#m05--shared-frontend) | M0 | Rust libraries and a CLI with an independent syntax reference |
+| [M1](#m1--one-explained-query) | M0.5 | One source file evaluates against a local Turtle graph |
 | [M2](#m2--lossless-data) | M1 term identities | RDFx dataset reader, writer and round-trip corpus |
 | [M3](#m3--modules-and-pattern-algebra) | M1 | Reusable scopes, joins, projection and policy |
 | [M4](#m4--types-inference-and-validation) | M2, M3 | Explicit RDFS, OWL and SHACL views |
@@ -32,6 +34,21 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M10](#m10--discovery-and-integration) | M5, M7, then M8 | Checked representation discovery and a TransDisco adapter |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
+
+## M0.5 · Shared frontend
+
+The [architecture](docs/architecture.md) records the Rust decision and the
+boundary between the compiler and graph runtime. Keep the three entries in
+agreement with the reference suite. Require lossless text recovery on invalid
+inputs, correct grouping of operators and immutable analysis snapshots.
+
+**Tooling alongside the milestones**
+
+- **Now** — use `check`, `tree`, `symbols` and `lint`. Run [both parsers](README.md#check-the-frontend-against-the-grammar) after each grammar change.
+- **M1** — attach source ranges and obligation IDs to diagnostics and evidence. Serve syntax diagnostics and document symbols over LSP first. Test edits, cancellation, UTF-16 positions and stale responses.
+- **M2** — add comment-preserving formatting. Require idempotence and an unchanged parse after stripping trivia. Add a first editor extension that launches the shared server.
+- **M3** — use resolved scopes for completion, definitions, references, rename and documentation pages. Test rename against RDF identity and shadowing. Run documented examples as fixtures.
+- **M4** — show inferred types, unresolved obligations, validation reports and proof links in hover and code actions. Keep graph access opt-in. Give each diagnostic a stable code and a worked repair.
 
 ## M1 · One explained query
 

@@ -1,0 +1,55 @@
+use rdfx_analysis::Database;
+use rdfx_syntax::Entry::*;
+use std::{path::Path, ptr};
+
+#[test]
+fn each_entry_and_file_has_its_own_cached_queries() {
+    let mut db = Database::default();
+    let a = Path::new("a.rdfx");
+    let b = Path::new("b.rdfx");
+    db.set_source(a, "a = 1.");
+    db.set_source(b, "b = 2.");
+    let old = db.clone();
+    let before = old.analyze(a, Program).unwrap();
+    assert!(before.parse.diagnostics.is_empty());
+    assert!(!db.analyze(a, Dataset).unwrap().parse.diagnostics.is_empty());
+    db.set_source(a, "a = 1.");
+    assert!(ptr::eq(before, db.analyze(a, Program).unwrap()));
+    db.set_source(a, "broken = . kept = 1.");
+    let after = db.analyze(a, Program).unwrap();
+    assert!(!ptr::eq(before, after));
+    assert_eq!(before.definitions()[0].name, "a");
+    assert_eq!(after.definitions()[0].name, "kept");
+    assert!(ptr::eq(
+        old.analyze(b, Program).unwrap(),
+        db.analyze(b, Program).unwrap()
+    ));
+    db.remove(b);
+    assert!(db.analyze(b, Program).is_none());
+    assert!(old.analyze(b, Program).is_some());
+}
+
+#[test]
+fn a_lint_does_not_change_acceptance() {
+    let mut db = Database::default();
+    let path = Path::new("a.rdfx");
+    db.set_source(path, "namespace org \"urn:org:\".");
+    let file = db.analyze(path, Dataset).unwrap();
+    assert!(file.parse.diagnostics.is_empty());
+    assert_eq!(file.lints()[0].code, "L001");
+    db.set_source(path, "org:: = <urn:org:>.");
+    assert!(db.analyze(path, Dataset).unwrap().lints().is_empty());
+}
+
+#[test]
+fn positions_are_relative_to_the_snapshot() {
+    let mut db = Database::default();
+    let path = Path::new("a.rdfx");
+    db.set_source(path, "a\r\n😀x\ry");
+    let file = db.analyze(path, Program).unwrap();
+    let pos = file.position(7.into()).unwrap();
+    assert_eq!((pos.line, pos.column, pos.utf16_column), (2, 2, 2));
+    assert!(file.position(4.into()).is_none());
+    assert_eq!(file.position(9.into()).unwrap().line, 3);
+    assert!(file.position(11.into()).is_none());
+}

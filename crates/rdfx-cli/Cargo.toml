@@ -1,0 +1,13 @@
+[package]
+name = "rdfx-cli"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rdfx-analysis.workspace = true
+rdfx-syntax.workspace = true
+
+[[bin]]
+name = "rdfx"
+path = "src/main.rs"

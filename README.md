@@ -1,10 +1,10 @@
 # RDFx
 
-[Examples and counterexamples](examples/README.md) · [Implementation roadmap](ROADMAP.md)
+[Examples and counterexamples](examples/README.md) · [Implementation roadmap](ROADMAP.md) · [Architecture](docs/architecture.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
-This repository contains an executable **v0.2 grammar** and a syntax checker.
-The name is provisional. The checker builds a source-positioned tree. It never
+This repository contains a **Rust frontend** and an executable **v0.2 grammar**
+in Python. The name is provisional. The frontend builds a lossless tree. It never
 fetches imports, reads a graph named in a program, evaluates a query or infers a fact.
 
 ```text
@@ -16,7 +16,34 @@ The record describes six triples. Whitespace has no structural meaning.
 One colon introduces class assertions, two qualify a name, commas add values,
 semicolons separate properties and a period ends the statement.
 
-## Try the grammar
+## Try RDFx
+
+Use stable Rust from the repository root. The binary is called `rdfx`.
+
+```sh
+cargo build --locked
+cargo run --locked -- check examples/review.rdfx
+cargo run --locked -- check --start dataset examples/data.rdfx
+cargo run --locked -- symbols examples/review.rdfx
+echo 'A @ B @ x + b' | cargo run --locked -- tree --start expression -
+echo 'namespace org "urn:org:".' | cargo run --locked -- lint -
+```
+
+`check` checks syntax and local binders. `tree` prints the concrete syntax tree
+including comments and erroneous fragments. `symbols` lists complete top-level
+definitions with one-based positions. `lint` adds a warning for the legacy
+namespace spelling. All commands accept a file or stdin (`-`). Exit codes are
+0 for success including lint warnings, 1 for syntax errors and 2 for usage or
+I/O failures. Type checking and execution are on the [roadmap](ROADMAP.md).
+
+Try an editor recovery case. The command reports the error, prints `kept` on
+line two and exits with status 1.
+
+```sh
+printf 'broken = .\nkept = 42.\n' | cargo run --locked -- symbols -
+```
+
+## Check the frontend against the grammar
 
 Run from this repository with Python 3.12 and uv.
 
@@ -25,13 +52,21 @@ uv run --locked python grammar.py examples/data.rdfx --start dataset
 uv run --locked python grammar.py examples/review.rdfx --tree
 echo 'solve((?x in Int) & (?x ^ 2 == 9))' | uv run --locked python grammar.py --start expression --tree -
 uv run --locked python -m unittest -v
+cargo test --workspace --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --locked
+uv run --locked python compare_parsers.py target/debug/rdfx
 ```
 
 [rdfx.lark](rdfx.lark) is the machine-readable grammar. [grammar.py](grammar.py)
 builds a strict LALR parser with a shared lexer and checks the restrictions on
 binders described below. Import `parse(source, start="program")` to obtain a tree.
 Use [test_grammar.py](test_grammar.py) and [syntax-cases.tsv](syntax-cases.tsv)
-to reproduce the syntax checks.
+to reproduce the syntax checks. The comparison script runs every distinct
+source and entry point seen by the reference tests through the Rust CLI.
+It checks acceptance. Rust tests separately exercise precedence, exact text
+round trips, recovery, diagnostics and cache invalidation.
 
 | Entry | Accepts |
 | --- | --- |

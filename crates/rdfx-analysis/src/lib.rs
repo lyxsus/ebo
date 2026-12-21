@@ -1,0 +1,134 @@
+//! Queries shared by command-line and editor clients. No graph access.
+use rdfx_syntax::{Diagnostic, Entry, Kind, Parse, TextRange, ast::Definition, parse};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+};
+
+#[derive(Clone, Default)]
+pub struct Database {
+    files: HashMap<PathBuf, Arc<File>>,
+}
+
+struct File {
+    source: Arc<str>,
+    queries: HashMap<Entry, OnceLock<Analysis>>,
+}
+
+impl Database {
+    /// Identical text keeps all memoized queries. Existing snapshots stay readable.
+    pub fn set_source(&mut self, path: impl Into<PathBuf>, source: impl Into<Arc<str>>) {
+        let path = path.into();
+        let source = source.into();
+        if self
+            .files
+            .get(&path)
+            .is_some_and(|file| file.source == source)
+        {
+            return;
+        }
+        let queries = [Entry::Program, Entry::Dataset, Entry::Expression]
+            .into_iter()
+            .map(|mode| (mode, OnceLock::new()))
+            .collect();
+        self.files.insert(path, Arc::new(File { source, queries }));
+    }
+    pub fn remove(&mut self, path: &Path) {
+        self.files.remove(path);
+    }
+    pub fn analyze(&self, path: &Path, entry: Entry) -> Option<&Analysis> {
+        let file = self.files.get(path)?;
+        Some(file.queries[&entry].get_or_init(|| Analysis {
+            source: file.source.clone(),
+            lines: OnceLock::new(),
+            parse: parse(&file.source, entry),
+            definitions: OnceLock::new(),
+            lints: OnceLock::new(),
+        }))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    pub range: TextRange,
+}
+
+pub struct Analysis {
+    source: Arc<str>,
+    lines: OnceLock<Vec<usize>>,
+    pub parse: Parse,
+    definitions: OnceLock<Vec<Symbol>>,
+    lints: OnceLock<Vec<Diagnostic>>,
+}
+
+impl Analysis {
+    pub fn definitions(&self) -> &[Symbol] {
+        self.definitions.get_or_init(|| {
+            self.parse
+                .root()
+                .children()
+                .filter_map(Definition::cast)
+                .filter_map(|def| def.name())
+                .map(|name| Symbol {
+                    name: name.text().into(),
+                    range: name.text_range(),
+                })
+                .collect()
+        })
+    }
+
+    pub fn lints(&self) -> &[Diagnostic] {
+        self.lints.get_or_init(|| {
+            self.parse
+                .root()
+                .children()
+                .filter(|node| node.kind() == Kind::Namespace)
+                .filter_map(|node| node.first_token())
+                .filter(|token| token.kind() == Kind::NamespaceKw)
+                .map(|token| Diagnostic {
+                    code: "L001",
+                    range: token.text_range(),
+                    message: "legacy namespace declaration. Prefer the :: = <IRI> spelling".into(),
+                })
+                .collect()
+        })
+    }
+}
+
+/// One-based Unicode scalar positions for humans and zero-based UTF-16 for editors.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Position {
+    pub line: usize,
+    pub column: usize,
+    pub utf16_column: usize,
+}
+
+impl Analysis {
+    /// Translate a byte offset in this exact snapshot. Reject partial code points.
+    pub fn position(&self, offset: rdfx_syntax::TextSize) -> Option<Position> {
+        let offset = usize::from(offset);
+        if !self.source.is_char_boundary(offset) {
+            return None;
+        }
+        let starts = self.lines.get_or_init(|| {
+            let mut starts = vec![0];
+            for (i, byte) in self.source.bytes().enumerate() {
+                if byte == b'\n'
+                    || (byte == b'\r' && self.source.as_bytes().get(i + 1) != Some(&b'\n'))
+                {
+                    starts.push(i + 1);
+                }
+            }
+            starts
+        });
+        let line = starts.partition_point(|&start| start <= offset);
+        let prefix = &self.source[starts[line - 1]..offset];
+        Some(Position {
+            line,
+            column: 1 + prefix.chars().count(),
+            utf16_column: prefix.encode_utf16().count(),
+        })
+    }
+}

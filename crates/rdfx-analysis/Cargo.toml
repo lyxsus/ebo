@@ -1,0 +1,8 @@
+[package]
+name = "rdfx-analysis"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rdfx-syntax.workspace = true
