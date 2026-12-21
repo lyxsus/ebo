@@ -3,9 +3,9 @@
 [Build contract](../docs/foundations.md) · [Discovery methods and proofs](../docs/discovery.md) · [Roadmap](../ROADMAP.md)
 
 These are small reference models, counterexamples and acceptance fixtures.
-They live outside the production crates. The Rust CLI still performs frontend
-operations only. The Python probes use the draft grammar where noted. They
-give the Rust evaluator concrete answers to reproduce and limits to respect.
+They live outside the production crates. The Rust evaluator and the Python
+model independently resolve and execute the first program. The comparison
+runs the actual CLI in a separate working directory.
 
 ## Reproduce
 
@@ -14,19 +14,36 @@ dependency group supplies independent RDF libraries. After installing the
 locked dependencies, the fixtures use local data and need no network.
 
 ```sh
+cargo build --locked
 uv run --locked --group conformance python -m conformance.request
+uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py' -v
-cargo test --locked -p rdfx-conformance
+cargo test --locked --workspace
 ```
 
-The first command prints JSON for [review.rdfx](../examples/review.rdfx).
+The first Python command prints JSON for [review.rdfx](../examples/review.rdfx).
 [request.py](request.py) recognizes definitions, static RDF names, the
 positive pattern and the four calls used there. It preflights the entire
 program. Only a host-supplied function can read the exact manifest key
 `./review.ttl`. The demonstration fixes that reader to the local fixture.
 It never interprets user paths, resolves modules or evaluates arbitrary code.
 
-The Rust tests use development dependencies only. The core Python grammar
+[compare_evaluator.py](compare_evaluator.py) compares the ordered key set,
+selection, every full binding, every supporting triple in source atom order,
+missing hints and the exit status. It requests each of seven original keys
+after each of the 33 single removals with each of two profiles. This includes
+requests for vanished keys. The suite also permutes all five conditions,
+reverses Turtle order, renames the private slot and tests different patterns.
+Seven zero-column patterns run against all 16 directed graphs on two nodes.
+Their explanations expose every hidden assignment, including disconnected products.
+A malformed decoy file in the working directory catches accidental reads.
+
+The Rust [review test](../crates/rdfx-runtime/tests/review.rs) also checks the
+handwritten TSV and replays stale and tampered claims. The [type tests](../crates/rdfx-runtime/tests/classes.rs)
+enumerate all 4,096 graphs on three classes and one subject. They compare the
+fixed and variable target strategies to direct enumeration of shortest paths.
+
+The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.

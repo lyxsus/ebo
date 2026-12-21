@@ -10,8 +10,11 @@ requires it. Keep the language implementation in this repository.
 | Component | Owns | Exercise it |
 | --- | --- | --- |
 | [rdfx-syntax](../crates/rdfx-syntax/src/lib.rs) | Tokens, source ranges, lossless trees, binder restrictions, recovery | [Frontend tests](../crates/rdfx-syntax/tests/frontend.rs) |
-| [rdfx-analysis](../crates/rdfx-analysis/src/lib.rs) | Immutable file snapshots, cached parses, definition outlines, lints, position conversion | [Database tests](../crates/rdfx-analysis/tests/database.rs) |
-| [rdfx-cli](../crates/rdfx-cli/src/main.rs) | File and stdin access, diagnostic rendering, process status | [CLI tests](../crates/rdfx-cli/tests/cli.rs) |
+| [rdfx-core](../crates/rdfx-core/src/lib.rs) | Checked M1 request, names, slots, columns, hints and source-linked atoms | [Lowering tests](../crates/rdfx-core/tests/lower.rs) |
+| [rdfx-analysis](../crates/rdfx-analysis/src/lib.rs) | Immutable file snapshots, cached parses and requests, outlines, lints and position conversion | [Database tests](../crates/rdfx-analysis/tests/database.rs) |
+| [rdfx-runtime](../crates/rdfx-runtime/src/lib.rs) | Graph snapshots, indexed matches, inference, proof generation and replay | [Review tests](../crates/rdfx-runtime/tests/review.rs) |
+| [rdfx-lsp](../crates/rdfx-lsp/src/lib.rs) | Offline editor diagnostics and document symbols | [Protocol test](../crates/rdfx-cli/tests/lsp.rs) |
+| [rdfx-cli](../crates/rdfx-cli/src/main.rs) | File and stdin access, diagnostic rendering, process status | [Execution tests](../crates/rdfx-cli/tests/run.rs) |
 
 The handwritten lexer keeps trivia and malformed tokens. Recursive descent
 handles declarations, graphs and patterns. Pratt binding powers govern
@@ -31,29 +34,70 @@ whole file. Unchanged files share cached work. Parsing the same text as a
 dataset and a program produces separate results. No graph is loaded and no
 import is executed by any query in this layer.
 
-## Next boundary — meaning and evidence
+## Editor access
 
-The [M1 build contract](foundations.md) proposes the first semantics.
-[Conformance checks](../conformance/README.md) exercise selected cases with
-the real frontend, a test-only Python model and external RDF libraries.
-The [discovery study](discovery.md) separates claims that an optimizer can
-propose from claims a checker can establish.
+Use `rdfx lsp` over stdio. The server supports [full document changes](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_didChange),
+[push diagnostics](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_publishDiagnostics)
+and [document symbols](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_documentSymbol).
+Each open URI gets a separate file cache. Diagnostics carry the buffer version.
+Closing a document clears the diagnostics. Older changes cannot replace a newer
+buffer. Requests run serially. A queued cancellation can suppress a symbol
+response before publication. Clients that support hierarchical symbols get
+both definition and selection ranges. Others get a flat outline. There is no
+graph reader, module loader or execution command in the server.
 
-Design the semantic interface before choosing a VM. The following interfaces
-are proposals for M1. They are neither RDFx keywords nor implemented methods.
+## Meaning and evidence
 
-| Query | Input | Result |
-| --- | --- | --- |
-| resolve | File revision, scope, source node | Binding, candidate origins or a diagnostic |
-| requires | Resolved expression, requested operation | Obligations with source ranges |
-| observe | Expression, arguments, graph snapshot, profile, requested observation | Answer keys, evidence references, residual obligations and dependencies |
-| explain | Observation revision and answer key | Source occurrences and derivations for that revision |
-| missing | Goal, evidence so far, requested observation | Remaining requirements that could affect the answer |
+The [M1 contract](foundations.md) is implemented by three small interfaces.
+The syntax frontend is shared with the editor. The host decides whether to
+supply a graph. The runtime only sees a checked request and a reader or bytes.
 
-Use an explicit context for access capabilities, inference profile and any
-limits. A type checker or hover can ask about unresolved obligations offline.
-Only an authorized execution request can acquire a graph or invoke a model.
-If a profile or snapshot changes, recheck dependent observations before reuse.
+| Operation | Result |
+| --- | --- |
+| `Analysis::prepare()` | A cached `Request` or the first diagnostic. No reads. |
+| `request.pattern()` | Sorted variable slots, ordered public columns, hints and atoms. Each argument has a source range. |
+| `rdfx_runtime::observe(request, reader)` | Calls the reader once with the selected resource. An error returns no partial observation. |
+| `Observation::from_turtle(request, bytes)` | The in-memory alternative for a host with an existing buffer. |
+| `keys()`, `witness_count()`, `unproven()` | Sorted distinct public keys, count before projection, unmet obligations by row and column. |
+| `explain(key)` | All complete assignments for the key. Each includes one assertion chain per source atom. |
+| `verify(key, witness)` | Replay one assignment from raw assertions against the pinned revision and public key. |
+| `occurrence(i)`, `origins(i)` | An assertion by zero-based emission ordinal and all ordinals of that same fact. CLI ordinals start at one. |
+
+`rdfx-core` registers names before following lexical references. It validates
+every definition, including unused ones. Simple local aliases are allowed.
+Strict cycles, unknown calls, inconsistent labels, unsupported forms and
+unbound projected variables fail offline. The resolver currently limits
+nested calls to 64 levels. Alias chains use an iterative walk. The editor's syntax checker can
+still inspect draft programs outside this executable fragment.
+
+The [CLI reader](../crates/rdfx-cli/src/run.rs) accepts relative local paths
+inside the resolved source directory. It checks the canonical target before
+opening it. This policy is for trusted projects on a stable filesystem.
+A host handling untrusted paths or concurrent filesystem changes can use an
+exact dependency manifest and pass the approved bytes directly.
+
+The [graph reader](../crates/rdfx-runtime/src/graph.rs) consumes Turtle events,
+preserves assertion order and interns IRI terms in a snapshot-local dictionary.
+Only distinct triples enter the predicate, subject–predicate and predicate–object
+indexes. [Inference](../crates/rdfx-runtime/src/inference.rs) walks backward
+from a requested class, or forward from direct memberships for an unrestricted
+class variable. The profile covers repeated type inheritance only.
+
+The [join](../crates/rdfx-runtime/src/join.rs) selects the smallest available
+bucket under the current bindings. It uses an explicit stack and rolls back
+only the slots assigned by each step. Its first pass collects distinct projected
+keys and counts complete bindings. It can still visit a large Cartesian product.
+The [explanation pass](../crates/rdfx-runtime/src/evidence.rs) binds the
+requested key first, then reconstructs the paths in source order. A witness
+pins the graph, profile and resolved pattern together. Reloading even identical
+bytes produces a separate revision. JSON exposes RDF terms and assertion
+chains for inspection. It carries no portable revision credentials.
+
+The CLI replays all requested paths before printing. Replay verifies positive
+support for a particular binding. The [conformance checks](../conformance/README.md)
+compare whole answer sets and all expected witnesses with independent code.
+The [discovery study](discovery.md) explores how future optimizers can preserve
+these observations.
 
 ### Follow one answer
 
@@ -76,9 +120,8 @@ across compatible graph revisions. Version the evidence separately.
 | Remove b1's logic edge | 7 | 8 | Retain selection and refresh its explanation |
 | Then remove b1's graphs edge | 6 | 7 | Report the vanished key. Bo and b2 still match |
 
-These are acceptance targets for the evaluator. The frontend parses the
-program today. A future optimizer must preserve each requested observation
-under the allowed edits. Comparing the first two sets of keys alone would
+The [Rust regression](../crates/rdfx-runtime/tests/review.rs) exercises these
+edits by full recomputation. Comparing the first two sets of keys alone would
 miss a stale explanation.
 
 ### Split the checks by question
@@ -100,12 +143,10 @@ Retired. Track the requested observation when deciding which facts to fetch.
 
 ## Evolution of the engine
 
-1. Lower complete syntax into a source-linked high-level representation with
-   distinct lexical bindings, RDF names, pattern variables and captures.
-   Retain the tree for editing and formatting.
-2. Lower resolved expressions into a small typed core. Implement a reference
-   evaluator with explicit graph input, a subclass traversal and joins that
-   preserve witnesses. Add core and runtime crates when they have working code.
+1. Extend source-linked lowering to captures and modules. Retain the tree
+   for editing and formatting.
+2. Extend the graph boundary to datasets, blank-node scopes and exact literal
+   identities. Keep the current evaluator as a reference for its fragment.
 3. Let clients query that shared analysis. Extend the file cache to track
    definition and import dependencies. Version dataset snapshots separately.
    Compare incremental execution against full recomputation after edits.

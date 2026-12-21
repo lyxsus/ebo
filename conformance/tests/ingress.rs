@@ -1,4 +1,4 @@
-//! Boundary tests for a candidate Turtle reader. No RDF reader ships in the CLI yet.
+//! Boundary tests for the Turtle reader used by the Rust evaluator.
 use oxrdf::{Term, Triple};
 use oxttl::TurtleParser;
 use std::collections::HashSet;

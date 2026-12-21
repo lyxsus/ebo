@@ -5,4 +5,5 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
+rdfx-core.workspace = true
 rdfx-syntax.workspace = true

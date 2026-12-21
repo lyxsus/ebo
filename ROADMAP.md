@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**First destination** — load [review.ttl](examples/review.ttl) from [one RDFx file](examples/review.rdfx), return seven typed rows, and show exactly why Bo and b1 matched. A reader should be able to edit one fact and predict which row or explanation changes.
+**M1 runs in Rust.** From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
 This is a proposed delivery order. Milestone numbers describe dependencies, not dates or released versions. The repository owns executable examples and acceptance tests. The language hub holds design discussion and unresolved choices. TransDisco owns the separate research protocols, measurements and scientific conclusions.
 
@@ -11,10 +11,11 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | Capability | Evidence today | Remaining boundary |
 | --- | --- | --- |
 | M0 · Syntax | Strict LALR parser, source spans, three entry points, binder checks, positive and negative fixtures | Surface syntax is provisional |
-| M0.5 · Rust frontend | Lossless trees, recovery, syntax checks, cached outline and a namespace lint | File-level invalidation only. No semantic resolution or editor server yet |
+| M0.5 · Rust frontend | Lossless trees, recovery, syntax checks, cached outline and a namespace lint | File-level invalidation only |
 | Reference answers | Independent Python checks read selected literals, matrices, routes and counts from examples | They do not execute RDFx functions |
-| [Conformance probes](conformance/README.md) | Test-only model of the first request, Rust tree and Turtle checks, comparisons with SPARQL, OWL-RL and SHACL, finite discovery algorithms | The Rust CLI has no evaluator yet |
-| M1 onward | Examples with expected observations and counterexamples | Evaluator, serializer, database, solver, neural protocol and UI runtime are planned |
+| [Conformance probes](conformance/README.md) | Test-only model of the first request, Rust tree and Turtle checks, comparisons with SPARQL, OWL-RL and SHACL, finite discovery algorithms | Python dependencies are optional test oracles |
+| M1 · Explained query | [Rust execution](README.md#first-program), proof replay, [differential tests](conformance/compare_evaluator.py) and offline editor server | One local IRI graph and positive fixed-predicate patterns |
+| M2 onward | Examples with expected observations and counterexamples | Serializer, database, solver, neural protocol and UI runtime are planned |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -46,20 +47,20 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 **Tooling alongside the milestones**
 
 - **Now** — use `check`, `tree`, `symbols` and `lint`. Run [both parsers](README.md#check-the-frontend-against-the-grammar) after each grammar change.
-- **M1** — attach source ranges and obligation IDs to diagnostics and evidence. Serve syntax diagnostics and document symbols over LSP first. Test edits, cancellation, UTF-16 positions and stale responses.
+- **M1** — `run` links atom paths and output obligations to their source ranges. `rdfx lsp` serves syntax diagnostics, lint warnings and document symbols. [Tests](crates/rdfx-cli/tests/lsp.rs) exercise edits, UTF-16 positions and stale versions. The server tests cover pending cancellation.
 - **M2** — add comment-preserving formatting. Require idempotence and an unchanged parse after stripping trivia. Add a first editor extension that launches the shared server.
 - **M3** — use resolved scopes for completion, definitions, references, rename and documentation pages. Test rename against RDF identity and shadowing. Run documented examples as fixtures.
 - **M4** — show inferred types, unresolved obligations, validation reports and proof links in hover and code actions. Keep graph access opt-in. Give each diagnostic a stable code and a worked repair.
 
 ## M1 · One explained query
 
-Follow the [proposed build contract](docs/foundations.md) and compare against
+Follow the [build contract](docs/foundations.md) and compare against
 the [full expected witnesses](conformance/review.tsv). Keep the production
 dependency graph separate from the optional test oracles. The [discovery
 study](docs/discovery.md) informs optimization boundaries without adding
 prerequisites to this milestone.
 
-Implement in this order. Stop the first slice when the example works from a fresh checkout. Keep every intermediate result inspectable.
+The six steps below describe the implemented slice. The [architecture](docs/architecture.md) maps each step to a library or client.
 
 1. **Lower the existing tree.** Introduce source-located nodes for references, literals, calls, definitions, pattern signatures and facts. Reject unknown constructs at their spans. Keep bare RDF terms, lexical variables, query variables and captures distinct. Avoid dispatch by example filename or hardcoded query text.
 2. **Resolve one file.** Expand the default namespace. Resolve `./review.ttl` relative to the source location under an explicit local read capability. A parse must work offline even when the dependency is missing. Execution should name the failed path and source span.

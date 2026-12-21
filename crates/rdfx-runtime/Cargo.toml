@@ -1,0 +1,11 @@
+[package]
+name = "rdfx-runtime"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+oxrdf.workspace = true
+oxttl.workspace = true
+rdfx-core.workspace = true
+rdfx-syntax.workspace = true

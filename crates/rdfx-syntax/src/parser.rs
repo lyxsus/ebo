@@ -48,6 +48,7 @@ pub fn parse(source: &str, entry: Entry) -> Parse {
     p.trivia();
     p.tree.finish_node();
     let mut parsed = Parse {
+        entry,
         green: p.tree.finish(),
         diagnostics: p.diagnostics,
     };

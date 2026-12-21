@@ -53,3 +53,19 @@ fn positions_are_relative_to_the_snapshot() {
     assert_eq!(file.position(9.into()).unwrap().line, 3);
     assert!(file.position(11.into()).is_none());
 }
+
+#[test]
+fn prepared_requests_are_cached_only_for_their_file_revision() {
+    let mut db = rdfx_analysis::Database::default();
+    let path = std::path::Path::new("query.rdfx");
+    let source = include_str!("../../../examples/review.rdfx");
+    db.set_source(path, source);
+    let old = db.clone();
+    let first = old.analyze(path, rdfx_syntax::Entry::Program).unwrap();
+    let req = first.prepare().unwrap();
+    assert!(std::ptr::eq(req, first.prepare().unwrap()));
+    db.set_source(path, source.replace("subclass", "other"));
+    let current = db.analyze(path, rdfx_syntax::Entry::Program).unwrap();
+    assert_eq!(current.prepare().unwrap_err().code, "R003");
+    assert_eq!(req.snapshot().profile.value, rdfx_core::Profile::Subclass);
+}

@@ -1,5 +1,7 @@
-use rdfx_analysis::Database;
-use rdfx_syntax::Entry;
+mod output;
+mod run;
+use rdfx_analysis::{Analysis, Database};
+use rdfx_syntax::{Diagnostic, Entry};
 use std::{
     env, fs,
     io::{self, Read},
@@ -7,25 +9,37 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str =
-    "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->";
+const USAGE: &str = "Usage: rdfx <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       rdfx run [--json] <file>\n       rdfx lsp";
+
+fn diagnostic(path: &str, analysis: &Analysis, d: &Diagnostic) -> String {
+    let pos = analysis.position(d.range.start()).unwrap();
+    format!(
+        "{path}:{}:{} [{}] {}",
+        pos.line, pos.column, d.code, d.message
+    )
+}
 
 fn run() -> Result<bool, String> {
     let mut args = env::args().skip(1);
     let command = args.next().ok_or(USAGE)?;
     match command.as_str() {
+        "lsp" if args.next().is_none() => {
+            return rdfx_lsp::stdio().map(|_| true).map_err(|e| e.to_string());
+        }
         "--help" | "-h" => {
             println!("{USAGE}");
             return Ok(true);
         }
-        "check" | "tree" | "symbols" | "lint" => (),
+        "check" | "tree" | "symbols" | "lint" | "run" => (),
         _ => return Err(USAGE.into()),
     }
     let mut entry = Entry::Program;
     let mut path = None;
+    let mut json = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--start" => {
+            "--json" if command == "run" && !json => json = true,
+            "--start" if command != "run" => {
                 entry = match args.next().as_deref() {
                     Some("program") => Entry::Program,
                     Some("dataset") => Entry::Dataset,
@@ -38,6 +52,9 @@ fn run() -> Result<bool, String> {
         }
     }
     let path = path.ok_or(USAGE)?;
+    if command == "run" && path == "-" {
+        return Err("run requires a source file to scope local reads".into());
+    }
     let source = if path == "-" {
         let mut text = String::new();
         io::stdin()
@@ -57,15 +74,11 @@ fn run() -> Result<bool, String> {
     } else {
         &[]
     };
-    for diagnostic in parsed.diagnostics.iter().chain(warnings) {
-        let pos = analysis.position(diagnostic.range.start()).unwrap();
-        let (line, col) = (pos.line, pos.column);
-        eprintln!(
-            "{path}:{line}:{col} [{}] {}",
-            diagnostic.code, diagnostic.message
-        )
+    for d in parsed.diagnostics.iter().chain(warnings) {
+        eprintln!("{}", diagnostic(&path, analysis, d));
     }
     match command.as_str() {
+        "run" if ok => return run::execute(&path, analysis, json),
         "tree" => println!("{:#?}", parsed.root()),
         "symbols" => {
             for symbol in analysis.definitions() {

@@ -3,9 +3,10 @@
 [Examples and counterexamples](examples/README.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Discovery](docs/discovery.md)
 
 RDFx is a draft language for writing RDF data and querying it with typed expressions.
-This repository contains a **Rust frontend** and an executable **v0.2 grammar**
-in Python. The name is provisional. The frontend builds a lossless tree. It never
-fetches imports, reads a graph named in a program, evaluates a query or infers a fact.
+The **Rust evaluator** runs one explained query over a local Turtle graph.
+It also ships an offline frontend and a language server. The independent
+**v0.2 grammar** and the reference evaluator use Python. The grammar covers
+more of the draft language than the runtime. The name is provisional.
 
 ```text
 :: = <https://example.org/review/>.
@@ -22,6 +23,8 @@ Use stable Rust from the repository root. The binary is called `rdfx`.
 
 ```sh
 cargo build --locked
+target/debug/rdfx run examples/review.rdfx
+target/debug/rdfx run --json examples/review.rdfx
 cargo run --locked -- check examples/review.rdfx
 cargo run --locked -- check --start dataset examples/data.rdfx
 cargo run --locked -- symbols examples/review.rdfx
@@ -32,9 +35,14 @@ echo 'namespace org "urn:org:".' | cargo run --locked -- lint -
 `check` checks syntax and local binders. `tree` prints the concrete syntax tree
 including comments and erroneous fragments. `symbols` lists complete top-level
 definitions with one-based positions. `lint` adds a warning for the legacy
-namespace spelling. All commands accept a file or stdin (`-`). Exit codes are
-0 for success including lint warnings, 1 for syntax errors and 2 for usage or
-I/O failures. Type checking and execution are on the [roadmap](ROADMAP.md).
+namespace spelling. These four commands accept a file or stdin (`-`) and
+never open graph dependencies. Only `run` evaluates an RDFx program.
+It requires a source file to scope local reads.
+
+Point an editor's language server command at `target/debug/rdfx` with the
+argument `lsp` for `.rdfx` files. The server communicates over stdio and
+uses full-document synchronization, UTF-16 positions, syntax and lint
+diagnostics, and document symbols. It only sees buffers the client opens.
 
 Try an editor recovery case. The command reports the error, prints `kept` on
 line two and exits with status 1.
@@ -76,8 +84,8 @@ round trips, recovery, diagnostics and cache invalidation.
 
 ## First program
 
-[examples/review.rdfx](examples/review.rdfx) describes the first evaluation target.
-Its input is [review.ttl](examples/review.ttl).
+[examples/review.rdfx](examples/review.rdfx) reads [review.ttl](examples/review.ttl).
+Run it with `cargo run --locked -- run examples/review.rdfx`.
 
 ```text
 :: = <https://example.org/review/>.
@@ -93,11 +101,57 @@ rows = match(ctx, works).
 why(rows, r: bo, w: b1).
 ```
 
-A future evaluator should return seven distinct reviewer–work pairs. The
-explanation for Bo and b1 should retain both shared topics and the path from
-Fellow to Researcher. Only `?r` and `?w` are projected. Removing one matching
-topic from b1 should leave one witness for that pair. Removing both should
-remove the pair. The syntax checker only parses this file.
+The CLI prints seven distinct pairs from nine complete bindings. The two
+occurrences of `?t` have to agree. For Bo and b1, both graphs and logic
+satisfy that constraint. The explanation starts with the graphs witness.
+
+```text
+why(?r = bo, ?w = b1) · 2 witnesses
+  1  ?t = graphs
+     #2  q optedIn bo.
+     #6  q topic graphs.
+     bo: Researcher.  (by subclass)
+       #10  bo: Fellow.
+       #1  Fellow rdfs::subClassOf Researcher.
+     #18  b1 author bo.
+     #19  b1 topic graphs.
+```
+
+The numbers are one-based assertion ordinals in this load of the Turtle
+file. The trace abbreviates the standard subclass predicate as
+`rdfs::subClassOf`. Each witness includes one grounded path per condition. Change the
+last line to `why(rows, w: c1, r: cy).` to see a direct Researcher assertion.
+Removing one topic from b1 leaves a single witness for Bo and b1. Removing
+both drops that pair and retains Bo and b2.
+
+### What runs in M1
+
+- Declare concrete vocabularies, use simple immutable bindings and end with
+  one `why` call on a `match` result. Supply exactly one named IRI per output.
+  All definitions are checked before the one selected dependency is opened.
+- `load` takes a quoted local path relative to the resolved program directory.
+  The CLI rejects absolute paths, parent traversal, URLs and symlinks that
+  resolve outside this directory. Use it with trusted local projects. The
+  library lets a host authorize an exact resource or supply bytes directly.
+- Supply one Turtle graph of IRI triples. Use absolute IRIs or an explicit
+  Turtle base. Duplicate assertions retain separate origins. Blank nodes,
+  literals, imports and general expression evaluation are outside M1.
+- `infer: none` uses assertions. `infer: subclass` also follows subclass
+  edges for type membership. A pattern body accepts positive triples with
+  fixed predicates, class headers and fields. Each row is a distinct
+  projection in signature order. An output hint checks each projected row.
+- `--json` prints full IRIs in `columns`-ordered `keys` and the `selected`
+  tuple. The selected row's `witnesses` include all variable bindings in
+  `terms` and assertion triples in `paths`, in source condition order.
+  Proof replay checks each path against this snapshot before printing.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Successful query, including zero matches. A missing selection produces empty witnesses and a diagnostic on stderr. |
+| 1 | Syntax, resolution or Turtle error. An unmet output hint also exits 1 and preserves inspection results with an extra `unproven` array in JSON. |
+| 2 | Usage or I/O failure, denied dependency or internal execution error. |
+
+### Compare against the reference
 
 The [conformance suite](conformance/README.md) includes a test-only Python
 model of this example. It reads a fixed host-provided dependency and prints
@@ -105,7 +159,9 @@ the projected keys and Bo's full witness paths as JSON. Its dependencies are
 optional. Run these commands from the RDFx checkout.
 
 ```sh
+cargo build --locked
 uv run --locked --group conformance python -m conformance.request
+uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/rdfx
 uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
 ```
 
@@ -114,6 +170,8 @@ Compare the [expected bindings](conformance/review.tsv) with the
 explores which connections and summaries the compiler can derive.
 
 ## Data and code
+
+The remaining examples illustrate the wider grammar. Use `check` to parse them.
 
 ```text
 :: = <https://example.org/review/>.
@@ -192,7 +250,7 @@ data need no default. Re-exporting preserves the original term. Merge identical
 bindings while retaining origins, and report competing values at unique lookup.
 Import order and OWL equivalence cannot resolve an RDF term collision.
 
-The grammar only records these forms. See [M3](ROADMAP.md#m3--modules-and-pattern-algebra)
+M1 resolves concrete vocabularies and static names. See [M3](ROADMAP.md#m3--modules-and-pattern-algebra)
 for the proposed resolution algorithm, including cyclic modules. Following
 multi-valued RDF edges still uses an explicit graph pattern.
 
@@ -216,7 +274,7 @@ weights = solve((M @ ?w) == target).
 - In a fact, `bo: Researcher.` asserts a class. A colon on a definition or a
   parameter introduces a type expression. Inside a pattern, `?r: Researcher.`
   requests membership evidence. An output hint has a separate proof obligation.
-  The [proposed policy](docs/foundations.md#one-expression-language-different-questions)
+  The [output policy](docs/foundations.md#one-expression-language-different-questions)
   keeps candidates visible during inspection and requires evidence before
   returning a fully checked result.
 - `?x` is a logical variable. `$t` captures a lexical value inside a pattern.
@@ -261,8 +319,8 @@ Strings use double quotes and JSON-style escapes. Language tags attach directly
 as in `"Bo"@en`. For matrix multiplication following a string, separate `@`
 from the string with whitespace. A decimal point requires a digit on each side.
 
-The draft recognizes a compact RDF surface syntax. Full IRI and language tag
-validation, RDF expansion and round-tripping, scope resolution, type checking,
-execution and proof generation remain future work. A syntactically valid edit
-can change meaning. For example, replacing the comma in `bo: A, B { p v }.`
-with a period creates two legal statements.
+The M1 resolver checks absolute IRIs in executable queries. RDFx data
+round-tripping, module resolution and broader inference remain on the
+[roadmap](ROADMAP.md). A syntactically valid edit can change meaning.
+Replacing the comma in `bo: A, B { p v }.` with a period creates two legal
+statements.

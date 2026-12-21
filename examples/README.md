@@ -2,15 +2,17 @@
 
 **Start with [review.rdfx](review.rdfx).** A reviewer wrote two papers. One of them covers both subjects of the submitted paper. How many works should the reviewer get credit for? [The Turtle fixture](review.ttl) makes the difference observable.
 
-Run from the repository root. The first command prints syntax, the second enforces the data-only boundary, and the last checks the whole collection.
+Run the review program from the repository root. Then inspect the syntax, check a data-only file and run the example tests.
 
 ```sh
+cargo run --locked -- run examples/review.rdfx
+cargo run --locked -- run --json examples/review.rdfx
 uv run --locked python grammar.py examples/review.rdfx --tree
 uv run --locked python grammar.py --start dataset examples/data/sources.rdfx
 uv run --locked python -m unittest -v
 ```
 
-**What works today.** The checker accepts the positive files and rejects the deliberate errors. Comments beginning with `# Expect` describe proposed evaluation behavior. Calls such as `why`, `materialize`, `solve` and `batch` sketch library contracts. They parse as ordinary calls. There is no RDFx runtime or automatic module loader yet. The [reference tests](../test_examples.py) check selected expectations independently using Python. Follow the [roadmap](../ROADMAP.md) to see which behaviors become executable together.
+**What works today.** [Review](review.rdfx) runs end to end in Rust, including `why`. See the [M1 execution boundary](../README.md#what-runs-in-m1). The other files explore the grammar. Comments beginning with `# Expect` describe intended behavior. `materialize`, `solve`, `batch` and module loading remain on the [roadmap](../ROADMAP.md). The [reference tests](../test_examples.py) check selected expectations independently using Python.
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.rdfx](data.rdfx) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 

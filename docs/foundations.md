@@ -1,9 +1,10 @@
 # RDFx foundations for the first evaluator
 
-**Proposal for M1.** Start the Rust evaluator with one read-only query and its
-explanation. Keep the syntax in [review.rdfx](../examples/review.rdfx).
-The [conformance suite](../conformance/README.md) is an executable specification
-for selected behaviors. The Rust CLI still stops at the frontend.
+**M1 implementation contract.** Run the read-only query and explanation in
+[review.rdfx](../examples/review.rdfx) with `cargo run --locked -- run examples/review.rdfx`.
+The [conformance suite](../conformance/README.md) checks the Rust evaluator
+against a separate Python model. The later algebraic extensions below are
+design proposals.
 
 The central question for every implementation choice is **what must the
 consumer still be able to observe, including after an allowed change?**
@@ -136,7 +137,7 @@ test only under a specified view.
 | `Fellow <: Researcher` | Ask about inclusion in a declared theory |
 | `Fellow rdfs::subClassOf Researcher.` | Assert a schema triple |
 
-**Proposed output policy.** A hint never inserts a triple or silently
+**M1 output policy.** A hint never inserts a triple or silently
 removes a row. Preserve every candidate in an inspection result with unmet
 obligations. Release a result as fully checked only after all applicable
 promises have evidence. An unhinted expression has no such promise. In
@@ -195,7 +196,7 @@ Untrusted graph assertions, a successful finite challenge and a learned
 score can all propose candidates. Each still needs the evidence appropriate to
 its claim. [Discovery](discovery.md) gives constructive methods and counterexamples.
 
-## What the first Rust implementation should commit to
+## The first Rust implementation
 
 ### 1. Resolve one file offline
 
@@ -270,6 +271,12 @@ successor per reachable class. Join this set with asserted types, keeping one
 shortest path per subject. Break ties deterministically by RDF terms then
 source occurrence. Another path can support the same membership. Retain the
 assertions and recompute after edits before attempting incremental maintenance.
+
+A variable class such as `?s: ?class.` can expose every superclass. In that
+case Rust walks forward from the sorted direct memberships and saves one
+predecessor edge per new membership. This avoids a separate reverse traversal
+per class. Both strategies break shortest-path ties by the sequence of
+forward IRIs and then the earliest occurrence of each assertion.
 
 A path proves one membership. Certifying the whole class extension needs two
 directions. Give the target height zero. Each other listed class must have an
@@ -347,7 +354,7 @@ values have different evidence requirements.
    keys, stale revisions, cycles, input permutation and evidence-only changes.
    Keep the offline editor client on the same analysis interface.
 
-These gates are acceptance criteria for the Rust implementation. The
-[conformance probes](../conformance/README.md) exercise the contract before
-that implementation exists. VM design, persistent storage layout, a general
-solver, a portable proof format and accelerator placement can remain open.
+These gates are covered by the Rust tests and the [executable comparison](../conformance/compare_evaluator.py).
+See the [architecture](architecture.md) for the public interfaces. VM design,
+persistent storage layout, a general solver, portable proofs and accelerator
+placement remain open.

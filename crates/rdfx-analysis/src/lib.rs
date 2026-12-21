@@ -1,4 +1,5 @@
 //! Queries shared by command-line and editor clients. No graph access.
+use rdfx_core::Request;
 use rdfx_syntax::{Diagnostic, Entry, Kind, Parse, TextRange, ast::Definition, parse};
 use std::{
     collections::HashMap,
@@ -43,6 +44,7 @@ impl Database {
             source: file.source.clone(),
             lines: OnceLock::new(),
             parse: parse(&file.source, entry),
+            request: OnceLock::new(),
             definitions: OnceLock::new(),
             lints: OnceLock::new(),
         }))
@@ -53,27 +55,44 @@ impl Database {
 pub struct Symbol {
     pub name: String,
     pub range: TextRange,
+    pub definition_range: TextRange,
+    pub is_function: bool,
 }
 
 pub struct Analysis {
     source: Arc<str>,
     lines: OnceLock<Vec<usize>>,
     pub parse: Parse,
+    request: OnceLock<Result<Request, Diagnostic>>,
     definitions: OnceLock<Vec<Symbol>>,
     lints: OnceLock<Vec<Diagnostic>>,
 }
 
 impl Analysis {
+    /// Resolve and type-check the M1 observation without acquiring a graph.
+    pub fn prepare(&self) -> Result<&Request, &Diagnostic> {
+        self.request
+            .get_or_init(|| rdfx_core::prepare(&self.parse))
+            .as_ref()
+    }
+
     pub fn definitions(&self) -> &[Symbol] {
         self.definitions.get_or_init(|| {
             self.parse
                 .root()
                 .children()
                 .filter_map(Definition::cast)
-                .filter_map(|def| def.name())
-                .map(|name| Symbol {
-                    name: name.text().into(),
-                    range: name.text_range(),
+                .filter_map(|def| {
+                    let name = def.name()?;
+                    Some(Symbol {
+                        name: name.text().into(),
+                        range: name.text_range(),
+                        definition_range: def.syntax().text_range(),
+                        is_function: def
+                            .syntax()
+                            .children()
+                            .any(|n| n.kind() == Kind::Parameters),
+                    })
                 })
                 .collect()
         })

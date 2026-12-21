@@ -20,10 +20,15 @@ pub struct Diagnostic {
 
 #[derive(Clone, Debug)]
 pub struct Parse {
+    entry: Entry,
     green: rowan::GreenNode,
     pub diagnostics: Vec<Diagnostic>,
 }
 impl Parse {
+    pub fn entry(&self) -> Entry {
+        self.entry
+    }
+
     pub fn root(&self) -> Node {
         Node::new_root(self.green.clone())
     }
