@@ -266,6 +266,12 @@ A verifier reloads the request and raw assertions, reconstructs each binding
 and checks the selected row using a dependency-free Horn kernel. See the
 [certificate format and trust boundary](docs/proofs.md).
 
+## Rules and evidence
+
+[Declare rules, derive a closure and query proofs as RDF](docs/logic.md).
+Run `target/debug/rdfx run --checked examples/logic/rules.rdfx` for the
+seven reviewer pairs and two supports for the selected answer.
+
 ## Lossless datasets
 
 [The main data example](examples/data.rdfx) contains 22 default triples, five

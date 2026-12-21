@@ -15,6 +15,7 @@ pub mod incremental;
 mod inference;
 pub mod interactive;
 mod join;
+pub mod logic;
 pub mod neural;
 pub mod program;
 pub mod proof;

@@ -149,3 +149,8 @@ Each file contains one broken statement and a repair hint. Try `uv run --locked 
 | [Free capture](invalid/capture.rdfx), [duplicate projection](invalid/outputs.rdfx) | Restore scope or choose a distinct output name |
 
 A SHACL violation, an inconsistent goal, an unavailable solver and an empty match are all legitimate things to express. Their sources belong with the positive files.
+
+## Rules and evidence
+
+[Rules and evidence](logic/rules.rdfx) uses the review graph, derives seven
+answer pairs and queries the two alternative supports for Bo and b1 as RDF.

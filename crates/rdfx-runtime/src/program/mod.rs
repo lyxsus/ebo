@@ -6,6 +6,7 @@ mod computation;
 mod discovery;
 pub(crate) use calls::builtin_signature;
 mod expr;
+mod logic;
 mod messages;
 mod names;
 mod neural;
@@ -41,6 +42,10 @@ pub struct Candidate {
 
 #[derive(Clone)]
 pub enum Value {
+    Clause(Rc<crate::logic::Clause>),
+    Theory(Rc<crate::logic::Policy>),
+    Derivation(Rc<crate::logic::Derivation>),
+    Evidence(Rc<crate::logic::Evidence>),
     Iri(Iri),
     Term(Ground),
     Vocabulary(Iri),
@@ -118,6 +123,10 @@ pub enum Value {
 impl Value {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Clause(_) => "clause",
+            Self::Theory(_) => "theory",
+            Self::Derivation(_) => "derivation",
+            Self::Evidence(_) => "evidence",
             Self::Iri(_) => "IRI",
             Self::Term(_) => "RDF term",
             Self::Vocabulary(_) => "vocabulary",

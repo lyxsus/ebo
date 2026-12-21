@@ -362,6 +362,12 @@ impl Checker<'_> {
                     "size" => "Int",
                     "place" => "Deployment",
                     "preview" => "Preview",
+                    "rule" => "Clause",
+                    "theory" => "Theory",
+                    "derive" => "Derivation",
+                    "evidenceFor" => "Evidence",
+                    "reflect" | "conclusions" => "Graph",
+                    "verifyEvidence" => "Bool",
                     "compileQuery" => "QueryPlan",
                     "execute" => "Execution",
                     "verifyExecution" => "Bool",
@@ -746,7 +752,7 @@ impl Checker<'_> {
             let expected = match (name, label.text()) {
                 ("snapshot" | "materialize", "incremental") => Some("Bool"),
                 ("snapshot" | "materialize", "complete") => Some("List"),
-                ("compilePool", "depth" | "budget") => Some("Int"),
+                ("derive", "budget") | ("compilePool", "depth" | "budget") => Some("Int"),
                 ("represent", "edits" | "strategy") | ("updateIndex", "base") => Some("String"),
                 ("represent", "copies" | "maxBits") => Some("Int"),
                 ("represent", "complete") => Some("Bool"),
@@ -816,8 +822,30 @@ impl Checker<'_> {
         if name == "atLeast" && (!seen.contains("by") || !seen.contains("distinct")) {
             self.diagnostic(m, n, "P001", "atLeast requires by and distinct".into());
         }
+        if name == "rule" {
+            if pos[0].kind() == Kind::List {
+                if pos[0].children().next().is_none() {
+                    self.diagnostic(m, &pos[0], "K001", "rule body cannot be empty".into());
+                }
+                for item in pos[0].children() {
+                    if item.kind() == Kind::List && item.children().count() != 3 {
+                        self.diagnostic(m, &item, "K001", "expected a three-term premise".into());
+                    }
+                }
+            }
+            if pos[1].kind() == Kind::List && pos[1].children().count() != 3 {
+                self.diagnostic(m, &pos[1], "K001", "expected a three-term head".into());
+            }
+        }
         let view: &[Sort] = &["Graph", "Snapshot"];
         let requirements: &[&[Sort]] = match name {
+            "rule" => &[&["List", "Pattern"], &["List"]],
+            "theory" => &[&["List"]],
+            "derive" => &[&["Snapshot"], &["Theory"]],
+            "conclusions" => &[&["Derivation"]],
+            "reflect" => &[&["Clause", "Theory", "Evidence"]],
+            "evidenceFor" => &[&["Derivation"], &["List"]],
+            "verifyEvidence" => &[&["Snapshot"], &["Theory"], &["List"], &["Evidence"]],
             "solve" | "witness" => &[&["Bool", "Constraint", "Solution"]],
             "matrix" | "vec" => &[&["List"]],
             "incidence" => &[

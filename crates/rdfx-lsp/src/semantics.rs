@@ -565,6 +565,37 @@ impl Editor<'_> {
                 }
             }
             Output::Check(c) => self.check(c, span, &[]),
+            Output::Clause(c) => self.items.push(Insight::new(
+                span,
+                format!(
+                    "Rule · {} premises → {}",
+                    c.body().len(),
+                    c.report()["head"]
+                ),
+                None,
+            )),
+            Output::Theory(t) => self.items.push(Insight::new(
+                span,
+                format!("Theory · {} explicit rules", t.rules().len()),
+                None,
+            )),
+            Output::Derivation(d) => self.items.push(Insight::new(
+                span,
+                format!(
+                    "Checked closure · {} facts in {} rounds",
+                    d.report()["facts"],
+                    d.report()["rounds"]
+                ),
+                None,
+            )),
+            Output::Evidence(e) => {
+                let r = e.report();
+                self.items.push(Insight::new(
+                    span,
+                    format!("Evidence · {} · {}\n{}", r["status"], r["goal"], r["proof"]),
+                    None,
+                ));
+            }
             Output::Representation(plan) => {
                 let r = plan.report();
                 self.items.push(Insight::new(

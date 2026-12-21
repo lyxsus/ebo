@@ -1,6 +1,6 @@
 # RDFx implementation roadmap
 
-**M1 through M16 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
+**M1 through M17 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.rdfx`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.rdfx) with `cargo run --locked -- run examples/queries/shortlist.rdfx`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.rdfx](examples/data.rdfx) with `cargo run --locked -- roundtrip --check examples/data.rdfx` or print TriG with `cargo run --locked -- export --format trig examples/data.rdfx`.
 
 From the checkout, use `cargo run --locked -- run examples/review.rdfx` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -32,6 +32,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M14 · Distributed execution | [Guide](docs/distributed.md), [source](examples/compiler/distributed.rdfx), [comparison](conformance/compare_distributed.py) | Local processes, immutable reads, bounded replicas and journal replay |
 | M15 · Accelerator execution | [Guide](docs/accelerator.md), [source](examples/neural/device.rdfx), [comparison](conformance/compare_device.py) | Optional macOS Metal, Float32 pointwise models and an independent full CPU check |
 | M16 · Proof kernel | [Wire format](docs/proofs.md), [kernel](crates/rdfx-kernel/src/lib.rs), [process checks](crates/rdfx-cli/tests/proof.rs) | Positive Horn rules, concrete M1 rows and conditional theorems |
+| M17 · Rules and reflection | [Rules](docs/logic.md), [review example](examples/logic/rules.rdfx), [tests](crates/rdfx-runtime/tests/logic.rs) | IRI triples and first-round supports |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -56,8 +57,8 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M14](#m14--distributed-execution) | M12, M13 | Placement and read-only workers with durable progress |
 | [M15](#m15--accelerator-execution) | M7, M8, M11, M14 | Checked sparse GPU execution, gradients, immutable updates and ranked views |
 | [M16](#m16--proof-kernel) | M1, M4 | Standalone proof replay and a versioned certificate format |
-| M17 | M16 | First-class rules, evidence and reflection |
-| M18 | M17 | Inference and type rules written in RDFx |
+| [M17](#m17--rules-and-reflection) | M16 | First-class rules, evidence and reflection |
+| M18 | [M17](#m17--rules-and-reflection) | Inference and type rules written in RDFx |
 | M19 | M17, M18 | Verified rule discovery and reusable transformations |
 | M20 | M16–M19 | RDFx compiler pipeline with independently checked outputs |
 
@@ -287,6 +288,15 @@ Keep the theory, assumptions and goal under the caller's control.
 **Exit.** Verify both Bo/b1 bindings against raw assertions. Reject mixed
 topics, self references, unused steps, out-of-scope rules and changed requests.
 Check symbolic composition with rigid parameters disjoint from constants.
+
+## M17 · Rules and reflection
+
+[Construct rules and evidence](docs/logic.md) with ordinary expressions.
+Verify both alternative topic supports through reflection and require the
+caller to select the expected goal, theory and snapshot independently.
+
+**Exit.** Match the native review answers, preserve a diamond under a
+one-edge retraction and reject private capture and invalid scope.
 
 ## Decisions to revisit
 
