@@ -248,6 +248,14 @@ function playground() {
       run,
       { path: current.path, project: () => project },
     )
+    if (current.call) {
+      const from = current.source.indexOf(current.call + (current.call === 'graph' ? '' : '('))
+      if (from >= 0)
+        source.dispatch({
+          selection: { anchor: from, head: from + current.call.length },
+          effects: EditorView.scrollIntoView(from, { y: 'center' }),
+        })
+    }
     file.replaceChildren()
     const names = Object.keys(project).filter((k) => k !== current.path)
     const dir = current.path.split('/').slice(0, -1).join('/')
@@ -274,6 +282,16 @@ function playground() {
   function fromHash() {
     const key = location.hash.slice(1)
     if (['settings-help', 'models', 'main'].includes(key)) return
+    const name = key.slice(5)
+    const call =
+      key.startsWith('call/') && Object.hasOwn(window.catalog.builtins, name)
+        ? window.catalog.builtins[name]
+        : null
+    if (call?.demo && !Object.hasOwn(choices, key)) {
+      const item = demos[call.demo]
+      choices[key] = { ...item, call: name, note: call.info }
+      add(choose, key, name + ' · ' + (item.label || item.path))
+    }
     const viz = key.match(/^viz\/([a-z]+)\/(\d{1,2})$/)
     if (
       viz &&

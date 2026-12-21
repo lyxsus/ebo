@@ -1,0 +1,189 @@
+# Graphs and patterns | modules
+load(path) → Graph | Read a graph or dataset from a project file. A relative path starts in the calling module’s directory. Loading a file enables no inference. | review
+snapshot(data) → Snapshot | Choose a fixed view of a graph. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch. | review
+match(view, pattern) → Rows | Match a pattern against a snapshot. Return each distinct set of output values once, keeping hidden bindings as witnesses. | review
+project(input, …columns) → Pattern or Rows | Keep only the named columns of a pattern or result. Projecting before a join can let the sides use different witnesses. | queries/witnesses
+atLeast(pattern, minimum) → Pattern | Keep groups meeting a threshold. Both labels are required. Pass by: for the grouping column or list and distinct: for the column to count once per value. | queries/shortlist
+intersectAll(cases) → Rows | Keep keys present in every result. Supply a nonempty list of row sets with matching columns. Project first if you need agreement on keys alone. | queries/certain
+why(result, …bindings) → explanation | Explain the selected answer. Supply column labels without the question marks. For a supported calculation, call why(value) to inspect its reduction. | review
+whyNot(result, …bindings) → explanation | Ask why a requested key failed. Inspect exclusions, missing evidence or a missed threshold before changing the query. | queries/shortlist
+objects(data, subject, property) → set | Collect distinct objects of one property for one subject. A subject can have several objects. | objects
+isomorphic(left, right) → Bool | Compare datasets up to one consistent renaming of blank nodes. Text, comments and statement order can differ. | names/instances
+# Inference and validation | reasoning
+materialize(data, profile) → Snapshot | Create a view with a specific inference profile as the second argument. Derived statements depend on the chosen graph and rules. | reasoning/aliases
+asserted(view) → Graph | Read the assertions behind a snapshot so that you can combine sources or change the inference policy without treating deductions as input. | reasoning/scoped
+canonicalize(view) → Snapshot | Project aliases to representatives. Distinct RDF term counts can change, so retain the original view for source-level checks. | reasoning/aliases
+equivalent(left, right, profile) → Bool | Compare supported RDF views by mutual simpleEntailment or compare inert descriptions modulo bound names with integerLogic. Neither comparison establishes identical update behavior. | math/binders
+checkTypes(view, pattern) / checkTypes(view, value, type) → Rows or check | Check promised output columns or one value in a particular view. Inspection can show candidates whose promises remain unknown. | reasoning/contracts
+validate(data, shapes) → Validation | Check the selected data against supported SHACL shapes. Inspect targets and violations in Run mode. Run checked rejects a nonconforming report. | reasoning/reports
+conforms(data, shapes) → Bool | Ask whether a SHACL check passes without requiring a conforming report. Useful for comparing possible repairs. | reasoning/aliases
+reportGraph(report) → Graph | Convert a validation report into RDF. Match focus nodes, result paths and constraint components like ordinary facts. | reasoning/reports
+# Names and modules | modules
+vocabulary(base) → vocabulary | Turn an absolute IRI or its string spelling into an open name source. Local names append exactly. No separators are inserted. | names/templates
+moduleOf(name, value) → module | Construct a closed namespace with a named binding. Use a string for the export name. | names/collisions
+mergeExports(modules) → namespace | Combine exports, keeping origins. A name with conflicting candidates needs disambiguation regardless of import order. | names/collisions
+candidates(namespace, name) → candidates | Inspect the alternatives and their origins before requesting a unique lookup. Supply the local name as a string. | names/collisions
+instantiate(module) → module | Create a fresh instance, including fresh blank-node identities for evaluated graph literals. | names/instances
+sameInstance(left, right) → Bool | Test whether two module references share an instance. Equal graph shape alone cannot establish this. | names/instances
+# Values and collections | overview
+if(condition, yes, no) → value | Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. | numbers
+map(function, items) → List | Apply a unary function to each item of a list in order. The results keep their positions. | numbers
+at(items, index) → element | Read an element using a zero-based index. In a type annotation, at(view, type) specifies the view that must establish a graph contract. | numbers
+count(collection) → Int | Count entries. Repeated elements occupy separate positions in a list, while a set contains each member once. | numbers
+concat(…parts) → combined value | Concatenate like parts in order. Strings, lists, bytes, compatible tensors and scored shards have separate rules. | binary/controller
+max(items) / max(left, right) → number | Take the largest supported value from a list or compare two inputs directly. | numbers
+sum(items) → number | Add the numbers in a list. Input precision matters for floating-point evaluation. | numbers
+mean(items) → number | Compute an arithmetic mean over a nonempty list. This gives every position the same weight. | numbers
+singleton(value) → set | Make a set containing just this value. Use it to seed a reachability calculation. | queries/recursion
+union(left, right) → set | Combine two sets without counting repeated members twice. | queries/recursion
+successors(data, nodes, edges) → set | Follow one step from a set of nodes, using a predicate on a graph or a supported two-column edge pattern on a view. | queries/closure
+least(step) → fixed point | Start from the empty set and apply a supported monotone step until stable. A disconnected loop cannot start its own reachability proof. | queries/recursion
+# Reduction and solving | solving
+reduce(expression, …bindings) → value or residual | Supply known values by name and simplify. Use price: 7 to fill ?price. Unbound inputs can remain visible. | math/reduction
+substitute(expression, …bindings) → expression | Replace free slots simultaneously without capturing names bound inside the expression. Use this to rewire an open calculation. | math/binders
+solve(goal) → solution report | Find satisfying bindings in the supported domain. Read the status before using the answers. A search that ran out of budget can leave a residual. | math/constraints
+witness(goal) → search report | Request one satisfying assignment. Finding one is cheaper in some searches and establishes no uniqueness. | math/search
+GF(prime) → field | Select arithmetic modulo a supported prime. For example, twice 3 is 1 in GF(5). | math/domains
+exists(domain, predicate) → expression | Bind one variable in an existential proposition. A free slot outside the binder stays distinct. | math/binders
+forall(domain, predicate) → proposition | State a universal claim over a domain. Use prove to request evidence for a supported law. | compiler/guarded
+prove(claim) → proof report | Check a mathematical claim within the available proof methods. Inspect guards and counterexamples before treating it as a rewrite. | compiler/guarded
+orient(proof, direction) → rewrite rule | Choose a direction for a proved equation. Its preconditions continue to apply. | compiler/guarded
+simplify(expression, rule) → expression or value | Apply a directed rewrite to a matching expression. A guard that cannot yet be discharged remains an obligation. | compiler/guarded
+encode(expression, …captures) → description | Quote a supported scalar expression or function, providing explicit values for captures. The resulting description is inert. | math/exchange
+decode(graph) → description | Validate an encoded expression and recover its structure. Reading it grants no permission to invoke it. | math/exchange
+# Live queries and views | exchange
+add(view, facts) → Snapshot | Return a revision with the supplied assertions added. The input snapshot remains readable. | queries/live
+remove(view, facts) → Snapshot | Return a revision with the requested assertions removed. Another witness can keep a projected answer present. | queries/live
+watch(view, pattern) → watch | Track answers and their evidence over an incremental snapshot. An optional by: column or list requests grouped maintenance. | queries/live
+advance(watch, view) → watch | Bring a watch to a compatible later revision. Compare proof changes separately from added or removed keys. | queries/live
+current(watch) → Rows | Read the rows at this watch’s revision, for example to explain one key. | queries/live
+verifyWatch(watch) → Bool | Check maintained state against fresh evaluation for this watch. | queries/live
+cards(watch, scope) / cards(view, pattern, scope) → cards | Build a keyed view from a watch or from a snapshot and a pattern. Supply an IRI to scope logical row identities. | ui/live
+rankCards(cards, features, columns) → cards | Rank eligible cards using the requested feature order and a compatible host model. Without a model the cards use key order. | ui/live
+selectCard(cards, key) → selection | Capture a selection against a revision using the full logical key, including its scope. | ui/review
+diff(before, after) → change report | Compare two row results to see how membership changes after an edit. | ui/review
+diffByKey(before, after) → change report | Compare card views by logical key. A rerank can move a card without removing it. | ui/assignment
+recheck(selection, view) → decision | Revisit a selection in a later view. A stale selection may no longer qualify. The result alone does not authorize a write. | ui/review
+# Rules and proofs | logic
+rule(premises, conclusion) → Clause | Construct a positive rule. Each variable in the head must be supplied by the body. The rule asserts nothing on its own. | clauses
+theory(rules) → Theory | Collect an ordered list of clauses. Their positions determine the rule numbers in proofs. | clauses
+derive(view, theory) → Derivation | Apply supported rules in rounds on a finite IRI graph. A budget bounds the search and a failed search publishes no partial closure. | logic/rules
+conclusions(derivation) → Graph | Materialize initial facts and derived conclusions for ordinary queries. Keep the derivation separately for evidence. | logic/discovery
+evidenceFor(derivation, triple) → Evidence | Retrieve positive support for a ground triple or an unknown result. Missing support does not establish the opposite. | logic/rules
+verifyEvidence(view, theory, goal, evidence) → Bool | Replay evidence for the supplied goal in the same snapshot and ordered theory. The consumer chooses the goal. | logic/rules
+reflect(value) → Graph | Expose supported syntax, rules, theories and proof structures as inert RDF that another query can inspect. | logic/rules
+proveRule(theory, clause) → rule proof report | Attempt to derive a proposed rule using the original theory with the clause premises as assumptions. Distinguish a counterexample from budget exhaustion. | clauses
+verifyRule(theory, clause, proof) → Bool | Check a proposed shortcut against the specified theory and clause, keeping the claim variables rigid. | clauses
+claimOf(proof) → Clause | Extract the clause a rule proof report is about. A claim by itself has no proof authority. | clauses
+discoverRules(theory, training, label, templates) → rule search | Search predicate slots in a bounded set of templates. Agreement on training examples only proposes candidates for checking. | logic/discovery
+ruleResults(search) → List | Inspect the individual rule proof reports produced by a discovery request. Look for both proved and rejected candidates. | discovered
+extend(theory, result) → execution plan | Make proved shortcuts available while retaining the base theory. A shortcut proof can be expanded back to original rules. | logic/discovery
+# Scalar compiler | verified-compiler
+parseSource(text) → Syntax | Read supported scalar source into a syntax value. Parsing does not execute the program. | logic/selfhost
+syntaxRoot(tree) → IRI | Get the identifier for the root of a parsed syntax tree. Use it to formulate a type or error claim. | logic/selfhost
+assembleCode(tree, derivation) → String | Serialize supported instruction facts and evidence into a scalar artifact for independent checking. | logic/compiler
+verifyCode(text, artifact) → VerifiedCode | Replay the artifact proof against its source before executing it. Reject mismatched source, instructions or evidence. | logic/compiler
+executeCode(verified) → scalar | Execute code after verification. A verified comparison may still return false. | logic/emit
+# Linear algebra | planning
+vec(items) → vector | Construct a vector of supported scalar values for exact vector and matrix expressions. | math/matrix
+matrix(rows) → matrix | Make a rectangular matrix from row lists. Use @ to apply it to a compatible vector. | math/matrix
+dropRows(matrix, n) → matrix | Remove the first n rows. Dropping an independent constraint can turn a unique solution into a family. | math/matrix
+transpose(table) → table | Swap row and column roles. For complex numbers this leaves the entries unconjugated. | math/adjoint
+adjoint(matrix) → matrix | Conjugate and transpose the matrix. This is the linear map for the reverse inner-product identity. | math/adjoint
+inverse(matrix) → matrix | Invert a supported nonsingular square matrix. A reverse pass need not be an inverse. | math/adjoint
+inner(left, right) → scalar | Form an inner product, conjugating the first argument for complex vectors. | math/adjoint
+pullback(matrix, cotangent) → vector | Transport an output cotangent back to input coordinates using the adjoint. | math/adjoint
+linearAlgebra(precision) → namespace | Get a namespace with precision-specific norm and add operations. Use Float32 or Float64. | names/overview
+Float32(number) → floating point | Round a supported value to single precision. Nearby large numbers may become indistinguishable. | neural/rounding
+Float64(number) → floating point | Convert to double precision. Exact rational values need not be exactly representable. | axes
+signbit(number) → Bool | Inspect the sign, including the difference between positive and negative zero. | compiler/laws
+# Axes and contractions | planning
+axis(space, labels) → axis | Give an ordered set of keys a named space. You can also bind the axis to a snapshot. | axes
+keyed(keys, numbers) → keyed vector | Pair every entry with its key and preserve the order. Use an existing axis when combining data from a model. | neural/axes
+keys(value) → axis | Get the ordered vector or row axis. Keep its identity when producing a compatible input. | neural/axes
+columnKeys(table) → axis | Get the ordered column axis of a keyed table or frame. | compiler/placement
+values(value) → entries | Read the underlying numbers or entries. Discarding keys makes accidental positional comparisons possible. | neural/axes
+align(value, axis) → aligned value | Reorder compatible keyed values to match an explicit axis. Missing keys and incompatible spaces require a decision by the caller. | neural/axes
+dot(left, right) → scalar | Compute a dot product. Align keyed vectors before combining them. Plain lists use positions. | neural/axes
+checkDot(left, right, precision) → comparison | Compare a floating-point candidate against an exact dot product under explicit absolute and relative error allowances. | compiler/plans
+weighted(rows, columns, cells, algebra) → relation | Build a two-axis table from rectangular cells and a declared algebra, such as Natural for counts. | axes
+incidence(view, predicate, rows, columns) → relation | Mark which subject–object pairs have the specified predicate in the view. Row and column keys specify the order. | math/contraction
+contract(left, right, algebra) → relation | Combine tables along a shared axis using Boolean existence, Natural counts or Provenance. Set optimize: false to request the reference path. | math/contraction
+lower(view, pattern, rows, columns, algebra) → relation | Translate a supported two-edge query into a keyed contraction. The hidden shared variable connects the two edges. | math/contraction
+rowSums(table) → counts | Sum entries in each row. A paper matching two topics contributes to both columns. | math/contraction
+anyOver(keys, table) → relation | Test whether a row reaches any selected column. Use it before counting when several columns can describe one item. | math/contraction
+asNat(relation) → relation | Convert Boolean membership to zero or one so the next operation counts distinct present entries. | math/contraction
+applyMany(left, right, vectors) → execution report | Apply a pair of linear maps to a batch. Reusing a product can pay off for multiple vectors. | compiler/placement
+comparePlans(left, right, algebra) → comparison | Evaluate legal implementations against the reference. Choose repeats: for timing samples. Measurements vary by host. | compiler/plans
+# Bytes and dense tensors | binary
+hex(text) → Bytes | Decode a hexadecimal string into bytes. An adjacent hex string literal is also available. | bytes
+base64(text) → Bytes | Decode a Base64 string. The result has no element type or dimensions until you interpret it. | bytes
+toHex(bytes) → String | Encode bytes as hexadecimal text. Useful for inspecting a packed tensor. | bytes
+toBase64(bytes) → String | Encode bytes for compact inline text. Keep the dtype and shape if you need to reconstruct a tensor. | bytes
+tensor(dtype, items) / tensor(dtype, shape, data) → Tensor | Infer dimensions from nested values or supply a shape and matching data. Use a string such as "UInt8" for the element type. | bytes
+tensorBytes(tensor) → Bytes | Return the canonical bits of a dense tensor. Packed integer fields start at the low end of the first byte. | binary/tensors
+shapeOf(tensor) → List | Read the axis lengths in order. An empty shape denotes a scalar. | bytes
+dtype(tensor) → String | Read the canonical element type name, including the bit width where applicable. | bytes
+byteLength(value) → Int | Measure the byte length of a buffer or tensor payload, including final padding. The element count can differ. | bytes
+toList(value) → ordinary values | Materialize tensor elements or bytes as Ebo values. Large conversions have an element budget. | binary/tensors
+reshape(tensor, shape) → Tensor | Change the dimensions without changing the element count or order. | bytes
+slice(value, lo, hi) / slice(tensor, axis, lo, hi) → slice | Select a half-open range from lo through hi minus one. The short form uses the first axis. Negative and out-of-range bounds are rejected. | binary/tensors
+gather(value, indices) / gather(tensor, indices, axis) → selection | Read positions in the supplied order, including repeats. The default axis is zero. | bytes
+binaryResource(name) → host resource | Internal binding generated for an imported SafeTensors file. Import the file on the native host and select a named tensor. Handwriting this call cannot create a binary resource. | -
+# Scoring and training | neural
+frame(data) → frame | Read a neural message from RDF and validate the required axes, shape, mask and model identifiers. | neural/messages
+scoreFrame(frame) → scores | Send a compatible feature frame to the host-supplied scorer. In the playground select Scorer + gradients. | neural/messages
+framePullback(frame, upstream) → gradients | Send keyed upstream sensitivities through the authorized backward route. Keep the scoring keys and their order. | neural/messages
+scoreGraph(view, features, revision) → scores | Construct features from a graph query and score them with the configured model. The revision must match the contract. | neural/device
+graphPullback(view, features, revision, upstream) → gradients | Compute the backward result for the graph feature calculation using a keyed incoming vector. | neural/device
+featureGradients(back) → frame | Read how the scalar objective changes with each input feature. | neural/messages
+parameterGradients(back) → frame | Read sensitivities for the model parameters, including the bias in the example scorer. | neural/device
+trainFrame(frame, targets, rate) → training step | Take one authorized in-memory update using labels aligned with the predicted rows and a learning rate. | train
+trainGraph(view, features, revision, targets, rate) → training step | Compute graph features, compare scores with keyed targets and form a new model revision in memory. | neural/device
+continueTraining(step, targets, rate) → training step | Continue from a previous update. Match labels to the updated score keys for this step. | neural/fit
+updatedScores(step) → scores | Read predictions after an update. Earlier score values remain available. | neural/fit
+lossBefore(step) → number | Inspect the objective immediately before a training step. Compare the same step’s lossAfter. | neural/fit
+lossAfter(step) → number | Inspect the objective after a step. A lower training loss alone gives no evidence about new data. | neural/fit
+propose(frame, subject, predicate, object) → Graph | Return a graph describing a proposed triple. The proposal does not assert the triple. | neural/messages
+# Probabilities and gradients | neural
+log(value) → number | Compute the natural logarithm of a positive input. Log mass is useful when pooling weighted values. | neural/stable
+exp(value) → number | Compute the natural exponential. Large positive inputs can exceed the numerical range. | neural/stable
+stopGradient(value) → value | Keep a value on the forward pass and block its derivative on the reverse path. | neural/backward
+gradient(function) → function | Construct a derivative for a supported scalar function. Apply the returned function at an input. | neural/backward
+checkTraining(left, right, inputs) → comparison | Compare forward results and derivatives on the supplied inputs. Passing these cases does not prove equality everywhere. | neural/backward
+uniform(items) → distribution | Put equal weight on positions in a finite nonempty list. The items can be functions. | neural/shared-choice
+expectation(distribution, function) → number | Average a scalar observation over possible choices. Reuse a choice inside the function when two calls must share it. | neural/shared-choice
+scatterAdd(values, indices) → List | Accumulate contributions at destination indices. Repeated destinations add together. Specify size: to set the result length. | neural/routing
+shard(scores, values) → shard | Pair scores and values in one local partition. Keep their correspondence when combining partitions. | neural/top-two
+topByScore(shard, k) → shard | Select the highest-scored entries. Local winners alone need not determine the global pooled answer. | neural/top-two
+# Discover summaries | checked-discovery
+discover(consumer, keys) → summary plan | Search a finite key domain for sufficient state under the permitted edits and view. A limited search can return a reference fallback. | compiler/observations
+distinguish(plan, left, right) → comparison | Find an allowed observation or edit sequence that separates two inputs. The answer depends on the plan’s declared scope. | compiler/observations
+runPlan(plan, initial, edits) → answer | Apply supported edits to a count summary or its fallback and decode the observation. | compiler/observations
+expectPlan(plan, mixture, edits) → expectation | Apply the same public edits to a normalized mixture and obtain the expected observation. | compiler/observations
+discoverChoice(consumer, size) → search report | Search for a representation of a finite function choice that preserves the consumer’s reuse of that choice. | neural/shared-choice
+discoverPool(consumer) → search report | Search for a composable summary of the supported weighted mean. Compare the distinguishing case for a mean-only message. | neural/attention
+compilePool(consumer) → pool plan | Prepare an exact positive-weight pooling plan or a direct fallback. The depth limit controls the expression search. | neural/merge
+executeWeights(plan, chunks) → pool execution | Evaluate disjoint chunks of token identifiers, positive weights and values. Inspect the decoded answer with answer. | neural/merge
+verifyWeights(plan, chunks, execution) → Bool | Check the reported weighted merge against the plan and original chunks. | neural/merge
+discoverTop(consumer, left, right, partner) → comparison | Challenge a top-score summary using two indistinguishable inputs and a shared continuation. | neural/top-two
+# Query plans and placement | execution
+discoverQuery(view, pattern, key) → search report | Explore observations and reading protocols for one finite query key. Set questions: to limit probes and rounds: to compare round counts. | compiler/contract
+compileQuery(view, pattern, key) → query plan | Compile a bounded observation for one key. The observe: label selects the question and varying: controls which assertions may change. | compiler/execute
+execute(plan, view) → execution | Run a compiled query plan. A changed scope or read limit can require a fallback. | compiler/execute
+verifyExecution(plan, view, execution) → Bool | Compare an execution with the reference for the supplied plan and view. | compiler/execute
+answer(result) → observed value | Decode a supported query run, preview, pool execution or index. The observation determines what the value means. | compiler/execute
+checkCut(rows) → analysis | Analyze information shared between two parties using finite rows of left input, right input and desired output. | compiler/contract
+checkRetry(pending, receipt) → analysis | Ask whether a retry is safe in the finite delivery model. The flags describe a possible prior arrival and an atomic receipt. | compiler/contract
+place(plan, sites) → placement | Choose worker locations subject to capacity, replication and failure assumptions. The plan launches no workers. | compiler/distributed
+preview(placement, view) → preview | Simulate a placement against a snapshot. Pass offline: to model unavailable workers without starting processes. | compiler/distributed
+# Indexes | representation
+represent(input) → representation | Choose a layout for a finite domain or plan. State what can be asked, what can change and how many copies share the plan. | compiler/represent
+buildIndex(plan, input) → index | Construct an index for a set or query snapshot under the specified representation. | compiler/represent
+verifyIndex(index, input) → Bool | Compare the retained observations with the original input under the representation contract. | compiler/represent
+updateIndex(index, edits) → index | Apply allowed edits to an index. Supply base: to check the starting revision before accepting the change. | compiler/represent
+indexRevision(index) → revision | Get the revision identifier used to guard a later update. | compiler/represent
+packIndex(plan, inputs) → packed block | Pack multiple inputs under a shared representation. The payload size and the cost of the plan are separate. | compiler/represent
+contains(index, key) → membership | Ask whether a key is present when this operation is available. Completeness affects what absence establishes. | compiler/represent
+size(index) → size observation | Read the set size under a representation that supports it. Counting set members ignores duplicate inputs. | compiler/represent
+enumerate(index) → members | Recover members from a representation that explicitly supports enumeration. A size-only layout need not support it. | compiler/represent

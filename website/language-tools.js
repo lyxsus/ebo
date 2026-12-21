@@ -308,6 +308,14 @@ export function languageTools(config) {
           const dom = document.createElement('div')
           dom.className = 'ebo-hover'
           dom.textContent = text
+          if (built?.group && !result?.contents?.value?.trim()) {
+            const link = document.createElement('a')
+            link.textContent = 'See ' + word + ' in the reference ↗'
+            link.href = 'functions.html#fn-' + word
+            link.target = '_blank'
+            link.rel = 'noopener'
+            dom.append(link)
+          }
           return { dom }
         },
       }

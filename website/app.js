@@ -1,3 +1,4 @@
+import './filter.js'
 import { wireVisual } from './visuals.mjs'
 const $ = (s) => document.querySelector(s)
 const theme = (t) => (document.documentElement.dataset.theme = t)
@@ -14,7 +15,17 @@ const input = $('input')
 input.oninput = () => {
   const q = input.value.toLowerCase().trim()
   const results = window.pages.filter(([k, t, s]) => t.toLowerCase().includes(q) || s.includes(q))
+  const calls = Object.entries(window.catalog.builtins)
+    .filter(([key, entry]) => q && entry.group && key.toLowerCase().includes(q))
+    .slice(0, 8)
   $('#hits').replaceChildren(
+    ...calls.map(([key]) => {
+      const a = document.createElement('a')
+      a.href = 'functions.html#fn-' + key
+      a.textContent = key + ' · Built-in reference'
+      a.onclick = () => $('dialog').close()
+      return a
+    }),
     ...results.map(([k, t]) => {
       const a = document.createElement('a')
       a.href = k + '.html'
@@ -22,7 +33,7 @@ input.oninput = () => {
       return a
     }),
   )
-  if (!results.length) $('#hits').textContent = 'No matching guides'
+  if (!results.length && !calls.length) $('#hits').textContent = 'No matching guides'
 }
 $('#find').onclick = () => {
   $('dialog').showModal()

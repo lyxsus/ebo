@@ -46,6 +46,7 @@ export async function checkEditor(page, root, setEditor) {
   await content.locator('.tok-keyword').filter({ hasText: 'match' }).hover()
   await wait(page.locator('.ebo-hover'))
   assert.match(await page.innerText('.ebo-hover'), /Match a pattern/)
+  assert.equal(await page.locator('.ebo-hover a').getAttribute('href'), 'functions.html#fn-match')
   await page.mouse.move(0, 0)
   console.log('Diagnostics, type hints, documentation, completion and formatting passed')
 }

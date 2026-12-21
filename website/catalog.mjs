@@ -1,3 +1,4 @@
+import { referenceExamples } from './reference-examples.mjs'
 import { readFileSync, readdirSync } from 'node:fs'
 const read = (p) => readFileSync(p, 'utf8')
 const root = '../examples/'
@@ -150,3 +151,4 @@ for (const s of examples) {
       '. Clear the selection to inspect the whole module and its diagnostics.'
   demos[s.path] = s
 }
+for (const [key, demo] of Object.entries(referenceExamples(files))) demos['ref/' + key] = demo

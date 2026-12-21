@@ -1,4 +1,5 @@
 import './build.mjs'
+import { builtins } from './builtins.mjs'
 import { scenes } from './visual-programs.mjs'
 import { files, demos } from './catalog.mjs'
 import { execute } from './probe.mjs'
@@ -18,7 +19,8 @@ for (const page of html) {
     assert(existsSync('dist/' + (file || page)), page + ' ' + url)
     if (file === 'playground.html' && hash && !['settings-help', 'models', 'main'].includes(hash)) {
       const [kind, name, pos] = hash.split('/')
-      if (kind === 'viz') assert.equal(Number(pos), scenes[name].initial, url)
+      if (kind === 'call') assert(demos[builtins()[name].demo], url)
+      else if (kind === 'viz') assert.equal(Number(pos), scenes[name].initial, url)
       else assert(Object.hasOwn(demos, hash), url)
     } else if (hash) assert(read(file || page).includes('id="' + hash + '"'), page + ' ' + url)
     links++
@@ -32,6 +34,12 @@ console.log(html.length + ' pages, ' + links + ' local references checked')
 
 for (const name of Object.keys(scenes))
   assert(read('visuals.html').includes('data-scene="' + name + '"'))
+const api = Object.entries(builtins()).filter(([, v]) => v.group)
+for (const [k, v] of api) {
+  assert(read('functions.html').includes('id="fn-' + k + '"'), k)
+  if (k !== 'binaryResource') assert(demos[v.demo], k)
+}
+console.log(api.length + ' function and language form entries checked')
 let inline = 0
 for (const page of html) {
   const content = read(page)
