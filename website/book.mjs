@@ -38,6 +38,7 @@ export const shelves = {
     binary: 'Bytes and tensors',
     skills: 'Package a skill',
     packing: 'Lookup tables',
+    performance: 'Speed and memory',
   },
   'Train and run models': {
     neural: 'Neural messages',
@@ -96,7 +97,8 @@ export const notes = {
 export const turns = {
   labs: 'expressions',
   logic: 'proofs',
-  packing: 'neural',
+  packing: 'performance',
+  performance: 'neural',
   'decoder-benchmark': 'checked-discovery',
   distributed: 'foundations',
   'why-models': 'composition',

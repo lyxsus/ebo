@@ -1,0 +1,92 @@
+# Keep a program fast and small
+
+Your query worked on ten books and stalls on ten thousand. Most slow Ebo programs have one of a few causes, and each has a simple fix.
+
+## Connect the parts of a pattern
+
+A reader wants books on topics they like. One of these patterns forgets to say that the topics are the same.
+
+```ebo
+:: = <urn:library:>.
+s = snapshot(graph {
+    ada { likes maps, music }.
+    bo { likes maps }.
+    atlas { about maps }.
+    songs { about music }.
+}).
+apart = pattern(?who, ?book) { ?who likes ?t. ?book about ?u. }.
+joined = pattern(?who, ?book) { ?who likes ?t. ?book about ?t. }.
+every = match(s, apart).
+wanted = match(s, joined).
+```
+
+`every` pairs each reader with each book and finds **four rows**. `wanted` finds **three**, because Bo doesn’t like music. The difference is small here. With 1,000 readers and 1,000 books, the first pattern has a million pairs to build. Use one variable name in both halves whenever the values have to agree.
+
+## Loop without piling up calls
+
+```ebo
+{ if, iterate } = std::prelude.
+sumTo(n, total) = if(n == 0, total, sumTo(n - 1, total + n)).
+add(total, i) = total + i.
+called = sumTo(1000, 0).
+repeated = iterate(0, 1001, add).
+```
+
+Both give **500500**. In `sumTo` the recursive call is the last thing that happens, so Ebo reuses the same frame, up to 100,000 times. A call with work left to do, such as `n + sumTo(n - 1)`, keeps every caller waiting. Ordinary recursion like that stops with `M008` after about 25 levels. [iterate](functions.html#fn-iterate) takes up to 4,096 steps.
+
+## Compute on a whole array
+
+Both programs below double 100,000 numbers and add them up. The first calls a function for each number. The second multiplies a tensor once.
+
+```ebo
+{ map } = std::prelude.
+{ arange, sum, toFloat32 } = std::nn.
+numbers = arange(1000).
+one = sum(map(x => x * 2, numbers)).
+whole = sum(toFloat32(numbers) * 2).
+```
+
+This version uses 1,000 numbers so that it runs quickly here. With 100,000, the list took 0.46 seconds and the tensor 0.04. A Float32 total is rounded. Keep a list when you need exact integers.
+
+## Ask a database for less
+
+`load` reads a whole file each time a program starts. For a larger graph, commit it once and ask for the part you need. These commands assume your data is in `facts.ebo` and a SPARQL question is in `question.rq`.
+
+```sh
+target/debug/ebo db commit facts.db 0 facts.ebo
+target/debug/ebo db find facts.db s '<urn:p:s7>'
+target/debug/ebo sparql query facts.db 1 question.rq
+```
+
+`db find` reads an index and returns the triples about one subject. `sparql query` suits questions with many answers, because it prints rows without keeping the evidence for each one. Use `match` when you want to ask [why](review.html). To give an Ebo function only the matching rows, use [an indexed decision](execution.html#indexed-decisions).
+
+## What we measured
+
+One Linux machine with 4 Intel Xeon cores at 2.3 GHz, 15 GB of memory and no GPU, on 22 December 2026. Release build, each command in a fresh process. Times are the median of two to five runs, except the patch, which ran once. The 100,000 triples describe 50,000 papers with a topic and an author each.
+
+| Work | Time | Peak memory |
+| --- | --- | --- |
+| Start, print a number and exit | under 0.01 s | under 15 MB |
+| One million loop steps without types | 2.4 s | under 15 MB |
+| The same loop with `Int` on its arguments and result | 11 s | under 15 MB |
+| Read 100,000 triples and export N-Quads | 0.26 s | 70 MB |
+| Read them and match 50 papers | 0.67 s | 129 MB |
+| Read them and match all 50,000 papers | 1.0 s | 201 MB |
+| The same 50,000 rows with SPARQL from a database | 0.57 s | 76 MB |
+| Commit 100,000 triples to a new database | 1.6 s | 137 MB |
+| Replace one triple in that database | under 0.01 s | under 30 MB |
+| Put 4,096 keys in a persistent map, one by one | 0.71 s | under 30 MB |
+
+Your machine will give other numbers, so compare the ratios. A type on a function inside a hot loop is checked at every call. Put it on the function that starts the loop instead. Each `put` copies the map, so thousands of small updates add up.
+
+Use a release build for real work. `cargo build --release --locked` puts it in `target/release`. For models, see the [decoder benchmark](decoder-benchmark.html) on an Apple M2 Pro.
+
+## Set a memory limit
+
+Ebo stops with `M009` when a program outgrows its limit, which starts at three quarters of the machine’s memory. Set a smaller one to protect other work.
+
+```sh
+target/release/ebo --memory-limit 512M run examples/queries/shortlist.ebo
+```
+
+[Read what the limit counts](cli.html#limit-memory). For training, [recompute activations](accelerator.html#trade-computation-for-activation-memory) instead of keeping them.

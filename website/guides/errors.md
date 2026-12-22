@@ -45,7 +45,7 @@ Only `spelling` returns Ada. Matching a stored RDF term preserves its lexical fo
 
 ## The program reached its memory limit
 
-`M009` names the expression that was running when Ebo passed its limit. Large pattern products and long lists of live arrays are common causes. Add a condition that shares a variable between the two halves of a pattern, or [set a larger limit](cli.html#limit-memory).
+`M009` names the expression that was running when Ebo passed its limit. Large pattern products and long lists of live arrays are common causes. Add a condition that shares a variable between the two halves of a pattern, or [set a larger limit](cli.html#limit-memory). [Other ways to use less memory](performance.html).
 
 ## The result has too many or too few rows
 
