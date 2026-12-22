@@ -1,0 +1,94 @@
+# Name a melody from a few notes, in any key, forgiving a wrong note or two.
+...std::prelude.
+...std::text.
+...std::collections.
+...std::tensor::prelude.
+...std::rdf::prelude.
+:: = <urn:songbook:>.
+
+songbook = graph {
+    ode { title "Ode to Joy"; melody "E E F G G F E D C C D E E D D" }.
+    elise { title "Für Elise"; melody "E Eb E Eb E B D C A C E A B" }.
+    fifth { title "Beethoven's Fifth"; melody "G G G Eb F F F D" }.
+    twinkle { title "Twinkle, Twinkle, Little Star"; melody "C C G G A A G F F E E D D C" }.
+    jacques { title "Frère Jacques"; melody "C D E C C D E C E F G E F G" }.
+    sleeves { title "Greensleeves"; melody "A C D E F E D B G A B C A" }.
+    saints { title "When the Saints Go Marching In"; melody "C E F G C E F G C E F G E C E D" }.
+    jingle { title "Jingle Bells"; melody "E E E E E E E G C D E" }.
+    lamb { title "Mary Had a Little Lamb"; melody "E D C D E E E D D D E G G" }.
+    grace { title "Amazing Grace"; melody "G C E C E D C A G" }.
+}.
+songs = pattern(?song) {
+    ?song melody ?notes.
+}.
+
+# The twelve notes of an octave, counted up from C. Raising B wraps back to C.
+names = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"].
+octave = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].
+pitch(name) = [note for note in octave if names[note] == name][0].
+raise(note, steps) = if(note + steps < 12, note + steps, note + steps - 12).
+top(counts) = sortOrder([-n for n in counts])[0].
+
+# Five to twelve notes. The path never becomes Ebo source.
+pub valid(path: String) = std::regex::matchesRegex(
+    path,
+    "^([CDEFGAB]|[DEGAB]b)(-([CDEFGAB]|[DEGAB]b)){4,11}$"
+).
+
+pub answer(path: String) = {
+    # CPU: read the notes, then list every place in the songbook they could fit.
+    heard = map(
+        pitch,
+        split(require(valid(path), path, message: "expected notes"), "-")
+    ).
+    beats = take(octave, count(heard)).
+    book = [
+        (
+            title: unique(songbook[row::fields::song]::title),
+            notes: map(pitch, split(unique(songbook[row::fields::song]::melody), " "))
+        ) for row in rowRecords(match(snapshot(songbook), songs))
+    ].
+    places = [
+        (
+            title: song::title,
+            start: start,
+            notes: [song::notes[start + beat] for beat in beats]
+        ) for song in book for start in octave if start + count(heard) <= count(song::notes)
+    ].
+
+    # Two yes/no tables share the axis "this note on this beat".
+    axis = [
+        concat(names[note], " on beat ", std::json::toJson(beat + 1)) for beat in beats for note in octave
+    ].
+    mark(notes) = [notes[beat] == note for beat in beats for note in octave].
+    sung = weighted(
+        octave,
+        axis,
+        [mark([raise(n, key) for n in heard]) for key in octave],
+        Boolean
+    ).
+    labels = [
+        concat(place::title, " from note ", std::json::toJson(place::start + 1)) for place in places
+    ].
+    written = weighted(labels, axis, [mark(place::notes) for place in places], Boolean).
+
+    # GPU: count agreeing notes for all twelve keys at every place at once.
+    agree = values(contract(sung, transpose(written), Natural)).
+
+    # CPU: keep the best place for each key, then the best key.
+    best = map(top, agree).
+    key = top([agree[k][best[k]] for k in octave]).
+    place = places[best[key]].
+    (
+        tune: place::title,
+        matched: agree[key][best[key]],
+        notes: count(heard),
+        semitones: raise(0, 12 - key)
+    )
+}.
+
+pub test_exact() = answer("E-E-F-G-G-F-E-D") == (tune: "Ode to Joy", matched: 8, notes: 8, semitones: 0).
+pub test_other_key() = answer("A-A-Bb-C-C-Bb-A-G") == (tune: "Ode to Joy", matched: 8, notes: 8, semitones: 5).
+pub test_wrong_note() = answer("C-C-G-G-A-Bb-G") == (tune: "Twinkle, Twinkle, Little Star", matched: 6, notes: 7, semitones: 0).
+pub test_middle() = answer("B-D-C-A-C-E")::tune == "Für Elise".
+pub test_invalid() = map(valid, ["E-E-F-G", "E-E-H-G-G", "E--E-F-G-G", "Cb-C-C-C-C"]) == [false, false, false, false].

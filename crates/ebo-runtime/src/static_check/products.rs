@@ -17,7 +17,26 @@ impl Checker<'_> {
                 .any(|p| p.first_token().unwrap().text() == name),
             Kind::Lambda => n.first_token().unwrap().text() == name,
             _ => false,
-        })
+        }) || self.generated(node, name)
+    }
+    /// Whether a comprehension binds this name. A generator's source sees
+    /// only the generators before it.
+    pub(super) fn generated(&self, node: &Node, name: &str) -> bool {
+        let at = node.text_range().start();
+        node.ancestors()
+            .filter(|n| n.kind() == Kind::List)
+            .any(|list| {
+                list.children()
+                    .filter(|n| n.kind() == Kind::Generator)
+                    .take_while(|g| !g.text_range().contains(at))
+                    .any(|g| {
+                        g.children_with_tokens()
+                            .filter_map(|t| t.into_token())
+                            .filter(|t| t.kind() == Kind::Name)
+                            .nth(1)
+                            .is_some_and(|binder| binder.text() == name)
+                    })
+            })
     }
     pub(super) fn named_call(&self, m: ModuleId, node: &Node, args: &Params, name: &str) -> bool {
         node.first_child().is_some_and(|head| {

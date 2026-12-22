@@ -17,6 +17,18 @@ pub fn dense(r: &Relation) -> Vec<u32> {
     out
 }
 
+/// Count matches with plain CPU loops. Inputs are aligned binary matrices.
+pub fn reference_counts(a: &[u32], b: &[u32], k: usize) -> Vec<u32> {
+    let (m, n) = (a.len() / k, b.len() / k);
+    let mut out = vec![0; m * n];
+    for i in 0..m {
+        for j in 0..n {
+            out[i * n + j] = (0..k).map(|h| a[i * k + h] * b[h * n + j]).sum()
+        }
+    }
+    out
+}
+
 fn block(v: &[u32], stride: usize, x: usize, y: usize, height: usize, width: usize) -> Vec<u32> {
     (x..x + height)
         .flat_map(|r| v[r * stride + y..r * stride + y + width].iter().copied())

@@ -1,69 +1,117 @@
-//! One granted, embedded Ebo computation. Only portable input and results
-//! cross the thread boundary. The worker owns all VM and Metal state.
+//! Granted, embedded Ebo computations. Only portable input and results
+//! cross the thread boundary. Each worker owns its VM and Metal state.
 use super::*;
-use serde_json::Value as Json;
-use std::sync::{Arc, mpsc};
+use serde_json::{Value as Json, json};
+use std::sync::{Arc, Mutex, mpsc};
 
-const TASK: &str = include_str!("../../../../../integration/http/depot.ebo");
-const APP: &str = include_str!("../../../../../integration/http/depot-server.ebo");
 // Include cold device initialization and Metal shader compilation.
 const JOB_TIME: Duration = Duration::from_secs(15);
 
-pub(super) fn app() -> io::Result<Program> {
-    Program::link(Source::new("depot-server.ebo", APP), |_, path| match path {
-        "./server.ebo" => Ok(Source::new("server.ebo", PROGRAM)),
-        "./depot.ebo" => Ok(Source::new("depot.ebo", TASK)),
-        _ => Err(format!("ungranted import {path}")),
-    })
-    .map_err(|e| io::Error::other(e.to_string()))
+type Text = (&'static str, &'static str);
+/// A connection program and the task module it hands to workers.
+#[derive(Clone, Copy)]
+pub(super) struct App {
+    main: Text,
+    task: Text,
 }
+pub(super) const DEPOT: App = App {
+    main: (
+        "depot-server.ebo",
+        include_str!("../../../../../integration/http/depot-server.ebo"),
+    ),
+    task: (
+        "depot.ebo",
+        include_str!("../../../../../integration/http/depot.ebo"),
+    ),
+};
+pub(super) const TUNES: App = App {
+    main: (
+        "tunes-server.ebo",
+        include_str!("../../../../../integration/http/tunes-server.ebo"),
+    ),
+    task: (
+        "tunes.ebo",
+        include_str!("../../../../../integration/http/tunes.ebo"),
+    ),
+};
+
+impl App {
+    pub(super) fn link(self) -> io::Result<Program> {
+        Program::link(Source::new(self.main.0, self.main.1), |_, path| {
+            [("server.ebo", PROGRAM), self.task]
+                .into_iter()
+                .find(|(name, _)| path.strip_prefix("./") == Some(name))
+                .map(|(name, text)| Source::new(name, text))
+                .ok_or_else(|| format!("ungranted import {path}"))
+        })
+        .map_err(|e| io::Error::other(e.to_string()))
+    }
+    fn link_task(self) -> Result<Program, String> {
+        Program::link(Source::new(self.task.0, self.task.1), |_, _| {
+            Err("ungranted import".into())
+        })
+        .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Device {
+    Cpu,
+    Metal,
+}
+/// Runs on the worker after each completed tile.
+pub(super) type Hook = Box<dyn FnMut() + Send>;
 
 type Receipt = Result<Json, String>;
 struct Job {
     input: String,
     reply: mpsc::Sender<Receipt>,
-    // The single producer is the socket reactor. While this ticket is held,
-    // it rejects further jobs even if the requesting peer has timed out.
+    // The single producer is the socket reactor. A held ticket counts
+    // toward admission even if the requesting peer has timed out.
     ticket: Arc<()>,
 }
-pub(super) struct Worker {
+pub(super) struct Pool {
     tx: mpsc::SyncSender<Job>,
     ticket: Arc<()>,
+    limit: usize,
 }
 
-impl Worker {
-    pub(super) fn metal(after_tile: impl FnMut() + Send + 'static) -> io::Result<Self> {
-        let (tx, rx) = mpsc::sync_channel::<Job>(1);
-        std::thread::Builder::new()
-            .name("ebo-metal".into())
-            .stack_size(32 << 20)
-            .spawn(move || {
-                let program = match Program::link(Source::new("depot.ebo", TASK), |_, _| {
-                    Err("ungranted import".into())
-                }) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        eprintln!("worker link failed: {e}");
-                        return;
-                    }
-                };
-                let mut session = contract::Session::metal(&program, after_tile);
-                for job in rx {
-                    #[cfg(test)]
-                    eprintln!("starting worker on {:?}", job.input);
-                    let result = session.call("answer", vec![Value::String(job.input)]);
-                    drop(job.ticket);
-                    // A timeout discards this private reply. It cannot reach a new peer.
-                    let _ = job.reply.send(result);
-                }
-            })?;
+impl Pool {
+    /// Start one worker per hook. At most `limit` jobs may run or wait.
+    pub(super) fn start(
+        app: App,
+        device: Device,
+        limit: usize,
+        hooks: Vec<Hook>,
+    ) -> io::Result<Self> {
+        let (tx, rx) = mpsc::sync_channel::<Job>(limit);
+        let queue = Arc::new(Mutex::new(rx));
+        let epoch = Instant::now();
+        for (worker, hook) in hooks.into_iter().enumerate() {
+            let queue = queue.clone();
+            std::thread::Builder::new()
+                .name(format!("ebo-http-{worker}"))
+                .stack_size(32 << 20)
+                .spawn(move || {
+                    let program = match app.link_task() {
+                        Ok(p) => p,
+                        Err(e) => {
+                            eprintln!("worker link failed: {e}");
+                            return;
+                        }
+                    };
+                    let session = session(&program, device, hook);
+                    serve(session, &queue, worker, epoch);
+                })?;
+        }
         Ok(Self {
             tx,
             ticket: Arc::new(()),
+            limit,
         })
     }
     fn submit(&self, input: String) -> Result<mpsc::Receiver<Receipt>, &'static str> {
-        if Arc::strong_count(&self.ticket) > 1 {
+        if Arc::strong_count(&self.ticket) > self.limit {
             return Err("busy");
         }
         let (reply, answer) = mpsc::channel();
@@ -81,6 +129,43 @@ impl Worker {
     }
 }
 
+fn session(program: &Program, device: Device, mut after_tile: Hook) -> contract::Session<'_> {
+    match device {
+        Device::Metal => contract::Session::metal(program, after_tile),
+        Device::Cpu => contract::Session::new(program, "cpu", move |[_, depth, _], a, b| {
+            let counts = contract::reference_counts(a, b, depth);
+            after_tile();
+            Ok(counts)
+        }),
+    }
+}
+
+fn serve(
+    mut session: contract::Session<'_>,
+    queue: &Mutex<mpsc::Receiver<Job>>,
+    worker: usize,
+    epoch: Instant,
+) {
+    let now = || epoch.elapsed().as_millis() as u64;
+    loop {
+        // The lock covers only the wait for a job, never the work itself.
+        let next = queue.lock().unwrap().recv();
+        let Ok(job) = next else { return };
+        #[cfg(test)]
+        eprintln!("worker {worker} starts {:?}", job.input);
+        let start = now();
+        let mut result = session.call("answer", vec![Value::String(job.input)]);
+        if let Ok(receipt) = &mut result {
+            receipt["worker"] = json!(worker);
+            receipt["startMs"] = json!(start);
+            receipt["endMs"] = json!(now());
+        }
+        drop(job.ticket);
+        // A timeout discards this private reply. It cannot reach a new peer.
+        let _ = job.reply.send(result);
+    }
+}
+
 pub(super) struct Pending {
     state: Value,
     rx: mpsc::Receiver<Receipt>,
@@ -95,11 +180,11 @@ fn resume(p: &Program, state: Value, event: &str, data: Value) -> io::Result<Act
 }
 pub(super) fn start(
     p: &Program,
-    worker: Option<&Worker>,
+    pool: Option<&Pool>,
     input: String,
     state: Value,
 ) -> io::Result<Action> {
-    match worker.ok_or("failed").and_then(|w| w.submit(input)) {
+    match pool.ok_or("failed").and_then(|p| p.submit(input)) {
         Ok(rx) => Ok(Action::Pending(Pending {
             rx,
             state,
@@ -154,7 +239,7 @@ mod tests {
     }
 
     fn check_failures() {
-        let p = app().unwrap();
+        let p = DEPOT.link().unwrap();
         let Action::Read(initial) = evaluate(&p, "start", vec![]).unwrap() else {
             panic!()
         };
@@ -181,9 +266,10 @@ mod tests {
             failed,
         );
         let (tx, jobs) = mpsc::sync_channel(1);
-        let worker = Worker {
+        let worker = Pool {
             tx,
             ticket: Arc::new(()),
+            limit: 1,
         };
         let Action::Pending(mut old) =
             start(&p, Some(&worker), input.clone(), state.clone()).unwrap()
@@ -243,17 +329,17 @@ mod tests {
         let server = std::thread::Builder::new()
             .stack_size(32 << 20)
             .spawn(move || {
-                let p = app().unwrap();
+                let p = DEPOT.link().unwrap();
                 let mut first = true;
-                let worker = Worker::metal(move || {
+                let hook: Hook = Box::new(move || {
                     if first {
                         first = false;
                         started.send(()).unwrap();
                         gate.recv_timeout(Duration::from_secs(4))
                             .expect("release second product");
                     }
-                })
-                .unwrap();
+                });
+                let worker = Pool::start(DEPOT, Device::Metal, 1, vec![hook]).unwrap();
                 reactor::run(&p, listener, 5, Some(&worker)).unwrap();
             })
             .unwrap();
@@ -318,6 +404,91 @@ mod tests {
         };
         verify("a", a, 3, 2);
         verify("b", request("/depot/b"), 1, 1);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn tune_requests_reach_the_tile_at_the_same_time() {
+        overlap(Device::Cpu);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires real Metal hardware and loopback TCP"]
+    fn tune_requests_overlap_with_metal() {
+        overlap(Device::Metal);
+    }
+
+    /// Hold every worker after its tile until all of them have one. A server
+    /// that ran requests in turn would never fill the room and would fail here.
+    fn overlap(device: Device) {
+        const WORKERS: usize = 3;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (arrive, arrivals) = mpsc::channel();
+        let mut gates = vec![];
+        let hooks = (0..WORKERS)
+            .map(|_| {
+                let (open, gate) = mpsc::channel::<()>();
+                gates.push(open);
+                let arrive = arrive.clone();
+                Box::new(move || {
+                    arrive.send(()).unwrap();
+                    gate.recv_timeout(JOB_TIME).expect("open the gate");
+                }) as Hook
+            })
+            .collect();
+        let server = std::thread::Builder::new()
+            .stack_size(32 << 20)
+            .spawn(move || {
+                let p = TUNES.link().unwrap();
+                let pool = Pool::start(TUNES, device, reactor::ACTIVE, hooks).unwrap();
+                reactor::run(&p, listener, WORKERS + 1, Some(&pool)).unwrap();
+            })
+            .unwrap();
+        let send = |path: &str| {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(JOB_TIME + WRITE_TIME))
+                .unwrap();
+            write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            stream
+        };
+        let body = |mut stream: TcpStream| {
+            let mut wire = String::new();
+            stream.read_to_string(&mut wire).unwrap();
+            wire.split_once("\r\n\r\n").unwrap().1.to_owned()
+        };
+        let asked = [
+            ("E-E-F-G-G-F-E-D", "Ode to Joy"),
+            ("C-C-G-G-A-A-G", "Twinkle, Twinkle, Little Star"),
+            ("B-D-C-A-C-E", "Für Elise"),
+        ];
+        let replies = asked.map(|(notes, _)| send(&format!("/tune/{notes}")));
+        for _ in 0..WORKERS {
+            arrivals
+                .recv_timeout(JOB_TIME)
+                .expect("every request holds a tile");
+        }
+        // All three jobs are in flight and the reactor still answers.
+        assert_eq!(body(send("/health")), "ok\n");
+        for gate in &gates {
+            gate.send(()).unwrap();
+        }
+        let mut workers = std::collections::BTreeSet::new();
+        for (stream, (_, tune)) in replies.into_iter().zip(asked) {
+            let reply: Json = serde_json::from_str(&body(stream)).unwrap();
+            assert_eq!(reply["tune"], tune);
+            let used = if matches!(device, Device::Metal) {
+                "metal"
+            } else {
+                "cpu"
+            };
+            assert_eq!(reply["device"], used);
+            workers.insert(reply["worker"].as_u64().unwrap());
+        }
+        assert_eq!(workers.len(), WORKERS);
         server.join().unwrap();
     }
 }

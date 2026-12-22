@@ -1,7 +1,7 @@
 //! Round-robin byte transport. Every live peer gets one bounded turn per pass.
 use super::*;
 
-const ACTIVE: usize = 16;
+pub(super) const ACTIVE: usize = 16;
 struct Peer {
     socket: TcpStream,
     action: Action,
@@ -34,7 +34,7 @@ fn retry(e: &io::Error) -> bool {
 }
 
 impl Peer {
-    fn turn(&mut self, program: &Program, worker: Option<&jobs::Worker>) -> io::Result<bool> {
+    fn turn(&mut self, program: &Program, pool: Option<&jobs::Pool>) -> io::Result<bool> {
         match &self.action {
             Action::Close => return Ok(false),
             Action::Compute(_, _) => return Err(io::Error::other("unsubmitted action")),
@@ -82,7 +82,7 @@ impl Peer {
                     ],
                 )?;
                 self.action = match next {
-                    Action::Compute(input, state) => jobs::start(program, worker, input, state)?,
+                    Action::Compute(input, state) => jobs::start(program, pool, input, state)?,
                     other => other,
                 };
                 match self.action {
@@ -101,7 +101,7 @@ pub(super) fn run(
     program: &Program,
     listener: TcpListener,
     mut left: usize,
-    worker: Option<&jobs::Worker>,
+    pool: Option<&jobs::Pool>,
 ) -> io::Result<()> {
     let mut peers = Vec::with_capacity(ACTIVE);
     let mut idle = Instant::now() + IDLE_TIME;
@@ -124,7 +124,7 @@ pub(super) fn run(
                 Err(e) => return Err(e),
             }
         }
-        peers.retain_mut(|peer| match peer.turn(program, worker) {
+        peers.retain_mut(|peer| match peer.turn(program, pool) {
             Ok(keep) => keep,
             Err(e) => {
                 eprintln!("connection closed: {e}");

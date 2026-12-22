@@ -25,6 +25,7 @@ export const shelves = {
   'Build with Ebo': {
     dbpedia: 'Query DBpedia',
     'http-server': 'HTTP server in Ebo',
+    'tune-server': 'Serve on CPU and GPU',
     saving: 'Save facts and proofs',
     exchange: 'Track changes',
     interactive: 'Views and actions',

@@ -102,7 +102,7 @@ Ebo can change the plan without changing the answer, and checks the fast path
 against a reference.
 
 - **Plan.** [Run and audit a query plan](docs/execution.md), [choose an index](docs/representation.md) and [pack lookup tables](docs/packing.md).
-- **Use more hardware.** Run on [Metal and other devices](docs/accelerator.md), [contract relations on a device](website/guides/accelerator.md#contract-two-rdf-relations-on-a-device), [inside a function too](website/guides/execution.md#compose-accelerated-joins-inside-a-function), [on several CPU workers](docs/parallel.md) or [across local processes](docs/distributed.md). [Serve counts from Metal](integration/http/README.md) over HTTP.
+- **Use more hardware.** Run on [Metal and other devices](docs/accelerator.md), [contract relations on a device](website/guides/accelerator.md#contract-two-rdf-relations-on-a-device), [inside a function too](website/guides/execution.md#compose-accelerated-joins-inside-a-function), [on several CPU workers](docs/parallel.md) or [across local processes](docs/distributed.md). [Serve counts from Metal](integration/http/README.md) over HTTP, or [name a tune with several CPU and GPU workers](docs/tune-server.md).
 - **Forget safely.** [Find the smallest summary](docs/checked-discovery.md) that still answers your question, [plan the cheapest observations](website/guides/execution.md#discover-an-adaptive-rdf-observation-plan) or [synthesize a finite controller](website/guides/execution.md#synthesize-a-finite-rdf-controller).
 - **Look inside.** [Trace expression bytecode](website/guides/architecture.md#execute-expression-bytecode).
 

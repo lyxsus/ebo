@@ -1,0 +1,61 @@
+# GET /tune/E-E-F-G-G-F-E-D names the melody. Every request gets its own worker.
+...std::prelude.
+...std::text.
+...std::regex.
+http = src::"./server.ebo".
+tunes = src::"./tunes.ebo".
+
+problem(status, reason, head) = http::jsonReply(status, (error: reason), head).
+
+# Hand the notes to a worker and keep only the HEAD flag while they are away.
+submit(notes, head) = if(
+    tunes::valid(notes),
+    (op: "compute", value: notes, state: head),
+    problem("400 Bad Request", "send 5 to 12 notes such as E-E-F-G-G", head)
+).
+route(path, head) = if(
+    matchesRegex(path, "^/tune/[^/]+$"),
+    submit(split(path, "/")[2], head),
+    http::defaultReply(path, head)
+).
+
+pub start() = http::start().
+pub step(buffer, event, chunk) = {
+    action = http::receive(buffer, event, chunk).
+    if(action::op == "route", route(action::path, action::head), action)
+}.
+
+# Three notes in four must agree before we name a tune.
+named(found) = 4 * found::matched >= 3 * found::notes.
+reply(receipt, head) = {
+    found = receipt::value.
+    work = (
+        device: receipt::device,
+        worker: receipt::worker,
+        startMs: receipt::startMs,
+        endMs: receipt::endMs
+    ).
+    if(
+        named(found),
+        http::jsonReply("200 OK", (...found, ...work), head),
+        http::jsonReply("404 Not Found", (error: "no tune comes close", ...work), head)
+    )
+}.
+pub resume(head, event, receipt) = if(
+    event == "ok",
+    reply(receipt, head),
+    if(
+        event == "timeout",
+        problem("504 Gateway Timeout", "compute timeout", head),
+        problem(
+            "503 Service Unavailable",
+            if(event == "busy", "workers busy", "compute failed"),
+            head
+        )
+    )
+).
+
+pub test_submit() = route("/tune/E-E-F-G-G", false)::value == "E-E-F-G-G".
+pub test_invalid() = route("/tune/hello", false)::op == "write_close".
+pub test_health() = route("/health", false)::op == "write_close".
+pub test_threshold() = [named((matched: n, notes: 8)) for n in [5, 6]] == [false, true].

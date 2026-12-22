@@ -339,6 +339,9 @@ impl Checker<'_> {
             Kind::Reference if t.kind() == Kind::Var => UNKNOWN,
             Kind::Reference => {
                 let name = t.text();
+                if self.generated(n, name.split("::").next().unwrap()) {
+                    return UNKNOWN;
+                }
                 if let Some(k) = args.get(name) {
                     return k;
                 }
