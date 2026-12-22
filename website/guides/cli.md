@@ -4,6 +4,12 @@ Use this page to choose the smallest command that answers your question. The exa
 
 Start with the [Quickstart](quickstart.html) for file I/O and an authenticated route. Use the [DBpedia guide](dbpedia.html) for SPARQL commands or the [HTTP server guide](http-server.html) to run the separate `ebo-http` binary.
 
+```sh
+cargo run --locked -p ebo-cli --bin ebo-http -- --async 8080 32
+```
+
+Put `--async` before the port. This accepts 32 connections in total, with at most 16 active at once. Omit the flag to serve one at a time. See [concurrent connections](http-server.html#serve-connections-concurrently) for the limits.
+
 ## Read a source file
 
 ```sh

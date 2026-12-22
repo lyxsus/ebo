@@ -135,7 +135,13 @@ Current limits for each entry are listed [with the implementation status](ROADMA
 
 [Query DBpedia](https://lyxsus.github.io/ebo/dbpedia.html) to follow Berlin’s country link, save a local RDF snapshot and join it with live data. The [query files and offline fixture](integration/dbpedia/README.md) work from this checkout.
 
-[Run the HTTP protocol in Ebo](docs/http-server.md) to see Ebo parse requests and write responses. The Quickstart server uses the authenticated dataset host instead.
+[Run the HTTP protocol in Ebo](docs/http-server.md) to see how Ebo parses requests and writes replies. The default serves one connection at a time. [Try asynchronous mode](https://lyxsus.github.io/ebo/http-server.html#serve-connections-concurrently) with up to 16 active connections. The [Quickstart route](examples/quickstart/server.ebo) uses the separate authenticated dataset host.
+
+```sh
+cargo run --locked -p ebo-cli --bin ebo-http -- --async 8080 32
+```
+
+Here 32 is the total number of connections the server will accept before exiting.
 
 Use stable Rust from the repository root. The binary is called `ebo`.
 For an existing checkout, see [moving to Ebo](docs/migration.md) before

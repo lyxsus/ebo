@@ -1,4 +1,6 @@
 //! A bounded byte transport for the embedded Ebo connection machine.
+#[path = "ebo-http/reactor.rs"]
+mod reactor;
 use ebo_binary::Bytes;
 use ebo_modules::{Program, Source};
 use ebo_runtime::program::{Value, offline_call};
@@ -7,8 +9,7 @@ use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 const PROGRAM: &str = include_str!("../../../../integration/http/server.ebo");
-const USAGE: &str =
-    "usage: ebo-http PORT [CONNECTIONS] (0 for an assigned port, 1..=64 connections)";
+const USAGE: &str = "usage: ebo-http [--async] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)";
 const READ_TIME: Duration = Duration::from_secs(3);
 const IDLE_TIME: Duration = Duration::from_secs(30);
 const WRITE_TIME: Duration = Duration::from_secs(1);
@@ -85,18 +86,23 @@ fn exchange(program: &Program, mut stream: TcpStream) -> io::Result<()> {
     if let Action::WriteAndClose(bytes) = action {
         stream.set_write_timeout(Some(WRITE_TIME))?;
         stream.write_all(bytes.as_slice())?;
-        // Closing with unread input can reset the connection before the
-        // peer sees EOF. Discard at most 64 KiB already queued, never wait.
-        stream.shutdown(Shutdown::Write)?;
-        stream.set_nonblocking(true)?;
-        let mut discard = [0; 4096];
-        for _ in 0..16 {
-            match stream.read(&mut discard) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(e) => return Err(e),
-            }
+        finish(&mut stream)?;
+    }
+    Ok(())
+}
+
+fn finish(stream: &mut TcpStream) -> io::Result<()> {
+    // Closing with unread input can reset the connection before the
+    // peer sees EOF. Discard at most 64 KiB already queued, never wait.
+    stream.shutdown(Shutdown::Write)?;
+    stream.set_nonblocking(true)?;
+    let mut discard = [0; 4096];
+    for _ in 0..16 {
+        match stream.read(&mut discard) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+            Err(e) => return Err(e),
         }
     }
     Ok(()) // Dropping the owned stream closes it on every path.
@@ -107,6 +113,7 @@ fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
     while Instant::now() < deadline {
         match listener.accept() {
             Ok((stream, _)) => return Ok(stream),
+            Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => continue,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(5));
@@ -119,7 +126,8 @@ fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
 
 fn main() -> io::Result<()> {
     let usage = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    let asynchronous = args.next_if(|a| a == "--async").is_some();
     let port = args
         .next()
         .and_then(|s| s.parse::<u16>().ok())
@@ -141,6 +149,9 @@ fn main() -> io::Result<()> {
     listener.set_nonblocking(true)?;
     println!("{}", listener.local_addr()?);
     io::stdout().flush()?;
+    if asynchronous {
+        return reactor::run(&program, listener, count);
+    }
     for _ in 0..count {
         let stream = accept(&listener)?;
         if let Err(e) = exchange(&program, stream) {

@@ -17,7 +17,15 @@ struct Server {
 
 impl Server {
     fn start(connections: usize) -> Self {
+        Self::mode(connections, false)
+    }
+    fn mode(connections: usize, asynchronous: bool) -> Self {
         let mut child = Command::new(BIN)
+            .args(if asynchronous {
+                vec!["--async"]
+            } else {
+                vec![]
+            })
             .arg("0")
             .arg(connections.to_string())
             .stdout(Stdio::piped())
@@ -197,4 +205,46 @@ fn reject_nonlocal_or_unbounded_invocations() {
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains("usage: ebo-http"));
     }
+}
+
+#[test]
+fn stalled_peer_cannot_block_later_requests() {
+    let server = Server::mode(5, true);
+    let mut first = server.connect();
+    first.write_all(&GET[..10]).unwrap();
+    let mut second = server.connect();
+    second
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    second.write_all(GET).unwrap();
+    assert_eq!(read_to_close(second), HELLO);
+    first.write_all(&GET[10..]).unwrap();
+    assert_eq!(read_to_close(first), HELLO);
+    let mut stalled = server.connect();
+    stalled.write_all(b"G").unwrap();
+    drop(server.connect());
+    assert_eq!(server.response(GET), HELLO);
+    assert!(read_to_close(stalled).starts_with(b"HTTP/1.1 408 "));
+    server.finished();
+}
+
+#[test]
+fn recycle_bounded_slots_with_delayed_readers() {
+    let server = Server::mode(18, true);
+    let mut readers = Vec::new();
+    for _ in 0..16 {
+        let mut s = server.connect();
+        s.write_all(GET).unwrap();
+        readers.push(s);
+    }
+    assert!(
+        server
+            .response(b"GET /bad HTTP/1.1\r\nHost: x\r\n\r\n")
+            .starts_with(b"HTTP/1.1 404 ")
+    );
+    assert_eq!(server.response(GET), HELLO);
+    for reader in readers {
+        assert_eq!(read_to_close(reader), HELLO)
+    }
+    server.finished();
 }

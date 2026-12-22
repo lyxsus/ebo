@@ -33,9 +33,27 @@ Expect `Hello from Ebo!` and then a 200 response with Content-Length 3
 and no body. The listener exits after two connections. Port 0 lets the OS
 choose. The connection count defaults to one and accepts 1 through 64.
 
+## Serve connections concurrently
+
+The default handles one connection at a time. A client that pauses halfway through a request can keep the next client waiting. Put `--async` before the port to let other clients make progress.
+
+```sh
+cargo run --locked -p ebo-cli --bin ebo-http -- --async 8080 32
+```
+
+Here **32 is the total connection budget**. The [reactor](../crates/ebo-cli/src/bin/ebo-http/reactor.rs) handles **up to 16 active connections** at a time. A closed connection frees an active slot. It still counts toward the total, even if the peer disconnected before sending a request. Extra clients may wait in the operating system backlog. Both modes default to one total connection, so pass a larger count for concurrency.
+
+To see a partial request stay open while another client receives a full response, run the socket test. It completes the first request only after the second has received its reply.
+
+```sh
+cargo test --locked -p ebo-cli --test http_transport stalled_peer_cannot_block_later_requests
+```
+
+Both modes use the same Ebo `start` and `step` functions. Each client keeps its own buffer and write offset. The reactor polls nonblocking sockets on one thread, reading at most 4,096 bytes or writing at most 1,024 bytes per client per turn. It pauses for one millisecond between passes. A blocked socket yields to the next client. CPU-heavy Ebo evaluation still occupies the thread.
+
 ## Limits
 
-This prototype serves one exchange per connection, sequentially, on IPv4
+This prototype serves one exchange per connection on IPv4
 loopback only. It has no TLS or authentication. Any local client can
 consume the connection budget. Keep it out of production.
 
@@ -52,9 +70,10 @@ consume the connection budget. Keep it out of production.
   to 32 header fields. Exceeding either returns 431. A partial request at
   EOF returns 400. Empty EOF closes silently. A three-second read deadline
   yields 408. A disconnected peer may never receive a reply.
-* The host limits transport input and output to 8 KiB each, applies a
-  one-second socket write timeout and exits on 30 seconds of listener
-  inactivity. After shutting down output it discards up to 64 KiB of
+* The host limits transport input and output to 8 KiB each. Sequential
+  writes use a one-second socket timeout. Async writes have a one-second
+  deadline for the entire reply. The reactor checks deadlines on each
+  turn. The listener times out after 30 idle seconds waiting for a client. After shutting down output it discards up to 64 KiB of
   queued input without waiting. Unbounded or continuing input can still
   cause a TCP reset.
 
@@ -62,10 +81,10 @@ consume the connection budget. Keep it out of production.
 
 ```sh
 cargo run --locked -- test integration/http/server.ebo
-cargo test --locked -p ebo-cli --test http_transport
+cargo test --locked -p ebo-cli --bin ebo-http --test http_transport
 ```
 
 The [raw TCP tests](../crates/ebo-cli/tests/http_transport.rs) launch the
 binary on assigned loopback ports and exercise split delimiters, exact
 response bytes, malformed input, size limits, EOF, timeouts and isolation
-between connections.
+between connections. A separate unit test uses a simulated slow writer to force short writes and backpressure.

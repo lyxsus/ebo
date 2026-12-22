@@ -63,5 +63,5 @@ The host adds the revision. The [handler](playground.html#quickstart/server.ebo)
 ## Choose your next example
 
 - [Serve inventory from a changing dataset](execution.html#serve-a-local-inventory-application) with the same authenticated `ebo dataset serve` command.
-- [Implement HTTP in Ebo](http-server.html) with the separate `ebo-http` executable. It handles one bodyless GET or HEAD per connection, sequentially. Ebo reads request bytes and builds the response. This local prototype has no authentication.
+- [Implement HTTP in Ebo](http-server.html) with the separate `ebo-http` executable. It handles one bodyless GET or HEAD per connection. Start with the sequential default or [serve concurrent clients](http-server.html#serve-connections-concurrently) using `--async`. Ebo reads request bytes and builds the response. This local prototype has no authentication.
 - [Query DBpedia](dbpedia.html) as a client, keep a tiny RDF snapshot and query it locally.
