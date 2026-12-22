@@ -1,0 +1,31 @@
+name: Compiler and proof replay
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record build environment
+        run: |
+          rustc -Vv
+          cargo -V
+          python3 -V
+          sha256sum Cargo.lock
+      - run: cargo test --locked -p ebo-code -p ebo-kernel
+      - name: Build twice and verify
+        run: |
+          for dir in first second; do
+            cargo build --release --locked -p ebo-cli -p ebo-code --bin ebo --bin ebo-verify --target-dir "$RUNNER_TEMP/$dir"
+          done
+          python3 scripts/check_release.py "$RUNNER_TEMP/first/release" "$RUNNER_TEMP/second/release"
