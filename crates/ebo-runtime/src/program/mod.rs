@@ -18,6 +18,7 @@ pub(crate) mod binary;
 mod calls;
 mod capabilities;
 mod cards;
+mod checks;
 mod collections;
 mod computation;
 mod discovery;
@@ -26,6 +27,7 @@ mod scopes;
 mod scoring;
 pub mod vm;
 pub(crate) use calls::builtin_signature;
+pub use checks::{CHECKS_PER_SITE, Omitted};
 mod expr;
 mod facets;
 pub mod features;
@@ -323,7 +325,11 @@ pub struct Partial {
 
 pub struct Report {
     pub reductions: Vec<Rc<crate::exact::Reduction>>,
+    /// Type checks in evaluation order. A place that repeats a successful
+    /// check keeps its first [`CHECKS_PER_SITE`].
     pub checks: Vec<crate::types::Check>,
+    /// The places where more checks succeeded than `checks` lists.
+    pub omitted: Vec<Omitted>,
     pub values: Vec<(String, Value)>,
     pub observations: Vec<Value>,
 }
@@ -357,7 +363,7 @@ struct Env {
 #[derive(Default)]
 struct Evidence {
     reductions: BTreeMap<usize, Rc<crate::exact::Reduction>>,
-    checks: BTreeMap<usize, Rc<crate::types::Check>>,
+    checks: checks::Checks,
     failure: Option<Rc<Problem>>,
 }
 
@@ -374,14 +380,14 @@ impl Evidence {
                 .entry(id)
                 .or_insert_with(|| reduction.clone());
         }
-        for (&id, check) in &source.checks {
-            self.checks.entry(id).or_insert_with(|| check.clone());
-        }
+        self.checks.include(&source.checks);
         Ok(())
     }
 
-    fn report(&self) -> Vec<crate::types::Check> {
-        self.checks.values().map(|c| c.as_ref().clone()).collect()
+    fn describe(&self, report: &mut Report) {
+        report.checks = self.checks.report();
+        report.omitted = self.checks.omitted();
+        report.reductions = self.reductions.values().cloned().collect();
     }
 }
 
@@ -585,6 +591,11 @@ impl<'p> Engine<'p> {
         result
     }
 
+    fn checked(&mut self, check: crate::types::Check) {
+        self.evidence.checks.insert(self.next_check, check);
+        self.next_check += 1;
+    }
+
     fn unmet(&mut self, failure: Problem) -> Result<()> {
         if self.strict {
             return Err(failure);
@@ -600,13 +611,13 @@ impl<'p> Engine<'p> {
         let mut report = Report {
             reductions: Vec::new(),
             checks: Vec::new(),
+            omitted: Vec::new(),
             values: Vec::new(),
             observations: Vec::new(),
         };
         if let Some(name) = select {
             report.values.push((name.into(), self.select(name)?));
-            report.checks = self.evidence.report();
-            report.reductions = self.evidence.reductions.values().cloned().collect();
+            self.evidence.describe(&mut report);
             return Ok(report);
         }
         let env = Env::default();
@@ -636,8 +647,7 @@ impl<'p> Engine<'p> {
                 self.graph(&env, &entry.parse.root())?
             });
         }
-        report.checks = self.evidence.report();
-        report.reductions = self.evidence.reductions.values().cloned().collect();
+        self.evidence.describe(&mut report);
         Ok(report)
     }
 
@@ -652,6 +662,9 @@ impl<'p> Engine<'p> {
                 "M008",
                 "expression depth exceeded. Recursive functions are outside this profile",
             ));
+        }
+        if let Some(message) = crate::memory::exceeded() {
+            return Err(self.error(env, node, "M009", message));
         }
         self.depth += 1;
         let result = if self.vm.is_some() && self.tape.is_none() && !self.differentiating {

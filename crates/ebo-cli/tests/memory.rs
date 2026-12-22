@@ -1,0 +1,102 @@
+//! Memory is bounded by the program, not by how long it runs.
+#[allow(dead_code)]
+mod common;
+use common::*;
+use std::process::{Command, Output};
+use tempfile::tempdir;
+
+const LOOP: &str = "...std::prelude.\nadd(a: Int, i: Int) = a + i.\nr = iterate(0, 4096, add).\n";
+/// A 200 x 200 product, about 60 MB of proofs.
+const PAIRS: &str = "...std::prelude.\n...std::collections.\n...std::rdf::prelude.\nm = match(g, pattern(?a, ?b) { ?a knows bo. ?b knows bo. }).\n";
+
+fn limited(args: &[&str], variable: Option<&str>) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ebo"));
+    cmd.args(args).env_remove("EBO_MEMORY_LIMIT");
+    if let Some(v) = variable {
+        cmd.env("EBO_MEMORY_LIMIT", v);
+    }
+    cmd.output().unwrap()
+}
+fn pairs() -> String {
+    let facts: String = (0..200).map(|i| format!("p{i} knows bo. ")).collect();
+    format!("{PAIRS}g = snapshot(graph {{ {facts} }}).\n")
+}
+
+#[test]
+fn a_typed_loop_reports_its_first_checks_and_that_more_succeeded() {
+    let dir = tempdir().unwrap();
+    let file = put(dir.path(), "loop.ebo", LOOP);
+    let doc = report(dir.path(), &file, &["run", "--json"]);
+    assert_eq!(doc["values"]["r"], 4095 * 4096 / 2);
+    // Two parameters at two places, sixteen checks each.
+    let checks = doc["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 32);
+    assert!(checks.iter().all(|c| c["status"] == "established"));
+    let omitted = doc["checksOmitted"].as_array().unwrap();
+    let names: Vec<_> = omitted.iter().map(|o| &o["column"]).collect();
+    assert_eq!(names, ["a", "i"]);
+    assert_eq!(omitted[0]["site"], checks[0]["site"]);
+    let text = success(invoke(dir.path(), &file, &["run"]));
+    assert_eq!(text.matches("more checks succeeded").count(), 2);
+
+    let short = put(dir.path(), "short.ebo", &LOOP.replace("4096", "16"));
+    let doc = report(dir.path(), &short, &["run", "--json"]);
+    assert_eq!(doc["checks"].as_array().unwrap().len(), 32);
+    assert!(doc.get("checksOmitted").is_none());
+}
+
+#[test]
+fn a_failure_late_in_a_typed_loop_is_still_reported() {
+    let dir = tempdir().unwrap();
+    let source = LOOP.replace("a + i", "if(i == 3000, \"no\", a + i)");
+    let file = put(dir.path(), "late.ebo", &source);
+    failure(invoke(dir.path(), &file, &["run"]), "T001");
+}
+
+#[test]
+fn the_memory_limit_stops_a_program_with_its_position() {
+    let dir = tempdir().unwrap();
+    let file = put(dir.path(), "pairs.ebo", &pairs());
+    let path = file.to_str().unwrap();
+    let run = ["--memory-limit", "32M", "run", path];
+    let flag = failure(limited(&run, None), "[M009] memory limit of 32 MiB reached");
+    assert!(flag.contains("pairs.ebo:4:"), "{flag}");
+    assert!(flag.contains("--memory-limit"), "{flag}");
+    failure(limited(&run[2..], Some("32M")), "M009");
+    // The flag wins over the environment, and both can lift the limit.
+    let lifted = limited(&["--memory-limit", "none", "run", path], Some("32M"));
+    assert!(lifted.status.success());
+    assert!(limited(&run[2..], Some("1G")).status.success());
+    assert!(limited(&run[2..], None).status.success());
+}
+
+#[test]
+fn one_oversized_allocation_ends_the_process_with_the_reason() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("large.ebo");
+    std::fs::File::create(&file)
+        .and_then(|f| f.set_len(64 << 20))
+        .unwrap();
+    let args = ["--memory-limit", "16M", "check", file.to_str().unwrap()];
+    let err = failure(limited(&args, None), "M009");
+    assert!(err.contains("memory limit of 16 MiB"), "{err}");
+}
+
+#[test]
+fn a_bounded_child_inherits_the_limit() {
+    let dir = tempdir().unwrap();
+    let source = format!("{}size(x) = count(rowRecords(m)).\n", pairs());
+    let file = put(dir.path(), "child.ebo", &source);
+    let child = ["limit", "60000", file.to_str().unwrap(), "size", "[1]"];
+    let args = [&["--memory-limit", "32M"][..], &child].concat();
+    failure(limited(&args, None), "M009");
+}
+
+#[test]
+fn malformed_limits_are_refused() {
+    for bad in ["1M", "8GB", "lots"] {
+        let args = ["--memory-limit", bad, "--help"];
+        failure(limited(&args, None), "invalid memory limit");
+        failure(limited(&args[2..], Some(bad)), "EBO_MEMORY_LIMIT");
+    }
+}

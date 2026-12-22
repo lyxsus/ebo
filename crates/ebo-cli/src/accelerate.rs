@@ -207,6 +207,10 @@ pub fn compare(args: Vec<String>) -> Result<bool> {
                 "--device",
                 target,
             ])
+            .env(
+                ebo_runtime::memory::VARIABLE,
+                ebo_runtime::memory::inherited(),
+            )
             .stderr(Stdio::inherit())
             .output()
             .map_err(err)?;

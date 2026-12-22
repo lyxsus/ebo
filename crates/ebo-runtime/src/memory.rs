@@ -1,0 +1,233 @@
+//! One memory limit for a whole Ebo process.
+//!
+//! A binary opts in by installing [`Counted`] as its global allocator. The
+//! evaluator then stops with M009, at a source position, once the live heap
+//! passes the limit. A single operation can allocate a lot between two such
+//! tests, so the allocator itself ends the process an eighth above it.
+//! Libraries embedding Ebo without the allocator have no limit.
+//!
+//! Only Rust heap memory counts. Metal buffers, mapped files, thread stacks
+//! and child processes do not.
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+    sync::atomic::{AtomicIsize, Ordering::Relaxed},
+};
+
+pub const VARIABLE: &str = "EBO_MEMORY_LIMIT";
+const FALLBACK: isize = 8 << 30;
+const LEAST: isize = 16 << 20;
+const NONE: isize = isize::MAX;
+/// A thread shares its count in steps of this many bytes.
+const STEP: usize = 4096;
+
+static LIVE: AtomicIsize = AtomicIsize::new(0);
+static LIMIT: AtomicIsize = AtomicIsize::new(NONE);
+static STOP: AtomicIsize = AtomicIsize::new(NONE);
+
+// Most blocks are small and short-lived, so most counts cancel here. The
+// cell needs neither initialization nor a destructor, which could allocate.
+thread_local! {
+    static PENDING: Cell<isize> = const { Cell::new(0) };
+}
+
+/// The system allocator with a count of live bytes.
+pub struct Counted;
+
+#[inline]
+fn count(change: isize) {
+    PENDING.with(|pending| {
+        let change = pending.get() + change;
+        if change.unsigned_abs() < STEP {
+            return pending.set(change);
+        }
+        pending.set(0);
+        let live = LIVE.fetch_add(change, Relaxed) + change;
+        if change > 0 && live > STOP.load(Relaxed) {
+            stop();
+        }
+    })
+}
+
+/// What a block of `n` bytes takes from the system: small ones carry a header
+/// and round up, which adds a third to a heap full of short strings.
+#[inline]
+fn cost(n: usize) -> isize {
+    // A layout never exceeds isize::MAX.
+    (n.saturating_add(23) & !15).min(isize::MAX as usize) as isize
+}
+
+// Count first, so that an oversized request stops here with its reason.
+fn counted(change: isize, request: impl FnOnce() -> *mut u8) -> *mut u8 {
+    count(change);
+    let p = request();
+    if p.is_null() {
+        count(-change);
+    }
+    p
+}
+
+// SAFETY: every request goes unchanged to the system allocator. Counting
+// neither allocates nor unwinds.
+unsafe impl GlobalAlloc for Counted {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        counted(cost(layout.size()), || unsafe { System.alloc(layout) })
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        counted(cost(layout.size()), || unsafe {
+            System.alloc_zeroed(layout)
+        })
+    }
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        count(-cost(layout.size()));
+        unsafe { System.dealloc(p, layout) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        // A failed call leaves the old block in place.
+        counted(cost(size) - cost(layout.size()), || unsafe {
+            System.realloc(p, layout, size)
+        })
+    }
+}
+
+/// The allocator cannot return an error to its caller, and unwinding here is
+/// undefined. Say why, without allocating, and leave.
+#[cold]
+fn stop() -> ! {
+    use std::io::Write;
+    let mut text = [0u8; 256];
+    let mut rest = &mut text[..];
+    let _ = writeln!(
+        rest,
+        "[M009] Ebo stopped at its memory limit of {} MiB. Set a larger one with --memory-limit SIZE or {VARIABLE}.",
+        LIMIT.load(Relaxed) >> 20
+    );
+    let left = rest.len();
+    let used = text.len() - left;
+    #[cfg(unix)]
+    // SAFETY: the buffer is live and initialized, and _exit runs no handlers.
+    unsafe {
+        libc::write(2, text.as_ptr().cast(), used);
+        libc::_exit(1)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::io::stderr().write_all(&text[..used]);
+        std::process::abort()
+    }
+}
+
+/// The message for M009 if the live heap is over the limit.
+#[inline]
+pub(crate) fn exceeded() -> Option<String> {
+    let limit = LIMIT.load(Relaxed);
+    (LIVE.load(Relaxed) > limit).then(|| {
+        format!(
+            "memory limit of {} MiB reached. Keep fewer values alive, or set a larger limit with --memory-limit SIZE or {VARIABLE}",
+            limit >> 20
+        )
+    })
+}
+
+/// Read a size such as `512M`, `8G` or a number of bytes. `none` is no limit.
+fn parse(text: &str) -> Result<isize, String> {
+    if text == "none" {
+        return Ok(NONE);
+    }
+    let (digits, shift) = match text.as_bytes().last() {
+        Some(b'K' | b'k') => (&text[..text.len() - 1], 10),
+        Some(b'M' | b'm') => (&text[..text.len() - 1], 20),
+        Some(b'G' | b'g') => (&text[..text.len() - 1], 30),
+        _ => (text, 0),
+    };
+    digits
+        .parse::<isize>()
+        .ok()
+        .filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|n| n.checked_mul(1 << shift))
+        .filter(|&n| n >= LEAST)
+        .ok_or_else(|| {
+            format!(
+                "invalid memory limit {text:?}. Use a size from 16M, such as 512M or 8G, or none"
+            )
+        })
+}
+
+/// Physical memory, or the container's share of it when that is smaller.
+fn physical() -> Option<isize> {
+    #[cfg(unix)]
+    // SAFETY: sysconf only reads system configuration.
+    let total = unsafe {
+        let (pages, size) = (
+            libc::sysconf(libc::_SC_PHYS_PAGES),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        );
+        isize::try_from(pages)
+            .ok()
+            .zip(isize::try_from(size).ok())
+            .and_then(|(n, size)| n.checked_mul(size))
+            .filter(|&n| n > 0)
+    };
+    #[cfg(not(unix))]
+    let total: Option<isize> = None;
+    let group = if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/sys/fs/cgroup/memory.max")
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+    } else {
+        None
+    };
+    total.into_iter().chain(group).min()
+}
+
+/// Apply an explicit size, else `EBO_MEMORY_LIMIT`, else three quarters of
+/// physical memory. Call once, before starting work.
+pub fn configure(explicit: Option<&str>) -> Result<(), String> {
+    let limit = match explicit {
+        Some(text) => parse(text)?,
+        None => match std::env::var(VARIABLE) {
+            Ok(text) => parse(&text).map_err(|e| format!("{VARIABLE}: {e}"))?,
+            Err(std::env::VarError::NotPresent) => {
+                physical().map_or(FALLBACK, |n| (n / 4 * 3).max(LEAST))
+            }
+            Err(e) => return Err(format!("{VARIABLE}: {e}")),
+        },
+    };
+    LIMIT.store(limit, Relaxed);
+    STOP.store(limit.saturating_add(limit / 8), Relaxed);
+    Ok(())
+}
+
+/// The value that gives a child process the same limit.
+pub fn inherited() -> String {
+    match LIMIT.load(Relaxed) {
+        NONE => "none".into(),
+        n => n.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn sizes_are_explicit_and_bounded() {
+        assert_eq!(parse("16777216"), Ok(16 << 20));
+        assert_eq!(parse("512M"), Ok(512 << 20));
+        assert_eq!(parse("8g"), Ok(8 << 30));
+        assert_eq!(parse("none"), Ok(isize::MAX));
+        for bad in [
+            "",
+            "G",
+            "0",
+            "1M",
+            "-1G",
+            "+1G",
+            "8GB",
+            "1.5G",
+            "99999999999G",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+}

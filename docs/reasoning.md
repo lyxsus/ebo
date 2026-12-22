@@ -38,6 +38,10 @@ returns three. Inspection writes those results and exits 1 with `E004`.
 - `run` enforces value, argument and return annotations at use. Unsatisfied
   output promises and unresolved exclusions remain inspectable. A validation
   report containing violations is an ordinary result.
+- A loop can repeat one check many times. For each variable at each place in
+  the source, `run` lists the first 16 successful checks. `--json` names the
+  places where more succeeded in `checksOmitted`. Every check still runs, and
+  a failed or unresolved one is always reported.
 - `run --checked` withholds stdout and exits 1 on an evaluated unmet promise,
   incomplete exclusion or nonconforming `validate`. This includes evaluated
   intermediate calls. `conforms` returns a Boolean, so a program can ask

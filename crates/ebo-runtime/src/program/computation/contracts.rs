@@ -61,10 +61,7 @@ impl Engine<'_> {
             reason: "exact rational entries and distinct, ordered axis keys agree".into(),
             evidence: None,
         };
-        self.evidence
-            .checks
-            .insert(self.next_check, std::rc::Rc::new(check));
-        self.next_check += 1;
+        self.checked(check);
         Ok(true)
     }
 

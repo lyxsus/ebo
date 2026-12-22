@@ -8,7 +8,7 @@ use ebo_modules::Program;
 use ebo_runtime::{
     Ground,
     algebra::{Proof, Reason, Step},
-    program::{Report, Value},
+    program::{CHECKS_PER_SITE, Omitted, Report, Value},
     reason::{Basis, Trace},
     types::{Check, Status},
 };
@@ -871,6 +871,10 @@ pub fn emit(
         if !report.checks.is_empty() {
             doc["checks"] = Json::Array(report.checks.iter().map(type_check).collect())
         }
+        if !report.omitted.is_empty() {
+            let more = |o: &Omitted| json!({"site":o.site,"column":o.variable});
+            doc["checksOmitted"] = Json::Array(report.omitted.iter().map(more).collect())
+        }
         format!("{doc}\n")
     } else {
         let mut text = String::new();
@@ -930,6 +934,14 @@ pub fn emit(
         }
         for check in &report.checks {
             render.check(&mut text, check, "");
+        }
+        for o in &report.omitted {
+            writeln!(
+                text,
+                "  {} · more checks succeeded at {}. Showing the first {CHECKS_PER_SITE}",
+                o.variable, o.site
+            )
+            .unwrap();
         }
         for v in &report.observations {
             render.describe(&mut text, "result", v);

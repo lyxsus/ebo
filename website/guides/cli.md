@@ -59,6 +59,19 @@ target/debug/ebo run --select answer examples/math/reduction.ebo
 target/debug/ebo run examples/math/reduction.ebo
 ```
 
+## Limit memory
+
+Ebo stops a process that outgrows three quarters of the machine’s memory, or of the container’s share when that is smaller. The error is `M009`, usually at the expression that was running. Put a different size before the command, or set `EBO_MEMORY_LIMIT` for every command and for the editor. `none` removes the limit.
+
+```sh
+target/debug/ebo --memory-limit 512M run examples/queries/shortlist.ebo
+EBO_MEMORY_LIMIT=8G target/debug/ebo run examples/queries/shortlist.ebo
+```
+
+Sizes end in K, M or G, or count bytes, from 16M up. The limit covers memory Ebo allocates itself. It leaves out Metal buffers, memory-mapped files and other programs Ebo starts. When Ebo starts another copy of itself, each copy gets the same limit. A single large operation can pass the limit before the next expression checks it. The process then exits at an eighth above the limit with the same code and no position.
+
+If a program reaches the limit, narrow its largest `match` or keep fewer results alive. [Trace other problems](errors.html).
+
 ## Run an application offline
 
 Run the [complete programs](programs.html) from the example directory. A selected result is usually shorter than the full trace.

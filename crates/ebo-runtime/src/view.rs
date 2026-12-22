@@ -739,6 +739,10 @@ impl View {
             if count > MAX_PROOF_STEPS {
                 return false;
             }
+            if let Some(message) = crate::memory::exceeded() {
+                failure = Some(Fault::new("M009", message));
+                return false;
+            }
             let value = |slot: usize| graph.terms.value(env[slot].unwrap()).clone();
             let key: Vec<_> = pattern
                 .columns()

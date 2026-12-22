@@ -437,8 +437,7 @@ impl Engine<'_> {
             reason: "validated row-major shape, element representation and byte length".into(),
             evidence: None,
         };
-        self.evidence.checks.insert(self.next_check, check.into());
-        self.next_check += 1;
+        self.checked(check);
         *value = checked;
         Ok(true)
     }
