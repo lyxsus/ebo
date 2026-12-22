@@ -22,3 +22,5 @@ pub routes() = [
     (method: "POST", path: "/reserve", handler: "reserve"),
     (method: "POST", path: "/release", handler: "release")
 ].
+
+pub occupied(data, request) = size(data, held).

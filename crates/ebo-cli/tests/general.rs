@@ -632,3 +632,45 @@ fn warehouse_http() {
     // A saved receipt still answers a retry against its original revision.
     assert_eq!(post("reserve", 1, "b", "kit2"), first);
 }
+
+#[test]
+fn partition_decisions() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = dir.path().join("db");
+    let db = name.to_str().unwrap();
+    let p = "integration/general/reservations.ebo";
+    run(
+        &["db", "commit", db, "0", "integration/general/stock.ebo"],
+        true,
+    );
+    let patch = dir.path().join("other.ebo");
+    std::fs::write(&patch, "<urn:x> <urn:p> 1.").unwrap();
+    run(
+        &["db", "patch", db, "1", "-", patch.to_str().unwrap()],
+        true,
+    );
+    let call = |op: &str, key: &str, fun: &str, ok| {
+        run(&["dataset", op, db, "1", "s", key, p, fun, "{}"], ok)
+    };
+    assert!(call("slice", "<urn:stock:unit>", "available", true).contains("\"matched\":2"));
+    assert!(
+        run(
+            &[
+                "dataset",
+                "decide",
+                db,
+                "head",
+                "p",
+                "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>",
+                p,
+                "reserve",
+                "{}"
+            ],
+            false
+        )
+        .contains("outside")
+    );
+    assert!(call("decide", "<urn:stock:unit>", "reserve", true).contains("\"revision\":3"));
+    assert!(call("decide", "<urn:stock:unit>", "reserve", false).contains("stale index slice"));
+    assert!(call("decide", "<urn:stock:factory>", "reserve", true).contains("false"));
+}

@@ -300,3 +300,15 @@ ebo dataset replay warehouse.db 1 head integration/general/orders.ebo stock
 ```
 
 Expect three available units initially. One becomes reserved and then shipped. Two remain available. The HTTP host can serve this same module with `/fulfill` in addition to the three earlier routes. The policy assumes a trusted starting catalog, a closed snapshot and a single operator. It records shipment in RDF only.
+
+## Indexed decisions
+
+On a fresh database, reserve one subject and check its recorded reservations.
+
+```sh
+ebo db commit stock.db 0 integration/general/stock.ebo
+ebo dataset decide stock.db 1 s '<urn:stock:unit>' integration/general/reservations.ebo reserve '{}'
+ebo dataset slice stock.db head s '<urn:stock:unit>' integration/general/reservations.ebo occupied '{}'
+```
+
+The function sees only matching quads across graphs. Use s, p, o or g with the exact stored term spelling. Empty graph declarations and blank-node scopes require the full dataset. Both delta graphs must stay inside the selected partition. An older base is accepted only if the entire matching set is unchanged. A concurrent change after selection still fails the commit check. Use full reads for cross-partition invariants. Current reads use the index, while historical comparisons and writes may process full snapshots.

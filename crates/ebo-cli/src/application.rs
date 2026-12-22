@@ -37,6 +37,20 @@ pub fn invoke(
 ) -> Result<Json> {
     let (revision, text) = db::snapshot(file, base).map_err(err)?;
     let data = Data::new(format!("{file}@{revision}"), db::parse(&text).map_err(err)?);
+    evaluate(p, file, data, revision, f, input, write, request, None)
+}
+#[allow(clippy::too_many_arguments)]
+fn evaluate(
+    p: &ebo_modules::Program,
+    file: &str,
+    data: Data,
+    revision: u64,
+    f: &str,
+    input: Json,
+    write: bool,
+    request: Option<&str>,
+    slice: Option<(&str, &str)>,
+) -> Result<Json> {
     let identity = request.map(|_| json!([revision, f, input]).to_string());
     let result =
         offline_call(p, f, vec![Value::Graph(Rc::new(data)), decode(input)?]).map_err(err)?;
@@ -59,6 +73,11 @@ pub fn invoke(
         Some(Value::Bool(true)) if fields.len() == 2 => {
             let del = graph(fields.remove("delete"))?;
             let add = graph(fields.remove("insert"))?;
+            if let Some((axis, term)) = slice {
+                for source in [&del, &add] {
+                    db::check_slice(source, axis, term).map_err(err)?
+                }
+            }
             let key = json!([identity, del, add, value]).to_string();
             let receipt = db::apply_once(
                 file,
@@ -76,6 +95,26 @@ pub fn invoke(
     }
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
+    if let [op, file, base, axis, term, path, f, input] = args.as_slice()
+        && matches!(op.as_str(), "slice" | "decide")
+    {
+        let (rev, ds) = db::slice(file, base, axis, term).map_err(err)?;
+        let n = ds.triple_count();
+        let mut out = evaluate(
+            &link(path)?,
+            file,
+            Data::new(format!("{file}@{rev}/{axis}/{term}"), ds),
+            rev,
+            f,
+            serde_json::from_str(input).map_err(err)?,
+            op == "decide",
+            None,
+            Some((axis, term)),
+        )?;
+        out["matched"] = json!(n);
+        println!("{out}");
+        return Ok(true);
+    }
     if let [mode, file, path, port, token] = args.as_slice()
         && mode == "serve"
     {

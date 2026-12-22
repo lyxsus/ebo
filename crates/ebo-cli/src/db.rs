@@ -262,3 +262,79 @@ fn command(args: &[String]) -> R<()> {
 pub fn run(args: Vec<String>) -> Result<bool, String> {
     command(&args).map(|_| true).map_err(|e| e.to_string())
 }
+
+/// A slice always contains one complete index prefix at the observed head.
+/// A historical precondition can move forward only if that exact set is unchanged.
+pub fn slice(file: &str, base: &str, axis: &str, term: &str) -> R<(u64, Dataset)> {
+    let (revision, data) = {
+        let db = Database::open(file)?;
+        let tx = db.begin_read()?;
+        let rev = tx
+            .open_table(SOURCES)?
+            .last()?
+            .ok_or("empty database")?
+            .0
+            .value();
+        let index = tx.open_table(QUADS)?;
+        let offset = ["s", "p", "o", "g"]
+            .iter()
+            .position(|s| *s == axis)
+            .ok_or("expected s p o or g")?;
+        if term.contains('\0') || term.starts_with("_:") {
+            return Err("use a ground index term".into());
+        }
+        let prefix = format!("{axis}\0{term}\0");
+        let mut rows = vec![];
+        for item in index.range(prefix.as_str()..)? {
+            let (k, _) = item?;
+            if !k.value().starts_with(&prefix) {
+                break;
+            }
+            let mut parts = k.value()[2..].split('\0').collect::<Vec<_>>();
+            if parts.len() != 4 {
+                return Err("invalid quad index".into());
+            }
+            parts.rotate_right(offset);
+            let triple: oxrdf::Triple = parts[..3].join(" ").parse()?;
+            let graph = if parts[3] == "DEFAULT" {
+                oxrdf::GraphName::DefaultGraph
+            } else {
+                oxrdf::GraphName::NamedNode(parts[3].parse()?)
+            };
+            rows.push(triple.in_graph(graph));
+        }
+        (rev, Dataset::from_quads([], rows))
+    };
+    if data.blank_count() != 0 {
+        return Err("use the full dataset for blank-node scope".into());
+    }
+    if base != "head" && base.parse::<u64>()? != revision {
+        let prior = parse(&snapshot(file, base)?.1)?;
+        let prefix = format!("{axis}\0{term}\0");
+        let selected = |d: &Dataset| -> R<BTreeSet<String>> {
+            Ok(keys(d)?
+                .into_iter()
+                .filter(|k| k.starts_with(&prefix))
+                .collect())
+        };
+        if selected(&prior)? != selected(&data)? {
+            return Err("stale index slice".into());
+        }
+    }
+    Ok((revision, data))
+}
+
+pub fn check_slice(source: &str, axis: &str, term: &str) -> R<()> {
+    let data = parse(source)?;
+    let prefix = format!("{axis}\0{term}\0");
+    if data.blank_count() != 0
+        || keys(&data)?
+            .iter()
+            .filter(|s| s.starts_with(&prefix))
+            .count()
+            != data.triple_count()
+    {
+        return Err("delta outside the selected ground slice".into());
+    }
+    Ok(())
+}
