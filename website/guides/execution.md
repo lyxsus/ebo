@@ -89,3 +89,12 @@ ebo limit 5000 integration/platform/m46.ebo fetch '["tasks"]'
 ```
 
 A contract lists permitted requests such as `Get:tasks` or `Clock:*`. It narrows live grants. Recording captures actual effects, ordered requests and replies, the entry digest and result. Protect histories like the source data. Replay checks the trace including consumed reader generations without acquiring resources. It verifies consistency, so authenticate the file separately when its origin matters. The limit command interrupts an isolated apply process after a wall clock budget in milliseconds and releases stdout only on success. Stream deadlines are cooperative.
+
+### Prove a staged reader before granting access
+
+```sh
+ebo effects integration/general/read.ebo scan --prove-reader > trace.ebo
+printf '"data"\n' | ebo stream integration/general/read.ebo scan 1 --read data=integration/general/orders.json
+```
+
+Try the same proof with `badStart` to see an invalid handle rejected before access. The first command inspects the action records and specializes each `if(stage == integer, …, …)` in `resume`. It emits RDF with a source digest and an ordered list of steps. Only the current reply can supply a live handle. The check requires a single open, zero or more reads, a close and a final result within 64 actions. It rejects handle capture in state, computed actions and unsupported control flow. It checks lifetime along successfully delivered transitions. File availability and handler failures remain runtime concerns. Recompute the trace from the trusted source when verifying it.

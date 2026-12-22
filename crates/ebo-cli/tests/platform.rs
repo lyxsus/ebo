@@ -406,3 +406,24 @@ fn authenticated_board() {
         .contains("authenticated journal")
     );
 }
+
+#[test]
+fn resource_trace() {
+    let file = "integration/general/read.ebo";
+    let rdf = run(&["effects", file, "scan", "--prove-reader"], true);
+    assert!(rdf.contains("step2: Close"));
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("bad.ebo");
+    let text = include_str!("../../../integration/general/read.ebo");
+    for (a, b) in [
+        ("reply::handle", "42"),
+        ("state: 1", "state: reply"),
+        ("tag: \"Close\"", "tag: \"Done\""),
+    ] {
+        std::fs::write(&f, text.replace(a, b)).unwrap();
+        run(
+            &["effects", f.to_str().unwrap(), "scan", "--prove-reader"],
+            false,
+        );
+    }
+}
