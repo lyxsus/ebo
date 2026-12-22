@@ -180,7 +180,10 @@ function render(page) {
     }
   }
   const source = key === 'labs' ? 'labs.md' : 'guides/' + key + '.md'
-  const manuscript = read(source)
+  const manuscript = read(source).replace(
+    '<!--state-count-->',
+    String(Object.values(sceneData).flat().length),
+  )
   const manuscriptPath = 'website/' + source
   const title = manuscript.split('\n')[0].slice(2)
   let html = parse(manuscript)
@@ -262,6 +265,7 @@ out('search.js', 'window.pages=' + JSON.stringify(index) + ';')
 out('lessons.js', 'window.lessons=' + JSON.stringify(lessons) + ';')
 out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
 const home = read('home.html')
+  .replace('<!--diagram-count-->', String(Object.keys(scenes).length))
   .replace('<!--deck-->', visual('record', sceneData, true))
   .replace(/<!--icon:(\w+)-->/g, (_, name) => {
     const i = scenes[name].initial

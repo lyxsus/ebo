@@ -15,6 +15,8 @@ The next list is `[0, 1, 2]`. The longer one is `[0, 1, 2, 3, 0, 1, 2, 3]`. The 
 
 **Try a change.** Replace six steps with zero. `fold` returns its starting value. The separate calculation of `next` still makes one prediction.
 
+<!--visual:predict-->
+
 ## Keep the future out
 
 ```ebo
@@ -24,6 +26,10 @@ causal = toList(softmax(causalMask(scores))).
 ```
 
 The first result splits both rows equally. The second gives the first row `[1, 0]`. A mask hides the second position from the first. The second position still sees both. [Watch this happen inside a matrix product](playground.html#ref/heads).
+
+Now give the model four numbers. Read the fractions across a row as weights for the inputs at the top. Before you change the last number, predict how many outputs will move.
+
+<!--visual:mask-->
 
 ## Compare two architectures
 
@@ -48,6 +54,10 @@ narrow = sampleToken(scores, 1, 2, 0.5, 0).
 All four IDs tie. `argmax` takes the first, ID 0. The second call keeps the top two at temperature 1. Each has probability 0.5. With seed 0 the draw gives ID 1. The third call cuts off the list as soon as the cumulative probability reaches 0.5. Only ID 0 remains.
 
 **Try a change.** Set the first argument after `scores` in `draw` to zero. Temperature zero selects the highest score directly. [Explore replay with a fixed seed](playground.html#ref/sampling).
+
+In the diagram, the first row shows the IDs left after the top-k limit. The second shows how the probability is divided after applying top-p. Both filters run before drawing a token.
+
+<!--visual:draw-->
 
 ## Reuse a prefix
 

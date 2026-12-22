@@ -529,6 +529,121 @@ export const pictures = {
             : 'A single visit cannot repay the work of building the routes. Move to two visits and watch the decision change.',
     }
   },
+  mask(i, [weights, outputs]) {
+    const last = i % 10,
+      masked = i < 10
+    const controls =
+      slide('Last value', last, 0, 9) +
+      options(['Causal mask', 'No mask'], Number(!masked), (j) => j * 10 + last)
+    const x = (j) => 83 + 62 * j
+    const svg =
+      text(28, 22, 'Input', 'small') +
+      map(4, (j) => chip(x(j), 17, String([2, 4, 6, last][j]), j === 3 ? 'peach' : 'soft', 52)) +
+      text(334, 22, 'Output', 'small') +
+      map(4, (row) => {
+        const y = 57 + row * 42
+        const mixed = weights[row][3] > 0
+        return (
+          text(28, y + 5, '#' + (row + 1), 'small') +
+          map(4, (col) => {
+            const w = weights[row][col]
+            const kind = !w ? 'ghost' : col === 3 ? 'peach' : 'lilac'
+            return (
+              box(x(col), y, 52, 33, kind) +
+              text(
+                x(col),
+                y + 5,
+                w === 0 ? '–' : w === 1 ? '1' : '1/' + Math.round(1 / w),
+                w ? 'ink' : 'dim',
+              )
+            )
+          }) +
+          chip(334, y, String(+outputs[row].toFixed(2)), mixed ? 'peach' : 'blue', 74)
+        )
+      })
+    return {
+      controls,
+      svg,
+      result: 'Averages · ' + outputs.map((x) => +x.toFixed(2)).join(' / '),
+      caption: masked
+        ? 'Only row four can read the last value. Each dash marks a blocked input with zero weight.'
+        : 'All four rows can read the last value. Even row one now depends on the end of the sequence.',
+    }
+  },
+  predict(i, [prefix, scores, chosen, complete]) {
+    const step = 1 + (i % 6)
+    const controls = slide('Step', step, 1, 6) + slide('Second input ID', prefix[1], 0, 3, 6)
+    const svg =
+      text(190, 14, 'Prompt  →  previous choices  →  next ID', 'small') +
+      map(complete.length, (j) => {
+        const x = 190 + (j - (complete.length - 1) / 2) * 45
+        return chip(
+          x,
+          41,
+          String(complete[j]),
+          j < 2 ? 'lilac' : j === prefix.length ? 'peach' : 'soft',
+          36,
+        )
+      }) +
+      map(4, (j) => {
+        const y = 81 + 33 * j
+        const width = Math.max(1, (scores[j] / Math.max(...scores)) * 220)
+        return (
+          text(28, y + 5, 'ID ' + j, 'small') +
+          box(65 + width / 2, y, width, 16, j === chosen ? 'peach' : 'soft', 5) +
+          text(333, y + 5, scores[j].toFixed(3), j === chosen ? 'peach' : '')
+        )
+      })
+    return {
+      controls,
+      svg,
+      result: 'Step ' + step + ' · append ID ' + chosen,
+      caption:
+        'After [' +
+        prefix.join(', ') +
+        '], ID ' +
+        chosen +
+        ' has the highest score. ' +
+        (step < 6
+          ? 'Move one step ahead to use it in the next prediction.'
+          : 'The list now holds two input IDs and six predictions.'),
+    }
+  },
+  draw(i, [k, p, picked, replay, greedy]) {
+    const seed = i % 8
+    const controls =
+      slide('Seed', seed, 0, 7) +
+      options(['Top 4', 'Top 2'], (i >> 3) & 1, (j) => (i & ~8) + j * 8) +
+      options(['p = 1', 'p = 0.5'], i >> 4, (j) => (i & ~16) + j * 16)
+    const left = k * p
+    const svg =
+      text(190, 14, 'Equal scores · lowest ID first', 'small') +
+      map(4, (j) => {
+        const x = 49 + 94 * j
+        return (
+          chip(x, 42, 'ID ' + j, j < k ? 'lilac' : 'ghost', 78) +
+          line(x, 58, x, 86, j < left, 'blue') +
+          chip(x, 102, j < left ? 100 / left + '%' : 'out', j < left ? 'blue' : 'ghost', 78) +
+          (j === picked ? path('M' + x + ' 119 Q' + x + ' 144 190 151', true, 'peach') : '')
+        )
+      }) +
+      chip(190, 165, 'Draw ID ' + picked, 'peach', 110) +
+      text(190, 198, 'Replay ' + replay + '   ·   Greedy ' + greedy, 'small')
+    return {
+      controls,
+      svg,
+      result: many(left, 'candidate') + ' · draw ID ' + picked,
+      caption:
+        'Top-k keeps ' +
+        k +
+        ' tied scores. The cutoff then keeps ' +
+        (p === 1 ? 'all of them' : 'the first half') +
+        '. ' +
+        (left === 1
+          ? 'Every seed must now pick ID 0.'
+          : 'Each remaining ID has a ' + 100 / left + '% chance.'),
+    }
+  },
   code(i, [value, n, p]) {
     const x = 3 + i
     const controls = slide('x', x, 3, 11)

@@ -39,6 +39,12 @@ export function wireVisual(el, data) {
     const part = (s) => template.content.querySelector(s)
     if (focus?.type === 'range') {
       focus.nextElementSibling.textContent = focus.value
+      // Keep pointer capture on the slider, but rebase the other controls
+      // on its new value. Otherwise pressing a button undoes the last drag.
+      const nextButtons = template.content.querySelectorAll('.controls button')
+      el.querySelectorAll('.controls button').forEach((button, index) => {
+        button.dataset.set = nextButtons[index].dataset.set
+      })
     } else {
       $('.controls').replaceWith(part('.controls'))
       if (active >= 0)

@@ -1,6 +1,6 @@
-# Ebo in seventeen diagrams
+# Ebo in pictures
 
-Each picture is a small experiment. Change one thing and watch what survives. Open the current program or replay in the playground to see the exact inputs. The site checks all 221 settings with Ebo when it builds.
+Each picture is a small experiment. Change one thing and watch what survives. Open the current program or replay in the playground to see the exact inputs. The site checks all <!--state-count--> settings with Ebo when it builds.
 
 ## Read a graph
 
@@ -30,6 +30,12 @@ Each picture is a small experiment. Change one thing and watch what survives. Op
 - [A switch with evidence](#a-switch-with-evidence) · Distinguish a lookup from its proof.
 - [Three passes or one](#three-passes-or-one) · Trace the wiring of an indexed selection.
 - [Is a shortcut worth storing?](#is-a-shortcut-worth-storing) · Change a memory budget and forecast how much work a shortcut saves.
+
+## From a prompt to a prediction
+
+- [Can the future change the past?](#can-the-future-change-the-past) · Change one input to a masked attention layer.
+- [Feed a prediction back](#feed-a-prediction-back) · Follow six steps of a tiny decoder.
+- [Same seed, different choices](#same-seed-different-choices) · Compare two ways of filtering the candidates for the next token.
 
 ## One record, six facts
 
@@ -166,3 +172,27 @@ The controller has 64 possible input cases. Sequential dispatch applies four ope
 <!--visual:budget-->
 
 The dashed bars exceed the selected budget. The measurements here count indexed reads, including construction, under a uniform forecast. They predict work in [this cost model](packing.html). They do not measure seconds or change the actual sequence of 24 events.
+
+## Can the future change the past?
+
+A decoder predicts from the prefix it has read. We’ll give it all four inputs at once. Each row mixes the values at the top using the fractions in that row. Can we still stop the first three predictions from seeing the fourth input?
+
+<!--visual:mask-->
+
+Move the last value from 8 to 0. With the mask, the first three averages stay at 2, 3 and 4. Switch to **No mask** and all four rows average all four inputs. The fractions are equal here because the [attention scores](transformers.html#keep-the-future-out) start tied.
+
+## Feed a prediction back
+
+The first two IDs in lilac are the prompt. Each bar shows the raw score for one possible next ID. The decoder picks the largest one, shown in peach. What happens to that ID on the next step?
+
+<!--visual:predict-->
+
+Run the sixth step with prompt [0, 1]. The result is the same eight IDs as in the [complete decoder](playground.html#transformers/greedy.ebo). Change the second input. The repeating pattern comes from the model’s hand-picked weights. The program calls the model again on every longer list.
+
+## Same seed, different choices
+
+Four equal scores make it easy to see the order of operations. The first row marks the IDs that survive the top-k filter. The second shows each remaining chance after the cumulative probability cutoff, top-p. The seed makes the draw repeatable.
+
+<!--visual:draw-->
+
+Leave the seed at zero. The draw starts at ID 3. Change **Top 4** to **Top 2** and the same seed picks ID 1. Set **p = 0.5** and just ID 0 remains. Greedy decoding always takes the first tied ID. [Try changing the temperature](transformers.html#choose-the-next-id) to see how sampling and greedy decoding meet.

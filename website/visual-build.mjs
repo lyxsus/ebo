@@ -121,6 +121,34 @@ export async function evaluateScenes() {
       [4096 + 1088 * uses, 592, false],
     ])
   })
+  data.mask.forEach(([weights, outputs], i) => {
+    assert.equal(weights.length, 4)
+    assert.equal(outputs.length, 4)
+    weights.forEach((row, j) => {
+      const seen = i < 10 ? j + 1 : 4
+      assert.equal(row.length, 4)
+      row.forEach((value, col) => assert(Math.abs(value - (col < seen ? 1 / seen : 0)) < 1e-6))
+      assert(Math.abs(outputs[j] - [2, 3, 4, (12 + (i % 10)) / 4][seen - 1]) < 1e-6)
+    })
+  })
+  data.predict.forEach(([prefix, scores, chosen, complete], i) => {
+    const start = Math.floor(i / 6)
+    assert.deepEqual(prefix, [0, ...Array.from({ length: 1 + (i % 6) }, (_, j) => (start + j) % 4)])
+    assert.equal(scores.length, 4)
+    assert.equal(chosen, scores.indexOf(Math.max(...scores)))
+    assert.equal(chosen, (prefix.at(-1) + 1) % 4)
+    assert.deepEqual(complete, [...prefix, chosen])
+  })
+  // With uniform scores the same seeded draw falls into one of four
+  // equal quarters. Reducing the support groups adjacent quarters together.
+  const quarters = [3, 2, 2, 0, 1, 1, 2, 1]
+  data.draw.forEach(([k, p, pick, replay, greedy], i) => {
+    assert.equal(k, i & 8 ? 2 : 4)
+    assert.equal(p, i & 16 ? 0.5 : 1)
+    assert.equal(pick, Math.floor((quarters[i % 8] * k * p) / 4))
+    assert.equal(replay, pick)
+    assert.equal(greedy, 0)
+  })
   console.log(Object.values(data).flat().length + ' visual states evaluated and checked')
   return data
 }

@@ -346,6 +346,61 @@ checked = result == original.`,
       r.json.search.alternatives.map((a) => [a.indexedReads, a.payloadBytes, a.withinBudget]),
     ],
   },
+  mask: {
+    title: 'Can the future change the past?',
+    guide: 'transformers',
+    count: 20,
+    initial: 8,
+    hint: 'Change the last value. Which of the four averages move?',
+    program: (i) => ({
+      source: `scores = Float32[
+  [0, 0, 0, 0],
+  [0, 0, 0, 0],
+  [0, 0, 0, 0],
+  [0, 0, 0, 0]
+].
+inputs = Float32[[2], [4], [6], [${i % 10}]].
+weights = softmax(${i < 10 ? 'causalMask(scores)' : 'scores'}).
+matrix = toList(weights).
+outputs = toList(weights @ inputs).`,
+    }),
+    read: (_, v) => [v.matrix, v.outputs.flat()],
+  },
+  predict: {
+    title: 'Feed a prediction back',
+    guide: 'transformers',
+    count: 24,
+    initial: 6,
+    hint: 'Advance one step. The winning ID joins the input for the next prediction.',
+    program: (i) => ({
+      source: `decoder = import("./transformers/greedy.ebo").
+prompt = [0, ${Math.floor(i / 6)}].
+prefix = fold(prompt, ${i % 6}, decoder::step).
+last = decoder::forward(prefix)[length(prefix) - 1].
+scores = toList(last).
+chosen = argmax(last).
+complete = decoder::step(prefix, ${i % 6}).`,
+    }),
+    read: (_, v) => [v.prefix, v.scores, v.chosen, v.complete],
+  },
+  draw: {
+    title: 'Same seed, different choices',
+    guide: 'transformers',
+    count: 32,
+    initial: 0,
+    hint: 'Four tokens have equal scores. Change the filters while keeping the seed fixed.',
+    program: (i) => ({
+      source: `scores = Float32[0, 0, 0, 0].
+k = ${i & 8 ? 2 : 4}.
+p = ${i & 16 ? 0.5 : 1}.
+seed = ${i % 8}.
+draw(s) = sampleToken(scores, 1, k, p, s).
+picked = draw(seed).
+replay = draw(seed).
+greedy = argmax(scores).`,
+    }),
+    read: (_, v) => [v.k, v.p === 'decimal(1/2)' ? 0.5 : v.p, v.picked, v.replay, v.greedy],
+  },
 }
 export const sceneNames = Object.keys(scenes)
 export const sceneLink = (key, i) => 'viz/' + key + '/' + i
