@@ -1,6 +1,6 @@
 //! Native dense operations. Inputs may have compact storage. Computation and
 //! intermediate tensors use FP32, independently of keyed relation algebras.
-use super::{Engine, Env, Value, binary::integer, calls::Args};
+use super::{Engine, Env, Value, binary::integer, calls::Args, weights::ModelCache};
 use crate::{
     exact::Op,
     tensor::{Float, Precision},
@@ -626,7 +626,8 @@ impl Engine<'_> {
             && b.shape() == &w.shape()[1..]
         {
             self.record_plan("projection-bias");
-            return biased(&xs, self.dense_metal).map_err(|e| self.error(env, node, "B002", e));
+            return biased(&xs, self.dense_metal, self.kernels.weights.as_ref())
+                .map_err(|e| self.error(env, node, "B002", e));
         }
         if name == "cachedAttention" {
             let rows = self
@@ -695,7 +696,7 @@ impl Engine<'_> {
 
 // x @ transpose(w, 0, 1) occurs in every Qwen projection. Decode a single
 // contiguous weight row at a time, retaining the same accumulation order.
-fn project(input: &Value, w: &Tensor, metal: bool) -> Result<Value> {
+fn project(input: &Value, w: &Tensor, metal: bool, files: Option<&ModelCache>) -> Result<Value> {
     #[cfg(feature = "decoder-profile")]
     let _project = crate::decoder_profile::span("project", 0);
 
@@ -711,6 +712,11 @@ fn project(input: &Value, w: &Tensor, metal: bool) -> Result<Value> {
     *shape.last_mut().unwrap() = *n;
     let mut data = vec![0.; size(&shape)?];
     if metal {
+        if let Some(files) = files
+            && files.project(w, &x.data, &mut data, true)?
+        {
+            return Array { data, shape }.output();
+        }
         let weights = Array::read(&Value::Dense(w.clone()))?;
         dense(&x.data, &weights.data, &mut data, *k, true)?;
         return Array { data, shape }.output();
@@ -764,7 +770,7 @@ impl Engine<'_> {
                 if t.shape().len() == 2
                     && matches!(t.dtype().to_string().as_str(), "Float32" | "BFloat16") =>
             {
-                project(left, t, self.dense_metal)
+                project(left, t, self.dense_metal, self.kernels.weights.as_ref())
             }
             _ => apply(
                 "transpose",
@@ -777,6 +783,24 @@ impl Engine<'_> {
             .map(Some)
             .map_err(|e| self.error(env, site, "B002", e))
     }
+}
+
+/// Multiply-adds below which one Metal round trip costs more than the work.
+/// A decode step has one query row per head, so its attention stays on CPU.
+const DISPATCH: usize = 1 << 21;
+/// Vectorizable dot product for CPU work done on behalf of the Metal path.
+/// The CPU reference keeps its scalar accumulation order.
+fn lanes(a: &[f32], b: &[f32]) -> f32 {
+    let (x, xs) = a.as_chunks::<16>();
+    let (y, ys) = b.as_chunks::<16>();
+    let mut acc = [0f32; 16];
+    for (x, y) in x.iter().zip(y) {
+        for i in 0..16 {
+            acc[i] += x[i] * y[i]
+        }
+    }
+    let tail: f32 = xs.iter().zip(ys).map(|(a, b)| a * b).sum();
+    acc.iter().sum::<f32>() + tail
 }
 
 /// One request, contiguous layers. Store compact KV heads, even for GQA.
@@ -806,6 +830,29 @@ impl Engine<'_> {
     }
 }
 impl KvCache {
+    /// Forget every position from `len` on, keeping the shared prefix.
+    pub fn truncate(&mut self, len: usize) {
+        if len >= self.position {
+            return;
+        }
+        if len == 0 {
+            *self = Self::default();
+            return;
+        }
+        for layer in &mut self.layers {
+            let (keys, values) = std::rc::Rc::make_mut(layer);
+            for a in [keys, values] {
+                let (total, d) = (a.shape[1], a.shape[2]);
+                for head in 1..a.shape[0] {
+                    let start = head * total * d;
+                    a.data.copy_within(start..start + len * d, head * len * d);
+                }
+                a.shape[1] = len;
+                a.data.truncate(a.shape[0] * len * d);
+            }
+        }
+        self.position = len;
+    }
     fn evaluate(&mut self, xs: &[Value], metal: bool, rows: usize) -> Result<Value> {
         #[cfg(feature = "decoder-profile")]
         let _kv = crate::decoder_profile::span("kv", 0);
@@ -874,25 +921,28 @@ impl KvCache {
                 let output = &mut out[offset..offset + count * d];
                 scores.data.resize(count * cols, 0.);
                 scores.shape[0] = count;
-                if metal {
+                let dispatch = metal && count.saturating_mul(cols).saturating_mul(d) >= DISPATCH;
+                if dispatch {
                     dense(query, &k.data[base..end], &mut scores.data, d, true)?;
                 }
                 for (i, row) in scores.data.chunks_mut(cols).enumerate() {
                     let visible = start + first + i + 1;
                     for (j, s) in row[..visible].iter_mut().enumerate() {
-                        if !metal {
+                        if !dispatch {
                             let y = base + j * d;
-                            *s = query[i * d..(i + 1) * d]
-                                .iter()
-                                .zip(&k.data[y..y + d])
-                                .fold(0., |a, (b, c)| a + b * c);
+                            let (a, b) = (&query[i * d..(i + 1) * d], &k.data[y..y + d]);
+                            *s = if metal {
+                                lanes(a, b)
+                            } else {
+                                a.iter().zip(b).fold(0., |a, (b, c)| a + b * c)
+                            };
                         }
                         *s *= scale;
                     }
                     row[visible..].fill(f32::NEG_INFINITY);
                 }
                 scores.softmax()?;
-                if metal {
+                if dispatch {
                     dense(&scores.data, &v.data[base..end], output, cols, false)?;
                     continue;
                 }
@@ -957,6 +1007,37 @@ mod cache_tests {
             cache.position += n;
         }
     }
+    #[test]
+    fn truncated_cache_matches_one_that_never_saw_the_suffix() {
+        let feed = |cache: &mut KvCache, vals: Vec<f32>| {
+            let n = vals.len() / 2;
+            cache.count = n;
+            cache.cursor = 0;
+            let xs = [
+                block(4, n, vec![1.; 4 * n]),
+                block(2, n, vals.clone()),
+                block(2, n, vals),
+                Value::Integer(0),
+            ];
+            let out = Array::read(&cache.evaluate(&xs, false, 1).unwrap()).unwrap();
+            cache.position += n;
+            out.data
+        };
+        let mut long = KvCache::default();
+        feed(&mut long, vec![1., 2., 3., 4., 5., 6.]);
+        feed(&mut long, vec![9., 9.]);
+        long.truncate(2);
+        let mut short = KvCache::default();
+        feed(&mut short, vec![1., 2., 4., 5.]);
+        assert_eq!(long.position, 2);
+        assert_eq!(long.layers[0].0.data, short.layers[0].0.data);
+        assert_eq!(
+            feed(&mut long, vec![7., 8.]),
+            feed(&mut short, vec![7., 8.])
+        );
+        long.truncate(0);
+        assert!(long.layers.is_empty() && long.position == 0);
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -987,6 +1068,80 @@ fn dense_metal_matches_cpu() {
     };
     for (x, y) in run(false).iter().zip(run(true)) {
         assert!((x - y).abs() < 0.00001)
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "requires live Metal"]
+fn mapped_projection_reads_the_checkpoint_in_place() {
+    use ebo_binary::{Archive, Bytes, DType};
+    let make = |dtype: &str, shape: [usize; 2]| {
+        let values: Vec<_> = (0..shape[0] * shape[1])
+            .map(|i| Scalar::Float((i as f64 * 0.7).sin()))
+            .collect();
+        let dtype: DType = dtype.parse().unwrap();
+        Tensor::from_values(dtype, shape.to_vec(), &values).unwrap()
+    };
+    // Neither width is a multiple of four or sixteen.
+    let stored = std::collections::BTreeMap::from([
+        ("a.pad".to_string(), make("Float32", [1, 1])),
+        ("bf16".to_string(), make("BFloat16", [37, 23])),
+        ("f32".to_string(), make("Float32", [37, 23])),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("w.safetensors");
+    let raw = Archive::encode(&stored, Default::default()).unwrap();
+    std::fs::write(&path, raw.as_slice()).unwrap();
+    let archive = Archive::decode(Bytes::snapshot(&path).unwrap()).unwrap();
+    let files = ModelCache::new([&archive], 0);
+    let mut calls = 0;
+    for name in ["bf16", "f32"] {
+        let w = &archive.tensors()[name];
+        for m in [1, 2, 8, 9, 19] {
+            let input = |k: usize| {
+                Array {
+                    shape: vec![m, k],
+                    data: (0..m * k).map(|i| (i as f32 * 0.31).cos()).collect(),
+                }
+                .output()
+                .unwrap()
+            };
+            let x = input(23);
+            let cpu = Array::read(&project(&x, w, false, None).unwrap()).unwrap();
+            let gpu = Array::read(&project(&x, w, true, Some(&files)).unwrap()).unwrap();
+            let y = input(37);
+            let dense = Value::Dense(w.clone());
+            let cpu2 = weighted(&y, &dense, false, None).unwrap();
+            let gpu2 = weighted(&y, &dense, true, Some(&files)).unwrap();
+            calls += 2;
+            assert_eq!(files.report()["projectedInPlace"], calls);
+            for (a, b) in [(cpu, gpu), (cpu2, gpu2)] {
+                assert_eq!(a.shape, b.shape);
+                for (x, y) in a.data.iter().zip(&b.data) {
+                    assert!((x - y).abs() < 1e-5, "{name} {m}: {x} {y}")
+                }
+            }
+        }
+    }
+    // An owned tensor is not part of the archive and takes the copying path.
+    let owned = make("Float32", [37, 23]);
+    let x = Array {
+        shape: vec![2, 23],
+        data: vec![0.5; 46],
+    }
+    .output()
+    .unwrap();
+    project(&x, &owned, true, Some(&files)).unwrap();
+    assert_eq!(files.report()["projectedInPlace"], calls);
+}
+
+#[test]
+fn vector_lanes_cover_the_tail() {
+    for n in [0, 1, 15, 16, 17, 40] {
+        let a: Vec<_> = (0..n).map(|i| i as f32).collect();
+        let expected: f32 = a.iter().map(|v| v * v).sum();
+        assert_eq!(lanes(&a, &a), expected);
     }
 }
 
@@ -1167,11 +1322,11 @@ impl Engine<'_> {
         &self.dense_plans
     }
 }
-fn biased(xs: &[Value], metal: bool) -> Result<Value> {
+fn biased(xs: &[Value], metal: bool, files: Option<&ModelCache>) -> Result<Value> {
     #[cfg(feature = "decoder-profile")]
     let _bias = crate::decoder_profile::span("bias", 0);
 
-    let mut a = matmul(&Array::read(&xs[1])?, &Array::read(&xs[2])?, metal)?;
+    let mut a = weighted(&xs[1], &xs[2], metal, files)?;
     let bias = Array::read(&xs[0])?;
     for row in a.data.chunks_mut(bias.data.len()) {
         for (x, b) in row.iter_mut().zip(&bias.data) {
@@ -1179,6 +1334,23 @@ fn biased(xs: &[Value], metal: bool) -> Result<Value> {
         }
     }
     a.output()
+}
+/// x @ w for rank-two operands, reading w in place when it is a checkpoint
+/// matrix that Metal can address.
+fn weighted(x: &Value, w: &Value, metal: bool, files: Option<&ModelCache>) -> Result<Array> {
+    let x = Array::read(x)?;
+    if let (true, Some(files), Value::Dense(t), &[m, k]) = (metal, files, w, x.shape.as_slice())
+        && let &[rows, n] = t.shape()
+        && rows == k
+    {
+        size(t.shape())?;
+        let shape = vec![m, n];
+        let mut data = vec![0.; size(&shape)?];
+        if files.project(t, &x.data, &mut data, false)? {
+            return Ok(Array { shape, data });
+        }
+    }
+    matmul(&x, &Array::read(w)?, metal)
 }
 /// Minimize dispatch count under a 32 KiB score scratch target, then
 /// minimize scratch at equal dispatch count. Keep Metal dispatches whole.

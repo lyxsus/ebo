@@ -395,6 +395,11 @@ struct Pool {
     limit: usize,
     hits: usize,
     misses: usize,
+    // One entry per archive, opened on its first dense Metal projection.
+    // None records storage that Metal cannot read in place.
+    #[cfg(target_os = "macos")]
+    mapped: Vec<Option<Option<crate::neural::device::Mapped>>>,
+    in_place: usize,
 }
 impl super::super::Engine<'_> {
     pub fn use_model_cache(&mut self, pool: &ModelCache) {
@@ -421,6 +426,9 @@ impl ModelCache {
             reserved: 0,
             hits: 0,
             misses: 0,
+            #[cfg(target_os = "macos")]
+            mapped: Vec::new(),
+            in_place: 0,
         })))
     }
     pub(in crate::program) fn report(&self) -> Json {
@@ -430,8 +438,71 @@ impl ModelCache {
             "reservedBytes": pool.reserved,
             "limitBytes": pool.limit,
             "created": pool.misses,
-            "reused": pool.hits
+            "reused": pool.hits,
+            "projectedInPlace": pool.in_place
         })
+    }
+    /// Multiply by a checkpoint matrix without copying it. Returns false when
+    /// the tensor is not an FP32 or BF16 matrix inside a mapped archive.
+    #[cfg(target_os = "macos")]
+    pub(in crate::program) fn project(
+        &self,
+        w: &Tensor,
+        x: &[f32],
+        y: &mut [f32],
+        transposed: bool,
+    ) -> Result<bool> {
+        use crate::neural::device::{Mapped, Matrix};
+        let &[rows, cols] = w.shape() else {
+            return Ok(false);
+        };
+        let half = match w.dtype().to_string().as_str() {
+            "Float32" => false,
+            "BFloat16" => true,
+            _ => return Ok(false),
+        };
+        let pool = &mut *self.0.borrow_mut();
+        let Some(index) = pool.archives.iter().position(|file| w.backed_by(file)) else {
+            return Ok(false);
+        };
+        let file = &pool.archives[index];
+        let Some(offset) = w.bytes().offset_in(file) else {
+            return Ok(false);
+        };
+        if !offset.is_multiple_of(if half { 2 } else { 4 }) {
+            return Ok(false);
+        }
+        pool.mapped.resize_with(pool.archives.len(), || None);
+        let slot = &mut pool.mapped[index];
+        if slot.is_none() {
+            *slot = Some(Mapped::open(file)?);
+        }
+        let Some(Some(weights)) = slot else {
+            return Ok(false);
+        };
+        weights.project(
+            &Matrix {
+                offset,
+                rows,
+                cols,
+                half,
+                transposed,
+            },
+            x,
+            y,
+        )?;
+        pool.in_place += 1;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub(in crate::program) fn project(
+        &self,
+        _: &Tensor,
+        _: &[f32],
+        _: &mut [f32],
+        _: bool,
+    ) -> Result<bool> {
+        Ok(false)
     }
     pub(in crate::program) fn load(
         &self,

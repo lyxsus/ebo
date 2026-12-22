@@ -26,6 +26,7 @@ struct Context {
     queue: Object<dyn MTLCommandQueue>,
     dense: Pipeline,
     affine: Pipeline,
+    mapped: [Pipeline; 2],
     counts: Pipeline,
     forward: Pipeline,
     reverse: Pipeline,
@@ -68,6 +69,7 @@ impl Context {
         Ok(Self {
             dense: kernel("ebo_dense")?,
             affine: kernel("ebo_affine4")?,
+            mapped: [kernel("ebo_mapped_f32")?, kernel("ebo_mapped_bf16")?],
             counts: kernel("ebo_counts")?,
             forward: kernel("ebo_forward")?,
             reverse: kernel("ebo_reverse")?,
@@ -513,6 +515,160 @@ impl Packed4 {
                 }
                 // The codes and group pairs belong to the resident handle.
                 Ok(shape.allocatedSize() + input.allocatedSize() + output.allocatedSize())
+            })
+        })
+    }
+}
+
+unsafe extern "C" {
+    safe fn getpagesize() -> i32;
+}
+
+/// A checkpoint file the GPU reads from its existing private mapping.
+/// No weight is copied, so this adds no allocation of the file's size.
+pub(crate) struct Mapped {
+    // Declared before the mapping so that the buffer is released first.
+    buffer: Buffer,
+    _file: ebo_binary::Bytes,
+    len: usize,
+}
+/// Position and layout of one matrix inside a mapped file. `transposed`
+/// means [out,in] storage, matching `x @ transpose(w, 0, 1)`.
+pub(crate) struct Matrix {
+    pub(crate) offset: usize,
+    pub(crate) rows: usize,
+    pub(crate) cols: usize,
+    pub(crate) half: bool,
+    pub(crate) transposed: bool,
+}
+impl Mapped {
+    /// None when the storage cannot be shared: it is not a page-aligned
+    /// mapping or it is larger than one Metal buffer may be.
+    pub(crate) fn open(file: &ebo_binary::Bytes) -> Result<Option<Self>> {
+        let bytes = file.as_slice();
+        let page = getpagesize() as usize;
+        if !file.mapped() || bytes.is_empty() || !(bytes.as_ptr() as usize).is_multiple_of(page) {
+            return Ok(None);
+        }
+        autoreleasepool(|_| {
+            GPU.with(|slot| {
+                let gpu = slot
+                    .get_or_init(Context::new)
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                let length = bytes.len().next_multiple_of(page);
+                if length > gpu.device.maxBufferLength() {
+                    return Ok(None);
+                }
+                // SAFETY: the pointer starts a live mapping whose final page
+                // is mapped in full. `_file` keeps it alive for longer than the
+                // buffer. The mapping is read-only and every kernel that
+                // receives this buffer declares it const.
+                let buffer = unsafe {
+                    gpu.device
+                        .newBufferWithBytesNoCopy_length_options_deallocator(
+                            NonNull::from(&bytes[0]).cast(),
+                            length,
+                            MTLResourceOptions::StorageModeShared,
+                            None,
+                        )
+                };
+                Ok(buffer.map(|buffer| Self {
+                    buffer,
+                    _file: file.clone(),
+                    len: bytes.len(),
+                }))
+            })
+        })
+    }
+
+    pub(crate) fn project(&self, w: &Matrix, x: &[f32], y: &mut [f32]) -> Result<()> {
+        let (k, n) = if w.transposed {
+            (w.cols, w.rows)
+        } else {
+            (w.rows, w.cols)
+        };
+        let width = if w.half { 2 } else { 4 };
+        let end = k
+            .checked_mul(n)
+            .and_then(|v| v.checked_mul(width))
+            .and_then(|v| v.checked_add(w.offset));
+        if k == 0
+            || x.is_empty()
+            || !x.len().is_multiple_of(k)
+            || (x.len() / k).checked_mul(n) != Some(y.len())
+            || !w.offset.is_multiple_of(width)
+            || end.is_none_or(|v| v > self.len)
+            || [x.len(), y.len()].iter().any(|&v| v > u32::MAX as usize)
+        {
+            return Err("invalid mapped Metal projection".into());
+        }
+        let m = x.len() / k;
+        autoreleasepool(|_| {
+            GPU.with(|slot| {
+                let gpu = slot
+                    .get_or_init(Context::new)
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                #[cfg(feature = "decoder-profile")]
+                let _upload = crate::decoder_profile::span("upload", std::mem::size_of_val(x));
+                let shape = gpu.words(&[m as u32, k as u32, n as u32, w.transposed as u32])?;
+                let input = gpu.floats(x)?;
+                let output = gpu.output(y.len())?;
+                #[cfg(feature = "decoder-profile")]
+                drop(_upload);
+                #[cfg(feature = "decoder-profile")]
+                let _submit = crate::decoder_profile::span("submit", 0);
+                let cb = gpu.queue.commandBuffer().ok_or("missing command buffer")?;
+                let encoder = cb.computeCommandEncoder().ok_or("missing encoder")?;
+                let pipe = &gpu.mapped[usize::from(w.half)];
+                encoder.setComputePipelineState(pipe);
+                for (i, (b, offset)) in [
+                    (&shape, 0),
+                    (&input, 0),
+                    (&self.buffer, w.offset),
+                    (&output, 0),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    // SAFETY: both entry points declare these four buffers.
+                    // The matrix range, its element alignment and the input
+                    // and output lengths were checked above.
+                    unsafe { encoder.setBuffer_offset_atIndex(Some(b), offset, i) };
+                }
+                let width = pipe.threadExecutionWidth();
+                encoder.dispatchThreadgroups_threadsPerThreadgroup(
+                    MTLSize {
+                        width: n.div_ceil(width),
+                        height: m.div_ceil(8),
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width,
+                        height: 1,
+                        depth: 1,
+                    },
+                );
+                encoder.endEncoding();
+                cb.commit();
+                #[cfg(feature = "decoder-profile")]
+                drop(_submit);
+                #[cfg(feature = "decoder-profile")]
+                let _wait = crate::decoder_profile::span("wait", 0);
+                cb.waitUntilCompleted();
+                if cb.status() != MTLCommandBufferStatus::Completed {
+                    return Err(format!("Metal projection failed: {:?}", cb.error()));
+                }
+                // SAFETY: the completed kernel wrote every element once.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        output.contents().cast::<f32>().as_ptr(),
+                        y.as_mut_ptr(),
+                        y.len(),
+                    )
+                }
+                Ok(())
             })
         })
     }

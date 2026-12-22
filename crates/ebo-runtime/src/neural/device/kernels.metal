@@ -135,3 +135,69 @@ kernel void ebo_affine4(constant uint *s [[buffer(0)]],
     }
     y[id]=sum;
 }
+
+// Checkpoint weights are read in place from a mapped archive. BFloat16 widens
+// exactly to FP32. One lane owns one weight row and up to eight input rows, so
+// a prefill block reads each weight once per eight tokens. Sums run over
+// sixteen partial totals, which rounds differently from the scalar CPU order.
+inline float4 widen(device const float *w) { return float4(*(device const packed_float4 *)w); }
+inline float4 widen(device const ushort *w) {
+    return as_type<float4>(uint4(ushort4(*(device const packed_ushort4 *)w)) << 16);
+}
+inline float widen1(device const float *w) { return *w; }
+inline float widen1(device const ushort *w) { return as_type<float>(uint(*w) << 16); }
+
+template <typename T>
+kernel void ebo_mapped(constant uint *s [[buffer(0)]],
+    device const float *x [[buffer(1)]], device const T *w [[buffer(2)]],
+    device float *y [[buffer(3)]], uint2 id [[thread_position_in_grid]]) {
+    const uint m=s[0], k=s[1], n=s[2], j=id.x, first=id.y*8;
+    if (j >= n || first >= m) return;
+    const uint rows=min(8u, m-first);
+    device const float *input = x + ulong(first)*k;
+    if (!s[3]) {
+        // [in,out] storage as used by GPT-2.
+        float sum[8] = {0};
+        for (uint t=0; t<k; ++t) {
+            const float v=widen1(w + ulong(t)*n + j);
+            for (uint r=0; r<rows; ++r) sum[r] += input[r*k+t]*v;
+        }
+        for (uint r=0; r<rows; ++r) y[ulong(first+r)*n+j]=sum[r];
+        return;
+    }
+    device const T *row = w + ulong(j)*k;
+    if (rows == 1) {
+        float4 a=0, b=0, c=0, d=0;
+        uint t=0;
+        for (; t+16<=k; t+=16) {
+            device const packed_float4 *v = (device const packed_float4 *)(input+t);
+            a += float4(v[0])*widen(row+t);
+            b += float4(v[1])*widen(row+t+4);
+            c += float4(v[2])*widen(row+t+8);
+            d += float4(v[3])*widen(row+t+12);
+        }
+        const float4 total=(a+b)+(c+d);
+        float sum=(total.x+total.y)+(total.z+total.w);
+        for (; t<k; ++t) sum += input[t]*widen1(row+t);
+        y[ulong(first)*n+j]=sum;
+        return;
+    }
+    float4 acc[8] = {0};
+    uint t=0;
+    for (; t+4<=k; t+=4) {
+        const float4 v=widen(row+t);
+        for (uint r=0; r<rows; ++r)
+            acc[r] += float4(*(device const packed_float4 *)(input+r*k+t))*v;
+    }
+    float tail[8] = {0};
+    for (; t<k; ++t) {
+        const float v=widen1(row+t);
+        for (uint r=0; r<rows; ++r) tail[r] += input[r*k+t]*v;
+    }
+    for (uint r=0; r<rows; ++r)
+        y[ulong(first+r)*n+j]=((acc[r].x+acc[r].y)+(acc[r].z+acc[r].w))+tail[r];
+}
+template [[host_name("ebo_mapped_f32")]] kernel void ebo_mapped<float>(constant uint *,
+    device const float *, device const float *, device float *, uint2);
+template [[host_name("ebo_mapped_bf16")]] kernel void ebo_mapped<ushort>(constant uint *,
+    device const float *, device const ushort *, device float *, uint2);

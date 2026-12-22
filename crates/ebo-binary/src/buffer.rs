@@ -48,6 +48,13 @@ impl Bytes {
     pub fn same_region(&self, other: &Self) -> bool {
         self.range == other.range && self.shares_storage(other)
     }
+    /// Byte position of this view inside another view of the same storage.
+    pub fn offset_in(&self, file: &Self) -> Option<usize> {
+        (self.shares_storage(file)
+            && self.range.start >= file.range.start
+            && self.range.end <= file.range.end)
+            .then(|| self.range.start - file.range.start)
+    }
     pub fn len(&self) -> usize {
         self.range.len()
     }

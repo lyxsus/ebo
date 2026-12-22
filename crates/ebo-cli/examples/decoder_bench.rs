@@ -4,7 +4,7 @@
 use ebo_binary::{Archive, Bytes};
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
-    program::{Engine, Value},
+    program::{Engine, Value, weights::ModelCache},
     tensor::{Float, Precision},
 };
 use serde_json::{Value as Json, json};
@@ -33,7 +33,8 @@ fn namespace(items: BTreeMap<String, Value>, origin: &str) -> Value {
             .collect(),
     )
 }
-fn weights(root: &Path, config: &Json) -> Result<Value> {
+fn weights(root: &Path, config: &Json) -> Result<(Value, ModelCache)> {
+    let mut archives = Vec::new();
     let index = root.join("model.safetensors.index.json");
     let mut files = BTreeSet::new();
     let mut map = None;
@@ -61,6 +62,7 @@ fn weights(root: &Path, config: &Json) -> Result<Value> {
                 return Err(format!("duplicate or misassigned parameter {key}"));
             }
         }
+        archives.push(archive);
     }
     if map.is_some_and(|m| m.len() != tensors.len()) {
         return Err("incomplete checkpoint index".into());
@@ -71,7 +73,7 @@ fn weights(root: &Path, config: &Json) -> Result<Value> {
     {
         tensors.insert("lm_head.weight".into(), t.clone());
     }
-    Ok(namespace(tensors, "weights"))
+    Ok((namespace(tensors, "weights"), ModelCache::new(&archives, 0)))
 }
 
 fn main() -> Result<()> {
@@ -108,7 +110,9 @@ fn main() -> Result<()> {
         |_, _| Err("generation accepts only explicitly supplied checkpoint inputs".into()),
     )
     .map_err(|e| e.to_string())?;
-    let weights = weights(root, &config)?;
+    let (weights, files) = weights(root, &config)?;
+    // The control uploads every weight again on each Metal product.
+    let copied = flags.contains("copied");
     let cfg = namespace(numbers, "config");
 
     let load = now.elapsed().as_secs_f64();
@@ -144,6 +148,9 @@ fn main() -> Result<()> {
                 let mut deny = |_: &str, _: &str| Err("no read".into());
                 let mut engine = Engine::inference(&model, &mut deny, inputs);
                 engine.set_fusion(fusion);
+                if !copied {
+                    engine.use_model_cache(&files);
+                }
                 if metal {
                     engine.enable_dense_metal()?;
                 }
