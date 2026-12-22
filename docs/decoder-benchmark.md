@@ -2,7 +2,36 @@
 
 Local engineering benchmark on 22 December 2026 UTC. The Mac had 16 GiB unified memory and 12 CPU cores. The Ebo release profile used the generation path from 97e34fd with local timing instrumentation and unrelated tracing code present but disabled. PyTorch 2.15.0 used Transformers 5.27.0, MLX 0.32.5 used mlx-lm 0.32.2. GPT-2 snapshot 607a30d783dfa663caf39e06633721c8d4cfcd7e and Qwen3-1.7B snapshot 70d244cc86ccca08cf5af4e1e306ecf908b1ad5e were local.
 
+## Update: weights that stay on the GPU
+
+Measured on 23 December 2026 on the same Mac with the same inputs and timers,
+after Metal began to [read the checkpoint in place](transformers.md#metal-matrix-products).
+The tables further down keep the original figures.
+
+| Model | Weights on Metal | Warm prompt ms | Decode ms | Min–max ms | Tokens/s | Bytes uploaded per token |
+|---|---|---:|---:|---:|---:|---:|
+| qwen3 | in place | 230–249 | 104–153 | 98–195 | 6.5–9.6 | 2.07 MB |
+| gpt2 | uploaded once | 125.6 | 55.9 | 50.9–78.4 | 17.9 | 0.26 MB |
+| gpt2 | copied every time | 147.1 | 127.3 | 118.4–142.4 | 7.9 | 494 MB |
+
+Qwen shows the range of medians over three processes with nine decode
+positions each. The prompt column uses the two that ran the final kernel. Other
+programs kept the machine at a load average of about 8 to 13 throughout, and
+the slower Qwen runs had more of them. The copying control for Qwen uploaded
+6.88 GB per token and took 12 to 20 s per token in its single warm-up pass, when
+memory was also short. The original table has 6.7 s. All predictions matched
+the original top-1 choices. In a separate run, 12 greedy Qwen tokens were the
+same on CPU and Metal, and the largest difference among the five prompt rows of
+logits was 0.00015.
+
+GPT-2's file puts its matrices at odd byte offsets, which Metal cannot address.
+Those are uploaded once and reused. Qwen's 198 submissions per token, down from
+1,094, are its 197 projections and the device probe. Attention now stays on CPU
+at these lengths.
+
 ## What to fix first
+
+*This section describes the version measured on 22 December.*
 
 **Keep weights on device and reuse them.** On this short prompt, cached GPT-2 generated 17.92 tokens/s on Ebo CPU and 4.45 on Ebo Metal. MLX Metal reached 230.42. Ebo [allocates shared buffers and synchronizes every product](../crates/ebo-runtime/src/neural/device/metal.rs). The GPT-2 path recorded 338 submissions per token, including the device probe, 48 block projections, the output projection and 288 attention products. Qwen recorded 1,094 submissions and 6.89 GB of input copies per token. Shared physical memory does not eliminate explicit buffer copies. Test persistent native-format buffers, measure bytes uploaded after prefill, and batch heads before investing in new algebraic fusions.
 

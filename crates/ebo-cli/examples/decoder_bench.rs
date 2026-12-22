@@ -73,7 +73,10 @@ fn weights(root: &Path, config: &Json) -> Result<(Value, ModelCache)> {
     {
         tensors.insert("lm_head.weight".into(), t.clone());
     }
-    Ok((namespace(tensors, "weights"), ModelCache::new(&archives, 0)))
+    Ok((
+        namespace(tensors, "weights"),
+        ModelCache::new(&archives, 4 << 30),
+    ))
 }
 
 fn main() -> Result<()> {

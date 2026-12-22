@@ -399,7 +399,12 @@ struct Pool {
     // None records storage that Metal cannot read in place.
     #[cfg(target_os = "macos")]
     mapped: Vec<Option<Option<crate::neural::device::Mapped>>>,
+    // Matrices that Metal cannot address in the file, uploaded once. Their
+    // bytes count toward the limit.
+    #[cfg(target_os = "macos")]
+    copies: Vec<(Tensor, crate::neural::device::Mapped)>,
     in_place: usize,
+    from_copies: usize,
 }
 impl super::super::Engine<'_> {
     pub fn use_model_cache(&mut self, pool: &ModelCache) {
@@ -428,7 +433,10 @@ impl ModelCache {
             misses: 0,
             #[cfg(target_os = "macos")]
             mapped: Vec::new(),
+            #[cfg(target_os = "macos")]
+            copies: Vec::new(),
             in_place: 0,
+            from_copies: 0,
         })))
     }
     pub(in crate::program) fn report(&self) -> Json {
@@ -439,11 +447,14 @@ impl ModelCache {
             "limitBytes": pool.limit,
             "created": pool.misses,
             "reused": pool.hits,
-            "projectedInPlace": pool.in_place
+            "projectedInPlace": pool.in_place,
+            "projectedFromCopies": pool.from_copies
         })
     }
-    /// Multiply by a checkpoint matrix without copying it. Returns false when
-    /// the tensor is not an FP32 or BF16 matrix inside a mapped archive.
+    /// Multiply by a checkpoint matrix that stays on the device between calls.
+    /// It is read inside the mapped file when Metal can address it there, and
+    /// otherwise uploaded once within the limit. Returns false for any tensor
+    /// that is not an FP32 or BF16 matrix from the archive or does not fit.
     #[cfg(target_os = "macos")]
     pub(in crate::program) fn project(
         &self,
@@ -469,29 +480,41 @@ impl ModelCache {
         let Some(offset) = w.bytes().offset_in(file) else {
             return Ok(false);
         };
-        if !offset.is_multiple_of(if half { 2 } else { 4 }) {
-            return Ok(false);
-        }
-        pool.mapped.resize_with(pool.archives.len(), || None);
-        let slot = &mut pool.mapped[index];
-        if slot.is_none() {
-            *slot = Some(Mapped::open(file)?);
-        }
-        let Some(Some(weights)) = slot else {
-            return Ok(false);
+        let matrix = |offset| Matrix {
+            offset,
+            rows,
+            cols,
+            half,
+            transposed,
         };
-        weights.project(
-            &Matrix {
-                offset,
-                rows,
-                cols,
-                half,
-                transposed,
-            },
-            x,
-            y,
-        )?;
-        pool.in_place += 1;
+        if offset.is_multiple_of(if half { 2 } else { 4 }) {
+            pool.mapped.resize_with(pool.archives.len(), || None);
+            let slot = &mut pool.mapped[index];
+            if slot.is_none() {
+                *slot = Some(Mapped::open(file)?);
+            }
+            if let Some(Some(weights)) = slot {
+                weights.project(&matrix(offset), x, y)?;
+                pool.in_place += 1;
+                return Ok(true);
+            }
+        }
+        let found = pool.copies.iter().position(|(t, _)| t.same_view(w));
+        let index = match found {
+            Some(index) => index,
+            None => {
+                let cost = w.byte_len();
+                if cost > pool.limit.saturating_sub(pool.reserved) {
+                    return Ok(false);
+                }
+                let copy = Mapped::copy(w.bytes().as_slice())?;
+                pool.reserved += cost;
+                pool.copies.push((w.clone(), copy));
+                pool.copies.len() - 1
+            }
+        };
+        pool.copies[index].1.project(&matrix(0), x, y)?;
+        pool.from_copies += 1;
         Ok(true)
     }
     #[cfg(not(target_os = "macos"))]
@@ -541,7 +564,10 @@ impl ModelCache {
                 let cost = codes.byte_len().saturating_add(s.len().saturating_mul(16));
                 if cost <= pool.limit {
                     while pool.loaded.len() >= 512 || pool.reserved > pool.limit - cost {
-                        let (_, bytes) = pool.loaded.pop_front().unwrap();
+                        // Uploaded dense weights also hold part of the budget.
+                        let Some((_, bytes)) = pool.loaded.pop_front() else {
+                            return Ok(Value::Quantized(q));
+                        };
                         pool.reserved -= bytes;
                     }
                     pool.reserved += cost;

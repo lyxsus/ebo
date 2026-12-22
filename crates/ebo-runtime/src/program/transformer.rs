@@ -1124,6 +1124,35 @@ fn mapped_projection_reads_the_checkpoint_in_place() {
             }
         }
     }
+    // Shift the file by one byte so that no weight is aligned. Each matrix is
+    // uploaded once, and only while the budget lasts.
+    let mut shifted = raw.as_slice().to_vec();
+    let header = u64::from_le_bytes(shifted[..8].try_into().unwrap()) + 1;
+    shifted[..8].copy_from_slice(&header.to_le_bytes());
+    shifted.insert(7 + header as usize, b' ');
+    std::fs::write(&path, &shifted).unwrap();
+    let odd = Archive::decode(Bytes::snapshot(&path).unwrap()).unwrap();
+    let w = &odd.tensors()["f32"];
+    let x = Array {
+        shape: vec![2, 23],
+        data: (0..46).map(|i| (i as f32 * 0.31).cos()).collect(),
+    }
+    .output()
+    .unwrap();
+    let cpu = Array::read(&project(&x, w, false, None).unwrap()).unwrap();
+    for (limit, copies) in [(w.byte_len(), 2), (w.byte_len() - 1, 0)] {
+        let files = ModelCache::new([&odd], limit);
+        for _ in 0..2 {
+            let gpu = project(&x, w, true, Some(&files)).unwrap();
+            for (a, b) in cpu.data.iter().zip(Array::read(&gpu).unwrap().data) {
+                assert!((a - b).abs() < 1e-5)
+            }
+        }
+        let report = files.report();
+        assert_eq!(report["projectedInPlace"], 0);
+        assert_eq!(report["projectedFromCopies"], copies);
+        assert_eq!(report["reservedBytes"], if copies > 0 { limit } else { 0 });
+    }
     // An owned tensor is not part of the archive and takes the copying path.
     let owned = make("Float32", [37, 23]);
     let x = Array {

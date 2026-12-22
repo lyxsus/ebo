@@ -524,12 +524,13 @@ unsafe extern "C" {
     safe fn getpagesize() -> i32;
 }
 
-/// A checkpoint file the GPU reads from its existing private mapping.
-/// No weight is copied, so this adds no allocation of the file's size.
+/// Checkpoint bytes the GPU can address for as long as this handle lives.
+/// `open` shares a file's private mapping and copies nothing. `copy` uploads
+/// one matrix whose position in the file Metal cannot address.
 pub(crate) struct Mapped {
     // Declared before the mapping so that the buffer is released first.
     buffer: Buffer,
-    _file: ebo_binary::Bytes,
+    _file: Option<ebo_binary::Bytes>,
     len: usize,
 }
 /// Position and layout of one matrix inside a mapped file. `transposed`
@@ -575,9 +576,38 @@ impl Mapped {
                 };
                 Ok(buffer.map(|buffer| Self {
                     buffer,
-                    _file: file.clone(),
+                    _file: Some(file.clone()),
                     len: bytes.len(),
                 }))
+            })
+        })
+    }
+
+    pub(crate) fn copy(bytes: &[u8]) -> Result<Self> {
+        if bytes.is_empty() {
+            return Err("empty Metal weight".into());
+        }
+        autoreleasepool(|_| {
+            GPU.with(|slot| {
+                let gpu = slot
+                    .get_or_init(Context::new)
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                // SAFETY: nonempty initialized bytes, copied synchronously
+                // into an aligned device allocation.
+                let buffer = unsafe {
+                    gpu.device.newBufferWithBytes_length_options(
+                        NonNull::from(&bytes[0]).cast(),
+                        bytes.len(),
+                        MTLResourceOptions::StorageModeShared,
+                    )
+                }
+                .ok_or("Metal weight upload failed")?;
+                Ok(Self {
+                    buffer,
+                    _file: None,
+                    len: bytes.len(),
+                })
             })
         })
     }

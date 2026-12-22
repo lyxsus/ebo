@@ -172,10 +172,12 @@ dispatch failure stops generation. The default for `generate` is CPU.
 FP32 and BF16 checkpoint matrices stay in the private file mapping, and Metal
 reads them there. No weight is copied after the snapshot, and the mapping adds
 no allocation of the checkpoint's size. Only activations move per product. A
-tensor computed by the program, or one that is not a matrix view of the
-checkpoint, still uses the copying path. `--plan` does not count these
-products. The device sums each row in sixteen partial totals, so its logits can
-differ from the scalar CPU order in the last bits.
+matrix at a byte offset Metal cannot address, as in the published GPT-2 file,
+is uploaded once and reused. These uploads share the 4 GiB budget of the handle
+cache. A tensor computed by the program is still copied for each product.
+`--plan` does not count these products. The device adds each row in four or
+sixteen partial totals, so its logits can differ from the scalar CPU order in
+the last bits.
 
 The score and value products inside cached attention run on Metal only from
 about two million multiply-adds per head. Below that one round trip costs more
