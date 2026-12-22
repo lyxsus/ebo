@@ -430,3 +430,5 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 | M6 | Persist the assertion log. Rebuild alternative supports and assignment indexes. | Delete one of two alternative supports |
 | M8 | Which precision, stochastic and gradient observations matter? | Two equal forward outputs with different backward rules |
 | M10 | When may projects share a runtime? | One independently reproduced operation with matching evidence |
+
+- M49 — Versioned RDF database. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m49.ebo).

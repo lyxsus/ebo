@@ -98,3 +98,15 @@ printf '"data"\n' | ebo stream integration/general/read.ebo scan 1 --read data=i
 ```
 
 Try the same proof with `badStart` to see an invalid handle rejected before access. The first command inspects the action records and specializes each `if(stage == integer, …, …)` in `resume`. It emits RDF with a source digest and an ordered list of steps. Only the current reply can supply a live handle. The check requires a single open, zero or more reads, a close and a final result within 64 actions. It rejects handle capture in state, computed actions and unsupported control flow. It checks lifetime along successfully delivered transitions. File availability and handler failures remain runtime concerns. Recompute the trace from the trusted source when verifying it.
+
+## Versioned RDF database
+
+`ebo db commit` replaces a complete dataset at a checked base revision. Zero starts a new database. Supply the previous revision for each subsequent commit. A stale base or malformed dataset leaves the previous revision intact.
+
+```sh
+ebo db commit library.db 0 integration/platform/m49.ebo
+ebo db find library.db p '<urn:library:borrows>'
+ebo db show library.db 1
+```
+
+A redb transaction stores the source bytes and updates four ordered indexes. Find takes an exact RDF term under `s`, `p`, `o` or `g` and streams current quads as JSON arrays. Use `DEFAULT` for the default graph. Show accepts a revision number or `head` and preserves comments and empty graphs. Blank labels are snapshot-local. Commit scans the current index and the new dataset, writing only changed entries. Historical queries reparse the source. Each process opens the database exclusively. Indexed keys have a 64 KiB limit.
