@@ -234,3 +234,54 @@ fn adaptive() {
     assert_eq!(rows[3]["reused"], true);
     assert!(rows[4]["result"]["ask"].is_string());
 }
+
+#[test]
+fn architecture() {
+    let file = "integration/platform/m54.ebo";
+    let result = run(
+        &[
+            "synthesize",
+            file,
+            "cpu",
+            r#"["urn:ledger:addA","urn:ledger:removeA"]"#,
+        ],
+        true,
+    );
+    let v: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(v["trace"], serde_json::json!([false, true, false]));
+    assert_eq!(v["circuit"]["gates"], 7);
+    assert_eq!(v["messages"]["symbols"], 9);
+    assert_eq!(v["verifiedTransitions"], 16);
+    let rdf = run(&["synthesize", file, "cpu", "--rdf"], true);
+    assert_eq!(rdf.matches(": Transition").count(), 16);
+    assert!(rdf.contains("urn:ledger:removeB"));
+    let decode = &v["messages"]["decode"];
+    for m in 0..9 {
+        for a in 0..4 {
+            for s in 0..4 {
+                let next = v["messages"]["append"][m][a].as_u64().unwrap() as usize;
+                let x = decode[m][s].as_u64().unwrap();
+                let expected = match a {
+                    0 => x | 1,
+                    1 => x | 2,
+                    2 => x & 2,
+                    _ => x & 1,
+                };
+                assert_eq!(decode[next][s], expected);
+            }
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let p = temp.path().join("small.ebo");
+    std::fs::write(
+        &p,
+        r#"pub states() = ["urn:zero","urn:one"].
+pub actions() = ["urn:swap"].
+pub transition(s, a) = 1 - s.
+pub observe(s) = true."#,
+    )
+    .unwrap();
+    let report = run(&["synthesize", p.to_str().unwrap(), "cpu"], true);
+    assert!(report.contains("\"classes\":[0,0]") && report.contains("fallback"));
+    run(&["synthesize", file, "cpu", "[\"urn:wrong\"]"], false);
+}

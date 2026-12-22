@@ -431,6 +431,8 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 | M8 | Which precision, stochastic and gradient observations matter? | Two equal forward outputs with different backward rules |
 | M10 | When may projects share a runtime? | One independently reproduced operation with matching evidence |
 
+## RDF resources and finite discovery
+
 - M49 — Versioned RDF database. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m49.ebo).
 
 - M50 — Query a pinned RDF snapshot. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m50.ebo).
@@ -440,3 +442,5 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 - M52 — Resume a loan review. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m52.ebo).
 
 - M53 — Discover an adaptive RDF observation plan. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m53.ebo).
+
+- M54 — Synthesize a finite RDF controller. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m54.ebo).

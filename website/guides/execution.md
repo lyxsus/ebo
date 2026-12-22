@@ -159,3 +159,22 @@ Programs expose `start(input)`, `advance(state)` and `resume(state, answer)`. Us
 The planner contracts a matrix of single-fact answer changes against outcome classes. Choose `metal`, `xla-cpu`, `cuda` or `tpu` instead of `cpu` to run this part on an explicit backend. Each result is checked against CPU counts. The CPU then minimizes expected reads over all adaptive binary question trees and replays the chosen plan on every assignment. Uniform independent inputs and unit costs give 522 reads across 256 cases. A fixed batch needs all eight facts.
 
 Supply one JSON object per edit. Boolean entries establish a value and null withdraws it. A determined result keeps an inclusion-minimal supporting set. Otherwise the planner reports the next question. The third edit reuses the negative answer. The fourth reopens it. This finite profile takes one to eight distinct question IRIs. It assumes every assignment is legal and observes only Boolean membership. It does not authorize acquisition or preserve proof counts.
+
+## Synthesize a finite RDF controller
+
+`ebo synthesize integration/platform/m54.ebo cpu '["urn:ledger:addA","urn:ledger:removeA"]'` returns the observation trace `[false,true,false]`. A graph pattern asks whether either loan is present. Four snapshots and four edits are supplied explicitly. The compiler discovers a representation from their full transition and observation tables.
+
+- Partition refinement merges states only when every continuation preserves the visible Boolean. All four ledger states remain distinguishable. The checker verifies every transition through the quotient. The last argument starts at the first declared state.
+- At four classes and four instructions, search all 576 state and opcode encodings. Each output tree has a budget of four AND, OR or XOR gates with free inputs and constants. This ledger needs seven gates in total under that cost model. Ebo executes the selected circuit after replaying all 16 transitions. Other sizes or exhausted gate searches use the table.
+- A chunk of edits acts on any incoming state. Nine distinct transformations suffice for the ledger, so four fixed-width bits identify a chunk. `append` computes the outgoing message, `decode` applies it. Intermediate traces are outside this summary. Commuting pairs preserve final state only.
+- Up to 16 states, 16 actions and 4096 chunk transformations are supported. Exceeding the message limit yields a lower bound. The report does not establish the original implementation or a hardware speedup.
+
+Store the synthesized transition graph as data and ask which edits return to the empty ledger.
+
+```sh
+ebo synthesize integration/platform/m54.ebo cpu --rdf > controller.ebo
+ebo db commit controller.db 0 controller.ebo
+ebo sparql query controller.db 1 integration/platform/controller.rq
+```
+
+Choose `metal` for Apple GPUs or `xla-cpu`, `cuda` or `tpu` for JAX execution. The device projects transition incidence onto the discovered classes. Exact CPU checks cover every cell. Synthesis and graph evaluation run on CPU. Requested hardware must be available.
