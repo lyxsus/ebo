@@ -313,3 +313,112 @@ fn prompt_chunks_preserve_absolute_positions_full_logits_and_sampling_state() {
     );
     assert!(!d.join("bad").exists());
 }
+
+/// A checkpoint whose next token depends only on the current one, with a
+/// word-level tokenizer and a template that forgets nothing.
+fn chat_model(d: &Path) {
+    let words = ["<u>", "<a>", "<e>", "hello", "there", "friend"];
+    let vocab: serde_json::Map<String, Value> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| (w.to_string(), json!(i)))
+        .collect();
+    let special: Vec<_> = (0..3)
+        .map(|i| {
+            json!({"id":i,"content":words[i],"single_word":false,"lstrip":false,"rstrip":false,
+                "normalized":false,"special":true})
+        })
+        .collect();
+    let tokenizer = json!({"version":"1.0","truncation":null,"padding":null,"added_tokens":special,
+        "normalizer":null,"pre_tokenizer":{"type":"Whitespace"},"post_processor":null,"decoder":null,
+        "model":{"type":"WordLevel","vocab":vocab,"unk_token":"<e>"}});
+    put(d, "tokenizer.json", &tokenizer.to_string());
+    put(
+        d,
+        "tokenizer_config.json",
+        r#"{"chat_template":"{% for m in messages %}{{ '<u>' if m.role == 'user' else '<a>' }} {{ m.content }} <e> {% endfor %}<a>"}"#,
+    );
+    put(
+        d,
+        "config.json",
+        r#"{"vocab_size":6,"eos_token_id":2,"max_position_embeddings":64}"#,
+    );
+    // <a> -> hello -> there -> friend -> <e>.
+    let next = [0, 3, 0, 4, 5, 2];
+    let table: Vec<_> = (0..36)
+        .map(|i| Scalar::Float(if i % 6 == next[i / 6] { 1. } else { 0. }))
+        .collect();
+    let w = Tensor::from_values("Float32".parse().unwrap(), vec![6, 6], &table).unwrap();
+    let raw = Archive::encode(&BTreeMap::from([("w".into(), w)]), BTreeMap::new()).unwrap();
+    fs::write(d.join("model.safetensors"), raw.as_slice()).unwrap();
+    // Zero values make attention a no-op that still checks every position.
+    put(
+        d,
+        "chat.ebo",
+        r#"
+    n=count(tokens).
+    x=reshape(gather(weights::w,tokens),[1,n,6]).
+    hidden=reshape(x+cachedAttention(x,x,x*0,0),[n,6]).
+    logits=hidden.
+    "#,
+    );
+}
+fn chat(d: &Path, input: &str, flags: &[&str]) -> std::process::Output {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(d)
+        .args(["chat", ".", "--device", "cpu"])
+        .args(flags)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The process may refuse its options before it reads any input.
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn chat_streams_replies_across_turns_and_stops_at_eos() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    chat_model(d);
+    let program = ["--program", "chat.ebo"];
+    assert_eq!(
+        success(chat(d, "hello\n\nthere friend\n/reset\nhello\n", &program)),
+        "hello there friend\n".repeat(3)
+    );
+    assert_eq!(
+        success(chat(
+            d,
+            "hello\n/exit\nhello\n",
+            &["--program", "chat.ebo", "--max-tokens", "2"]
+        )),
+        "hello there\n"
+    );
+    let stats = chat(d, "hello\n", &["--program", "chat.ebo", "--stats"]);
+    let line = String::from_utf8(stats.stderr).unwrap();
+    // Prompt <u> hello <e> <a>, then three reply tokens.
+    assert!(
+        line.contains("[3 tokens") && line.contains("context 7/64"),
+        "{line}"
+    );
+}
+
+#[test]
+fn chat_refuses_unknown_models_bad_flags_and_a_full_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    chat_model(d);
+    failure(chat(d, "hello\n", &[]), "no bundled program");
+    failure(
+        chat(d, "", &["--program", "chat.ebo", "--top-p", "0"]),
+        "sampling",
+    );
+    failure(chat(d, "", &["--program"]), "expected chat");
+    failure(
+        chat(d, "hello\n", &["--program", "chat.ebo", "--context", "4"]),
+        "context holds 4",
+    );
+}

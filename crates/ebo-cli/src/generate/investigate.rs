@@ -67,18 +67,38 @@ fn document(path: &Path) -> Result<(String, Vec<String>)> {
     }
     Ok((Bytes::from(bytes).sha256(), pages))
 }
-fn prompt(root: &Path, msg: &str) -> Result<String> {
-    let cfg = json_file(&root.join("tokenizer_config.json"))?;
-    let template = cfg["chat_template"]
-        .as_str()
-        .ok_or("missing chat_template")?;
-    let mut env = minijinja::Environment::new();
-    env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
-    env.render_str(template,minijinja::context!{
- messages=>json!([{"role":"user","content":msg}]),add_generation_prompt=>true,enable_thinking=>false,
- bos_token=>cfg["bos_token"],eos_token=>cfg["eos_token"]}).map_err(|e|e.to_string())
+/// The checkpoint's own Jinja chat template with its special tokens.
+pub(super) struct Template {
+    source: String,
+    config: Json,
 }
-fn encode(tok: &Tokenizer, s: &str) -> Result<Vec<i64>> {
+impl Template {
+    pub(super) fn open(root: &Path) -> Result<Self> {
+        let config = json_file(&root.join("tokenizer_config.json"))?;
+        let source = config["chat_template"]
+            .as_str()
+            .ok_or("missing chat_template")?
+            .to_owned();
+        Ok(Self { source, config })
+    }
+    /// Render the conversation so far and open the next assistant turn.
+    pub(super) fn render(&self, messages: &[Json], think: bool) -> Result<String> {
+        let mut env = minijinja::Environment::new();
+        env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
+        env.render_str(
+            &self.source,
+            minijinja::context! {
+                messages, add_generation_prompt => true, enable_thinking => think,
+                bos_token => self.config["bos_token"], eos_token => self.config["eos_token"]
+            },
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+fn prompt(root: &Path, msg: &str) -> Result<String> {
+    Template::open(root)?.render(&[json!({"role":"user","content":msg})], false)
+}
+pub(super) fn encode(tok: &Tokenizer, s: &str) -> Result<Vec<i64>> {
     Ok(tok
         .encode(s, false)
         .map_err(|e| e.to_string())?

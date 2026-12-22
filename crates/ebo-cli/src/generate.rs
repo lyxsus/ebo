@@ -485,6 +485,7 @@ pub fn quantize(args: Vec<String>) -> Result<bool> {
     Ok(true)
 }
 
+pub mod chat;
 pub mod investigate;
 fn numeric_config(config: &Json) -> Result<Value> {
     let mut numbers = BTreeMap::new();

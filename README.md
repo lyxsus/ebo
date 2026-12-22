@@ -81,7 +81,7 @@ change in representation.
 - **Compute.** Work with [bytes and tensors](docs/binary.md), [ordered keys and random streams](docs/order.md) and [numerical solvers](docs/numerical.md).
 - **Differentiate.** Take [forward and reverse derivatives](docs/autodiff.md) and [higher ones](docs/higher.md), and [recompute activations to save memory](docs/higher.md#m35--activation-replay).
 - **Train.** Fit [parameters with SGD or AdamW](docs/training.md) and [low-rank adapters](docs/adapters.md), compared with PyTorch.
-- **Run models.** Use [GPT-2 and Qwen3 checkpoints](docs/transformers.md), [four-bit weights](docs/affine.md) and [sharded files](docs/affine.md#m32--local-sharded-models). See the [decoder benchmark](docs/decoder-benchmark.md).
+- **Run models.** Use [GPT-2 and Qwen3 checkpoints](docs/transformers.md), [chat with one](docs/transformers.md#chat), [four-bit weights](docs/affine.md) and [sharded files](docs/affine.md#m32--local-sharded-models). See the [decoder benchmark](docs/decoder-benchmark.md).
 - **Connect models and graphs.** [Exchange keyed scores and gradients](docs/neural.md), [search local documents for evidence](integration/investigation/README.md#m36--local-evidence-selection) and [branch an investigation](integration/investigation/README.md), with [larger activations](integration/investigation/README.md#m34--larger-activations) when needed.
 
 ## State, services and effects

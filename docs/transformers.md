@@ -165,11 +165,51 @@ preparation.
 
 ### Metal matrix products
 
-On macOS put `--device metal` after `--steps N`. Matrix products, projections,
-and the score and value products inside attention run on Metal, with CPU
-softmax, normalization and token handling. Device or dispatch failure stops
-generation. Transfers are synchronous and can dominate short sequences.
-The default is CPU. No speedup is assumed.
+On macOS put `--device metal` after `--steps N`. Matrix products and projections
+run on Metal, with CPU softmax, normalization and token handling. Device or
+dispatch failure stops generation. The default for `generate` is CPU.
+
+FP32 and BF16 checkpoint matrices stay in the private file mapping, and Metal
+reads them there. No weight is copied after the snapshot, and the mapping adds
+no allocation of the checkpoint's size. Only activations move per product. A
+tensor computed by the program, or one that is not a matrix view of the
+checkpoint, still uses the copying path. `--plan` does not count these
+products. The device sums each row in sixteen partial totals, so its logits can
+differ from the scalar CPU order in the last bits.
+
+The score and value products inside cached attention run on Metal only from
+about two million multiply-adds per head. Below that one round trip costs more
+than the work, so decode steps compute attention on CPU.
+
+### Chat
+
+`ebo chat` holds a conversation with a local checkpoint and prints each reply
+as it is generated.
+
+```sh
+target/release/ebo chat "$QWEN"
+target/release/ebo chat "$QWEN" --system "Answer in one sentence." --think
+echo "What is a KV cache?" | target/release/ebo chat "$QWEN" --stats
+```
+
+The model loads once and stays loaded. Each line is one message. `/reset`
+clears the conversation, and `/exit` or Ctrl-D quits. Input can also come from
+a pipe, one message per line.
+
+The checkpoint supplies its chat template, stop tokens and sampling defaults.
+`--temperature 0` selects greedy replies and `--seed` makes sampled ones
+repeatable. Qwen3 checkpoints, dense or in MLX four-bit form, use the bundled
+[dense](../examples/transformers/qwen3-cached.ebo) or
+[affine](../examples/transformers/qwen3-affine.ebo) program. For another
+architecture pass `--program FILE` with a cached decoder that binds `hidden`
+and `logits`. Metal is the default device on macOS.
+
+One KV cache spans the conversation. When the template rewrites an earlier
+turn, as Qwen3 does by dropping its reasoning, the host keeps the shared token
+prefix and evaluates the rest again. Prompts are evaluated in blocks of 64
+tokens. Only the final token goes through the vocabulary projection.
+`--context N` bounds the conversation (4,096 tokens by default) and with it the
+cache, which takes about 229 KB per token for Qwen3-1.7B.
 
 ### Weight-only Int8
 
