@@ -1,0 +1,10 @@
+...std::prelude.
+...std::tensor::prelude.
+orders = ["o1", "o2", "o3"].
+assigned = weighted(["a", "b"], orders, [[1,1,0], [0,0,1]], Natural).
+requested = weighted(orders, ["kit", "cable"], [[1,1], [1,0], [0,1]], Natural).
+perDepot = contract(assigned, requested, Natural).
+items = rowSums(perDepot).
+perOrder = rowSums(requested).
+total = sum(perOrder).
+pub result = (items: items, total: total).

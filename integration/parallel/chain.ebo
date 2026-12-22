@@ -1,0 +1,5 @@
+...std::prelude.
+pub result = finalValue + 1.
+finalValue = doubled * 3.
+doubled = original + original.
+original = 7.

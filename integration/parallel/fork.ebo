@@ -1,0 +1,4 @@
+...std::prelude.
+north = sum([3, 4, 5]).
+south = sum([1, 2, 8]).
+pub result = north + south.

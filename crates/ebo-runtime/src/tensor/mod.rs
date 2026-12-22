@@ -31,10 +31,10 @@ fn overflow() -> Fault {
 }
 
 #[derive(Clone, Debug)]
-struct Scope(std::rc::Rc<str>);
+struct Scope(std::sync::Arc<()>);
 impl PartialEq for Scope {
     fn eq(&self, other: &Self) -> bool {
-        std::rc::Rc::ptr_eq(&self.0, &other.0)
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
 impl Eq for Scope {}
@@ -72,7 +72,7 @@ impl Axis {
     /// A graph-scoped axis also checks snapshot instance identity. The
     /// human-readable label alone cannot alias an independently loaded graph.
     pub fn in_view(mut self, view: &View) -> Result<Self> {
-        let scope = Scope(view.scope());
+        let scope = Scope(view.axis_identity());
         if self.snapshot != view.identity() || self.scope.as_ref().is_some_and(|s| s != &scope) {
             return Err(err("axis snapshot mismatch"));
         }
@@ -86,7 +86,7 @@ impl Axis {
             && self
                 .scope
                 .as_ref()
-                .is_some_and(|s| std::rc::Rc::ptr_eq(&s.0, &view.scope()))
+                .is_some_and(|s| std::sync::Arc::ptr_eq(&s.0, &view.axis_identity()))
     }
     pub(crate) fn for_keys(&self, keys: Vec<Ground>) -> Result<Self> {
         let mut axis = Self::new(self.space(), keys, self.snapshot())?;

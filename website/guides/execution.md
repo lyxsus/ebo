@@ -334,6 +334,8 @@ Each request supplies a revision string, public handler and argument. The host l
 
 ## Tiled RDF contractions
 
+[Inspect an automatic dependency plan](parallel.html) to see which definitions can run together. Try the RDF orders example in the Playground and compare its result with the local worker trace.
+
 On a Mac, [serve RDF counts with Metal](http-server.html#serve-rdf-counts-with-metal) to see a checked product inside an async HTTP request. The example counts three requested items and two product types from two orders.
 
 Run `ebo compute integration/general/dispatch.ebo totals '[true]' metal` or substitute `cpu`, `xla-cpu`, `cuda` or `tpu`. The two products should yield items [3,1] and kinds [2,1]. The XLA targets require JAX with the requested backend. The process stays alive across tiles and products within this call. Shapes repeat through the JIT cache. Each block has at most 256 entries along each axis. Dense host buffers remain bounded at 2²² cells per matrix and 2²⁷ total products per contraction. Partial counts are summed before Boolean projection. The CPU checks the keyed result and keeps RDF evidence. The tiles field counts partial products, not hardware dispatches.

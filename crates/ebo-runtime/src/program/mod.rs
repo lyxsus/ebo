@@ -36,6 +36,7 @@ mod names;
 mod neural;
 mod numeric;
 mod ordered;
+pub mod parallel;
 mod portable;
 pub mod stream;
 mod xml;

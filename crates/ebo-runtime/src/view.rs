@@ -31,6 +31,29 @@ pub struct Data {
     origins: Rc<Origins>,
 }
 
+/// Only literal graphs can cross a worker boundary as a bare dataset. Its
+/// clone carries the original blank labels and every assertion occurrence.
+pub(crate) struct FrozenGraph {
+    source: String,
+    dataset: Dataset,
+}
+
+impl FrozenGraph {
+    pub(crate) fn capture(data: &Data) -> Result<Self, String> {
+        if data.original.is_some() || !data.events.is_empty() || !data.origins.is_empty() {
+            return Err("parallel graph requires unmodified literal data".into());
+        }
+        Ok(Self {
+            source: data.source.clone(),
+            dataset: data.dataset.clone(),
+        })
+    }
+
+    pub(crate) fn restore(&self) -> Rc<Data> {
+        Rc::new(Data::new(self.source.clone(), self.dataset.clone()))
+    }
+}
+
 impl Data {
     pub fn new(source: String, dataset: Dataset) -> Self {
         Self {
@@ -271,9 +294,50 @@ pub struct View {
     pub paths_closed: bool,
     pub(crate) graph: Graph,
     identity: Rc<str>,
+    // Two snapshot calls over the same data have distinct tensor axes.
+    axis_identity: Arc<()>,
     arena: Rc<Arena>,
     pub(crate) watch_delta: crate::incremental::SharedDelta,
     visible: Option<Rc<[usize]>>,
+}
+
+/// Worker copies rebuild local indexes. The unforgeable tensor identity
+/// stays paired with the exact graph and the admitted default view profile.
+pub(crate) struct FrozenSnapshot {
+    data: FrozenGraph,
+    axis_identity: Arc<()>,
+}
+
+impl FrozenSnapshot {
+    pub(crate) fn capture(v: &View) -> Result<Self, String> {
+        if v.profile != Regime::None
+            || v.name != GraphName::DefaultGraph
+            || v.schema.is_some()
+            || v.paths_closed
+            || !v.scoped.is_empty()
+            || !v.complete.is_empty()
+            || v.is_canonical()
+            || v.supports().is_some()
+        {
+            return Err("parallel snapshot requires the default static profile".into());
+        }
+        Ok(Self {
+            data: FrozenGraph::capture(&v.data)?,
+            axis_identity: v.axis_identity(),
+        })
+    }
+
+    pub(crate) fn restore(&self) -> Result<Rc<View>, String> {
+        let mut copy = View::new(
+            self.data.restore(),
+            Regime::None,
+            GraphName::DefaultGraph,
+            BTreeSet::new(),
+        )
+        .map_err(|f| f.message)?;
+        copy.axis_identity = self.axis_identity.clone();
+        Ok(Rc::new(copy))
+    }
 }
 
 impl View {
@@ -367,6 +431,7 @@ impl View {
             paths_closed: false,
             graph,
             identity,
+            axis_identity: Arc::new(()),
             arena: Rc::new(arena),
             watch_delta: Default::default(),
             schema: None,
@@ -376,6 +441,10 @@ impl View {
 
     pub(crate) fn scope(&self) -> Rc<str> {
         self.identity.clone()
+    }
+
+    pub(crate) fn axis_identity(&self) -> Arc<()> {
+        self.axis_identity.clone()
     }
 
     pub fn coverage(&self) -> serde_json::Value {
@@ -507,6 +576,7 @@ impl View {
             schema: self.schema.clone(),
             visible: Some(visible.into()),
             identity: format!("{} canonical IRIs", self.identity).into(),
+            axis_identity: Arc::new(()),
         })
     }
 

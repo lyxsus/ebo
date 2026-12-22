@@ -127,6 +127,7 @@ Current limits for each entry are listed [with the implementation status](ROADMA
 - [M57 · Revision history in parallel](website/guides/execution.md#watch-a-bounded-rdf-history-in-parallel) · Evaluate a fixed range of revisions with ordered output.
 - [M58 · Reused bytecode](website/guides/execution.md#reuse-bytecode-across-snapshots) · Keep compiled blocks across revisions and check every result.
 - [M59 · Device contractions in functions](website/guides/execution.md#compose-accelerated-joins-inside-a-function) · Send eligible matrix products to a device and check each result on CPU.
+- [Automatic parallel evaluation](docs/parallel.md) · Inspect dependencies and run independent definitions on bounded CPU workers with optional checked Metal dispatch.
 - [M60 · Local warehouse service](website/guides/execution.md#serve-a-local-inventory-application) · Serve Ebo handlers on loopback with revision checks and durable receipts.
 
 ## Try Ebo

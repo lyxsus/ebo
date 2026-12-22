@@ -1,0 +1,204 @@
+use super::*;
+use serde_json::json;
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
+
+fn plan(source: &str) -> Plan {
+    Plan::compile("local.ebo", source, "result").unwrap()
+}
+
+fn reference(program: &Program) -> Result<Json, String> {
+    let mut deny = |_: &str, _: &str| Err("no host authority".into());
+    let mut engine = Engine::new(program, &mut deny);
+    let mut report = engine
+        .run_checked(Some("result"))
+        .map_err(|e| e.to_string())?;
+    encode(report.values.remove(0).1)
+}
+
+#[test]
+fn diamond_keeps_one_shared_node_and_the_two_workers_reach_a_barrier() {
+    let p =
+        plan("shared = 6 * 7. left = shared + 2. right = shared * shared. result = left + right.");
+    let barrier = (Mutex::new(BTreeSet::new()), Condvar::new());
+    let run = p
+        .checked(2, Policy::Cpu, &|name| {
+            if matches!(name, "left" | "right") {
+                let mut arrived = barrier.0.lock().unwrap();
+                arrived.insert(thread::current().name().unwrap().to_owned());
+                barrier.1.notify_all();
+                // Fail a serial implementation without hanging the test process.
+                let (_guard, timeout) = barrier
+                    .1
+                    .wait_timeout_while(arrived, Duration::from_secs(5), |a| a.len() < 2)
+                    .unwrap();
+                assert!(!timeout.timed_out());
+            }
+        })
+        .unwrap();
+    assert_eq!(run.value, 1808);
+    let [shared, left, right, result] = &run.trace[..] else {
+        panic!("expected diamond")
+    };
+    assert_eq!(shared.name, "shared");
+    assert_ne!(left.worker, right.worker);
+    assert!(left.start_ns.max(right.start_ns) < left.end_ns.min(right.end_ns));
+    assert!(shared.end_ns <= left.start_ns.min(right.start_ns));
+    assert!(result.start_ns >= left.end_ns.max(right.end_ns));
+    assert_eq!(p.tasks[2].reads, ["shared"]);
+}
+
+#[test]
+fn unsupported_demands_are_refused_before_scheduling() {
+    for (source, reason) in [
+        ("...std::prelude. result = observe(\"camera\").", "call"),
+        ("...std::prelude. result = if(true, 7, 1 / 0).", "call"),
+        ("result = false & (1 / 0 == 2).", "short-circuit"),
+        ("result = missing + 2.", "unknown"),
+        ("result = data::(field).", "unsupported"),
+        ("result = (x => x)(2).", "dynamic"),
+        (
+            "...std::prelude. sum(v) = 7. result = sum([1]).",
+            "shadowed",
+        ),
+        ("a = b + 1. b = a + 2. result = a.", "cycle"),
+        (
+            "result = 1. observe(\"external\").",
+            "expected a definition",
+        ),
+        ("result = import(\"./foreign.ebo\").", "cannot import"),
+    ] {
+        let error = Plan::compile("local.ebo", source, "result")
+            .err()
+            .expect(source);
+        assert!(error.contains(reason), "{source}: {error}");
+    }
+    for source in [
+        "...std::prelude. result = if(true, 7, 1 / 0).",
+        "result = false & (1 / 0 == 2).",
+    ] {
+        assert!(reference(&plan::link("local.ebo", source).unwrap()).is_ok());
+    }
+}
+
+#[test]
+fn diagnostics_follow_sequential_demand_order_even_if_workers_race() {
+    for expr in ["zero + wrong", "wrong + zero"] {
+        let p = plan(&format!(
+            "...std::prelude. zero = 1 / 0. wrong = sum([true]). result = {expr}."
+        ));
+        let expected = reference(&p.program).unwrap_err();
+        for workers in [1, 2, 4] {
+            assert_eq!(p.run(workers, Policy::Cpu).err().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn strict_transfer_preserves_record_keys_and_refuses_rounding() {
+    let p = plan(
+        "dormant = 1 / 0. x = (type: -2, values: [true, \"ok\"], data: 9007199254740993). result = x.",
+    );
+    let run = p.run(2, Policy::Auto).unwrap();
+    assert_eq!(run.trace.len(), 2);
+    assert_eq!(
+        run.value,
+        json!({"type": -2, "values":[true, "ok"], "data": 9007199254740993i64})
+    );
+    for source in [
+        "x = 1 / 2. result = x * 2.",
+        "x = 9223372036854775808. result = x - 1.",
+    ] {
+        let p = plan(source);
+        assert!(reference(&p.program).is_ok());
+        assert!(p.run(2, Policy::Cpu).err().unwrap().contains("nonportable"));
+    }
+}
+
+#[test]
+fn runtime_admission_and_rejection_preserve_axis_identity() {
+    let src = "...std::tensor::prelude. a = weighted([\"x\"], [\"q\"], [[2]], Natural). b = weighted([\"q\"], [\"z\"], [[1]], Natural). product = contract(a, b, Natural). result = values(product).";
+    let p = plan(src);
+    for n in [0, MAX_WORKERS + 1] {
+        assert!(p.run(n, Policy::Cpu).is_err());
+    }
+    let run = p.run(2, Policy::Auto).unwrap();
+    assert_eq!(run.value, json!([[2]]));
+    let event = &run.trace[2];
+    assert_eq!(event.backend, "cpu");
+    assert!(event.note.as_ref().unwrap().contains("binary"));
+    assert!(p.run(2, Policy::Metal).err().unwrap().contains("binary"));
+    let wrong = plan(&src.replace("b = weighted([\"q\"]", "b = weighted([\"other\"]"));
+    assert_eq!(
+        wrong.run(2, Policy::Cpu).err().unwrap(),
+        reference(&wrong.program).unwrap_err()
+    );
+}
+
+#[test]
+fn shared_snapshot_axes_survive_transfer_but_two_calls_cannot_align() {
+    let src = r#"
+        ...std::tensor::prelude.
+        ...std::rdf::prelude.
+        :: = <urn:p:>.
+        requests = graph { ::o ::depot ::a. ::o ::needs ::cable. }.
+        first = snapshot(requests).
+        second = first.
+        orders = [::o].
+        a = transpose(incidence(first, ::depot, orders, [::a])).
+        b = incidence(second, ::needs, orders, [::cable]).
+        c = contract(a, b, Natural).
+        pub result = values(c).
+    "#;
+    assert_eq!(plan(src).run(3, Policy::Cpu).unwrap().value, json!([[1]]));
+    let p = plan(&src.replace("second = first.", "second = snapshot(requests)."));
+    let expected = reference(&p.program).unwrap_err();
+    assert!(expected.contains("snapshot mismatch"), "{expected}");
+    let source = &p.program.module(0).source;
+    // Inspect the scheduler itself, independently of the subsequent reference check.
+    let err = execute(
+        p.tasks(),
+        &source.location,
+        &source.text,
+        3,
+        Policy::Cpu,
+        &|_| {},
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err, expected);
+}
+
+#[test]
+fn literal_graph_transfer_preserves_blanks_and_duplicate_ranges() {
+    use crate::program::Value;
+    use crate::view::Data;
+    let dataset = ebo_data::Dataset::parse(":: = <urn:x:>. _:b p o. _:b p o.").unwrap();
+    let graph = Value::Graph(Data::new("fixture".into(), dataset.clone()).into());
+    let wire = Wire::pack(graph).unwrap();
+    let triple = dataset.default_graph().triples().next().unwrap();
+    for _ in 0..2 {
+        let Value::Graph(copy) = wire.value().unwrap() else {
+            panic!()
+        };
+        let ranges = copy.dataset.default_graph().origins(triple);
+        assert_eq!(ranges, dataset.default_graph().origins(triple));
+        assert_eq!(ranges.len(), 2);
+    }
+}
+
+#[test]
+fn no_graph_acquisition_spreads_or_proof_transport() {
+    for source in [
+        "...std::rdf::prelude. result = snapshot(\"data.ttl\").",
+        "...std::rdf::prelude. result = snapshot(graph { ...other. }).",
+        "...std::rdf::prelude. result = snapshot(graph { s p o. }).",
+        "...std::rdf::prelude. result = snapshot(graph {}, infer: subclass).",
+        "...std::tensor::prelude. result = contract(a, b, Provenance).",
+    ] {
+        assert!(
+            Plan::compile("local.ebo", source, "result").is_err(),
+            "{source}"
+        );
+    }
+}
