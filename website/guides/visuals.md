@@ -1,6 +1,6 @@
-# Ebo in twelve diagrams
+# Ebo in seventeen diagrams
 
-Each picture is a small experiment. Change one thing and watch what survives. **Edit in Ebo** opens the exact program for your setting, including the data files it uses. The site runs all 158 settings through Ebo when it builds.
+Each picture is a small experiment. Change one thing and watch what survives. Open the current program or replay in the playground to see the exact inputs. The site checks all 221 settings with Ebo when it builds.
 
 ## Read a graph
 
@@ -22,6 +22,14 @@ Each picture is a small experiment. Change one thing and watch what survives. **
 - [Merge two attention pools](#merge-two-attention-pools) · Find the number a distributed message needs.
 - [How much must we keep?](#how-much-must-we-keep) · Discover the cost of supporting deletions.
 - [A program with a proof](#a-program-with-a-proof) · Separate a false result from an invalid computation.
+
+## From a byte to a working controller
+
+- [Four numbers in a byte](#four-numbers-in-a-byte) · Pack values into a single byte.
+- [Inside a controller](#inside-a-controller) · Scrub through a 24-event replay.
+- [A switch with evidence](#a-switch-with-evidence) · Distinguish a lookup from its proof.
+- [Three passes or one](#three-passes-or-one) · Trace the wiring of an indexed selection.
+- [Is a shortcut worth storing?](#is-a-shortcut-worth-storing) · Change a memory budget and forecast how much work a shortcut saves.
 
 ## One record, six facts
 
@@ -118,3 +126,43 @@ The compiler reads `x` twice, adds the two values, multiplies by three and check
 <!--visual:code-->
 
 Move away from 7. A checked program can perfectly well return `false`. The [verifier](verified-compiler.html) checks how the code was produced. It doesn’t promise you’ll like the result.
+
+## Four numbers in a byte
+
+A tiny image has four pixels and four shades of gray. Two bits suffice per pixel. The top row shows the values in reading order. Follow the lines to see where the bits land when you write the byte as a number.
+
+<!--visual:byte-->
+
+The first value goes into the least significant bits. With the original values, reading the byte from high to low gives `11 10 01 00`. That is `e4` in hexadecimal. [Compare three ways to write this tensor](binary.html).
+
+## Inside a controller
+
+A controller reads one event at a time. Two state numbers determine how to handle the next event. A row of sixteen bits travels through four selections per step. Move to step two and look at which numbers from step one reappear.
+
+<!--visual:trace-->
+
+Each position on the slider replays the events from the start. **Edit replay** opens exactly that prefix. Ebo compares the original program with the checked plan on every step. Try the [whole replay](playground.html#skill) or [look inside the package](skills.html).
+
+## A switch with evidence
+
+Press toggles the switch. Hold leaves it alone. The two rows and two columns cover all possible inputs. Why is one cell backed by two records if its stored answer needs just one bit?
+
+<!--visual:toggle-->
+
+Two witnesses can support one result. The original relation is what lets `why` find them again. See [how the table is checked](packing.html) and try giving the two sources different answers.
+
+## Three passes or one
+
+A gather takes a list of positions and reads them in order. Pass two uses the same position twice. Follow the colored lines to see why a route can copy one input and lose another.
+
+<!--visual:route-->
+
+The drawing traces the complete route back to the original input. For three passes, the intermediate arrays disappear. Ebo also [runs all three passes separately](playground.html#binary/routes.ebo) so you can compare the answers.
+
+## Is a shortcut worth storing?
+
+The controller has 64 possible input cases. Sequential dispatch applies four operations per visit. Direct dispatch stores a shortcut for each case. A dictionary can share repeated shortcuts. Which one wins if every case is visited once?
+
+<!--visual:budget-->
+
+The dashed bars exceed the selected budget. The measurements here count indexed reads, including construction, under a uniform forecast. They predict work in [this cost model](packing.html). They do not measure seconds or change the actual sequence of 24 events.

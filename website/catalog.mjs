@@ -152,6 +152,7 @@ export const demos = {
     label: 'Replay a verified skill',
   },
 }
+files[demos.skill.path] = demos.skill.source
 for (const s of examples) {
   if (s.path === 'compiler/processes.ebo')
     s.note =

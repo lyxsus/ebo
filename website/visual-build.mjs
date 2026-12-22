@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { files } from './catalog.mjs'
 import { execute } from './probe.mjs'
 import { scenes, visualExample } from './visual-programs.mjs'
@@ -10,9 +11,10 @@ export async function evaluateScenes() {
   for (const [key, scene] of Object.entries(scenes)) {
     data[key] = []
     for (let i = 0; i < scene.count; i++) {
-      const r = await execute(visualExample(key, i, files))
+      const program = visualExample(key, i, files)
+      const r = await execute(program)
       assert(!r.trap && !r.error, key + '/' + i + ': ' + (r.trap || r.error))
-      const value = scene.read(r, r.json?.values)
+      const value = scene.read(r, r.json?.values, program)
       assert(value != null, key + '/' + i)
       data[key].push(value)
     }
@@ -78,6 +80,46 @@ export async function evaluateScenes() {
   data.code.forEach(([value, n, p], i) => {
     assert.equal(value, i === 4)
     assert(n > 0 && p > 0)
+  })
+  data.byte.forEach(([cells, packed], i) => {
+    assert.deepEqual(cells, [i % 4, 1, 2, i >> 2])
+    assert.equal(packed, ((i % 4) + 36 + 64 * (i >> 2)).toString(16))
+  })
+  const input = JSON.parse(files['controller.json'])
+  const { rows } = JSON.parse(readFileSync('../crates/ebo-cli/tests/fixtures/e183/kernel.json'))
+  assert.equal(input.events.length, data.trace.length)
+  data.trace.forEach(([event, prior, next], i) => {
+    assert.equal(event, input.events[i])
+    assert.deepEqual(prior, i ? data.trace[i - 1][2] : [input.state, input.payload])
+    assert.deepEqual(next[0], rows[prior[0][0] * 16 + prior[0][1] * 4 + event].next)
+    assert.equal(next[1].length, 16)
+  })
+  assert.deepEqual(data.toggle, [
+    ['on', 2, '09'],
+    ['off', 1, '09'],
+    ['off', 1, '09'],
+    ['on', 1, '09'],
+  ])
+  data.route.forEach(([indices, result], i) => {
+    const expected = [
+      [2, 0, 3, 1],
+      [0, 0, 2, 3],
+      [3, 0, 0, 2],
+    ][i]
+    assert.deepEqual(indices, expected)
+    assert.deepEqual(
+      result,
+      expected.map((j) => 10 * (j + 1)),
+    )
+  })
+  data.budget.forEach(([choice, stats], i) => {
+    const uses = 1 + (i % 8)
+    assert.equal(choice, i > 8 ? 'direct' : 'sequential')
+    assert.deepEqual(stats, [
+      [4096 * uses, 32, true],
+      [4096 + 1024 * uses, 544, i >= 8],
+      [4096 + 1088 * uses, 592, false],
+    ])
   })
   console.log(Object.values(data).flat().length + ' visual states evaluated and checked')
   return data

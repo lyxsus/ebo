@@ -380,6 +380,155 @@ export const pictures = {
         '.',
     }
   },
+  byte(i, [cells, hex]) {
+    const controls = slide('First cell', i % 4, 0, 3) + slide('Last cell', i >> 2, 0, 3, 4)
+    const svg = map(4, (j) => {
+      const x = 49 + j * 94,
+        y = 331 - j * 94
+      return (
+        path(`M${x} 40 C${x} 90 ${y} 77 ${y} 124`, true, cols[j]) +
+        text(x, 13, 'cell ' + j, 'tiny') +
+        chip(x, 39, String(cells[j]), cols[j], 53) +
+        box(y, 140, 84, 37, cols[j]) +
+        text(y, 145, cells[j].toString(2).padStart(2, '0'), 'ink') +
+        text(y, 181, 'bits ' + (2 * j + 1) + '–' + 2 * j, 'tiny')
+      )
+    })
+    return {
+      controls,
+      svg,
+      result: '0x' + hex + ' · ' + parseInt(hex, 16) + ' in decimal',
+      caption:
+        'Read the cells from left to right. The first two bits go on the right of the byte, so changing the first cell by one changes the byte by one. The last cell changes it by 64.',
+    }
+  },
+  trace(i, [event, [before, start], [after, end]]) {
+    const controls = slide('Step', i + 1, 1, 24)
+    const changed = end.filter((x, j) => x !== start[j]).length
+    const svg =
+      chip(57, 29, '[' + before.join(', ') + ']', 'lilac', 88) +
+      text(120, 33, '→') +
+      chip(190, 29, 'event ' + event, 'blue', 98) +
+      text(260, 33, '→') +
+      chip(323, 29, '[' + after.join(', ') + ']', 'peach', 88) +
+      text(190, 76, 'Payload before', 'small') +
+      map(16, (j) => {
+        const x = 17.5 + j * 23
+        const cell = (y, v, kind) =>
+          box(x, y, 20, 27, kind, 4) + text(x, y + 4, v, kind === 'soft' ? 'tiny' : 'ink tiny')
+        return (
+          line(x, 105, x, 154, end[j] !== start[j], 'peach') +
+          cell(101, start[j], 'soft') +
+          cell(156, end[j], start[j] !== end[j] ? 'peach' : 'soft')
+        )
+      }) +
+      text(190, 192, 'Payload after', 'small')
+    return {
+      controls,
+      svg,
+      result: 'Step ' + (i + 1) + ' of 24 · ' + many(changed, 'bit') + ' changed',
+      caption:
+        'Event ' +
+        event +
+        ' takes the state from [' +
+        before.join(', ') +
+        '] to [' +
+        after.join(', ') +
+        ']. Peach marks positions whose value changed. Equal bits can move without a visible change.',
+    }
+  },
+  toggle(i, [answer, witnesses, packed]) {
+    const controls =
+      options(['Off', 'On'], i & 1, (j) => (i & 2) + j) +
+      options(['Press', 'Hold'], i >> 1, (j) => (i & 1) + 2 * j)
+    const svg =
+      text(190, 17, 'Stored answers', 'small') +
+      text(150, 48, 'Press', 'small') +
+      text(270, 48, 'Hold', 'small') +
+      text(56, 86, 'Off') +
+      text(56, 129, 'On') +
+      map(4, (j) => {
+        const value = (parseInt(packed, 16) >> j) & 1
+        return chip(
+          150 + 120 * (j % 2),
+          81 + 43 * (j >> 1),
+          value ? '1 · on' : '0 · off',
+          j === (i >> 1) + 2 * (i & 1) ? 'peach' : 'soft',
+          110,
+        )
+      }) +
+      text(190, 180, '0x' + packed + '  →  ' + answer + '  →  ' + many(witnesses, 'source'))
+    return {
+      controls,
+      svg,
+      result: cap(answer) + ' · ' + (witnesses === 1 ? '1 witness' : '2 witnesses'),
+      caption:
+        witnesses === 2
+          ? 'Two independent records agree. One bit stores this answer. The source relation keeps both reasons.'
+          : 'The lookup uses one of four bits. Select Off and Press together to find two sources for a single answer.',
+    }
+  },
+  route(i, [indices, values]) {
+    const controls = options(['One pass', 'Two passes', 'Three passes'], i)
+    const x = (j) => 49 + 94 * j
+    const svg =
+      text(190, 15, 'Original values', 'small') +
+      map(4, (j) =>
+        path(
+          `M${x(indices[j])} 46 C${x(indices[j])} 102 ${x(j)} 80 ${x(j)} 138`,
+          true,
+          cols[indices[j]],
+        ),
+      ) +
+      map(
+        4,
+        (j) =>
+          chip(x(j), 43, String((j + 1) * 10), indices.includes(j) ? cols[j] : 'ghost', 71) +
+          chip(x(j), 142, String(values[j]), cols[indices[j]], 71),
+      ) +
+      text(190, 188, 'Take indices  [' + indices.join(', ') + ']', 'small')
+    return {
+      controls,
+      svg,
+      result: '[' + values.join(', ') + '] · both routes agree',
+      caption: i
+        ? 'Both branches from 10 read index zero. The lost 20 cannot be recovered from these four outputs.'
+        : 'Each input still has one destination. Add a second pass and look for the branch that splits.',
+    }
+  },
+  budget(i, [choice, stats]) {
+    const controls =
+      slide('Visits per case', (i % 8) + 1, 1, 8) +
+      options(['32 bytes', '544 bytes'], i >> 3, (j) => j * 8 + (i % 8))
+    const max = Math.max(...stats.map((a) => a[0]))
+    const svg =
+      text(190, 14, 'Estimated indexed reads', 'small') +
+      stats
+        .map(([reads, bytes, ok], j) => {
+          const y = 44 + j * 56,
+            w = (243 * reads) / max
+          const label = ['Sequential', 'Direct', 'Dictionary'][j]
+          const kind = !ok ? 'ghost' : label.toLowerCase() === choice ? 'peach' : 'soft'
+          return (
+            text(68, y, label, 'small') +
+            text(246, y, bytes + ' B' + (ok ? '' : ' · over budget'), 'tiny') +
+            box(22 + w / 2, y + 18, w, 12, kind, 4) +
+            text(327, y + 22, reads.toLocaleString('en-US'), 'small')
+          )
+        })
+        .join('')
+    return {
+      controls,
+      svg,
+      result: cap(choice) + ' dispatch · ' + (choice === 'direct' ? 544 : 32) + ' bytes',
+      caption:
+        i < 8
+          ? 'Only the sequential plan fits. Raising the budget makes shortcuts possible.'
+          : choice === 'direct'
+            ? 'The cost of building a shortcut is spread over several uses. Both plans still have to reproduce every step.'
+            : 'A single visit cannot repay the work of building the routes. Move to two visits and watch the decision change.',
+    }
+  },
   code(i, [value, n, p]) {
     const x = 3 + i
     const controls = slide('x', x, 3, 11)

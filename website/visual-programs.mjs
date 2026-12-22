@@ -19,6 +19,17 @@ export const policies = ['snapshot', 'insert', 'mutable']
 export const profiles = ['none', 'rdfsClosure', 'owlRL']
 export const modes = ['One paper', 'Allow different papers']
 const dataset = (source) => ({ mode: 'dataset', source })
+function replay(files, uses, bytes, length) {
+  const input = JSON.parse(files['controller.json'])
+  input.events = input.events.slice(0, length)
+  const source =
+    '{\n' +
+    Object.entries({ ...input, uses, bytes })
+      .map(([k, v]) => '  "' + k + '": ' + JSON.stringify(v).replaceAll(',', ', '))
+      .join(',\n') +
+    '\n}'
+  return { path: 'controller.json', mode: 'skill', source }
+}
 const subject = (name, field, values) => (values ? name + ' { ' + field + ' ' + values + ' }.' : '')
 function record(mask) {
   const types = list(fields.slice(0, 2), mask)
@@ -252,6 +263,88 @@ x = ${3 + i}.
 twice * 3 == 42.`,
     }),
     read: (r) => [r.value, r.instructions, r.steps],
+  },
+  byte: {
+    title: 'Four numbers in a byte',
+    guide: 'binary',
+    count: 16,
+    initial: 12,
+    hint: 'Each cell takes two bits. Change the first and last values.',
+    program: (i) => ({
+      source: `grid = UInt2[[${i % 4}, 1], [2, ${i >> 2}]].
+cells = toList(grid).
+packed = toHex(tensorBytes(grid)).`,
+    }),
+    read: (_, v) => [v.cells.flat(), v.packed],
+  },
+  trace: {
+    title: 'Inside a controller',
+    guide: 'skills',
+    count: 24,
+    initial: 0,
+    action: 'Edit replay',
+    hint: 'Step through a stream of events. Watch the state and the sixteen bits.',
+    program: (i, files) => replay(files, 8, 544, i + 1),
+    read: (r, _, program) => {
+      const { steps } = r.json.reference
+      const { events, state, payload } = JSON.parse(program.source)
+      return [events.at(-1), steps.at(-2) || [state, payload], steps.at(-1)]
+    },
+  },
+  toggle: {
+    title: 'A switch with evidence',
+    guide: 'packing',
+    count: 4,
+    initial: 0,
+    hint: 'Choose the initial state and a signal. How many records back the answer?',
+    program: (i, files) => {
+      const prior = i & 1 ? 'on' : 'off',
+        signal = i & 2 ? 'hold' : 'press'
+      const answer = i & 2 ? prior : i & 1 ? 'off' : 'on'
+      return {
+        path: 'binary/lookup.ebo',
+        source: files['binary/lookup.ebo']
+          .replace('lookup(table,[off,press])', `lookup(table,[${prior},${signal}])`)
+          .replace(
+            /why\(records,.*\)\./,
+            `why(records, before: ${prior}, event: ${signal}, after: ${answer}).`,
+          ),
+      }
+    },
+    read: (r, v) =>
+      v.checked && r.json.observations[0].present
+        ? [term(v.answer[0]), r.json.observations[0].witnesses.length, v.packed]
+        : null,
+  },
+  route: {
+    title: 'Three passes or one',
+    guide: 'packing',
+    count: 3,
+    initial: 0,
+    hint: 'Add one selection at a time. Which numbers reach the output?',
+    program: (i) => ({
+      source: `bank = UInt2[[2, 0, 3, 1], [1, 1, 0, 2], [3, 0, 1, 2]].
+x = [10, 20, 30, 40].
+route = discoverGather(bank, [${[0, 1, 2].slice(0, i + 1).join(', ')}]).
+indices = toList(route).
+result = x[route].
+original = x${['[bank[0]]', '[bank[1]]', '[bank[2]]'].slice(0, i + 1).join('')}.
+checked = result == original.`,
+    }),
+    read: (_, v) => (v.checked ? [v.indices, v.result] : null),
+  },
+  budget: {
+    title: 'Is a shortcut worth storing?',
+    guide: 'packing',
+    count: 16,
+    initial: 8,
+    action: 'Edit replay',
+    hint: 'Forecast visits per case and change the space available for shortcuts.',
+    program: (i, files) => replay(files, 1 + (i % 8), i < 8 ? 32 : 544),
+    read: (r) => [
+      r.json.plan.dispatch,
+      r.json.search.alternatives.map((a) => [a.indexedReads, a.payloadBytes, a.withinBudget]),
+    ],
   },
 }
 export const sceneNames = Object.keys(scenes)

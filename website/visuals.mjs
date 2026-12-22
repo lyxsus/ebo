@@ -20,7 +20,7 @@ export function visual(name, data, deck = false) {
     <div class="switcher">${selector}</div>
     <p class="question">${scene.hint}</p>
     <div class="figure">${figure(name, scene.initial, data)}</div>
-    <div class="viz-actions"><button data-reset>Reset ↺</button>${deck ? `<a class="lesson" href="${scene.guide}.html">Read guide</a>` : ''}<a class="open-state" href="playground.html#${sceneLink(name, scene.initial)}">Edit in Ebo ↗</a></div>
+    <div class="viz-actions"><button data-reset>Reset ↺</button>${deck ? `<a class="lesson" href="${scene.guide}.html">Read guide</a>` : ''}<a class="open-state" href="playground.html#${sceneLink(name, scene.initial)}">${scene.action || 'Edit in Ebo'} ↗</a></div>
   </section>`
 }
 
@@ -52,6 +52,7 @@ export function wireVisual(el, data) {
       select.value = name
       $('.question').textContent = scenes[name].hint
       $('.lesson').href = scenes[name].guide + '.html'
+      $('.open-state').textContent = (scenes[name].action || 'Edit in Ebo') + ' ↗'
     }
   }
   const choose = (key) => {

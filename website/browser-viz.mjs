@@ -35,5 +35,18 @@ export async function checkVisuals(p, base) {
   await p.goto(base + 'playground.html#viz/rank/2')
   await p.waitForFunction(() => document.querySelector('#result')?.textContent === 'Evaluated')
   assert.match(await p.innerText('#inspect'), /1 eligible/)
-  console.log('Diagram gallery, controls, reset and two state transfers passed')
+  await p.goto(base + 'visuals.html')
+  const budget = p.locator('[data-scene=budget]')
+  await budget.getByRole('slider').press('End')
+  assert.match(await budget.innerText(), /Direct dispatch · 544 bytes/)
+  await budget.getByText('32 bytes', { exact: true }).click()
+  assert.match(await budget.innerText(), /Sequential dispatch · 32 bytes/)
+  const trace = p.locator('[data-scene=trace]')
+  await trace.getByRole('slider').press('ArrowRight')
+  await trace.locator('.open-state').click()
+  await p.waitForFunction(
+    () => document.querySelector('#result')?.textContent === 'Replay verified',
+  )
+  assert.match(await p.innerText('#meta'), /^2 events/)
+  console.log('Diagram gallery, controls, reset, cost forecast and three state transfers passed')
 }
