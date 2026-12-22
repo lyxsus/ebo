@@ -40,7 +40,8 @@ pub(crate) fn builtin_signature(
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
         _ => {
-            return super::ad::signature(name, positional)
+            return super::training::signature(name, positional)
+                .or_else(|| super::ad::signature(name, positional))
                 .or_else(|| super::linalg::signature(name, positional))
                 .or_else(|| super::ordered::signature(name, positional))
                 .or_else(|| super::stream::signature(name, positional))
@@ -311,6 +312,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if super::training::signature(name, args.positional.len()).is_some() {
+            return self.training_builtin(env, node, name, args);
+        }
         if super::ad::signature(name, args.positional.len()).is_some() {
             return self.ad_builtin(env, node, name, args);
         }

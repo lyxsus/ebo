@@ -13,7 +13,7 @@ pub const MAX_BYTES: usize = 64 << 20;
 const PROFILE: &str = "ebo-session/1:cpu-checked";
 type Checked<T> = Result<T, String>;
 
-fn digest(x: &impl Serialize) -> Checked<String> {
+pub(super) fn digest(x: &impl Serialize) -> Checked<String> {
     let bytes = serde_json::to_vec(x).map_err(|e| e.to_string())?;
     if bytes.len() > MAX_BYTES {
         return Err("checkpoint exceeds 64 MiB".into());
@@ -22,7 +22,7 @@ fn digest(x: &impl Serialize) -> Checked<String> {
 }
 
 // Keep module sharing and import targets, but drop machine-local absolute paths.
-fn identity(program: &Program) -> Checked<String> {
+pub(super) fn identity(program: &Program) -> Checked<String> {
     let mut pins = Vec::new();
     for m in program.modules() {
         let mut edges: Vec<_> = m
@@ -246,13 +246,16 @@ impl Journal {
     }
 }
 
-fn wire(v: &Value) -> Checked<Json> {
+pub(super) fn wire(v: &Value) -> Checked<Json> {
     Ok(match v {
         Value::Labeled(x) => {
             json!({"tensor":wire(&Value::Dense(x.positional()?))?,"axes":wire(&x.axis_values())?})
         }
         Value::Axis(a) => {
             json!({"space":a.space(),"snapshot":a.snapshot(),"keys":a.keys().iter().map(|k|k.text()).collect::<Vec<_>>()})
+        }
+        Value::Optimizer(s) => {
+            json!({"optimizer":s.describe(),"checkpoint":s.checkpoint().base64()})
         }
         Value::Stream(s) => json!({"stream":s.id()}),
         Value::Integer(n) => json!(n),
@@ -410,7 +413,7 @@ impl Engine<'_> {
         if self.observations.is_none() {
             return Err(bad(self, "observe requires an explicit session"));
         }
-        if self.suspended > 0 || self.differentiating || self.tape.is_some() {
+        if self.suspended > 0 || self.differentiating || self.ad_depth > 0 {
             return Err(bad(
                 self,
                 "resolve the branch and acquire observations outside differentiation",

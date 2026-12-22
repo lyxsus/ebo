@@ -523,6 +523,9 @@ impl Checker<'_> {
                     "uniform" => "Distribution",
                     "normal" | "bernoulli" | "withAxes" | "positional" | "reorder"
                     | "appendRows" => "DenseTensor",
+                    "sgd" | "adamw" | "restoreTraining" => "Optimizer",
+                    "trainingCheckpoint" => "Bytes",
+                    "crossEntropy" => "Float",
                     "random" | "split" => "Stream",
                     "axesOf" | "shuffle" | "ordered" | "take" | "orderCapabilities" => "List",
                     "storageSlot" | "position" => "Int",

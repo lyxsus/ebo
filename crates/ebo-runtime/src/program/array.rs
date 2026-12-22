@@ -73,6 +73,20 @@ impl Layout {
         }
         Self::new(a.shape, a.axes, a.p)
     }
+    /// Unlike arithmetic broadcasting, a seed or parameter update
+    /// cannot acquire a new axis, even at extent one.
+    pub fn check_identity_axes(&self, target: &Self) -> Result<()> {
+        if self.axes.len() != target.axes.len()
+            || self
+                .axes
+                .iter()
+                .zip(&target.axes)
+                .any(|(a, b)| a.is_some() != b.is_some())
+        {
+            return Err("cannot silently align keyed and positional axes".into());
+        }
+        Ok(())
+    }
     pub fn route(&self, to: &Self) -> Result<Vec<usize>> {
         if self.rank() > to.rank() || self.p != to.p {
             return Err("incompatible layout".into());

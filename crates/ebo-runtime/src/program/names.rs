@@ -33,7 +33,13 @@ impl Engine<'_> {
         let parent = std::mem::take(&mut self.evidence);
         // A caller's request to trace must not change the cached definition.
         let demand = std::mem::take(&mut self.demand);
+        // A module binding is closed over its own lexical scope. In
+        // particular, a constant computed by gradient must not retain
+        // an unrelated caller's arena in the cross-call cache. Keep the
+        // effect guard (ad_depth) in force throughout initialization.
+        let tape = self.tape.take();
         let result = self.initialize(instance, id);
+        self.tape = tape;
         self.demand = demand;
         let evidence = std::mem::replace(&mut self.evidence, parent);
         self.active.pop();
@@ -196,6 +202,14 @@ impl Engine<'_> {
                 } => {
                     if name == key {
                         add(&mut out, value.as_ref().clone(), origin.clone());
+                    }
+                }
+                Value::Optimizer(s) => {
+                    if let Some(v) = s
+                        .member(name)
+                        .map_err(|e| self.error(env, node, "N004", e))?
+                    {
+                        add(&mut out, v, "optimizer".into());
                     }
                 }
                 Value::Stream(stream) => {
@@ -385,6 +399,7 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
         (Value::LookupTable(a), Value::LookupTable(b)) => Rc::ptr_eq(a, b),
         (Value::Dense(a), Value::Dense(b)) => a == b,
+        (Value::Optimizer(a), Value::Optimizer(b)) => Rc::ptr_eq(a, b),
         (Value::Stream(a), Value::Stream(b)) => a == b,
         (Value::Labeled(a), Value::Labeled(b)) => {
             a.axes() == b.axes()

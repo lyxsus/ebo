@@ -131,6 +131,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
             view
         }
         Value::Dense(t) => t.preview(16),
+        Value::Optimizer(s) => s.describe(),
         Value::Bytes(b) => b.preview(32),
         Value::Bool(b) => json!(b),
         Value::Integer(n) => json!(n),

@@ -174,6 +174,7 @@ impl Tape {
             if v.layout().shape != seed.layout().shape || v.layout().p != seed.layout().p {
                 return Err("derivative seed shape or dtype mismatch".into());
             }
+            seed.layout().check_identity_axes(&v.layout())?;
             accumulate(&mut d[v.id], seed.align(&v.layout())?)?;
         }
         for k in 0..n {

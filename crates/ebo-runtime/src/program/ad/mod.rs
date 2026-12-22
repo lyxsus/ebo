@@ -1,6 +1,8 @@
 //! Dense AD. Only the derivative call owns the arena. Parameter lists
 //! describe product spaces and keep each leaf's layout and precision.
 mod graph;
+mod loss;
+pub(super) use loss::loss;
 mod ops;
 mod propagate;
 use super::{
@@ -251,7 +253,9 @@ impl Engine<'_> {
         }
         let arg = input.build(&xs, true).map_err(|e| fault(self, e))?;
         self.tape = Some(tape.clone());
+        self.ad_depth += 1;
         let y = self.applied(env, node, f, arg);
+        self.ad_depth -= 1;
         self.tape = outer;
         let mut ys = vec![];
         let output =

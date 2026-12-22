@@ -23,6 +23,7 @@ pub use numeric::{Dual, Unary};
 mod queries;
 pub mod session;
 mod tensor;
+pub mod training;
 mod transformer;
 pub use transformer::{KvCache, quantize_rows};
 mod typing;
@@ -68,6 +69,7 @@ pub enum Value {
     Bytes(ebo_binary::Bytes),
     Dense(ebo_binary::Tensor),
     Stream(stream::Stream),
+    Optimizer(Rc<training::State>),
     Labeled(Rc<labeled::Labeled>),
     Integer(i64),
     Axis(Rc<crate::tensor::Axis>),
@@ -161,6 +163,7 @@ impl Value {
             Self::Bytes(_) => "bytes",
             Self::Dense(_) => "tensor",
             Self::Stream(_) => "random stream",
+            Self::Optimizer(_) => "optimizer",
             Self::Labeled(_) => "keyed tensor",
             Self::Integer(_) => "integer",
             Self::Axis(_) => "axis",
@@ -344,6 +347,7 @@ pub struct Engine<'p> {
     depth: usize,
     differentiating: bool,
     tape: Option<ad::Tape>,
+    ad_depth: usize,
     mapping_remaining: usize,
     scorer: Option<(crate::neural::Model, Option<crate::neural::Grant>)>,
     live_ranker: Option<crate::interactive::LiveRanker>,
@@ -375,6 +379,7 @@ impl<'p> Engine<'p> {
             depth: 0,
             differentiating: false,
             tape: None,
+            ad_depth: 0,
             mapping_remaining: neural::LIMIT,
             scorer: None,
             live_ranker: None,

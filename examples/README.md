@@ -30,6 +30,7 @@ Each example stands alone except for explicit dependencies. Several use the same
 - [Numerical linear algebra](training/solve.ebo) checks factor reconstruction and fits a singular system.
 - [Forward and reverse differentiation](training/gradients.ebo) checks a tied gather and the adjoint identity on a weight matrix and bias.
 - [Higher-order differentiation](training/higher.ebo) keeps a zero-valued adapter branch whose mixed derivative is nonzero.
+- [Training and checkpointed optimizers](training/fit.ebo) checks held-out loss and byte equality after a four-step restart.
 
 ## Binary values
 

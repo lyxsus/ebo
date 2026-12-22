@@ -1,6 +1,6 @@
 # Ebo implementation roadmap
 
-**M1 through M28 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
+**M1 through M29 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
 
 From the checkout, use `cargo run --locked -- run examples/review.ebo` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -44,6 +44,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M26 · Numerical linear algebra | [Guide](docs/numerical.md) · Precision-aware arrays, decompositions, rank and numerical solvers | Finite real CPU arrays with bounded work and an explicit cutoff |
 | M27 · Forward and reverse differentiation | [Guide](docs/autodiff.md) · Compute gradients, tangents and cotangents on dense or keyed tensors and parameter lists. | Bounded CPU traces, explicit seeds and supported smooth operations. |
 | M28 · Higher-order differentiation | [Guide](docs/higher.md) · Nest derivatives, solve differentiable systems and differentiate through optimization. | Finite smooth paths and bounded Jacobian blocks. |
+| M29 · Training and checkpointed optimizers | [Guide](docs/training.md) · Train parameter trees with stable categorical loss, SGD or AdamW and deterministic restart. | Bounded CPU updates, explicit model and data pins, immutable numerical state. |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -80,6 +81,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M26](#m26--numerical-linear-algebra) | M21, M25 | Precision-aware arrays, decompositions, rank and numerical solvers |
 | [M27](#m27--forward-and-reverse-differentiation) | M25, M26 | Compute gradients, tangents and cotangents on dense or keyed tensors and parameter lists. |
 | [M28](#m28--higher-order-differentiation) | M26, M27 | Nest derivatives, solve differentiable systems and differentiate through optimization. |
+| [M29](#m29--training-and-checkpointed-optimizers) | M24, M25, M27, M28 | Train parameter trees with stable categorical loss, SGD or AdamW and deterministic restart. |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -385,6 +387,10 @@ Check scatter accumulation for repeated indices, alignment of keyed cotangents, 
 ## M28 · Higher-order differentiation
 
 Verify captured variables and formal arguments independently. Compare Hessian actions to dense derivatives and unrolled learning-rate derivatives to PyTorch. Preserve linear-solve failure conditions. See the [guide](docs/higher.md) and [worked example](examples/training/higher.ebo).
+
+## M29 · Training and checkpointed optimizers
+
+Compare each update, parameter, gradient and moment with PyTorch. Restore in a fresh process, preserve the next draw, reject stale or malformed inputs, and retain immutable initial values. See the [guide](docs/training.md) and [worked example](examples/training/fit.ebo).
 
 ## Decisions to revisit
 

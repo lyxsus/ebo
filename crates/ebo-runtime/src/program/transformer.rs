@@ -640,7 +640,15 @@ impl Engine<'_> {
         }
         if name == "fold" {
             let f = xs.pop().unwrap();
-            let count = integer(&xs[1]).map_err(|e| self.error(env, node, "B002", e))?;
+            let dataset = matches!(xs.as_slice(), [Value::List(_), Value::Optimizer(_)]);
+            let count = if dataset {
+                let Value::List(values) = &xs[0] else {
+                    unreachable!()
+                };
+                values.len()
+            } else {
+                integer(&xs[1]).map_err(|e| self.error(env, node, "B002", e))?
+            };
             if count > 4096 || !matches!(f, Value::Function(..) | Value::Partial(_)) {
                 return Err(self.error(
                     env,
@@ -649,19 +657,21 @@ impl Engine<'_> {
                     "fold needs a binary function and at most 4096 steps",
                 ));
             }
-            let mut acc = xs.remove(0);
+            let mut acc = xs.remove(usize::from(dataset));
             let site = Args {
                 positional: args.positional[..2].to_vec(),
                 named: Default::default(),
             };
             for i in 0..count {
-                acc = self.invoke(
-                    env,
-                    node,
-                    f.clone(),
-                    &site,
-                    Some(vec![acc, Value::Integer(i as i64)]),
-                )?
+                let item = if dataset {
+                    let Value::List(values) = &xs[0] else {
+                        unreachable!()
+                    };
+                    values[i].clone()
+                } else {
+                    Value::Integer(i as i64)
+                };
+                acc = self.invoke(env, node, f.clone(), &site, Some(vec![acc, item]))?
             }
             return Ok(acc);
         }

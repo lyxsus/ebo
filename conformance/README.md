@@ -427,3 +427,9 @@ uv run --locked --group inference python -m conformance.compare_autodiff target/
 ```sh
 uv run --locked --group inference python -m conformance.compare_higher target/debug/ebo
 ```
+
+[Training](../docs/training.md) compares each step of Float32 and Float64 SGD and AdamW on CPU.
+
+```sh
+uv run --locked --group inference python -m conformance.compare_training target/debug/ebo
+```
