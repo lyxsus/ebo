@@ -17,6 +17,23 @@ fn result(root: &Path, source: &str) -> Value {
     output["values"]["result"].clone()
 }
 #[test]
+fn comprehension_names_shadow_the_default_vocabulary() {
+    let t = tempdir().unwrap();
+    let d = t.path();
+    let open = "...std::prelude. :: = <urn:x:>. f(n: Int) = n + 1. ";
+    let source = |body: &str| format!("{open}result = {body}.");
+    assert_eq!(
+        result(
+            d,
+            &source("[f(q) + r for q in [1, 2] for r in [q] if f(q) > r]")
+        ),
+        json!([3, 5])
+    );
+    // The first source is outside the scope of q, so q is still an IRI there.
+    let file = put(d, "outer.ebo", &source("[q for q in [f(q)]]"));
+    assert!(!invoke(d, &file, &["typecheck"]).status.success());
+}
+#[test]
 fn records_are_keyed_and_tuples_are_positional() {
     let t = tempdir().unwrap();
     let d = t.path();

@@ -4,15 +4,15 @@ Hum a few notes to a server and it names the melody. The key does not matter
 and a wrong note is fine.
 
 ```sh
-curl --noproxy '*' http://127.0.0.1:8080/tune/E-E-F-G-G-F-E-D
+curl --noproxy '*' http://127.0.0.1:8080/tune/A-A-Bb-C-C-Bb-A-G
 ```
 
 ```json
-{"device":"metal","endMs":941,"matched":8,"notes":8,"semitones":0,"startMs":873,"tune":"Ode to Joy","worker":2}
+{"device":"cpu","endMs":602,"matched":8,"notes":8,"semitones":5,"startMs":528,"tune":"Ode to Joy","worker":2}
 ```
 
 Each request runs on its own worker, up to eight at a time. The CPU reads the
-notes and the songbook. The GPU then compares the phrase with every place in
+notes and the songbook. With `--metal`, the GPU then compares the phrase with every place in
 every song, in all twelve keys at once. The CPU picks the winner.
 
 ## The Ebo program
@@ -117,6 +117,9 @@ Try `"C-C-G-G-A-Bb-G"`. One note is wrong and Twinkle still wins with six of
 seven.
 
 ## Run the server
+
+> The overlap test has passed with CPU workers. The `--metal` route of this
+> example has not been run on a real GPU yet.
 
 On a Mac with Metal, start it from the repository root. It accepts 16
 connections and then exits.
