@@ -17,7 +17,7 @@ pub use numeric::{Dual, Unary};
 mod queries;
 mod tensor;
 mod transformer;
-pub use transformer::KvCache;
+pub use transformer::{KvCache, quantize_rows};
 mod typing;
 
 use crate::{

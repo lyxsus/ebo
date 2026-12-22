@@ -1,4 +1,4 @@
-//! CPU dense operations. Inputs may have compact storage. Computation and
+//! Native dense operations. Inputs may have compact storage. Computation and
 //! intermediate tensors use FP32, independently of keyed relation algebras.
 use super::{Engine, Env, Value, binary::integer, calls::Args};
 use crate::{
@@ -17,9 +17,8 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'stat
         "matmul" | "chunk" | "concatLast" => (2, &[]),
         "transpose" if n == 3 => (3, &[]),
         "arange" if n == 1 => (1, &[]),
-        "arange" | "repeatAxis" | "addmm" | "rmsNorm" | "fold" | "rope" | "causalAttention" => {
-            (3, &[])
-        }
+        "int8Linear" | "arange" | "repeatAxis" | "addmm" | "rmsNorm" | "fold" | "rope"
+        | "causalAttention" => (3, &[]),
         "cachedAttention" | "layerNorm" => (4, &[]),
         "cat" => (n.max(1), &[]),
         _ => return None,
@@ -348,6 +347,7 @@ fn rotary(mut x: Array, base: f32, start: usize) -> Result<Value> {
 
 fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
     match (name, xs) {
+        ("int8Linear", [x, Value::Dense(w), s]) => int8_linear(Array::read(x)?, w, Array::read(s)?),
         ("matmul", [_, _]) => arithmetic(&Op::Dot, xs, metal),
         ("addmm", [bias, x, w]) => arithmetic(
             &Op::Add,
@@ -881,4 +881,100 @@ fn dense_metal_matches_cpu() {
     for (x, y) in run(false).iter().zip(run(true)) {
         assert!((x - y).abs() < 0.00001)
     }
+}
+
+/// Symmetric per-output-channel quantization. The stored layout is [out, in].
+pub fn quantize_rows(weight: &Tensor, transpose: bool) -> Result<(Tensor, Tensor)> {
+    let mut a = Array::read(&Value::Dense(weight.clone()))?;
+    if a.shape.len() != 2 || a.data.iter().any(|v| !v.is_finite()) {
+        return Err("expected finite matrix".into());
+    }
+    if transpose {
+        a = a.transpose(0, 1)?
+    }
+    let mut bytes = Vec::with_capacity(a.data.len());
+    let mut scales = vec![];
+    for row in a.data.chunks(a.shape[1]) {
+        let peak = row.iter().map(|x| x.abs()).fold(0., f32::max);
+        let scale = if peak == 0. {
+            1.
+        } else {
+            (peak / 127.).max(f32::from_bits(1))
+        };
+        scales.push(Scalar::Float(scale.into()));
+        bytes.extend(
+            row.iter()
+                .map(|x| (x / scale).round().clamp(-127., 127.) as i8 as u8),
+        );
+    }
+    Ok((
+        Tensor::new("Int8".parse()?, a.shape, bytes.into())?,
+        Tensor::from_values("Float32".parse()?, vec![scales.len()], &scales)?,
+    ))
+}
+fn int8_linear(mut x: Array, w: &Tensor, s: Array) -> Result<Value> {
+    let &[out, k] = w.shape() else {
+        return Err("expected int8 matrix".into());
+    };
+    size(w.shape())?;
+    if w.dtype().to_string() != "Int8"
+        || x.last()? != k
+        || s.shape != [out]
+        || s.data.iter().any(|v| !v.is_finite() || *v <= 0.)
+    {
+        return Err("expected Int8[out,in] with positive row scales and matching input".into());
+    }
+    *x.shape.last_mut().unwrap() = out;
+    let mut data = vec![0.; size(&x.shape)?];
+    let bytes = w.bytes();
+    for (row, y) in x.data.chunks(k).zip(data.chunks_mut(out)) {
+        for ((z, col), scale) in y.iter_mut().zip(bytes.as_slice().chunks(k)).zip(&s.data) {
+            *z = row
+                .iter()
+                .zip(col)
+                .fold(0., |a, (v, b)| a + v * (*b as i8 as f32))
+                * scale;
+        }
+    }
+    Array {
+        data,
+        shape: x.shape,
+    }
+    .output()
+}
+#[test]
+fn int8_projection_roundtrip() {
+    let Value::Dense(w) = (Array {
+        shape: vec![2, 3],
+        data: vec![1., 0., -2., -1., 0., 1.],
+    })
+    .output()
+    .unwrap() else {
+        unreachable!()
+    };
+    let (q, s) = quantize_rows(&w, true).unwrap();
+    assert_eq!(q.bytes().as_slice().len(), 6);
+    let run = |scales| {
+        int8_linear(
+            Array {
+                shape: vec![1, 2],
+                data: vec![2., 1.],
+            },
+            &q,
+            scales,
+        )
+    };
+    let result = run(Array::read(&Value::Dense(s)).unwrap()).unwrap();
+    let y = Array::read(&result).unwrap();
+    assert_eq!(y.shape, [1, 3]);
+    for (v, e) in y.data.iter().zip([1., 0., -3.]) {
+        assert!((v - e).abs() < 0.01)
+    }
+    assert!(
+        run(Array {
+            shape: vec![3],
+            data: vec![0.; 3]
+        })
+        .is_err()
+    )
 }

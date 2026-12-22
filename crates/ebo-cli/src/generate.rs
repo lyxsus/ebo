@@ -243,3 +243,44 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     }
     crate::write_stdout(&format!("{report}\n"))
 }
+
+pub fn quantize(args: Vec<String>) -> Result<bool> {
+    let [input, output] = args.as_slice() else {
+        return Err(crate::USAGE.into());
+    };
+    let archive = Archive::decode(Bytes::snapshot(Path::new(input))?)?;
+    let mut tensors = archive.tensors().clone();
+    let mut count = 0;
+    for (key, t) in archive.tensors() {
+        let gpt = key.starts_with("h.")
+            && [
+                ".attn.c_attn.weight",
+                ".attn.c_proj.weight",
+                ".mlp.c_fc.weight",
+                ".mlp.c_proj.weight",
+            ]
+            .iter()
+            .any(|suffix| key.ends_with(suffix));
+        let qwen = key.starts_with("model.layers.") && key.ends_with("_proj.weight");
+        if gpt || qwen {
+            let (q, s) = ebo_runtime::program::quantize_rows(t, gpt)?;
+            if tensors.insert(format!("{key}.scale"), s).is_some() {
+                return Err("scale name collision".into());
+            }
+            tensors.insert(key.clone(), q);
+            count += 1
+        }
+    }
+    if count == 0 {
+        return Err("no GPT-2 or Qwen projections".into());
+    }
+    let bytes = Archive::encode(&tensors, archive.metadata().clone())?;
+    fs::File::create_new(output)
+        .and_then(|mut file| file.write_all(bytes.as_slice()))
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        json!({"quantized":count,"bytes":bytes.as_slice().len()})
+    );
+    Ok(true)
+}

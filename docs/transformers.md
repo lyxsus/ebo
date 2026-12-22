@@ -92,6 +92,26 @@ softmax, normalization and token handling. Device or dispatch failure stops
 generation. Transfers are synchronous and can dominate short sequences.
 The default is CPU. No speedup is assumed.
 
+### Weight-only Int8
+
+Convert a single GPT-2 or Qwen3 SafeTensors file into a new snapshot.
+The converter preserves embeddings, output head and normalization parameters.
+Projection weights use symmetric signed bytes in [output, input] order
+with one positive FP32 scale per output row. `int8Linear(x, w, scales)`
+reads the bytes directly on CPU and accumulates in FP32. Quantization is
+lossy and can change generated tokens. Conversion currently needs memory
+for the source, converted tensors and output archive.
+
+```sh
+out=$(mktemp -d target/int8.XXXXXX)
+cp "$GPT/config.json" "$GPT/tokenizer.json" "$out/"
+target/release/ebo quantize "$GPT/model.safetensors" "$out/model.safetensors"
+target/release/ebo generate examples/transformers/gpt2-int8.ebo "$out" --prompt "Hello" --steps 3 --kv-cache
+```
+
+For a single-file Qwen3 snapshot use the same procedure with `qwen3-int8.ebo`.
+Sharded index rewriting is unsupported.
+
 ## Python reference runner
 
 The [Python tensor runner](../tensor_run.py) parses the same model source
