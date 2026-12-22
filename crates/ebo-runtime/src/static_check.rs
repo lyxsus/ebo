@@ -514,7 +514,11 @@ impl Checker<'_> {
                     "match" | "intersectAll" => "Rows",
                     "checkTypes" if n.children().count() == 3 => "Rows",
                     "checkTypes" => "Check",
-                    "map" | "scatterAdd" => "List",
+                    "scatterAdd" => n
+                        .children()
+                        .nth(1)
+                        .map_or(UNKNOWN, |x| self.kind(m, &x, args)),
+                    "map" | "valueAndGrad" => "List",
                     "uniform" if n.children().count() == 3 => "DenseTensor",
                     "uniform" => "Distribution",
                     "normal" | "bernoulli" | "withAxes" | "positional" | "reorder"
@@ -523,9 +527,19 @@ impl Checker<'_> {
                     "axesOf" | "shuffle" | "ordered" | "take" | "orderCapabilities" => "List",
                     "storageSlot" | "position" => "Int",
                     "reduceSum" => "Float",
+                    "gradient" if n.children().count() == 3 => n
+                        .children()
+                        .nth(2)
+                        .map_or(UNKNOWN, |x| self.kind(m, &x, args)),
                     "gradient" => "Function",
                     "checkTraining" => "TrainingCheck",
-                    "exp" | "log" => "Float",
+                    "exp" | "log" | "relu" | "sigmoid" | "tanh" | "erf" => {
+                        match n.children().nth(1).map(|x| self.kind(m, &x, args)) {
+                            Some("DenseTensor") => "DenseTensor",
+                            Some(UNKNOWN) => UNKNOWN,
+                            _ => "Float",
+                        }
+                    }
                     "shard" | "topByScore" => "Shard",
                     "project" => n
                         .children()
@@ -1033,7 +1047,8 @@ impl Checker<'_> {
             "byteLength" | "slice" | "toList" => &[&["DenseTensor", "Bytes"]],
             "base64" | "hex" | "tensor" => &[&["String"]],
             "toHex" | "toBase64" => &[&["Bytes"]],
-            "scatterAdd" | "shard" => &[&["List"], &["List"]],
+            "scatterAdd" => &[&["List", "DenseTensor"], &["List", "DenseTensor"]],
+            "shard" => &[&["List"], &["List"]],
             "inverse" => &[&["Matrix"]],
             "inner" => &[&["Vector"], &["Vector"]],
             "pullback" => &[&["Matrix"], &["Vector"]],

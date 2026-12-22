@@ -1,6 +1,6 @@
 # Ebo implementation roadmap
 
-**M1 through M26 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
+**M1 through M27 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
 
 From the checkout, use `cargo run --locked -- run examples/review.ebo` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -42,6 +42,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M24 · Resumable evaluation | [Guide](docs/sessions.md) · Typed observations, immutable checkpoints and replay | Offline, checked CPU evaluation with deterministic recomputation |
 | M25 · Deterministic relations and keyed tensors | [Guide](docs/order.md) · Canonical enumeration, stable keys, reproducible streams and numerical reductions | Finite orderable inputs and CPU reference kernels |
 | M26 · Numerical linear algebra | [Guide](docs/numerical.md) · Precision-aware arrays, decompositions, rank and numerical solvers | Finite real CPU arrays with bounded work and an explicit cutoff |
+| M27 · Forward and reverse differentiation | [Guide](docs/autodiff.md) · Compute gradients, tangents and cotangents on dense or keyed tensors and parameter lists. | Bounded CPU traces, explicit seeds and supported smooth operations. |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -76,6 +77,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M24](#m24--resumable-evaluation) | M4, M6, M21 | Typed observations, immutable checkpoints and replay |
 | [M25](#m25--deterministic-relations-and-keyed-tensors) | M6, M7, M21, M24 | Canonical enumeration, stable keys, reproducible streams and numerical reductions |
 | [M26](#m26--numerical-linear-algebra) | M21, M25 | Precision-aware arrays, decompositions, rank and numerical solvers |
+| [M27](#m27--forward-and-reverse-differentiation) | M25, M26 | Compute gradients, tangents and cotangents on dense or keyed tensors and parameter lists. |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -373,6 +375,10 @@ Keep occurrence order, logical keys and physical slots separate. Check closed mi
 ## M26 · Numerical linear algebra
 
 Expose rank, conditioning and residuals. Verify singular factors before reuse. Compare dense operations and minimum-norm solutions to NumPy in both precisions. See the [guide](docs/numerical.md) and [worked example](examples/training/solve.ebo).
+
+## M27 · Forward and reverse differentiation
+
+Check scatter accumulation for repeated indices, alignment of keyed cotangents, inactive inputs, seed shapes, singular derivatives and independent directional differences. Compare both directions with PyTorch on composed operations. See the [guide](docs/autodiff.md) and [worked example](examples/training/gradients.ebo).
 
 ## Decisions to revisit
 

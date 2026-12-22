@@ -410,7 +410,7 @@ impl Engine<'_> {
         if self.observations.is_none() {
             return Err(bad(self, "observe requires an explicit session"));
         }
-        if self.suspended > 0 || self.differentiating {
+        if self.suspended > 0 || self.differentiating || self.tape.is_some() {
             return Err(bad(
                 self,
                 "resolve the branch and acquire observations outside differentiation",

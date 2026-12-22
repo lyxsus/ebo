@@ -2,7 +2,7 @@
 use super::{Dual, Engine, Env, Unary, Value, calls::Args, numeric::floating, tensor};
 use crate::{
     exact::{Atom, Op},
-    tensor::{Float, Precision},
+    tensor::Precision,
 };
 use ebo_modules::Result;
 use ebo_syntax::Node;
@@ -64,7 +64,7 @@ fn callable(v: &Value) -> bool {
     )
 }
 impl Engine<'_> {
-    fn applied(&mut self, env: &Env, site: &Node, f: &Value, x: Value) -> Result<Value> {
+    pub(super) fn applied(&mut self, env: &Env, site: &Node, f: &Value, x: Value) -> Result<Value> {
         let args = Args {
             positional: vec![site.clone()],
             named: BTreeMap::new(),
@@ -80,6 +80,19 @@ impl Engine<'_> {
         input: Value,
     ) -> Result<Value> {
         match target {
+            Value::Unary(f)
+                if matches!(
+                    input,
+                    Value::Tracked(_) | Value::Dense(_) | Value::Labeled(_)
+                ) =>
+            {
+                let name = match f {
+                    Unary::Exp => "exp",
+                    Unary::Log => "log",
+                    Unary::StopGradient => "stopGradient",
+                };
+                super::ad::apply(name, &[input]).map_err(|e| self.error(env, node, "N003", e))
+            }
             Value::Unary(f) => f.apply(&input).map_err(|e| self.fault(env, node, e)),
             Value::Lambda(f) => {
                 let mut frame = f.frame.clone();
@@ -88,12 +101,7 @@ impl Engine<'_> {
                     .insert(f.syntax.first_token().unwrap().text().into(), input);
                 self.eval(&frame, &f.syntax.first_child().unwrap())
             }
-            Value::Gradient(f) => {
-                let (_, derivative) = self.differentiate(env, node, f, input)?;
-                Float::new(Precision::Float64, derivative)
-                    .map(Value::Float)
-                    .map_err(|e| self.fault(env, node, e))
-            }
+            Value::Gradient(f) => self.differentiate_array(env, node, "gradient", f, &input, None),
             _ => Err(self.error(env, node, "N003", "expected a unary callable")),
         }
     }
@@ -255,6 +263,25 @@ impl Engine<'_> {
             .iter()
             .map(|v| self.eval(env, v))
             .collect::<Result<Vec<_>>>()?;
+        let dense = matches!(values.first(), Some(Value::Dense(_) | Value::Labeled(_)));
+        if name == "scatterAdd" && (dense || super::ad::tracked(&values)) {
+            let n = args
+                .named
+                .get("size")
+                .ok_or_else(|| self.error(env, node, "N003", "scatterAdd requires size"))?;
+            let mut expanded = values;
+            expanded.push(self.eval(env, n)?);
+            return super::ad::apply(name, &expanded).map_err(|e| self.error(env, node, "N003", e));
+        }
+        if (super::ad::tracked(&values)
+            && matches!(
+                name,
+                "exp" | "log" | "sum" | "mean" | "gather" | "stopGradient"
+            ))
+            || (dense && matches!(name, "exp" | "log" | "stopGradient"))
+        {
+            return super::ad::apply(name, &values).map_err(|e| self.error(env, node, "N003", e));
+        }
         let error = |s: &str| self.error(env, node, "N001", s);
         let index = |v: &Value| {
             let n =

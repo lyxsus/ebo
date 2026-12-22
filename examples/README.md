@@ -28,6 +28,7 @@ Each example stands alone except for explicit dependencies. Several use the same
 - [Resumable evaluation](training/session.ebo) asks for a tensor and a label in two separate requests.
 - [Deterministic relations and keyed tensors](training/keys.ebo) aligns permuted features and keeps a keyed initialization stable when Ada arrives.
 - [Numerical linear algebra](training/solve.ebo) checks factor reconstruction and fits a singular system.
+- [Forward and reverse differentiation](training/gradients.ebo) checks a tied gather and the adjoint identity on a weight matrix and bias.
 
 ## Binary values
 

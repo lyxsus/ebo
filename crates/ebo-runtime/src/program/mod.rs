@@ -1,5 +1,6 @@
 //! Demand-driven evaluation of linked modules. A session owns its instances,
 //! lexical environments and graph revisions. Only the entry has observations.
+pub mod ad;
 mod array;
 pub(crate) mod binary;
 mod calls;
@@ -78,6 +79,7 @@ pub enum Value {
     Frame(Rc<crate::neural::Frame>),
     Backward(Rc<crate::neural::Backward>),
     Dual(Dual),
+    Tracked(ad::Var),
     Unary(Unary),
     Lambda(Rc<Lambda>),
     Gradient(Rc<Value>),
@@ -169,6 +171,8 @@ impl Value {
             Self::Frame(_) => "neural frame",
             Self::Backward(_) => "frame pullback",
             Self::Dual(_) => "dual number",
+            Self::Tracked(x) if x.layout().rank() == 0 => "floating scalar",
+            Self::Tracked(_) => "tensor",
             Self::Unary(_) | Self::Lambda(_) | Self::Gradient(_) => "function",
             Self::Distribution(_) => "distribution",
             Self::Shard(_) => "scored shard",
@@ -338,6 +342,7 @@ pub struct Engine<'p> {
     next_check: usize,
     depth: usize,
     differentiating: bool,
+    tape: Option<ad::Tape>,
     mapping_remaining: usize,
     scorer: Option<(crate::neural::Model, Option<crate::neural::Grant>)>,
     live_ranker: Option<crate::interactive::LiveRanker>,
@@ -368,6 +373,7 @@ impl<'p> Engine<'p> {
             next_check: 0,
             depth: 0,
             differentiating: false,
+            tape: None,
             mapping_remaining: neural::LIMIT,
             scorer: None,
             live_ranker: None,

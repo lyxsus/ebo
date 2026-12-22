@@ -141,6 +141,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
             json!({"kind":"pullback","features":g.features.header(),"parameters":g.parameters.header(),"pooled":g.pooled})
         }
         Value::Float(x) => json!(x.value()),
+        Value::Tracked(x) => json_value(&x.primal().expect("validated array")),
         Value::Dual(d) => json!({"primal":d.primal(),"derivative":d.derivative()}),
         Value::Unary(op) => json!({"kind":"function","native":format!("{op:?}")}),
         Value::Lambda(_) => json!({"kind":"lambda"}),

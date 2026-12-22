@@ -1,0 +1,241 @@
+//! A local acyclic graph of typed array operations. Edges are arena indices.
+//! Derivatives append ordinary nodes so a surrounding derivative can see them.
+use super::super::{
+    Value,
+    array::{self, Array, Layout, Product, Result},
+};
+use crate::{exact::Op, tensor::Precision};
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Clone, Default)]
+pub(in crate::program) struct Tape(Rc<RefCell<Arena>>);
+#[derive(Default)]
+struct Arena {
+    cells: usize,
+    nodes: Vec<(Array, Rule)>,
+}
+#[derive(Clone)]
+pub struct Var {
+    pub(super) tape: Tape,
+    pub(super) id: usize,
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Unary {
+    Neg,
+    Exp,
+    Log,
+    Sqrt,
+    Sin,
+    Cos,
+    Tanh,
+    Erf,
+    Sigmoid,
+    Relu,
+}
+#[derive(Clone)]
+pub(super) enum Rule {
+    Leaf,
+    Alias(usize),
+    Route {
+        parent: usize,
+        ids: Rc<[usize]>,
+        scatter: bool,
+    },
+    Unary(usize, Unary),
+    Binary(usize, usize, Op),
+    Matmul(usize, usize),
+}
+impl Rule {
+    pub fn parents(&self) -> Vec<usize> {
+        match *self {
+            Self::Leaf => vec![],
+            Self::Alias(a) | Self::Unary(a, _) | Self::Route { parent: a, .. } => vec![a],
+            Self::Binary(a, b, _) | Self::Matmul(a, b) => vec![a, b],
+        }
+    }
+}
+
+impl Tape {
+    pub fn len(&self) -> usize {
+        self.0.borrow().nodes.len()
+    }
+    pub fn get(&self, id: usize) -> Var {
+        Var {
+            tape: self.clone(),
+            id,
+        }
+    }
+    pub fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+    fn push(&self, x: Array, rule: Rule) -> Result<Var> {
+        let mut t = self.0.borrow_mut();
+        let extra = match &rule {
+            Rule::Route { ids, .. } => ids.len(),
+            _ => 0,
+        };
+        if t.nodes.len() >= 65_536 || t.cells + x.data.len() + extra > 1 << 24 {
+            return Err("differentiation tape budget exceeded".into());
+        }
+        t.cells += x.data.len() + extra;
+        let id = t.nodes.len();
+        t.nodes.push((x, rule));
+        Ok(self.get(id))
+    }
+    pub fn literal(&self, array: Array) -> Result<Var> {
+        self.push(array, Rule::Leaf)
+    }
+    pub fn read(&self, v: &Value, p: Precision) -> Result<Var> {
+        if let Value::Tracked(x) = v {
+            if !self.same(&x.tape) {
+                return Err("differentiation scope mismatch".into());
+            }
+            Ok(x.clone())
+        } else {
+            // A typed scalar is already rounded. Only untyped numeric
+            // constants inherit the precision of the surrounding expression.
+            let p = if let Value::Float(f) = v {
+                f.precision()
+            } else {
+                p
+            };
+            self.literal(Array::read(v, p)?)
+        }
+    }
+    pub fn scalar(&self, p: Precision, v: f64) -> Result<Var> {
+        self.literal(Array::new(Layout::plain(vec![], p)?, vec![v])?)
+    }
+}
+
+impl Var {
+    pub(super) fn rule(&self) -> Rule {
+        self.tape.0.borrow().nodes[self.id].1.clone()
+    }
+    pub(super) fn array(&self) -> Array {
+        self.tape.0.borrow().nodes[self.id].0.clone()
+    }
+    pub(in crate::program) fn layout(&self) -> Layout {
+        self.array().layout
+    }
+    pub fn primal(&self) -> Result<Value> {
+        self.array().value()
+    }
+    pub(super) fn alias(&self) -> Result<Self> {
+        self.tape.push(self.array(), Rule::Alias(self.id))
+    }
+    pub(super) fn scalar(&self, v: f64) -> Result<Self> {
+        self.tape.scalar(self.layout().p, v)
+    }
+    pub(super) fn full(&self, v: f64) -> Result<Self> {
+        self.tape.literal(self.array().map(|_| v)?)
+    }
+    pub(super) fn route(&self, out: Layout, ids: Rc<[usize]>, scatter: bool) -> Result<Self> {
+        let a = self.array();
+        let x = if scatter {
+            if ids.len() != a.data.len() {
+                return Err("one scatter index required per incoming element".into());
+            }
+            let mut values = vec![0.; out.len()];
+            for (&i, &x) in ids.iter().zip(a.data.iter()) {
+                let at = values.get_mut(i).ok_or("scatter index out of bounds")?;
+                *at = out.p.round(*at + x)
+            }
+            Array::new(out, values)?
+        } else {
+            a.gather(out, &ids)?
+        };
+        self.tape.push(
+            x,
+            Rule::Route {
+                parent: self.id,
+                ids,
+                scatter,
+            },
+        )
+    }
+    pub(super) fn reindex(&self, out: Layout, ids: Vec<usize>) -> Result<Self> {
+        if self.layout() == out && ids.iter().copied().eq(0..out.len()) {
+            return Ok(self.clone());
+        }
+        self.route(out, ids.into(), false)
+    }
+    pub(super) fn reshape(&self, out: Layout) -> Result<Self> {
+        if self.layout().len() != out.len() {
+            return Err("reshape size mismatch".into());
+        }
+        let ids = (0..out.len()).collect();
+        self.reindex(out, ids)
+    }
+    pub(in crate::program) fn align(&self, out: &Layout) -> Result<Self> {
+        if self.layout() == *out {
+            return Ok(self.clone());
+        }
+        self.reindex(out.clone(), self.layout().route(out)?)
+    }
+    pub(super) fn transpose(&self, i: usize, j: usize) -> Result<Self> {
+        let (out, ids) = self.layout().transpose(i, j)?;
+        self.reindex(out, ids)
+    }
+    pub(super) fn t(&self) -> Result<Self> {
+        let r = self.layout().rank();
+        if r < 2 {
+            return Err("transpose needs two axes".into());
+        }
+        self.transpose(r - 2, r - 1)
+    }
+    pub(super) fn unary(&self, f: Unary) -> Result<Self> {
+        let a = self.array();
+        let x = a.map(|x| match f {
+            Unary::Neg => -x,
+            Unary::Exp => x.exp(),
+            Unary::Log => x.ln(),
+            Unary::Sqrt => x.sqrt(),
+            Unary::Sin => x.sin(),
+            Unary::Cos => x.cos(),
+            Unary::Tanh => x.tanh(),
+            Unary::Erf => libm::erf(x),
+            Unary::Sigmoid if x < 0. => x.exp() / (1. + x.exp()),
+            Unary::Sigmoid => 1. / (1. + (-x).exp()),
+            Unary::Relu => x.max(0.),
+        })?;
+        self.tape.push(x, Rule::Unary(self.id, f))
+    }
+    pub(super) fn binary(&self, rhs: &Self, op: Op) -> Result<Self> {
+        if !self.tape.same(&rhs.tape) {
+            return Err("differentiation scope mismatch".into());
+        }
+        let layout = self.layout().broadcast(&rhs.layout())?;
+        let (a, b) = (self.align(&layout)?, rhs.align(&layout)?);
+        let data = a.array().binary(&b.array(), &op)?;
+        self.tape.push(data, Rule::Binary(a.id, b.id, op))
+    }
+    pub(super) fn add(&self, b: &Self) -> Result<Self> {
+        self.binary(b, Op::Add)
+    }
+    pub(super) fn sub(&self, b: &Self) -> Result<Self> {
+        self.binary(b, Op::Sub)
+    }
+    pub(super) fn mul(&self, b: &Self) -> Result<Self> {
+        self.binary(b, Op::Mul)
+    }
+    pub(super) fn div(&self, b: &Self) -> Result<Self> {
+        self.binary(b, Op::Div)
+    }
+    pub(super) fn scale(&self, c: f64) -> Result<Self> {
+        self.mul(&self.scalar(c)?)
+    }
+    pub(super) fn product(&self, b: &Self) -> Result<Self> {
+        let plan = Product::new(&self.layout(), &b.layout())?;
+        let left = self.reindex(plan.a, plan.left)?;
+        let right = b.reindex(plan.b, plan.right)?;
+        let mut full = left.layout();
+        let r = full.rank() - 1;
+        full.shape[r] = right.layout().shape[r];
+        full.axes[r] = right.layout().axes[r].clone();
+        left.matmul(&right, full)?.reshape(plan.output)
+    }
+    pub(super) fn matmul(&self, b: &Self, out: Layout) -> Result<Self> {
+        let x = array::multiply(&self.array(), &b.array(), out)?;
+        self.tape.push(x, Rule::Matmul(self.id, b.id))
+    }
+}

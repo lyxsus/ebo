@@ -545,7 +545,11 @@ impl Engine<'_> {
         name: &str,
         args: &Args,
     ) -> ebo_modules::Result<Value> {
-        if self.fusion && name == "softmax" && args.positional[0].kind() == ebo_syntax::Kind::Call {
+        if self.fusion
+            && self.tape.is_none()
+            && name == "softmax"
+            && args.positional[0].kind() == ebo_syntax::Kind::Call
+        {
             let (head, inner) = self.arguments(env, &args.positional[0])?;
             if head.kind() == ebo_syntax::Kind::Reference
                 && head.text() == "causalMask"
@@ -574,6 +578,27 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if name != "fold"
+            && (super::ad::tracked(&xs)
+                || (xs.iter().any(super::array::reference)
+                    && matches!(
+                        name,
+                        "gelu"
+                            | "geluNew"
+                            | "rmsNorm"
+                            | "layerNorm"
+                            | "silu"
+                            | "meanLast"
+                            | "rsqrt"
+                            | "sin"
+                            | "cos"
+                            | "softmax"
+                            | "sqrt"
+                            | "addmm"
+                    )))
+        {
+            return super::ad::apply(name, &xs).map_err(|e| self.error(env, node, "N003", e));
+        }
         if name == "transpose" && super::array::reference(&xs[0]) {
             return super::linalg::transpose(&xs[0], Some((&xs[1], &xs[2])))
                 .map_err(|e| self.error(env, node, "A003", e));

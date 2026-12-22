@@ -128,7 +128,7 @@ fn read(v: &Value, dtype: Precision) -> Result<Dual> {
     }
 }
 pub(super) fn floating(v: &Value) -> bool {
-    matches!(v, Value::Float(_) | Value::Dual(_))
+    matches!(v, Value::Float(_) | Value::Dual(_) | Value::Tracked(_))
 }
 
 pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {

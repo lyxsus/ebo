@@ -220,6 +220,9 @@ pub(super) fn gather(x: &Value, route: &Value, axis: usize) -> Checked<Value> {
 }
 
 pub(super) fn index(x: &Value, key: &Value) -> Checked<Value> {
+    if let Value::Tracked(v) = x {
+        return super::ad::index(v, key);
+    }
     if let Value::Labeled(t) = x {
         return t.index(key);
     }
@@ -422,6 +425,9 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<Result<Vec<_>>>()?;
+        if super::ad::tracked(&xs) {
+            return super::ad::apply(name, &xs).map_err(|e| self.error(env, node, "N003", e));
+        }
         apply(name, &xs).map_err(|e| self.error(env, node, "B001", e))
     }
 }

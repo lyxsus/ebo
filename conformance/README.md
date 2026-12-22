@@ -410,3 +410,14 @@ including the scoring batches behind the live view. See the
 ```sh
 uv run --locked --group conformance python -m conformance.compare_device target/release/ebo
 ```
+
+## Numerical computing
+
+After `cargo build --locked -p ebo-cli`, check the CPU solvers against
+NumPy and compare both derivative directions against PyTorch. See
+[the solver guide](../docs/numerical.md) and [AD contract](../docs/autodiff.md).
+
+```sh
+uv run --locked --group binary python -m conformance.compare_numerical target/debug/ebo
+uv run --locked --group inference python -m conformance.compare_autodiff target/debug/ebo
+```

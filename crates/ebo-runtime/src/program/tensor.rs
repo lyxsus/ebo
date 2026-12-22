@@ -217,6 +217,9 @@ impl Engine<'_> {
                 pos.push(self.eval(env, arg)?);
             }
         }
+        if name == "transpose" && super::ad::tracked(&pos) {
+            return super::ad::apply(name, &pos).map_err(|e| self.error(env, node, "N003", e));
+        }
         if name == "transpose" && matches!(&pos[0], Value::Dense(_) | Value::Labeled(_)) {
             return super::linalg::transpose(&pos[0], None)
                 .map_err(|e| self.error(env, node, "A003", e));

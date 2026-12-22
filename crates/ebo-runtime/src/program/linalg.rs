@@ -309,6 +309,9 @@ impl Engine<'_> {
             .iter()
             .map(|v| self.eval(env, v))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if super::ad::tracked(&xs) {
+            return super::ad::apply(name, &xs).map_err(|e| self.error(env, node, "N003", e));
+        }
         let threshold = args
             .named
             .get("rcond")

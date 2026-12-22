@@ -168,6 +168,9 @@ impl Engine<'_> {
     }
 
     pub(super) fn math_op(&self, env: &Env, n: &Node, op: Op, values: &[Value]) -> Result<Value> {
+        if super::ad::tracked(values) {
+            return super::ad::arithmetic(op, values).map_err(|e| self.error(env, n, "N003", e));
+        }
         if super::array::use_reference(&op, values) {
             return super::array::arithmetic(&op, values)
                 .map_err(|e| self.error(env, n, "O003", e));
@@ -563,7 +566,8 @@ impl Engine<'_> {
                     && matches!(
                         values.first(),
                         Some(
-                            Value::Dense(_)
+                            Value::Tracked(_)
+                                | Value::Dense(_)
                                 | Value::Labeled(_)
                                 | Value::Bytes(_)
                                 | Value::Rows(_)

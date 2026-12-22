@@ -28,7 +28,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
     })
 }
 
-fn axis(v: &Value) -> Result<Rc<Axis>> {
+pub(super) fn axis(v: &Value) -> Result<Rc<Axis>> {
     let keys = match v {
         Value::Axis(a) => {
             a.keys().iter().try_for_each(ordered::stable)?;
@@ -222,6 +222,23 @@ pub(super) fn contract(
     dims: Vec<usize>,
     axes: Axes,
 ) -> Result<Value> {
+    if let Value::Tracked(x) = value {
+        let mut target = x.layout();
+        let name = match target.p {
+            Precision::Float32 => "Float32",
+            Precision::Float64 => "Float64",
+        };
+        if target.shape != dims || name != dtype.to_string() {
+            return Err("derivative tensor contract mismatch".into());
+        }
+        for (i, a) in axes.into_iter().enumerate() {
+            if a.is_some() {
+                permutation(&target.axes[i], &a)?;
+                target.axes[i] = a
+            }
+        }
+        return x.align(&target).map(Value::Tracked);
+    }
     if let Value::Labeled(x) = value {
         if x.dtype() != dtype || x.shape() != dims {
             return Err("keyed tensor contract mismatch".into());
@@ -344,6 +361,9 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if super::ad::tracked(&xs) {
+            return super::ad::apply(name, &xs).map_err(|e| self.error(env, node, "N003", e));
+        }
         apply(name, &xs).map_err(|e| self.error(env, node, "O003", e))
     }
 }

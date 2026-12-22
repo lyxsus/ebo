@@ -280,11 +280,9 @@ gradients. The local caller supplies the original inputs. No route is followed.
   per incoming scalar and an explicit `size`. A repeated index adds every
   contribution. `sum`, `mean`, `exp`, `log` and `dot` work on the supported
   scalar and list inputs. Mixing Float32 and Float64 requires a cast.
-- `gradient(f)` propagates one forward derivative through scalar operations
-  in Float64. Exact inputs are converted explicitly for this calculation.
-  Unsupported operators, nested differentiation, mixed floating dtypes and
-  a maximum with conflicting derivatives at a tie fail. `stopGradient` keeps
-  the primal and clears its derivative. `checkTraining(f,g,xs)` compares both
+- [`gradient(f)`](autodiff.md) now supports dense tensors, scalars and
+  parameter lists. `stopGradient` keeps the primal and clears its derivative.
+  The separate scalar dual-number path in `checkTraining(f,g,xs)` compares both
   observations on the supplied probes. It reports the first difference.
   A passing finite check never licenses a general rewrite.
 - `uniform` accepts a nonempty finite list with at most 4,096 outcomes.

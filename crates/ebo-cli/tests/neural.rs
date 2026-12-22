@@ -106,7 +106,6 @@ fn derivative_and_route_checks_apply_to_new_programs() {
         ("v=gradient(x=>max(x,0))(0).", "tie"),
         ("v=gradient(gradient(x=>x))(1).", "unsupported inputs"),
         ("v=gradient(x=>gradient(y=>x*y)(1))(1).", "nested gradients"),
-        ("v=gradient(x=>x)(Float32(1)).", "requires Float64"),
         ("v=gather([1],[1]).", "out of bounds"),
         (
             "v=gather([[scatterAdd([],[],size:1025)]],scatterAdd([],[],size:1025)).",

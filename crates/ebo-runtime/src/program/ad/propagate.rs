@@ -1,0 +1,177 @@
+//! Forward and transposed actions of the same local linear maps. A zero
+//! at this point does not prove that a derivative is identically zero.
+use super::super::array::Result;
+use super::graph::{Rule, Tape, Unary, Var};
+use crate::exact::Op;
+
+fn accumulate(slot: &mut Option<Var>, v: Var) -> Result<()> {
+    *slot = Some(match slot.take() {
+        Some(prev) => prev.add(&v)?,
+        None => v,
+    });
+    Ok(())
+}
+
+fn unary_partial(x: &Var, y: &Var, f: Unary) -> Result<Var> {
+    match f {
+        Unary::Neg => x.full(-1.),
+        Unary::Exp => Ok(y.clone()),
+        Unary::Log => x.scalar(1.)?.div(x),
+        Unary::Sqrt => x.scalar(0.5)?.div(y),
+        Unary::Sin => x.unary(Unary::Cos),
+        Unary::Cos => x.unary(Unary::Sin)?.unary(Unary::Neg),
+        Unary::Tanh => x.scalar(1.)?.sub(&y.mul(y)?),
+        Unary::Sigmoid => y.mul(&x.scalar(1.)?.sub(y)?),
+        Unary::Erf => x
+            .mul(x)?
+            .unary(Unary::Neg)?
+            .unary(Unary::Exp)?
+            .scale(2. / std::f64::consts::PI.sqrt()),
+        Unary::Relu => {
+            if x.array().data.contains(&0.) {
+                return Err("relu has no derivative at zero".into());
+            }
+            x.tape.literal(x.array().map(|v| f64::from(v > 0.))?)
+        }
+    }
+}
+
+fn pointwise(y: &Var, op: &Op, a: &Var, b: &Var, right: bool, g: &Var) -> Result<Var> {
+    match op {
+        Op::Add => Ok(g.clone()),
+        Op::Sub if right => g.unary(Unary::Neg),
+        Op::Sub => Ok(g.clone()),
+        Op::Mul => g.mul(if right { a } else { b }),
+        Op::Div if right => g.mul(y)?.div(b)?.unary(Unary::Neg),
+        Op::Div => g.div(b),
+        Op::Pow if right => g.mul(y)?.mul(&a.unary(Unary::Log)?),
+        Op::Pow => {
+            // Evaluating zero times 0^-1 is invalid even though the
+            // constant exponent zero has an everywhere constant primal.
+            if b.array().data.iter().all(|&v| v == 0.) {
+                return g.full(0.);
+            }
+            let exp = b.sub(&b.scalar(1.)?)?;
+            g.mul(b)?.mul(&a.binary(&exp, Op::Pow)?)
+        }
+        _ => Err("missing pointwise derivative".into()),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Mode {
+    Forward,
+    Reverse,
+}
+
+fn edge(y: &Var, rule: &Rule, index: usize, g: &Var, mode: Mode) -> Result<Var> {
+    let get = |id| y.tape.get(id);
+    let reverse = matches!(mode, Mode::Reverse);
+    match rule {
+        Rule::Leaf => unreachable!(),
+        Rule::Alias(_) => Ok(g.clone()),
+        Rule::Route {
+            parent,
+            ids,
+            scatter,
+        } => {
+            let out = if reverse {
+                get(*parent).layout()
+            } else {
+                y.layout()
+            };
+            g.route(out, ids.clone(), reverse ^ *scatter)
+        }
+        Rule::Unary(x, f) => g.mul(&unary_partial(&get(*x), y, *f)?),
+        Rule::Binary(a, b, op) => pointwise(y, op, &get(*a), &get(*b), index == 1, g),
+        Rule::Matmul(a, b) => {
+            let (a, b) = (get(*a), get(*b));
+            match (reverse, index) {
+                (false, 0) => g.matmul(&b, y.layout()),
+                (false, _) => a.matmul(g, y.layout()),
+                (true, 0) => g.matmul(&b.t()?, a.layout()),
+                (true, _) => a.t()?.matmul(g, b.layout()),
+            }
+        }
+    }
+}
+
+impl Tape {
+    /// Keep the slice both reachable from the inputs and needed by the
+    /// outputs. Inactive constants (e.g. integer powers) need no derivative.
+    pub(super) fn propagate(
+        &self,
+        x: &[Var],
+        y: &[Var],
+        seeds: &[Var],
+        mode: Mode,
+    ) -> Result<Vec<Var>> {
+        let n = self.len();
+        let mut input = vec![false; n];
+        let mut needed = vec![false; n];
+        for v in x {
+            input[v.id] = true
+        }
+        for v in y {
+            needed[v.id] = true
+        }
+        for i in (0..n).rev() {
+            if needed[i] && !input[i] {
+                for p in self.get(i).rule().parents() {
+                    needed[p] = true
+                }
+            }
+        }
+        let mut active = input.clone();
+        for i in 0..n {
+            if needed[i] && !input[i] {
+                active[i] = self.get(i).rule().parents().iter().any(|&j| active[j])
+            }
+        }
+        let (source, target) = match mode {
+            Mode::Forward => (x, y),
+            Mode::Reverse => (y, x),
+        };
+        if source.len() != seeds.len() {
+            return Err("derivative seed structure mismatch".into());
+        }
+        let mut d = vec![None; n];
+        for (v, seed) in source.iter().zip(seeds) {
+            if v.layout().shape != seed.layout().shape || v.layout().p != seed.layout().p {
+                return Err("derivative seed shape or dtype mismatch".into());
+            }
+            accumulate(&mut d[v.id], seed.align(&v.layout())?)?;
+        }
+        for k in 0..n {
+            let i = match mode {
+                Mode::Forward => k,
+                Mode::Reverse => n - 1 - k,
+            };
+            if !needed[i] || !active[i] || input[i] {
+                continue;
+            }
+            let z = self.get(i);
+            let rule = z.rule();
+            for (index, p) in rule.parents().into_iter().enumerate() {
+                if !active[p] {
+                    continue;
+                }
+                let (from, to) = match mode {
+                    Mode::Forward => (p, i),
+                    Mode::Reverse => (i, p),
+                };
+                if let Some(g) = d[from].as_ref() {
+                    let pushed = edge(&z, &rule, index, g, mode)?;
+                    accumulate(&mut d[to], pushed)?
+                }
+            }
+        }
+        target
+            .iter()
+            .map(|v| match &d[v.id] {
+                Some(g) => Ok(g.clone()),
+                None => v.full(0.),
+            })
+            .collect()
+    }
+}
