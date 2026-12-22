@@ -176,3 +176,33 @@ fn web_page() {
     assert!(result.contains("Inference"));
     worker.join().unwrap();
 }
+
+#[test]
+fn process_replay() {
+    let d = tempfile::tempdir().unwrap();
+    let a = d.path().join("a");
+    let b = d.path().join("b");
+    let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+    let f = "integration/platform/m52.ebo";
+    for path in [a, b] {
+        run(&["process", "start", f, path, "42"], true);
+    }
+    let log = run(&["process", "schedule", f, "3", a, b], true);
+    assert_eq!(log.matches("approved").count(), 2);
+    for (base, key, reply) in [
+        ("0", "approved", "true"),
+        ("1", "other", "true"),
+        ("1", "approved", "1"),
+    ] {
+        run(&["process", "reply", f, a, base, key, reply], false);
+    }
+    let done = run(&["process", "reply", f, a, "1", "approved", "true"], true);
+    assert!(done.contains("\"loans\":2"));
+    assert_eq!(done, run(&["process", "inspect", f, a], true));
+    run(&["process", "cancel", f, b, "1"], true);
+    run(&["process", "reply", f, b, "2", "approved", "true"], false);
+    run(
+        &["process", "inspect", "integration/platform/m51.ebo", a],
+        false,
+    );
+}

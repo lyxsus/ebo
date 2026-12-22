@@ -436,3 +436,5 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 - M50 — Query a pinned RDF snapshot. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m50.ebo).
 
 - M51 — Read a catalog through typed providers. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m51.ebo).
+
+- M52 — Resume a loan review. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m52.ebo).

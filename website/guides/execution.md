@@ -136,3 +136,18 @@ ebo io integration/platform/m51.ebo '"Dataset"' --grant Dataset catalog integrat
 `Read` returns text. `Dataset` checks data-only Ebo. `Lines` streams independent observations in order with a 1 MiB line limit. `Get` returns HTTP text and `Page` extracts CSS matches just like local `Html`. Both require a fixed HTTP(S) URL, reject redirects and never execute page scripts. Treat returned text as untrusted. Whole documents are bounded to 8 MiB. `Create` installs new text without overwriting an existing file. Creation precedes the continuation, so a continuation failure cannot undo it.
 
 Each output row contains the result of `resume(state, reply)` and an RDF receipt for the observed value. Ordinals identify rows within this invocation. Digests cover JSON values, and establish neither source authenticity nor future freshness.
+
+## Resume a loan review
+
+A process starts with an Ebo action. A scheduling round advances each yielded journal by one transition. `Ask` waits for a typed observation and preserves an explicit continuation. The loan count comes from an RDF pattern in the program.
+
+```sh
+ebo process start integration/platform/m52.ebo review.log 42
+ebo process schedule integration/platform/m52.ebo 3 review.log
+ebo process inspect integration/platform/m52.ebo review.log
+ebo process reply integration/platform/m52.ebo review.log 1 approved true
+```
+
+The approved result contains batch 42 and two loans. Try `cancel` with the current revision instead of replying. Cancellation is terminal. A second journal can join the same schedule by appending its path. Each log advances independently. Recovery replays the entire journal under the pinned module digests and appends one atomic redb record. No live grants survive. Protect journal access because replay checks consistency and the operator supplies observations.
+
+Programs expose `start(input)`, `advance(state)` and `resume(state, answer)`. Use portable JSON values and Bool, Int or String requests. Scheduling is cooperative with up to 4096 slots per invocation. A single step has an 8 MiB checkpoint limit. There is no rollback of external actions.
