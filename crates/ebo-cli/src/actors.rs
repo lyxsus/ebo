@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [file, handler, n, input] = args.as_slice() else {
-        return Err("actors FILE HANDLER WORKERS BATCH".into());
+        return Err(crate::USAGE.into());
     };
     let n = n.parse::<usize>().map_err(|_| "invalid workers")?;
     if !(1..=16).contains(&n) {

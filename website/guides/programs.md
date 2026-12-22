@@ -94,7 +94,7 @@ programs/confirm.ebo
 
 **Reply with `12` and then `true`.** The quote is nine items for $24.75. Return to the confirmation checkpoint and reply `false`. The alternative history ends at zero. No purchase or external call occurs.
 
-Run `ebo session start confirm.ebo result shop first.json` to capture the first request locally. The [session guide](sessions.html) covers replying, replaying and keeping a native process resident.
+Run `ebo app session start confirm.ebo result shop first.json` to capture the first request locally. The [session guide](sessions.html) covers replying, replaying and keeping a native process resident.
 
 ## Build something larger
 
@@ -107,20 +107,20 @@ Open [the single-file board](playground.html#scopes/board.ebo). Ada owns a three
 The [native board](https://github.com/lyxsus/ebo/tree/main/integration/board) splits assertions, code and tests into separate files. Start from the repository root with a fresh output path.
 
 ```sh
-ebo fetch --offline --locked integration/board/main.ebo
+ebo package fetch --offline --locked integration/board/main.ebo
 ebo test integration/board
 ebo doc integration/board/main.ebo --rdf
-ebo release integration/board board.json
-ebo invoke board.json workload '[["R1"]]'
+ebo package release integration/board board.json
+ebo package invoke board.json workload '[["R1"]]'
 ```
 
-`test DIR` discovers suites in `main.ebo` and immediate `tests/*.ebo` files. `release` runs those checks and writes the linked Ebo source bundle, its digest and an RDF interface graph. `invoke` checks the digest and regenerates the interface before executing. Keep the file private if it includes private source or RDF. The digest detects accidental changes. Verify the publisher independently.
+`test DIR` discovers suites in `main.ebo` and immediate `tests/*.ebo` files. `package release` runs those checks and writes the linked Ebo source bundle, its digest and an RDF interface graph. `invoke` checks the digest and regenerates the interface before executing. Keep the file private if it includes private source or RDF. The digest detects accidental changes. Verify the publisher independently.
 
 ### Replay a local change
 
 ```sh
-ebo state integration/board/main.ebo journal '{"id":"review","base":0,"event":{"actor":"ada","id":"R1"}}'
-ebo subscribe journal 0
+ebo app state integration/board/main.ebo journal '{"id":"review","base":0,"event":{"actor":"ada","id":"R1"}}'
+ebo app subscribe journal 0
 ```
 
 Repeat the first command to replay its receipt. Change the request ID while keeping base zero to trigger a stale revision. The local host trusts the supplied actor string. Use this example with trusted callers only.
@@ -131,22 +131,22 @@ Build the standalone runner on the host and for WASI Preview 1. Both read a chec
 
 ```sh
 out=$(mktemp -d)
-ebo release integration/board "$out/board.json"
+ebo package release integration/board "$out/board.json"
 cargo build --locked -p ebo-runtime --bin ebo-runner
 cargo build --locked -p ebo-runtime --bin ebo-runner --target wasm32-wasip1
 target/debug/ebo-runner cards '[]' < "$out/board.json" > "$out/native"
 node integration/board/wasi.mjs target/wasm32-wasip1/debug/ebo-runner.wasm cards '[]' < "$out/board.json" > "$out/wasi"
 diff "$out/native" "$out/wasi"
-ebo publish integration/board "$out/registry"
-ebo fetch --registry "$out/registry" --locked --offline integration/board-consumer/main.ebo
+ebo package publish integration/board "$out/registry"
+ebo package fetch --registry "$out/registry" --locked --offline integration/board-consumer/main.ebo
 ebo run --locked --offline --select afterReview integration/board-consumer/main.ebo
 ```
 
 The separate consumer imports `workload` from `packages::board`. After R1 closes, Ada has two points left and Bo has five.
 
-Both runners link embedded sources, recompute the digest and RDF interface of a release and evaluate offline. Source bundles also work. A digest alone does not authenticate a publisher. Local publication installs the manifest and reachable Ebo modules under `board/1.0.0` for `ebo fetch --registry`. It requires a self-contained project with main.ebo, passing tests and a fresh version.
+Both runners link embedded sources, recompute the digest and RDF interface of a release and evaluate offline. Source bundles also work. A digest alone does not authenticate a publisher. Local publication installs the manifest and reachable Ebo modules under `board/1.0.0` for `ebo package fetch --registry`. It requires a self-contained project with main.ebo, passing tests and a fresh version.
 
-Run `ebo serve integration/board/main.ebo "$out/journal" 8080 --users "$out/users.json"` with a private JSON object mapping independently generated random bearer tokens of at least 32 characters to board logins. Keep this file outside the published tree. All users can read the board. Supply `Authorization: Bearer TOKEN` on every request. Use a fresh journal for authenticated serving and restrict filesystem access. Reopening an authenticated journal for serving or edits requires the users file. The loopback server trusts the local operator.
+Run `ebo app serve integration/board/main.ebo "$out/journal" 8080 --users "$out/users.json"` with a private JSON object mapping independently generated random bearer tokens of at least 32 characters to board logins. Keep this file outside the published tree. All users can read the board. Supply `Authorization: Bearer TOKEN` on every request. Use a fresh journal for authenticated serving and restrict filesystem access. Reopening an authenticated journal for serving or edits requires the users file. The loopback server trusts the local operator.
 
 POST `{"id":"close","base":0,"event":{"id":"R1"}}` as Ada with JSON content type. The server adds the actor and scopes retries to that actor. Bo can then submit S1 at base 1 with his own close ID. A client-supplied actor fails. GET `/?from=1` returns up to 128 receipts starting at revision 1. Continue at the last revision plus one. The client can preserve selection by task ID while refreshing after a conflict.
 

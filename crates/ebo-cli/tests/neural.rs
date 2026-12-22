@@ -125,29 +125,34 @@ fn derivative_and_route_checks_apply_to_new_programs() {
 #[test]
 fn ipc_matches_in_process_and_the_raw_packet_has_strict_boundaries() {
     let dir = example("neural");
-    let packed = cmd(&dir, &["neural", "pack", "frame.ebo"], &[]);
+    let packed = cmd(&dir, &["model", "neural", "pack", "frame.ebo"], &[]);
     assert!(packed.status.success() && packed.stderr.is_empty());
     let bytes = packed.stdout;
     assert!(bytes.starts_with(b"EBO-NN1\n"));
     let info: Value =
-        serde_json::from_str(&success(cmd(&dir, &["neural", "inspect"], &bytes))).unwrap();
+        serde_json::from_str(&success(cmd(&dir, &["model", "neural", "inspect"], &bytes))).unwrap();
     assert_eq!(info["totalBytes"], bytes.len());
     assert_eq!(info["traffic"]["payloadBytes"], 32);
     let mut bad = bytes.clone();
     bad.push(0);
-    failure(cmd(&dir, &["neural", "inspect"], &bad), "trailing");
+    failure(cmd(&dir, &["model", "neural", "inspect"], &bad), "trailing");
     failure(
-        cmd(&dir, &["neural", "inspect"], &bytes[..bytes.len() - 1]),
+        cmd(
+            &dir,
+            &["model", "neural", "inspect"],
+            &bytes[..bytes.len() - 1],
+        ),
         "N005",
     );
     let mut results = vec![];
     for op in ["run", "exchange"] {
-        let out = request(&dir, &["neural", op, "scorer.json", "frame.ebo"]);
+        let out = request(&dir, &["model", "neural", op, "scorer.json", "frame.ebo"]);
         assert_eq!(out["backward"], Value::Null);
         assert_eq!(out["packets"].as_array().unwrap().len(), 2);
         let v = request(
             &dir,
             &[
+                "model",
                 "neural",
                 op,
                 "scorer.json",
@@ -189,6 +194,7 @@ fn ipc_matches_in_process_and_the_raw_packet_has_strict_boundaries() {
         cmd(
             &dir,
             &[
+                "model",
                 "neural",
                 "exchange",
                 "scorer.json",
@@ -202,7 +208,7 @@ fn ipc_matches_in_process_and_the_raw_packet_has_strict_boundaries() {
         ),
         "N004",
     );
-    let att = request(&dir, &["neural", "attention", "pool.json"]);
+    let att = request(&dir, &["model", "neural", "attention", "pool.json"]);
     assert_eq!(att["active"], 3);
     assert_eq!(att["gradients"][3]["logit"], 0.);
 }
@@ -212,7 +218,10 @@ fn proposal_is_inert_until_a_matching_approval_and_is_consumable_once() {
     let temp = tempdir().unwrap();
     let dir = temp.path();
     put(dir, "base.ebo", "<urn:initial> <urn:a> <urn:b>.");
-    let base = request(dir, &["store", "init", "journal", "base.ebo"]);
+    let base = request(
+        dir,
+        &["db", "commit", "--journal", "journal", "0", "base.ebo"],
+    );
     let snapshot = format!("urn:ebo:revision:{}", base["id"].as_str().unwrap());
     let src = fs::read_to_string(example("neural/frame.ebo"))
         .unwrap()
@@ -225,6 +234,7 @@ fn proposal_is_inert_until_a_matching_approval_and_is_consumable_once() {
     let p = request(
         dir,
         &[
+            "model",
             "neural",
             "propose",
             "model.json",
@@ -236,19 +246,24 @@ fn proposal_is_inert_until_a_matching_approval_and_is_consumable_once() {
         ],
     );
     let suggestion = put(dir, "proposal.ebo", p["ebo"].as_str().unwrap());
-    let evidence = success(invoke(dir, &suggestion, &["export", "--format", "trig"]));
+    let evidence = success(invoke(
+        dir,
+        &suggestion,
+        &["data", "export", "--format", "trig"],
+    ));
     assert!(evidence.contains("reifies"));
     assert!(
         !evidence
             .lines()
             .any(|l| l.starts_with(&format!("<{BO}> <{PRED}>")))
     );
-    assert_eq!(base, request(dir, &["store", "head", "journal"]));
+    assert_eq!(base, request(dir, &["db", "head", "journal"]));
     let id = p["id"].as_str().unwrap();
     let apply = |o: &str, hash: &str| {
         cmd(
             dir,
             &[
+                "model",
                 "neural",
                 "accept",
                 "journal",
@@ -265,14 +280,14 @@ fn proposal_is_inert_until_a_matching_approval_and_is_consumable_once() {
     };
     failure(apply(WEST, "unknown"), "N004");
     failure(apply("urn:other", id), "N004");
-    assert_eq!(base, request(dir, &["store", "head", "journal"]));
+    assert_eq!(base, request(dir, &["db", "head", "journal"]));
     let out: Value = serde_json::from_str(&success(apply(WEST, id))).unwrap();
     assert_eq!(out["sequence"], 1);
     assert_eq!(out["triples"], 2);
-    let accepted = success(cmd(dir, &["store", "show", "journal"], &[]));
+    let accepted = success(cmd(dir, &["db", "show", "journal"], &[]));
     assert!(accepted.contains(&format!("<{BO}> <{PRED}> <{WEST}>")));
     failure(apply(WEST, id), "stale");
-    assert_eq!(request(dir, &["store", "head", "journal"])["id"], out["id"]);
+    assert_eq!(request(dir, &["db", "head", "journal"])["id"], out["id"]);
 }
 
 #[test]

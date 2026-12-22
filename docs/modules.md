@@ -42,7 +42,7 @@ the [example project](../examples/ebo.json). The importing program supplies
 `q`. The library expands the predicates in its own vocabulary.
 
 - `check` parses a source without reading its dependencies.
-- `link` registers declarations and resolves static imports. It reports source
+- `package link` registers declarations and resolves static imports. It reports source
   locations, SHA-256 digests, exports and origins. `doc` prints a Markdown
   page from the same declarations and preceding `#` comments. Neither
   command loads query data or forces a value.
@@ -52,7 +52,7 @@ the [example project](../examples/ebo.json). The importing program supplies
   works too. Selection leaves unrelated entry expressions dormant.
 
 ```sh
-target/debug/ebo link --json examples/queries/shortlist.ebo
+target/debug/ebo package link --json examples/queries/shortlist.ebo
 target/debug/ebo doc examples/queries/library.ebo
 target/debug/ebo run examples/names/templates.ebo
 target/debug/ebo run --select same::Researcher examples/names/collisions.ebo
@@ -86,7 +86,7 @@ is independent of OWL equivalence. Property traversal uses an explicit
 ## Cycles and instances
 
 ```sh
-target/debug/ebo link examples/names/cycle-a.ebo
+target/debug/ebo package link examples/names/cycle-a.ebo
 target/debug/ebo run --select Fellow examples/names/cycle-a.ebo
 target/debug/ebo run --select Researcher examples/names/cycle-a.ebo
 ```
@@ -143,7 +143,7 @@ bytes. The following example pins an empty source file.
   the project root. The CLI verifies cached bytes on every read. A bad digest
   fails even if networking was authorized.
 - Only an unlocked `run --allow-network` can fetch a missing legacy pin.
-  For package locks use `fetch --allow-network`. Linking, documentation,
+  For package locks use `package fetch --allow-network`. Linking, documentation,
   checking and editor requests remain offline. The CLI accepts HTTPS status 200,
   disables redirects and checks the bytes before caching. Every transitive
   remote dependency needs its own pin. Relative paths from HTTPS sources
@@ -228,7 +228,7 @@ and collection syntax inside a pattern remain outside this evaluator.
 [M4](reasoning.md) adds `infer: rdfsClosure` and `infer: owlRL` to the
 `none` and `subclass` profiles. [Hints](../examples/queries/hints.ebo) checks
 output promises separately from body membership. Value and function
-annotations are enforced at use. `typecheck` links without evaluating a
+annotations are enforced at use. `check` links without evaluating a
 graph. `run --checked` gates publication of checked results.
 [M5](solving.md) supports curried calls, pure constraint patterns and exact
 solving. Positive recursion uses `fixpoint` on a fixed graph. General recursive

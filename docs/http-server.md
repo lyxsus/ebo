@@ -93,7 +93,7 @@ Compare both paths and run the real socket checks on a Mac with Metal.
 
 ```sh
 cargo run --locked -p ebo-cli --bin ebo -- apply integration/http/depot.ebo reference '["a"]'
-cargo run --locked -p ebo-cli --bin ebo -- compute integration/http/depot.ebo answer '["a"]' metal
+cargo run --locked -p ebo-cli --bin ebo -- device compute integration/http/depot.ebo answer '["a"]' metal
 cargo test --locked -p ebo-cli --bin ebo-http --test http_transport metal -- --ignored --nocapture --test-threads=1
 ```
 

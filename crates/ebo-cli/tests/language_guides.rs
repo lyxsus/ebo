@@ -79,8 +79,12 @@ fn language_guides_execute_their_claims_from_clean_directories() {
 fn the_people_module_exposes_only_the_two_assertions_to_extract() {
     let dir = tempdir().unwrap();
     let file = example("scopes/people.ebo");
-    failure(invoke(dir.path(), &file, &["export"]), "S001");
-    let out = invoke(dir.path(), &file, &["extract", "--format", "ntriples"]);
+    failure(invoke(dir.path(), &file, &["data", "export"]), "S001");
+    let out = invoke(
+        dir.path(),
+        &file,
+        &["data", "extract", "--format", "ntriples"],
+    );
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("extracted static RDF only"));
     let text = String::from_utf8(out.stdout).unwrap();

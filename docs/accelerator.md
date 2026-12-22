@@ -21,8 +21,8 @@ ns=https://example.org/review
 dir=$(mktemp -d target/pipeline.XXXXXX)
 $bin run --checked --select decisions "$file"
 $bin run --checked --live-ranker "$model" --device auto "$file"
-$bin cluster run "$file" deployment short examples/compiler/workers.json "$dir/read" --verify
-$bin ui --html replay "$file" history --live-ranker "$model" --device auto \
+$bin app cluster run "$file" deployment short examples/compiler/workers.json "$dir/read" --verify
+$bin app ui replay --html "$file" history --live-ranker "$model" --device auto \
   "$ns/q" "$ns/bo" > "$dir/view.html"
 echo "$dir/view.html"
 ```
@@ -31,7 +31,7 @@ The [query plan](execution.md), [index](representation.md) and
 [placement preview](distributed.md) each return one answer per snapshot.
 `answer(preview(...))` requires a resolved scalar answer. It fails on
 a residual or unknown result. A preview always uses an in-memory simulation.
-Only the separate `cluster` command starts workers.
+Only the separate `app cluster` command starts workers.
 
 | Snapshot | Three answers for Bo | Bo's ranker input | Ordered visible reviewers |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ in the policy decision.
 ```sh
 model=examples/neural/scorer.json
 route=https://example.org/review/backward7
-$bin typecheck --json examples/neural/device.ebo
+$bin check --json examples/neural/device.ebo
 $bin run --checked --device cpu --model "$model" --select scores examples/neural/device.ebo
 $bin run --checked --device auto --model "$model" --allow-backward "$route" examples/neural/device.ebo
 $bin run --checked --device auto --model "$model" --allow-backward "$route" examples/neural/fit.ebo
@@ -128,7 +128,7 @@ the graph to the intended public name.
 
 With `run --json`, the top-level `device` list records each evaluated
 batch, including the forward checks before a pullback. An empty list
-means no batch executed. `ui replay` accepts the option after
+means no batch executed. `app ui replay` accepts the option after
 `--live-ranker MODEL`. It leaves the independent reference rebuild on
 CPU. Invalid models, missing grants, stale keys and nonfinite reference
 operations fail before a result can be issued. A fallback cannot grant

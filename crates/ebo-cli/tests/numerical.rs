@@ -22,7 +22,7 @@ fn factorization_invariants_and_minimum_norm() {
     let root = tempfile::tempdir().unwrap();
     let d = root.path();
     let p = example("training/solve.ebo");
-    success(invoke(d, &p, &["typecheck"]));
+    success(invoke(d, &p, &["check"]));
     success(invoke(d, &p, &["run", "--checked"]));
     let result = report(d, &p, &["run", "--json", "--checked"]);
     let v = &result["values"]["test"];

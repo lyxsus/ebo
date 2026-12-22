@@ -80,7 +80,7 @@ def compare(binary: Path, folder: Path) -> None:
     file = folder / "history.ebo"
     file.write_text("\n".join(src))
     for name, selected in [("live", BO), ("reviewers", (Q, ELI))]:
-        history = read("ui", "replay", file, name, *selected)["frames"]
+        history = read("app", "ui", "replay", file, name, *selected)["frames"]
         prior = {}
         handles = {}
         active = True
@@ -115,7 +115,7 @@ def compare(binary: Path, folder: Path) -> None:
     print("130 watch and policy frames matched fresh SPARQL and set operations on 65 revisions.")
 
     model = UI / "ranker.json"
-    ranked = read("ui", "replay", UI / "assignment.ebo", "history", "--model", model, Q, ELI)[
+    ranked = read("app", "ui", "replay", UI / "assignment.ebo", "history", "--model", model, Q, ELI)[
         "frames"
     ]
     a, b = [f["display"]["render"] for f in ranked]
@@ -131,17 +131,17 @@ def compare(binary: Path, folder: Path) -> None:
         and "found 1" in result["reason"]
     )
 
-    data = read("ui", "inspect", UI / "cards.ebo", X + "first", X + "second")["frames"]
+    data = read("app", "ui", "inspect", UI / "cards.ebo", X + "first", X + "second")["frames"]
     assert data[0]["display"]["handles"] == data[1]["display"]["handles"]
     assert data[1]["changes"]["moved"] == data[1]["changes"]["rescored"] == [[Q, X + "bo"]]
     assert not data[1]["changes"]["evidenceChanged"]
-    hypothesis = read("ui", "inspect", UI / "hypotheses.ebo")
+    hypothesis = read("app", "ui", "inspect", UI / "hypotheses.ebo")
     assert hypothesis["assertionsAdded"] == 0 and hypothesis["hypotheses"][0]["assertedIn"] == []
     print("Ranking, stale selection, card identity and inert hypotheses agreed.")
 
     def trace(*permits):
         return read(
-            "ui",
+            "app", "ui",
             "trace",
             EXAMPLES / "review.ttl",
             UI / "assignment.ebo",

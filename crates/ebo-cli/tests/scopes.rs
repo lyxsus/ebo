@@ -6,7 +6,7 @@ use tempfile::tempdir;
 
 fn result(root: &Path, source: &str) -> Value {
     let file = put(root, "test.ebo", source);
-    let check = invoke(root, &file, &["typecheck"]);
+    let check = invoke(root, &file, &["check"]);
     assert!(
         check.status.success(),
         "{source}\n{} {}",
@@ -97,7 +97,7 @@ fn records_are_keyed_and_tuples_are_positional() {
         "ns = { hidden = 3. pub value = hidden. }. result = ns::hidden.",
     ] {
         let file = put(d, "no.ebo", src);
-        for cmd in [&["typecheck"][..], &["run", "--checked"][..]] {
+        for cmd in [&["check"][..], &["run", "--checked"][..]] {
             let out = invoke(d, &file, cmd);
             assert!(
                 !out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("panicked"),
@@ -122,7 +122,7 @@ fn collision_order_and_diamonds_preserve_declaration_identity() {
         assert_eq!(result(d, &format!("{order} result = f(g).")), 14);
         assert_eq!(result(d, &format!("{order} n = 9. result = n.")), 9);
         let file = put(d, "test.ebo", &format!("{order} result = n."));
-        let diagnostic = failure(invoke(d, &file, &["link"]), "M004");
+        let diagnostic = failure(invoke(d, &file, &["package", "link"]), "M004");
         for term in ["x.ebo", "y.ebo", "qualify"] {
             assert!(diagnostic.contains(term), "{diagnostic}")
         }
@@ -160,7 +160,10 @@ fn collision_order_and_diamonds_preserve_declaration_identity() {
         "src::x::{n}::f",
     ] {
         let file = put(d, "test.ebo", &format!("a = {access}."));
-        assert!(!invoke(d, &file, &["link"]).status.success(), "{access}")
+        assert!(
+            !invoke(d, &file, &["package", "link"]).status.success(),
+            "{access}"
+        )
     }
     let file = put(d, "test.ebo", r#"k = "f". a = src::x::{n}. out = a::(k)."#);
     failure(invoke(d, &file, &["run"]), "M003");
@@ -170,7 +173,7 @@ fn collision_order_and_diamonds_preserve_declaration_identity() {
     put(d, "x.ebo", "pub { n } = src::y.");
     put(d, "y.ebo", "pub { n } = src::x.");
     let entry = put(d, "test.ebo", "out = src::x::n.");
-    failure(invoke(d, &entry, &["link"]), "M005");
+    failure(invoke(d, &entry, &["package", "link"]), "M005");
 }
 #[test]
 fn explicit_public_facets_and_runtime_merges_keep_instances_distinct() {
@@ -218,7 +221,7 @@ fn explicit_public_facets_and_runtime_merges_keep_instances_distinct() {
         "test.ebo",
         "...std::prelude. public = exports(src::library). result = public::hidden.",
     );
-    failure(invoke(d, &file, &["link"]), "private");
+    failure(invoke(d, &file, &["package", "link"]), "private");
 }
 #[test]
 fn structural_transformations_check_names_captures_variance_and_authority() {
@@ -276,7 +279,7 @@ fn structural_transformations_check_names_captures_variance_and_authority() {
             "main.ebo",
             &format!("{scope} result = applyTwice(src::bad)."),
         );
-        for cmd in ["typecheck", "run"] {
+        for cmd in ["check", "run"] {
             let out = invoke(d, &p, &[cmd]);
             assert!(!out.status.success(), "{cmd} {bad}: {out:?}");
             assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"))
@@ -313,7 +316,7 @@ fn bundles_empty_arguments_and_single_tuple_arguments_stay_distinct() {
     ] {
         let f = put(d, "wrong.ebo", &wrong);
         failure(invoke(d, &f, &["run"]), "T001");
-        let out = invoke(d, &f, &["typecheck", "--json"]);
+        let out = invoke(d, &f, &["check", "--json"]);
         assert!(!out.status.success());
         let r: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert!(
@@ -373,7 +376,7 @@ fn explicit_calls_stay_bound_to_declarations_across_prelude_upgrades() {
             value => explicit.replace(value, ""),
         };
         let path = put(d, "missing.ebo", &omitted);
-        for command in [&["typecheck"][..], &["run", "--checked"][..]] {
+        for command in [&["check"][..], &["run", "--checked"][..]] {
             let out = invoke(d, &path, command);
             let err = format!(
                 "{} {}",
@@ -403,7 +406,7 @@ fn explicit_calls_stay_bound_to_declarations_across_prelude_upgrades() {
     );
     for alias in ["std", "host", "packages", "project", "src", "self"] {
         let bad = put(d, "bad.ebo", &format!("pub {alias} = 3."));
-        failure(invoke(d, &bad, &["link"]), "sealed root");
+        failure(invoke(d, &bad, &["package", "link"]), "sealed root");
     }
     // The import of a new name must neither capture bare RDF structural
     // names nor hide a real ambiguity at a later expression site.
@@ -415,7 +418,7 @@ fn explicit_calls_stay_bound_to_declarations_across_prelude_upgrades() {
     put(d, "tools.ebo", "pub sum(x) = 10. pub Person = 7.");
     assert_eq!(result(d, app), expected);
     let bad = put(d, "bad.ebo", &format!("{app} y = sum([1,2,3])."));
-    failure(invoke(d, &bad, &["link"]), "M004");
+    failure(invoke(d, &bad, &["package", "link"]), "M004");
     assert_eq!(
         result(
             d,

@@ -276,6 +276,7 @@ def compare(binary, device, folder):
         assert ranked == {X + "eli": 0.0, **({X + "bo": i - 1.0} if i < 2 else {})}
         job = run(
             binary,
+            "app",
             "cluster",
             "run",
             program,
@@ -289,6 +290,7 @@ def compare(binary, device, folder):
         assert job["referenceVerified"] and job["result"]["answer"] == expected_answer
         assert job["transport"]["commands"] > 0
     args = [
+        "app",
         "ui",
         "replay",
         program,

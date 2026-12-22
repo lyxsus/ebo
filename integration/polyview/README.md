@@ -67,7 +67,7 @@ To keep the journal on disk with checked, atomic appends, use Ebo's state host.
 Each call submits one activity. `base` is the number of activities so far.
 
 ```sh
-$ebo state main.ebo /tmp/orders "{\"id\": \"r0\", \"base\": 0, \"event\": $(sed -n 1p orders.jsonl)}"
+$ebo app state main.ebo /tmp/orders "{\"id\": \"r0\", \"base\": 0, \"event\": $(sed -n 1p orders.jsonl)}"
 ```
 
 ## What is written in Ebo

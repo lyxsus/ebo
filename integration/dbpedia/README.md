@@ -13,9 +13,9 @@ cargo build --locked -p ebo-cli --bin ebo
 ebo=./target/debug/ebo
 tmp=$(mktemp -d)
 db="$tmp/pinned.db"
-"$ebo" sparql import "$db" 0 integration/dbpedia/berlin.nq
-"$ebo" sparql query "$db" 1 integration/dbpedia/country.ebo
-"$ebo" sparql query "$db" 1 integration/dbpedia/local.rq
+"$ebo" db sparql import "$db" 0 integration/dbpedia/berlin.nq
+"$ebo" db sparql query "$db" 1 integration/dbpedia/country.ebo
+"$ebo" db sparql query "$db" 1 integration/dbpedia/local.rq
 ```
 
 Importing [berlin.nq](berlin.nq) creates revision 1 with two triples. The [Ebo pattern](country.ebo) returns the city and country IRIs. [The local SPARQL query](local.rq) follows the country IRI to its English label. Expect one row with [Berlin](http://dbpedia.org/resource/Berlin), [Germany](http://dbpedia.org/resource/Germany) and the language-tagged string `"Germany"@en`. The IRI is the join key. The label is display text.
@@ -24,7 +24,7 @@ Importing [berlin.nq](berlin.nq) creates revision 1 with two triples. The [Ebo p
 
 ```sh
 endpoint=https://dbpedia.org/sparql
-"$ebo" sparql client "$endpoint" integration/dbpedia/country.rq
+"$ebo" db sparql client "$endpoint" integration/dbpedia/country.rq
 ```
 
 [The SELECT query](country.rq) starts at Berlin and requests at most five country bindings. A typical result has the IRI `http://dbpedia.org/resource/Germany`. Preserve the resource IRIs exactly even though the service uses HTTPS.
@@ -35,10 +35,10 @@ endpoint=https://dbpedia.org/sparql
 
 ```sh
 "$ebo" db commit "$tmp/empty.db" 0 examples/quickstart/server-data.ebo &&
-"$ebo" sparql query "$tmp/empty.db" 1 integration/dbpedia/berlin.rq "$endpoint" > "$tmp/berlin.nt" &&
+"$ebo" db sparql query "$tmp/empty.db" 1 integration/dbpedia/berlin.rq "$endpoint" > "$tmp/berlin.nt" &&
 test -s "$tmp/berlin.nt" &&
-"$ebo" sparql import "$tmp/live.db" 0 "$tmp/berlin.nt" &&
-"$ebo" sparql query "$tmp/live.db" 1 integration/dbpedia/local.rq
+"$ebo" db sparql import "$tmp/live.db" 0 "$tmp/berlin.nt" &&
+"$ebo" db sparql query "$tmp/live.db" 1 integration/dbpedia/local.rq
 ```
 
 The command chain stops on a failed or empty fetch. The pinned database stays available. Repeat the last command without network access to inspect just the data you imported.
@@ -46,7 +46,7 @@ The command chain stops on a failed or empty fetch. The pinned database stays av
 ## Join local and remote data
 
 ```sh
-"$ebo" sparql query "$db" 1 integration/dbpedia/federated.rq "$endpoint"
+"$ebo" db sparql query "$db" 1 integration/dbpedia/federated.rq "$endpoint"
 ```
 
 [The federated query](federated.rq) reads the city and country from the pinned revision. Its SERVICE subquery requests Germany’s capital and joins on the country IRI. A typical row is Berlin, Germany, Berlin. Only the first two columns come from the local graph. Omitting the final URL intentionally fails because Ebo needs an exact SERVICE grant. Review the remote pattern before granting access. It sends query terms to DBpedia.

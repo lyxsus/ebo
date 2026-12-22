@@ -96,7 +96,7 @@ def compare(binary):
         lock = app / "package.lock.ebo"
         previous = lock.read_bytes()
         subprocess.run(
-            [binary, "fetch", "--offline", "--locked", source],
+            [binary, "package", "fetch", "--offline", "--locked", source],
             cwd=folder,
             check=True,
             stdout=subprocess.PIPE,
@@ -120,9 +120,9 @@ def compare_questions(binary, source, weights):
         ("workload", list(domain)),
     ]
 
-    def session(*args):
+    def session(op, *args):
         raw = subprocess.check_output(
-            [binary, "session", "--locked", "--offline", *args], cwd=source.parent.parent
+            [binary, "app", "session", op, "--locked", "--offline", *args], cwd=source.parent.parent
         )
         return json.loads(raw)
 

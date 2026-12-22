@@ -58,11 +58,11 @@ out=$(mktemp -d target/ebo-discovery.XXXXXX)
 p="$out/skill.ebob"
 plan="$out/plan.json"
 pin=448a1e93c6439a40762c633486543c8474150dd543cbf2fce1412111ce0fd14e
-target/debug/ebo skill pack "$d/skill.json" "$p"
-target/debug/ebo skill discover "$p" --expect "$pin" --bank "$d/bank.json" --uses 8 --bytes 544 --output "$plan"
-target/debug/ebo skill verify-plan "$p" --expect "$pin" --bank "$d/bank.json" --plan "$plan"
+target/debug/ebo learn skill pack "$d/skill.json" "$p"
+target/debug/ebo learn skill discover "$p" --expect "$pin" --bank "$d/bank.json" --uses 8 --bytes 544 --output "$plan"
+target/debug/ebo learn skill verify-plan "$p" --expect "$pin" --bank "$d/bank.json" --plan "$plan"
 target/debug/ebo-skill-verify "$p" --expect "$pin" --plan "$d/bank.json" "$plan" --simulate "$d/demo.json"
-target/debug/ebo skill run "$p" --expect "$pin" --bank "$d/bank.json" --input "$d/demo.json" --plan "$plan"
+target/debug/ebo learn skill run "$p" --expect "$pin" --bank "$d/bank.json" --input "$d/demo.json" --plan "$plan"
 ```
 
 The input axes are the two state variables and an event, each with
@@ -132,7 +132,7 @@ There are 64 distinct routes of 16 four-bit coordinates. Direct dispatch
 adds 512 bytes. A dictionary also needs 64 six-bit codes here. Repeated
 routes can make a dictionary worthwhile for other skills. At one visit
 or a budget of 32 bytes, sequential wins. A budget of 31 bytes refuses
-discovery. The reference still runs with `ebo skill run` without a plan.
+discovery. The reference still runs with `ebo learn skill run` without a plan.
 
 ### Evidence boundary
 

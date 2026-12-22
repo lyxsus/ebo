@@ -35,7 +35,7 @@ fn signatures_link_before_graph_reads_and_keep_deferred_checks_visible() {
         arg = "5".
     "#,
     );
-    let out = invoke(dir, &bad, &["typecheck", "--json"]);
+    let out = invoke(dir, &bad, &["check", "--json"]);
     assert_eq!(out.status.code(), Some(1));
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(result["ok"], false);
@@ -62,7 +62,7 @@ fn signatures_link_before_graph_reads_and_keep_deferred_checks_visible() {
         answer = t::twice(21).
     "#,
     );
-    let result = report(dir, &good, &["typecheck", "--json"]);
+    let result = report(dir, &good, &["check", "--json"]);
     assert_eq!(result["ok"], true);
     assert!(!result["deferred"].as_array().unwrap().is_empty());
     assert_eq!(

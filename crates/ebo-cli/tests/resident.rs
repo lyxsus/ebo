@@ -21,7 +21,7 @@ impl Host {
     fn open(root: &Path, flags: &[&str]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(root)
-            .args(["session", "--offline", "serve", "main.ebo", "answer"])
+            .args(["app", "session", "serve", "--offline", "main.ebo", "answer"])
             .args(flags)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -76,7 +76,7 @@ fn restore(cp: &Value) -> Value {
 fn cold(root: &Path, args: &[&str]) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(root)
-        .arg("session")
+        .args(["app", "session"])
         .args(args)
         .output()
         .unwrap();

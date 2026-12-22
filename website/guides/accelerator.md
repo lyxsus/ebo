@@ -56,11 +56,11 @@ Replace `recompute(layer, x)` with `layer(x)` and compare the gradient. The firs
 In [the task example](https://github.com/lyxsus/ebo/blob/main/integration/platform/m47.ebo), `work()` returns a pair of incidence matrices sharing the task axis. The first records ownership, the second tags. The result counts distinct intermediate tasks for each person and tag. Ada has two review tasks and one urgent task. Bo has one urgent task.
 
 ```sh
-ebo accelerate integration/platform/m47.ebo work --device auto
-ebo accelerate integration/platform/m47.ebo work --device metal
-ebo accelerate integration/platform/m47.ebo work --device xla-cpu --stablehlo tasks.mlir
-ebo accelerate integration/platform/m47.ebo work --device cuda
-ebo accelerate integration/platform/m47.ebo work --device tpu
+ebo device accelerate integration/platform/m47.ebo work --device auto
+ebo device accelerate integration/platform/m47.ebo work --device metal
+ebo device accelerate integration/platform/m47.ebo work --device xla-cpu --stablehlo tasks.mlir
+ebo device accelerate integration/platform/m47.ebo work --device cuda
+ebo device accelerate integration/platform/m47.ebo work --device tpu
 ebo run --select proof integration/platform/m47.ebo
 ```
 
@@ -73,8 +73,8 @@ Explicit targets fail when unavailable. Auto tries Metal on macOS for at least 2
 ## Run the task graph on another device
 
 ```sh
-ebo compare integration/platform/m47.ebo work cpu,metal,xla-cpu 3
-ebo accelerate integration/platform/m47.ebo reversed --device webgpu > tasks.html
+ebo device compare integration/platform/m47.ebo work cpu,metal,xla-cpu 3
+ebo device accelerate integration/platform/m47.ebo reversed --device webgpu > tasks.html
 ```
 
 Choose installed targets. CUDA and TPU use the same explicit JAX path via `cuda` and `tpu`. Compare checks every cell against the exact CPU join and every axis across samples. It reports first dispatch and upper median in nanoseconds. Metal reuses buffers within the process. XLA timings include starting Python per dispatch. Avoid reading these as isolated kernel timings.

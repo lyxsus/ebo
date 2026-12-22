@@ -23,8 +23,8 @@ cargo build --locked -p ebo-cli --bin ebo
 ebo=target/debug/ebo
 app=integration/atlas/main.ebo
 consumer=integration/atlas-consumer/main.ebo
-"$ebo" fetch --locked --offline "$app"
-"$ebo" typecheck --locked --offline "$app"
+"$ebo" package fetch --locked --offline "$app"
+"$ebo" check --locked --offline "$app"
 "$ebo" run --checked --locked --offline --select winner "$app"
 "$ebo" run --checked --locked --offline --json "$app" > target/atlas.json
 ```
@@ -48,12 +48,12 @@ under `observations`. Selecting a single binding leaves those expressions idle.
 | [Cards](ui/cards.ebo) | Preserve key, eligibility proof, paper witnesses, affiliation, feature paths, policy revision, observed mask and score. An imputed workload stays outside the RDF graph. |
 
 ```sh
-"$ebo" extract --format ntriples integration/atlas/data/research.ebo > target/atlas.nt
+"$ebo" data extract --format ntriples integration/atlas/data/research.ebo > target/atlas.nt
 "$ebo" run --checked --locked --offline --select controls::authorReason "$app"
 "$ebo" run --checked --locked --offline --select stale "$app"
 ```
 
-`extract` reads only the asserted dataset. The author control gives Ada two
+`data extract` reads only the asserted dataset. The author control gives Ada two
 matching works and opts her in. She still fails the policy. A graph without
 the required completeness claims cannot authorize shortlisting.
 
@@ -88,7 +88,7 @@ Unknown, unavailable, denied and invalid cells cannot use a fallback.
 ```sh
 "$ebo" model inspect --locked --offline "$app" artifact
 "$ebo" model export --locked --offline "$app" artifact > integration/atlas-consumer/trained.ebo
-"$ebo" fetch --locked --offline "$consumer"
+"$ebo" package fetch --locked --offline "$consumer"
 "$ebo" run --checked --locked --offline --select scores "$consumer"
 "$ebo" run --checked --locked --offline --select winner "$consumer"
 "$ebo" run --checked --locked --offline --select alternate "$consumer"
@@ -111,8 +111,8 @@ a lexical-scoping control.
 ## Inspect seven revisions
 
 ```sh
-"$ebo" ui --html replay --locked --offline "$app" timeline https://atlas.example/q https://atlas.example/bo > target/atlas.html
-"$ebo" ui replay --locked --offline "$app" timeline https://atlas.example/q https://atlas.example/bo > target/atlas-replay.json
+"$ebo" app ui replay --html --locked --offline "$app" timeline https://atlas.example/q https://atlas.example/bo > target/atlas.html
+"$ebo" app ui replay --locked --offline "$app" timeline https://atlas.example/q https://atlas.example/bo > target/atlas-replay.json
 "$ebo" run --reference --checked --locked --offline --json --select timeline "$app" > target/atlas-direct.json
 ```
 
@@ -151,7 +151,7 @@ or causal effect.
 ## Interact with a local host
 
 ```sh
-"$ebo" ui play --locked --offline "$app" timeline --permit bo --permit eli < integration/atlas/demo.jsonl > target/atlas-actions.jsonl
+"$ebo" app ui play --locked --offline "$app" timeline --permit bo --permit eli < integration/atlas/demo.jsonl > target/atlas-actions.jsonl
 ```
 
 Omit the redirections for an interactive JSON-lines session.
@@ -171,7 +171,7 @@ Run the setup above first. Each checkpoint path must be new.
 
 ```sh
 trial=$(mktemp -d target/atlas-session.XXXXXX)
-"$ebo" session --locked --offline start "$app" pending::decision atlas "$trial/start" > "$trial/request.json"
+"$ebo" app session start --locked --offline "$app" pending::decision atlas "$trial/start" > "$trial/request.json"
 python3 - "$trial" <<'PY'
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
@@ -182,8 +182,8 @@ for n in range(3):
 PY
 for n in 0 1 2
 do
-    "$ebo" session --locked --offline resume "$app" "$trial/start" "$trial/reply$n" "$trial/end$n" --permit workload > "$trial/answer$n"
-    "$ebo" session --locked --offline replay "$app" "$trial/end$n" > "$trial/replay$n"
+    "$ebo" app session resume --locked --offline "$app" "$trial/start" "$trial/reply$n" "$trial/end$n" --permit workload > "$trial/answer$n"
+    "$ebo" app session replay --locked --offline "$app" "$trial/end$n" > "$trial/replay$n"
     cmp "$trial/answer$n" "$trial/replay$n"
 done
 ```
@@ -220,7 +220,7 @@ and protocol overhead are still required. No extra graph facts are added.
 trial=$(mktemp -d target/atlas-goals.XXXXXX)
 for goal in strictlyAhead tied
 do
-    "$ebo" session --locked --offline start "$app" "pending::$goal" demo "$trial/$goal" > "$trial/$goal.json"
+    "$ebo" app session start --locked --offline "$app" "pending::$goal" demo "$trial/$goal" > "$trial/$goal.json"
 done
 python3 - "$trial" <<'PY'
 import json, pathlib, sys
@@ -231,8 +231,8 @@ for goal in ("strictlyAhead", "tied"):
     if goal == "strictlyAhead":
         (d / "reply").write_text(json.dumps({"id": q["id"], "value": True}))
 PY
-"$ebo" session --locked --offline resume "$app" "$trial/strictlyAhead" "$trial/reply" "$trial/complete" --permit workloadIsZero > "$trial/result"
-"$ebo" session --locked --offline replay "$app" "$trial/complete" > "$trial/check"
+"$ebo" app session resume --locked --offline "$app" "$trial/strictlyAhead" "$trial/reply" "$trial/complete" --permit workloadIsZero > "$trial/result"
+"$ebo" app session replay --locked --offline "$app" "$trial/complete" > "$trial/check"
 cmp "$trial/result" "$trial/check"
 ```
 

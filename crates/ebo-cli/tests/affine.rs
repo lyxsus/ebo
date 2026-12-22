@@ -36,7 +36,7 @@ loss(t)=sum(square(f(t)))/2.
 fn nibble_order_storage_typing_and_derivatives() {
     let d = tempfile::tempdir().unwrap();
     let path = example("training/affine.ebo");
-    success(invoke(d.path(), &path, &["typecheck"]));
+    success(invoke(d.path(), &path, &["check"]));
     let result = report(
         d.path(),
         &path,
@@ -283,7 +283,7 @@ fn typecheck_affine_contracts_before_evaluation() {
         ),
     ] {
         let entry = put(tmp.path(), "check.ebo", src);
-        let out = invoke(tmp.path(), &entry, &["typecheck", "--json"]);
+        let out = invoke(tmp.path(), &entry, &["check", "--json"]);
         assert!(!out.status.success(), "{src}");
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(text.contains(reason), "{src}: {text}");

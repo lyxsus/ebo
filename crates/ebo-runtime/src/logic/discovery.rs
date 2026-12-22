@@ -298,6 +298,9 @@ impl RulePlan {
                 .cloned(),
         )
     }
+    pub fn shortcuts(&self) -> &[Rc<RuleProof>] {
+        &self.shortcuts
+    }
     pub fn report(&self) -> Json {
         json!({"kind":"rulePlan","observation":"membership","base":self.base.0.len(),
             "shortcuts":self.shortcuts.iter().map(|p|p.report()).collect::<Vec<_>>(),"fallback":"baseTheory"})

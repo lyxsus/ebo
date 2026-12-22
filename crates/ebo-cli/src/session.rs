@@ -56,7 +56,7 @@ fn emit(state: &Checkpoint, output: Option<&str>) -> Result<bool, String> {
     write_stdout(&data)
 }
 
-pub fn run(args: Vec<String>) -> Result<bool, String> {
+pub fn run(op: &str, args: Vec<String>) -> Result<bool, String> {
     let mut args = args.as_slice();
     let mut locked = false;
     while let [flag, rest @ ..] = args {
@@ -66,7 +66,8 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
         locked |= flag == "--locked";
         args = rest;
     }
-    match args {
+    let args = [&[op.to_owned()][..], args].concat();
+    match args.as_slice() {
         [cmd, path, target, flags @ ..] if cmd == "serve" => {
             serve::run(path, target, flags, locked)
         }

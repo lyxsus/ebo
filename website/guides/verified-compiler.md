@@ -51,7 +51,7 @@ checks those certificates against both source functions.
 ## Replay an open function proof
 
 In the product example, select `samples`. Ebo reconstructs a function from
-the second graph and applies it to 3, 4 and 5. You should see `[9,16,25]`.
+the second graph and applies it to 3, 4 and 5. You should see `[9, 16, 25]`.
 Those three examples show how to call the function. To prove an identity,
 the checker must determine how many points suffice from the actual operations.
 

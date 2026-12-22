@@ -184,7 +184,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
 
 pub fn compare(args: Vec<String>) -> Result<bool> {
     let [file, name, devices, count] = args.as_slice() else {
-        return Err("compare FILE ENTRY DEVICES COUNT".into());
+        return Err(crate::USAGE.into());
     };
     let n = count
         .parse::<usize>()
@@ -201,6 +201,7 @@ pub fn compare(args: Vec<String>) -> Result<bool> {
         }
         let out = Command::new(std::env::current_exe().map_err(err)?)
             .args([
+                "device",
                 "accelerate",
                 file,
                 &vec![name.as_str(); n].join(","),
@@ -304,7 +305,7 @@ impl Worker {
 }
 pub fn compute(args: Vec<String>) -> Result<bool> {
     let [file, f, input, device] = args.as_slice() else {
-        return Err("compute FILE FUNCTION JSON_ARGS DEVICE".into());
+        return Err(crate::USAGE.into());
     };
     let p = link(file)?;
     let mut session = if device == "metal" {

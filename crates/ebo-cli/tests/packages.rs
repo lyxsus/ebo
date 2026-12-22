@@ -88,7 +88,7 @@ helper: Dependency { source "../helper" }."#,
         )
     };
     failure(run(root), "missing package.lock.ebo");
-    let fetch = || invoke(root, &main, &["fetch", "--registry", "registry"]);
+    let fetch = || invoke(root, &main, &["package", "fetch", "--registry", "registry"]);
     success(fetch());
     let path = app.join("package.lock.ebo");
     let lock = fs::read_to_string(&path).unwrap();
@@ -119,7 +119,14 @@ helper: Dependency { source "../helper" }."#,
         invoke(
             root,
             &main,
-            &["fetch", "--registry", "registry", "--offline", "--locked"],
+            &[
+                "package",
+                "fetch",
+                "--registry",
+                "registry",
+                "--offline",
+                "--locked",
+            ],
         )
     };
     put(&math, "lib.ebo", "pub delta = 999.");
@@ -132,7 +139,11 @@ helper: Dependency { source "../helper" }."#,
         let value: serde_json::Value = serde_json::from_str(&success(run(dir))).unwrap();
         assert_eq!(value["values"]["result"], 63);
     }
-    success(invoke(root, &main, &["fetch", "--offline", "--locked"]));
+    success(invoke(
+        root,
+        &main,
+        &["package", "fetch", "--offline", "--locked"],
+    ));
     put(&app, "main.ebo", &source.replace("u::k.", "u::k + 1."));
     success(run(root));
     fs::write(&constant, "pub n = 9.").unwrap();
@@ -184,7 +195,7 @@ fn add_is_data_only_and_reports_conflict_chain() {
     fs::create_dir_all(root.join("registry/kernel/2.0.0")).unwrap();
     let main = put(root, "main.ebo", "a = packages::engine.");
     let err = failure(
-        invoke(root, &main, &["fetch", "--registry", "registry"]),
+        invoke(root, &main, &["package", "fetch", "--registry", "registry"]),
         "engine",
     );
     for expected in ["inner", "~3.1", "kernel", "2.0.0"] {
@@ -192,7 +203,7 @@ fn add_is_data_only_and_reports_conflict_chain() {
     }
     assert!(!root.join("package.lock.ebo").exists());
     put(root, "package.ebo", "malicious = run().");
-    failure(invoke(root, &main, &["fetch"]), "data-only");
+    failure(invoke(root, &main, &["package", "fetch"]), "data-only");
 }
 #[test]
 fn local_git_uses_a_commit_and_never_executes_or_checks_out_a_tree() {
@@ -256,7 +267,7 @@ fn local_git_uses_a_commit_and_never_executes_or_checks_out_a_tree() {
         r#"linear: Dependency { source "../linear.git"; revision "v1.4.0"; version "~1.4.0" }."#,
     );
     let main = put(&app, "main.ebo", "result = packages::linear::n.");
-    success(invoke(&app, &main, &["fetch"]));
+    success(invoke(&app, &main, &["package", "fetch"]));
     let lock = fs::read_to_string(app.join("package.lock.ebo")).unwrap();
     assert!(lock.contains(&original));
     let updated = make(88);
@@ -278,7 +289,11 @@ fn local_git_uses_a_commit_and_never_executes_or_checks_out_a_tree() {
     };
     assert_eq!(value(), 12);
     fs::rename(app.join(".ebo/cache"), tmp.path().join("old-cache")).unwrap();
-    success(invoke(&app, &main, &["fetch", "--locked", "--offline"]));
+    success(invoke(
+        &app,
+        &main,
+        &["package", "fetch", "--locked", "--offline"],
+    ));
     assert_eq!(
         value(),
         12,
@@ -288,7 +303,7 @@ fn local_git_uses_a_commit_and_never_executes_or_checks_out_a_tree() {
         fs::read_to_string(app.join("package.lock.ebo")).unwrap(),
         lock
     );
-    success(invoke(&app, &main, &["fetch"]));
+    success(invoke(&app, &main, &["package", "fetch"]));
     assert_eq!(value(), 88);
     fs::rename(repo, tmp.path().join("unavailable")).unwrap();
     assert_eq!(value(), 88);
@@ -321,10 +336,10 @@ fn path_spellings_share_an_instance_and_explicit_mappings_disambiguate() {
         )
     };
     assert_eq!(value()["values"]["result"], 21);
-    let links = report(tmp.path(), &entry, &["link", "--json"]);
+    let links = report(tmp.path(), &entry, &["package", "link", "--json"]);
     assert_eq!(links["modules"].as_array().unwrap().len(), 2);
     put(&app, "layers/model.safetensors", "not readable");
-    failure(invoke(&app, &entry, &["link"]), "ambiguous");
+    failure(invoke(&app, &entry, &["package", "link"]), "ambiguous");
     manifest(
         &app,
         "app",
@@ -344,13 +359,16 @@ fn path_spellings_share_an_instance_and_explicit_mappings_disambiguate() {
     put(tmp.path(), "other.ebo", "pub n = 2.");
     for req in ["../other.ebo", "/etc/passwd"] {
         put(&app, "mapped.ebo", &format!(r#"result = src::"{req}"."#));
-        failure(invoke(&app, &entry, &["link"]), "cannot link");
+        failure(invoke(&app, &entry, &["package", "link"]), "cannot link");
     }
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(tmp.path().join("other.ebo"), app.join("escape.ebo")).unwrap();
         put(&app, "mapped.ebo", "result = src::escape::n.");
-        failure(invoke(&app, &entry, &["link"]), "inside the project root");
+        failure(
+            invoke(&app, &entry, &["package", "link"]),
+            "inside the project root",
+        );
     }
 }
 #[test]
@@ -360,7 +378,7 @@ fn example_project_is_data_and_runs_from_elsewhere() {
     success(invoke(
         dir,
         &example("scopes/package.ebo"),
-        &["roundtrip", "--check"],
+        &["data", "roundtrip", "--check"],
     ));
     let values = report(
         dir,
@@ -394,7 +412,7 @@ fn literal_paths_and_logical_names_do_not_overwrite_one_another() {
         "#
             ),
         );
-        success(invoke(root, &entry, &["fetch", "--offline"]));
+        success(invoke(root, &entry, &["package", "fetch", "--offline"]));
         let value = report(
             root,
             &entry,

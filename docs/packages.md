@@ -148,7 +148,7 @@ does the same with a [sibling resource](../examples/scopes/people.ebo).
 - `match`, `snapshot` and `validate` can read a resource as data.
   `snapshot(resource, named: iri)` selects its named graph. Reading an
   asserted dataset performs no inference on its own.
-- `ebo extract` reads the mixed file directly. It accepts concrete
+- `ebo data extract` reads the mixed file directly. It accepts concrete
   vocabularies, facts and named graphs, rejects unresolved assertions
   and skips definitions and top-level expressions. It does not fetch
   imports. The linker can stop at a dependency used solely for a static
@@ -156,7 +156,7 @@ does the same with a [sibling resource](../examples/scopes/people.ebo).
   recognizes the resolved facet operation through a custom prelude.
   Passing the resource to an unknown function or requesting its public
   code can require full linking.
-  `ebo export` and `ebo roundtrip` keep the stricter dataset-only parser.
+  `ebo data export` and `ebo data roundtrip` keep the stricter dataset-only parser.
 
 ## Create a project and replay it offline
 
@@ -182,16 +182,16 @@ EBO
     cd "$work/demo"
     "$ebo" add geo --source ../geometry --version '^1.0'
     echo '{ energy } = packages::geo. result = energy([1, 2, 3]).' > main.ebo
-    "$ebo" fetch --offline main.ebo
-    "$ebo" export --format trig package.lock.ebo
+    "$ebo" package fetch --offline main.ebo
+    "$ebo" data export --format trig package.lock.ebo
 )
-"$ebo" fetch --locked --offline "$work/demo/main.ebo"
-"$ebo" typecheck --locked --offline "$work/demo/main.ebo"
+"$ebo" package fetch --locked --offline "$work/demo/main.ebo"
+"$ebo" check --locked --offline "$work/demo/main.ebo"
 "$ebo" run --checked --locked --offline --select result "$work/demo/main.ebo"
 ```
 
 Expect 14. `add` edits `package.ebo` or creates it in the current
-directory if no project exists. It performs no acquisition. `fetch`
+directory if no project exists. It performs no acquisition. `package fetch`
 links dependencies without executing code and writes `package.lock.ebo`.
 The [Atlas package](../integration/atlas/package.ebo) and [its public
 consumer](../integration/atlas-consumer/main.ebo) are a larger example
@@ -218,7 +218,7 @@ model: Mapping { source "./weights/model.safetensors" }.
 
 The package name, semantic version and edition are required. Dependency
 packages default to `lib.ebo`, then `main.ebo`, when no entry is specified.
-The root lock records the **CLI entry** used by `fetch`. It can differ
+The root lock records the **CLI entry** used by `package fetch`. It can differ
 from the public library entry. A single lock describes one root entry.
 A standalone file dependency without a manifest has synthetic version
 `0.0.0`. Omit the version or use `*` for that form.
@@ -233,9 +233,9 @@ A standalone file dependency without a manifest has synthetic version
   `--revision REF` selects a commit, tag or branch at acquisition. The
   lock records the resolved commit. The reader inspects Git objects
   without executing a build script.
-- Network acquisition requires `ebo fetch --allow-network FILE`. A URL
+- Network acquisition requires `ebo package fetch --allow-network FILE`. A URL
   can name a manifest or a standalone module. Standalone scripts with
-  literal URL selectors can use `fetch` without a manifest. Checking,
+  literal URL selectors can use `package fetch` without a manifest. Checking,
   formatting and editor navigation never go online. The language server
   works with the documents currently open in the editor.
 - A bare three-part version is exact. `=1.2.3` is also exact.
@@ -259,10 +259,10 @@ nor a signature. Keep the project files and review the lock together.
 
 | Command | Behavior |
 | --- | --- |
-| `ebo fetch FILE` | Resolve from available sources and write a deterministic lock. |
-| `ebo fetch --locked --offline FILE` | Reconstruct missing cache entries from matching vendored, local Git or local registry bytes and verify the exact graph. Supply the registry path if needed. |
-| `ebo fetch --locked --allow-network FILE` | Allow missing pinned remote bytes to be acquired. The digest must match. |
-| `ebo fetch --update --allow-network FILE` | Allow a reviewed change to an existing URL pin during resolution. |
+| `ebo package fetch FILE` | Resolve from available sources and write a deterministic lock. |
+| `ebo package fetch --locked --offline FILE` | Reconstruct missing cache entries from matching vendored, local Git or local registry bytes and verify the exact graph. Supply the registry path if needed. |
+| `ebo package fetch --locked --allow-network FILE` | Allow missing pinned remote bytes to be acquired. The digest must match. |
+| `ebo package fetch --update --allow-network FILE` | Allow a reviewed change to an existing URL pin during resolution. |
 | `ebo run --locked --offline FILE` | Verify before running. No dependency resolution, network or cache population. |
 
 Cache files live under `.ebo/cache` keyed by content digest. A missing or
@@ -285,10 +285,10 @@ regardless of import order. Give legacy package dependencies their own
 edition. [Legacy imports](modules.md) remain valid.
 
 ```sh
-target/debug/ebo link examples/scopes/main.ebo
+target/debug/ebo package link examples/scopes/main.ebo
 target/debug/ebo doc examples/scopes/main.ebo
-target/debug/ebo typecheck --explicit examples/scopes/explicit.ebo
-target/debug/ebo extract --format trig examples/scopes/people.ebo
+target/debug/ebo check --explicit examples/scopes/explicit.ebo
+target/debug/ebo data extract --format trig examples/scopes/people.ebo
 cargo test --locked -p ebo-cli --test scopes --test packages --test lsp
 cargo test --locked -p ebo-runtime --test facets
 ```

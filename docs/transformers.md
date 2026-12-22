@@ -16,7 +16,7 @@ cargo build --release --locked
 target/release/ebo run --checked --select generated examples/transformers/greedy.ebo
 ```
 
-The output is `[0,1,2,3,0,1,2,3]`. Try changing the initial two token IDs
+The output is `[0, 1, 2, 3, 0, 1, 2, 3]`. Try changing the initial two token IDs
 or the step count in the final `iterate`. No model download is needed.
 
 ## Generate text with local weights
@@ -27,9 +27,9 @@ For a sharded checkpoint the host resolves the local weight map in
 model.safetensors.index.json. No Python, model server or network is required.
 
 ```sh
-target/release/ebo generate examples/transformers/gpt2.ebo "$GPT" --prompt "The capital of France is" --steps 3
-target/release/ebo generate examples/transformers/qwen3.ebo "$QWEN" --prompt "The capital of France is" --steps 2
-target/release/ebo generate examples/transformers/gpt2.ebo "$GPT" '[464,3139,286,4881,318]' --steps 1 --logits target/prompt.safetensors
+target/release/ebo model generate examples/transformers/gpt2.ebo "$GPT" --prompt "The capital of France is" --steps 3
+target/release/ebo model generate examples/transformers/qwen3.ebo "$QWEN" --prompt "The capital of France is" --steps 2
+target/release/ebo model generate examples/transformers/gpt2.ebo "$GPT" '[464,3139,286,4881,318]' --steps 1 --logits target/prompt.safetensors
 ```
 
 JSON input bypasses the tokenizer. The result always includes the full ID
@@ -76,7 +76,7 @@ ordinary Ebo modules, including direct SafeTensors imports.
 
 ### Incremental generation
 
-Use `ebo generate examples/transformers/gpt2-cached.ebo "$GPT" --prompt "Hello" --steps 4 --kv-cache`
+Use `ebo model generate examples/transformers/gpt2-cached.ebo "$GPT" --prompt "Hello" --steps 4 --kv-cache`
 or `qwen3-cached.ebo` with its own checkpoint. After prefill, only the newest
 token is evaluated. The host supplies absolute `position` and a fresh request
 cache. Call `cachedAttention(q,k,v,i)` once per layer in zero-based order.
@@ -92,7 +92,7 @@ uses the existing UInt32 codes, scales and biases in an MLX
 The executable reads the archive directly and needs no MLX installation.
 
 ```sh
-target/release/ebo generate examples/transformers/qwen3-affine.ebo "$QWEN4" \
+target/release/ebo model generate examples/transformers/qwen3-affine.ebo "$QWEN4" \
   --prompt "The capital of France is Paris. The capital of Germany is" \
   --steps 2 --kv-cache --prefill-chunk 4 --device cpu --plan
 ```
@@ -144,7 +144,7 @@ with an independent LM head can have different vocabulary logits.
 `scores` runs full causal attention over the supplied prefix and scores
 the final position. It reuses the packed handles and readout. Each
 observation may supply a different context, so the policy recomputes
-hidden states. Append-only `generate --kv-cache` retains the key and value
+hidden states. Append-only `model generate --kv-cache` retains the key and value
 tensors. An enabled adapter has the record shape
 `(enabled:true, q:[Aq,Bq], v:[Av,Bv], scale:8)`. It affects query and
 value projections in the last layer. The [executable comparison](../conformance/compare_resident_decoder.py)
@@ -224,8 +224,8 @@ for the source, converted tensors and output archive.
 ```sh
 out=$(mktemp -d target/int8.XXXXXX)
 cp "$GPT/config.json" "$GPT/tokenizer.json" "$out/"
-target/release/ebo quantize "$GPT/model.safetensors" "$out/model.safetensors"
-target/release/ebo generate examples/transformers/gpt2-int8.ebo "$out" --prompt "Hello" --steps 3 --kv-cache
+target/release/ebo model quantize "$GPT/model.safetensors" "$out/model.safetensors"
+target/release/ebo model generate examples/transformers/gpt2-int8.ebo "$out" --prompt "Hello" --steps 3 --kv-cache
 ```
 
 For a single-file Qwen3 snapshot use the same procedure with `qwen3-int8.ebo`.
@@ -367,10 +367,10 @@ with the checkpoint directories defined above. Use a fresh output directory.
 out=$(mktemp -d target/trace.XXXXXX)
 trace_decoder() {
     for ids in '[42]' '[15496,11,995,0]' '[1,31,31,0,2026,13,8,345,19]'; do
-        target/release/ebo generate "examples/transformers/$1.ebo" "$2" "$ids" --steps 1 \
+        target/release/ebo model generate "examples/transformers/$1.ebo" "$2" "$ids" --steps 1 \
             --trace "$out/$1-$ids.safetensors" > "$out/$1-$ids.json" || return 1
     done
-    target/release/ebo generate "examples/transformers/$1.ebo" "$2" \
+    target/release/ebo model generate "examples/transformers/$1.ebo" "$2" \
         --prompt "The capital of France is" --steps 2 \
         --trace "$out/$1-prompt.safetensors" > "$out/$1-prompt.json"
 }

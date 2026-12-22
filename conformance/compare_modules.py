@@ -13,7 +13,7 @@ from test_namespaces import propagate
 
 def request(cli: Path, root: Path, command: str, *, incomplete=False):
     completed = subprocess.run(
-        [cli, command, "--json", str(root / "main.ebo")],
+        [cli, *command.split(), "--json", str(root / "main.ebo")],
         cwd=root.parent,
         check=False,
         text=True,
@@ -42,7 +42,8 @@ def namespaces(cli: Path, root: Path):
             lines.extend(f"x{k} = <urn:test:{s[i]}>." for k, s in enumerate(assignments) if s[i])
             path.write_text("\n".join(lines))
         modules = {
-            Path(m["location"]).name: m["exports"] for m in request(cli, root, "link")["modules"]
+            Path(m["location"]).name: m["exports"]
+            for m in request(cli, root, "package link")["modules"]
         }
         for k, local in enumerate(assignments):
             expected = propagate(edges, local)

@@ -24,7 +24,7 @@ pub fn call(p: &Program, f: &str, args: Vec<Json>) -> Result<Json> {
 }
 pub fn apply(args: Vec<String>) -> Result<bool> {
     let [path, f, input, opts @ ..] = args.as_slice() else {
-        return Err("expected apply FILE FUNCTION JSON_ARRAY [--steps N]".into());
+        return Err(crate::USAGE.into());
     };
     let p = link(path)?;
     let mut a = arguments(input)?;

@@ -172,7 +172,7 @@ fn messages(t: &Table, n: usize) -> Value {
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [file, device, rest @ ..] = args.as_slice() else {
-        return Err("synthesize FILE DEVICE [JSON_ACTION_IRIS]".into());
+        return Err(crate::USAGE.into());
     };
     let p = link(file)?;
     let actions = ids(&p, "actions")?;

@@ -15,7 +15,7 @@ fn one_linear_map_two_directions_and_a_product_space() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let path = example("training/gradients.ebo");
-    success(invoke(d, &path, &["typecheck"]));
+    success(invoke(d, &path, &["check"]));
     let r = report(d, &path, &["run", "--checked", "--json"]);
     let x = &r["values"]["test"];
     near(&x[0], 25.25);

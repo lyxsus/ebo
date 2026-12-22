@@ -26,7 +26,7 @@ Expect `result = "Hello, world!"`. The CLI prints the binding selected with `--s
 ```sh
 tmp=$(mktemp -d)
 printf 'Hello, files!\n' > "$tmp/input.txt"
-target/debug/ebo io examples/quickstart/copy.ebo '"input"' \
+target/debug/ebo app io examples/quickstart/copy.ebo '"input"' \
   --grant Read input "$tmp/input.txt" \
   --grant Create output "$tmp/output.txt"
 cat "$tmp/output.txt"
@@ -45,7 +45,7 @@ tmp=$(mktemp -d)
 target/debug/ebo db commit "$tmp/hello.db" 0 examples/quickstart/server-data.ebo
 (umask 077; openssl rand -hex 32 > "$tmp/token.txt")
 printf 'Token file: %s\n' "$tmp/token.txt"
-target/debug/ebo dataset serve "$tmp/hello.db" examples/quickstart/server.ebo 0 "$tmp/token.txt"
+target/debug/ebo db serve "$tmp/hello.db" examples/quickstart/server.ebo 0 "$tmp/token.txt"
 ```
 
 In a second terminal, replace `TOKEN_FILE` with the printed path and `URL` with the loopback URL including its port.
@@ -62,6 +62,6 @@ The host adds the revision. The [handler](playground.html#quickstart/server.ebo)
 
 ## Choose your next example
 
-- [Serve inventory from a changing dataset](execution.html#serve-a-local-inventory-application) with the same authenticated `ebo dataset serve` command.
+- [Serve inventory from a changing dataset](execution.html#serve-a-local-inventory-application) with the same authenticated `ebo db serve` command.
 - [Implement HTTP in Ebo](http-server.html) with the separate `ebo-http` executable. It handles one bodyless GET or HEAD per connection. Start with the sequential default or [serve concurrent clients](http-server.html#serve-connections-concurrently) using `--async`. Ebo reads request bytes and builds the response. This local prototype has no authentication.
 - [Query DBpedia](dbpedia.html) as a client, keep a tiny RDF snapshot and query it locally.

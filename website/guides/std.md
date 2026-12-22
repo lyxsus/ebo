@@ -60,7 +60,7 @@ See [imports and exports](modules.html) for a working three-file checkout, [pack
 
 ## A source library for small collections
 
-The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/collections.ebo) uses ordinary Ebo exports. Import it with `c = src::"./stdlib/collections.ebo".` from its parent folder. Use `ebo std stdlib` to install the embedded sources into a new folder. `ebo new` includes this folder automatically. Open `...src::"./stdlib/prelude.ebo".` for the standard prelude plus collections, stats and result modules. See [portable data examples](https://github.com/lyxsus/ebo/blob/main/integration/general/formats.ebo) for Unicode, JSON, CSV and regex calls.
+The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/collections.ebo) uses ordinary Ebo exports. Import it with `c = src::"./stdlib/collections.ebo".` from its parent folder. Use `ebo package std stdlib` to install the embedded sources into a new folder. `ebo new` includes this folder automatically. Open `...src::"./stdlib/prelude.ebo".` for the standard prelude plus collections, stats and result modules. See [portable data examples](https://github.com/lyxsus/ebo/blob/main/integration/general/formats.ebo) for Unicode, JSON, CSV and regex calls.
 
 ```sh
 cd integration/general

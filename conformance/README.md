@@ -289,7 +289,7 @@ No conformance check contacts a remote module.
 directory and compares each [data example](../examples/README.md#data-only-files)
 with a [handwritten TriG fixture](data/). The fixtures use Turtle collection
 and property-list syntax and different blank labels. The test compares
-the actual output bytes of `roundtrip`, reloads fresh Ebo, requires a stable
+the actual output bytes of `data roundtrip`, reloads fresh Ebo, requires a stable
 second export, and tries all four standard formats for both RDF versions.
 
 - PyOxigraph parses the TriG expectations and the output for all supported

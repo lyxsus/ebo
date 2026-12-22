@@ -11,7 +11,7 @@ use std::{
 fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(dir)
-        .arg("session")
+        .args(["app", "session"])
         .args(args)
         .output()
         .unwrap()
@@ -47,7 +47,7 @@ fn rehydrate_demanded_bindings_and_check_live_grants() {
     let d = root.path();
     let code = fs::read_to_string(example("training/session.ebo")).unwrap();
     let src = put(d, "main.ebo", &code);
-    success(common::invoke(d, &src, &["typecheck"]));
+    success(common::invoke(d, &src, &["check"]));
     failure(
         common::invoke(d, &src, &["run", "--select", "answer"]),
         "explicit session",

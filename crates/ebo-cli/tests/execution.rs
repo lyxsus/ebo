@@ -23,7 +23,7 @@ fn discovered_policy_is_an_executable_checked_value() {
     assert_eq!(values["bounded"]["status"], "fallback");
     let out: Value = serde_json::from_str(&success(
         Command::new(env!("CARGO_BIN_EXE_ebo"))
-            .args(["plan", "replay"])
+            .args(["proof", "plan", "replay"])
             .arg(&file)
             .args(["decide", "ctx"])
             .arg(example("compiler/delivery.json"))
@@ -78,7 +78,7 @@ fn incomplete_queries_remain_unknown_and_type_errors_are_early() {
         json!(["urn:test:q"])
     );
     let bad = put(tmp.path(), "bad.ebo", "res=execute(42, true).");
-    let result = invoke(tmp.path(), &bad, &["typecheck"]);
+    let result = invoke(tmp.path(), &bad, &["check"]);
     assert!(!result.status.success());
     let report = format!(
         "{}{}",

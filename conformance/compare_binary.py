@@ -41,14 +41,14 @@ def compare(binary: Path, directory: Path) -> None:
     )
     original = directory / "source.safetensors"
     save_file(tensors, original, metadata={"origin": "python"})
-    cli("tensor", "roundtrip", original.name, "copy.safetensors")
+    cli("model", "tensor", "roundtrip", original.name, "copy.safetensors")
     assert original.read_bytes() == (directory / "copy.safetensors").read_bytes()
     lines = ['a = import("source.safetensors").']
     for i, name in enumerate(tensors):
         lines.append(f't{i} = a::("{name}").')
     (directory / "forward.ebo").write_text("\n".join(lines), encoding="utf-8")
     names = [f"t{i}" for i in range(len(tensors))]
-    cli("tensor", "export", "forward.ebo", "out.safetensors", *names)
+    cli("model", "tensor", "export", "forward.ebo", "out.safetensors", *names)
     reread = load_file(directory / "out.safetensors")
     for name, expected in zip(names, tensors.values(), strict=True):
         actual = reread[name]
@@ -63,7 +63,7 @@ def compare(binary: Path, directory: Path) -> None:
         if "(" not in name and name != "test":
             constants[name] = json.loads(expr)
     cli(
-        "tensor",
+        "model", "tensor",
         "export",
         str(root / "examples/binary/controller.ebo"),
         "skill.safetensors",

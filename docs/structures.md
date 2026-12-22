@@ -109,7 +109,7 @@ products and a bounded fragment of closed type expressions. An identity
 function can inherit its type from the requested signature. Annotate
 other functions when their signatures must be inspected.
 
-`typecheck` checks what it can establish statically. Application rechecks
+`check` checks what it can establish statically. Application rechecks
 annotated arguments and results. A contradiction such as a missing public
 member or wrong arity fails. When the signature depends on a runtime
 value or exceeds the search limit, the checker can leave an obligation.

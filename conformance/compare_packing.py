@@ -70,7 +70,7 @@ def compare(cli: Path, verifier: Path, root: Path) -> None:
     path = root / "skill.ebob"
     bank_path = FIXTURE / "bank.json"
     demo = FIXTURE / "demo.json"
-    run(cli, "skill", "pack", FIXTURE / "skill.json", path)
+    run(cli, "learn", "skill", "pack", FIXTURE / "skill.json", path)
     raw = path.read_bytes()
     pin = sha(raw)
     files = read_archive(raw)
@@ -102,6 +102,7 @@ def compare(cli: Path, verifier: Path, root: Path) -> None:
         target = root / f"plan-{uses}-{budget}.json"
         report = run(
             cli,
+            "learn",
             "skill",
             "discover",
             *base,
@@ -134,11 +135,11 @@ def compare(cli: Path, verifier: Path, root: Path) -> None:
                     assert routes % (1 << bits) == tag
                     routes >>= bits
         assert routes == 0
-        assert run(cli, "skill", "verify-plan", *base, "--plan", target) == receipt
+        assert run(cli, "learn", "skill", "verify-plan", *base, "--plan", target) == receipt
         offline = run(
             verifier, path, "--expect", pin, "--plan", bank_path, target, "--simulate", demo
         )
-        actual = run(cli, "skill", "run", *base, "--plan", target, "--input", demo)
+        actual = run(cli, "learn", "skill", "run", *base, "--plan", target, "--input", demo)
         assert offline.pop("steps") == steps == actual["steps"]
         assert offline == actual["plan"] == receipt
     print(

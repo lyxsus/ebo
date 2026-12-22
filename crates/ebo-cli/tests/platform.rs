@@ -56,6 +56,7 @@ fn stream(entry: &str, key: &str, opt: &str, path: &str, success: bool) -> Strin
     let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .args([
+            "app",
             "stream",
             "integration/platform/m46.ebo",
             entry,
@@ -127,6 +128,7 @@ fn handlers() {
 fn matrix(target: &str) {
     let result = run(
         &[
+            "device",
             "accelerate",
             "integration/platform/m47.ebo",
             "work",
@@ -147,6 +149,7 @@ fn keyed_join() {
     assert!(
         run(
             &[
+                "device",
                 "accelerate",
                 "integration/platform/m47.ebo",
                 "wrong",
@@ -174,31 +177,34 @@ fn portable_board() {
     let rdf = run(&["doc", entry, "--rdf"], true);
     let api = ebo_data::Dataset::parse(&rdf).unwrap();
     assert!(api.triple_count() > 12 && rdf.contains("workload") && !rdf.contains("\"contains\""));
-    run(&["release", "integration/board", file], true);
+    run(&["package", "release", "integration/board", file], true);
     let expected = run(&["apply", entry, "workload", r#"[["R1"]]"#], true);
     assert_eq!(
-        run(&["invoke", file, "workload", r#"[["R1"]]"#], true),
+        run(
+            &["package", "invoke", file, "workload", r#"[["R1"]]"#],
+            true
+        ),
         expected
     );
     let content = std::fs::read_to_string(file).unwrap();
     assert!(content.contains("Review changes"));
     std::fs::write(file, content.replace("Review changes", "Altered")).unwrap();
-    assert!(run(&["invoke", file, "cards", "[]"], false).contains("integrity"));
+    assert!(run(&["package", "invoke", file, "cards", "[]"], false).contains("integrity"));
     let d = dir.path().join("journal");
     let s = d.to_str().unwrap();
     let blocked = r#"{"id":"ship","base":0,"event":{"actor":"bo","id":"S1"}}"#;
-    assert!(run(&["state", entry, s, blocked], false).contains("prerequisite"));
+    assert!(run(&["app", "state", entry, s, blocked], false).contains("prerequisite"));
     let req = r#"{"id":"review","base":0,"event":{"actor":"ada","id":"R1"}}"#;
-    let first = run(&["state", entry, s, req], true);
-    assert_eq!(run(&["state", entry, s, req], true), first);
-    assert!(run(&["state", entry, s, blocked], false).contains("stale"));
+    let first = run(&["app", "state", entry, s, req], true);
+    assert_eq!(run(&["app", "state", entry, s, req], true), first);
+    assert!(run(&["app", "state", entry, s, blocked], false).contains("stale"));
 }
 
 #[test]
 fn type_schemes() {
     let p = "integration/platform/m44.ebo";
-    assert!(run(&["infer", p, "both"], true).contains("Tuple(Int, String)"));
-    assert!(run(&["infer", p, "invalid"], false).contains("infinite type"));
+    assert!(run(&["inspect", "infer", p, "both"], true).contains("Tuple(Int, String)"));
+    assert!(run(&["inspect", "infer", p, "invalid"], false).contains("infinite type"));
     assert!(run(&["apply", p, "forged", "[]"], false).contains("refinement refuted"));
 }
 
@@ -208,6 +214,7 @@ fn incremental_calls() {
     let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(&root)
         .args([
+            "inspect",
             "maintain",
             "integration/platform/m45.ebo",
             "remaining",
@@ -232,6 +239,7 @@ fn incremental_calls() {
 fn resident() {
     let result = run(
         &[
+            "device",
             "accelerate",
             "integration/platform/m47.ebo",
             "work,work,revised",
@@ -259,7 +267,7 @@ fn histories() {
     let pipe = |opts: &[&str], input: &str, ok: bool| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-            .args(["stream", file, "fetch", "1"])
+            .args(["app", "stream", file, "fetch", "1"])
             .args(opts)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -288,15 +296,28 @@ fn histories() {
     assert!(pipe(&replay, &log, true).contains("Review"));
     pipe(&replay, &log.replacen("tasks", "wrong", 1), false);
     pipe(&record, r#""other""#, false);
-    run(&["limit", "0", file, "fetch", r#"["tasks"]"#], false);
-    run(&["limit", "10000", file, "fetch", r#"["tasks"]"#], true);
+    run(
+        &["inspect", "limit", "0", file, "fetch", r#"["tasks"]"#],
+        false,
+    );
+    run(
+        &["inspect", "limit", "10000", file, "fetch", r#"["tasks"]"#],
+        true,
+    );
 }
 
 #[test]
 fn web_plan() {
     let file = "integration/platform/m47.ebo";
     let page = run(
-        &["accelerate", file, "reversed", "--device", "webgpu"],
+        &[
+            "device",
+            "accelerate",
+            file,
+            "reversed",
+            "--device",
+            "webgpu",
+        ],
         true,
     );
     assert!(
@@ -304,13 +325,18 @@ fn web_plan() {
             && page.contains("urn:tasks:ada")
             && !page.contains("__PLAN__")
     );
-    assert!(run(&["compare", file, "work", "cpu", "3"], true).contains("medianNs"));
+    assert!(run(&["device", "compare", file, "work", "cpu", "3"], true).contains("medianNs"));
 }
 
 #[test]
 fn publish_board() {
     let d = tempfile::tempdir().unwrap();
-    let args = ["publish", "integration/board", d.path().to_str().unwrap()];
+    let args = [
+        "package",
+        "publish",
+        "integration/board",
+        d.path().to_str().unwrap(),
+    ];
     run(&args, true);
     run(&args, false);
     let p = d.path().join("board/1.0.0");
@@ -335,7 +361,7 @@ fn authenticated_board() {
     std::fs::write(&users, serde_json::json!({&ada:"ada",&bo:"bo"}).to_string()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .args(["serve", "integration/board/main.ebo"])
+        .args(["app", "serve", "integration/board/main.ebo"])
         .arg(temp.path().join("journal"))
         .args(["0", "--users"])
         .arg(users)
@@ -396,6 +422,7 @@ fn authenticated_board() {
     assert!(
         run(
             &[
+                "app",
                 "state",
                 "integration/board/main.ebo",
                 journal.to_str().unwrap(),
@@ -410,7 +437,10 @@ fn authenticated_board() {
 #[test]
 fn resource_trace() {
     let file = "integration/general/read.ebo";
-    let rdf = run(&["effects", file, "scan", "--prove-reader"], true);
+    let rdf = run(
+        &["inspect", "effects", file, "scan", "--prove-reader"],
+        true,
+    );
     assert!(rdf.contains("step2: Close"));
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("bad.ebo");
@@ -422,7 +452,13 @@ fn resource_trace() {
     ] {
         std::fs::write(&f, text.replace(a, b)).unwrap();
         run(
-            &["effects", f.to_str().unwrap(), "scan", "--prove-reader"],
+            &[
+                "inspect",
+                "effects",
+                f.to_str().unwrap(),
+                "scan",
+                "--prove-reader",
+            ],
             false,
         );
     }
@@ -431,8 +467,8 @@ fn resource_trace() {
 #[test]
 fn rdf_records() {
     let file = "integration/platform/m44.ebo";
-    let ty = run(&["infer", file, "roster"], true);
+    let ty = run(&["inspect", "infer", file, "roster"], true);
     assert!(ty.contains("List((id: IRI, label: String))"), "{ty}");
-    run(&["infer", file, "inconsistent"], false);
+    run(&["inspect", "infer", file, "inconsistent"], false);
     assert!(run(&["apply", file, "test_roster", "[]"], true).contains("true"));
 }

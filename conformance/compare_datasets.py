@@ -80,12 +80,12 @@ def compare(binary: Path, cwd: str, path: Path, counts: Counter):
         or (isinstance(q.object, ox.Literal) and q.object.direction is not None)
         for q in expected
     )
-    if run("roundtrip") != path.read_bytes():
+    if run("data", "roundtrip") != path.read_bytes():
         raise AssertionError((path, "source changed"))
-    fresh = run("export", "--format", "ebo")
-    if run("export", source=fresh) != fresh:
+    fresh = run("data", "export", "--format", "ebo")
+    if run("data", "export", source=fresh) != fresh:
         raise AssertionError((path, "unstable regenerated Ebo"))
-    if canonical(marked(run("export", "--format", "trig", source=fresh))) != catalogue:
+    if canonical(marked(run("data", "export", "--format", "trig", source=fresh))) != catalogue:
         raise AssertionError((path, "regenerated Ebo changed the dataset"))
     counts["datasets"] += 1
     counts["triples"] += len(expected)
@@ -97,7 +97,9 @@ def compare(binary: Path, cwd: str, path: Path, counts: Counter):
                 or (name == "nquads" and empty)
                 or (name in {"turtle", "ntriples"} and bool(named or empty))
             )
-            output = run("export", "--format", name, "--rdf-version", version, refuse=refuse)
+            output = run(
+                "data", "export", "--format", name, "--rdf-version", version, refuse=refuse
+            )
             if refuse:
                 continue
             if canonical(output, syntax) != expected:

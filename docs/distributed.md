@@ -15,11 +15,11 @@ file=examples/compiler/distributed.ebo
 host=examples/compiler/workers.json
 dir=$(mktemp -d target/placement.XXXXXX)
 $bin run --checked "$file"
-$bin cluster audit "$file" deployment > "$dir/audit.json"
-$bin cluster run "$file" deployment currentView "$host" "$dir/read" --pause-after 2
-$bin cluster resume "$file" deployment currentView "$host" "$dir/read" --verify
-$bin cluster resume "$file" deployment currentView "$host" "$dir/read" --verify
-$bin cluster run "$file" deployment currentView "$host" "$dir/loss" \
+$bin app cluster audit "$file" deployment > "$dir/audit.json"
+$bin app cluster run "$file" deployment currentView "$host" "$dir/read" --pause-after 2
+$bin app cluster resume "$file" deployment currentView "$host" "$dir/read" --verify
+$bin app cluster resume "$file" deployment currentView "$host" "$dir/read" --verify
+$bin app cluster run "$file" deployment currentView "$host" "$dir/loss" \
   --drop https://example.org/review/east --reverse --verify
 ```
 

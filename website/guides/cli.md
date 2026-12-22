@@ -14,29 +14,28 @@ Put `--async` before the port. This accepts 32 connections in total, with at mos
 
 ```sh
 target/debug/ebo check examples/review.ebo
-target/debug/ebo lint examples/review.ebo
-target/debug/ebo symbols examples/review.ebo
+target/debug/ebo inspect symbols examples/review.ebo
 target/debug/ebo fmt --check examples/review.ebo
 ```
 
-`check` examines syntax and local names. `lint` adds style diagnostics. `symbols` lists definitions with positions. `fmt --check` tells you whether formatting would change the source. Omit `--check` to print formatted source.
+`check` finds every problem Ebo can see without running the program: syntax, misspelled names, types and style. `inspect symbols` lists definitions with positions. `fmt --check` tells you whether formatting would change the source. Omit `--check` to print formatted source.
 
 For one expression, pipe text to the parser. The dash means standard input. The tree shows how the operators group before any values are needed.
 
 ```sh
-echo 'A @ B @ x + b' | target/debug/ebo tree --start expression -
+echo 'A @ B @ x + b' | target/debug/ebo inspect tree --start expression -
 ```
 
 ## Follow dependencies and run
 
 ```sh
-target/debug/ebo link examples/queries/shortlist.ebo
+target/debug/ebo package link examples/queries/shortlist.ebo
 target/debug/ebo doc examples/queries/library.ebo
-target/debug/ebo typecheck examples/reasoning/contracts.ebo
+target/debug/ebo check examples/reasoning/contracts.ebo
 target/debug/ebo run examples/queries/shortlist.ebo
 ```
 
-Use `link` to diagnose a dependency, `doc` to inspect a module and `typecheck` for static information. A check depending on data may have to wait for execution. `run` needs a file as the entry point so relative imports have a location.
+Use `package link` to diagnose a dependency and `doc` to inspect a module. `check` also counts the checks that depend on data and have to wait for the run. Add `--types` to list what it inferred for each definition, or `--syntax` to skip imports and types. `run` needs a file as the entry point so relative imports have a location.
 
 | Flag on run | Use it when |
 | --- | --- |
@@ -82,14 +81,14 @@ target/debug/ebo run --offline --checked examples/programs/dispatch.ebo
 target/debug/ebo run --offline --checked --select result examples/programs/calibrate.ebo
 ```
 
-Use [package.ebo](packages.html) for multi-file projects. Run `ebo fetch` to generate a lockfile, review it and use `--locked --offline` for replay. The browser can resolve local project files. External packages require the native CLI.
+Use [package.ebo](packages.html) for multi-file projects. Run `ebo package fetch` to generate a lockfile, review it and use `--locked --offline` for replay. The browser can resolve local project files. External packages require the native CLI.
 
 ## Work with data only
 
 ```sh
 target/debug/ebo check --start dataset examples/data.ebo
-target/debug/ebo roundtrip --check examples/data.ebo
-target/debug/ebo export --format trig examples/data.ebo
+target/debug/ebo data roundtrip --check examples/data.ebo
+target/debug/ebo data export --format trig examples/data.ebo
 ```
 
 The first command restricts the syntax to data. The second checks source preservation. The last prints an RDF dataset in another notation. Pick the [right export](data.html#try-the-two-round-trips) before handing data to another system. These commands read source files. To keep the facts a program derives, use `ebo save` and [write them out with their proofs](saving.html).
@@ -98,7 +97,7 @@ The first command restricts the syntax to data. The second checks source preserv
 
 ```sh
 target/debug/ebo proof issue examples/review.ebo | target/debug/ebo proof verify examples/review.ebo -
-target/debug/ebo compile examples/logic/scalar.ebo | target/debug/ebo verify examples/logic/scalar.ebo - --run
+target/debug/ebo proof compile examples/logic/scalar.ebo | target/debug/ebo proof verify-code examples/logic/scalar.ebo - --run
 ```
 
 The first pipeline checks evidence for a query. The second checks a compiled scalar program against its source, then runs it. The source passed to the checker is an independent input. See [proof replay](proofs.html) and [verified compilation](verified-compiler.html) for their different scopes.
@@ -111,18 +110,18 @@ Start with a self-contained model. It uses hand-picked weights and needs no down
 target/debug/ebo run --checked --select generated examples/transformers/greedy.ebo
 ```
 
-Look for `[0,1,2,3,0,1,2,3]`. For a local checkpoint, set `GPT` to its directory. Use a prompt if it includes a tokenizer, or pass a JSON list of token IDs.
+Look for `[0, 1, 2, 3, 0, 1, 2, 3]`. For a local checkpoint, set `GPT` to its directory. Use a prompt if it includes a tokenizer, or pass a JSON list of token IDs.
 
 ```sh
-target/debug/ebo generate examples/transformers/gpt2.ebo "$GPT" --prompt "Hello" --steps 2
-target/debug/ebo generate examples/transformers/gpt2-cached.ebo "$GPT" '[42]' --steps 2 --kv-cache --plan
+target/debug/ebo model generate examples/transformers/gpt2.ebo "$GPT" --prompt "Hello" --steps 2
+target/debug/ebo model generate examples/transformers/gpt2-cached.ebo "$GPT" '[42]' --steps 2 --kv-cache --plan
 ```
 
-The second command includes operation counts in `plan.operations`. The separate `ebo plan` command below audits finite query plans. To see what the decoder combined, keep the model, prompt and step count fixed and change one flag.
+The second command includes operation counts in `plan.operations`. The separate `ebo proof plan` command below audits finite query plans. To see what the decoder combined, keep the model, prompt and step count fixed and change one flag.
 
 ```sh
-target/debug/ebo generate examples/transformers/gpt2.ebo "$GPT" '[42]' --steps 1 --plan
-target/debug/ebo generate examples/transformers/gpt2.ebo "$GPT" '[42]' --steps 1 --plan --no-fusion
+target/debug/ebo model generate examples/transformers/gpt2.ebo "$GPT" '[42]' --steps 1 --plan
+target/debug/ebo model generate examples/transformers/gpt2.ebo "$GPT" '[42]' --steps 1 --plan --no-fusion
 ```
 
 Look for `masked-softmax` in the first report. With fusion disabled, the mask and softmax run separately, so the combined operation disappears. These counts describe execution choices. They don’t measure a speedup. [Compare generation options](transformers.html#bring-real-weights) before changing the device, sampling strategy or weight representation.
@@ -131,34 +130,34 @@ Look for `masked-softmax` in the first report. With fusion disabled, the mask an
 
 | Command family | Purpose and worked example |
 | --- | --- |
-| `extract` | [Read only the static RDF](packages.html) from a mixed source. |
-| `add`, `fetch` | [Declare and pin dependencies](packages.html). |
-| `session` | [Start, resume, replay or serve a program](sessions.html#resident-execution). |
+| `data extract` | [Read only the static RDF](packages.html) from a mixed source. |
+| `add`, `package fetch` | [Declare and pin dependencies](packages.html). |
+| `app session` | [Start, resume, replay or serve a program](sessions.html#resident-execution). |
 | `model` | [Inspect or export inference parameters](training.html). |
-| `exchange` | [Inspect an expression or invoke it explicitly](exchange.html). |
-| `store` | [Record revisions and watch a query](exchange.html#journal-and-recovery). |
-| `ui` | [Inspect cards or replay a local interaction](interactive.html). |
-| `neural` | [Pack a frame, compare scores or merge attention pools](neural.html). |
-| `tensor` | [Export or inspect dense numerical data](binary.html). |
-| `generate` | [Generate token IDs or text from a local checkpoint](transformers.html#generate-text-with-local-weights). |
+| `data exchange` | [Inspect an expression or invoke it explicitly](exchange.html). |
+| `db` | [Record revisions and watch a query](exchange.html#journal-and-recovery). |
+| `app ui` | [Inspect cards or replay a local interaction](interactive.html). |
+| `model neural` | [Pack a frame, compare scores or merge attention pools](neural.html). |
+| `model tensor` | [Export or inspect dense numerical data](binary.html). |
+| `model generate` | [Generate token IDs or text from a local checkpoint](transformers.html#generate-text-with-local-weights). |
 | `chat` | [Talk to a model on your computer](transformers.html#talk-to-a-local-model). |
-| `quantize` | [Create a weight-only Int8 checkpoint](transformers.html#weight-only-int8). |
-| `skill` | [Check a portable computation and its inputs](skills.html). |
-| `skill discover`, `skill verify-plan` | [Compare controller layouts and verify a replacement](packing.html#discover-the-e183-controller-from-its-behavior). |
-| `plan` | [Audit and replay a finite query plan](execution.html). |
-| `cluster` | [Audit placement and exercise local workers](distributed.html). |
+| `model quantize` | [Create a weight-only Int8 checkpoint](transformers.html#weight-only-int8). |
+| `learn skill` | [Check a portable computation and its inputs](skills.html). |
+| `learn skill discover`, `learn skill verify-plan` | [Compare controller layouts and verify a replacement](packing.html#discover-the-e183-controller-from-its-behavior). |
+| `proof plan` | [Audit and replay a finite query plan](execution.html). |
+| `app cluster` | [Audit placement and exercise local workers](distributed.html). |
 | `lsp` | [Connect the language server to an editor](install.html#connect-an-editor). |
 
-Run the binary without arguments to see the usage and flags supported by that build. If a command fails, keep the first diagnostic with its filename and position when [tracing the problem](errors.html).
+The groups are `db`, `data`, `package`, `app`, `model`, `learn`, `proof`, `inspect` and `device`. Run `ebo help` for the everyday commands, `ebo help db` for a group and `ebo help run` for one command with its flags. If you mistype a command or flag, Ebo names the closest one. If a command fails, keep the first diagnostic with its filename and position when [tracing the problem](errors.html).
 
 ## Read a local document and tokenize a question
 
 Use the native CLI with a trusted local tokenizer directory. The document command prints the source SHA-256 and an array of extracted pages. Text, Markdown, HTML and JSON produce one page. PDFs need a text layer. HTML extraction selects headings through h3, paragraphs, list items and table cells. JSON flattens keys and values.
 
 ```sh
-target/release/ebo document chapter.pdf
-target/release/ebo tokenize "$MODEL" "Which clause applies?"
-target/release/ebo tokenize "$MODEL" "Which clause applies?" --chat
+target/release/ebo model document chapter.pdf
+target/release/ebo model tokenize "$MODEL" "Which clause applies?"
+target/release/ebo model tokenize "$MODEL" "Which clause applies?" --chat
 ```
 
 Raw encoding uses tokenizer.json without adding special tokens. The chat option renders the string template from tokenizer_config.json with one user message, generation enabled and thinking disabled. Both return the rendered text and token IDs. See [running a local investigation](transformers.html) for scoring.
@@ -170,22 +169,21 @@ ebo new receipts
 cd receipts
 ebo run --select answer
 ebo check
-ebo lint
 ebo test
 ebo doc
-ebo bench main.ebo square '[7]' 100
+ebo inspect bench main.ebo square '[7]' 100
 ebo repl
 ```
 
-The [starter](https://github.com/lyxsus/ebo/blob/main/integration/general/starter.ebo) includes a tiny calculation and two tests. File-oriented code commands default to `main.ebo` when it exists. `ebo test [FILE]` discovers zero-argument functions with names starting in `test_` and requires each to return true. An empty suite fails. Benchmarks time checked calls after linking, including argument handling. Use `ebo profile` for the register path.
+The [starter](https://github.com/lyxsus/ebo/blob/main/integration/general/starter.ebo) includes a tiny calculation and two tests. File-oriented code commands default to `main.ebo` when it exists. `ebo test [FILE]` discovers zero-argument functions with names starting in `test_` and requires each to return true. An empty suite fails. Benchmarks time checked calls after linking, including argument handling. Use `ebo inspect profile` for the register path.
 
 In the REPL enter `rate = 3.` followed by `rate * 4` on a separate line. Terminate declarations with periods. Expressions have no final period. `:reset` clears the session and `:quit` exits. The REPL relinks local declarations and accepts portable results. It has no import handler.
 
 ## Carry a program to another machine
 
 ```sh
-ebo build integration/general/arithmetic.ebo arithmetic.json
-ebo invoke arithmetic.json double '[21]'
+ebo package build integration/general/arithmetic.ebo arithmetic.json
+ebo package invoke arithmetic.json double '[21]'
 ```
 
 This produces a versioned source bundle for the Ebo runtime. It includes the linked Ebo sources below the entry directory and their import edges. The output must be a new file. Invocation uses only the bundled resolver. Binary weights and external RDF resources are excluded. Source code remains readable, including private helpers. Review it before distribution. Only run trusted bundles.
@@ -200,8 +198,8 @@ The checkout includes `integration/general/cart.ebo`. Its property says that cre
 
 ```sh
 ebo test integration/general/cart.ebo
-ebo coverage integration/general/cart.ebo
-ebo debug integration/general/cart.ebo total '[[4,-1]]'
+ebo inspect coverage integration/general/cart.ebo
+ebo inspect debug integration/general/cart.ebo total '[[4,-1]]'
 ```
 
 The test runner calls each `test_` function once. It tries 65 integers from zero out to ±32 for `property_` and 65 deterministic integer lists of up to 12 elements for `property_list_`. On a false list result, it deletes individual items and reduces magnitudes while the property stays false. Try replacing the last line with `pub property_list_short(xs) = count(xs) < 2.` in a copy. The reported counterexample should shrink to `[0,0]`. A passing sample leaves other inputs untested.

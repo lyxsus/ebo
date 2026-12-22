@@ -202,7 +202,7 @@ fn command(args: &[String]) -> R<()> {
                     }
                     Some(format!("Bearer {t}"))
                 }
-                _ => return Err("expected --updates TOKEN_FILE".into()),
+                _ => return Err(crate::USAGE.into()),
             };
             let server =
                 Server::http(("127.0.0.1", port.parse::<u16>()?)).map_err(|e| e.to_string())?;
@@ -286,10 +286,7 @@ fn command(args: &[String]) -> R<()> {
             }
         }
         _ => {
-            return Err(
-                "sparql query DB REV FILE [SERVICE_URL ...] | client URL FILE | serve DB REV PORT"
-                    .into(),
-            );
+            return Err(crate::USAGE.into());
         }
     }
     Ok(())

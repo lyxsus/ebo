@@ -10,7 +10,7 @@ use tempfile::tempdir;
 
 fn launch(operation: &str, view: &str, grant: &Path, dir: &Path, opts: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ebo"))
-        .args(["cluster", operation])
+        .args(["app", "cluster", operation])
         .arg(example("compiler/distributed.ebo"))
         .args(["deployment", view])
         .arg(grant)

@@ -28,26 +28,26 @@ def main(binary: Path, root: Path) -> None:
         return json.loads(run(*args))
 
     code = EXAMPLES / "data/program.ebo"
-    assert read("exchange", "inspect", code)["expression"] == "@0 * @0"
+    assert read("data", "exchange", "inspect", code)["expression"] == "@0 * @0"
     copy = root / "copy.ebo"
-    copy.write_text(run("exchange", "roundtrip", code))
+    copy.write_text(run("data", "exchange", "roundtrip", code))
     for n in range(-4, 5):
-        square = read("exchange", "invoke", str(n), copy)
+        square = read("data", "exchange", "invoke", str(n), copy)
         assert square["result"] == str(n * n)
         assert square["steps"][-1]["inputs"] == [0, 0]
-    copy.write_text(run("exchange", "emit", "received", EXAMPLES / "math/exchange.ebo"))
-    assert read("exchange", "invoke", "7", copy)["result"] == "22"
-    copy.write_text(run("exchange", "emit", "filled", EXAMPLES / "math/binders.ebo"))
-    assert read("exchange", "inspect", copy)["free"] == ["?y"]
-    run("exchange", "invoke", copy, error="only closed")
+    copy.write_text(run("data", "exchange", "emit", "received", EXAMPLES / "math/exchange.ebo"))
+    assert read("data", "exchange", "invoke", "7", copy)["result"] == "22"
+    copy.write_text(run("data", "exchange", "emit", "filled", EXAMPLES / "math/binders.ebo"))
+    assert read("data", "exchange", "inspect", copy)["free"] == ["?y"]
+    run("data", "exchange", "invoke", copy, error="only closed")
     copy.write_text(code.read_text().replace("body product;", "body product; requires <urn:file>;"))
-    run("exchange", "invoke", "7", copy, error="authority denied")
+    run("data", "exchange", "invoke", "7", copy, error="authority denied")
     print("Two programs crossed a process boundary. Binder identity, captures and denials agree.")
 
     db = root / "history"
-    seed = read("store", "init", db, EXAMPLES / "review.ttl")
+    seed = read("db", "commit", "--journal", db, "0", EXAMPLES / "review.ttl")
     head = seed["id"]
-    original = run("store", "show", db, head)
+    original = run("db", "show", db, head)
     delta = root / "delta.ebo"
     shapes = root / "policy.ebo"
     shapes.write_text(
@@ -59,17 +59,17 @@ def main(binary: Path, root: Path) -> None:
     edits = [LOGIC, GRAPHS, FELLOW, LOGIC, GRAPHS, FELLOW]
     for i, triple in enumerate(edits):
         delta.write_text(" ".join(f"<{term}>" for term in triple) + ".")
-        op = "--remove" if triple in facts else "--add"
-        head = read("store", "apply", db, head, f"revision {i}", op, delta)["id"]
+        edit = (delta, "-") if triple in facts else ("-", delta)
+        head = read("db", "patch", db, head, *edit, "--name", f"revision {i}")["id"]
         facts.symmetric_difference_update([triple])
         states.append(facts.copy())
     delta.unlink()
     (db / ".pending-aborted").write_bytes(b'{"sequence":7,')
-    assert read("store", "head", db)["id"] == head
-    run("store", "apply", db, seed["id"], "race", "--add", shapes, error="J003")
-    assert read("store", "head", db)["id"] == head
+    assert read("db", "head", db)["id"] == head
+    run("db", "patch", db, seed["id"], "-", shapes, error="J003")
+    assert read("db", "head", db)["id"] == head
     history = read(
-        "store",
+        "db",
         "watch",
         db,
         EXAMPLES / "queries/live.ebo",
@@ -103,8 +103,8 @@ def main(binary: Path, root: Path) -> None:
     assert history[1]["watch"]["evidenceChanged"] == [list(BO)]
     assert not history[2]["watch"]["evidenceChanged"]
     assert history[2]["watch"]["removed"] == [list(BO)]
-    assert run("store", "show", db, seed["id"]) == original
-    assert run("store", "show", db, history[2]["id"]) != original
+    assert run("db", "show", db, seed["id"]) == original
+    assert run("db", "show", db, history[2]["id"]) != original
     print(
         f"{len(states)} journal snapshots match fresh SPARQL, proof graphs, counts and target sets."
     )
@@ -122,11 +122,11 @@ def main(binary: Path, root: Path) -> None:
             f":: = <{X}>. west <http://www.w3.org/2002/07/owl#sameAs> lab. bo employer west."
             + (" bo employer lab." if explicit else "")
         )
-        base = read("store", "init", store, delta)["id"]
+        base = read("db", "commit", "--journal", store, "0", delta)["id"]
         delta.write_text(f":: = <{X}>. bo employer west.")
-        read("store", "apply", store, base, "drop west", "--remove", delta)
+        read("db", "patch", store, base, delta, "-", "--name", "drop west")
         before, after = read(
-            "store",
+            "db",
             "watch",
             store,
             program,

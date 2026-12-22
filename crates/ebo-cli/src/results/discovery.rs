@@ -130,7 +130,7 @@ impl Render<'_> {
                 text,
                 "{name} · {} · {}{}",
                 label(&r["strategy"]),
-                r["answer"],
+                self.data(&r["answer"]).flat(),
                 if r["corrected"] == true {
                     " · corrected prediction"
                 } else {
@@ -146,7 +146,7 @@ impl Render<'_> {
             )
             .unwrap(),
             "deployment"=>writeln!(text,"{name} · {status} · {} placements tested · assigned {} · total modeled cost {} · optimal {}",r["tested"],r["assignments"],r["totalCost"],r["optimal"]).unwrap(),
-            "preview"=>writeln!(text,"{name} · {} · {} · {} deliveries · cost {}",label(&r["result"]["status"]),r["result"]["answer"],items(&r["progress"]["events"]).len(),r["cost"]).unwrap(),
+            "preview"=>writeln!(text,"{name} · {} · {} · {} deliveries · cost {}",label(&r["result"]["status"]),self.data(&r["result"]["answer"]).flat(),items(&r["progress"]["events"]).len(),r["cost"]).unwrap(),
             "execution" => {
                 writeln!(
                     text,
@@ -183,7 +183,7 @@ impl Render<'_> {
                     "{name} · {status} · {} reads · {} rounds · {}",
                     r["reads"],
                     items(&r["receipts"]).len(),
-                    r["answer"]
+                    self.data(&r["answer"]).flat()
                 )
                 .unwrap();
                 if let Some(reason) = r["reason"].as_str() {
@@ -223,7 +223,7 @@ impl Render<'_> {
                             .unwrap();
                     }
                 }
-                writeln!(text, " → {}", r["answers"]).unwrap();
+                writeln!(text, " → {}", self.data(&r["answers"]).flat()).unwrap();
             }
             "query" => query(text, name, r),
             "shared choice" => {
@@ -267,7 +267,7 @@ impl Render<'_> {
                 writeln!(
                     text,
                     "  equal local means can merge to {}",
-                    r["meanOnlyCollision"]["merged"]
+                    self.data(&r["meanOnlyCollision"]["merged"]).flat()
                 )
                 .unwrap();
             }
@@ -277,7 +277,7 @@ impl Render<'_> {
                     text,
                     "{name} · score-only shortcut {} · merged means {}",
                     label(&s["status"]),
-                    s["merged"]
+                    self.data(&s["merged"]).flat()
                 )
                 .unwrap();
                 let bytes = &r["audit"]["payloadBytes"];
@@ -304,11 +304,11 @@ impl Render<'_> {
                 writeln!(
                     text,
                     "{name} · single increment {status} · final counts {}",
-                    serde_json::json!(outcomes)
+                    self.data(&serde_json::json!(outcomes)).flat()
                 )
                 .unwrap();
             }
-            _ => writeln!(text, "{name} = {r}").unwrap(),
+            _ => self.data(r).line(text, &format!("{name} = ")),
         }
     }
 }

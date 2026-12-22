@@ -101,10 +101,10 @@ the intended query or published the correct mapping.
 ## Forward and reverse transport
 
 ```sh
-"$ebo" neural pack "$frame" | "$ebo" neural inspect
-"$ebo" neural pack "$frame" | "$ebo" neural serve "$model" | "$ebo" neural inspect
-"$ebo" neural run "$model" "$frame" --allow-backward "$route" --incoming "$incoming"
-"$ebo" neural exchange "$model" "$frame" --compact --allow-backward "$route" --incoming "$incoming"
+"$ebo" model neural pack "$frame" | "$ebo" model neural inspect
+"$ebo" model neural pack "$frame" | "$ebo" model neural serve "$model" | "$ebo" model neural inspect
+"$ebo" model neural run "$model" "$frame" --allow-backward "$route" --incoming "$incoming"
+"$ebo" model neural exchange "$model" "$frame" --compact --allow-backward "$route" --incoming "$incoming"
 ```
 
 `run` passes packets through memory. `exchange` starts a separate `serve`
@@ -219,7 +219,7 @@ fresh cotangents independently of Rust.
 "$ebo" run --checked examples/neural/attention.ebo
 "$ebo" run --checked examples/neural/stable.ebo
 "$ebo" run --checked examples/neural/rounding.ebo
-"$ebo" neural attention examples/neural/pool.json
+"$ebo" model neural attention examples/neural/pool.json
 ```
 
 Local means of 2 and 8 can combine to 5 or 3.5 depending on the local
@@ -302,7 +302,7 @@ gradients. The local caller supplies the original inputs. No route is followed.
 ## Proposals and accepted facts
 
 ```sh
-"$ebo" neural propose "$model" "$frame" \
+"$ebo" model neural propose "$model" "$frame" \
     https://example.org/review/bo \
     https://example.org/review/employer \
     https://example.org/review/west
@@ -317,9 +317,9 @@ confidence claim. `propose` in source creates the same inert graph.
 edge there.
 
 Only a host can accept a proposal. For a journal-backed frame the snapshot
-IRI is `urn:ebo:revision:<journal head ID>`. Use `neural propose` with a
+IRI is `urn:ebo:revision:<journal head ID>`. Use `model neural propose` with a
 trailing `--json` to inspect the proposal ID and evidence. After an explicit
-decision, `neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID`
+decision, `model neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID`
 recomputes the proposal, checks the exact approved ID and commits one
 addition to the default graph under the [journal's stale-base check](exchange.md).
 The journal records the proposal digest in the edit name. Preserve the

@@ -197,7 +197,7 @@ fn journal_survives_on_disk() {
         let id = format!("r{base}");
         let request =
             json!({"id": id, "base": base, "event": serde_json::from_str::<Value>(event).unwrap()});
-        run(&["state", APP, store, &request.to_string()], ok)
+        run(&["app", "state", APP, store, &request.to_string()], ok)
     };
     let text = include_str!("../../../integration/polyview/orders.jsonl");
     for (i, line) in text.lines().enumerate() {
@@ -206,6 +206,6 @@ fn journal_survives_on_disk() {
     let n = text.lines().count();
     let refused = submit(n, text.lines().next().unwrap(), false);
     assert!(refused.contains("already in the journal"), "{refused}");
-    let view = run(&["state", APP, store], true);
+    let view = run(&["app", "state", APP, store], true);
     assert!(view.contains(&format!("\"activities\":{n}")), "{view}");
 }

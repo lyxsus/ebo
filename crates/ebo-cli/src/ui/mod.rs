@@ -15,14 +15,16 @@ fn explain(e: impl ToString) -> String {
     e.to_string()
 }
 
-pub fn run(args: Vec<String>) -> Result<bool> {
-    let words: Vec<_> = args.iter().map(String::as_str).collect();
-    let (html, words) = match words.as_slice() {
-        ["--html", rest @ ..] => (true, rest),
-        all => (false, all),
-    };
+pub fn run(op: &str, args: Vec<String>) -> Result<bool> {
+    let mut words: Vec<_> = args.iter().map(String::as_str).collect();
+    let html = words.first() == Some(&"--html");
+    if html {
+        words[0] = op;
+    } else {
+        words.insert(0, op);
+    }
     let mut locked = false;
-    let out = match words {
+    let out = match words.as_slice() {
         ["inspect", file, graphs @ ..] => inspect::read(file, graphs)?,
         [op @ ("replay" | "play"), arguments @ ..] => {
             let mut rest = arguments;

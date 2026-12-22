@@ -53,7 +53,7 @@ Omit `--metal` for the original server, where the depot paths return 404.
 ```sh
 cargo build --locked -p ebo-cli --bin ebo
 target/debug/ebo apply integration/http/depot.ebo reference '["a"]'
-target/debug/ebo compute integration/http/depot.ebo answer '["a"]' metal
+target/debug/ebo device compute integration/http/depot.ebo answer '["a"]' metal
 target/debug/ebo test integration/http/server.ebo
 target/debug/ebo test integration/http/depot.ebo
 target/debug/ebo test integration/http/depot-server.ebo

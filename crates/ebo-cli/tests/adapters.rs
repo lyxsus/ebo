@@ -13,7 +13,7 @@ fn adapter_and_quantization_aware_updates_improve_held_out_points() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let f = example("training/adapters.ebo");
-    success(invoke(d, &f, &["typecheck"]));
+    success(invoke(d, &f, &["check"]));
     let x = report(d, &f, &["run", "--checked", "--json"]);
     let v = &x["values"]["test"];
     assert!(v[0].as_f64().unwrap() > 2.);

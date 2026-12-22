@@ -214,7 +214,8 @@ impl Lock {
         }
         if !lock.packages.contains_key(ROOT) || lock.render() != src {
             return Err(
-                "invalid or noncanonical package.lock.ebo. Regenerate with ebo fetch".into(),
+                "invalid or noncanonical package.lock.ebo. Regenerate with ebo package fetch"
+                    .into(),
             );
         }
         if lock.bindings.iter().any(|((owner, _), edge)| {

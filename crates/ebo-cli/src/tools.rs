@@ -188,9 +188,7 @@ pub fn run(command: &str, args: Vec<String>) -> Result<bool> {
             );
             Ok(true)
         }
-        _ => Err(
-            "expected new DIR | test [FILE] | repl | bench FILE FUNCTION JSON_ARRAY COUNT".into(),
-        ),
+        _ => Err(crate::USAGE.into()),
     }
 }
 

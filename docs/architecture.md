@@ -115,7 +115,7 @@ joins until another condition decides the answer. See the
 `ebo-cli` owns the filesystem and network policy. The [host](../crates/ebo-cli/src/host.rs)
 reads [the package graph](packages.md) or a legacy `ebo.json`, confines
 file reads to declared roots and verifies pinned dependencies. A detached link can therefore
-serve both `doc` and `link` without evaluating a graph or top-level query.
+serve both `doc` and `package link` without evaluating a graph or top-level query.
 
 ## M4 evidence and graph views
 

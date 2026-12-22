@@ -259,7 +259,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         );
     }
     let [mode, file, base, path, f, input] = args.as_slice() else {
-        return Err("expected dataset read|write DB REV FILE FUNCTION JSON".into());
+        return Err(crate::USAGE.into());
     };
     let write = match mode.as_str() {
         "read" => false,

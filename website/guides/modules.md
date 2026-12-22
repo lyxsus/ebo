@@ -133,6 +133,6 @@ For stable public names, use a package base in `package.ebo`.
 project: Package { name "library"; version "1.0.0"; edition "2027"; entry "review.ebo" }.
 ```
 
-In the [complete package](https://github.com/lyxsus/ebo/tree/main/integration/identity), move `people.ebo` into `models/` and use `people = src::"./models/people.ebo".`. Bo becomes `<https://example.org/library/models/people.ebo#bo>`. Import aliases preserve the defining resource. Blank nodes retain their separate load scope. Run `ebo fetch review.ebo` when the manifest changes.
+In the [complete package](https://github.com/lyxsus/ebo/tree/main/integration/identity), move `people.ebo` into `models/` and use `people = src::"./models/people.ebo".`. Bo becomes `<https://example.org/library/models/people.ebo#bo>`. Import aliases preserve the defining resource. Blank nodes retain their separate load scope. Run `ebo package fetch review.ebo` when the manifest changes.
 
 The legacy manifest vocabulary `ebo:project/` keeps local file identities. A package base must end in `/`. Inside an ordinary module, a declaration like `:: = <urn:staff:>.` overrides the derived namespace verbatim and makes Bo `<urn:staff:bo>`. Preserve existing declarations when migrating to keep stored terms stable.

@@ -12,13 +12,13 @@ Build with `cargo build --locked` in the repository root. These commands read
 the same [source](../examples/data.ebo) and write to standard output.
 
 ```sh
-target/debug/ebo roundtrip --check examples/data.ebo
-target/debug/ebo roundtrip examples/data.ebo | cmp - examples/data.ebo
-target/debug/ebo export examples/data.ebo | target/debug/ebo roundtrip --check -
-target/debug/ebo export --format trig examples/data.ebo
+target/debug/ebo data roundtrip --check examples/data.ebo
+target/debug/ebo data roundtrip examples/data.ebo | cmp - examples/data.ebo
+target/debug/ebo data export examples/data.ebo | target/debug/ebo data roundtrip --check -
+target/debug/ebo data export --format trig examples/data.ebo
 ```
 
-**Source fidelity.** `roundtrip` first regenerates Ebo solely from the
+**Source fidelity.** `data roundtrip` first regenerates Ebo solely from the
 dataset, reads that text in a fresh blank-node scope, checks isomorphism and
 requires a second serialization to match the first. It then reconstructs the
 original text from the syntax tree and compares every byte with the input.
@@ -26,7 +26,7 @@ On success it writes that original text, including comments, duplicate
 assertions, line endings, typed literal spellings and any missing final newline.
 `--check` performs the same checks and prints a summary instead.
 
-**Dataset fidelity.** `export` defaults to fresh Ebo. It writes full IRIs,
+**Dataset fidelity.** `data export` defaults to fresh Ebo. It writes full IRIs,
 one statement per graph triple and explicit list cells. Labels such as
 `_:b0` follow first use across the entire output. The default graph comes
 first and named graphs follow their first declaration order. This output is
@@ -97,7 +97,7 @@ employer. The distinction follows [RDF 1.2 triple terms and reification](https:/
 ## Version and interchange
 
 The exchange profile is `ebo-data/0.2`. Pin it with `--profile ebo-data/0.2`
-on `roundtrip` or `export`, or use `ebo_data::DATA_PROFILE` in a host.
+on `data roundtrip` or `data export`, or use `ebo_data::DATA_PROFILE` in a host.
 This version travels in the calling protocol. Files have no magic header.
 Comments always remain comments. Unknown requested profiles fail before input
 is read. An unpinned invocation uses the current build's profile. Keep the
@@ -116,7 +116,7 @@ writer admits. It adds no directives to the output.
 | [`ntriples`](https://www.w3.org/TR/rdf12-n-triples/) | No | No | 1.2 |
 
 An unsupported export fails before writing a payload. For example,
-`ebo export --format nquads examples/data.ebo` reports `D004` because
+`ebo data export --format nquads examples/data.ebo` reports `D004` because
 `pending` would disappear. Use TriG or Ebo here. Some receiving libraries
 only expose a stream of quads, even for TriG. A caller using such an API
 must check graph names separately. The [comparison suite](../conformance/README.md#m2-acceptance)

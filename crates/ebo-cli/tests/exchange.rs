@@ -15,12 +15,16 @@ fn binder_and_capture_roundtrips_through_two_processes() {
     assert_eq!(out["observations"], json!([true]));
     assert_eq!(out["values"]["restored"]["free"], json!(["?y"]));
     let program = example("math/exchange.ebo");
-    let encoded = success(invoke(dir, &program, &["exchange", "emit", "received"]));
+    let encoded = success(invoke(
+        dir,
+        &program,
+        &["data", "exchange", "emit", "received"],
+    ));
     let wire = put(dir, "copy.ebo", &encoded);
-    let inspect = report(dir, &wire, &["exchange", "inspect"]);
+    let inspect = report(dir, &wire, &["data", "exchange", "inspect"]);
     assert_eq!(inspect["captures"], json!({"scale":"3"}));
     assert!(inspect.get("result").is_none());
-    let called = report(dir, &wire, &["exchange", "invoke", "7"]);
+    let called = report(dir, &wire, &["data", "exchange", "invoke", "7"]);
     assert_eq!(called["result"], "22");
     let poisoned = put(
         dir,
@@ -28,7 +32,7 @@ fn binder_and_capture_roundtrips_through_two_processes() {
         &encoded.replace("urn:ebo:capability:exact", "urn:other"),
     );
     failure(
-        invoke(dir, &poisoned, &["exchange", "invoke", "7"]),
+        invoke(dir, &poisoned, &["data", "exchange", "invoke", "7"]),
         "capability",
     );
 }
@@ -84,29 +88,26 @@ fn changed_graph_does_not_invalidate_another_named_selection() {
         ":: = <urn:r:>. keys=pattern(?x){s p ?x.}.",
     );
     let extra = put(dir, "extra.ebo", ":: = <urn:r:>. s p c.");
-    let base = report(dir, &source, &["store", "init", "ledger"]);
+    let base = report(dir, &source, &["db", "commit", "--journal", "ledger", "0"]);
     let id = base["id"].as_str().unwrap();
     let next = report(
         dir,
-        &extra,
+        std::path::Path::new("urn:r:left"),
         &[
-            "store",
-            "apply",
+            "db",
+            "patch",
             "ledger",
             id,
+            "-",
+            extra.to_str().unwrap(),
+            "--name",
             "insert",
             "--graph",
-            "urn:r:left",
-            "--add",
         ],
     );
     assert_eq!(next["triples"], 3);
     failure(
-        invoke(
-            dir,
-            &extra,
-            &["store", "apply", "ledger", id, "stale", "--add"],
-        ),
+        invoke(dir, &extra, &["db", "patch", "ledger", id, "-"]),
         "J003",
     );
     for (graph, keys) in [("urn:r:left", 2), ("urn:r:right", 1)] {
@@ -114,7 +115,7 @@ fn changed_graph_does_not_invalidate_another_named_selection() {
             dir,
             std::path::Path::new(graph),
             &[
-                "store",
+                "db",
                 "watch",
                 "ledger",
                 q.to_str().unwrap(),

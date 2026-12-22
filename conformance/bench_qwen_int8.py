@@ -14,7 +14,7 @@ shutil.copyfile(source / "config.json", dest / "config.json")
 first, second = sorted(source.glob("model-*.safetensors"))
 with safe_open(second, framework="numpy") as f:
     assert f.keys() == ["lm_head.weight"]
-subprocess.run(["target/release/ebo", "quantize", first, dest / first.name], check=True)
+subprocess.run(["target/release/ebo", "model", "quantize", first, dest / first.name], check=True)
 (dest / second.name).symlink_to(second.resolve())
 index = {}
 for shard in (first, second):

@@ -7,7 +7,7 @@ use std::{fs, io::Write, path::Path};
 
 pub fn run(args: Vec<String>) -> app::Result<bool> {
     let [path, name, output] = args.as_slice() else {
-        return Err("expected save PROGRAM NAME OUTPUT.trig".into());
+        return Err(crate::USAGE.into());
     };
     if Path::new(output).extension().is_none_or(|e| e != "trig") {
         return Err("save writes TriG. Use an output name that ends in .trig".into());

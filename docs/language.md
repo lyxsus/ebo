@@ -39,7 +39,7 @@ result = sum(map(square, [1, 2, 3])).
 
 `src::metrics` resolves a sibling and `project::prelude` starts at the
 project root. `packages::policy` selects a dependency alias in `package.ebo`.
-Use `ebo fetch` to acquire and pin it. [Atlas](../integration/atlas/README.md)
+Use `ebo package fetch` to acquire and pin it. [Atlas](../integration/atlas/README.md)
 includes a vendored package and a `package.lock.ebo` for offline replay.
 
 [Two patterns](../examples/queries/witnesses.ebo) ask whether the same reviewer
@@ -57,7 +57,7 @@ for `separate`. The [shortlist](../examples/queries/shortlist.ebo) imports a
 [pattern library](../examples/queries/library.ebo) and returns Bo and Eli.
 `whyNot` explains Cy's single distinct paper and Di's conflict with Ada.
 
-Use `link` to inspect dependencies, `doc` to print Markdown or
+Use `package link` to inspect dependencies, `doc` to print Markdown or
 `run --select Fellow examples/names/cycle-a.ebo` to force one export.
 All three accept `--json`. Network access defaults to off. Read the
 [package guide](packages.md) for dependencies and pins, and the
@@ -80,7 +80,7 @@ why(after, who: bo, where: lab).
 ```
 
 The body filters candidates. The signature checks each returned row.
-`typecheck` checks linked declarations and calls without loading graph data.
+`check` checks linked declarations and calls without loading graph data.
 `run` retains inspection results when a promise is unresolved. Add
 `--checked` to require all evaluated promises and explicit validations
 before printing results.
@@ -115,7 +115,7 @@ the distinction between `fixpoint(step)` and all solutions of a recursive equati
 Run `target/debug/ebo run --json examples/queries/live.ebo`. The first
 correction removes a witness. Only the second removes Bo's first work
 from the results. Every step checks against a clean rebuild.
-Try `target/debug/ebo exchange inspect examples/data/program.ebo` to read
+Try `target/debug/ebo data exchange inspect examples/data/program.ebo` to read
 a function without invoking it. The [exchange guide](exchange.md) covers
 explicit execution, the portable RDF vocabulary and the local store.
 
@@ -132,10 +132,10 @@ which observations each plan preserves and how the numerical checks work.
 ```sh
 target/debug/ebo run --checked --model examples/neural/scorer.json \
     --allow-backward https://example.org/review/backward7 examples/neural/messages.ebo
-target/debug/ebo neural exchange examples/neural/scorer.json examples/neural/frame.ebo \
+target/debug/ebo model neural exchange examples/neural/scorer.json examples/neural/frame.ebo \
     --compact --allow-backward https://example.org/review/backward7 \
     --incoming examples/neural/incoming.json
-target/debug/ebo neural attention examples/neural/pool.json
+target/debug/ebo model neural attention examples/neural/pool.json
 ```
 
 The [source program](../examples/neural/messages.ebo) returns scores and
@@ -147,7 +147,7 @@ covers the binary format, explicit grants, proposals and numerical limits.
 
 ```sh
 target/debug/ebo run --checked examples/ui/assignment.ebo
-target/debug/ebo ui --html replay examples/queries/live.ebo history \
+target/debug/ebo app ui replay --html examples/queries/live.ebo history \
     https://example.org/review/bo https://example.org/review/b1 > target/witnesses.html
 ```
 
@@ -176,7 +176,7 @@ evidence, reference fallbacks and read-only comparison with TransDisco.
 bin=target/debug/ebo
 model=examples/ui/ranker.json
 $bin run --checked --select history --live-ranker "$model" examples/ui/live.ebo
-$bin ui --html replay examples/ui/live.ebo history --live-ranker "$model" \
+$bin app ui replay --html examples/ui/live.ebo history --live-ranker "$model" \
   https://example.org/review/q https://example.org/review/bo > target/shortlist.html
 ```
 
@@ -244,7 +244,7 @@ seven reviewer pairs and two supports for the selected answer.
 ## Self-hosted analysis
 
 [Run Ebo-written RDFS and scalar typing rules](self-hosting.md).
-`target/debug/ebo typecheck --self-hosted --json examples/logic/scalar.ebo`
+`target/debug/ebo check --self-hosted --json examples/logic/scalar.ebo`
 infers Bool without executing the input program.
 
 ## Verified rule discovery
@@ -260,7 +260,7 @@ verify the instructions and proof before executing them.
 
 ```sh
 cargo build --locked --workspace
-target/debug/ebo compile examples/logic/scalar.ebo | target/debug/ebo-verify examples/logic/scalar.ebo - --run
+target/debug/ebo proof compile examples/logic/scalar.ebo | target/debug/ebo-verify examples/logic/scalar.ebo - --run
 ```
 
 The example returns `true` after checking 31 proof steps. Omit `--run` for
@@ -274,10 +274,10 @@ in `shapes`, an empty graph named `pending` and six blank nodes. Try the
 [identity, reification and collection examples](../examples/README.md#data-only-files)
 with the same commands.
 
-- `roundtrip` rebuilds the dataset, reads it again and checks equality up to a single
+- `data roundtrip` rebuilds the dataset, reads it again and checks equality up to a single
   renaming of blank nodes. It then writes the original bytes reconstructed from
   the syntax tree. Add `--check` for the counts alone.
-- `export` regenerates Ebo using full IRIs and explicit list cells. Select a
+- `data export` regenerates Ebo using full IRIs and explicit list cells. Select a
   standard format with `--format trig|nquads|turtle|ntriples`. The command
   refuses a target that would lose information, including an empty graph.
 - `fmt` writes a formatted document with the same tokens and comments.
@@ -303,7 +303,7 @@ Try an editor recovery case. The command reports the error, prints `kept` on
 line two and exits with status 1.
 
 ```sh
-printf 'broken = .\nkept = 42.\n' | cargo run --locked -- symbols -
+printf 'broken = .\nkept = 42.\n' | cargo run --locked -- inspect symbols -
 ```
 
 ## First program

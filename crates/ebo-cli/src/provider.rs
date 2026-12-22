@@ -144,7 +144,7 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
 
 fn command(args: &[String]) -> R<()> {
     let [program, input, mut_args @ ..] = args else {
-        return Err("io FILE JSON [grants]".into());
+        return Err(crate::USAGE.into());
     };
     let mut args = mut_args;
     let mut grants = std::collections::BTreeMap::new();

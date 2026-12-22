@@ -69,7 +69,7 @@ async function compareSession(sample, project) {
     human: 4,
   }
   const cli = (args) => {
-    const result = spawnSync(bin, ['session', ...args], { encoding: 'utf8' })
+    const result = spawnSync(bin, ['app', 'session', ...args], { encoding: 'utf8' })
     assert.equal(result.status, 0, sample.path + ': ' + result.stderr)
     return JSON.parse(result.stdout)
   }
@@ -124,7 +124,7 @@ for (const s of cases) {
   }
   const args =
     s.mode === 'dataset'
-      ? ['export', '--format', 'trig', '--rdf-version', '1.2']
+      ? ['data', 'export', '--format', 'trig', '--rdf-version', '1.2']
       : ['run', '--json']
   if (s.mode === 'checked') args.push('--checked')
   if (s.select) args.push('--select', s.select)

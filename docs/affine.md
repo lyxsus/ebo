@@ -105,7 +105,7 @@ wire format includes the full shape, dtype and base64-encoded bytes.
 
 A capability probe needs at least one complete group. A 1-by-2 matrix
 will produce an N005 dimension error even when the feature is available.
-This one-group probe returns `[[1,8],[1,1],[128]]`.
+This one-group probe returns `[[1, 8], [1, 1], [128]]`.
 
 ```ebo
 ...std::prelude.
@@ -140,7 +140,7 @@ second matched MLX Metal. When reproducing an existing checkpoint, load
 its stored bytes directly.
 
 Omitting `groupSize` keeps the [symmetric per-row profile](adapters.md).
-The `ebo quantize` file conversion command still writes the separate
+The `ebo model quantize` file conversion command still writes the separate
 INT8 decoder format. The affine path covers group-32 and group-64 four-bit matrices.
 It has no assumptions about tokenizer vocabulary, RoPE, a model's hybrid
 layers, or the availability of a complete decoder for that architecture.

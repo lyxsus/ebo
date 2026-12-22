@@ -5,10 +5,10 @@ second process. Run from the repository root.
 
 ```sh
 cargo build --locked --workspace
-target/debug/ebo compile examples/logic/scalar.ebo > target/scalar.code
+target/debug/ebo proof compile examples/logic/scalar.ebo > target/scalar.code
 target/debug/ebo-verify examples/logic/scalar.ebo target/scalar.code
 target/debug/ebo-verify examples/logic/scalar.ebo target/scalar.code --run
-target/debug/ebo compile examples/logic/scalar.ebo | target/debug/ebo verify examples/logic/scalar.ebo - --run
+target/debug/ebo proof compile examples/logic/scalar.ebo | target/debug/ebo proof verify-code examples/logic/scalar.ebo - --run
 target/debug/ebo run --checked --select answer examples/logic/emit.ebo
 ```
 

@@ -1,6 +1,6 @@
 # M33 · Branching investigation
 
-Run from Ebo with `ebo branch integration/investigation/branch.ebo integration/investigation/tree.json`.
+Run from Ebo with `ebo model branch integration/investigation/branch.ebo integration/investigation/tree.json`.
 Each request supplies new token IDs and optionally a zero-based earlier parent.
 The host binds tokens, position and carry. Ebo returns a numeric list nextState
 and an answer. In this example a rolling recurrence and uniform causal
@@ -33,9 +33,9 @@ group-64 snapshot in `MODEL` and the Apprentice zoning development PDF in `PDF`:
 
 ```sh
 cargo build --release --locked -p ebo-cli
-target/release/ebo document "$PDF"
-target/release/ebo tokenize "$MODEL" "Which provision applies?" --chat
-target/release/ebo investigate integration/investigation/apprentice.ebo \
+target/release/ebo model document "$PDF"
+target/release/ebo model tokenize "$MODEL" "Which provision applies?" --chat
+target/release/ebo model investigate integration/investigation/apprentice.ebo \
   "$MODEL" "$PDF" "What minimum porch area qualifies for the main entrance option?" --metal
 ```
 
@@ -62,7 +62,7 @@ the model. This is a constrained passage decision with a fixed acquisition
 budget. It does not train a controller or verify the text's interpretation.
 
 `sha256` identifies the original file. For each opened passage slice
-`pages[page - 1]` from `ebo document` as UTF-8 bytes over `[start,end)`.
+`pages[page - 1]` from `ebo model document` as UTF-8 bytes over `[start,end)`.
 The slice must equal `text`. X produces null evidence. Check the passage's
 scope and adjacent clauses before relying on it.
 

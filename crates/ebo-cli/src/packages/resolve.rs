@@ -55,9 +55,9 @@ impl Origin {
                 if !url.as_str().starts_with(base.as_str()) {
                     return Err("URL package path escaped its declared location".into());
                 }
-                fetch.ok_or_else(|| format!("offline: {url} requires ebo fetch --allow-network"))?(
-                    &url,
-                )
+                fetch.ok_or_else(|| {
+                    format!("offline: {url} requires ebo package fetch --allow-network")
+                })?(&url)
             }
         }
     }
@@ -390,9 +390,9 @@ impl Resolver<'_> {
         let bytes = if let Some(pin) = self.state.lock.files.get(url) {
             super::cached(self.root, pin, url)?
         } else {
-            let fetch = self
-                .fetch
-                .ok_or_else(|| format!("offline: {url} requires ebo fetch --allow-network"))?;
+            let fetch = self.fetch.ok_or_else(|| {
+                format!("offline: {url} requires ebo package fetch --allow-network")
+            })?;
             let bytes = fetch(&host::remote(None, url)?)?;
             self.state
                 .lock
@@ -533,7 +533,7 @@ pub(super) fn fetch(
                 && pin != *previous
             {
                 return Err(format!(
-                    "SHA-256 mismatch at {url} (expected {previous}, got {pin}). Review the change before ebo fetch --update"
+                    "SHA-256 mismatch at {url} (expected {previous}, got {pin}). Review the change before ebo package fetch --update"
                 ));
             }
         }

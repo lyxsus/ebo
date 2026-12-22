@@ -64,7 +64,7 @@ pub(super) struct Worker {
 impl Worker {
     pub fn start(shard: &Shard) -> Result<(Self, usize)> {
         let mut child = std::process::Command::new(std::env::current_exe().map_err(err)?)
-            .args(["cluster", "worker"])
+            .args(["app", "cluster", "worker"])
             .env_clear()
             .env(
                 ebo_runtime::memory::VARIABLE,

@@ -244,7 +244,7 @@ fn contracts_are_directional_and_lists_stay_ordered() {
             "bad.ebo",
             &format!("...std::rdf::prelude. ...std::relations::prelude. :: = <urn:test:>. {bad}"),
         );
-        let r = invoke(d, &entry, &["typecheck"]);
+        let r = invoke(d, &entry, &["check"]);
         assert!(
             !r.status.success()
                 && format!(

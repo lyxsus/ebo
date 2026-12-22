@@ -22,58 +22,79 @@ fn doc(path: &str) -> Result<Document, String> {
 fn info(r: &Revision) -> serde_json::Value {
     json!({"id":r.id,"sequence":r.sequence,"name":r.name,"triples":r.data.dataset.triple_count(),"namedGraphs":r.data.dataset.named_graphs().len()})
 }
-pub fn run(args: Vec<String>) -> Result<bool, String> {
-    let [op, dir, opts @ ..] = args.as_slice() else {
+fn print(r: &Revision) -> Result<bool, String> {
+    write_stdout(&format!("{}\n", info(r)))
+}
+pub fn init(dir: &str, path: &str) -> Result<bool, String> {
+    print(
+        &Store::at(dir)
+            .initialize(doc(path)?)
+            .map_err(|e| e.to_string())?,
+    )
+}
+fn revision(store: &Store, id: &str) -> Result<Rc<Data>, String> {
+    if id == "head" {
+        return Ok(store.head().map_err(|e| e.to_string())?.data);
+    }
+    let mut found = None;
+    store
+        .replay(|r| {
+            if r.id == id {
+                found = Some(r.data.clone());
+            }
+            Ok(())
+        })
+        .map_err(|e| e.to_string())?;
+    found.ok_or("unknown revision".into())
+}
+
+/// Database commands on a journal directory.
+pub fn run(args: &[String]) -> Result<bool, String> {
+    let [op, dir, opts @ ..] = args else {
         return Err(USAGE.into());
     };
     let store = Store::at(dir);
-    let revision = match (op.as_str(), opts) {
-        ("init", [path]) => store.initialize(doc(path)?),
-        ("head", []) => store.head(),
-        ("show", []) => {
-            return write_stdout(
-                &store
-                    .head()
-                    .map_err(|e| e.to_string())?
-                    .data
-                    .dataset
-                    .to_ebo(),
-            );
+    match (op.as_str(), opts) {
+        ("head", []) => print(&store.head().map_err(|e| e.to_string())?),
+        ("show", []) => write_stdout(&revision(&store, "head")?.dataset.to_ebo()),
+        ("show", [id]) => write_stdout(&revision(&store, id)?.dataset.to_ebo()),
+        ("find", [axis, term, rest @ ..]) if rest.len() < 2 => {
+            let data = revision(&store, rest.first().map_or("head", String::as_str))?;
+            crate::db::find(&data.dataset, axis, term).map_err(|e| e.to_string())?;
+            Ok(true)
         }
-        ("show", [id]) => {
-            let mut text = None;
-            store
-                .replay(|r| {
-                    if &r.id == id {
-                        text = Some(r.data.dataset.to_ebo());
-                    }
-                    Ok(())
-                })
-                .map_err(|e| e.to_string())?;
-            return write_stdout(&text.ok_or("unknown revision")?);
-        }
-        ("apply", [base, name, options @ ..]) => {
-            let mut edit = Edit::default();
+        ("patch", [base, delete, insert, options @ ..]) => {
+            let read = |path: &String| match path.as_str() {
+                "-" => Ok(None),
+                path => doc(path).map(Some),
+            };
+            let mut edit = Edit {
+                remove: read(delete)?,
+                add: read(insert)?,
+                ..Edit::default()
+            };
+            let mut name = None;
             for pair in options.chunks(2) {
-                let [op, v] = pair else {
-                    return Err(USAGE.into());
-                };
-                match op.as_str() {
-                    "--graph" if edit.graph.is_none() => edit.graph = Some(v.clone()),
-                    "--remove" if edit.remove.is_none() => edit.remove = Some(doc(v)?),
-                    "--add" if edit.add.is_none() => edit.add = Some(doc(v)?),
+                match pair {
+                    [flag, v] if flag == "--graph" && edit.graph.is_none() => {
+                        edit.graph = Some(v.clone())
+                    }
+                    [flag, v] if flag == "--name" && name.is_none() => name = Some(v.as_str()),
                     _ => return Err(USAGE.into()),
                 }
             }
-            store.apply(base, name, edit)
+            print(
+                &store
+                    .apply(base, name.unwrap_or("edit"), edit)
+                    .map_err(|e| e.to_string())?,
+            )
         }
-        ("watch", [program, binding, options @ ..]) => {
-            return watch(&store, program, binding, options);
-        }
-        _ => return Err(USAGE.into()),
+        ("watch", [program, binding, options @ ..]) => watch(&store, program, binding, options),
+        ("head" | "show" | "find" | "patch" | "watch", _) => Err(USAGE.into()),
+        _ => Err(format!(
+            "{dir} is a journal, and db {op} needs a database file. Journals support head, show, find, patch and watch"
+        )),
     }
-    .map_err(|e| e.to_string())?;
-    write_stdout(&format!("{}\n", info(&revision)))
 }
 
 fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bool, String> {
@@ -127,7 +148,7 @@ fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bo
         }
     }
     let Value::Pattern(plan) = host::selected(path, binding)? else {
-        return Err("select a pattern for store watch".into());
+        return Err("select a pattern to watch".into());
     };
     let mut state: Option<Watch> = None;
     let mut history = vec![];

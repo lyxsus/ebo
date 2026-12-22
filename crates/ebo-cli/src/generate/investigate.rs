@@ -117,12 +117,29 @@ pub fn run(cmd: &str, mut args: Vec<String>) -> Result<bool> {
     let tokenizer = |dir: &str| {
         Tokenizer::from_file(Path::new(dir).join("tokenizer.json")).map_err(|e| e.to_string())
     };
-    let result=match(cmd,args.as_slice()){
- ("document",[path])=>{let(hash,pages)=document(Path::new(path))?;json!({"sha256":hash,"pages":pages})}
- ("tokenize",[root,msg])=>{let rendered=if chat{prompt(Path::new(root),msg)?}else{msg.clone()};
- json!({"text":rendered,"ids":encode(&tokenizer(root)?,&rendered)?})}
- ("investigate",[policy,root,path,question])=>investigate(policy,Path::new(root),Path::new(path),question,metal,tokenizer(root)?)?,
- _=>return Err("expected document FILE | tokenize MODEL TEXT [--chat] | investigate POLICY MODEL FILE QUESTION [--metal]".into())};
+    let result = match (cmd, args.as_slice()) {
+        ("document", [path]) => {
+            let (hash, pages) = document(Path::new(path))?;
+            json!({"sha256":hash,"pages":pages})
+        }
+        ("tokenize", [root, msg]) => {
+            let rendered = if chat {
+                prompt(Path::new(root), msg)?
+            } else {
+                msg.clone()
+            };
+            json!({"text":rendered,"ids":encode(&tokenizer(root)?,&rendered)?})
+        }
+        ("investigate", [policy, root, path, question]) => investigate(
+            policy,
+            Path::new(root),
+            Path::new(path),
+            question,
+            metal,
+            tokenizer(root)?,
+        )?,
+        _ => return Err(crate::USAGE.into()),
+    };
     println!("{result}");
     Ok(true)
 }

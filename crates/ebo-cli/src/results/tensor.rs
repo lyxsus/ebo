@@ -1,11 +1,10 @@
 use super::{key, trace};
 use ebo_runtime::tensor::{Algebra, Axis, Relation};
 use serde_json::{Value as Json, json};
-use std::fmt::Write;
 pub(super) fn axis(a: &Axis) -> Json {
     json!({"kind":"axis","keys":key(a.keys()),"space":a.space(),"snapshot":a.snapshot()})
 }
-fn weight(t: &Relation, n: u64) -> Json {
+pub(super) fn weight(t: &Relation, n: u64) -> Json {
     if t.algebra() == Algebra::Boolean {
         json!(n != 0)
     } else {
@@ -54,29 +53,4 @@ pub(super) fn relation(t: &Relation) -> Json {
         out["paths"]=Json::Array(t.paths().iter().map(|(&(i,j),paths)|json!({"row":i,"column":j,"witnesses":paths.iter().map(|p|json!({"via":p.via.text(),"left":trace(&p.left),"right":trace(&p.right)})).collect::<Vec<_>>()})).collect());
     }
     out
-}
-pub(super) fn describe(text: &mut String, name: &str, t: &Relation) {
-    let (m, n) = t.dimensions();
-    write!(
-        text,
-        "{name} · {:?} {m}×{n} · {} nonzero",
-        t.algebra(),
-        t.entries().len()
-    )
-    .unwrap();
-    if let Some(chosen) = t.plan().iter().find(|p| p.selected) {
-        write!(text, " · {:?} · {} work units", chosen.kernel, chosen.work).unwrap();
-    }
-    if m.saturating_mul(n.max(1)) <= 64 {
-        write!(text, " · {}", relation(t)["entries"]).unwrap();
-    }
-    text.push('\n');
-    for p in t.plan().iter().filter(|p| !p.measured_ns.is_empty()) {
-        writeln!(
-            text,
-            "  {:?} · {} layout bytes · {:?} ns",
-            p.kernel, p.layout_bytes, p.measured_ns
-        )
-        .unwrap();
-    }
 }

@@ -11,7 +11,7 @@ SOURCE = "examples/logic/scalar.ebo"
 
 
 def check(directory: Path) -> bytes:
-    artifact = subprocess.check_output([directory / "ebo", "compile", SOURCE], cwd=ROOT)
+    artifact = subprocess.check_output([directory / "ebo", "proof", "compile", SOURCE], cwd=ROOT)
     command = [directory / "ebo-verify", SOURCE, "-", "--run"]
     result = json.loads(subprocess.check_output(command, input=artifact, cwd=ROOT))
     if result.get("verified") is not True or result.get("value") is not True:

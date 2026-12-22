@@ -224,7 +224,7 @@ fn compare_is_pinned_read_only_and_reports_a_specific_mismatch() {
         let path = put(tmp.path(), "cases.json", &p.to_string());
         Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(tmp.path())
-            .args(["exchange", "compare"])
+            .args(["data", "exchange", "compare"])
             .arg(&pin)
             .arg(path)
             .arg(source)
@@ -276,7 +276,7 @@ fn plain_output_surfaces_the_witness_and_the_reference_path() {
     let employer = text("compiler/observations.ebo");
     assert!(employer.contains("2 states · 1 bit · 1 linear coordinate"));
     assert!(employer.contains("16 states · 4 bits · 15 linear coordinates"));
-    assert!(employer.contains("separated · remove west → [true,false]"));
+    assert!(employer.contains("separated · remove west → [true, false]"));
     assert!(employer.contains("fallback · keep assertions"));
     assert!(employer.contains("expected = 1/3"));
     assert!(!employer.contains("\"transitions\""));
@@ -285,7 +285,7 @@ fn plain_output_surfaces_the_witness_and_the_reference_path() {
     assert!(reviewer.contains("fallback · evaluate the original pattern"));
     assert!(reviewer.contains("expected reads 261/128"));
     assert!(reviewer.contains("witnesses 2 → 4"));
-    assert!(reviewer.contains("final counts [1,2]"));
+    assert!(reviewer.contains("final counts [1, 2]"));
 }
 
 #[test]
@@ -314,7 +314,7 @@ fn typecheck_catches_malformed_observers_before_any_read() {
         "#
             ),
         );
-        let out = invoke(tmp.path(), &path, &["typecheck", "--json"]);
+        let out = invoke(tmp.path(), &path, &["check", "--json"]);
         assert_eq!(out.status.code(), Some(1), "{source}");
         let details: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(details["diagnostics"][0]["code"], code, "{source}");

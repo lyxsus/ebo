@@ -154,7 +154,7 @@ impl Host {
             .manifest
             .imports
             .get(url.as_str())
-            .ok_or_else(|| format!("missing SHA-256 pin for {url} in ebo.json or package.lock.ebo. Run ebo fetch --allow-network"))?;
+            .ok_or_else(|| format!("missing SHA-256 pin for {url} in ebo.json or package.lock.ebo. Run ebo package fetch --allow-network"))?;
         let cache = self.cache_dir()?;
         let file = cache.join(format!("{pin}.ebo"));
         let bytes = if file.try_exists().map_err(|e| e.to_string())? {

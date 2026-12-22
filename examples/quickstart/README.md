@@ -31,7 +31,7 @@ The CLI displays the selected result. This is not an unrestricted `print` effect
 ```sh
 tmp=$(mktemp -d)
 printf 'Hello, files!\n' > "$tmp/input.txt"
-$ebo io examples/quickstart/copy.ebo '"input"' \
+$ebo app io examples/quickstart/copy.ebo '"input"' \
   --grant Read input "$tmp/input.txt" \
   --grant Create output "$tmp/output.txt"
 cat "$tmp/output.txt"
@@ -56,7 +56,7 @@ tmp=$(mktemp -d)
 $ebo db commit "$tmp/hello.db" 0 examples/quickstart/server-data.ebo
 (umask 077; openssl rand -hex 32 > "$tmp/token.txt")
 printf 'Token file: %s\n' "$tmp/token.txt"
-$ebo dataset serve "$tmp/hello.db" examples/quickstart/server.ebo 0 "$tmp/token.txt"
+$ebo db serve "$tmp/hello.db" examples/quickstart/server.ebo 0 "$tmp/token.txt"
 ```
 
 Port `0` selects a free port. The process prints a loopback URL and stays running. In a second terminal, replace `URL` and `TOKEN_FILE` with the two paths printed above:

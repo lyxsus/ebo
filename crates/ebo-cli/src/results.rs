@@ -2,6 +2,7 @@
 //! Keys remain small. Expand complete proof assignments only on demand.
 mod discovery;
 mod exact;
+mod print;
 mod tensor;
 use crate::write_stdout;
 use ebo_modules::Program;
@@ -341,30 +342,122 @@ pub(crate) fn json_value(value: &Value) -> Json {
 }
 
 struct Render<'a> {
-    base: Option<&'a str>,
+    program: &'a Program,
+    /// The default vocabulary of the first import that has one, when the
+    /// entry file declares none.
+    shared: Option<&'a str>,
+}
+
+impl<'a> Render<'a> {
+    fn new(program: &'a Program) -> Self {
+        let own = program.module(0).vocabulary("").is_some();
+        let shared = program
+            .modules()
+            .iter()
+            .find_map(|m| m.vocabulary(""))
+            .filter(|_| !own)
+            .map(|i| i.as_str());
+        Self { program, shared }
+    }
+}
+
+const STANDARD: [(&str, &str); 5] = [
+    ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
+    ("rdfs", "http://www.w3.org/2000/01/rdf-schema#"),
+    ("owl", "http://www.w3.org/2002/07/owl#"),
+    ("sh", "http://www.w3.org/ns/shacl#"),
+    ("xsd", "http://www.w3.org/2001/XMLSchema#"),
+];
+
+/// A name the source could use without quotes.
+fn plain(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+        && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+fn absolute(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    }) && !s.contains(|c: char| c.is_whitespace() || "<>\"{}|^`".contains(c))
 }
 
 impl Render<'_> {
+    /// Vocabularies the entry file declares, then well-known ones whose
+    /// prefix it leaves free.
+    fn vocabularies(&self) -> impl Iterator<Item = (&str, &str)> {
+        let own = &self.program.module(0).vocabularies;
+        own.iter()
+            .map(|(p, i)| (p, i.as_str()))
+            .chain(
+                STANDARD
+                    .into_iter()
+                    .filter(move |(p, _)| own.get(p).is_none()),
+            )
+            .chain(self.shared.map(|ns| ("", ns)))
+    }
+
     fn short(&self, name: &str) -> String {
-        if let Some(local) = self
-            .base
-            .and_then(|p| name.strip_prefix(p))
-            .filter(|s| !s.is_empty())
-        {
-            return local.to_owned();
-        }
-        for (prefix, ns) in [
-            ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
-            ("rdfs", "http://www.w3.org/2000/01/rdf-schema#"),
-            ("owl", "http://www.w3.org/2002/07/owl#"),
-            ("sh", "http://www.w3.org/ns/shacl#"),
-            ("xsd", "http://www.w3.org/2001/XMLSchema#"),
-        ] {
-            if let Some(local) = name.strip_prefix(ns) {
-                return format!("{prefix}::{local}");
+        for (prefix, ns) in self.vocabularies() {
+            if let Some(local) = name.strip_prefix(ns).filter(|s| plain(s)) {
+                return if prefix.is_empty() {
+                    local.to_owned()
+                } else {
+                    format!("{prefix}::{local}")
+                };
             }
         }
+        if name.starts_with('"') {
+            return self.literal(name);
+        }
+        if absolute(name) {
+            return format!("<{name}>");
+        }
         name.to_owned()
+    }
+
+    fn literal(&self, text: &str) -> String {
+        let Some((value, datatype)) = text.strip_suffix('>').and_then(|t| t.rsplit_once("\"^^<"))
+        else {
+            return text.to_owned();
+        };
+        let bare = &value[1..];
+        match datatype.strip_prefix(STANDARD[4].1) {
+            Some("integer") if bare.parse::<i128>().is_ok_and(|n| n.to_string() == bare) => {
+                bare.to_owned()
+            }
+            Some("boolean") if matches!(bare, "true" | "false") => bare.to_owned(),
+            _ => format!("{value}\"^^{}", self.short(datatype)),
+        }
+    }
+
+    /// Shorten the IRIs inside a label or message.
+    fn names(&self, text: &str) -> String {
+        let end = |c: char| c.is_whitespace() || "<>(),|\"".contains(c);
+        let mut out = String::new();
+        let mut rest = text;
+        while !rest.is_empty() {
+            let n = rest.find(end).unwrap_or(rest.len());
+            let (word, tail) = rest.split_at(n);
+            // A path label joins its steps with the same separator as names.
+            let steps: Vec<_> = word
+                .split("::")
+                .map(|s| if absolute(s) { self.short(s) } else { s.into() })
+                .collect();
+            out.push_str(&steps.join("::"));
+            let mut chars = tail.chars();
+            out.extend(chars.next());
+            rest = chars.as_str();
+        }
+        out
+    }
+
+    /// Show a source position without its directory.
+    fn place<'s>(&self, site: &'s str) -> &'s str {
+        site.rsplit(['/', '\\']).next().unwrap_or(site)
     }
 
     fn term(&self, g: &Ground) -> String {
@@ -516,10 +609,10 @@ impl Render<'_> {
         write!(
             text,
             "{indent}{} = {} · {} as {}",
-            c.variable,
+            self.names(&c.variable),
             self.short(&c.value),
             c.status.name(),
-            self.short(&c.expected),
+            self.names(&c.expected),
         )
         .unwrap();
         if c.status != Status::Established {
@@ -599,16 +692,6 @@ impl Render<'_> {
                     text.push('\n');
                 }
             }
-            Value::List(items)
-                if !items.is_empty()
-                    && items
-                        .iter()
-                        .all(|v| matches!(v, Value::Watch(_) | Value::Cards(_))) =>
-            {
-                for (i, v) in items.iter().enumerate() {
-                    self.describe(text, &format!("{name}[{i}]"), v);
-                }
-            }
             Value::Exact(_)
             | Value::Residual(_)
             | Value::Solution(_)
@@ -618,7 +701,6 @@ impl Render<'_> {
             | Value::Partial(_)
             | Value::Rule(_)
             | Value::Calculation { .. } => self.calculation(text, name, value),
-            Value::Type(t) => writeln!(text, "{name} = {t}").unwrap(),
             Value::Check(c) => self.check(text, c, ""),
             Value::Validation(report) => {
                 writeln!(
@@ -835,27 +917,8 @@ impl Render<'_> {
             Value::CountPlan(p) => self.discovery(text, name, &p.summary()),
             Value::Discovery(r) => self.discovery(text, name, r),
             Value::Preview(p) => self.discovery(text, name, p.report()),
-            Value::Tensor(t) => tensor::describe(text, name, t),
-            Value::Pattern(p) => {
-                writeln!(text, "{name} = pattern({})", p.columns.join(", ")).unwrap()
-            }
-            Value::Iri(i) => writeln!(text, "{name} = {i}").unwrap(),
-            Value::Graph(g) => writeln!(
-                text,
-                "{name} · {} triples · {} blank nodes",
-                g.dataset.triple_count(),
-                g.dataset.blank_count()
-            )
-            .unwrap(),
-            Value::Snapshot(v) => writeln!(
-                text,
-                "{name} · {} · {} · {} triples",
-                v.name,
-                v.profile.name(),
-                v.facts().len()
-            )
-            .unwrap(),
-            _ => writeln!(text, "{name} = {}", json_value(value)).unwrap(),
+            Value::Tensor(t) => self.relation(text, name, t),
+            _ => self.block(text, name, value),
         }
     }
 }
@@ -916,9 +979,7 @@ pub fn emit(
         format!("{doc}\n")
     } else {
         let mut text = String::new();
-        let render = Render {
-            base: program.module(0).vocabulary("").map(|i| i.as_str()),
-        };
+        let render = Render::new(program);
         for (name, v) in &report.values {
             render.describe(&mut text, name, v);
         }

@@ -67,7 +67,7 @@ fn cached(root: &Path, pin: &str, location: &str) -> Result<Vec<u8>> {
     let file = cache_file(root, pin)?;
     if file.is_symlink() || !file.is_file() {
         return Err(format!(
-            "offline: missing cache entry for {location} (SHA-256 {pin}). Use ebo fetch"
+            "offline: missing cache entry for {location} (SHA-256 {pin}). Use ebo package fetch"
         ));
     }
     let bytes = fs::read(&file).map_err(|e| e.to_string())?;
@@ -178,7 +178,9 @@ impl Project {
             let lock = Lock::parse(&read_text(&path)?).map_err(|e| format!("{LOCK}: {e}"))?;
             let meta = &lock.packages[ROOT];
             if *meta != root_package(manifest.as_ref(), &digest, &meta.entry) {
-                return Err("stale package.lock.ebo: package.ebo changed. Run ebo fetch".into());
+                return Err(
+                    "stale package.lock.ebo: package.ebo changed. Run ebo package fetch".into(),
+                );
             }
             Some(lock)
         } else {
@@ -201,7 +203,7 @@ impl Project {
         let lock = self
             .lock
             .as_ref()
-            .ok_or("missing package.lock.ebo. Run ebo fetch first")?;
+            .ok_or("missing package.lock.ebo. Run ebo package fetch first")?;
         let meta = &lock.packages[ROOT];
         if paths::relative(root, Path::new(&entry.location))? != meta.entry
             || entry.profile != meta.profile()
@@ -257,7 +259,7 @@ pub fn command(command: &str, args: Vec<String>) -> Result<bool> {
         };
         manifest::add(folder, &alias, dep)?;
         return crate::write_stdout(&format!(
-            "Added {alias} to {MANIFEST}. Run ebo fetch with your entry file.\n"
+            "Added {alias} to {MANIFEST}. Run ebo package fetch with your entry file.\n"
         ));
     }
     let mut update = false;

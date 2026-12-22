@@ -69,3 +69,38 @@ literals `hex"ff"` and `base64"/w=="` keep their spelling.
 
 `count` measures lists, sets, rows, axes and the first axis of a tensor.
 `size` now accepts only a stored index. `min` is new and mirrors `max`.
+
+## Changed commands
+
+The everyday commands stay at the top level: `new`, `run`, `check`, `test`,
+`fmt`, `repl`, `doc`, `apply`, `save`, `chat`, `add` and `lsp`. The rest moved into
+groups. The old names no longer work, so update scripts that call them. An old
+name prints its new one. Arguments are unchanged unless the table says so.
+
+| Old | New |
+| --- | --- |
+| `lint`, `typecheck` | `check`, which now reports both |
+| the type listing of `typecheck` | `check --types` |
+| `check`, for syntax only | `check --syntax` |
+| `store init DIR FILE` | `db commit --journal DIR 0 FILE` |
+| `store head`, `store show`, `store watch` | `db head`, `db show`, `db watch` |
+| `store apply DIR BASE NAME --remove OLD --add NEW` | `db patch DIR BASE OLD NEW --name NAME`, with `-` for a missing file |
+| `dataset …`, `sparql …` | `db …`, `db sparql …` |
+| `export`, `extract`, `roundtrip`, `exchange` | `data …` |
+| `fetch`, `link`, `build`, `invoke`, `release`, `publish`, `std` | `package …` |
+| `serve`, `state`, `transaction`, `subscribe`, `stream`, `actors`, `io`, `process`, `session`, `ui`, `cluster` | `app …` |
+| `generate`, `tokenize`, `quantize`, `branch`, `document`, `investigate`, `tensor`, `neural` | `model …` |
+| `discover`, `synthesize`, `skill` | `learn …` |
+| `compile`, `verify`, `plan` | `proof compile`, `proof verify-code`, `proof plan` |
+| `tree`, `symbols`, `coverage`, `debug`, `vm`, `profile`, `bench`, `limit`, `effects`, `infer`, `maintain` | `inspect …` |
+| `compute`, `accelerate`, `native`, `compare` | `device …` |
+
+Flags now follow the whole command: `app session start --locked` and
+`app ui replay --html`, where `--locked` and `--html` used to come first.
+
+`db` opens a journal directory or a database file and picks the reader from
+the path. Neither format changed, so saved journals and databases need no
+conversion.
+
+Plain output from `run` now prints paths, rules and tensors in Ebo's notation.
+Programs that read Ebo's output should pass `--json`, which is unchanged.

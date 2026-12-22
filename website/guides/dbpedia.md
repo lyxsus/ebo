@@ -9,7 +9,7 @@ Which country does DBpedia list for Berlin today? [Open the live query in the Pl
 3. Compare the country IRI with **Raw SPARQL response**. Choose **Replay checkpoint** to recompute using the recorded reply without another request.
 4. Choose **Walkthrough → Apply edit and run** for Paris, or replace `dbr::Berlin` with `dbr::Tokyo` and choose **Run**. Review the new query before sending it.
 
-The [Ebo program](https://github.com/lyxsus/ebo/blob/main/examples/dbpedia/live.ebo) uses the same `pattern` and `match` as the saved graph below. The first argument to `match` is the endpoint IRI. The runtime compiles the pattern with the same translator as `ebo sparql translate`, adds a five-row limit and pauses the session for approval. DBpedia evaluates the generated query. Ebo decodes the reply into distinct RDF rows.
+The [Ebo program](https://github.com/lyxsus/ebo/blob/main/examples/dbpedia/live.ebo) uses the same `pattern` and `match` as the saved graph below. The first argument to `match` is the endpoint IRI. The runtime compiles the pattern with the same translator as `ebo db sparql translate`, adds a five-row limit and pauses the session for approval. DBpedia evaluates the generated query. Ebo decodes the reply into distinct RDF rows.
 
 The browser grants only one country edge for Berlin, Paris or Tokyo per approval. Other endpoints and predicates remain blocked. The runtime supports positive untyped patterns, projections, joins and unions with fully bound IRI outputs in this session path. The returned rows describe the bounded reply. They cannot establish completeness or recover DBpedia’s underlying proofs.
 
@@ -48,8 +48,8 @@ cargo build --locked -p ebo-cli
 ebo=./target/debug/ebo
 q=integration/dbpedia
 tmp=$(mktemp -d)
-"$ebo" sparql import "$tmp/saved.db" 0 "$q/berlin.nq"
-"$ebo" sparql query "$tmp/saved.db" 1 "$q/local.rq"
+"$ebo" db sparql import "$tmp/saved.db" 0 "$q/berlin.nq"
+"$ebo" db sparql query "$tmp/saved.db" 1 "$q/local.rq"
 ```
 
 Importing into a fresh database at base `0` creates revision `1`. [local.rq](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/local.rq) joins the two statements and filters for an English label. Look in the JSON under `results.bindings` for one row.
@@ -63,8 +63,8 @@ Importing into a fresh database at base `0` creates revision `1`. [local.rq](htt
 To return only the city and country, use the [Ebo pattern](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/country.ebo). Inspect the generated SPARQL before running it on the same revision.
 
 ```sh
-"$ebo" sparql translate "$q/country.ebo"
-"$ebo" sparql query "$tmp/saved.db" 1 "$q/country.ebo"
+"$ebo" db sparql translate "$q/country.ebo"
+"$ebo" db sparql query "$tmp/saved.db" 1 "$q/country.ebo"
 ```
 
 The pattern translates to `SELECT DISTINCT`. If source rows repeat, ordinary SPARQL `SELECT` can return duplicates. The Ebo pattern returns distinct pairs.
@@ -87,7 +87,7 @@ LIMIT 5
 
 ```sh
 endpoint=https://dbpedia.org/sparql
-"$ebo" sparql client "$endpoint" "$q/country.rq"
+"$ebo" db sparql client "$endpoint" "$q/country.rq"
 ```
 
 Look for `http://dbpedia.org/resource/Germany`. Keep the `http:` spelling of these RDF identifiers even though the endpoint uses HTTPS. Changing the scheme changes the term.
@@ -98,10 +98,10 @@ Look for `http://dbpedia.org/resource/Germany`. Keep the `http:` spelling of the
 
 ```sh
 "$ebo" db commit "$tmp/query.db" 0 examples/quickstart/server-data.ebo
-"$ebo" sparql query "$tmp/query.db" 1 "$q/berlin.rq" "$endpoint" > "$tmp/berlin.nt" &&
+"$ebo" db sparql query "$tmp/query.db" 1 "$q/berlin.rq" "$endpoint" > "$tmp/berlin.nt" &&
   test -s "$tmp/berlin.nt" &&
-  "$ebo" sparql import "$tmp/live.db" 0 "$tmp/berlin.nt" &&
-  "$ebo" sparql query "$tmp/live.db" 1 "$q/local.rq"
+  "$ebo" db sparql import "$tmp/live.db" 0 "$tmp/berlin.nt" &&
+  "$ebo" db sparql query "$tmp/live.db" 1 "$q/local.rq"
 ```
 
 The empty database gives the local query a starting revision. The final URL argument on the query grants access to the exact remote endpoint for this invocation. The last command runs offline against the new revision. A failed or empty fetch skips the import and leaves `saved.db` untouched. Use a new scratch directory for another run.
@@ -111,7 +111,7 @@ The empty database gives the local query a starting revision. The final URL argu
 [The federated query](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/federated.rq) reads the city and country from `saved.db`. Its remote subquery asks only for Germany’s capital. The shared `?country` joins the rows by IRI.
 
 ```sh
-"$ebo" sparql query "$tmp/saved.db" 1 "$q/federated.rq" "$endpoint"
+"$ebo" db sparql query "$tmp/saved.db" 1 "$q/federated.rq" "$endpoint"
 ```
 
 A matching row has Berlin as both `city` and `capital`, with Germany between them. The local revision stays fixed. The remote answer can change and is never written back by this query.

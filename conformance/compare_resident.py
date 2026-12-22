@@ -16,9 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def serve(binary, program, channels, device="cpu", capacity=1, cache_mib=None):
     args = [
         binary,
+        "app",
         "session",
-        "--offline",
         "serve",
+        "--offline",
         program,
         "answer",
         "--device",
@@ -59,9 +60,9 @@ def supply(request, state, value):
 
 
 def cold(binary, program, name, channels, samples, folder):
-    def step(*args):
+    def step(op, *args):
         return json.loads(
-            subprocess.check_output([binary, "session", "--offline", *args], cwd=folder)
+            subprocess.check_output([binary, "app", "session", op, "--offline", *args], cwd=folder)
         )
 
     start = time.perf_counter_ns()

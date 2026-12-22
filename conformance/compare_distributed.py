@@ -18,7 +18,7 @@ GRANT = EXAMPLES / "compiler/workers.json"
 
 
 def cli(binary, *args):
-    return json.loads(subprocess.check_output([binary, "cluster", *args], timeout=90))
+    return json.loads(subprocess.check_output([binary, "app", "cluster", *args], timeout=90))
 
 
 def compare(binary):
@@ -30,7 +30,7 @@ def compare(binary):
     assert [x["name"] for x in sites] == [X + k for k in ("east", "west", "north")]
     plan = json.loads(
         subprocess.check_output(
-            [binary, "plan", "audit", EXAMPLES / "compiler/execute.ebo", "decide", "ctx"],
+            [binary, "proof", "plan", "audit", EXAMPLES / "compiler/execute.ebo", "decide", "ctx"],
             timeout=90,
         )
     )

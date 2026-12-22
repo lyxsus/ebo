@@ -19,7 +19,7 @@ cargo build --release --locked -p ebo-cli --features decoder-profile --example d
 out=$(mktemp -d target/decoder.XXXXXX)
 mkdir "$out/g8"
 cp "$GPT/config.json" "$out/g8/"
-target/release/ebo quantize "$GPT/model.safetensors" "$out/g8/model.safetensors"
+target/release/ebo model quantize "$GPT/model.safetensors" "$out/g8/model.safetensors"
 ../.venv/bin/python conformance/bench_qwen_int8.py "$QWEN" "$out/q8"
 bash conformance/bench_ebo.sh "$out" "$GPT" "$QWEN" "$out/g8" "$out/q8"
 bash conformance/bench_peers.sh "$out" "$GPT" "$QWEN"

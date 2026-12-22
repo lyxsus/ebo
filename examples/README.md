@@ -36,9 +36,9 @@ cargo run --locked -- run examples/queries/shortlist.ebo
 cargo run --locked -- run examples/queries/dataset.ebo
 cargo run --locked -- run --select Fellow examples/names/cycle-a.ebo
 cargo run --locked -- doc examples/queries/library.ebo
-cargo run --locked -- roundtrip --check examples/data.ebo
-cargo run --locked -- roundtrip examples/data/sources.ebo | cmp - examples/data/sources.ebo
-cargo run --locked -- export --format trig examples/data/sources.ebo
+cargo run --locked -- data roundtrip --check examples/data.ebo
+cargo run --locked -- data roundtrip examples/data/sources.ebo | cmp - examples/data/sources.ebo
+cargo run --locked -- data export --format trig examples/data/sources.ebo
 uv run --locked python grammar.py examples/review.ebo --tree
 uv run --locked python grammar.py --start dataset examples/data/sources.ebo
 uv run --locked python -m unittest -v
@@ -58,7 +58,7 @@ Each file contains its own data. Use `ebo run --checked --select result examples
 - [outage.ebo](programs/outage.ebo) compares affected services before and after a dependency update.
 - [supplier.ebo](programs/supplier.ebo) filters on a delivery date and ranks offers with a declared freight estimate.
 - [calibrate.ebo](programs/calibrate.ebo) fits a sensor correction in uneven batches, exports parameters and reloads them for prediction.
-- [confirm.ebo](programs/confirm.ebo) requests a quantity and confirms the available order. Start with `ebo session start examples/programs/confirm.ebo result sample first.json` and follow the [session guide](../docs/sessions.md).
+- [confirm.ebo](programs/confirm.ebo) requests a quantity and confirms the available order. Start with `ebo app session start examples/programs/confirm.ebo result sample first.json` and follow the [session guide](../docs/sessions.md).
 
 ### A checkout in three files
 
@@ -150,7 +150,7 @@ Put these files next to one another and run `ebo run --checked --select result c
 
 ## Data-only files
 
-Use `roundtrip --check` for dataset identity and `check --start dataset` for syntax.
+Use `data roundtrip --check` for dataset identity and `check --start dataset` for syntax.
 The [data profile](../docs/data.md) preserves these messages and descriptions as inert RDF.
 A successful round trip makes no claim about model execution, validation or UI behavior.
 
@@ -173,7 +173,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 
 ### Names and modules
 
-- [Overview](names/overview.ebo) imports [people](names/people.ebo) and passes an algebra as a function argument. Use `link` to inspect it. Use `run` to evaluate `math::norm` and `math::add`.
+- [Overview](names/overview.ebo) imports [people](names/people.ebo) and passes an algebra as a function argument. Use `package link` to inspect it. Use `run` to evaluate `math::norm` and `math::add`.
 - [Templates](names/templates.ebo) uses a computed vocabulary and a dynamic key. [Shadowing](names/shadow.ebo) distinguishes a parameter, the default IRI and a re-export.
 - [Collisions](names/collisions.ebo) preserves source paths for a unique binding and exposes an ambiguity. [Instances](names/instances.ebo) distinguishes sharing a module from creating a fresh dataset.
 - [Cycle A](names/cycle-a.ebo) and [cycle B](names/cycle-b.ebo) distinguish a grounded export from a strict initialization cycle.

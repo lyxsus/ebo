@@ -38,7 +38,7 @@ def compare(cli, checker):
     programs = invalid = corrupt = 0
     with TemporaryDirectory() as cwd:
         source = Path(cwd) / "case.ebo"
-        issue = [cli, "compile", source]
+        issue = [cli, "proof", "compile", source]
         verify = [checker, source, "-", "--run"]
         for text, answer in cases():
             source.write_text(text, encoding="utf-8")
@@ -55,7 +55,7 @@ def compare(cli, checker):
                 raise AssertionError((text, result))
             programs += 1
 
-        receipt = json.loads(invoke([cli, "verify", source, "-"], cwd, wire))
+        receipt = json.loads(invoke([cli, "proof", "verify-code", source, "-"], cwd, wire))
         if "value" in receipt or not receipt["verified"]:
             raise AssertionError(receipt)
         for field, replacement in [

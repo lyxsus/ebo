@@ -55,9 +55,9 @@ A model reply belongs to particular keys and a revision. Using a score from the 
 [Inventory](https://github.com/lyxsus/ebo/blob/main/integration/general/inventory.ebo) exports `initial()`, `update(state, event)` and `view(state)`. Run these commands from the checkout using a fresh state directory.
 
 ```sh
-ebo state integration/general/inventory.ebo inventory-data '{"id":"a","base":0,"event":3}'
-ebo state integration/general/inventory.ebo inventory-data
-ebo serve integration/general/inventory.ebo inventory-data 8080
+ebo app state integration/general/inventory.ebo inventory-data '{"id":"a","base":0,"event":3}'
+ebo app state integration/general/inventory.ebo inventory-data
+ebo app serve integration/general/inventory.ebo inventory-data 8080
 ```
 
 The first order leaves seven units. A retry with the same ID and payload returns the original receipt. A stale base or reused ID with changed input fails. Negative inventory is rejected before publishing the new state. Read `GET /` or use `POST /` with `Content-Type: application/json` and the same JSON envelope. Only local clients are supported. No authentication is provided. Run on a trusted machine.
@@ -69,9 +69,9 @@ One process holds the store lock. Each committed revision is a complete JSON sna
 Each account in `integration/general/accounts.ebo` starts with ten units on first use. The host applies every change in order to a private copy. The last step publishes one revision for all accounts under the same directory lock. An overdraft aborts the whole request.
 
 ```sh
-ebo transaction integration/general/accounts.ebo balances '{"id":"transfer","base":0,"event":[{"store":"Ada","event":-3},{"store":"Bo","event":3}]}'
-ebo subscribe balances 1
-ebo subscribe balances 2 --follow
+ebo app transaction integration/general/accounts.ebo balances '{"id":"transfer","base":0,"event":[{"store":"Ada","event":-3},{"store":"Bo","event":3}]}'
+ebo app subscribe balances 1
+ebo app subscribe balances 2 --follow
 ```
 
 Revision 1 shows Ada with 7 and Bo with 13. Repeat the identical request to replay its receipt. Use the next revision as the inclusive cursor when reconnecting. The local subscriber reads published JSON snapshots and polls every 100 ms with `--follow`. Keep the directory private. Each snapshot contains every balance. Transactions cannot span independent directories or external services.
@@ -91,8 +91,8 @@ Run `ebo test integration/platform/m45.ebo`. The first task has two tags. Projec
 ## Maintain keyed computations
 
 ```sh
-ebo maintain integration/platform/m45.ebo remaining --verify < integration/platform/changes.jsonl
-ebo accelerate integration/platform/m47.ebo work,work,revised --device metal
+ebo inspect maintain integration/platform/m45.ebo remaining --verify < integration/platform/changes.jsonl
+ebo device accelerate integration/platform/m47.ebo work,work,revised --device metal
 ```
 
 Each JSON line maps IRIs to complete argument arrays. The host reuses a result when the key and all inputs survive. Removing a key drops its cache. The second frame recomputes Ada’s result while the total stays five. Include shared inputs in every dependent row or pass the whole collection as a single input. This works at function-call granularity for deterministic offline expressions. `--verify` also evaluates each row from scratch.

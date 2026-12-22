@@ -4,7 +4,7 @@ fn forks_match_independent_attention_and_recurrence() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integration/investigation");
     let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(dir)
-        .args(["branch", "branch.ebo", "tree.json"])
+        .args(["model", "branch", "branch.ebo", "tree.json"])
         .output()
         .unwrap();
     assert!(

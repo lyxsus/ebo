@@ -30,7 +30,7 @@ Open [the reviewer example](playground.html#review). Remove `logic` from b1 in *
 ## Profile integer expressions
 
 ```sh
-ebo profile integration/general/cost.ebo quote '[[3,2],[10,4]]'
+ebo inspect profile integration/general/cost.ebo quote '[[3,2],[10,4]]'
 ```
 
 [The quote function](https://github.com/lyxsus/ebo/blob/main/integration/general/cost.ebo) repeats a subtotal. The register backend shares identical pure instructions and folds constant arithmetic. Each input row is checked independently against the original evaluator. Unsupported expressions follow the evaluator path. Integers outside signed 64-bit range stop execution. `executionNs` measures register execution only, excluding linking, lowering, I/O and reference checks. The instruction list is diagnostic data, separate from the proof-checked scalar compiler.
@@ -38,7 +38,7 @@ ebo profile integration/general/cost.ebo quote '[[3,2],[10,4]]'
 ## Execute expression bytecode
 
 ```sh
-ebo vm integration/general/closures.ebo fee '[2,[1,3,5]]' --trace
+ebo inspect vm integration/general/closures.ebo fee '[2,[1,3,5]]' --trace
 ```
 
 [The closure](https://github.com/lyxsus/ebo/blob/main/integration/general/closures.ebo) captures an offset, producing 3, 5 and 7. The VM compiles expressions as needed and reuses their code within an invocation. Branch instructions skip unselected arms. Calls use Ebo's checked call machinery. Specialized operations, contracts and delegated syntax continue through the evaluator. The CLI verifies each portable result independently before printing.

@@ -119,7 +119,7 @@ pub(super) fn json_exact(v: &Value) -> Json {
 }
 
 impl Render<'_> {
-    fn display_atom(&self, a: &Atom) -> String {
+    pub(super) fn display_atom(&self, a: &Atom) -> String {
         match a {
             Atom::Term(t) => self.term(t),
             Atom::Set(values) => format!(

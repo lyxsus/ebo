@@ -12,7 +12,7 @@ fn fixture() -> PathBuf {
 fn cli(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(dir)
-        .arg("skill")
+        .args(["learn", "skill"])
         .args(args)
         .output()
         .unwrap()

@@ -20,13 +20,13 @@ d=crates/ebo-cli/tests/fixtures/e183
 out=$(mktemp -d target/ebo-skills.XXXXXX)
 p="$out/skill.ebob"
 pin=448a1e93c6439a40762c633486543c8474150dd543cbf2fce1412111ce0fd14e
-target/debug/ebo skill pack "$d/skill.json" "$p"
-target/debug/ebo skill inspect "$p"
-target/debug/ebo skill verify "$p" --expect "$pin"
+target/debug/ebo learn skill pack "$d/skill.json" "$p"
+target/debug/ebo learn skill inspect "$p"
+target/debug/ebo learn skill verify "$p" --expect "$pin"
 target/debug/ebo-skill-verify "$p" --expect "$pin" --simulate "$d/bank.json" "$d/demo.json"
-target/debug/ebo skill run "$p" --expect "$pin" --bank "$d/bank.json" --input "$d/demo.json"
-target/debug/ebo skill unpack "$p" "$out/restored"
-target/debug/ebo skill pack "$out/restored/skill.json" "$out/copy.ebob"
+target/debug/ebo learn skill run "$p" --expect "$pin" --bank "$d/bank.json" --input "$d/demo.json"
+target/debug/ebo learn skill unpack "$p" "$out/restored"
+target/debug/ebo learn skill pack "$out/restored/skill.json" "$out/copy.ebob"
 cmp "$out/copy.ebob" "$p"
 ```
 
@@ -69,10 +69,10 @@ The kernel returns `[nextState,actionSlots]`. A slot selects an operation
 by its position in the ordered contract. Every action gathers a fresh
 payload from the previous payload. Repeated indices are legal.
 
-Use `ebo skill witness PROGRAM` to execute the reference kernel and emit
+Use `ebo learn skill witness PROGRAM` to execute the reference kernel and emit
 an `ebo-trace/1` table. Its rows enumerate state tuples in row-major order
 with the event varying fastest. The [witness](../crates/ebo-cli/tests/fixtures/e183/kernel.json)
-binds the reference digest and domain. Use `ebo skill contract BANK [PROBES]`
+binds the reference digest and domain. Use `ebo learn skill contract BANK [PROBES]`
 to construct the bank section from a reference [bank](../crates/ebo-cli/tests/fixtures/e183/bank.json).
 PROBES is a JSON array of binary challenge vectors. The manifest records
 the entry, original source, producing run, evidence path, domain, bank

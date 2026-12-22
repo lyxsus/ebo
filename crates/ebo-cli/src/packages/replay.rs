@@ -193,9 +193,9 @@ impl Project {
         let lock = self
             .lock
             .as_ref()
-            .ok_or_else(|| format!("no pinned package for {req}. Use ebo fetch"))?;
-        let link =
-            link.ok_or_else(|| format!("no locked import {origin} -> {req}. Use ebo fetch"))?;
+            .ok_or_else(|| format!("no pinned package for {req}. Use ebo package fetch"))?;
+        let link = link
+            .ok_or_else(|| format!("no locked import {origin} -> {req}. Use ebo package fetch"))?;
         let dest = &link.target;
         let pin = lock
             .files

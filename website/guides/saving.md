@@ -53,7 +53,7 @@ target/debug/ebo run --select reasons library/check-cards.ebo
 target/debug/ebo run --select checks library/check-cards.ebo
 ```
 
-The first command lists Ada with West and Bo with East. The second derives every saved card again from `members.ebo` and prints `[true,true]`.
+The first command lists Ada with West and Bo with East. The second derives every saved card again from `members.ebo` and prints `[true, true]`.
 
 > **Forge a card.** In `saved.trig`, add this line inside the conclusions graph and run the second command again. The last check becomes `false`.
 >
@@ -61,7 +61,7 @@ The first command lists Ada with West and Bo with East. The second derives every
 
 ## Choose another format
 
-`ebo save` writes TriG. To convert data that you keep in an Ebo file, use [`ebo export`](data.html#try-the-two-round-trips).
+`ebo save` writes TriG. To convert data that you keep in an Ebo file, use [`ebo data export`](data.html#try-the-two-round-trips).
 
 | What you need to keep | `ebo`, `trig` | `nquads` | `turtle`, `ntriples` |
 | --- | --- | --- | --- |

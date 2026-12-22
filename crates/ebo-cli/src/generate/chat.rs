@@ -9,7 +9,6 @@ use std::{
 };
 use tokenizers::Tokenizer;
 
-const USAGE: &str = "expected chat CHECKPOINT [--program FILE] [--device cpu|metal] [--system TEXT] [--think] [--max-tokens N] [--context N] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--stats]";
 const DENSE: &str = include_str!("../../../../examples/transformers/qwen3-cached.ebo");
 const PACKED: &str = include_str!("../../../../examples/transformers/qwen3-affine.ebo");
 /// Prompt tokens per prefill pass. This bounds activations, not the context.
@@ -60,7 +59,7 @@ impl Options {
                 "--think" => o.think = true,
                 "--stats" => o.stats = true,
                 _ => {
-                    let value = args.next().ok_or(USAGE)?;
+                    let value = args.next().ok_or(crate::USAGE)?;
                     let bad = |_| format!("bad {flag}");
                     match flag.as_str() {
                         "--program" => o.program = Some(value.clone()),
@@ -80,7 +79,7 @@ impl Options {
                             o.temp = value.parse().map_err(|_| "bad --temperature")?
                         }
                         "--top-p" => o.p = value.parse().map_err(|_| "bad --top-p")?,
-                        _ => return Err(USAGE.into()),
+                        _ => return Err(crate::USAGE.into()),
                     }
                 }
             }
@@ -186,7 +185,7 @@ fn settled(tokenizer: &Tokenizer, ids: &[u32]) -> Result<Option<String>> {
 
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [root, flags @ ..] = args.as_slice() else {
-        return Err(USAGE.into());
+        return Err(crate::USAGE.into());
     };
     let root = Path::new(root);
     let config = json_file(&root.join("config.json"))?;

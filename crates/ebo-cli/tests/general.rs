@@ -50,6 +50,7 @@ fn ordered_stream() {
                 "/../../integration/general"
             ))
             .args([
+                "app",
                 "stream",
                 "events.ebo",
                 "price",
@@ -77,24 +78,34 @@ fn ordered_stream() {
 #[test]
 fn register_profile() {
     let p = "integration/general/cost.ebo";
-    let out = run(&["profile", p, "quote", "[[3,2],[10,4]]"], true);
+    let out = run(&["inspect", "profile", p, "quote", "[[3,2],[10,4]]"], true);
     let j: serde_json::Value = serde_json::from_str(&out).unwrap();
     assert_eq!(j["values"], serde_json::json!([36, 240]));
     assert_eq!(j["backend"], "register");
     assert_eq!(j["folded"], 1);
     assert!(j["shared"].as_u64().unwrap() > 0);
-    assert!(run(&["profile", p, "clamp", "[[-1]]"], true).contains("reference"));
-    run(&["profile", p, "quote", "[[9223372036854775807,2]]"], false);
+    assert!(run(&["inspect", "profile", p, "clamp", "[[-1]]"], true).contains("reference"));
+    run(
+        &[
+            "inspect",
+            "profile",
+            p,
+            "quote",
+            "[[9223372036854775807,2]]",
+        ],
+        false,
+    );
 }
 #[test]
 fn inventory() {
     let dir = tempfile::tempdir().unwrap();
     let base = [
+        "app",
         "state",
         "integration/general/inventory.ebo",
         dir.path().to_str().unwrap(),
     ];
-    let submit = |s: &str, ok| run(&[base[0], base[1], base[2], s], ok);
+    let submit = |s: &str, ok| run(&[&base[..], &[s]].concat(), ok);
     let a = r#"{"id":"a","base":0,"event":3}"#;
     let first = submit(a, true);
     assert!(first.contains("\"available\":7"));
@@ -115,7 +126,7 @@ fn starter() {
         vec!["test"],
         vec!["check"],
         vec!["run", "--select", "answer"],
-        vec!["bench", "main.ebo", "square", "[7]", "2"],
+        vec!["inspect", "bench", "main.ebo", "square", "[7]", "2"],
     ] {
         let o = Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(&project)
@@ -136,16 +147,32 @@ fn portable() {
     let tmp = tempfile::tempdir().unwrap();
     let out = tmp.path().join("app.json");
     let file = out.to_str().unwrap();
-    run(&["build", "integration/general/arithmetic.ebo", file], true);
     run(
-        &["build", "integration/general/arithmetic.ebo", file],
+        &[
+            "package",
+            "build",
+            "integration/general/arithmetic.ebo",
+            file,
+        ],
+        true,
+    );
+    run(
+        &[
+            "package",
+            "build",
+            "integration/general/arithmetic.ebo",
+            file,
+        ],
         false,
     );
     let raw = std::fs::read_to_string(&out).unwrap();
     assert!(!raw.contains(env!("CARGO_MANIFEST_DIR")));
-    assert_eq!(run(&["invoke", file, "double", "[4]"], true), "8");
+    assert_eq!(
+        run(&["package", "invoke", file, "double", "[4]"], true),
+        "8"
+    );
     std::fs::write(file, raw.replace("ebo-source/1", "ebo-source/2")).unwrap();
-    run(&["invoke", file, "double", "[4]"], false);
+    run(&["package", "invoke", file, "double", "[4]"], false);
 }
 #[test]
 fn finite_properties() {
@@ -169,7 +196,7 @@ fn closed_variants_and_generics() {
     std::fs::write(p, sample).unwrap();
     assert!(run(&["run", "--checked", "--select", "result", p], true).contains("42"));
     std::fs::write(p, sample.replace("Failure: recover", "Other: recover")).unwrap();
-    assert!(run(&["typecheck", p], false).contains("missing"));
+    assert!(run(&["check", p], false).contains("missing"));
     std::fs::write(p, sample.replace(", 21)", ", \"wrong\")")).unwrap();
     run(&["run", "--checked", "--select", "result", p], false);
     std::fs::write(
@@ -177,14 +204,14 @@ fn closed_variants_and_generics() {
         "...std::prelude. id(T: Type,x:T):T=x. answer=id(Int,\"wrong\").",
     )
     .unwrap();
-    run(&["typecheck", p], false);
+    run(&["check", p], false);
 }
 #[test]
 fn installed_source() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("stdlib");
-    run(&["std", dir.to_str().unwrap()], true);
-    run(&["std", dir.to_str().unwrap()], false);
+    run(&["package", "std", dir.to_str().unwrap()], true);
+    run(&["package", "std", dir.to_str().unwrap()], false);
     let file = tmp.path().join("app.ebo");
     std::fs::write(
         &file,
@@ -214,7 +241,7 @@ fn resources() {
     );
     let run_reader = |file: &str, opts: &[&str]| {
         let mut p = Command::new(env!("CARGO_BIN_EXE_ebo"))
-            .args(["stream", file, "scan", "2"])
+            .args(["app", "stream", file, "scan", "2"])
             .args(opts)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -249,42 +276,45 @@ fn resources() {
     .unwrap();
     let out = run_reader(bad.to_str().unwrap(), &["--read", &grant]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("consumed reader"));
-    let summary = run(&["effects", source, "scan"], true);
+    let summary = run(&["inspect", "effects", source, "scan"], true);
     assert!(summary.contains("Close:*") && summary.contains("Open:*"));
 }
 #[test]
 fn bytecode() {
     let file = "integration/general/closures.ebo";
-    let j: serde_json::Value =
-        serde_json::from_str(&run(&["vm", file, "fee", "[2,[1,3,5]]", "--trace"], true)).unwrap();
+    let j: serde_json::Value = serde_json::from_str(&run(
+        &["inspect", "vm", file, "fee", "[2,[1,3,5]]", "--trace"],
+        true,
+    ))
+    .unwrap();
     assert_eq!(j["value"], serde_json::json!([3, 5, 7]));
     for k in ["branch", "closure", "binary", "call"] {
         assert!(j["instructions"][k].as_u64().unwrap() > 0)
     }
     assert!(j["allocatedSlotBytes"].as_u64().unwrap() > 0);
-    run(&["vm", file, "safe", "[0]"], true);
+    run(&["inspect", "vm", file, "safe", "[0]"], true);
 }
 
 #[test]
 fn atomic_accounts() {
     let t = tempfile::tempdir().unwrap();
     let d = t.path().to_str().unwrap();
-    let mut a = vec!["transaction", "integration/general/accounts.ebo", d];
+    let mut a = vec!["app", "transaction", "integration/general/accounts.ebo", d];
     a.push(r#"{"id":"a","base":0,"event":[{"store":"A","event":-3},{"store":"B","event":3}]}"#);
     let first = run(&a, true);
     assert!(first.contains(r#""A":7,"B":13"#));
     assert_eq!(first, run(&a, true));
-    a[3] = r#"{"id":"b","base":1,"event":[{"store":"A","event":100},{"store":"B","event":-100}]}"#;
+    a[4] = r#"{"id":"b","base":1,"event":[{"store":"A","event":100},{"store":"B","event":-100}]}"#;
     assert!(run(&a, false).contains("overdraft"));
-    assert_eq!(first, run(&a[..3], true));
-    assert_eq!(first, run(&["subscribe", d, "1"], true));
-    assert_eq!(run(&["subscribe", d, "0"], true).lines().count(), 2);
+    assert_eq!(first, run(&a[..4], true));
+    assert_eq!(first, run(&["app", "subscribe", d, "1"], true));
+    assert_eq!(run(&["app", "subscribe", d, "0"], true).lines().count(), 2);
 }
 
 #[test]
 fn developer_tools() {
     let p = "integration/general/cart.ebo";
-    let report = run(&["coverage", p], true);
+    let report = run(&["inspect", "coverage", p], true);
     assert!(
         report.contains("lineHits") && report.contains("0:2") && report.contains("2/2 passed"),
         "{report}"
@@ -299,6 +329,7 @@ fn developer_tools() {
     assert!(run(&["test", file.to_str().unwrap()], false).contains("shrunk [0,0]"));
     let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .args([
+            "inspect",
             "debug",
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -354,7 +385,7 @@ fn rdf_stock() {
         &["db", "commit", db, "0", "integration/general/stock.ebo"],
         true,
     );
-    let op = |mode, rev, f, ok| run(&["dataset", mode, db, rev, p, f, "{}"], ok);
+    let op = |mode, rev, f, ok| run(&["db", mode, db, rev, p, f, "{}"], ok);
     assert!(op("write", "1", "reserve", true).contains("reserved"));
     assert!(op("write", "1", "reserve", false).contains("stale"));
     assert!(op("write", "head", "reserve", true).contains("sold out"));
@@ -375,14 +406,9 @@ fn ordered_snapshots() {
         true,
     );
     for f in ["reserve", "release"] {
-        run(&["dataset", "write", db, "head", p, f, "{}"], true);
+        run(&["db", "write", db, "head", p, f, "{}"], true);
     }
-    let replay = |n| {
-        run(
-            &["dataset", "watch", db, "1", "head", p, "reorder", n],
-            true,
-        )
-    };
+    let replay = |n| run(&["db", "watch", db, "1", "head", p, "reorder", n], true);
     let serial = replay("1");
     assert_eq!(serial, replay("3"));
     assert_eq!(
@@ -392,10 +418,7 @@ fn ordered_snapshots() {
             .collect::<Vec<_>>(),
         [false, true, false]
     );
-    run(
-        &["dataset", "watch", db, "1", "head", p, "reorder", "0"],
-        false,
-    );
+    run(&["db", "watch", db, "1", "head", p, "reorder", "0"], false);
 }
 #[test]
 fn revision_code() {
@@ -408,9 +431,9 @@ fn revision_code() {
         true,
     );
     for f in ["reserve", "release"] {
-        run(&["dataset", "write", db, "head", p, f, "{}"], true);
+        run(&["db", "write", db, "head", p, f, "{}"], true);
     }
-    let lines = run(&["dataset", "replay", db, "1", "head", p, "forecast"], true);
+    let lines = run(&["db", "replay", db, "1", "head", p, "forecast"], true);
     let rows: Vec<serde_json::Value> = lines
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -427,13 +450,17 @@ fn revision_code() {
 #[test]
 fn embedded_contractions() {
     let p = "integration/general/dispatch.ebo";
-    let result = run(&["compute", p, "totals", "[true]", "cpu"], true);
+    let result = run(&["device", "compute", p, "totals", "[true]", "cpu"], true);
     let j: serde_json::Value = serde_json::from_str(&result).unwrap();
     assert_eq!(j["contractions"], 2);
     assert_eq!(j["value"], serde_json::json!({"items":[3,1],"kinds":[2,1]}));
-    run(&["compute", p, "totals", "[true]", "missing"], false);
+    run(
+        &["device", "compute", p, "totals", "[true]", "missing"],
+        false,
+    );
     run(
         &[
+            "device",
             "compute",
             "integration/general/algorithms.ebo",
             "even",
@@ -455,7 +482,7 @@ fn serve(db: &str, module: &str, token: &std::path::Path) -> (Service, String) {
     let mut child = Service(
         Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-            .args(["dataset", "serve", db, module, "0"])
+            .args(["db", "serve", db, module, "0"])
             .arg(token)
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -525,7 +552,7 @@ fn warehouse_lifecycle() {
     );
     let change = |f| {
         run(
-            &["dataset", "write", db, "head", p, f, r#"{"unit":"kit2"}"#],
+            &["db", "write", db, "head", p, f, r#"{"unit":"kit2"}"#],
             true,
         )
     };
@@ -534,7 +561,7 @@ fn warehouse_lifecycle() {
     assert!(change("reserve").contains("unavailable"));
     assert!(change("fulfill").contains("shipped"));
     assert!(change("release").contains("already shipped"));
-    let trace = run(&["dataset", "replay", db, "1", "head", p, "stock"], true);
+    let trace = run(&["db", "replay", db, "1", "head", p, "stock"], true);
     assert_eq!(trace.lines().count(), 3);
     assert!(trace.lines().last().unwrap().contains("\"shipped\":1"));
     assert!(run(&["db", "show", db, "3"], true).contains("urn:dispatch:sources"));
@@ -550,7 +577,7 @@ fn warehouse_refusals() {
         &["db", "commit", db, "0", "integration/general/warehouse.ebo"],
         true,
     );
-    let write = |rev, f, input, ok| run(&["dataset", "write", db, rev, p, f, input], ok);
+    let write = |rev, f, input, ok| run(&["db", "write", db, rev, p, f, input], ok);
     for f in ["reserve", "release", "fulfill"] {
         for input in [r#"{"unit":"nope"}"#, r#"{"unit":3}"#] {
             assert!(write("1", f, input, true).contains("unknown unit"));
@@ -686,14 +713,13 @@ fn partition_decisions() {
         &["db", "patch", db, "1", "-", patch.to_str().unwrap()],
         true,
     );
-    let call = |op: &str, key: &str, fun: &str, ok| {
-        run(&["dataset", op, db, "1", "s", key, p, fun, "{}"], ok)
-    };
+    let call =
+        |op: &str, key: &str, fun: &str, ok| run(&["db", op, db, "1", "s", key, p, fun, "{}"], ok);
     assert!(call("slice", "<urn:stock:unit>", "available", true).contains("\"matched\":2"));
     assert!(
         run(
             &[
-                "dataset",
+                "db",
                 "decide",
                 db,
                 "head",
@@ -722,10 +748,10 @@ fn follow_resume() {
         &["db", "commit", db, "0", "integration/general/stock.ebo"],
         true,
     );
-    run(&["dataset", "write", db, "1", p, "reserve", "{}"], true);
+    run(&["db", "write", db, "1", p, "reserve", "{}"], true);
     let follow = |start: &str| {
         run(
-            &["dataset", "follow", db, start, "3", "10", p, "monitor", "0"],
+            &["db", "follow", db, start, "3", "10", p, "monitor", "0"],
             true,
         )
     };
@@ -752,7 +778,7 @@ fn resident_blocks() {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
             .args([
-                "dataset",
+                "db",
                 "session",
                 db,
                 "integration/general/reservations.ebo",
@@ -799,7 +825,14 @@ fn tiled_shared_axis() {
         .replace("o3 {", "o257 {");
     std::fs::write(&file, src).unwrap();
     let result = run(
-        &["compute", file.to_str().unwrap(), "totals", "[true]", "cpu"],
+        &[
+            "device",
+            "compute",
+            file.to_str().unwrap(),
+            "totals",
+            "[true]",
+            "cpu",
+        ],
         true,
     );
     let j: serde_json::Value = serde_json::from_str(&result).unwrap();
@@ -832,7 +865,7 @@ fn partition_restore() {
     let slice = |ok| {
         run(
             &[
-                "dataset",
+                "db",
                 "slice",
                 db,
                 "1",
@@ -855,6 +888,7 @@ fn mailboxes() {
     let exec = |n| {
         run(
             &[
+                "app",
                 "actors",
                 "integration/general/supply.ebo",
                 "quote",
@@ -877,7 +911,7 @@ fn native_scalar() {
         ("examples/logic/scalar.ebo", "true"),
     ] {
         let path = dir.path().join(expected);
-        let result = run(&["native", file, path.to_str().unwrap()], true);
+        let result = run(&["device", "native", file, path.to_str().unwrap()], true);
         assert!(result.contains("verified"));
         assert_eq!(
             Command::new(&path).output().unwrap().stdout,
@@ -891,6 +925,7 @@ fn persistent_compute() {
     let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .args([
+            "device",
             "compute",
             "integration/general/dispatch.ebo",
             "totals",
@@ -925,7 +960,7 @@ fn shipment_outbox() {
     let step = |op: &str, f: &str| {
         run(
             &[
-                "dataset",
+                "db",
                 op,
                 db,
                 "head",
@@ -963,7 +998,7 @@ fn split_serves_text_and_streams_and_old_names_are_gone() {
     .unwrap();
     assert_eq!(
         run(&["run", "--checked", "--select", "result", path], true),
-        r#"result = ["a-b",true,false]"#
+        r#"result = ["a-b", true, false]"#
     );
     std::fs::write(&file, "x = std::text::split(\"a\", \"\").").unwrap();
     run(&["run", path], false);
@@ -999,21 +1034,21 @@ fn min_mirrors_max_and_count_measures_lists_and_tensors() {
             "r = [min([3, -1, 2]), min(4, 7), max(4, 7), min(1/2, 0.25), min(Float64(2), 3), min([Float64(2), 1])].",
             true
         ),
-        r#"r = [-1,4,7,"decimal(1/4)",2.0,1.0]"#
+        r#"r = [-1, 4, 7, 0.25, 2.0, 1.0]"#
     );
     assert_eq!(
         eval(
             "r = [count([1, 1]), count(Float32[[1, 2, 3], [4, 5, 6]]), toList(gradient(x => sum(x * count(x)), Float64[1, 2]))].",
             true
         ),
-        "r = [2,2,[2.0,2.0]]"
+        "r = [2, 2, [2.0, 2.0]]"
     );
     assert_eq!(
         eval(
             "r = [gradient(x => min(x, 3), 2.0), gradient(x => min(x, 3), 4.0)].",
             true
         ),
-        "r = [1.0,0.0]"
+        "r = [1.0, 0.0]"
     );
     assert!(
         eval("r = gradient(x => min(x, 0), 0.0).", false).contains("min has different derivative")

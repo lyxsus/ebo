@@ -55,7 +55,7 @@ With 100,000 numbers, the list took 0.46 seconds and the tensor 0.04. A Float32 
 ```sh
 target/debug/ebo db commit facts.db 0 facts.ebo
 target/debug/ebo db find facts.db s '<urn:p:s7>'
-target/debug/ebo sparql query facts.db 1 question.rq
+target/debug/ebo db sparql query facts.db 1 question.rq
 ```
 
 `db find` reads an index and returns the triples about one subject. `sparql query` suits questions with many answers, because it prints rows without keeping the evidence for each one. Use `match` when you want to ask [why](review.html). To give an Ebo function only the matching rows, use [an indexed decision](execution.html#indexed-decisions).

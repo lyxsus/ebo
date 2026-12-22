@@ -94,17 +94,17 @@ In a single positional group the first value must have the leading type variable
 
 ## Inspect polymorphic functions and validate recursive data
 
-Run `ebo infer integration/platform/m44.ebo compose`. Variables shared between the two function arguments express the intermediate type. This independent rank-one analysis gives each closed definition fresh variables at each use and rejects infinite types such as `x(x)`. It supports positional applications, functions, lambdas, products, homogeneous lists and primitive literals. Unsupported constructs produce a diagnostic. The runtime still checks actual calls.
+Run `ebo inspect infer integration/platform/m44.ebo compose`. Variables shared between the two function arguments express the intermediate type. This independent rank-one analysis gives each closed definition fresh variables at each use and rejects infinite types such as `x(x)`. It supports positional applications, functions, lambdas, products, homogeneous lists and primitive literals. Unsupported constructs produce a diagnostic. The runtime still checks actual calls.
 
 In [the alternatives example](playground.html#scopes/variants.ebo), `"Self"` in a variant payload refers to the enclosing schema. Both construction and elimination check the selected branch down to depth 64. `refine` pairs a value with an RDF law IRI after a predicate succeeds. `checkRefinement` requires the same IRI and reruns the supplied predicate. A serialized receipt alone cannot establish the claim. Choose a trusted predicate when consuming external data.
 
-Run `ebo infer integration/platform/m44.ebo roster`. The example maps two RDF identifiers through a polymorphic status function. Its branches list the fields in opposite orders. Inference unifies them by label and reports `List((id: IRI, label: String))`. Try `inconsistent` in place of `roster` to see the incompatible fields rejected. The rule for `map` covers homogeneous lists and unary functions. The rule for `if` requires a Boolean condition and compatible alternatives.
+Run `ebo inspect infer integration/platform/m44.ebo roster`. The example maps two RDF identifiers through a polymorphic status function. Its branches list the fields in opposite orders. Inference unifies them by label and reports `List((id: IRI, label: String))`. Try `inconsistent` in place of `roster` to see the incompatible fields rejected. The rule for `map` covers homogeneous lists and unary functions. The rule for `if` requires a Boolean condition and compatible alternatives.
 
 ## Compute shortest paths
 
 Run `ebo test integration/general/algorithms.ebo` from the checkout. The queue holds a node key and total cost. Each visit settles the lowest-cost unsettled key. Negative weights return an error. The same module tests a dependency cycle, tagged handlers and a JSON expression tree.
 
-The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/groups.ebo) groups in first-key order and preserves repeated rows within each group. Install it with `ebo std DIR` and open the generated prelude. `groups::sortBy` evaluates each key once and uses a stable O(n log n) permutation over integer or string keys. `stats::covariance` and `stats::slope` accept equal-length paired samples.
+The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/groups.ebo) groups in first-key order and preserves repeated rows within each group. Install it with `ebo package std DIR` and open the generated prelude. `groups::sortBy` evaluates each key once and uses a stable O(n log n) permutation over integer or string keys. `stats::covariance` and `stats::slope` accept equal-length paired samples.
 
 Use `std::xml::parseXml` on UTF-8 documents up to 1 MiB, 64 levels and 65,535 events. The result preserves lexical prefixes and mixed child order. Comments and the declaration are discarded. DTDs and processing instructions fail. `std::xml::toXml` escapes attributes and text. The XML tree carries no RDF interpretation.
 

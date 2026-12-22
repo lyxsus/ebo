@@ -9,7 +9,7 @@ remain available as separate implementations.
 ```sh
 cargo build --locked
 target/debug/ebo run --checked --json examples/logic/selfhost.ebo
-target/debug/ebo typecheck --self-hosted --json examples/logic/scalar.ebo
+target/debug/ebo check --self-hosted --json examples/logic/scalar.ebo
 target/debug/ebo run --json examples/logic/scalar.ebo
 ```
 
@@ -61,7 +61,7 @@ including one Int and one Bool. An ungrounded alias cycle stays unknown.
 
 The CLI invokes the embedded copy of this library offline. The input
 program cannot choose an alternative library or resolve an import.
-`typecheck --self-hosted` checks all nodes including unused bindings. It
+`check --self-hosted` checks all nodes including unused bindings. It
 reports the type of the final observation, the definition types, node
 statuses, source offsets and a proof for an error when available, otherwise
 for the supported result. Exit 0 requires every node to have a type. Exit 1

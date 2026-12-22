@@ -4,7 +4,7 @@ use std::{fs, io::Write, process::Command};
 
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [file, dest] = args.as_slice() else {
-        return Err("native FILE DEST".into());
+        return Err(crate::USAGE.into());
     };
     let source = ebo_code::command::read_source(file)?;
     let wire = ebo_runtime::compiler::compile(&source)?;

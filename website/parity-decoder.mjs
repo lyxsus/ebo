@@ -38,12 +38,13 @@ export async function compareDecoder(bin, root, sample) {
     const model = dir + '/model.safetensors'
     const source = int8 ? dir + '/source.safetensors' : model
     writeFileSync(source, checkpoint(weights))
-    if (int8) execFileSync(bin, ['quantize', source, model])
+    if (int8) execFileSync(bin, ['model', 'quantize', source, model])
     const out = dir + '/scores.safetensors'
     const native = JSON.parse(
       execFileSync(
         bin,
         [
+          'model',
           'generate',
           root + sample.path,
           dir,
@@ -65,6 +66,7 @@ export async function compareDecoder(bin, root, sample) {
         execFileSync(
           bin,
           [
+            'model',
             'generate',
             root + sample.path,
             dir,

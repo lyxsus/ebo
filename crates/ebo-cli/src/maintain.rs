@@ -11,7 +11,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [file, entry, opts @ ..] = args.as_slice() else {
-        return Err("expected maintain FILE ENTRY [--verify]".into());
+        return Err(crate::USAGE.into());
     };
     let verify = match opts {
         [] => false,

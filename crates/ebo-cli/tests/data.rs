@@ -32,12 +32,15 @@ fn success(output: Output) -> Vec<u8> {
 fn verify_and_replay_all_bytes_including_trivia() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/data.ebo");
     let file = Command::new(env!("CARGO_BIN_EXE_ebo"))
-        .args(["roundtrip", path])
+        .args(["data", "roundtrip", path])
         .output()
         .unwrap();
     assert_eq!(success(file), DATA);
     assert_eq!(
-        success(stdin(&["roundtrip", "--profile", "ebo-data/0.2"], DATA)),
+        success(stdin(
+            &["data", "roundtrip", "--profile", "ebo-data/0.2"],
+            DATA
+        )),
         DATA
     );
     for source in [
@@ -47,9 +50,9 @@ fn verify_and_replay_all_bytes_including_trivia() {
         b"  :: = <urn:x:>.\r\n# spelling\nx { p - 01, -01; q \"\\u0041\"@EN }.\t# no newline",
         b"graph _:a {}.\r\ngraph _:a {}.\r\n",
     ] {
-        assert_eq!(success(stdin(&["roundtrip"], source)), source);
+        assert_eq!(success(stdin(&["data", "roundtrip"], source)), source);
     }
-    let report = success(stdin(&["roundtrip", "--check"], DATA));
+    let report = success(stdin(&["data", "roundtrip", "--check"], DATA));
     assert_eq!(
         String::from_utf8(report).unwrap(),
         format!(
@@ -61,11 +64,11 @@ fn verify_and_replay_all_bytes_including_trivia() {
 
 #[test]
 fn fresh_output_is_stable_formatted_and_free_of_source_labels() {
-    let bytes = success(stdin(&["export"], DATA));
+    let bytes = success(stdin(&["data", "export"], DATA));
     assert_ne!(bytes, DATA);
     assert_eq!(
         bytes,
-        success(stdin(&["export", "--format", "ebo"], &bytes))
+        success(stdin(&["data", "export", "--format", "ebo"], &bytes))
     );
     assert_eq!(
         bytes,
@@ -77,10 +80,10 @@ fn fresh_output_is_stable_formatted_and_free_of_source_labels() {
     assert!(text.contains("_:b0"));
     assert!(text.contains("graph <https://example.org/review/pending> {}."));
     assert!(text.contains("\"01\"^^<http://www.w3.org/2001/XMLSchema#integer>"));
-    let trig = success(stdin(&["export", "--format", "trig"], DATA));
+    let trig = success(stdin(&["data", "export", "--format", "trig"], DATA));
     assert_eq!(
         trig,
-        success(stdin(&["export", "--format", "trig"], &bytes))
+        success(stdin(&["data", "export", "--format", "trig"], &bytes))
     );
 }
 
@@ -88,31 +91,35 @@ fn fresh_output_is_stable_formatted_and_free_of_source_labels() {
 fn errors_never_emit_partial_data_or_run_a_program() {
     for (args, data, code) in [
         (
-            &["roundtrip"][..],
+            &["data", "roundtrip"][..],
             &b"read = import(\"https://invalid.example\")."[..],
             "[S001]",
         ),
         (
-            &["export"][..],
+            &["data", "export"][..],
             &b":: = <urn:x:>. a p b.\ngraph g { a q unknown::c. }."[..],
             "-:2:15 [R002]",
         ),
         (
-            &["roundtrip"][..],
+            &["data", "roundtrip"][..],
             &b":: = <urn:x:>. a p \"\\uDFFF\"."[..],
             "[D002]",
         ),
         (
-            &["export", "--format", "nquads"][..],
+            &["data", "export", "--format", "nquads"][..],
             DATA,
             "empty named graphs",
         ),
         (
-            &["export", "--format", "trig", "--rdf-version", "1.1"][..],
+            &["data", "export", "--format", "trig", "--rdf-version", "1.1"][..],
             DATA,
             "triple terms",
         ),
-        (&["export", "--format", "turtle"][..], DATA, "[D004]"),
+        (
+            &["data", "export", "--format", "turtle"][..],
+            DATA,
+            "[D004]",
+        ),
         (
             &["fmt", "--check"][..],
             &b"a:b."[..],
@@ -131,13 +138,13 @@ fn errors_never_emit_partial_data_or_run_a_program() {
 #[test]
 fn profiles_cannot_be_accidentally_switched() {
     for args in [
-        &["export", "--format", "xml"][..],
-        &["roundtrip", "--profile", "ebo-data/0.3"][..],
-        &["export", "--profile", "future"][..],
-        &["export", "--rdf-version", "1.1"][..],
-        &["export", "--format", "trig", "--rdf-version", "2"][..],
-        &["roundtrip", "--start", "program"][..],
-        &["export", "--start", "expression"][..],
+        &["data", "export", "--format", "xml"][..],
+        &["data", "roundtrip", "--profile", "ebo-data/0.3"][..],
+        &["data", "export", "--profile", "future"][..],
+        &["data", "export", "--rdf-version", "1.1"][..],
+        &["data", "export", "--format", "trig", "--rdf-version", "2"][..],
+        &["data", "roundtrip", "--start", "program"][..],
+        &["data", "export", "--start", "expression"][..],
         &["check", "--format", "trig"][..],
     ] {
         let output = stdin(args, b"");
@@ -156,18 +163,21 @@ fn deep_triple_terms_get_a_bounded_parse_and_long_lists_remain_iterative() {
             ")>>".repeat(n)
         )
     };
-    let report = success(stdin(&["roundtrip", "--check"], nested(90).as_bytes()));
+    let report = success(stdin(
+        &["data", "roundtrip", "--check"],
+        nested(90).as_bytes(),
+    ));
     assert!(
         String::from_utf8(report)
             .unwrap()
             .contains("1 triple, 1 named graph, 1 empty, 1 blank node)")
     );
-    let too_deep = stdin(&["roundtrip"], nested(500).as_bytes());
+    let too_deep = stdin(&["data", "roundtrip"], nested(500).as_bytes());
     assert_eq!(too_deep.status.code(), Some(1));
     assert!(too_deep.stdout.is_empty());
     assert!(String::from_utf8_lossy(&too_deep.stderr).contains("nesting limit"));
     let source = format!(":: = <urn:x:>. s p [{}a].", "a, ".repeat(4095));
-    let report = success(stdin(&["roundtrip", "--check"], source.as_bytes()));
+    let report = success(stdin(&["data", "roundtrip", "--check"], source.as_bytes()));
     assert!(
         String::from_utf8(report)
             .unwrap()

@@ -198,7 +198,7 @@ def members(keys):
 
 def check_history(binary: Path, refs: list[Reference]):
     def ui(*args):
-        return json.loads(subprocess.check_output([binary, "ui", *args], timeout=60))
+        return json.loads(subprocess.check_output([binary, "app", "ui", *args], timeout=60))
 
     file = EXAMPLES / "ui/live.ebo"
     model = EXAMPLES / "ui/ranker.json"

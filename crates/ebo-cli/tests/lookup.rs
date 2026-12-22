@@ -26,8 +26,8 @@ fn query_answers_lower_without_collapsing_provenance() {
     );
     let summary = success(invoke(d, &file, &["run", "--checked"]));
     assert!(summary.contains("table · finite lookup · cases 4 · blocks 1 · 1 B"));
-    let msg = success(invoke(d, &file, &["typecheck"]));
-    assert!(msg.contains("0 static errors"));
+    let msg = success(invoke(d, &file, &["check"]));
+    assert!(msg.contains("no problems found"));
     let sample = report(
         d,
         &example("binary/routes.ebo"),

@@ -6,7 +6,7 @@ and explanations then use that view.
 
 ```sh
 cargo build --locked
-target/debug/ebo typecheck examples/reasoning/contracts.ebo
+target/debug/ebo check examples/reasoning/contracts.ebo
 target/debug/ebo run --checked examples/reasoning/contracts.ebo
 target/debug/ebo run examples/reasoning/inference.ebo
 target/debug/ebo run --json examples/reasoning/targets.ebo
@@ -27,8 +27,8 @@ target/debug/ebo run examples/reasoning/reports.ebo
 the body, one promise is unknown, and the pattern with the extra condition
 returns three. Inspection writes those results and exits 1 with `E004`.
 
-- `check` parses and checks local binders. `typecheck` links the module graph
-  under the [import policy](modules.md#where-sources-come-from). It checks
+- `check` parses the program, checks local binders and style, and links the
+  module graph under the [import policy](modules.md#where-sources-come-from). It checks
   known native kinds, literal contracts and statically resolved calls,
   including imported and forward definitions. It never opens graph inputs
   or evaluates a call. Its success covers only what it can establish

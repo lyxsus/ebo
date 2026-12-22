@@ -13,7 +13,7 @@ fn bundled_policy_is_independent_of_the_working_directory() {
     ] {
         fs::write(tmp.path().join("main.ebo"), src).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
-            .args(["typecheck", "--self-hosted", "--json", "main.ebo"])
+            .args(["check", "--self-hosted", "--json", "main.ebo"])
             .current_dir(tmp.path())
             .output()
             .unwrap();

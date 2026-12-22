@@ -8,9 +8,9 @@ supporting RDF, and replay the host's decisions.
 
 [Atlas](../integration/atlas/README.md#inspect-seven-revisions) constructs
 seven frames in Ebo. Follow Bo's key through an evidence-only edit, a
-rerank and a policy change. `ui replay` compares each keyed view with a
-fresh render and a direct evaluation. `ui --html replay` emits a local
-read-only viewer. Use [`ui play`](../integration/atlas/README.md#interact-with-a-local-host)
+rerank and a policy change. `app ui replay` compares each keyed view with a
+fresh render and a direct evaluation. `app ui replay --html` emits a local
+read-only viewer. Use [`app ui play`](../integration/atlas/README.md#interact-with-a-local-host)
 for an interactive JSON-lines host. The [script](../integration/atlas/demo.jsonl)
 uses stable keys and intent IDs. Only host-approved IDs can receive a local
 receipt. Reranking preserves focus by key, loss of eligibility blocks a
@@ -28,9 +28,9 @@ copy of those inputs.
 cargo build --locked
 bin=target/debug/ebo
 ns=https://example.org/review
-$bin ui --html replay examples/queries/live.ebo history "$ns/bo" "$ns/b1" > target/witnesses.html
-$bin ui --html inspect examples/ui/cards.ebo "$ns/first" "$ns/second" > target/cards.html
-$bin ui --html inspect examples/ui/hypotheses.ebo > target/hypotheses.html
+$bin app ui replay --html examples/queries/live.ebo history "$ns/bo" "$ns/b1" > target/witnesses.html
+$bin app ui inspect --html examples/ui/cards.ebo "$ns/first" "$ns/second" > target/cards.html
+$bin app ui inspect --html examples/ui/hypotheses.ebo > target/hypotheses.html
 ```
 
 Use the arrows or slider to move. Click a row to inspect it. The keyboard
@@ -71,7 +71,7 @@ uses that same scorer and still requires independent grants.
 ```sh
 $bin run --checked examples/ui/review.ebo
 $bin run --checked examples/ui/assignment.ebo
-$bin ui --html replay examples/ui/assignment.ebo history --model examples/ui/ranker.json "$ns/q" "$ns/eli" > target/assignment.html
+$bin app ui replay --html examples/ui/assignment.ebo history --model examples/ui/ranker.json "$ns/q" "$ns/eli" > target/assignment.html
 ```
 
 [Review](../examples/ui/review.ebo) models the two-work threshold.
@@ -128,7 +128,7 @@ revision is the base for writes.
 ## Replay a local action
 
 ```sh
-$bin ui --html trace examples/review.ttl examples/ui/assignment.ebo allowed examples/ui/trace.json --permit stale --permit one --permit two > target/actions.html
+$bin app ui trace --html examples/review.ttl examples/ui/assignment.ebo allowed examples/ui/trace.json --permit stale --permit one --permit two > target/actions.html
 ```
 
 [The script](../examples/ui/trace.json) runs in a fresh temporary journal.

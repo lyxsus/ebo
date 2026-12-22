@@ -257,7 +257,7 @@ impl Types {
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [path, name] = args.as_slice() else {
-        return Err("expected infer FILE NAME".into());
+        return Err(crate::USAGE.into());
     };
     let p = link(path)?;
     let mut types = Types::default();

@@ -22,7 +22,7 @@ fn relation_axes_contractions_storage_and_random_addresses() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let path = example("training/keys.ebo");
-    success(invoke(d, &path, &["typecheck"]));
+    success(invoke(d, &path, &["check"]));
     let out = report(d, &path, &["run", "--json", "--checked"]);
     assert_eq!(
         out["values"]["test"],
@@ -173,7 +173,7 @@ fn stable_across_serialization_and_independent_of_source_order() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let path = put(d, "g.ebo", ":: = <urn:t:>. bo p 1. ada p 1. bo p 1.");
-    let fresh = success(invoke(d, &path, &["roundtrip"]));
+    let fresh = success(invoke(d, &path, &["data", "roundtrip"]));
     put(d, "copy.ebo", &fresh);
     let result = value(
         d,

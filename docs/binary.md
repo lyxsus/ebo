@@ -13,7 +13,7 @@ c: UInt2[2,2] = hex"e4".
 check = [a == b, b == c, a[1,0], toList(c[[1,0,1]])].
 ```
 
-This returns `[true,true,2,[[2,3],[0,1],[2,3]]]`. Try
+This returns `[true, true, 2, [[2, 3], [0, 1], [2, 3]]]`. Try
 [the tensor example](../examples/binary/tensors.ebo) and
 [the two-controller program](../examples/binary/controller.ebo).
 
@@ -27,11 +27,11 @@ format without evaluating code. The output commands refuse existing files.
 cargo build --locked
 mkdir -p target
 out=$(mktemp -d target/ebo-tensors.XXXXXX)
-target/debug/ebo tensor export examples/binary/controller.ebo "$out/model.safetensors" states orders identifiers
-target/debug/ebo tensor inspect "$out/model.safetensors"
-target/debug/ebo tensor roundtrip "$out/model.safetensors" "$out/copy.safetensors"
+target/debug/ebo model tensor export examples/binary/controller.ebo "$out/model.safetensors" states orders identifiers
+target/debug/ebo model tensor inspect "$out/model.safetensors"
+target/debug/ebo model tensor roundtrip "$out/model.safetensors" "$out/copy.safetensors"
 cmp "$out/model.safetensors" "$out/copy.safetensors"
-target/debug/ebo tensor inline "$out/model.safetensors" states
+target/debug/ebo model tensor inline "$out/model.safetensors" states
 cat > "$out/read.ebo" <<'EOF'
 { UInt2, UInt3 } = std::types.
 { toList } = std::binary.
@@ -43,7 +43,7 @@ EOF
 target/debug/ebo run --checked --json --select test "$out/read.ebo"
 ```
 
-The output is `[0,[2,3],26929]`. A plain export name uses ordinary module
+The output is `[0, [2, 3], 26929]`. A plain export name uses ordinary module
 selection. A dotted key can use `model::("layer.0.weight")`. Only bare Ebo
 identifiers become declarations. Keys cannot inject statements.
 Binary imports use the existing local project boundary. The native host

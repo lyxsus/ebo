@@ -20,7 +20,7 @@ pub fn prefill(program: &Program, input: &mut BTreeMap<String, Value>) -> Result
     let mut cache = KvCache::default();
     if !prefix.is_empty() {
         let mut prefill = input.clone();
-        prefill.insert("tokens".into(), Value::List(prefix.to_vec()));
+        prefill.insert("tokens".into(), Value::List(prefix.to_vec().into()));
         let mut deny = |_: &str, _: &str| Err("A decoder cannot load graphs during prefill".into());
         let mut first = Engine::inference(program, &mut deny, prefill);
         first.begin_decode(cache, n);
@@ -29,7 +29,7 @@ pub fn prefill(program: &Program, input: &mut BTreeMap<String, Value>) -> Result
             .map_err(|e| e.to_string())?;
         cache = first.finish_decode()?;
     }
-    input.insert("tokens".into(), Value::List(vec![last]));
+    input.insert("tokens".into(), Value::List(vec![last].into()));
     input.insert("position".into(), Value::Integer(n as i64));
     Ok(cache)
 }

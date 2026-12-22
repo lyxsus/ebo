@@ -87,7 +87,14 @@ fn a_bounded_child_inherits_the_limit() {
     let dir = tempdir().unwrap();
     let source = format!("{}size(x) = count(rowRecords(m)).\n", pairs());
     let file = put(dir.path(), "child.ebo", &source);
-    let child = ["limit", "60000", file.to_str().unwrap(), "size", "[1]"];
+    let child = [
+        "inspect",
+        "limit",
+        "60000",
+        file.to_str().unwrap(),
+        "size",
+        "[1]",
+    ];
     let args = [&["--memory-limit", "32M"][..], &child].concat();
     failure(limited(&args, None), "M009");
 }

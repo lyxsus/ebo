@@ -81,7 +81,7 @@ impl Plan {
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [path, name, data] = args.as_slice() else {
-        return Err("expected profile FILE FUNCTION JSON_ROWS".into());
+        return Err(crate::USAGE.into());
     };
     let p = link(path)?;
     let rows: Vec<Vec<Value>> = serde_json::from_str(data).map_err(|e| e.to_string())?;
@@ -128,7 +128,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
 
 pub fn vm(args: Vec<String>) -> Result<bool> {
     let [file, f, input, flags @ ..] = args.as_slice() else {
-        return Err("expected vm FILE FUNCTION JSON_ARRAY [--trace]".into());
+        return Err(crate::USAGE.into());
     };
     if !flags.is_empty() && flags != ["--trace"] {
         return Err("expected --trace".into());

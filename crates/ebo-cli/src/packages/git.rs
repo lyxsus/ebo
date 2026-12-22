@@ -67,7 +67,7 @@ impl Tree {
             crate::host::remote(None, url)?;
             if !network {
                 return Err(format!(
-                    "offline: Git dependency {url} requires ebo fetch --allow-network"
+                    "offline: Git dependency {url} requires ebo package fetch --allow-network"
                 ));
             }
             let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;

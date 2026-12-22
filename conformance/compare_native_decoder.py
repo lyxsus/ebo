@@ -20,6 +20,7 @@ def compare(binary, source, folder, prompt, steps):
         output = subprocess.check_output(
             [
                 binary,
+                "model",
                 "generate",
                 source,
                 folder,

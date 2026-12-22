@@ -53,7 +53,7 @@ fn select(dir: &Path, name: &str) -> Json {
 fn bootstrap(dir: &Path, file: &str) {
     let lock = dir.join(file).with_file_name("package.lock.ebo");
     let old = fs::read(&lock).unwrap();
-    let result = run(dir, &["fetch", "--offline", "--locked", file]);
+    let result = run(dir, &["package", "fetch", "--offline", "--locked", file]);
     assert!(result.status.success(), "{result:?}");
     assert_eq!(old, fs::read(lock).unwrap())
 }
@@ -227,6 +227,7 @@ fn exact_replay_reuses_only_numerical_results_and_preserves_logical_actions() {
     let frames = &read(
         d,
         &[
+            "app",
             "ui",
             "replay",
             "--locked",
@@ -269,9 +270,10 @@ fn exact_replay_reuses_only_numerical_results_and_preserves_logical_actions() {
     let html = success(run(
         d,
         &[
+            "app",
             "ui",
-            "--html",
             "replay",
+            "--html",
             "--offline",
             "--locked",
             MAIN,
@@ -286,6 +288,7 @@ fn exact_replay_reuses_only_numerical_results_and_preserves_logical_actions() {
     let events = command(
         d,
         &[
+            "app",
             "ui",
             "play",
             "--locked",
@@ -335,12 +338,13 @@ fn only_the_unknown_observation_suspends_and_authorized_replies_are_replayable()
     let raw = select(d, "pending::unresolved");
     assert_eq!(raw["cells"][3]["status"], "unknown");
     assert!(raw["cells"][3]["value"].is_null());
-    let flags = &["session", "--locked", "--offline"][..];
+    let flags = &["--locked", "--offline"][..];
     let start = read(
         d,
         &[
+            &["app", "session", "start"],
             flags,
-            &["start", MAIN, "pending::decision", "review", "initial"],
+            &[MAIN, "pending::decision", "review", "initial"],
         ]
         .concat(),
     );
@@ -364,16 +368,21 @@ fn only_the_unknown_observation_suspends_and_authorized_replies_are_replayable()
         );
         let args = |channel| {
             [
+                &["app", "session", "resume"],
                 flags,
-                &[
-                    "resume", MAIN, "initial", "reply", &output, "--permit", channel,
-                ],
+                &[MAIN, "initial", "reply", &output, "--permit", channel],
             ]
             .concat()
         };
         failure(run(d, &args("other")), "denied");
         let end = read(d, &args("workload"));
-        assert_eq!(end, read(d, &[flags, &["replay", MAIN, &output]].concat()));
+        assert_eq!(
+            end,
+            read(
+                d,
+                &[&["app", "session", "replay"], flags, &[MAIN, &output]].concat()
+            )
+        );
         assert_eq!(end["receipts"].as_array().unwrap().len(), 1);
         let ids = end["result"]["record"]["leaders"]
             .as_array()
@@ -387,7 +396,10 @@ fn only_the_unknown_observation_suspends_and_authorized_replies_are_replayable()
     let src = fs::read_to_string(&data).unwrap();
     fs::write(data, src.replace("bo: Fellow", "bo: Researcher")).unwrap();
     failure(
-        run(d, &[flags, &["replay", MAIN, "workload-0"]].concat()),
+        run(
+            d,
+            &[&["app", "session", "replay"], flags, &[MAIN, "workload-0"]].concat(),
+        ),
         "stale checkpoint",
     );
 }
@@ -479,7 +491,10 @@ fn eligibility_and_score_reuse_have_independent_obligations() {
         ),
     );
     failure(
-        run(d, &["ui", "replay", "--locked", MAIN, "staleDetails"]),
+        run(
+            d,
+            &["app", "ui", "replay", "--locked", MAIN, "staleDetails"],
+        ),
         "exact keys and snapshot",
     );
 }
@@ -490,8 +505,18 @@ fn a_decision_can_need_no_reply_a_bit_or_the_exact_workload() {
     let d = temp.path();
     // Even a normal run succeeds without a host if every completion agrees.
     assert_eq!(select(d, "pending::noLeader"), false);
-    let flags = &["session", "--locked", "--offline"][..];
-    let start = |goal, path| read(d, &[flags, &["start", MAIN, goal, "trial", path]].concat());
+    let flags = &["--locked", "--offline"][..];
+    let start = |goal, path| {
+        read(
+            d,
+            &[
+                &["app", "session", "start"],
+                flags,
+                &[MAIN, goal, "trial", path],
+            ]
+            .concat(),
+        )
+    };
     let ahead = start("pending::strictlyAhead", "ahead");
     let tied = start("pending::tied", "tied");
     let bit = &ahead["pending"];
@@ -514,8 +539,9 @@ fn a_decision_can_need_no_reply_a_bit_or_the_exact_workload() {
         run(
             d,
             &[
+                &["app", "session", "resume"],
                 flags,
-                &["resume", MAIN, from, "reply", to, "--permit", grant],
+                &[MAIN, from, "reply", to, "--permit", grant],
             ]
             .concat(),
         )
@@ -548,7 +574,13 @@ fn a_decision_can_need_no_reply_a_bit_or_the_exact_workload() {
             .unwrap();
             assert_eq!(result["result"], expected);
             assert_eq!(result["receipts"].as_array().unwrap().len(), 1);
-            assert_eq!(result, read(d, &[flags, &["replay", MAIN, &out]].concat()));
+            assert_eq!(
+                result,
+                read(
+                    d,
+                    &[&["app", "session", "replay"], flags, &[MAIN, &out]].concat()
+                )
+            );
         }
     }
 }

@@ -207,7 +207,7 @@ fn handle(p: &Program, name: &str, input: Value, policy: &Policy) -> Result<Valu
 
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [path, name, jobs, opts @ ..] = args.as_slice() else {
-        return Err("expected stream FILE FUNCTION WORKERS [--replies FILE]".into());
+        return Err(crate::USAGE.into());
     };
     let n = jobs
         .parse::<usize>()
@@ -447,7 +447,7 @@ pub fn limit(args: Vec<String>) -> Result<bool> {
         process::{Command, Stdio},
     };
     let [ms, file, name, json] = args.as_slice() else {
-        return Err("limit MS FILE ENTRY JSON_ARRAY".into());
+        return Err(crate::USAGE.into());
     };
     let budget = Duration::from_millis(ms.parse().map_err(|_| "invalid milliseconds")?);
     let start = Instant::now();

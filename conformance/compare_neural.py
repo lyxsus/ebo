@@ -23,7 +23,7 @@ Json = dict[str, Any]
 
 def call(binary: Path, *args: str | Path, raw: bytes = b"", reject: str | None = None) -> bytes:
     p = subprocess.run(
-        [binary, "neural", *args], input=raw, capture_output=True, timeout=30, check=False
+        [binary, "model", "neural", *args], input=raw, capture_output=True, timeout=30, check=False
     )
     if reject is not None:
         assert p.returncode != 0 and reject.encode() in p.stderr, (args, reject, p.stderr)

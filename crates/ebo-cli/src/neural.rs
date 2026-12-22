@@ -220,7 +220,7 @@ fn subprocess(
     transfer: &mut Transfer,
 ) -> Result<Replies> {
     let mut cmd = Command::new(std::env::current_exe().map_err(explain)?);
-    cmd.args(["neural", "serve", config]);
+    cmd.args(["model", "neural", "serve", config]);
     cmd.env(
         ebo_runtime::memory::VARIABLE,
         ebo_runtime::memory::inherited(),

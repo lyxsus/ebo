@@ -35,6 +35,7 @@ fn replanning_is_optional_and_cannot_change_policy() {
     assert_eq!(ordinary["observations"][2]["reason"]["kind"], "excluded");
     assert_eq!(ordinary["observations"][3]["reason"]["count"], 1);
     let ranked = read(&[
+        "app",
         "ui",
         "replay",
         "assignment.ebo",
@@ -53,7 +54,7 @@ fn replanning_is_optional_and_cannot_change_policy() {
     assert!(b["render"]["items"][0]["score"].is_null());
     assert!(b["render"]["ranking"].as_str().unwrap().contains("stale"));
     let bad = put(dir.path(), "invalid.ebo", "cards(2, 3, 4).");
-    let rejected = invoke(dir.path(), &bad, &["typecheck", "--json"]);
+    let rejected = invoke(dir.path(), &bad, &["check", "--json"]);
     assert!(!rejected.status.success());
     let report: Value = serde_json::from_slice(&rejected.stdout).unwrap();
     assert_eq!(report["ok"], false);
@@ -63,6 +64,7 @@ fn replanning_is_optional_and_cannot_change_policy() {
 #[test]
 fn trace_keeps_old_responses_separate_from_new_intents() {
     let trace = read(&[
+        "app",
         "ui",
         "trace",
         "../review.ttl",
@@ -92,6 +94,7 @@ fn trace_keeps_old_responses_separate_from_new_intents() {
     let f = put(dir.path(), "forged.json", &script.to_string());
     failure(
         cli(&[
+            "app",
             "ui",
             "trace",
             "../review.ttl",
@@ -104,7 +107,7 @@ fn trace_keeps_old_responses_separate_from_new_intents() {
 }
 #[test]
 fn quoted_hypothesis_and_card_data_are_inert() {
-    let v = read(&["ui", "inspect", "hypotheses.ebo"]);
+    let v = read(&["app", "ui", "inspect", "hypotheses.ebo"]);
     assert_eq!(v["assertionsAdded"], 0);
     assert_eq!(v["hypotheses"][0]["assertedIn"], json!([]));
     let dir = tempdir().unwrap();
@@ -114,6 +117,7 @@ fn quoted_hypothesis_and_card_data_are_inert() {
     let bad = put(dir.path(), "altered.ebo", &altered);
     failure(
         cli(&[
+            "app",
             "ui",
             "inspect",
             bad.to_str().unwrap(),
@@ -130,9 +134,10 @@ fn html_keeps_user_strings_inside_the_inert_payload() {
         .replace("stop", "</script><script>unexpected()</script>");
     let input = put(dir.path(), "trace.json", &text);
     let html = success(cli(&[
+        "app",
         "ui",
-        "--html",
         "trace",
+        "--html",
         "../review.ttl",
         "assignment.ebo",
         "allowed",
@@ -183,6 +188,7 @@ fn watched_shortlist_updates_proofs_features_and_selection_independently() {
     assert_eq!(explanations[3]["reason"]["kind"], "insufficient_count");
     assert_eq!(explanations[4]["reason"]["kind"], "excluded");
     let replay = read(&[
+        "app",
         "ui",
         "replay",
         "live.ebo",
@@ -230,6 +236,7 @@ fn watched_shortlist_updates_proofs_features_and_selection_independently() {
         frames[3]["display"]["handles"][0]["handle"]
     );
     let fixed = read(&[
+        "app",
         "ui",
         "replay",
         "live.ebo",
@@ -245,9 +252,10 @@ fn watched_shortlist_updates_proofs_features_and_selection_independently() {
     );
     assert!(fixed["frames"][1]["rankerInput"].is_null());
     let html = success(cli(&[
+        "app",
         "ui",
-        "--html",
         "replay",
+        "--html",
         "live.ebo",
         "history",
         "--live-ranker",
@@ -294,7 +302,7 @@ fn mismatched_feature_snapshots_and_untracked_views_fail_before_scoring() {
     "#,
     );
     failure(invoke(dir, &ty, &["run", "--checked"]), "J001");
-    let out = invoke(dir, &ty, &["typecheck", "--json"]);
+    let out = invoke(dir, &ty, &["check", "--json"]);
     assert!(!out.status.success());
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["diagnostics"][0]["code"],
@@ -378,23 +386,24 @@ fn journal_watch_needs_explicit_completeness_and_replays_rejections() {
     let tmp = tempdir().unwrap();
     let dir = tmp.path().join("journal");
     let path = dir.to_str().unwrap();
-    let initial = read(&["store", "init", path, "../review.ttl"]);
+    let initial = read(&["db", "commit", "--journal", path, "0", "../review.ttl"]);
     let edit = put(
         tmp.path(),
         "edit.ebo",
         ":: = <https://example.org/review/>. b2 topic logic.",
     );
     read(&[
-        "store",
-        "apply",
+        "db",
+        "patch",
         path,
         initial["id"].as_str().unwrap(),
-        "removed",
-        "--remove",
         edit.to_str().unwrap(),
+        "-",
+        "--name",
+        "removed",
     ]);
     let mut args = vec![
-        "store", "watch", path, "live.ebo", "allowed", "--verify", "--infer", "subclass",
+        "db", "watch", path, "live.ebo", "allowed", "--verify", "--infer", "subclass",
     ];
     let uncertain = cli(&args);
     assert!(!uncertain.status.success());
@@ -445,6 +454,7 @@ fn proof_only_score_only_noop_and_empty_edits_are_independent() {
     );
     let bo = "https://example.org/review/bo";
     let out = read(&[
+        "app",
         "ui",
         "replay",
         src.to_str().unwrap(),
@@ -496,6 +506,7 @@ fn live_models_keep_the_host_contract_and_never_score_a_partial_roster() {
     let replay = |model: &Value| {
         let file = put(tmp.path(), "model.json", &model.to_string());
         cli(&[
+            "app",
             "ui",
             "replay",
             "live.ebo",
@@ -542,7 +553,7 @@ fn live_models_keep_the_host_contract_and_never_score_a_partial_roster() {
                 .contains("key order")
         );
     }
-    let no_model = read(&["ui", "replay", "live.ebo", "history"]);
+    let no_model = read(&["app", "ui", "replay", "live.ebo", "history"]);
     assert_eq!(
         no_model["frames"][0]["display"]["render"]["items"],
         first["items"]
@@ -553,6 +564,7 @@ fn live_models_keep_the_host_contract_and_never_score_a_partial_roster() {
 fn live_action_trace_separates_ranking_from_authority_and_journal_identity() {
     let run = |rank: bool, allow: bool| {
         let mut args = vec![
+            "app",
             "ui",
             "trace",
             "../review.ttl",
@@ -622,6 +634,7 @@ fn live_action_trace_separates_ranking_from_authority_and_journal_identity() {
     );
     failure(
         cli(&[
+            "app",
             "ui",
             "trace",
             "../review.ttl",

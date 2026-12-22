@@ -20,7 +20,7 @@ model=examples/ui/ranker.json
 ns=https://example.org/review
 $bin run --checked --select history --live-ranker "$model" "$program"
 $bin run --checked --select w2 --json "$program"
-$bin ui --html replay "$program" history --live-ranker "$model" "$ns/q" "$ns/bo" > target/shortlist.html
+$bin app ui replay --html "$program" history --live-ranker "$model" "$ns/q" "$ns/bo" > target/shortlist.html
 ```
 
 Open `target/shortlist.html` and step forward. Click a reviewer under
@@ -168,7 +168,7 @@ graphs minus logic, with ties resolved by logical key.
 ## Recheck a click against the journal
 
 ```sh
-$bin ui --html trace examples/review.ttl "$program" allowed examples/ui/live-trace.json \
+$bin app ui trace --html examples/review.ttl "$program" allowed examples/ui/live-trace.json \
   --live-ranker "$model" --features features \
   --permit first --permit second --permit third --permit fourth > target/live-actions.html
 ```
@@ -191,8 +191,8 @@ replay the policy without a UI. Repeat `--complete` once per predicate.
 
 ```sh
 db=$(mktemp -d)
-$bin store init "$db" examples/review.ttl
-$bin store watch "$db" "$program" allowed --infer subclass \
+$bin db commit --journal "$db" 0 examples/review.ttl
+$bin db watch "$db" "$program" allowed --infer subclass \
   --complete "$ns/author" --complete "$ns/employer" --verify
 ```
 
@@ -207,7 +207,7 @@ cargo run --release --locked -p ebo-runtime --example live_policy
 `verifyWatch` rebuilds saturation and uses ordinary pattern evaluation.
 It compares support graphs, projected keys, grouping counts, hidden
 assignments, grounded positive and negative proofs, and obligations.
-`ui replay` also checks the independent two-edge lowering, full model
+`app ui replay` also checks the independent two-edge lowering, full model
 output and reconciled render. The [independent
 fixture](../conformance/compare_live.py) uses SPARQL, explicit sets and a
 separate score calculation. Its finite coverage is described in the

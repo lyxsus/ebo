@@ -11,7 +11,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         return reader(&link(file)?, entry);
     }
     let [file, entry] = args.as_slice() else {
-        return Err("expected effects FILE ENTRY".into());
+        return Err(crate::USAGE.into());
     };
     let p = link(file)?;
     let mut stack = vec![*p.module(0).locals.get(entry).ok_or("unknown entry")?];

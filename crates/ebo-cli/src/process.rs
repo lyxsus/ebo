@@ -142,12 +142,12 @@ fn advance(
 }
 fn command(args: &[String]) -> R<()> {
     let [op, file, path, rest @ ..] = args else {
-        return Err("process OP FILE JOURNAL ...".into());
+        return Err(crate::USAGE.into());
     };
     let p = link(file)?;
     if op == "branch" {
         let [rev, dest] = rest else {
-            return Err("branch FILE LOG REV DEST".into());
+            return Err(crate::USAGE.into());
         };
         let rev = rev.parse::<u64>()?;
         let db = Database::open(path)?;
@@ -225,14 +225,23 @@ fn command(args: &[String]) -> R<()> {
         }
         return Ok(());
     }
-    let (event,base)=match (op.as_str(),rest){
- ("fulfill",[base,flag,provider,key,target]) if flag=="--grant"=>(json!({"kind":"fulfill","provider":provider,"key":key,"target":target}),Some(base.parse()?)),
- ("start",[input])=>(json!({"kind":"start","input":serde_json::from_str::<Value>(input)?}),None),
- ("inspect",[])=>(json!({"kind":"inspect"}),None),
- ("reply",[base,key,input])=>(json!({"kind":"reply","key":key,"input":serde_json::from_str::<Value>(input)?}),Some(base.parse()?)),
- ("cancel",[base])=>(json!({"kind":"cancel"}),Some(base.parse()?)),
- _=>return Err("process start FILE LOG JSON | schedule FILE ROUNDS LOG... | inspect FILE LOG | reply FILE LOG BASE KEY JSON | cancel FILE LOG BASE".into())
- };
+    let (event, base) = match (op.as_str(), rest) {
+        ("fulfill", [base, flag, provider, key, target]) if flag == "--grant" => (
+            json!({"kind":"fulfill","provider":provider,"key":key,"target":target}),
+            Some(base.parse()?),
+        ),
+        ("start", [input]) => (
+            json!({"kind":"start","input":serde_json::from_str::<Value>(input)?}),
+            None,
+        ),
+        ("inspect", []) => (json!({"kind":"inspect"}), None),
+        ("reply", [base, key, input]) => (
+            json!({"kind":"reply","key":key,"input":serde_json::from_str::<Value>(input)?}),
+            Some(base.parse()?),
+        ),
+        ("cancel", [base]) => (json!({"kind":"cancel"}), Some(base.parse()?)),
+        _ => return Err(crate::USAGE.into()),
+    };
     println!("{}", operate(&p, path, event, base)?);
     Ok(())
 }

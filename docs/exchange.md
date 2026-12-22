@@ -6,10 +6,10 @@ Build with `cargo build --locked`. Start at the repository root.
 
 ```sh
 target/debug/ebo run --checked examples/math/binders.ebo
-target/debug/ebo exchange inspect examples/data/program.ebo
-target/debug/ebo exchange roundtrip examples/data/program.ebo
-target/debug/ebo exchange emit received examples/math/exchange.ebo > target/affine.ebo
-target/debug/ebo exchange invoke 7 target/affine.ebo
+target/debug/ebo data exchange inspect examples/data/program.ebo
+target/debug/ebo data exchange roundtrip examples/data/program.ebo
+target/debug/ebo data exchange emit received examples/math/exchange.ebo > target/affine.ebo
+target/debug/ebo data exchange invoke 7 target/affine.ebo
 ```
 
 The [function](../examples/math/exchange.ebo) computes `3*x + 1`. The last
@@ -110,24 +110,25 @@ an additional budget of 1,048,576 ground firings. A limit reports an error.
 ```sh
 bin=target/debug/ebo
 db=$(mktemp -d)
-$bin store init "$db" examples/review.ttl
-base=$($bin store head "$db" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+$bin db commit --journal "$db" 0 examples/review.ttl
+base=$($bin db head "$db" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 printf ':: = <https://example.org/review/>. b1 topic logic.\n' > target/edit.ebo
-$bin store apply "$db" "$base" correction --remove target/edit.ebo
-$bin store watch "$db" examples/queries/live.ebo works --infer subclass --by r --verify
-$bin store show "$db" "$base"
+$bin db patch "$db" "$base" target/edit.ebo - --name correction
+$bin db watch "$db" examples/queries/live.ebo works --infer subclass --by r --verify
+$bin db show "$db" "$base"
 ```
 
-Use a dedicated local directory. `init` accepts Ebo data or Turtle. An edit
-has a name and the exact head ID. Its `--remove` then `--add` documents are
-single default graphs. `--graph IRI` directs both to a named graph. An add
+Use a dedicated local directory. `db commit --journal` accepts Ebo data or
+Turtle and starts the history. Later edits use `db patch` with the exact head
+ID, a document to remove, a document to add and a name. Write `-` for either
+document to leave it out. Both documents are single default graphs. `--graph IRI` directs both to a named graph. An addition
 can create an empty graph. Removal drops that asserted triple with all its
 origins in the selected graph. Blank labels in a removal cannot address
 prior scopes and are rejected. Additions receive fresh blank scopes. Reads
 through one Store handle preserve scopes across revisions. Independent
 handles compare datasets up to blank renaming.
 
-`show` defaults to the head and exports assertions only. `watch` replays
+`db show` defaults to the head and exports assertions only. `db watch` replays
 one selected pattern over the history. The graph must exist at each revision.
 Use a separate `--complete IRI` argument for each known-complete predicate
 when [watching an exclusion](live.md#recheck-a-click-against-the-journal).

@@ -5,7 +5,8 @@ use std::{
 
 fn run(command: &str, text: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
-        .args([command, "-"])
+        .args(command.split(' '))
+        .arg("-")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -22,7 +23,7 @@ fn run(command: &str, text: &str) -> Output {
 
 #[test]
 fn reports_unicode_columns_and_surviving_symbols() {
-    let out = run("symbols", "x = \"😀\" + .\nvalid = 2.");
+    let out = run("inspect symbols", "x = \"😀\" + .\nvalid = 2.");
     assert_eq!(out.status.code(), Some(1));
     assert!(
         String::from_utf8(out.stderr)

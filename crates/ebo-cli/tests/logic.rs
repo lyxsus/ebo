@@ -19,7 +19,7 @@ fn invoke(args: &[&str]) -> Value {
 }
 #[test]
 fn source_rules_agree_with_native_review_and_reflect_their_proofs() {
-    let declarations = invoke(&["typecheck", "--json", SOURCE]);
+    let declarations = invoke(&["check", "--json", SOURCE]);
     assert_eq!(declarations["ok"], true);
     let run = invoke(&["run", "--checked", "--json", SOURCE]);
     let review = invoke(&[

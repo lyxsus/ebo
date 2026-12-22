@@ -13,8 +13,8 @@ bin=target/release/ebo
 file=examples/compiler/execute.ebo
 $bin run --checked "$file"
 $bin run --json --select decide "$file"
-$bin plan audit "$file" decide ctx
-$bin plan replay "$file" decide ctx examples/compiler/delivery.json
+$bin proof plan audit "$file" decide ctx
+$bin proof plan replay "$file" decide ctx examples/compiler/delivery.json
 $bin run --checked examples/neural/merge.ebo
 ```
 

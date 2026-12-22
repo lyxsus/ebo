@@ -24,7 +24,7 @@ fn portable(v: &Value) -> bool {
 }
 pub fn run(args: Vec<String>) -> Result<bool, String> {
     let [path, tree] = args.as_slice() else {
-        return Err("ebo branch PROGRAM STEPS.json".into());
+        return Err(crate::USAGE.into());
     };
     let steps: Vec<Step> =
         serde_json::from_reader(fs::File::open(tree).map_err(|e| e.to_string())?)

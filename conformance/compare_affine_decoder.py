@@ -129,6 +129,7 @@ def run(binary, root, device, prompt, steps, output, chunk=None):
     source = ["--prompt", prompt] if isinstance(prompt, str) else [json.dumps(prompt)]
     command = [
         binary,
+        "model",
         "generate",
         PROGRAM,
         root,
@@ -245,6 +246,7 @@ def main():
                 probe = subprocess.run(
                     [
                         args.binary,
+                        "model",
                         "generate",
                         PROGRAM,
                         root,

@@ -71,7 +71,7 @@ impl Plan {
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [file, target, rest @ ..] = args.as_slice() else {
-        return Err("discover FILE DEVICE [--edits]".into());
+        return Err(crate::USAGE.into());
     };
 
     let p = link(file)?;

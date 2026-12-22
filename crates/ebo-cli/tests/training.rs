@@ -20,7 +20,7 @@ fn adamw_improves_separate_validation_points_without_mutating_params() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let f = example("training/fit.ebo");
-    success(invoke(d, &f, &["typecheck"]));
+    success(invoke(d, &f, &["check"]));
     let r = report(d, &f, &["run", "--checked", "--json"]);
     let x = &r["values"]["test"];
     assert!((x[0].as_f64().unwrap() - std::f64::consts::LN_2).abs() < 1e-12);
@@ -72,7 +72,7 @@ fn immutable_sgd_permuted_axes_momentum_and_dataset_fold() {
 fn session(d: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(d)
-        .arg("session")
+        .args(["app", "session"])
         .args(args)
         .output()
         .unwrap()

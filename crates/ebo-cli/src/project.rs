@@ -49,17 +49,17 @@ pub fn tests(root: &Path) -> Result<bool> {
 pub use ebo_runtime::artifact::docs;
 pub fn doc(args: Vec<String>) -> Result<bool> {
     let [file, flag] = args.as_slice() else {
-        return Err("expected doc FILE --rdf".into());
+        return Err(crate::USAGE.into());
     };
     if flag != "--rdf" {
-        return Err("expected --rdf".into());
+        return Err(crate::USAGE.into());
     }
     print!("{}", docs(&link(file)?)?);
     Ok(true)
 }
 pub fn release(args: Vec<String>) -> Result<bool> {
     let [dir, dest] = args.as_slice() else {
-        return Err("expected release DIR OUTPUT".into());
+        return Err(crate::USAGE.into());
     };
     let root = Path::new(dir);
     if !tests(root)? {

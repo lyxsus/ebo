@@ -27,7 +27,7 @@ fn close(x: &Value, want: f64) {
 fn uneven_batch_value_nested_gradients_and_hessian_actions() {
     let tmp = tempfile::tempdir().unwrap();
     let f = example("training/batched.ebo");
-    success(invoke(tmp.path(), &f, &["typecheck"]));
+    success(invoke(tmp.path(), &f, &["check"]));
     let text = fs::read_to_string(f).unwrap();
     for n in [1, 2, 3, 4, 5, 100] {
         let result = run(
@@ -180,7 +180,7 @@ fn checked_boundaries_reject_invalid_plans_without_partial_gradients() {
         "check.ebo",
         "loss(p,x)=mean(p*x). result=batchMean(loss,1,Float32[3]).",
     );
-    let out = invoke(tmp.path(), &path, &["typecheck", "--json"]);
+    let out = invoke(tmp.path(), &path, &["check", "--json"]);
     assert!(!out.status.success());
     assert!(String::from_utf8(out.stdout).unwrap().contains("chunkSize"));
 }

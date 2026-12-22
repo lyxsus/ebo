@@ -135,8 +135,9 @@ fn invalid_programs_fail_before_reading_and_bad_turtle_never_publishes_a_prefix(
         stderr(&missing)
     );
     assert!(stderr(&missing).contains("./review.ttl"));
-    for command in ["check", "tree", "symbols", "lint"] {
-        assert!(invoke(dir.path(), &[command, "case.ebo"]).status.success());
+    for command in ["check", "inspect tree", "inspect symbols"] {
+        let args: Vec<_> = command.split(' ').chain(["case.ebo"]).collect();
+        assert!(invoke(dir.path(), &args).status.success());
     }
     fs::write(dir.path().join("review.ttl"), format!("{TTL}<urn:bad>")).unwrap();
     let invalid = run(dir.path(), SOURCE);
@@ -182,7 +183,7 @@ fn load_is_scoped_to_the_source_directory() {
     for args in [
         &["run", "-"][..],
         &["run", "--start", "dataset", "case.ebo"],
-        &["check", "--json", "case.ebo"],
+        &["check", "--jsn", "case.ebo"],
     ] {
         assert_eq!(invoke(&root, args).status.code(), Some(2));
     }

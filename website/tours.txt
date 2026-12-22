@@ -297,7 +297,7 @@ A directory has two names for the same company. Will a one-employer check see on
 Graph a lists West. Graph b lists West and Lab. Both carry a sameAs link. Materializing the rule consequences can expose both identifiers as values. Explicitly choosing canonical representatives can collapse them again.
 Read the four lists as pairs of results for a and b. The raw pair differs, both inferred checks fail, and both canonical checks pass. Removing West from the original inputs reveals a difference hidden by inference.
 Allow two identifiers. The previously failing checks now pass too. This changes the policy for every company, even those with no alias.
-> sh::maxCount 1 ~~ sh::maxCount 2 ~~ inferred = [true,true]
+> sh::maxCount 1 ~~ sh::maxCount 2 ~~ inferred = [true, true]
 
 ## reasoning/anonymous Do two unnamed employers count as one?
 One record mentions a company. Another mentions two companies without giving either a name. Are the records interchangeable for everyone?
@@ -388,7 +388,7 @@ How many links connect each reviewer to each topic? A paper can be the middle st
 The first matrix links reviewers to papers. The second links papers to topics. Boolean contraction asks whether any path exists. Natural-number contraction counts the paths. The provenance version also tracks the supporting records.
 Bo’s first row is 1 and 2. Its sum of 3 counts topic matches across two papers. `sameCounts` compares two ways to compute the matrix on the declared reviewers. The unrestricted pattern can also see Ada outside that list.
 Remove logic from b1 in the review file. Bo’s total falls to two. Both calculation routes still agree because they read the same changed snapshot.
-> :b1 :author :bo ; :topic :graphs, :logic ~~ :b1 :author :bo ; :topic :graphs ~~ counts = [2,2,2,2] ~~ review.ttl
+> :b1 :author :bo ; :topic :graphs, :logic ~~ :b1 :author :bo ; :topic :graphs ~~ counts = [2, 2, 2, 2] ~~ review.ttl
 
 ## math/domains What is half of one?
 Try solving the very same equation in three number systems. The choice of allowed numbers determines which answers are meaningful.
@@ -409,7 +409,7 @@ Could we recover a familiar logical rule just by asking when two small functions
 Comparing the identity function with itself gives true. Comparing it with a function that always succeeds gives false. `both` compares a pair with two true values. `entails` asks whether requiring both leaves the first value unchanged.
 The final list reads true, true, false, true in the order written. The one failure is a true premise followed by a false conclusion. The trace shows which finite inputs were checked.
 Reverse the two arguments of `both` and compare with the conclusion instead. The failure moves to the second position. You are now testing the opposite implication.
-> entails(p, q) = both(p, q) == p. ~~ entails(p, q) = both(q, p) == q. ~~ truth = [true,false,true,true]
+> entails(p, q) = both(p, q) == p. ~~ entails(p, q) = both(q, p) == q. ~~ truth = [true, false, true, true]
 
 ## math/matrix Can you reconstruct the missing scorecard?
 A committee published everyone’s scores and lost the scoring formula. Bo got 5 for one graphs match and two logic matches. Cy got 3 for one of each. How many points was each topic worth?
@@ -451,7 +451,7 @@ Imagine a two-by-two icon with four shades of grey, from 0 for black to 3 for wh
 Compare `small`, built from nested lists, with `same`, which interprets Base64 bytes under a declared shape. The row, column and repeated index examples each select something different. `toList` makes the shapes easy to read.
 The single byte is e4 in hexadecimal. The second row is [2, 3]. The first column keeps a length-one axis. The last pair, −4 and 3, shows the endpoints of a signed three-bit value.
 Select row zero instead. The first list in `test` becomes [0, 1]. The packed byte and the repeated selection stay unchanged because indexing leaves the tensor intact.
-> row = small[1] ~~ row = small[0] ~~ test = [[0,1]
+> row = small[1] ~~ row = small[0] ~~ test = [[0, 1]
 
 ## ui/assignment Keep a shortlist honest
 Two people appear in a reviewer picker. Then one paper is corrected. How should the next list differ, even if the host has no ranking model?
@@ -500,7 +500,7 @@ Ada and Bo borrow books on maps and music. If you only kept four numbers, how wo
 One axis names the two readers. Another names the subjects. `weighted` binds the ordered names to the cells and specifies natural-number counts. `rowSums` adds across the subjects for each reader.
 Ada has two maps books and one music book, giving three. Bo has four music books and no maps books, giving four. The separate precision binding illustrates an explicit floating-point conversion.
 Give Bo one maps book. Bo’s total becomes five while Ada’s stays three. The named axes stay in the same order.
-> [0, 4] ~~ [1, 4] ~~ counts = [3,5]
+> [0, 4] ~~ [1, 4] ~~ counts = [3, 5]
 
 ## ref/clauses Prove a three-hop shortcut
 A reachability rule already turns two consecutive links into one. Can we safely introduce a direct shortcut for three consecutive links?
@@ -563,7 +563,7 @@ Can a model score a graph directly and tell you which features mattered? This ex
 The feature pattern connects reviewers and topics through papers. The scorer weights graphs by one and logic by two. `graphPullback` sends supplied sensitivities backward to features and model parameters. Training uses its own error against keyed targets.
 Look for scores 5, 3, 3, 3. The supplied backward signal gives parameter sensitivities 10, 11, 10. The training step separately reduces loss from 10.5 to about 3.12.
 Send sensitivity only through Bo by using [1, 0, 0, 0]. The parameter sensitivities now reflect Bo’s two feature counts and the bias. The training targets have stayed fixed.
-> [1, 2, 3, 4] ~~ [1, 0, 0, 0] ~~ dw = [[1.0,2.0,1.0]]
+> [1, 2, 3, 4] ~~ [1, 0, 0, 0] ~~ dw = [[1.0, 2.0, 1.0]]
 
 ## neural/edits When should a model recompute?
 One topic disappears from a paper that still matches the request. Can you safely reuse the old feature table because the list of papers looks the same?
@@ -598,7 +598,7 @@ A model reads an RDF frame, reports scores and suggests a job for Bo. Which outp
 The frame lists two topic counts per reviewer. The bundled scorer gives graphs one point and logic two. The backward call routes sensitivities to inputs and weights. `propose` separately describes a possible employer assertion.
 Read `scores` for 5, 3, 3, 3. Then look at `dx` and `dw` for the effect of the incoming signal. The employer pattern finds zero rows. A statement mentioned by the proposal still needs an assertion before it can match.
 Send zero sensitivities for all four scores. The gradients fall to zero. Predictions stay unchanged because the backward signal is separate from the forward inputs.
-> [1, 2, 3, 4] ~~ [0, 0, 0, 0] ~~ dw = [[0.0,0.0,0.0]]
+> [1, 2, 3, 4] ~~ [0, 0, 0, 0] ~~ dw = [[0.0, 0.0, 0.0]]
 
 ## neural/rounding Where did the extra weight go?
 Two equal scores should count twice as much as one. How can a mathematically correct way of storing that information produce the wrong answer?
@@ -612,14 +612,14 @@ Three reviewers have identical feature rows. You could send that row once, but w
 The route tells `gather` which of two transmitted rows belongs at each of four positions. On the return journey `scatterAdd` accumulates all contributions to each original row. It must remember every use.
 The reconstructed table matches `full`. The second transmitted row was used three times. Its return value is 2 + 3 + 4, so the two entries of `back` are 1 and 9.
 Set the last incoming signal to zero. The second accumulated value falls to 5. The forward table stays unchanged.
-> incoming = [1, 2, 3, 4] ~~ incoming = [1, 2, 3, 0] ~~ back = [1,5]
+> incoming = [1, 2, 3, 4] ~~ incoming = [1, 2, 3, 0] ~~ back = [1, 5]
 
 ## neural/shared-choice What happens if you press the switch twice?
 A mystery switch controls a lamp. One factory randomly installs either a do-nothing switch or a toggle. Another installs either always-off or always-on. Can you tell the factories apart by pressing the same switch twice?
 Start at zero. A single call gives a fair bit in either case. Reuse the first function twice and both keeping and double flipping return zero. A constant function still returns its original constant. Sharing the draw is the key.
 The one-call averages are both 1/2. The two-call answers are 0 and 1/2. The extra correlation also separates them. The final search finds a third linear coordinate for this two-symbol consumer.
 Start the repeated call at one instead. Keeping or flipping twice now returns one, while the constants still average to a half. The single-call question stays as written.
-> twice(f)(0)).\nextra ~~ twice(f)(1)).\nextra ~~ twoCalls = [1,"1/2"]
+> twice(f)(0)).\nextra ~~ twice(f)(1)).\nextra ~~ twoCalls = [1, 1/2]
 
 ## neural/stable Combine very large scores
 Computing an exponential of 1000 directly is a poor way to work out a ratio. How can you keep the relative weights without forming such large numbers?
@@ -682,7 +682,7 @@ A person can acquire a class through a chain of rules. Could a syntax node acqui
 The first half uses a property hierarchy, a domain and a subclass to classify Bo. The second reflects a parsed program into facts about its nodes. A different theory derives the type of the root. The last two inputs are deliberately problematic.
 The positive evidence for Researcher and Bool verifies. The invalid addition has evidence of an integer error. The cycle alone gives no evidence of an integer type. These questions analyze syntax without executing the quoted programs.
 Replace the circular reference with a concrete integer. Inspect `missing` again. It now has a source of evidence for the result type, even though its name stayed the same.
-> x = y. y = x. x. ~~ x = y. y = 3. x. ~~ missing =
+> x = y. y = x. x. ~~ x = y. y = 3. x. ~~ missing · proved
 
 ## logic/types Build a tiny type checker
 How could you teach a checker that adding two integers produces an integer and trying to add a Boolean deserves an explanation?
@@ -759,7 +759,7 @@ Two execution plans can produce the same counts while only one keeps the evidenc
 The first section asks for counts, then provenance, then forces the reference contraction. The second section adds a small number between two large opposite numbers. `checkDot` compares the chosen precision with a reference value.
 In Float32 the middle one is lost. Strict checking refuses the zero result while a tolerance of one admits it. Float64 recovers one here. Always read the error bound along with the accepted value.
 Replace the large opposite numbers with 8 and −8. The small middle contribution now survives even in Float32. The strict check can accept 1.
-> [16777216, 1, -16777216] ~~ [8, 1, -8] ~~ strict = {"absoluteError":0
+> [16777216, 1, -16777216] ~~ [8, 1, -8] ~~ strict · 1.0 in Float32 · accepted · error 0
 
 ## compiler/processes A circuit sketch at the language boundary
 What would it mean to say that two physical processes are equivalent? This design sketch deliberately goes beyond the executable operations in the playground.
@@ -773,7 +773,7 @@ Two uncertain directories have identical probabilities for every individual asse
 An alias chain connects a, b and c. Another connects d and e. In `split` the alternatives activate three names each after inference. In `together` the same sources activate either six names or none. Their correlations are different.
 Before deletion the probabilities are 1 and 0. Removing f changes the first to one half. The plan distinguishes 64 deterministic states and uses 42 linear coordinates for its mixture observations. Those counts measure different resources.
 Remove a instead of f. In the together case the remaining d and f now yield exactly three names in one branch. The second probability rises to one half.
-> dropF = [["remove", f]] ~~ dropF = [["remove", a]] ~~ after = ["1/2","1/2"]
+> dropF = [["remove", f]] ~~ dropF = [["remove", a]] ~~ after = [1/2, 1/2]
 
 ## compiler/replacement When two passing records diverge
 One record lists West and another lists East. Both pass a one-employer policy today. Could a cache use the same representation for both?
@@ -787,7 +787,7 @@ If a customer only asks how many employers a person has, could a database keep j
 With four possible employers there are five sizes. A fixed view can store just one of those sizes. A mutable index must distinguish which members are present so that duplicate insertions and removals behave correctly.
 Compare five states for `onlySize` with sixteen for `liveSize`. The updated team still has size two despite changing members. The incomplete example marks unobserved membership as unknown. The last eight Boolean results fit into one payload byte.
 Add another copy of West to the initial list. The set still has two members and all later checks agree. A counter that simply increments for each input would fail here.
-> [lab, west, west] ~~ [lab, west, west, west] ~~ checks = [2,2,true
+> [lab, west, west] ~~ [lab, west, west, west] ~~ checks = [2, 2, true
 
 ## compiler/retain Keep enough to answer after edits
 An accepted decision takes little space to display. Does storing that decision give you enough information to maintain it when a paper changes?
@@ -815,7 +815,7 @@ Can a sequence of three reorderings be replaced by a single selection, even if o
 Each row of `bank` selects positions in the previous output. `discoverGather` composes the selections. The reference line still takes all three steps, providing an independent comparison. The second half packs a table with explicit input and output ranges.
 The route is [3, 0, 0, 2]. Both paths return [40, 10, 10, 30]. Position zero is used twice, so there is no unique way to invert this selection. The last table lookup returns [1, 6].
 Change the first input number from 10 to 7. The value at both repeated positions changes. The route and the equality check stay the same.
-> x = [10,20,30,40] ~~ x = [7,20,30,40] ~~ actual = [40,7,7,30]
+> x = [10,20,30,40] ~~ x = [7,20,30,40] ~~ actual = [40, 7, 7, 30]
 
 ## skill Replay a verified skill
 A controller receives 24 events. At each step it changes two small numbers and rearranges a row of 16 bits. Would you spend 512 extra bytes to do the rearrangement in one pass?
@@ -843,7 +843,7 @@ Can you follow an entire generation loop without a model file? Four token IDs st
 Read the last three lines first. `step` feeds the current list to `forward` and appends the index of the largest score in its last row. `iterate` repeats the step. Another `iterate` runs two blocks inside a single prediction.
 The prompt [0, 1] grows to [0, 1, 2, 3, 0, 1, 2, 3]. Each prediction has to use the longer prefix. The repeating pattern comes from the illustrative weights. This example does not learn them.
 Request two predictions instead of six. The list now has four items including the prompt. Change the final number in the prompt to investigate which score wins next.
-> iterate(prompt, 6, step) ~~ iterate(prompt, 2, step) ~~ generated = [0,1,2,3]
+> iterate(prompt, 6, step) ~~ iterate(prompt, 2, step) ~~ generated = [0, 1, 2, 3]
 
 ## ref/heads Trace a causal mask
 What does a mask actually hide? Build a two-row score matrix in which both rows are identical. Before masking, there is no reason to favor one column over another.
@@ -857,7 +857,7 @@ What happens to negative values in a neural layer? Send the same three numbers t
 Each operation acts on every coordinate separately. GELU scales its input by a normal cumulative probability. The second implementation approximates that curve. SiLU multiplies by a sigmoid. The remaining lines exercise means, roots and trigonometry on the same kind of array.
 The middle value is zero in all three rows. At −1 the two GELU versions are close to −0.159 and SiLU is near −0.269. The separate positive array has square roots 1, 2 and 3.
 Replace the positive array with 4, 9 and 16. The roots become 2, 3 and 4. The three activation rows keep their original values because their inputs never changed.
-> Float32[1, 4, 9] ~~ Float32[4, 9, 16] ~~ [2.0,3.0,4.0]
+> Float32[1, 4, 9] ~~ Float32[4, 9, 16] ~~ [2.0, 3.0, 4.0]
 
 ## transformers/gpt2-cached Read the last position with a cache
 To predict one more token, do we need to recalculate every position in the prompt? The cached GPT-2 version keeps earlier keys and values for each layer. It still has to place the newest token at the correct position.
@@ -1169,7 +1169,7 @@ Can a person be employed when no particular employer is listed?
 The OWL restriction establishes an existential. A partial snapshot may still omit an email and the identity of the employer.
 Employed is true. The known employer list is empty, completeness is false and the email default remains unresolved.
 Supply the name of one employer. It appears in the known list. Further employers are still possible.
-> bo: Employed. ~~ bo: Employed { employer lab }. ~~ reported = ["https://example.org/lab"]
+> bo: Employed. ~~ bo: Employed { employer lab }. ~~ reported = [lab]
 
 ## paths/relations Reuse a relationship
 What can you derive from a single relation between organizations?
@@ -1197,7 +1197,7 @@ Does an empty salary field carry the same information as an observed zero?
 The optional tensor keeps a bit for every observed cell. Filling missing values affects the numerical table. Complete rows are a separate choice of population.
 Both salaries display zero after filling. The mask identifies Cy’s missing salary. Only Bo remains in the complete subset.
 Try a default of 100. Bo keeps his verified zero while Cy receives the estimate.
-> fill(raw, 0) ~~ fill(raw, 100) ~~ 40.0,100.0
+> fill(raw, 0) ~~ fill(raw, 100) ~~ cy 40.0 100.0
 
 ## features/resume Request just one missing cell
 Can the application read an age while it waits for a salary?
@@ -1225,7 +1225,7 @@ Which gradient receives updates from both Bo and Cy?
 Use a fixed category order. The mapping picks one weight per subject and the loss adds every mapped contribution.
 The gradient in order b, a, other is 1, 2, 0. Two subjects used category a.
 Move Di to category a as well. One parameter now receives all three contributions.
-> di category b ~~ di category a ~~ [0.0,3.0,0.0]
+> di category b ~~ di category a ~~ b 0.0 a 3.0 other 0.0
 
 ## features/edits Refresh a global probability
 Can an edit to Bo change Cy’s probability without changing Cy’s feature?
@@ -1239,14 +1239,14 @@ How do we match a nested weight with its tangent if the field order changes?
 The gradient and directional derivatives follow field names. For a sum of squares the Hessian simply doubles every component of the direction.
 The bias part of the Hessian action is 10,12. The inner weight part is 14,16.
 Change the bias direction to one and two. Its doubled values are two and four.
-> bias: Float64[5, 6] ~~ bias: Float64[1, 2] ~~ "preview":[2.0,4.0]
+> bias: Float64[5, 6] ~~ bias: Float64[1, 2] ~~ bias: Float64[2.0, 4.0]
 
 ## training/batched Differentiate across uneven chunks
 How much should one leftover observation count in a mean over five rows?
 The two full chunks contribute two rows each. The last contributes only one. Compare the loss, its gradient and the sensitivity after another update.
 The loss is 0.8. The Hessian action has a bias component of 14 and a weight component of 48.
 Set every target to the initial prediction. Both loss and gradient become zero, while the Hessian action stays the same.
-> 1, 2, 5, 6, 7 ~~ 3, 4, 5, 6, 7 ~~ "bias":0.0,"w":0.0
+> 1, 2, 5, 6, 7 ~~ 3, 4, 5, 6, 7 ~~ (bias: 0.0, w: 0.0)
 
 ## training/meta-controller Differentiate through an update
 What changes if we let the controller adapt before measuring it again?
@@ -1260,7 +1260,7 @@ Can we multiply and differentiate a row without expanding all its codes first?
 Eight packed words hold 64 codes. Every code is multiplied by the same negative scale before adding an offset of two. The low-rank branch starts at zero.
 The output is −112. The derivatives at the first and sixteenth positions are 4 and −11. The last flag confirms a nonzero adapter gradient.
 Increase the offset by one across the entire group. The sum rises by exactly 64 and the first derivative becomes six.
-> offsets = BFloat16[[2]] ~~ offsets = BFloat16[[3]] ~~ [-48.0,6.0,-9.0
+> offsets = BFloat16[[2]] ~~ offsets = BFloat16[[3]] ~~ [-48.0, 6.0, -9.0
 
 ## training/resident Train with three replies
 What can change when five predictions share a frozen four-bit projection?
@@ -1308,7 +1308,7 @@ Can a derivative release the intermediate activations of a hidden layer?
 Compare a two-layer network with the same network using `recompute`. Nested derivatives use the ordinary tape.
 The gradient rows match. The two Hessian actions match too.
 Set all inputs to zero. All entries in the Hessian action become zero.
-> 0.5, -1, 2 ~~ 0, 0, 0 ~~ [0.0,0.0,0.0]
+> 0.5, -1, 2 ~~ 0, 0, 0 ~~ [0.0, 0.0, 0.0]
 
 ## scopes/variants Exhaustive handlers
 What happens when a result has two possible shapes?

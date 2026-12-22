@@ -252,6 +252,27 @@ fn read_data(path: &str) -> R<String> {
     crate::data::warn_file(&durable);
     Ok(durable)
 }
+/// Print the quads of one revision that hold a term in one position.
+pub fn find(data: &Dataset, axis: &str, value: &str) -> R<()> {
+    let i = ["s", "p", "o", "g"]
+        .iter()
+        .position(|a| *a == axis)
+        .ok_or("expected s p o or g")?;
+    for (g, graph) in data.graphs() {
+        for t in graph.triples() {
+            let row = [
+                t.subject.to_string(),
+                t.predicate.to_string(),
+                t.object.to_string(),
+                g.to_string(),
+            ];
+            if row[i] == value {
+                println!("{}", serde_json::to_string(&row)?);
+            }
+        }
+    }
+    Ok(())
+}
 fn command(args: &[String]) -> R<()> {
     match args {
         [op, file, base, del, add] if op == "patch" => {
@@ -268,28 +289,20 @@ fn command(args: &[String]) -> R<()> {
             commit(file, base.parse()?, snapshot(file, rev)?.1)?
         }
         [op, file, axis, value, rev] if op == "find" => {
-            let i = ["s", "p", "o", "g"]
-                .iter()
-                .position(|a| *a == axis)
-                .ok_or("expected s p o or g")?;
-            let (_, source) = snapshot(file, rev)?;
-            for (g, graph) in parse(&source)?.graphs() {
-                for t in graph.triples() {
-                    let row = [
-                        t.subject.to_string(),
-                        t.predicate.to_string(),
-                        t.object.to_string(),
-                        g.to_string(),
-                    ];
-                    if row[i] == *value {
-                        println!("{}", serde_json::to_string(&row)?);
-                    }
-                }
-            }
+            find(&parse(&snapshot(file, rev)?.1)?, axis, value)?
         }
 
         [op, file, base, src] if op == "commit" => commit(file, base.parse()?, read_data(src)?)?,
+        [op, file] if op == "show" => print!("{}", snapshot(file, "head")?.1),
         [op, file, rev] if op == "show" => print!("{}", snapshot(file, rev)?.1),
+        [op, file] if op == "head" => {
+            let (revision, text) = snapshot(file, "head")?;
+            let data = parse(&text)?;
+            println!(
+                "{}",
+                json!({"revision":revision,"triples":data.triple_count(),"namedGraphs":data.named_graphs().len()})
+            );
+        }
         [op, file, axis, value] if op == "find" => {
             let i = ["s", "p", "o", "g"]
                 .iter()
@@ -311,12 +324,36 @@ fn command(args: &[String]) -> R<()> {
             }
         }
         _ => {
-            return Err("db commit FILE BASE DATA | show FILE REV | find FILE s|p|o|g TERM".into());
+            return Err(crate::USAGE.into());
         }
     }
     Ok(())
 }
+/// One set of commands serves both ways of keeping a graph. A database file
+/// indexes the current facts. A journal is a directory of checksummed edits.
+/// The path says which one it is, and neither format changes.
 pub fn run(args: Vec<String>) -> Result<bool, String> {
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    if let ["commit", "--journal", dir, base, data] = words.as_slice() {
+        if *base != "0" {
+            return Err(
+                "a journal takes whole data only at base 0. Use ebo db patch to edit it".into(),
+            );
+        }
+        return crate::store::init(dir, data);
+    }
+    let [op, path, ..] = words.as_slice() else {
+        return Err(crate::USAGE.into());
+    };
+    if std::path::Path::new(path).is_dir() {
+        return crate::store::run(&args);
+    }
+    if matches!(
+        *op,
+        "read" | "write" | "slice" | "decide" | "follow" | "replay" | "session" | "serve" | "watch"
+    ) {
+        return crate::application::run(args);
+    }
     command(&args).map(|_| true).map_err(|e| e.to_string())
 }
 

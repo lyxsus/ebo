@@ -105,7 +105,7 @@ fn malformed_literals_fail_early_and_dynamic_checks_keep_source_locations() {
         ("x: UInt3[1] = base64\"?!\".", "invalid base64"),
     ] {
         let path = put(d, "bad.ebo", source);
-        let checked = invoke(d, &path, &["typecheck"]);
+        let checked = invoke(d, &path, &["check"]);
         assert!(!checked.status.success());
         assert!(
             String::from_utf8_lossy(&checked.stderr).contains(needle),
@@ -161,6 +161,7 @@ fn literal_inline_and_external_e183_agree_with_every_original_transition() {
     assert_eq!(expected.as_array().unwrap().len(), 64);
     assert_eq!(evaluate(&source), expected);
     let args = [
+        "model",
         "tensor",
         "export",
         "controller.ebo",
@@ -174,7 +175,7 @@ fn literal_inline_and_external_e183_agree_with_every_original_transition() {
     let raw = fs::read(d.join("model.safetensors")).unwrap();
     let info: Value = serde_json::from_str(&success(cli(
         d,
-        &["tensor", "inspect", "model.safetensors"],
+        &["model", "tensor", "inspect", "model.safetensors"],
     )))
     .unwrap();
     assert_eq!(info["mapped"], true);
@@ -188,12 +189,18 @@ fn literal_inline_and_external_e183_agree_with_every_original_transition() {
     );
     assert_eq!(evaluate(&external), expected);
     let inline = ["states", "orders", "identifiers"]
-        .map(|n| success(cli(d, &["tensor", "inline", "model.safetensors", n])))
+        .map(|n| {
+            success(cli(
+                d,
+                &["model", "tensor", "inline", "model.safetensors", n],
+            ))
+        })
         .join("");
     assert_eq!(evaluate(&format!("{imports}{inline}{tail}")), expected);
     success(cli(
         d,
         &[
+            "model",
             "tensor",
             "roundtrip",
             "model.safetensors",
@@ -204,6 +211,7 @@ fn literal_inline_and_external_e183_agree_with_every_original_transition() {
     success(cli(
         d,
         &[
+            "model",
             "tensor",
             "export",
             "controller.ebo",
@@ -256,7 +264,7 @@ fn dynamic_tensor_names_are_data_and_cannot_inject_source() {
                 m::<https://example.org/key>[0], m::normal[0], m::"x = 2. injected"[0], m::"layer::mix"[0]].
     "#,
     );
-    success(invoke(d, &explicit, &["fetch", "--offline"]));
+    success(invoke(d, &explicit, &["package", "fetch", "--offline"]));
     assert_eq!(
         report(
             d,
@@ -278,5 +286,5 @@ fn dynamic_tensor_names_are_data_and_cannot_inject_source() {
         "bad.ebo",
         r#"m=import("m.safetensors"). test = m::injected."#,
     );
-    failure(invoke(d, &p, &["link"]), "missing export");
+    failure(invoke(d, &p, &["package", "link"]), "missing export");
 }

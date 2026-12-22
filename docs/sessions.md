@@ -15,13 +15,13 @@ Build the CLI with `cargo build --locked -p ebo-cli`. From the project root, run
 bin=target/debug/ebo
 src=examples/training/session.ebo
 d=$(mktemp -d)
-"$bin" session start "$src" answer demo-1 "$d/first"
+"$bin" app session start "$src" answer demo-1 "$d/first"
 jq '{id: .pending.id, value: [1.5, 2]}' "$d/first" > "$d/image"
-"$bin" session resume "$src" "$d/first" "$d/image" "$d/second" --permit camera
+"$bin" app session resume "$src" "$d/first" "$d/image" "$d/second" --permit camera
 jq '{id: .pending.id, value: 4}' "$d/second" > "$d/label"
-"$bin" session resume "$src" "$d/second" "$d/label" "$d/end" --permit human
-"$bin" session inspect "$d/end"
-"$bin" session replay "$src" "$d/end" | jq .result
+"$bin" app session resume "$src" "$d/second" "$d/label" "$d/end" --permit human
+"$bin" app session inspect "$d/end"
+"$bin" app session replay "$src" "$d/end" | jq .result
 ```
 
 The second request carries the prediction 3.5. The final result is `[3.5,4,4]`. Only one reply supplies both uses of `label`. Giving two calls the same channel and payload still creates distinct requests. Give independent sessions different logical names. Each successful write creates an immutable checkpoint and prints it on stdout.
@@ -43,7 +43,7 @@ The [process tests](../crates/ebo-cli/tests/session.rs) cover relocation, stale 
 
 ## Resident execution
 
-Use `session serve` to keep one checked interpreter suspended at its
+Use `app session serve` to keep one checked interpreter suspended at its
 current demand. Each live trajectory has its own evaluation stack,
 bindings, optimizer state and accepted replies. A reply resumes the same
 call to `observe`. The host can ask for a portable copy at any pause.
@@ -52,7 +52,7 @@ request or terminal result before accepting more replies.
 
 ```sh
 cargo build --locked --release -p ebo-cli
-target/release/ebo session --offline serve examples/training/session.ebo answer \
+target/release/ebo app session serve --offline examples/training/session.ebo answer \
   --capacity 2 --permit camera --permit human --device cpu
 ```
 

@@ -50,7 +50,7 @@ fn projection_broadcast_and_fold() {
         "adapter-feedback",
     ] {
         let path = example(&format!("transformers/{name}.ebo"));
-        success(invoke(t.path(), &path, &["typecheck"]));
+        success(invoke(t.path(), &path, &["check"]));
         if name == "greedy" {
             let r = report(
                 t.path(),
@@ -130,7 +130,7 @@ fn bad_shapes_and_invalid_values_refuse() {
 fn generate(dir: &Path, ids: &str) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(dir)
-        .args(["generate", "model.ebo", ".", ids, "--steps", "3"])
+        .args(["model", "generate", "model.ebo", ".", ids, "--steps", "3"])
         .output()
         .unwrap()
 }
@@ -170,6 +170,7 @@ fn local_checkpoint_generation_stops_on_eos_and_checks_index() {
         Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(d)
             .args([
+                "model",
                 "generate",
                 "model.ebo",
                 ".",
@@ -196,6 +197,7 @@ fn local_checkpoint_generation_stops_on_eos_and_checks_index() {
         Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(d)
             .args([
+                "model",
                 "generate",
                 "model.ebo",
                 ".",
@@ -270,6 +272,7 @@ fn prompt_chunks_preserve_absolute_positions_full_logits_and_sampling_state() {
         Command::new(env!("CARGO_BIN_EXE_ebo"))
             .current_dir(d)
             .args([
+                "model",
                 "generate",
                 "test.ebo",
                 ".",
@@ -416,7 +419,7 @@ fn chat_refuses_unknown_models_bad_flags_and_a_full_context() {
         chat(d, "", &["--program", "chat.ebo", "--top-p", "0"]),
         "sampling",
     );
-    failure(chat(d, "", &["--program"]), "expected chat");
+    failure(chat(d, "", &["--program"]), "Usage: ebo chat");
     failure(
         chat(d, "hello\n", &["--program", "chat.ebo", "--context", "4"]),
         "context holds 4",

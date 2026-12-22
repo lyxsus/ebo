@@ -111,7 +111,7 @@ The [native checkpoint instructions](#generate-text-with-local-weights) use loca
 | Can I reuse previous tokens? | Match a cached program with [`--kv-cache`](#incremental-generation). The plain programs evaluate the whole prefix. |
 | What did the compiler combine? | [`--plan`](#execution-plans) counts operations. Compare with `--no-fusion` to separate the mask and softmax steps. |
 | Can my Mac run it? | [`--device metal`](#metal-matrix-products) sends selected matrix operations to Metal. Normalization and token handling stay on the CPU. |
-| Can I shrink the checkpoint? | [`ebo quantize`](#weight-only-int8) converts compatible, single-file weights. Use the matching Int8 program. |
+| Can I shrink the checkpoint? | [`ebo model quantize`](#weight-only-int8) converts compatible, single-file weights. Use the matching Int8 program. |
 | Can I repeat a draw? | Keep [temperature, top-k, top-p and seed](#sampling) together with the model, input and numerical settings. |
 
 The playground uses the CPU in your browser. Measuring it tells you little about a full checkpoint or a Metal run. See [how Ebo represents bytes](binary.html) and [why numerical policy matters](why-models.html).
@@ -155,7 +155,7 @@ Each line you type is one message. `/reset` starts over and `/exit` quits. The m
 
 ## Reuse a common prefix
 
-Run `ebo branch integration/investigation/branch.ebo integration/investigation/tree.json` from the repository. Both children reuse the two tokens of their parent. Compare their answers with the two fresh runs at the end. The children share attention history until they append new keys. Their recurrent state travels in `carry` and `nextState`. A new invocation starts empty.
+Run `ebo model branch integration/investigation/branch.ebo integration/investigation/tree.json` from the repository. Both children reuse the two tokens of their parent. Compare their answers with the two fresh runs at the end. The children share attention history until they append new keys. Their recurrent state travels in `carry` and `nextState`. A new invocation starts empty.
 
 ## Attend to a suffix
 
@@ -173,7 +173,7 @@ Two queries aligned to the end of four keys see three and four values respective
 Build the native CLI with `cargo build --release --locked -p ebo-cli`. Set `MODEL` to a local tied-embedding Qwen3-4B affine Q4 group-64 checkpoint directory and `PDF` to a searchable source PDF.
 
 ```sh
-target/release/ebo investigate integration/investigation/apprentice.ebo "$MODEL" "$PDF" \
+target/release/ebo model investigate integration/investigation/apprentice.ebo "$MODEL" "$PDF" \
   "What minimum porch area qualifies for the main entrance option?" --metal
 ```
 

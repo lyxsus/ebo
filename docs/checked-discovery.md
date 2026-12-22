@@ -327,7 +327,7 @@ pin = json.loads(Path("examples/compiler/footprint.json").read_text())
 cases = [{"inputs": [624, 250], "output": "1248/5"}]
 Path("target/claims.json").write_text(json.dumps({"contract": pin, "cases": cases}))
 PY
-target/debug/ebo exchange compare examples/compiler/footprint.json \
+target/debug/ebo data exchange compare examples/compiler/footprint.json \
     target/claims.json examples/compiler/footprint.ebo
 ```
 

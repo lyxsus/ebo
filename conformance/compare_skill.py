@@ -82,7 +82,7 @@ def compare(cli: Path, verifier: Path, root: Path) -> None:
     def run(*args):
         return json.loads(subprocess.check_output(args, cwd=root))
 
-    report = run(cli, "skill", "pack", FIXTURE / "skill.json", path)
+    report = run(cli, "learn", "skill", "pack", FIXTURE / "skill.json", path)
     raw = path.read_bytes()
     pin = sha(raw)
     assert report["sha256"] == pin
@@ -91,7 +91,9 @@ def compare(cli: Path, verifier: Path, root: Path) -> None:
     bank = FIXTURE / "bank.json"
     demo = FIXTURE / "demo.json"
     steps = expected(files, json.loads(bank.read_bytes()), json.loads(demo.read_bytes()))
-    actual = run(cli, "skill", "run", path, "--expect", pin, "--bank", bank, "--input", demo)
+    actual = run(
+        cli, "learn", "skill", "run", path, "--expect", pin, "--bank", bank, "--input", demo
+    )
     offline = run(verifier, path, "--expect", pin, "--simulate", bank, demo)
     assert actual["steps"] == steps == offline["tableSteps"]
     assert not offline["executed"]
@@ -99,8 +101,8 @@ def compare(cli: Path, verifier: Path, root: Path) -> None:
         sha(json.dumps(steps, separators=(",", ":")).encode())
         == "09bda3ab866a770d227f24129a87f55c5c9f84e2687dda94b8a07dd8f04ed1e0"
     )
-    run(cli, "skill", "unpack", path, "unpacked")
-    run(cli, "skill", "pack", "unpacked/skill.json", "copy.ebob")
+    run(cli, "learn", "skill", "unpack", path, "unpacked")
+    run(cli, "learn", "skill", "pack", "unpacked/skill.json", "copy.ebob")
     assert raw == (root / "copy.ebob").read_bytes()
     print(
         f"{len(files)} files, {len(raw)} bytes, {actual['kernelCases']} transitions, "

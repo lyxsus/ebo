@@ -86,6 +86,6 @@ pub fn run(args: Vec<String>, build_mode: bool) -> Result<bool> {
             println!("{}", call(&p, f, serde_json::from_str(json).map_err(err)?)?);
             Ok(true)
         }
-        _ => Err("expected build FILE OUTPUT or invoke BUNDLE FUNCTION JSON_ARRAY".into()),
+        _ => Err(crate::USAGE.into()),
     }
 }

@@ -44,6 +44,74 @@ pub struct Execution {
     pub live: bool,
     pub backward: Option<String>,
 }
+fn open(
+    path: &str,
+    analysis: &Analysis,
+    network: bool,
+    execution: &Execution,
+) -> Result<Option<(Host, Program)>, String> {
+    let (mut host, mut entry) = Host::open(path, analysis.source(), network)?;
+    host.configure(&mut entry, execution.profile, execution.locked)?;
+    match Program::link(entry, |from, req| host.import(from, req)) {
+        Ok(program) => {
+            host.verify_link(&program)?;
+            Ok(Some((host, program)))
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            Ok(None)
+        }
+    }
+}
+
+pub fn check(
+    path: &str,
+    analysis: &Analysis,
+    json: bool,
+    types: bool,
+    warnings: usize,
+    execution: Execution,
+) -> Result<bool, String> {
+    let Some((_, program)) = open(path, analysis, false, &execution)? else {
+        return Ok(false);
+    };
+    if json || types {
+        return typecheck(&program, json);
+    }
+    let result = ebo_runtime::static_check::analyze(&program);
+    for (_, d) in &result.diagnostics {
+        eprintln!("{d}");
+    }
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let mut text = format!("{path} · ");
+    text += &match (result.diagnostics.len(), warnings) {
+        (0, 0) => "no problems found".to_owned(),
+        (0, w) => count(w, "warning"),
+        (e, 0) => count(e, "error"),
+        (e, w) => format!("{} · {}", count(e, "error"), count(w, "warning")),
+    };
+    // Say what this did not decide. --types lists each one.
+    if !result.deferred.is_empty() {
+        write!(
+            text,
+            " · {} left until it runs",
+            count(result.deferred.len(), "check")
+        )
+        .unwrap();
+    }
+    if !result.host_calls.is_empty() {
+        write!(
+            text,
+            " · {} outside the program",
+            count(result.host_calls.len(), "call")
+        )
+        .unwrap();
+    }
+    text.push('\n');
+    write_stdout(&text)?;
+    Ok(result.diagnostics.is_empty())
+}
+
 pub fn execute(
     command: &str,
     path: &str,
@@ -53,19 +121,9 @@ pub fn execute(
     network: bool,
     execution: Execution,
 ) -> Result<bool, String> {
-    let (mut host, mut entry) = Host::open(path, analysis.source(), network)?;
-    host.configure(&mut entry, execution.profile, execution.locked)?;
-    let program = match Program::link(entry, |from, req| host.import(from, req)) {
-        Ok(program) => program,
-        Err(e) => {
-            eprintln!("{e}");
-            return Ok(false);
-        }
+    let Some((host, program)) = open(path, analysis, network, &execution)? else {
+        return Ok(false);
     };
-    host.verify_link(&program)?;
-    if command == "typecheck" {
-        return typecheck(&program, json);
-    }
     if command != "run" {
         let text = if json {
             format!("{}\n", json!({"modules":summary(&program)}))
@@ -194,7 +252,7 @@ pub(crate) fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
         }
         writeln!(
             text,
-            "{} static errors · {} deferred checks",
+            "{} errors · {} checks left until it runs",
             result.diagnostics.len(),
             result.deferred.len()
         )

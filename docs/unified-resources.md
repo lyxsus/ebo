@@ -121,8 +121,8 @@ A name, display order or widget choice can change independently of membership. C
 From the Ebo checkout, run the same contraction with two input orders.
 
 ```sh
-ebo compute integration/unified-resources/main.ebo colleagues '[false]' cpu
-ebo compute integration/unified-resources/main.ebo colleagues '[true]' metal
+ebo device compute integration/unified-resources/main.ebo colleagues '[false]' cpu
+ebo device compute integration/unified-resources/main.ebo colleagues '[true]' metal
 ```
 
 The matrix contains an employer edge for Ada and Bo. The lab has no employer. Each person shares the lab with two subjects including themselves. In Ada, Bo, lab order the counts are `[2, 2, 0]`. Reversing the keys gives `[0, 2, 2]`. Change the backend to `xla-cpu`, `cuda` or `tpu` when the matching JAX device is installed. Ebo checks the contraction against the CPU result. The device receives numerical buffers. RDF identity, inference and validation remain on the host.

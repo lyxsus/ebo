@@ -47,14 +47,21 @@ fn sparql_bags() {
         true,
     );
     let rows = run(
-        &["sparql", "query", f, "head", "integration/platform/m50.ebo"],
+        &[
+            "db",
+            "sparql",
+            "query",
+            f,
+            "head",
+            "integration/platform/m50.ebo",
+        ],
         true,
     );
     assert_eq!(rows.matches("Transactions").count(), 2);
     let q = d.path().join("query.rq");
     let ask = |s: &str, ok| {
         std::fs::write(&q, s).unwrap();
-        run(&["sparql", "query", f, "1", q.to_str().unwrap()], ok)
+        run(&["db", "sparql", "query", f, "1", q.to_str().unwrap()], ok)
     };
     assert!(ask("ASK { GRAPH <urn:library:provenance> { ?a ?b ?c } }", true).contains("true"));
     ask("DELETE WHERE {?s ?p ?o}", false);
@@ -73,7 +80,7 @@ fn federation() {
     let token = d.path().join("token");
     std::fs::write(&token, "x".repeat(32)).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
-        .args(["sparql", "serve", f, "1", "0", "--updates"])
+        .args(["db", "sparql", "serve", f, "1", "0", "--updates"])
         .arg(token)
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -107,7 +114,13 @@ fn federation() {
     assert!(run(&["db", "find", f, "s", "<urn:x>"], true).contains("urn:z"));
     assert_eq!(
         run(
-            &["sparql", "client", &url, "integration/platform/m50.ebo"],
+            &[
+                "db",
+                "sparql",
+                "client",
+                &url,
+                "integration/platform/m50.ebo"
+            ],
             true
         )
         .matches("Transactions")
@@ -116,10 +129,13 @@ fn federation() {
     );
     let q = d.path().join("join.rq");
     std::fs::write(&q,format!("SELECT ?who ?name WHERE {{ ?who <urn:library:borrows> ?p . SERVICE <{url}> {{ ?p <urn:library:title> ?name }} }}")).unwrap();
-    run(&["sparql", "query", f, "1", q.to_str().unwrap()], false);
+    run(
+        &["db", "sparql", "query", f, "1", q.to_str().unwrap()],
+        false,
+    );
     assert!(
         run(
-            &["sparql", "query", f, "1", q.to_str().unwrap(), &url],
+            &["db", "sparql", "query", f, "1", q.to_str().unwrap(), &url],
             true
         )
         .contains("Transactions")
@@ -133,6 +149,7 @@ fn resources() {
     let invoke = |mode: &str, path: &str, ok| {
         run(
             &[
+                "app",
                 "io",
                 file,
                 &format!("\"{mode}\""),
@@ -158,7 +175,7 @@ fn resources() {
     invoke("Create", f, false);
     assert!(invoke("Read", f, true).contains("Catalog ready"));
     run(
-        &["io", file, "\"Read\"", "--grant", "Read", "other", f],
+        &["app", "io", file, "\"Read\"", "--grant", "Read", "other", f],
         false,
     );
 }
@@ -180,6 +197,7 @@ fn web_page() {
     });
     let result = run(
         &[
+            "app",
             "io",
             "integration/platform/m51.ebo",
             "\"Page\"",
@@ -202,24 +220,36 @@ fn process_replay() {
     let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
     let f = "integration/platform/m52.ebo";
     for path in [a, b] {
-        run(&["process", "start", f, path, "42"], true);
+        run(&["app", "process", "start", f, path, "42"], true);
     }
-    let log = run(&["process", "schedule", f, "3", a, b], true);
+    let log = run(&["app", "process", "schedule", f, "3", a, b], true);
     assert_eq!(log.matches("approved").count(), 2);
     for (base, key, reply) in [
         ("0", "approved", "true"),
         ("1", "other", "true"),
         ("1", "approved", "1"),
     ] {
-        run(&["process", "reply", f, a, base, key, reply], false);
+        run(&["app", "process", "reply", f, a, base, key, reply], false);
     }
-    let done = run(&["process", "reply", f, a, "1", "approved", "true"], true);
+    let done = run(
+        &["app", "process", "reply", f, a, "1", "approved", "true"],
+        true,
+    );
     assert!(done.contains("\"loans\":2"));
-    assert_eq!(done, run(&["process", "inspect", f, a], true));
-    run(&["process", "cancel", f, b, "1"], true);
-    run(&["process", "reply", f, b, "2", "approved", "true"], false);
+    assert_eq!(done, run(&["app", "process", "inspect", f, a], true));
+    run(&["app", "process", "cancel", f, b, "1"], true);
     run(
-        &["process", "inspect", "integration/platform/m51.ebo", a],
+        &["app", "process", "reply", f, b, "2", "approved", "true"],
+        false,
+    );
+    run(
+        &[
+            "app",
+            "process",
+            "inspect",
+            "integration/platform/m51.ebo",
+            a,
+        ],
         false,
     );
 }
@@ -229,7 +259,13 @@ fn adaptive() {
     use std::process::Stdio;
     let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .args(["discover", "integration/platform/m53.ebo", "cpu", "--edits"])
+        .args([
+            "learn",
+            "discover",
+            "integration/platform/m53.ebo",
+            "cpu",
+            "--edits",
+        ])
         .stdin(Stdio::from(
             std::fs::File::open(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -257,6 +293,7 @@ fn architecture() {
     let file = "integration/platform/m54.ebo";
     let result = run(
         &[
+            "learn",
             "synthesize",
             file,
             "cpu",
@@ -269,7 +306,7 @@ fn architecture() {
     assert_eq!(v["circuit"]["gates"], 7);
     assert_eq!(v["messages"]["symbols"], 9);
     assert_eq!(v["verifiedTransitions"], 16);
-    let rdf = run(&["synthesize", file, "cpu", "--rdf"], true);
+    let rdf = run(&["learn", "synthesize", file, "cpu", "--rdf"], true);
     assert_eq!(rdf.matches(": Transition").count(), 16);
     assert!(rdf.contains("urn:ledger:removeB"));
     let decode = &v["messages"]["decode"];
@@ -298,9 +335,12 @@ pub transition(s, a) = 1 - s.
 pub observe(s) = true."#,
     )
     .unwrap();
-    let report = run(&["synthesize", p.to_str().unwrap(), "cpu"], true);
+    let report = run(&["learn", "synthesize", p.to_str().unwrap(), "cpu"], true);
     assert!(report.contains("\"classes\":[0,0]") && report.contains("fallback"));
-    run(&["synthesize", file, "cpu", "[\"urn:wrong\"]"], false);
+    run(
+        &["learn", "synthesize", file, "cpu", "[\"urn:wrong\"]"],
+        false,
+    );
 }
 
 #[test]
@@ -335,9 +375,13 @@ fn update_and_translate() {
     let ttl = d.path().join("loans.ttl");
     std::fs::write(&ttl,"@prefix lib: <urn:library:> . lib:ada lib:borrows lib:paper . lib:paper lib:title \"Transactions\" .").unwrap();
     let q = "integration/platform/loans.ebo";
-    assert!(run(&["sparql", "translate", q], true).contains("SELECT DISTINCT"));
-    run(&["sparql", "import", f, "0", ttl.to_str().unwrap()], true);
+    assert!(run(&["db", "sparql", "translate", q], true).contains("SELECT DISTINCT"));
+    run(
+        &["db", "sparql", "import", f, "0", ttl.to_str().unwrap()],
+        true,
+    );
     let u = [
+        "db",
         "sparql",
         "update",
         f,
@@ -347,7 +391,7 @@ fn update_and_translate() {
     run(&u, true);
     run(&u, false);
     for (rev, reader) in [("1", "urn:library:ada"), ("2", "urn:library:bo")] {
-        assert!(run(&["sparql", "query", f, rev, q], true).contains(reader));
+        assert!(run(&["db", "sparql", "query", f, rev, q], true).contains(reader));
     }
 }
 
@@ -361,6 +405,7 @@ fn log_replay() {
     let p = "integration/platform/catalog-copy.ebo";
     let result = run(
         &[
+            "app",
             "io",
             p,
             "\"catalog\"",
@@ -379,12 +424,15 @@ fn log_replay() {
     );
     assert_eq!(std::fs::read_to_string(f).unwrap(), "Transactions");
     std::fs::remove_file(f).unwrap();
-    assert_eq!(run(&["io", p, "\"catalog\"", "--replay", l], true), result);
+    assert_eq!(
+        run(&["app", "io", p, "\"catalog\"", "--replay", l], true),
+        result
+    );
     assert!(!path.exists());
-    run(&["io", p, "\"other\"", "--replay", l], false);
+    run(&["app", "io", p, "\"other\"", "--replay", l], false);
     let text = std::fs::read_to_string(l).unwrap();
     std::fs::write(l, text.replace("Transactions", "Tampered")).unwrap();
-    run(&["io", p, "\"catalog\"", "--replay", l], false);
+    run(&["app", "io", p, "\"catalog\"", "--replay", l], false);
 }
 
 #[test]
@@ -395,6 +443,7 @@ fn replay_checks_stream_end() {
     let p = "integration/platform/m51.ebo";
     let original = run(
         &[
+            "app",
             "io",
             p,
             "\"Lines\"",
@@ -407,7 +456,7 @@ fn replay_checks_stream_end() {
         ],
         true,
     );
-    let args = ["io", p, "\"Lines\"", "--replay", l];
+    let args = ["app", "io", p, "\"Lines\"", "--replay", l];
     assert_eq!(run(&args, true), original);
     let text = std::fs::read_to_string(l).unwrap();
     std::fs::write(l, text.lines().take(2).collect::<Vec<_>>().join("\n")).unwrap();
@@ -432,6 +481,7 @@ fn post() {
     });
     let result = run(
         &[
+            "app",
             "io",
             "integration/platform/m51.ebo",
             "\"Post\"",
@@ -456,16 +506,20 @@ fn resident_branch() {
     let f = path.to_str().unwrap();
     let b = fork.to_str().unwrap();
     let p = "integration/platform/monitor.ebo";
-    run(&["process", "start", p, f, "\"catalog\""], true);
-    run(&["process", "reply", p, f, "0", "catalog", "true"], false);
+    run(&["app", "process", "start", p, f, "\"catalog\""], true);
+    run(
+        &["app", "process", "reply", p, f, "0", "catalog", "true"],
+        false,
+    );
     run(
         &[
-            "process", "fulfill", p, f, "0", "--grant", "Create", "catalog", b,
+            "app", "process", "fulfill", p, f, "0", "--grant", "Create", "catalog", b,
         ],
         false,
     );
     run(
         &[
+            "app",
             "process",
             "fulfill",
             p,
@@ -478,12 +532,12 @@ fn resident_branch() {
         ],
         true,
     );
-    run(&["process", "branch", p, f, "1", b], true);
-    run(&["process", "branch", p, f, "0", b], false);
-    run(&["process", "cancel", p, f, "1"], true);
+    run(&["app", "process", "branch", p, f, "1", b], true);
+    run(&["app", "process", "branch", p, f, "0", b], false);
+    run(&["app", "process", "cancel", p, f, "1"], true);
     let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        .args(["process", "resident", p, b])
+        .args(["app", "process", "resident", p, b])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -498,15 +552,18 @@ fn resident_branch() {
     assert!(result.status.success());
     let log = String::from_utf8(result.stdout).unwrap();
     assert!(log.contains("stale process revision") && log.contains("Done"));
-    assert!(run(&["process", "inspect", p, b], true).contains("\"assertions\":5"));
-    assert!(run(&["process", "inspect", p, f], true).contains("Cancelled"));
+    assert!(run(&["app", "process", "inspect", p, b], true).contains("\"assertions\":5"));
+    assert!(run(&["app", "process", "inspect", p, f], true).contains("Cancelled"));
 }
 
 #[test]
 fn batched_policy() {
     let plan = |file: &str, mode: &str, n: &str| {
-        serde_json::from_str::<serde_json::Value>(&run(&["discover", file, "cpu", mode, n], true))
-            .unwrap()
+        serde_json::from_str::<serde_json::Value>(&run(
+            &["learn", "discover", file, "cpu", mode, n],
+            true,
+        ))
+        .unwrap()
     };
     for (rounds, reads) in [("1", 2048), ("2", 896), ("8", 522)] {
         assert_eq!(
@@ -535,8 +592,14 @@ fn reset_discovery() {
     let word = r#"["urn:ledger:addA","urn:ledger:addB","urn:ledger:removeA","urn:ledger:removeB"]"#;
     let model =
         |args: &[&str]| serde_json::from_str::<serde_json::Value>(&run(args, true)).unwrap();
-    let learned = model(&["synthesize", file, "cpu", "--learn", "4", word]);
-    let reference = model(&["synthesize", "integration/platform/m54.ebo", "cpu", word]);
+    let learned = model(&["learn", "synthesize", file, "cpu", "--learn", "4", word]);
+    let reference = model(&[
+        "learn",
+        "synthesize",
+        "integration/platform/m54.ebo",
+        "cpu",
+        word,
+    ]);
     for key in [
         "machine", "outputs", "trace", "messages", "circuit", "actions",
     ] {
@@ -552,8 +615,11 @@ fn reset_discovery() {
         serde_json::json!([[0, 1], [2, 3]])
     );
     assert_eq!(learned["schedules"]["indexed"].as_array().unwrap().len(), 3);
-    run(&["synthesize", file, "cpu", "--learn", "2"], false);
-    run(&["synthesize", file, "cpu", "--learn", "16"], false);
+    run(&["learn", "synthesize", file, "cpu", "--learn", "2"], false);
+    run(
+        &["learn", "synthesize", file, "cpu", "--learn", "16"],
+        false,
+    );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("toggle.ebo");
     std::fs::write(
@@ -564,7 +630,7 @@ fn reset_discovery() {
  pub transition(i,a) = [[0,0],[1,0],[1,1]][a][i]."#,
     )
     .unwrap();
-    let result = model(&["synthesize", path.to_str().unwrap(), "cpu"]);
+    let result = model(&["learn", "synthesize", path.to_str().unwrap(), "cpu"]);
     assert_eq!(
         result["bank"]["words"],
         serde_json::json!([[0], [1], [0, 1]])
@@ -599,7 +665,7 @@ fn saved_proofs() {
     assert!(reasons.contains("?person = ada, ?branch = west"));
     assert!(reasons.contains("?person = bo, ?branch = east"));
     let checks = || run(&["run", "--select", "checks", &check], true);
-    assert!(checks().contains("[true,true]"));
+    assert!(checks().contains("[true, true]"));
     let opening = "GRAPH <urn:ebo:logic:conclusions> {\n";
     let forged = "<urn:library:cy> <urn:library:has> <urn:library:libraryCard> .\n";
     std::fs::write(
@@ -607,5 +673,5 @@ fn saved_proofs() {
         trig.replace(opening, &(opening.to_owned() + forged)),
     )
     .unwrap();
-    assert!(checks().contains("[true,true,false]"));
+    assert!(checks().contains("[true, true, false]"));
 }

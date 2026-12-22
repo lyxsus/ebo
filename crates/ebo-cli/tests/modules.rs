@@ -110,7 +110,7 @@ fn link_and_doc_are_inert_and_imports_resolve_at_their_owner() {
     put(dir, "facts.ttl", "not the module's graph");
     let docs = success(invoke(dir, &top, &["doc"]));
     assert!(docs.contains("Find every owner.") && docs.contains("pick(item)"));
-    let linked = report(dir, &top, &["link", "--json"]);
+    let linked = report(dir, &top, &["package", "link", "--json"]);
     assert_eq!(linked["modules"].as_array().unwrap().len(), 3);
     let err = failure(invoke(dir, &top, &["run"]), "R003");
     assert!(err.contains("tools.ebo:") && err.contains("facts.ttl"));
@@ -153,7 +153,7 @@ fn grounded_names_survive_cycles_and_unrelated_strict_initialization() {
 
     // Keep the deferred alias diagnostics exercised on the legacy profile.
     let cycle = "../conformance/data/legacy/cycle-a.ebo";
-    let linked = report(dir.path(), &example(cycle), &["link", "--json"]);
+    let linked = report(dir.path(), &example(cycle), &["package", "link", "--json"]);
     let exports = &linked["modules"][0]["exports"];
     assert_eq!(exports["Researcher"]["status"], "unique");
     assert_eq!(exports["openAlias"]["status"], "ungrounded");
@@ -224,8 +224,8 @@ fn a_pinned_remote_module_links_offline_only_with_verified_bytes() {
     let dir = tempdir().unwrap();
     let root = dir.path();
     let demo = example("queries/remote.ebo");
-    success(invoke(root, &demo, &["check"]));
-    failure(invoke(root, &demo, &["link"]), "missing SHA-256");
+    success(invoke(root, &demo, &["check", "--syntax"]));
+    failure(invoke(root, &demo, &["package", "link"]), "missing SHA-256");
     let main = put(
         root,
         "app.ebo",
@@ -239,15 +239,18 @@ fn a_pinned_remote_module_links_offline_only_with_verified_bytes() {
     }});
     put(root, "ebo.json", &pins.to_string());
     let cache = |text: &str| format!(".ebo/cache/{}.ebo", content_id(text.as_bytes()));
-    failure(invoke(root, &main, &["link"]), "offline");
+    failure(invoke(root, &main, &["package", "link"]), "offline");
     put(root, &cache(remote), remote);
-    let missing = failure(invoke(root, &main, &["link"]), "offline");
+    let missing = failure(invoke(root, &main, &["package", "link"]), "offline");
     assert!(missing.contains("imported at") && missing.contains("app.ebo:"));
     put(root, &cache(child), child);
     let output = report(root, &main, &["run", "--json"]);
     assert_eq!(output["values"]["a"], "urn:answer");
     put(root, &cache(child), "Answer = <urn:forged>.");
-    failure(invoke(root, &main, &["link"]), "SHA-256 mismatch");
+    failure(
+        invoke(root, &main, &["package", "link"]),
+        "SHA-256 mismatch",
+    );
 }
 
 #[test]
@@ -256,12 +259,18 @@ fn local_reader_rejects_path_traversal_and_load_never_executes_code() {
     let dir = temp.path();
     let outside = put(dir, "secret.ebo", "secret = <urn:x>.");
     let entry = put(dir, "project/main.ebo", r#"dep = import("../secret.ebo")."#);
-    failure(invoke(dir, &entry, &["link"]), "inside the project root");
+    failure(
+        invoke(dir, &entry, &["package", "link"]),
+        "inside the project root",
+    );
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&outside, dir.join("project/escape.ebo")).unwrap();
         fs::write(&entry, r#"dep = import("./escape.ebo")."#).unwrap();
-        failure(invoke(dir, &entry, &["link"]), "inside the project root");
+        failure(
+            invoke(dir, &entry, &["package", "link"]),
+            "inside the project root",
+        );
     }
     fs::write(&entry, r#"g = load("./program.ebo")."#).unwrap();
     put(

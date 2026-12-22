@@ -26,7 +26,7 @@ def decision(mask):
 def compare(binary, plan):
     file = EXAMPLES / "compiler/execute.ebo"
     report = json.loads(
-        subprocess.check_output([binary, "plan", "audit", file, plan, "ctx"], timeout=120)
+        subprocess.check_output([binary, "proof", "plan", "audit", file, plan, "ctx"], timeout=120)
     )
     contract = report["contract"]
     bits = [tuple(t[1:-1] for t in triple) for triple in contract["bits"]]

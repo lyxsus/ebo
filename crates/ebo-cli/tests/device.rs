@@ -183,6 +183,7 @@ fn incremental_replay_runs_only_changed_rows_and_preserves_selection_while_prese
         &example("ui"),
         Path::new(BO),
         &[
+            "app",
             "ui",
             "replay",
             "live.ebo",
@@ -244,7 +245,7 @@ fn incremental_replay_runs_only_changed_rows_and_preserves_selection_while_prese
 fn typecheck_distinguishes_call_sites_from_runtime_grants() {
     let tmp = tempdir().unwrap();
     let file = example("neural/device.ebo");
-    let checks = report(tmp.path(), &file, &["typecheck", "--json"]);
+    let checks = report(tmp.path(), &file, &["check", "--json"]);
     let calls = checks["hostCalls"].as_array().unwrap();
     assert_eq!(calls.len(), 3);
     for (call, (operation, backward)) in calls.iter().zip([
@@ -263,7 +264,7 @@ fn typecheck_distinguishes_call_sites_from_runtime_grants() {
         "local.ebo",
         "trainFrame(x) = x. result=trainFrame(4).",
     );
-    assert!(report(tmp.path(), &local, &["typecheck", "--json"])["hostCalls"].is_null());
+    assert!(report(tmp.path(), &local, &["check", "--json"])["hostCalls"].is_null());
 }
 
 #[test]

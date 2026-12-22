@@ -28,7 +28,7 @@ fn package_identity() {
             )
             .unwrap();
         }
-        run(root, &["fetch", "review.ebo"], true);
+        run(root, &["package", "fetch", "review.ebo"], true);
         assert!(
             run(
                 root,
@@ -48,7 +48,7 @@ fn package_identity() {
         for cmd in ["extract", "export"] {
             let out = run(
                 root,
-                &[cmd, "--format", "ntriples", "models/people.ebo"],
+                &["data", cmd, "--format", "ntriples", "models/people.ebo"],
                 true,
             );
             assert!(
@@ -64,7 +64,7 @@ fn portable_iri_and_file_warning() {
     let root = dir.path();
     let f = "space #%.ebo";
     fs::write(root.join(f), "bo: Researcher. ::bo knows ada.").unwrap();
-    let data = run(root, &["export", "--format", "ntriples", f], true);
+    let data = run(root, &["data", "export", "--format", "ntriples", f], true);
     assert_eq!(data.matches("space%20%23%25.ebo#bo>").count(), 2);
     assert!(data.contains("[R010]"));
     run(root, &["db", "commit", "people.db", "0", f], true);
@@ -155,7 +155,7 @@ fn canonical_cache() {
     }
     fs::write(root.join("package.ebo"),r#":: = <ebo:project/>. project: Package { name "app"; version "1.0.0"; edition "2027"; dependencies [lib] }. lib: Dependency { source "./lib"; version "^1.0" }."#).unwrap();
     fs::write(root.join("main.ebo"), "pub result = packages::lib::bo.").unwrap();
-    run(root, &["fetch", "main.ebo"], true);
+    run(root, &["package", "fetch", "main.ebo"], true);
     assert!(
         run(
             root,

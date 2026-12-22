@@ -46,7 +46,7 @@ A rejection message can distinguish insufficient work from a conflict of interes
 
 ```sh
 cd integration/general
-ebo stream events.ebo price 3 --replies rates.json < events.jsonl
+ebo app stream events.ebo price 3 --replies rates.json < events.jsonl
 ```
 
 [The example](https://github.com/lyxsus/ebo/tree/main/integration/general) prices incoming orders using a named rate. A handler returns `(tag: "Ask", key: ..., state: ...)` or `(tag: "Done", value: ...)`. The host answers from the supplied JSON object and calls `resume(state, reply)`. Missing replies stop the batch. No network access is granted. Keep the source, inputs and replies fixed to replay.
@@ -57,8 +57,8 @@ A standalone module runs with 1–16 workers. Each worker links the same source 
 
 ```sh
 cd integration/general
-ebo effects read.ebo scan
-printf '"orders"\n' | ebo stream read.ebo scan 1 --read orders=events.jsonl --timeout-ms 5000
+ebo inspect effects read.ebo scan
+printf '"orders"\n' | ebo app stream read.ebo scan 1 --read orders=events.jsonl --timeout-ms 5000
 ```
 
 The [reader](https://github.com/lyxsus/ebo/blob/main/integration/general/read.ebo) requests a key. The caller chooses its file. Each task may hold one reader and must close it before Done. ReadLine consumes the current handle and returns `(handle, line, eof)` with a fresh generation. Reusing a stale handle fails. Cancellation drops live readers. Inspecting a program grants no access. The effect report walks linked calls and literal action tags, reports unresolved callees and uses * for computed keys. It is advisory.
@@ -70,8 +70,8 @@ Use `--cancel-file PATH` to stop at a transition when a marker appears. Failure 
 Run the offline fixture from the checkout root.
 
 ```sh
-printf '"tasks"\n' | target/debug/ebo stream integration/platform/m46.ebo fetch 2 --replies integration/platform/replies.json
-target/debug/ebo effects integration/platform/m46.ebo fetch
+printf '"tasks"\n' | target/debug/ebo app stream integration/platform/m46.ebo fetch 2 --replies integration/platform/replies.json
+target/debug/ebo inspect effects integration/platform/m46.ebo fetch
 ```
 
 The program receives a UTF-8 response and parses the task document. It leaves JSON-LD expansion to the consumer. A keyed reply supplies the same observation for each use of a key. To use live handlers instead, pass `--handlers grants.json`. A host could grant `{"Get":{"tasks":"http://127.0.0.1:8080/tasks"},"Clock":{"today":true},"Process":{"lint":["/usr/bin/true"]}}`.
@@ -83,9 +83,9 @@ The host fixes URLs and process arguments. HTTP GET accepts a successful respons
 Run these commands at the repository root. The result contains the RDF identifier `urn:task:1`.
 
 ```sh
-printf '"tasks"\n' | ebo stream integration/platform/m46.ebo fetch 1 --contract integration/platform/feed-effects.json --replies integration/platform/replies.json --history record > feed.jsonl
-ebo stream integration/platform/m46.ebo fetch 1 --history replay < feed.jsonl
-ebo limit 5000 integration/platform/m46.ebo fetch '["tasks"]'
+printf '"tasks"\n' | ebo app stream integration/platform/m46.ebo fetch 1 --contract integration/platform/feed-effects.json --replies integration/platform/replies.json --history record > feed.jsonl
+ebo app stream integration/platform/m46.ebo fetch 1 --history replay < feed.jsonl
+ebo inspect limit 5000 integration/platform/m46.ebo fetch '["tasks"]'
 ```
 
 A contract lists permitted requests such as `Get:tasks` or `Clock:*`. It narrows live grants. Recording captures actual effects, ordered requests and replies, the entry digest and result. Protect histories like the source data. Replay checks the trace including consumed reader generations without acquiring resources. It verifies consistency, so authenticate the file separately when its origin matters. The limit command interrupts an isolated apply process after a wall clock budget in milliseconds and releases stdout only on success. Stream deadlines are cooperative.
@@ -93,8 +93,8 @@ A contract lists permitted requests such as `Get:tasks` or `Clock:*`. It narrows
 ### Prove a staged reader before granting access
 
 ```sh
-ebo effects integration/general/read.ebo scan --prove-reader > trace.ebo
-printf '"data"\n' | ebo stream integration/general/read.ebo scan 1 --read data=integration/general/orders.json
+ebo inspect effects integration/general/read.ebo scan --prove-reader > trace.ebo
+printf '"data"\n' | ebo app stream integration/general/read.ebo scan 1 --read data=integration/general/orders.json
 ```
 
 Try the same proof with `badStart` to see an invalid handle rejected before access. The first command inspects the action records and specializes each `if(stage == integer, …, …)` in `resume`. It emits RDF with a source digest and an ordered list of steps. Only the current reply can supply a live handle. The check requires a single open, zero or more reads, a close and a final result within 64 actions. It rejects handle capture in state, computed actions and unsupported control flow. It checks lifetime along successfully delivered transitions. File availability and handler failures remain runtime concerns. Recompute the trace from the trusted source when verifying it.
@@ -132,23 +132,23 @@ For an example with public data, [query DBpedia about Berlin](dbpedia.html), imp
 Use the library from the database example. The Ebo function returns SPARQL text. A `VALUES` clause deliberately produces two rows for one borrower. The engine keeps both.
 
 ```sh
-ebo sparql query library.db 1 integration/platform/m50.ebo
-ebo sparql serve library.db 1 8080
+ebo db sparql query library.db 1 integration/platform/m50.ebo
+ebo db sparql serve library.db 1 8080
 ```
 
-In another terminal run `ebo sparql client http://127.0.0.1:8080/sparql integration/platform/m50.ebo`. The client uses SPARQL JSON for SELECT and ASK. The loopback server accepts GET query parameters and raw SPARQL POST, returning N-Triples for graph queries. It loads the chosen snapshot once and rejects updates. Use a trusted local environment. Query costs and response sizes can be large.
+In another terminal run `ebo db sparql client http://127.0.0.1:8080/sparql integration/platform/m50.ebo`. The client uses SPARQL JSON for SELECT and ASK. The loopback server accepts GET query parameters and raw SPARQL POST, returning N-Triples for graph queries. It loads the chosen snapshot once and rejects updates. Use a trusted local environment. Query costs and response sizes can be large.
 
 Local `query` accepts a plain query file or an Ebo `query()` entry. Append an exact endpoint URL for each permitted SERVICE target. The server has no such grants. Federated requests can share query terms with the named endpoints. Oxigraph translates queries over an in-memory copy of the selected revision. Keep RDF term identity and result multiplicity separate when consuming rows.
 
 ### Translate patterns and commit SPARQL updates
 
 ```sh
-ebo sparql translate integration/platform/loans.ebo
-ebo sparql update library.db 3 integration/platform/transfer.ru
-ebo sparql query library.db 4 integration/platform/loans.ebo
+ebo db sparql translate integration/platform/loans.ebo
+ebo db sparql update library.db 3 integration/platform/transfer.ru
+ebo db sparql query library.db 4 integration/platform/loans.ebo
 ```
 
-These commands follow the restore example. Positive untyped patterns, joins, projections and unions use SELECT DISTINCT at each boundary. Raw SELECT retains bags. The client also accepts N-Triples graph results. `ebo sparql import DB BASE FILE.ttl` replaces a snapshot using the RDF format indicated by its extension. Imports and updates materialize Oxigraph terms, which can normalize typed literals. Keep the original source revision for lexical evidence.
+These commands follow the restore example. Positive untyped patterns, joins, projections and unions use SELECT DISTINCT at each boundary. Raw SELECT retains bags. The client also accepts N-Triples graph results. `ebo db sparql import DB BASE FILE.ttl` replaces a snapshot using the RDF format indicated by its extension. Imports and updates materialize Oxigraph terms, which can normalize typed literals. Keep the original source revision for lexical evidence.
 
 For trusted local writers append `--updates TOKEN_FILE` to serve. Supply a private random token of at least 32 characters. POST `application/sparql-update` with a matching Bearer token and `If-Match: "1"` for revision one. The server validates the candidate dataset and commits against the pinned base before switching snapshots. Failed and stale requests leave the previous view in place. Reads remain accessible to local clients.
 
@@ -157,8 +157,8 @@ For trusted local writers append `--updates TOKEN_FILE` to serve. Supply a priva
 The program requests a logical key. The host selects one provider and one exact target. A different request fails before access. The two headings in the local fixture are Transactions and Inference.
 
 ```sh
-ebo io integration/platform/m51.ebo '"Html"' --grant Html catalog integration/platform/catalog.html
-ebo io integration/platform/m51.ebo '"Dataset"' --grant Dataset catalog integration/platform/m49.ebo
+ebo app io integration/platform/m51.ebo '"Html"' --grant Html catalog integration/platform/catalog.html
+ebo app io integration/platform/m51.ebo '"Dataset"' --grant Dataset catalog integration/platform/m49.ebo
 ```
 
 `Read` returns text. `Dataset` checks data-only Ebo. `Lines` streams independent observations in order with a 1 MiB line limit. `Get` returns HTTP text and `Page` extracts CSS matches just like local `Html`. Both require a fixed HTTP(S) URL, reject redirects and never execute page scripts. Treat returned text as untrusted. Whole documents are bounded to 8 MiB. `Create` installs new text without overwriting an existing file. Creation precedes the continuation, so a continuation failure cannot undo it.
@@ -168,8 +168,8 @@ Each output row contains the result of `resume(state, reply)` and an RDF receipt
 ### Chain observations and replay without grants
 
 ```sh
-ebo io integration/platform/catalog-copy.ebo '"catalog"' --grant Html catalog integration/platform/catalog.html --grant Create summary summary.txt --record receipts.jsonl
-ebo io integration/platform/catalog-copy.ebo '"catalog"' --replay receipts.jsonl
+ebo app io integration/platform/catalog-copy.ebo '"catalog"' --grant Html catalog integration/platform/catalog.html --grant Create summary summary.txt --record receipts.jsonl
+ebo app io integration/platform/catalog-copy.ebo '"catalog"' --replay receipts.jsonl
 ```
 
 Start in a directory with fresh output names. The Ebo continuation returns a Request for the next operation. Only the live host can map each kind and key to a target. This example copies the first heading, Transactions, and records both replies. Replay checks module digests, requests, ordinals and value digests without accessing the original targets. Authenticate the file independently and protect its contents. An interrupted recording may contain a prefix and external effects cannot be rolled back.
@@ -181,10 +181,10 @@ A chain has up to 64 nonstreaming requests. Lines is a terminal streaming provid
 A process starts with an Ebo action. A scheduling round advances each yielded journal by one transition. `Ask` waits for a typed observation and preserves an explicit continuation. The loan count comes from an RDF pattern in the program.
 
 ```sh
-ebo process start integration/platform/m52.ebo review.log 42
-ebo process schedule integration/platform/m52.ebo 3 review.log
-ebo process inspect integration/platform/m52.ebo review.log
-ebo process reply integration/platform/m52.ebo review.log 1 approved true
+ebo app process start integration/platform/m52.ebo review.log 42
+ebo app process schedule integration/platform/m52.ebo 3 review.log
+ebo app process inspect integration/platform/m52.ebo review.log
+ebo app process reply integration/platform/m52.ebo review.log 1 approved true
 ```
 
 The approved result contains batch 42 and two loans. Try `cancel` with the current revision instead of replying. Cancellation is terminal. A second journal can join the same schedule by appending its path. Each log advances independently. Recovery replays the entire journal under the pinned module digests and appends one atomic redb record. No live grants survive. Protect journal access because replay checks consistency and the operator supplies observations.
@@ -195,11 +195,11 @@ Programs expose `start(input)`, `advance(state)` and `resume(state, answer)`. Us
 
 ```sh
 p=integration/platform/monitor.ebo
-ebo process start "$p" monitor.log '"catalog"'
-ebo process fulfill "$p" monitor.log 0 --grant Dataset catalog integration/platform/m49.ebo
-ebo process branch "$p" monitor.log 1 alternative.log
-ebo process cancel "$p" monitor.log 1
-printf '{"kind":"step","base":1}\n' | ebo process resident "$p" alternative.log
+ebo app process start "$p" monitor.log '"catalog"'
+ebo app process fulfill "$p" monitor.log 0 --grant Dataset catalog integration/platform/m49.ebo
+ebo app process branch "$p" monitor.log 1 alternative.log
+ebo app process cancel "$p" monitor.log 1
+printf '{"kind":"step","base":1}\n' | ebo app process resident "$p" alternative.log
 ```
 
 The original is cancelled. The branch finishes with five assertions in three graphs. An Observation request can be fulfilled only at its current revision with a matching read grant. Its logged value and digest support replay without the original file. Grants and target paths are never copied into the event. Protect the journal because observations can contain sensitive data.
@@ -208,7 +208,7 @@ Branch verifies the original log and copies an inclusive prefix to a fresh desti
 
 ## Discover an adaptive RDF observation plan
 
-`ebo discover integration/platform/m53.ebo cpu --edits < integration/platform/m53.jsonl` evaluates all 256 possible input assignments against an Ebo graph pattern. Each question IRI denotes a specific source fact. Alternatives on a shared topic preserve the paper identity. There are seven positive assignments.
+`ebo learn discover integration/platform/m53.ebo cpu --edits < integration/platform/m53.jsonl` evaluates all 256 possible input assignments against an Ebo graph pattern. Each question IRI denotes a specific source fact. Alternatives on a shared topic preserve the paper identity. There are seven positive assignments.
 
 The planner contracts a matrix of single-fact answer changes against outcome classes. Choose `metal`, `xla-cpu`, `cuda` or `tpu` instead of `cpu` to run this part on an explicit backend. Each result is checked against CPU counts. The CPU then minimizes expected reads over all adaptive binary question trees and replays the chosen plan on every assignment. Uniform independent inputs and unit costs give 522 reads across 256 cases. A fixed batch needs all eight facts.
 
@@ -216,15 +216,15 @@ Supply one JSON object per edit. Boolean entries establish a value and null with
 
 ### Optimize correlated observations with a round budget
 
-`ebo discover integration/platform/m53.ebo cpu --rounds 2` asks batches of questions. Under the same uniform inputs, one round costs eight reads on average, two rounds cost 3.5 and eight rounds cost 2.0390625. The search considers every nonempty subset of remaining varying questions, then specializes each continuation to the surviving cases.
+`ebo learn discover integration/platform/m53.ebo cpu --rounds 2` asks batches of questions. Under the same uniform inputs, one round costs eight reads on average, two rounds cost 3.5 and eight rounds cost 2.0390625. The search considers every nonempty subset of remaining varying questions, then specializes each continuation to the surviving cases.
 
-`ebo discover integration/platform/weighted.ebo cpu --policy 2` supplies a correlated family via `cases()` and prices via `costs()`. Checking authorization costs one. In the three tenths of cases where it succeeds, eligibility costs another two. This averages 1.6 instead of paying nine for the combined result.
+`ebo learn discover integration/platform/weighted.ebo cpu --policy 2` supplies a correlated family via `cases()` and prices via `costs()`. Checking authorization costs one. In the three tenths of cases where it succeeds, eligibility costs another two. This averages 1.6 instead of paying nine for the combined result.
 
 Cases carry Boolean answers in question order, a positive integer weight and an observable JSON value. Costs and weights are bounded to one million and there are at most 256 cases and eight questions. The device computes pairwise answer overlap. Equal answers with conflicting outputs yield two distinguishing case indices. The CPU checks the chosen tree and weighted cost against every supplied row. Branch labels encode yes answers by their original bit positions. Unlisted cases have no guarantee.
 
 ## Synthesize a finite RDF controller
 
-`ebo synthesize integration/platform/m54.ebo cpu '["urn:ledger:addA","urn:ledger:removeA"]'` returns the observation trace `[false,true,false]`. A graph pattern asks whether either loan is present. Four snapshots and four edits are supplied explicitly. The compiler discovers a representation from their full transition and observation tables.
+`ebo learn synthesize integration/platform/m54.ebo cpu '["urn:ledger:addA","urn:ledger:removeA"]'` returns the observation trace `[false,true,false]`. A graph pattern asks whether either loan is present. Four snapshots and four edits are supplied explicitly. The compiler discovers a representation from their full transition and observation tables.
 
 - Partition refinement merges states only when every continuation preserves the visible Boolean. All four ledger states remain distinguishable. The checker verifies every transition through the quotient. The last argument starts at the first declared state.
 - At four classes and four instructions, search all 576 state and opcode encodings. Each output tree has a budget of four AND, OR or XOR gates with free inputs and constants. This ledger needs seven gates in total under that cost model. Ebo executes the selected circuit after replaying all 16 transitions. Other sizes or exhausted gate searches use the table.
@@ -234,9 +234,9 @@ Cases carry Boolean answers in question order, a positive integer weight and an 
 Store the synthesized transition graph as data and ask which edits return to the empty ledger.
 
 ```sh
-ebo synthesize integration/platform/m54.ebo cpu --rdf > controller.ebo
+ebo learn synthesize integration/platform/m54.ebo cpu --rdf > controller.ebo
 ebo db commit controller.db 0 controller.ebo
-ebo sparql query controller.db 1 integration/platform/controller.rq
+ebo db sparql query controller.db 1 integration/platform/controller.rq
 ```
 
 Choose `metal` for Apple GPUs or `xla-cpu`, `cuda` or `tpu` for JAX execution. The device projects transition incidence onto the discovered classes. Exact CPU checks cover every cell. Synthesis and graph evaluation run on CPU. Requested hardware must be available.
@@ -246,7 +246,7 @@ Choose `metal` for Apple GPUs or `xla-cpu`, `cuda` or `tpu` for JAX execution. T
 The [anonymous ledger](https://github.com/lyxsus/ebo/blob/main/integration/platform/anonymous.ebo) exports only `actions()` and `probe(word)`. Each call starts empty, applies zero-based action indices and asks whether any RDF loan exists. Pass action IRIs on the command line.
 
 ```sh
-ebo synthesize integration/platform/anonymous.ebo cpu --learn 4 '["urn:ledger:addA","urn:ledger:addB","urn:ledger:removeA","urn:ledger:removeB"]'
+ebo learn synthesize integration/platform/anonymous.ebo cpu --learn 4 '["urn:ledger:addA","urn:ledger:addB","urn:ledger:removeA","urn:ledger:removeB"]'
 ```
 
 Assume deterministic reset behavior with at most `N` reachable states. Refining the observation partition can split it at most `N-1` times. Ebo compares all continuations through that length and explores one prefix per distinct signature. It replays the probe cache and returns access words and a separating suffix per pair. Here 1,109 distinct probes recover four classes and the same seven-gate controller. A false bound can hide behavior beyond the probes. A detected contradiction fails, as does exceeding 65,536 suffixes or probes. `N` ranges from 1 to 16. Learned state IRIs are local labels. Use `--rdf` instead of a word to export the inferred graph.
@@ -261,26 +261,26 @@ Start with one item and its named audit graph. In a fresh directory under the ch
 
 ```sh
 ebo db commit stock.db 0 integration/general/stock.ebo
-ebo dataset read stock.db head integration/general/reservations.ebo available '{}'
-ebo dataset write stock.db 1 integration/general/reservations.ebo reserve '{}'
-ebo dataset write stock.db head integration/general/reservations.ebo reserve '{}'
+ebo db read stock.db head integration/general/reservations.ebo available '{}'
+ebo db write stock.db 1 integration/general/reservations.ebo reserve '{}'
+ebo db write stock.db head integration/general/reservations.ebo reserve '{}'
 ```
 
 Functions receive the pinned dataset and a JSON argument. Reads return a portable value. A write returns `(commit: false, value: reason)` or `(commit: true, value: reply, delete: removals, insert: additions)`. Only the host can publish the two graph deltas. A stale writer fails even when its query returned available. Repeating at the new head reports sold out. The full dataset is loaded per snapshot. The write transaction checks the whole revision and updates touched index entries.
 
 ## Watch a bounded RDF history in parallel
 
-`ebo dataset watch stock.db 1 head integration/general/reservations.ebo reorder 4` pins the ending revision before starting. Each ordinary Ebo function invocation receives the dataset and its revision. Four workers can evaluate four different snapshots concurrently. The host reads one batch at a time, waits for every result and emits ordered JSON lines. Each line includes the revision even when the value stays unchanged. A failed batch emits no partial results. Resume at the next unread revision. The first line of each run has `changed: true`.
+`ebo db watch stock.db 1 head integration/general/reservations.ebo reorder 4` pins the ending revision before starting. Each ordinary Ebo function invocation receives the dataset and its revision. Four workers can evaluate four different snapshots concurrently. The host reads one batch at a time, waits for every result and emits ordered JSON lines. Each line includes the revision even when the value stays unchanged. A failed batch emits no partial results. Resume at the next unread revision. The first line of each run has `changed: true`.
 
-This finite replay uses standalone modules and fresh evaluation. For live maintenance of individual joins use `store watch`.
+This finite replay uses standalone modules and fresh evaluation. For live maintenance of individual joins use `db watch`.
 
 ## Reuse bytecode across snapshots
 
-Run `ebo dataset replay stock.db 1 head integration/general/reservations.ebo forecast`. Each line reports the revision, result and number of newly compiled blocks. Ebo retains instructions for this linked program and creates a fresh evaluation context per revision. It checks every portable result against independent execution through the ordinary evaluator before printing. A previously unseen branch may need new blocks. Built-ins still share their Rust implementations across both paths.
+Run `ebo db replay stock.db 1 head integration/general/reservations.ebo forecast`. Each line reports the revision, result and number of newly compiled blocks. Ebo retains instructions for this linked program and creates a fresh evaluation context per revision. It checks every portable result against independent execution through the ordinary evaluator before printing. A previously unseen branch may need new blocks. Built-ins still share their Rust implementations across both paths.
 
 ## Compose accelerated joins inside a function
 
-`ebo compute integration/general/dispatch.ebo totals '[true]' metal` runs two ordinary `contract` expressions. The first sums item occurrences by depot. The second tests membership before summing distinct kinds. Expect `[3,1]` items and `[2,1]` kinds. Try `cpu`, `xla-cpu`, `cuda` or `tpu` with the corresponding runtime installed. XLA targets require the JAX bridge described in the accelerator guide.
+`ebo device compute integration/general/dispatch.ebo totals '[true]' metal` runs two ordinary `contract` expressions. The first sums item occurrences by depot. The second tests membership before summing distinct kinds. Expect `[3,1]` items and `[2,1]` kinds. Try `cpu`, `xla-cpu`, `cuda` or `tpu` with the corresponding runtime installed. XLA targets require the JAX bridge described in the accelerator guide.
 
 The host supplies the device at invocation. It checks aligned binary matrices, compares each device result against the keyed CPU relation, then passes the checked cells to subsequent Ebo expressions. Scope is Natural and Boolean matrix products with at most 2²² cells per matrix and 2²⁷ products. Provenance and explicit reference operations stay on CPU. At least one eligible contraction must execute. Metal shares a buffer session within a call. XLA reuses a process within a call.
 
@@ -288,7 +288,7 @@ The host supplies the device at invocation. It checks aligned binary matrices, c
 
 Try the [one-route Quickstart](quickstart.html#serve-a-greeting) first. In both examples the dataset host handles HTTP and Ebo handles the application logic. In the [standalone protocol example](http-server.html), Ebo also parses the request and assembles the response bytes.
 
-The [reservations module](https://github.com/lyxsus/ebo/blob/main/integration/general/reservations.ebo) exports a list of routes. Run `ebo dataset serve stock.db integration/general/reservations.ebo 0 TOKEN_FILE` after creating the stock database. Provide a private file with a random bearer token of at least 32 visible ASCII characters. Port zero chooses a free port. Use the printed loopback address.
+The [reservations module](https://github.com/lyxsus/ebo/blob/main/integration/general/reservations.ebo) exports a list of routes. Run `ebo db serve stock.db integration/general/reservations.ebo 0 TOKEN_FILE` after creating the stock database. Provide a private file with a random bearer token of at least 32 visible ASCII characters. Port zero chooses a free port. Use the printed loopback address.
 
 Send `Authorization: Bearer …` with every request. `GET /stock` returns the current availability and an ETag. To reserve or release the single demonstration unit, POST `{}` as `application/json` to `/reserve` or `/release` with that ETag in `If-Match` and a unique `Idempotency-Key`. A commit or a refusal based on a stale revision returns 412. Retrying the same approved request with the original revision returns the saved receipt. A changed approved proposal under that key returns 409.
 
@@ -300,9 +300,9 @@ The [warehouse application](https://github.com/lyxsus/ebo/blob/main/integration/
 
 ```sh
 ebo db commit warehouse.db 0 integration/general/warehouse.ebo
-ebo dataset write warehouse.db 1 integration/general/orders.ebo reserve '{"unit":"kit2"}'
-ebo dataset write warehouse.db 2 integration/general/orders.ebo fulfill '{"unit":"kit2"}'
-ebo dataset replay warehouse.db 1 head integration/general/orders.ebo stock
+ebo db write warehouse.db 1 integration/general/orders.ebo reserve '{"unit":"kit2"}'
+ebo db write warehouse.db 2 integration/general/orders.ebo fulfill '{"unit":"kit2"}'
+ebo db replay warehouse.db 1 head integration/general/orders.ebo stock
 ```
 
 Expect three available units initially. One becomes reserved and then shipped. Two remain available. The HTTP host can serve this same module with `/fulfill` in addition to the three earlier routes. The policy assumes a trusted starting catalog, a closed snapshot and a single operator. It records shipment in RDF only.
@@ -313,19 +313,19 @@ On a fresh database, reserve one subject and check its recorded reservations.
 
 ```sh
 ebo db commit stock.db 0 integration/general/stock.ebo
-ebo dataset decide stock.db 1 s '<urn:stock:unit>' integration/general/reservations.ebo reserve '{}'
-ebo dataset slice stock.db head s '<urn:stock:unit>' integration/general/reservations.ebo occupied '{}'
+ebo db decide stock.db 1 s '<urn:stock:unit>' integration/general/reservations.ebo reserve '{}'
+ebo db slice stock.db head s '<urn:stock:unit>' integration/general/reservations.ebo occupied '{}'
 ```
 
 The function sees only matching quads across graphs. Use s, p, o or g with the exact stored term spelling. Empty graph declarations and blank-node scopes require the full dataset. Both delta graphs must stay inside the selected partition. An older base is accepted only if the entire matching set is unchanged. A concurrent change after selection still fails the commit check. Use full reads for cross-partition invariants. Current reads use the index, while historical comparisons and writes may process full snapshots.
 
 ## Following committed changes
 
-Run `ebo dataset follow stock.db 1 10 5000 integration/general/reservations.ebo monitor 0`. The linked handler receives a snapshot, revision and previous JSON state. This example counts occupied observations across up to ten revisions, waiting five seconds for each next revision. Return `(state: next, value: output)` and optionally `stop: true`. Each flushed line includes the next cursor and state. Save both together and resume with the same database history and module. A slow pipe applies backpressure. After interruption replay from the last saved line. Concurrent file access can require retry. Use idempotent downstream handling.
+Run `ebo db follow stock.db 1 10 5000 integration/general/reservations.ebo monitor 0`. The linked handler receives a snapshot, revision and previous JSON state. This example counts occupied observations across up to ten revisions, waiting five seconds for each next revision. Return `(state: next, value: output)` and optionally `stop: true`. Each flushed line includes the next cursor and state. Save both together and resume with the same database history and module. A slow pipe applies backpressure. After interruption replay from the last saved line. Concurrent file access can require retry. Use idempotent downstream handling.
 
 ## Keeping bytecode resident
 
-Run `ebo dataset session stock.db integration/general/reservations.ebo checked` and send one JSON array per line.
+Run `ebo db session stock.db integration/general/reservations.ebo checked` and send one JSON array per line.
 
 ```json
 ["1","shortfall",4]
@@ -340,7 +340,7 @@ Each request supplies a revision string, public handler and argument. The host l
 
 On a Mac, [serve RDF counts with Metal](http-server.html#serve-rdf-counts-with-metal) to see a checked product inside an async HTTP request. The example counts three requested items and two product types from two orders.
 
-Run `ebo compute integration/general/dispatch.ebo totals '[true]' metal` or substitute `cpu`, `xla-cpu`, `cuda` or `tpu`. The two products should yield items [3,1] and kinds [2,1]. The XLA targets require JAX with the requested backend. The process stays alive across tiles and products within this call. Shapes repeat through the JIT cache. Each block has at most 256 entries along each axis. Dense host buffers remain bounded at 2²² cells per matrix and 2²⁷ total products per contraction. Partial counts are summed before Boolean projection. The CPU checks the keyed result and keeps RDF evidence. The tiles field counts partial products, not hardware dispatches.
+Run `ebo device compute integration/general/dispatch.ebo totals '[true]' metal` or substitute `cpu`, `xla-cpu`, `cuda` or `tpu`. The two products should yield items [3,1] and kinds [2,1]. The XLA targets require JAX with the requested backend. The process stays alive across tiles and products within this call. Shapes repeat through the JIT cache. Each block has at most 256 entries along each axis. Dense host buffers remain bounded at 2²² cells per matrix and 2²⁷ total products per contraction. Partial counts are summed before Boolean projection. The CPU checks the keyed result and keeps RDF evidence. The tiles field counts partial products, not hardware dispatches.
 
 ## Restricting service routes
 
@@ -366,15 +366,15 @@ After committing stock.db at revision 1, run `ebo db patch stock.db 1 - integrat
 
 ## Scheduling keyed actors
 
-Run `ebo actors integration/general/supply.ebo quote 3 integration/general/mail.json`. The scheduler partitions a finite batch by actor key. Each desk computes charges from the same RDF order graph. Replies [28,17,42] follow input order even when the desks run concurrently. Each message supplies a destination and body. The handler receives the prior state and body and returns a record with state and value. Reuse the final states with a new messages array. Unknown recipients or failed handlers abort the batch without publishing partial results. Use 1–16 workers and at most 65,536 messages. Keep source files fixed during loading. This scheduler has no network delivery or implicit side effects.
+Run `ebo app actors integration/general/supply.ebo quote 3 integration/general/mail.json`. The scheduler partitions a finite batch by actor key. Each desk computes charges from the same RDF order graph. Replies [28,17,42] follow input order even when the desks run concurrently. Each message supplies a destination and body. The handler receives the prior state and body and returns a record with state and value. Reuse the final states with a new messages array. Unknown recipients or failed handlers abort the batch without publishing partial results. Use 1–16 workers and at most 65,536 messages. Keep source files fixed during loading. This scheduler has no network delivery or implicit side effects.
 
 ## Native scalar executables
 
-Run `ebo native integration/general/native.ebo ./cost` with a trusted local rustc, then run `./cost`. The scalar example fixes the two counts from the supply join and prints 14. Rebuild if those inputs change. The compiler checks its register proof against source, lowers demanded registers to Rust and tests the resulting executable against the exact interpreter before creating a new output file. Existing paths are never overwritten. This backend covers closed scalar loads, copies, equality, sums and products with checked signed 128-bit intermediates. Graph queries and dynamic inputs stay in the runtime.
+Run `ebo device native integration/general/native.ebo ./cost` with a trusted local rustc, then run `./cost`. The scalar example fixes the two counts from the supply join and prints 14. Rebuild if those inputs change. The compiler checks its register proof against source, lowers demanded registers to Rust and tests the resulting executable against the exact interpreter before creating a new output file. Existing paths are never overwritten. This backend covers closed scalar loads, copies, equality, sums and products with checked signed 128-bit intermediates. Graph queries and dynamic inputs stay in the runtime.
 
 ## Reusing accelerator sessions
 
-Run `ebo compute integration/general/dispatch.ebo totals - xla-cpu < integration/general/products.jsonl`. A dash accepts one argument array per line and flushes one response per call. The process retains the linked program, compiled blocks and selected Metal or XLA worker across calls. Replace the target with `metal`, `cuda` or `tpu` on a host with that backend. Ebo checks every product against CPU and resets per-call counters. Device failure stops the stream. Input lines are limited to 1 MiB. EOF releases the session.
+Run `ebo device compute integration/general/dispatch.ebo totals - xla-cpu < integration/general/products.jsonl`. A dash accepts one argument array per line and flushes one response per call. The process retains the linked program, compiled blocks and selected Metal or XLA worker across calls. Replace the target with `metal`, `cuda` or `tpu` on a host with that backend. Ebo checks every product against CPU and resets per-call counters. Device failure stops the stream. Input lines are limited to 1 MiB. EOF releases the session.
 
 ## Separating tenant storage and recovering shipment work
 

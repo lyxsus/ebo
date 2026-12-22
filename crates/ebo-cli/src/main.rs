@@ -7,6 +7,7 @@ mod binary;
 mod branch;
 mod bundle;
 mod cluster;
+mod commands;
 mod contract;
 mod data;
 mod db;
@@ -42,6 +43,7 @@ mod store;
 mod synthesize;
 mod tools;
 mod ui;
+use commands::Request;
 use ebo_analysis::{Analysis, Database};
 use ebo_syntax::{Diagnostic, Entry};
 use std::{
@@ -54,7 +56,9 @@ use std::{
 #[global_allocator]
 static MEMORY: ebo_runtime::memory::Counted = ebo_runtime::memory::Counted;
 
-const USAGE: &str = "Usage: ebo [--memory-limit SIZE|none] COMMAND ...\n       ebo synthesize FILE DEVICE [--learn BOUND] [JSON_ACTION_IRIS|--rdf]\n       ebo discover FILE DEVICE [--edits | --rounds N | --policy N]\n       ebo process branch FILE LOG REV DEST | process resident FILE LOG | process fulfill FILE LOG BASE --grant KIND KEY TARGET | process start FILE LOG JSON | process schedule FILE ROUNDS LOG... | process inspect FILE LOG | process reply FILE LOG BASE KEY JSON | process cancel FILE LOG BASE\n       ebo io FILE JSON [--grant KIND KEY TARGET ...] [--record LOG | --replay LOG]\n       ebo sparql import DB BASE RDF | sparql update DB BASE FILE | sparql translate FILE | sparql query DB REV FILE [SERVICE_URL ...] | sparql client URL FILE | sparql serve DB REV PORT [--updates TOKEN_FILE]\n       ebo native FILE DEST\n       ebo actors FILE HANDLER WORKERS BATCH\n       ebo dataset read|write DB REV FILE FUNCTION JSON | dataset slice|decide DB REV AXIS TERM FILE FUNCTION JSON\n       ebo dataset watch DB START END FILE FUNCTION WORKERS | dataset follow DB START LIMIT IDLE_MS FILE FUNCTION JSON_STATE\n       ebo dataset replay DB START END FILE FUNCTION | dataset session DB FILE checked|vm | dataset serve DB FILE PORT ACCESS_FILE\n       ebo compute FILE FUNCTION JSON_ARGS|- DEVICE\n       ebo db commit FILE BASE DATA | db show FILE REV | db find FILE AXIS TERM [REV] | db patch FILE BASE DELETE INSERT | db restore FILE BASE REV\n       ebo build FILE OUTPUT | invoke BUNDLE FUNCTION JSON_ARRAY\n       ebo doc FILE [--rdf] | release DIR OUTPUT | publish DIR REGISTRY | coverage FILE | debug FILE FUNCTION JSON_ARRAY | new DIR | std DIR | test [FILE] | repl | bench FILE FUNCTION JSON_ARRAY COUNT\n       ebo limit MS FILE FUNCTION JSON_ARRAY | apply FILE FUNCTION JSON_ARRAY|@FILE [--steps N] | stream FILE FUNCTION JOBS [--replies FILE] [--handlers FILE] [--history record|replay] [--contract FILE] [--read KEY=FILE] [--timeout-ms N] [--cancel-file FILE] | maintain FILE NAME [--verify] | infer FILE NAME | effects FILE ENTRY [--prove-reader]\n       ebo accelerate FILE FUNCTION --device auto|cpu|metal|cuda|tpu|xla-cpu|webgpu [--stablehlo OUTPUT]\n       ebo vm FILE FUNCTION JSON_ARRAY [--trace] | profile FILE FUNCTION JSON_ROWS | state FILE DIR [JSON] | transaction FILE DIR [JSON] | subscribe DIR FROM [--follow] | serve FILE DIR PORT [--users FILE]\n       ebo document FILE | tokenize MODEL TEXT [--chat] | investigate POLICY MODEL FILE QUESTION [--metal] | session [--locked] [--offline] start PROGRAM TARGET SESSION OUT | session inspect IN\n       ebo session [--locked] [--offline] resume PROGRAM IN REPLY OUT --permit CHANNEL | session replay PROGRAM IN\n       ebo session [--locked] [--offline] serve PROGRAM TARGET [--permit CHANNEL ...] [--capacity N] [--model-cache-mib N] [--device cpu|auto|metal]\n       ebo model <export|inspect> [--locked] [--offline] PROGRAM BINDING\n       ebo quantize INPUT.safetensors OUTPUT.safetensors\n       ebo generate PROGRAM CHECKPOINT (JSON_IDS | --prompt TEXT) --steps N [--device cpu|metal] [--kv-cache [--prefill-chunk N]] [--plan] [--no-fusion] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--logits FILE | --trace FILE]\n       ebo chat CHECKPOINT [--program FILE] [--device cpu|metal] [--system TEXT] [--think] [--max-tokens N] [--context N] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--stats]\n       ebo <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       ebo fmt [--check] [--start program|dataset|expression] <file|->\n       ebo add ALIAS [--source SOURCE] [--version RANGE] [--revision REF]\n       ebo fetch [--update] [--registry DIR] [--allow-network] [--locked] [--offline] FILE\n       ebo extract [--format ebo|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] FILE\n       ebo run [--reference] [--explicit|--legacy] [--locked] [--offline] [--json] [--checked] [--device cpu|auto|metal] [--select name] [--model MODEL [--allow-backward ROUTE] | --live-ranker MODEL] [--allow-network] <file>\n       ebo save PROGRAM NAME OUTPUT.trig\n       ebo tensor export PROGRAM OUTPUT NAME ... | tensor inspect FILE | tensor inline FILE NAME | tensor roundtrip FILE OUTPUT\n       ebo skill pack SPEC OUTPUT | skill inspect FILE | skill verify FILE [--expect SHA256] | skill unpack FILE DIR\n       ebo skill witness SOURCE | skill contract BANK [PROBES] | skill run FILE --expect SHA256 --bank BANK --input INPUT [--plan PLAN]\n       ebo skill discover FILE --expect SHA256 --bank BANK [--uses N] [--bytes N] [--output PLAN]\n       ebo skill verify-plan FILE --expect SHA256 --bank BANK --plan PLAN\n       ebo compile FILE\n       ebo verify SOURCE ARTIFACT|- [--run]\n       ebo typecheck --self-hosted [--json] FILE\n       ebo <link|doc|typecheck> [--explicit|--legacy] [--locked] [--offline] [--json] <file>\n       ebo roundtrip [--check] [--profile ebo-data/0.2] <file|->\n       ebo export [--profile ebo-data/0.2] [--format ebo|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       ebo exchange compare PIN TRANSCRIPT PROGRAM\n       ebo exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       ebo store init DIR FILE | store head DIR | store show DIR [REVISION]\n       ebo store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       ebo store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--complete IRI ...] [--shapes FILE] [--verify]\n       ebo neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       ebo neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       ebo neural attention POOL\n       ebo neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       ebo neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       ebo cluster <run|resume> FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]\n       ebo cluster audit FILE DEPLOYMENT | cluster worker\n       ebo proof issue SOURCE | ebo proof verify SOURCE CERTIFICATE|-\n       ebo plan audit FILE PLAN VIEW | plan replay FILE PLAN VIEW SCRIPT [--readable MASK] [--allow-reference]\n       ebo ui play [--locked] [--offline] FILE HISTORY [--permit ID ...]\n       ebo ui [--html] replay [--locked] [--offline] FILE HISTORY [--model MODEL | --live-ranker MODEL [--device cpu|auto|metal]] [KEY_IRI ...]\n       ebo ui [--html] inspect FILE [GRAPH_IRI ...]\n       ebo ui [--html] trace DATA PROGRAM POLICY SCRIPT [--permit ID ...] [--live-ranker MODEL --features PATTERN]\n       ebo lsp";
+/// A command returns this when its arguments fit none of its forms. The
+/// entry point replaces it with that command's own usage.
+const USAGE: &str = "unexpected arguments";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -72,104 +76,118 @@ fn diagnostic(path: &str, analysis: &Analysis, d: &Diagnostic) -> String {
     )
 }
 
-fn run() -> Result<bool, String> {
-    let mut args = env::args().skip(1).collect::<Vec<_>>().into_iter();
-    let mut command = args.next().ok_or(USAGE)?;
-    if command == "--memory-limit" {
-        ebo_runtime::memory::configure(Some(&args.next().ok_or(USAGE)?))?;
-        command = args.next().ok_or(USAGE)?;
-    } else {
-        ebo_runtime::memory::configure(None)?;
-    }
-    if command == "--tensor-cells" {
-        let n = args
-            .next()
-            .ok_or(USAGE)?
-            .parse()
-            .map_err(|_| "invalid tensor budget")?;
-        command = args.next().ok_or(USAGE)?;
-        if command != "run" && command != "branch" {
-            return Err("--tensor-cells supports run and branch".into());
+/// Budgets come before the command, since every command shares them.
+fn budgets(args: &mut Vec<String>) -> Result<(), String> {
+    let mut take = |flag: &str| -> Result<Option<String>, String> {
+        if args.first().is_none_or(|a| a != flag) {
+            return Ok(None);
         }
+        if args.len() < 2 {
+            return Err(format!("{flag} needs a value"));
+        }
+        args.remove(0);
+        Ok(Some(args.remove(0)))
+    };
+    let memory = take("--memory-limit")?;
+    ebo_runtime::memory::configure(memory.as_deref())?;
+    if let Some(n) = take("--tensor-cells")? {
+        let n = n.parse().map_err(|_| "invalid tensor budget")?;
         ebo_runtime::program::set_tensor_cells(n)?;
     }
-    match command.as_str() {
-        "compute" => return accelerate::compute(args.collect()),
-        "native" => return native::run(args.collect()),
-        "actors" => return actors::run(args.collect()),
-        "dataset" => return application::run(args.collect()),
-        "db" => return db::run(args.collect()),
-        "sparql" => return sparql::run(args.collect()),
-        "io" => return provider::run(args.collect()),
-        "process" => return process::run(args.collect()),
-        "discover" => return discover::run(args.collect()),
-        "synthesize" => return synthesize::run(args.collect()),
-        "stream" => return flow::run(args.collect()),
-        "vm" => return profile::vm(args.collect()),
-        "profile" => return profile::run(args.collect()),
-        "subscribe" => return state::subscribe(args.collect()),
-        "state" | "serve" | "transaction" => {
-            return state::run(args.collect(), command == "serve", command == "transaction");
+    Ok(())
+}
+
+fn run() -> Result<bool, String> {
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    budgets(&mut args)?;
+    match commands::parse(args)? {
+        Request::Help(text) => write_stdout(&text),
+        Request::Run(command, args) => {
+            let given = args.clone();
+            execute(command.path, args).map_err(|e| {
+                if e == USAGE {
+                    command.mistake(&given)
+                } else {
+                    e
+                }
+            })
         }
-        "coverage" | "debug" | "std" | "new" | "bench" | "test" | "repl" => {
-            return tools::run(&command, args.collect());
+    }
+}
+
+fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
+    let (group, op) = path.rsplit_once(' ').unwrap_or(("", path));
+    let subcommand = |args: Vec<String>| [vec![op.to_owned()], args].concat();
+    match (group, op) {
+        ("", "new" | "test" | "repl")
+        | ("package", "std")
+        | ("inspect", "coverage" | "debug" | "bench") => tools::run(op, args),
+        ("", "apply") => app::apply(args),
+        ("", "save") => save::run(args),
+        ("", "chat") => generate::chat::run(args),
+        ("", "doc") if args.iter().any(|a| a == "--rdf") => project::doc(args),
+        ("", "add") | ("package", "fetch") => packages::command(op, args),
+        ("", "lsp") if args.is_empty() => ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string()),
+        ("", "lsp") => Err(USAGE.into()),
+        ("db", _) => db::run(subcommand(args)),
+        ("db sparql", _) => sparql::run(subcommand(args)),
+        ("data exchange", _) => exchange::run(subcommand(args)),
+        ("package", "build" | "invoke") => bundle::run(args, op == "build"),
+        ("package", "release") => project::release(args),
+        ("package", "publish") => project::publish(args),
+        ("app", "serve" | "state" | "transaction") => {
+            state::run(args, op == "serve", op == "transaction")
         }
-        "build" | "invoke" => return bundle::run(args.collect(), command == "build"),
-        "maintain" => return maintain::run(args.collect()),
-        "infer" => return infer::run(args.collect()),
-        "effects" => return effects::run(args.collect()),
-        "compare" => return accelerate::compare(args.collect()),
-        "accelerate" => return accelerate::run(args.collect()),
-        "doc" if args.clone().any(|s| s == "--rdf") => return project::doc(args.collect()),
-        "publish" => return project::publish(args.collect()),
-        "release" => return project::release(args.collect()),
-        "limit" => return flow::limit(args.collect()),
-        "apply" => return app::apply(args.collect()),
-        "lsp" if args.next().is_none() => {
-            return ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string());
+        ("app", "subscribe") => state::subscribe(args),
+        ("app", "stream") => flow::run(args),
+        ("app", "actors") => actors::run(args),
+        ("app", "io") => provider::run(args),
+        ("app process", _) => process::run(subcommand(args)),
+        ("app session", _) => session::run(op, args),
+        ("app ui", _) => ui::run(op, args),
+        ("app cluster", _) => cluster::run(subcommand(args)),
+        ("model", "export" | "inspect") => model::run(subcommand(args)),
+        ("model", "generate") => generate::run(args),
+        ("model", "quantize") => generate::quantize(args),
+        ("model", "branch") => branch::run(args),
+        ("model", "document" | "tokenize" | "investigate") => generate::investigate::run(op, args),
+        ("model tensor", _) => binary::run(subcommand(args)),
+        ("model neural", _) => neural::run(subcommand(args)),
+        ("learn", "discover") => discover::run(args),
+        ("learn", "synthesize") => synthesize::run(args),
+        ("learn skill", _) => skill::run(subcommand(args)),
+        ("proof", "issue" | "verify") => proof::run(subcommand(args)),
+        ("proof", "compile") => {
+            let [file] = args.as_slice() else {
+                return Err(USAGE.into());
+            };
+            let source = ebo_code::command::read_source(file)?;
+            write_stdout(&ebo_runtime::compiler::compile(&source)?)
         }
-        "session" => return session::run(args.collect()),
-        "add" | "fetch" => return packages::command(&command, args.collect()),
-        "model" => return model::run(args.collect()),
-        "save" => return save::run(args.collect()),
-        "quantize" => return generate::quantize(args.collect()),
-        "branch" => return branch::run(args.collect()),
-        cmd @ ("document" | "tokenize" | "investigate") => {
-            return generate::investigate::run(cmd, args.collect());
-        }
-        "generate" => return generate::run(args.collect()),
-        "chat" => return generate::chat::run(args.collect()),
-        "skill" => return skill::run(args.collect()),
-        "tensor" => return binary::run(args.collect()),
-        "cluster" => return cluster::run(args.collect()),
-        "proof" => return proof::run(args.collect()),
-        "compile" => {
-            let file = args.next().ok_or(USAGE)?;
-            if args.next().is_some() {
+        ("proof", "verify-code") => {
+            if !matches!(args.len(), 2 | 3) || args.get(2).is_some_and(|f| f != "--run") {
                 return Err(USAGE.into());
             }
-            let source = ebo_code::command::read_source(&file)?;
-            let wire = ebo_runtime::compiler::compile(&source)?;
-            return write_stdout(&wire);
+            write_stdout(&format!("{}\n", ebo_code::command::run(&args)?))
         }
-        "verify" => {
-            let receipt = ebo_code::command::run(&args.collect::<Vec<_>>())?;
-            return write_stdout(&format!("{receipt}\n"));
-        }
-        "plan" => return plan::run(args.collect()),
-        "neural" => return neural::run(args.collect()),
-        "exchange" => return exchange::run(args.collect()),
-        "store" => return store::run(args.collect()),
-        "ui" => return ui::run(args.collect()),
-        "--help" | "-h" => {
-            println!("{USAGE}");
-            return Ok(true);
-        }
-        "check" | "tree" | "symbols" | "lint" | "fmt" | "run" | "link" | "doc" | "typecheck"
-        | "roundtrip" | "export" | "extract" => (),
-        _ => return Err(USAGE.into()),
+        ("proof plan", _) => plan::run(subcommand(args)),
+        ("inspect", "effects") => effects::run(args),
+        ("inspect", "infer") => infer::run(args),
+        ("inspect", "vm") => profile::vm(args),
+        ("inspect", "profile") => profile::run(args),
+        ("inspect", "limit") => flow::limit(args),
+        ("inspect", "maintain") => maintain::run(args),
+        ("device", "compute") => accelerate::compute(args),
+        ("device", "accelerate") => accelerate::run(args),
+        ("device", "compare") => accelerate::compare(args),
+        ("device", "native") => native::run(args),
+        // The rest read one source file.
+        _ => source(op, std::mem::take(&mut args).into_iter()),
     }
-    let data_only = matches!(command.as_str(), "roundtrip" | "export");
+}
+
+fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool, String> {
+    let data_only = matches!(command, "roundtrip" | "export");
     let mut entry = if data_only {
         Entry::Dataset
     } else {
@@ -181,14 +199,19 @@ fn run() -> Result<bool, String> {
     let mut profile = None;
     let mut path = None;
     let mut json = false;
-    let modules = matches!(command.as_str(), "link" | "doc" | "typecheck" | "run");
+    let modules = matches!(command, "link" | "doc" | "check" | "run");
     let mut network = false;
     let mut self_hosted = false;
+    let mut start = false;
+    let mut syntax = false;
+    let mut types = false;
     let mut select = None;
     let mut execution = modules::Execution::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--self-hosted" if command == "typecheck" && !self_hosted => self_hosted = true,
+            "--self-hosted" if command == "check" && !self_hosted => self_hosted = true,
+            "--syntax" if command == "check" && !syntax => syntax = true,
+            "--types" if command == "check" && !types => types = true,
             "--explicit" | "--legacy"
                 if modules && execution.profile == ebo_modules::Profile::Auto =>
             {
@@ -222,19 +245,18 @@ fn run() -> Result<bool, String> {
                         .ok_or(USAGE)?,
                 )
             }
-            "--check" if matches!(command.as_str(), "fmt" | "roundtrip") && !check => check = true,
+            "--check" if matches!(command, "fmt" | "roundtrip") && !check => check = true,
             "--profile" if data_only && profile.is_none() => {
                 profile = Some(args.next().ok_or(USAGE)?)
             }
-            "--format" if matches!(command.as_str(), "export" | "extract") && format.is_none() => {
+            "--format" if matches!(command, "export" | "extract") && format.is_none() => {
                 format = Some(args.next().ok_or(USAGE)?)
             }
-            "--rdf-version"
-                if matches!(command.as_str(), "export" | "extract") && version.is_none() =>
-            {
+            "--rdf-version" if matches!(command, "export" | "extract") && version.is_none() => {
                 version = Some(args.next().ok_or(USAGE)?)
             }
-            "--start" if !data_only && !modules => {
+            "--start" if matches!(command, "check" | "fmt" | "tree" | "symbols") && !start => {
+                start = true;
                 entry = match args.next().as_deref() {
                     Some("program") => Entry::Program,
                     Some("dataset") => Entry::Dataset,
@@ -255,9 +277,9 @@ fn run() -> Result<bool, String> {
         ));
     }
     if network && (execution.offline || execution.locked || command != "run") {
-        return Err("only an unlocked online run may use --allow-network. Use ebo fetch to acquire module bytes".into());
+        return Err("only an unlocked online run may use --allow-network. Use ebo package fetch to acquire module bytes".into());
     }
-    let target = if matches!(command.as_str(), "export" | "extract") {
+    let target = if matches!(command, "export" | "extract") {
         Some(data::target(
             format.as_deref().unwrap_or("ebo"),
             version.as_deref(),
@@ -271,13 +293,19 @@ fn run() -> Result<bool, String> {
     let path = path
         .or_else(|| {
             (matches!(
-                command.as_str(),
-                "run" | "check" | "fmt" | "lint" | "doc" | "typecheck" | "link" | "symbols"
+                command,
+                "run" | "check" | "fmt" | "doc" | "link" | "symbols"
             ) && Path::new("main.ebo").is_file())
             .then(|| "main.ebo".to_owned())
         })
         .ok_or(USAGE)?;
-    if modules && path == "-" {
+    // Imports need a place to start from, so only syntax can be checked in
+    // text without one.
+    syntax |= command == "check" && (path == "-" || entry != Entry::Program);
+    if syntax && (json || types) {
+        return Err("--json and --types need a whole program in a file".into());
+    }
+    if modules && !syntax && path == "-" {
         return Err(format!(
             "{command} requires a source file to scope local reads"
         ));
@@ -317,7 +345,7 @@ fn run() -> Result<bool, String> {
         return Ok(result["ok"] == true);
     }
     let mut db = Database::default();
-    if matches!(command.as_str(), "export" | "extract" | "roundtrip" | "run") {
+    if matches!(command, "export" | "extract" | "roundtrip" | "run") {
         db.set_resource((&path).into(), source, packages::resource(&path)?);
     } else {
         db.set_source(&path, source);
@@ -326,7 +354,7 @@ fn run() -> Result<bool, String> {
     let analysis = db.analyze(Path::new(&path), entry).unwrap();
     let parsed = &analysis.parse;
     let ok = parsed.diagnostics.is_empty();
-    let warnings = if command == "lint" {
+    let warnings = if command == "check" && !syntax {
         analysis.lints()
     } else {
         &[]
@@ -334,7 +362,7 @@ fn run() -> Result<bool, String> {
     for d in parsed.diagnostics.iter().chain(warnings) {
         eprintln!("{}", diagnostic(&path, analysis, d));
     }
-    match command.as_str() {
+    match command {
         "run"
             if ok
                 && select.is_none()
@@ -347,9 +375,12 @@ fn run() -> Result<bool, String> {
         {
             return run::execute(&path, analysis, json, execution.strict);
         }
-        "run" | "link" | "doc" | "typecheck" if ok => {
+        "check" if ok && !syntax => {
+            return modules::check(&path, analysis, json, types, warnings.len(), execution);
+        }
+        "run" | "link" | "doc" if ok => {
             return modules::execute(
-                &command,
+                command,
                 &path,
                 analysis,
                 select.as_deref(),
@@ -379,7 +410,10 @@ fn run() -> Result<bool, String> {
                 println!("{path}:{line}:{col} {}", symbol.name)
             }
         }
-        "check" if ok => println!("{path} parses as {entry:?}"),
+        "check" if ok => println!(
+            "{path} · {} syntax is correct",
+            format!("{entry:?}").to_lowercase()
+        ),
         _ => (),
     }
     Ok(ok)

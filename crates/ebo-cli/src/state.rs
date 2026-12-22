@@ -189,7 +189,7 @@ impl Store {
 }
 pub fn run(args: Vec<String>, serve: bool, multi: bool) -> Result<bool> {
     let [path, dir, rest @ ..] = args.as_slice() else {
-        return Err("expected state FILE DIR [JSON] or serve FILE DIR PORT".into());
+        return Err(crate::USAGE.into());
     };
     let users = match rest {
         [_, flag, file] if serve && flag == "--users" => {
@@ -313,7 +313,7 @@ pub fn run(args: Vec<String>, serve: bool, multi: bool) -> Result<bool> {
 pub fn subscribe(args: Vec<String>) -> Result<bool> {
     use std::io::Write;
     let [dir, from, opts @ ..] = args.as_slice() else {
-        return Err("expected DIR FROM [--follow]".into());
+        return Err(crate::USAGE.into());
     };
     let follow = match opts {
         [] => false,

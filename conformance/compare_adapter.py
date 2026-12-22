@@ -64,7 +64,7 @@ def compare(binary: Path, project: Path, baseline: Path | None = None) -> None:
         def check(expected_code: int) -> dict:
             packet.write_text(json.dumps({"contract": contract, "cases": cases}))
             result = subprocess.run(
-                [binary, "exchange", "compare", PIN, packet, SOURCE],
+                [binary, "data", "exchange", "compare", PIN, packet, SOURCE],
                 check=False,
                 text=True,
                 cwd=work,
@@ -83,7 +83,9 @@ def compare(binary: Path, project: Path, baseline: Path | None = None) -> None:
             graph = Path(work) / "program.ebo"
             # Only the historical receiver expects the original vocabulary.
             # Rewrite IRI prefixes on the pinned portable fixture, never on user RDF.
-            emitted = subprocess.check_output([binary, "exchange", "emit", "portable", SOURCE])
+            emitted = subprocess.check_output(
+                [binary, "data", "exchange", "emit", "portable", SOURCE]
+            )
             prefix = b"<urn:" + links[0] + b":"
             legacy = emitted.replace(b"<urn:ebo:", prefix)
             if legacy.replace(prefix, b"<urn:ebo:") != emitted:
