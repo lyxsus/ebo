@@ -98,7 +98,7 @@ try {
   const search = p.locator('#search input')
   for (const [term, anchor] of [
     ['Float32', 'functions.html#fn-Float32'],
-    ['float32()', 'functions.html#fn-float32'],
+    ['toFloat32()', 'functions.html#fn-toFloat32'],
     ['KV cache', 'transformers.html#what-goes-in-the-kv-cache'],
     ['CPU model', 'playground.html#models'],
   ]) {

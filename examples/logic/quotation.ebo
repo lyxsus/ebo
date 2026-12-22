@@ -16,8 +16,8 @@ tokenInfo(g, id) = {
 pub reconstruct(g) = {
     rows = rowRecords(match(snapshot(g), tokens)).
     parts = map(row => tokenInfo(g, row::fields::id), rows).
-    order = stableIndices(map(p => p::offset, parts)).
-    text = joinText(map(i => parts[i]::spelling, order), "").
+    order = sortOrder(map(p => p::offset, parts)).
+    text = join(map(i => parts[i]::spelling, order), "").
     tree = parseExpression(text).
     require(isomorphic(g, reflect(tree)), tree, message: "Invalid or stale syntax graph")
 }.

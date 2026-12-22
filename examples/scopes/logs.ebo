@@ -7,15 +7,15 @@ result = sum(prices).
 
 # Normalize product names, then archive and verify the input.
 labels = map(row => upper(trim(row[0])), rows).
-heading = joinText(labels, " / ").
-names = splitText(heading, " / ").
-slug = replaceText(lowercase(heading), " / ", "-").
+heading = join(labels, " / ").
+names = split(heading, " / ").
+slug = replace(lower(heading), " / ", "-").
 safeName = std::regex::matchesRegex(slug, "^[a-z-]+$").
 path = std::path::fileName("orders/items.csv").
 format = std::path::extension(path).
 archive = toCsv(rows).
 physicalLines = lines(archive).
-encoded = std::encoding::utf8(archive).
+encoded = std::encoding::toUtf8(archive).
 digest = std::encoding::sha256(encoded).
 restored = std::encoding::fromUtf8(encoded).
 summary = std::json::toJson((name: slug, cents: result)).
@@ -27,4 +27,4 @@ commonTotal = std::math::lcm(prices[0], prices[1]).
 
 feed = std::xml::parseXml("<item sku='tea'>125</item>").
 canonical = std::xml::toXml(feed).
-permutation = std::collections::stableIndices(prices).
+permutation = std::collections::sortOrder(prices).

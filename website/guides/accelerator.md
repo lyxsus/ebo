@@ -40,16 +40,16 @@ Forward scoring needs a model. Returning gradients also needs permission for the
 
 ```ebo
 ...std::prelude.
-{ checkpoint, gradient } = std::diff.
+{ recompute, gradient } = std::diff.
 { tanh, square } = std::math.
 { toList } = std::tensor.
 layer(x) = tanh(square(x) + x).
-block(x) = checkpoint(layer, x).
+block(x) = recompute(layer, x).
 loss(x) = sum(block(block(x))).
 result = toList(gradient(loss, Float64[0.5, -1, 2])).
 ```
 
-Replace `checkpoint(layer, x)` with `layer(x)` and compare the gradient. The first entry is about 1.07209 either way. A checkpoint keeps the boundary value and recomputes internal activations during differentiation. Use a pure module-level function on one tensor. Nested derivatives and batches use the ordinary inner tape. Records and multiple active inputs need an ordinary call. This operation does not save a training session to disk.
+Replace `recompute(layer, x)` with `layer(x)` and compare the gradient. The first entry is about 1.07209 either way. A checkpoint keeps the boundary value and recomputes internal activations during differentiation. Use a pure module-level function on one tensor. Nested derivatives and batches use the ordinary inner tape. Records and multiple active inputs need an ordinary call. This operation does not save a training session to disk.
 
 ## Contract two RDF relations on a device
 

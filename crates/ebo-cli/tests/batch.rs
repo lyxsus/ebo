@@ -260,7 +260,7 @@ fn activation_replay_reduces_peak_and_preserves_gradient() {
 ...std::nn.
 {square}=std::math.
 layer(x)=tanh(square(x)+x).
-step(x,i)=checkpoint(layer,x).
+step(x,i)=recompute(layer,x).
 loss(x)=sum(fold(x,12,step)).
 x=Float64[0.5,-1,2].
 test=toList(gradient(loss,x)).
@@ -268,7 +268,7 @@ test=toList(gradient(loss,x)).
     let saved = run(tmp.path(), code, "cpu");
     let direct = run(
         tmp.path(),
-        &code.replace("checkpoint(layer,x)", "layer(x)"),
+        &code.replace("recompute(layer,x)", "layer(x)"),
         "cpu",
     );
     assert_eq!(saved["values"], direct["values"]);

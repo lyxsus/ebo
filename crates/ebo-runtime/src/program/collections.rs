@@ -29,21 +29,21 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
     use Value::{Graph, List, Record, String as Text};
     match (op, args) {
         ("emptyMap", []) => Ok(Value::Map(Rc::default())),
-        ("mapPut", [Value::Map(m), k, v]) => {
+        ("put", [Value::Map(m), k, v]) => {
             let mut copy = m.clone();
             Rc::make_mut(&mut copy).insert(key(k)?, (k.clone(), v.clone()));
             Ok(Value::Map(copy))
         }
-        ("mapDelete", [Value::Map(m), k]) => {
+        ("drop", [Value::Map(m), k]) => {
             let mut copy = m.clone();
             Rc::make_mut(&mut copy).remove(&key(k)?);
             Ok(Value::Map(copy))
         }
-        ("mapLookup", [Value::Map(m), k]) => Ok(match m.get(&key(k)?) {
+        ("get", [Value::Map(m), k]) => Ok(match m.get(&key(k)?) {
             Some((_, v)) => record([("tag", Text("Some".into())), ("value", v.clone())]),
             None => record([("tag", Text("None".into()))]),
         }),
-        ("mapEntries", [Value::Map(m)]) => Ok(List(
+        ("entries", [Value::Map(m)]) => Ok(List(
             m.values()
                 .map(|(k, v)| record([("key", k.clone()), ("value", v.clone())]))
                 .collect(),

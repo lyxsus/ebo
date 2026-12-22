@@ -270,7 +270,7 @@ def check_routes(binary: Path, root: Path):
                 [
                     f"g{m}=graph {{ {facts} }}.",
                     f"step{m}(s)=union(singleton(a),successors(g{m},s,edge)).",
-                    f"least{m}=least(step{m}).",
+                    f"least{m}=fixpoint(step{m}).",
                     f"all{m}=solve(step{m}(?set)==?set).",
                 ]
             )

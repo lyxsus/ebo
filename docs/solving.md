@@ -233,11 +233,11 @@ observers. General function equivalence is unsupported.
 :: = <urn:routes:>.
 roads = graph { a next b. b next c. c next b. d next d. }.
 step(s) = union(singleton(a), successors(roads, s, next)).
-reachable = least(step).
+reachable = fixpoint(step).
 all = solve(step(?s) == ?s).
 ```
 
-`least` accepts a positive expression over constant RDF sets, its input,
+`fixpoint` accepts a positive expression over constant RDF sets, its input,
 `union` and `successors` on a fixed graph or snapshot. It starts with
 the empty set and records the new nodes and a supporting path per new
 node. The rounds add `a`, `b` and `c`, then stabilize. The disconnected
@@ -290,7 +290,7 @@ roads and the `rdfs7` derivations into the proof for each round.
 The default budget is 65,536 and the maximum is 1,048,576. Finite
 enumeration charges one per candidate. Elimination charges column and
 row work. Specialization charges fixed slots and the affine solver
-charges intersected comparisons. `least` charges rounds including the
+charges intersected comparisons. `fixpoint` charges rounds including the
 final stability check and separately limits work inside them. The
 counter is specific to the chosen method. It is neither wall time nor a
 machine instruction count.
@@ -299,7 +299,7 @@ The kernel bounds a residual to 80 levels and 32,768 expanded nodes,
 numbers to 16,384 bits per numerator and denominator, polynomial
 normalization to degree 32, and elimination to 256 equations and 128
 unknowns. A solver obstacle retains the original goal when one is
-available. An invalid call, a failed reduction or an interrupted `least`
+available. An invalid call, a failed reduction or an interrupted `fixpoint`
 gives a diagnostic. No partial fixed point is published as stable.
 
 See the [independent comparisons](../conformance/README.md#m5-acceptance),

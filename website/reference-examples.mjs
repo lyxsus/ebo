@@ -77,7 +77,7 @@ narrow = sampleToken(scores, 1, 2, 0.5, seed).`,
       `ids = arange(4).
 positions = arange(0, 8, 2).
 width = length(ids).
-samples = float32(ids).
+samples = toFloat32(ids).
 row = reshape(samples, [1, 4]).
 parts = chunk(row, 2).
 swapped = concatLast(parts[1], parts[0]).
@@ -90,7 +90,7 @@ matrix = matmul(heads, weights).
 shifted = addmm(Float32[1, 0], heads, weights).
 mask = softmax(causalMask(matrix)).
 ratios = toList(mask).
-name = cat("layer.", width, ".weight").`,
+name = format("layer.", width, ".weight").`,
     ),
     gates: make(
       'Compare activation functions',
@@ -108,8 +108,8 @@ nearOne = toList(sine * sine + cosine * cosine).`,
     ),
     bytes: make(
       'Pack and reshape bytes',
-      `a = hex("00010203").
-b = base64("AAECAw==").
+      `a = fromHex("00010203").
+b = fromBase64("AAECAw==").
 same = a == b.
 matrixData = tensor("UInt8", [2, 2], a).
 rows = tensor("UInt8", [[0, 1], [2, 3]]).

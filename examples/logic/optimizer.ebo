@@ -55,7 +55,7 @@ ordered(input) = {
     root = require(length(roots) == 1, roots[0]::fields::node, message: "Expected one output").
     output = unique(view(Node, input[root])::index).
     raw = map(row => projectNode(input, row::fields::node), matches).
-    order = stableIndices(map(n => n::index, raw)).
+    order = sortOrder(map(n => n::index, raw)).
     finalIndex = require(output == length(raw) - 1, output, message: "Expected root last").
     require(finalIndex >= 0, map(i => raw[i], order), message: "Empty graph")
 }.

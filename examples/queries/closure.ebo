@@ -13,6 +13,6 @@ edges = pattern(?from, ?to) {
     ?from next ?to.
 }.
 step(seen) = union(singleton(a), successors(view, seen, edges)).
-visits = least(step).
+visits = fixpoint(step).
 capacity = solve((?n in Int) & (?n >= count(visits))).
 # Expect a, b and c with the inferred edge proofs. Capacity starts at 3.

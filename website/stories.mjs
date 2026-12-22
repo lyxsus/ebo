@@ -42,7 +42,7 @@ routes = graph {
     fort boat lighthouse.
 }.
 visit(stops) = union(singleton(town), successors(routes, stops, boat)).
-dayTrips = least(visit).`,
+dayTrips = fixpoint(visit).`,
 
   bakery: `# The baker sells only full boxes.
 guests = 14.

@@ -15,7 +15,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "keyed" => (2, &["space", "snapshot"]),
         "axis" => (2, &["snapshot"]),
         "weighted" => (4, &[]),
-        "lower" => (5, &["optimize"]),
+        "tabulate" => (5, &["optimize"]),
         "incidence" => (4, &[]),
         "contract" | "applyMany" => (3, &["optimize"]),
         "comparePlans" => (3, &["repeats"]),
@@ -205,7 +205,7 @@ impl Engine<'_> {
                 pos.push(Value::String(ty));
                 continue;
             }
-            if (((name == "lower" && i == 4)
+            if (((name == "tabulate" && i == 4)
                 || (name == "weighted" && i == 3)
                 || (matches!(name, "contract" | "comparePlans") && i == 2))
                 && matches!(label, "Boolean" | "Natural" | "Provenance"))
@@ -389,7 +389,7 @@ fn evaluate(name: &str, args: &[Value], opts: &BTreeMap<&str, Value>) -> Checked
             &numbers(a)?,
             &numbers(b)?,
         )?))),
-        ("lower", [Value::Snapshot(view), Value::Pattern(p), r, c, alg]) => {
+        ("tabulate", [Value::Snapshot(view), Value::Pattern(p), r, c, alg]) => {
             let axes = |v| axis(v, None, Some(view.identity()));
             Ok(tensor(Relation::lower(
                 view,

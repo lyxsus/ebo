@@ -4,13 +4,13 @@ heads = config::("num_attention_heads").
 kvHeads = config::("num_key_value_heads").
 dim = config::("head_dim").
 eps = config::("rms_norm_eps").
-param(i, name) = weights::(cat("model.layers.", i, ".", name, ".weight")).
+param(i, name) = weights::(format("model.layers.", i, ".", name, ".weight")).
 project(x, i, name) = x @ transpose(param(i, name), 0, 1).
 norm(x, w) = w * (x * rsqrt(meanLast(x * x) + eps)).
 
 # Rotary angles, shared by every layer and head.
-inv = 1 / (config::("rope_theta") ^ (float32(arange(0, dim, 2)) / dim)).
-freq = reshape(float32(arange(position, position + n, 1)), [n, 1]) * inv.
+inv = 1 / (config::("rope_theta") ^ (toFloat32(arange(0, dim, 2)) / dim)).
+freq = reshape(toFloat32(arange(position, position + n, 1)), [n, 1]) * inv.
 angles = concatLast(freq, freq).
 c = cos(angles).
 s = sin(angles).

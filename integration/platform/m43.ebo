@@ -20,9 +20,9 @@ pub test_patch() = {
 
 pub test_product() = sum([x * y for x in [2,3] for y in [1,2] if x > y]) == 11.
 pub test_map() = {
-    a = mapPut(emptyMap(), ::ada, 4).
-    b = mapPut(a, ::ada, 10).
-    mapLookup(a, ::ada)::value + mapLookup(b, ::ada)::value == 14
+    a = put(emptyMap(), ::ada, 4).
+    b = put(a, ::ada, 10).
+    get(a, ::ada)::value + get(b, ::ada)::value == 14
 }.
 pub test_compact() = {
     delta = compactDelta(directory, graph {}).

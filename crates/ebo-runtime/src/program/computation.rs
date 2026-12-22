@@ -19,7 +19,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "exists" => (2, &[]),
         "require" => (2, &["message"]),
         "encode" | "decode" => (1, &[]),
-        "solve" | "witness" | "least" => (1, &["budget"]),
+        "solve" | "witness" | "fixpoint" => (1, &["budget"]),
         "reduce" | "substitute" | "matrix" | "vec" | "prove" | "max" | "singleton" | "signbit"
         | "GF" | "count" => (1, &[]),
         "at" | "dropRows" | "forall" | "orient" | "simplify" | "union" => (2, &[]),
@@ -560,7 +560,7 @@ impl Engine<'_> {
             "substitute" => self.substitution(env, node, args),
             "solve" | "witness" => self.solve_call(env, node, args, name == "witness"),
             "forall" => self.quantify(env, node, pos),
-            "least" | "successors" | "singleton" | "objects" | "count" => {
+            "fixpoint" | "successors" | "singleton" | "objects" | "count" => {
                 self.set_operation(env, node, name, args)
             }
             "prove" => {

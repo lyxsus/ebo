@@ -14,7 +14,7 @@ submit(key, head) = if(
 ).
 route(path, head) = if(
     matchesRegex(path, "^/depot/[^/]+$"),
-    submit(splitText(path, "/")[2], head),
+    submit(split(path, "/")[2], head),
     http::defaultReply(path, head)
 ).
 pub step(buffer, event, chunk) = {

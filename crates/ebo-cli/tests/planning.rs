@@ -170,7 +170,7 @@ fn independent_views_and_different_hidden_keys_are_not_interchangeable() {
     for (s, why) in [
         ("c=L @ R.", "snapshot mismatch"),
         (
-            "p=pattern(?x,?y) { ?x { r ?i }. ?j { s ?y }. }. c=lower(a,p,[x],[y],Natural).",
+            "p=pattern(?x,?y) { ?x { r ?i }. ?j { s ?y }. }. c=tabulate(a,p,[x],[y],Natural).",
             "one shared hidden key",
         ),
     ] {

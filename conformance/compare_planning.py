@@ -98,8 +98,8 @@ def rdf_paths(binary: Path, root: Path):
             [
                 f"p{i}=pattern(?x,?y) {{ {right} {left} }}.",
                 f"q{i}=match(ctx,p{i}).",
-                f"r{i}=lower(ctx,p{i},rows,cols,Provenance).",
-                f"b{i}=lower(ctx,p{i},rows,cols,Boolean,optimize:false).",
+                f"r{i}=tabulate(ctx,p{i},rows,cols,Provenance).",
+                f"b{i}=tabulate(ctx,p{i},rows,cols,Boolean,optimize:false).",
             ]
         )
     values = run(binary, root, lines)

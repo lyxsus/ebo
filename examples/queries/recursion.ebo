@@ -2,6 +2,6 @@
 :: = <https://example.org/routes/>.
 roads = graph { a next b. b next c. c next b. d next d. }.
 step(nodes) = union(singleton(a), successors(roads, nodes, next)).
-reachable = least(step).
+reachable = fixpoint(step).
 solve(step(?nodes) == ?nodes).
-# Expect least(step) = {a,b,c}. The unrestricted equality also admits {a,b,c,d}.
+# Expect fixpoint(step) = {a,b,c}. The unrestricted equality also admits {a,b,c,d}.

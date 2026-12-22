@@ -18,9 +18,9 @@ bad() = reject("400 Bad Request").
 tooLarge() = reject("431 Request Header Fields Too Large").
 
 encodeAs(reply, head, mime) = {
-    body = utf8(reply::body).
+    body = toUtf8(reply::body).
     size = std::json::toJson(byteLength(body)).
-    headers = utf8(
+    headers = toUtf8(
         concat(
             "HTTP/1.1 ",
             reply::status,
@@ -59,7 +59,7 @@ route(path) = if(
 ).
 
 dispatch(line) = {
-    parts = splitText(line, " ").
+    parts = split(line, " ").
     if(
         matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+ /[A-Za-z0-9/._~-]* HTTP/1[.]1$"),
         if(
@@ -82,8 +82,8 @@ validHost(line, parts) = if(
 ).
 
 field(state, line) = {
-    parts = splitText(line, ":").
-    name = lowercase(parts[0]).
+    parts = split(line, ":").
+    name = lower(parts[0]).
     if(
         matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+:[\\t -~]*$"),
         if(
@@ -124,8 +124,8 @@ request(rows) = {
 completeRequest(rows) = if(length(rows) > 33, tooLarge(), request(rows)).
 
 frame(text) = {
-    parts = splitText(text, delimiter).
-    size = byteLength(utf8(text)).
+    parts = split(text, delimiter).
+    size = byteLength(toUtf8(text)).
     if(
         size > limit,
         tooLarge(),
@@ -137,7 +137,7 @@ frame(text) = {
                 if(size == limit, tooLarge(), (op: "read", value: text)),
                 if(
                     length(parts) == 2,
-                    if(parts[1] == "", completeRequest(splitText(parts[0], crlf)), bad()),
+                    if(parts[1] == "", completeRequest(split(parts[0], crlf)), bad()),
                     bad()
                 )
             )
@@ -164,12 +164,12 @@ advance(buffer, event, chunk) = if(
 # Suppress the entity on HEAD even if the rest of the message is malformed.
 pub receive(buffer, event, chunk) = {
     next = advance(buffer, event, chunk).
-    prefix = toHex(utf8("HEAD ")).
+    prefix = toHex(toUtf8("HEAD ")).
     if(
         next::op == "respond",
         encode(
             next,
-            matchesRegex(toHex(concat(utf8(buffer), chunk)), concat("^", prefix))
+            matchesRegex(toHex(concat(toUtf8(buffer), chunk)), concat("^", prefix))
         ),
         next
     )
@@ -181,8 +181,8 @@ pub step(buffer, event, chunk) = {
 }.
 
 pub test_fragments() = {
-    firstPart = step("", "bytes", utf8("GET / HTTP/1.1\r\nHost: localhost\r\n\r")).
-    reply = step(firstPart::value, "bytes", utf8("\n")).
+    firstPart = step("", "bytes", toUtf8("GET / HTTP/1.1\r\nHost: localhost\r\n\r")).
+    reply = step(firstPart::value, "bytes", toUtf8("\n")).
     fromUtf8(reply::value) == "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 16\r\nConnection: close\r\n\r\nHello from Ebo!\n"
 }.
 pub test_disconnect() = step("", "eof", hex"")::op == "close".

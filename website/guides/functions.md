@@ -36,15 +36,15 @@ The blue `Snapshot` and `Pattern` labels you may see after pressing **Edit** are
 - `graph`, `pattern`, `src::` and `pub` are language forms. The [imports and exports guide](modules.html) also covers older programs.
 - A function may require a particular graph, model or host. See [playground settings](playground.html#settings-help) when a program works only in a specific mode.
 
-## When a capital letter changes the result
+## Convert one number or a whole list
 
-[`Float32(n)`](#fn-Float32) converts one number. [`float32(xs)`](#fn-float32) converts a numerical list or a tensor to a Float32 tensor. The capitalized name also appears as a type, as in `Float32[1, 2]`. Try giving both calls the same large integer.
+[`Float32(n)`](#fn-Float32) converts one number. [`toFloat32(xs)`](#fn-toFloat32) converts a numerical list or a tensor to a Float32 tensor. `Float32` also appears as a type, as in `Float32[1, 2]`. Try giving both calls the same large integer.
 
 ```ebo
-{ Float32, float32, toList, shapeOf } = std::nn.
+{ Float32, toFloat32, toList, shapeOf } = std::nn.
 n = 16777217.
 one = Float32(n).
-row = float32([n, 2]).
+row = toFloat32([n, 2]).
 values = toList(row).
 dimensions = shapeOf(row).
 ```

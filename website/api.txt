@@ -1,15 +1,16 @@
 # Text and portable data | std
 trim(text) → String | Remove leading and trailing Unicode whitespace. | scopes/logs
 upper(text) → String | Apply Unicode uppercase conversion. | scopes/logs
-lowercase(text) → String | Apply Unicode lowercase conversion. | scopes/logs
+lower(text) → String | Apply Unicode lowercase conversion. | scopes/logs
 words(text) → List | Split at Unicode whitespace. | scopes/logs
 lines(text) → List | Split LF and CRLF lines. | scopes/logs
-splitText(text, separator) → List | Split at a nonempty literal separator. | scopes/logs
-joinText(items, separator) → String | Join a list of strings. | scopes/logs
-replaceText(text, before, after) → String | Replace literal occurrences. | scopes/logs
+split(text, separator) / split(stream, key) → List or stream | Split text at a nonempty literal separator, or derive a repeatable random substream for one key. | scopes/logs
+join(items, separator) → String | Join a list of strings. | scopes/logs
+replace(text, before, after) → String | Replace literal occurrences. | scopes/logs
+format(…pieces) → String | Join one or more text and integer pieces. Useful for building a checkpoint key from a layer number. | heads
 parseInt(text) → Int | Parse a signed base-ten integer. | scopes/logs
 codepoints(text) → List | Read Unicode scalar values as integers. | scopes/logs
-utf8(text) → Bytes | Encode Unicode text into UTF-8 bytes. | scopes/logs
+toUtf8(text) → Bytes | Encode Unicode text into UTF-8 bytes. | scopes/logs
 fromUtf8(bytes) → String | Decode UTF-8 and reject malformed inputs. | scopes/logs
 sha256(bytes) → String | Return the hexadecimal SHA-256 digest. | scopes/logs
 matchesRegex(text, pattern) → Bool | Check whether a Rust regular expression matches any substring. | scopes/logs
@@ -17,7 +18,7 @@ parseJson(text) → Value | Decode portable JSON values. Fractions and null requ
 toJson(value) → String | Encode integer, boolean, string, record and list values. | scopes/logs
 parseXml(text) → Record | Read a UTF-8 element into name, attributes and ordered children. External entities and DTDs are rejected. | scopes/logs
 toXml(element) → String | Serialize the XML element tree with escaped text and attributes. | scopes/logs
-stableIndices(keys) → List | Return a stable sorting permutation for integer or string keys. | scopes/logs
+sortOrder(keys) → List | Return a stable sorting permutation for integer or string keys. | scopes/logs
 parseCsv(text) → List | Read equal-width rows as strings including the first row. | scopes/logs
 toCsv(rows) → String | Write quoted CSV rows with LF terminators. | scopes/logs
 gcd(a, b) → Int | Greatest common divisor of signed integers. | scopes/logs
@@ -26,10 +27,10 @@ fileName(path) → String | Read the final component of a slash-separated path w
 extension(path) → String | Read a filename extension or the empty string without accessing files. | scopes/logs
 # Graphs and patterns | patterns
 emptyMap() → Map | Start a persistent RDF-keyed map. | scopes/directory
-mapPut(map, key, value) → Map | Replace one key in a new version. | scopes/directory
-mapDelete(map, key) → Map | Drop a key and retain the original map. | scopes/directory
-mapLookup(map, key) → Record | Look up one key as Some or None. | scopes/directory
-mapEntries(map) → List | Return all entries in RDF key order. | scopes/directory
+put(map, key, value) → Map | Replace one key in a new version. | scopes/directory
+drop(map, key) → Map | Drop a key and retain the original map. | scopes/directory
+get(map, key) → Record | Look up one key as Some or None. | scopes/directory
+entries(map) → List | Return all entries in RDF key order. | scopes/directory
 compactDelta(before, after) → Record | Keep changed default graph triples and membership digests. | scopes/directory
 rowRecords(rows) → List | Expose each answer as fields and a witness count in key order. | scopes/directory
 materializeCounts(watch, predicate) → Graph | Emit a derived graph of distinct answer counts grouped by one IRI. | scopes/active
@@ -118,7 +119,7 @@ mean(items) → number | Compute an arithmetic mean over a nonempty list. This g
 singleton(value) → set | Make a set containing just this value. Use it to seed a reachability calculation. | queries/recursion
 union(left, right) → set | Combine two sets without counting repeated members twice. | queries/recursion
 successors(data, nodes, edges) → set | Follow one step from a set of nodes, using a predicate on a graph or a supported two-column edge pattern on a view. | queries/closure
-least(step) → fixed point | Start from the empty set and apply a supported monotone step until stable. A disconnected loop cannot start its own reachability proof. | queries/recursion
+fixpoint(step) → fixed point | Start from the empty set and apply a supported monotone step until stable. A disconnected loop cannot start its own reachability proof. | queries/recursion
 # Reduction and solving | solving
 reduce(expression, …bindings) → value or residual | Supply known values by name and simplify. Use price: 7 to fill ?price. Unbound inputs can remain visible. | math/reduction
 substitute(expression, …bindings) → expression | Replace free slots simultaneously without capturing names bound inside the expression. Use this to rewire an open calculation. | math/binders
@@ -178,7 +179,7 @@ inverse(matrix) → matrix | Invert a supported nonsingular square matrix. A rev
 inner(left, right) → scalar | Form an inner product, conjugating the first argument for complex vectors. | math/adjoint
 pullback(matrix, cotangent) → vector | Transport an output cotangent back to input coordinates using the adjoint. | math/adjoint
 linearAlgebra(precision) → namespace | Get a namespace with precision-specific norm and add operations. Use Float32 or Float64. | names/overview
-Float32(number) → floating point | Round one scalar to single precision. Nearby large numbers may become indistinguishable. For a list or tensor, use lowercase float32. | neural/rounding
+Float32(number) → floating point | Round one scalar to single precision. Nearby large numbers may become indistinguishable. For a list or tensor, use toFloat32. | neural/rounding
 Float64(number) → floating point | Convert to double precision. Exact rational values need not be exactly representable. | axes
 signbit(number) → Bool | Inspect the sign, including the difference between positive and negative zero. | compiler/laws
 # Axes and contractions | planning
@@ -193,15 +194,15 @@ checkDot(left, right, precision) → comparison | Compare a floating-point candi
 weighted(rows, columns, cells, algebra) → relation | Build a two-axis table from rectangular cells and a declared algebra, such as Natural for counts. | axes
 incidence(view, predicate, rows, columns) → relation | Mark which subject–object pairs have the specified predicate in the view. Row and column keys specify the order. | math/contraction
 contract(left, right, algebra) → relation | Combine tables along a shared axis using Boolean existence, Natural counts or Provenance. Set optimize: false to request the reference path. | math/contraction
-lower(view, pattern, rows, columns, algebra) → relation | Translate a supported two-edge query into a keyed contraction. The hidden shared variable connects the two edges. | math/contraction
+tabulate(view, pattern, rows, columns, algebra) → relation | Translate a supported two-edge query into a keyed contraction. The hidden shared variable connects the two edges. | math/contraction
 rowSums(table) → counts | Sum entries in each row. A paper matching two topics contributes to both columns. | math/contraction
 anyOver(keys, table) → relation | Test whether a row reaches any selected column. Use it before counting when several columns can describe one item. | math/contraction
 asNat(relation) → relation | Convert Boolean membership to zero or one so the next operation counts distinct present entries. | math/contraction
 applyMany(left, right, vectors) → execution report | Apply a pair of linear maps to a batch. Reusing a product can pay off for multiple vectors. | compiler/placement
 comparePlans(left, right, algebra) → comparison | Evaluate legal implementations against the reference. Choose repeats: for timing samples. Measurements vary by host. | compiler/plans
 # Bytes and dense tensors | binary
-hex(text) → Bytes | Decode a hexadecimal string into bytes. An adjacent hex string literal is also available. | bytes
-base64(text) → Bytes | Decode a Base64 string. The result has no element type or dimensions until you interpret it. | bytes
+fromHex(text) → Bytes | Decode a hexadecimal string into bytes. An adjacent hex string literal is also available. | bytes
+fromBase64(text) → Bytes | Decode a Base64 string. The result has no element type or dimensions until you interpret it. | bytes
 toHex(bytes) → String | Encode bytes as hexadecimal text. Useful for inspecting a packed tensor. | bytes
 toBase64(bytes) → String | Encode bytes for compact inline text. Keep the dtype and shape if you need to reconstruct a tensor. | bytes
 tensor(dtype, items) / tensor(dtype, shape, data) → Tensor | Infer dimensions from nested values or supply a shape and matching data. Use a string such as "UInt8" for the element type. | bytes
@@ -279,10 +280,9 @@ tableBytes(table) → Bytes | Read the packed record bytes. Keep the domain and 
 discoverGather(bank, actions) → Tensor | Compose a sequence of indexed selections into a single route. Repeating an index can discard information and is allowed. | binary/routes
 # Dense models | transformers
 length(value) → Int | Count the items in a list or read the first dimension of a tensor. A scalar has no first dimension. | heads
-cat(…pieces) → String | Join one or more text and integer pieces. Useful for building a checkpoint key from a layer number. | heads
 arange(end) / arange(start, end, step) → List | Generate increasing nonnegative integer positions up to but excluding end. The step must be positive. | heads
 fold(initial, steps, update) → value | Repeatedly call update with the previous value and a zero-based index. Zero steps returns initial. The limit is 4,096 steps. | transformers/greedy
-float32(value) → Tensor | Convert a numerical list or tensor to a Float32 tensor. For one scalar, use capitalized Float32. | heads
+toFloat32(value) → Tensor | Convert a numerical list or tensor to a Float32 tensor. For one scalar, use capitalized Float32. | heads
 matmul(left, right) → Tensor | Multiply the last two axes as matrices and broadcast any leading axes. The dense form of @. | heads
 addmm(bias, input, weights) → Tensor | Add a broadcast bias to a matrix product. Dense layer weights here have input rows and output columns. | heads
 chunk(tensor, parts) → List | Split the final axis into equal sections. That axis must divide evenly by the positive part count. | heads
@@ -322,7 +322,6 @@ minimum(snapshot, pattern) / minimum(snapshot, pattern, partitions) → member |
 take(value, count) → List | Read a bounded prefix in logical order. | roster
 position(rows, key) → Int | Find a key’s zero-based rank in logical order. | roster
 random(seed) → stream | Start a reproducible stream with an unsigned seed. | training/keys
-split(stream, key) → stream | Derive a repeatable substream for one key. | training/keys
 normal(stream, axes) → Tensor | Draw normal samples addressed by their coordinates. | training/keys
 shuffle(stream, items) → List | Permute items reproducibly with a fixed stream. | roster
 bernoulli(stream, probability, axes) → Tensor | Draw a mask of zeroes and ones at the given success probability. | roster
@@ -347,7 +346,7 @@ refine(law, predicate, value) → Record | Check a value and return an IRI-label
 checkRefinement(law, predicate, witness) → Value | Replay the refinement before returning its subject. | scopes/variants
 variant(schema, tag, value) → Record | Check a payload against the named alternative in a record of types and return its tag and value. | scopes/variants
 caseOf(schema, value, handlers) → Value | Check the tag and payload and dispatch to one handler. The handler record must cover exactly the schema labels. | scopes/variants
-checkpoint(f, x) → Tensor | Recompute a pure module-level tensor function during the first derivative to release its intermediate activations. Nested derivatives use the ordinary tape. | training/checkpoint
+recompute(f, x) → Tensor | Recompute a pure module-level tensor function during the first derivative to release its intermediate activations. Nested derivatives use the ordinary tape. | training/checkpoint
 batchMean(loss, parameters, rows) → scalar | Average a row-separable loss using chunkSize: rows at a time. A short final chunk contributes in proportion to its size. | training/batched
 
 # Differentiation | autodiff

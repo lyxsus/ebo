@@ -59,7 +59,7 @@ export function find(pages, raw) {
         const index = body.indexOf(q)
         if (index >= 0) score += 3
         if (h === q) score += 55
-        // Float32(n) and float32(xs) have different inputs and results.
+        // Float32(n) and toFloat32(xs) have different inputs and results.
         // Keep forgiving matches, but respect an exact spelling first.
         if (heading === spelling) score += 12
         if (exact) score += 175

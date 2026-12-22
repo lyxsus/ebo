@@ -3,6 +3,7 @@
 # bind the exported decoder to an immutable local SafeTensors resource.
 ...std::prelude.
 ...std::nn.
+{ format } = std::text.
 
 pub decoder(w, cfg) = {
     heads = cfg::("num_attention_heads").
@@ -10,22 +11,22 @@ pub decoder(w, cfg) = {
     dim = cfg::("head_dim").
     eps = cfg::("rms_norm_eps").
     layers = cfg::("num_hidden_layers").
-    path(i, name) = cat("model.layers.", i, ".", name).
-    param(i, name) = w::(cat(path(i, name), ".weight")).
+    path(i, name) = format("model.layers.", i, ".", name).
+    param(i, name) = w::(format(path(i, name), ".weight")).
     packed(name) = quantizedWeight(
-        w::(cat(name, ".weight")),
-        w::(cat(name, ".scales")),
-        offsets: w::(cat(name, ".biases")),
+        w::(format(name, ".weight")),
+        w::(format(name, ".scales")),
+        offsets: w::(format(name, ".biases")),
         groupSize: 64
     ).
     embedding = packed("model.embed_tokens").
     dense(x, i, name) = linear(x, packed(path(i, name))).
-    norm(x, weight) = float32(weight) * (x * rsqrt(meanLast(x * x) + eps)).
-    inv = 1 / (cfg::("rope_theta") ^ (float32(arange(0, dim, 2)) / dim)).
+    norm(x, weight) = toFloat32(weight) * (x * rsqrt(meanLast(x * x) + eps)).
+    inv = 1 / (cfg::("rope_theta") ^ (toFloat32(arange(0, dim, 2)) / dim)).
     rotate(parts) = concatLast(-parts[1], parts[0]).
     expand(x) = repeatAxis(x, heads / kvHeads, 0).
     attend(q, k, v) = softmax(
-        causalMask((q @ transpose(expand(k), 1, 2)) * rsqrt(float32([dim])))
+        causalMask((q @ transpose(expand(k), 1, 2)) * rsqrt(toFloat32([dim])))
     ) @ expand(v).
     mlp(x, i) = dense(
         silu(dense(x, i, "mlp.gate_proj")) * dense(x, i, "mlp.up_proj"),
@@ -37,7 +38,7 @@ pub decoder(w, cfg) = {
     # p supplies an optional final-layer query/value adapter.
     sequence(ids, start, cached) = {
         n = length(ids).
-        freq = reshape(float32(arange(start, start + n, 1)), [n, 1]) * inv.
+        freq = reshape(toFloat32(arange(start, start + n, 1)), [n, 1]) * inv.
         angles = concatLast(freq, freq).
         c = cos(angles).
         s = sin(angles).

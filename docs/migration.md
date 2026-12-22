@@ -42,3 +42,25 @@ history. Keep the old journal for provenance and receipts.
 Ebo does not rewrite user RDF identifiers. An IRI in an old vocabulary
 continues to identify its original term. The [pinned TransDisco comparison](checked-discovery.md#compare-a-pinned-operation-with-transdisco)
 has an explicit, fixture-only translation for its historical baseline.
+
+## Renamed functions
+
+These functions have new names. The old names no longer resolve, so update
+programs that call them. Arguments and results are unchanged.
+
+| Old | New | Namespace |
+| --- | --- | --- |
+| `splitText`, `joinText`, `replaceText` | `split`, `join`, `replace` | `std::text` |
+| `lowercase` | `lower` | `std::text` |
+| `cat` | `format` | `std::text`, moved from `std::nn` |
+| `lower` | `tabulate` | `std::tensor` |
+| `mapPut`, `mapLookup`, `mapDelete`, `mapEntries` | `put`, `get`, `drop`, `entries` | `std::collections` |
+| `stableIndices` | `sortOrder` | `std::collections` |
+| `least` | `fixpoint` | `std::math` |
+| `float32` | `toFloat32` | `std::nn` |
+| `hex`, `base64` | `fromHex`, `fromBase64` | `std::binary` |
+| `utf8` | `toUtf8` | `std::encoding` |
+| `checkpoint` | `recompute` | `std::diff`, `std::nn` |
+
+`split` accepts text with a separator, or a random stream with a key. The
+literals `hex"ff"` and `base64"/w=="` keep their spelling.

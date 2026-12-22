@@ -4,7 +4,7 @@
 live = src::"../queries/live.ebo".
 math = src::"../math/contraction.ebo".
 
-features(g) = lower(g, math::onTopic, math::reviewers, math::topics, Natural).
+features(g) = tabulate(g, math::onTopic, math::reviewers, math::topics, Natural).
 watches = [live::before, live::middle, live::after].
 tables = map(features, [live::ctx, live::once, live::twice]).
 # Bo's [graphs, logic] row changes [1,2] -> [1,1] -> [0,1].

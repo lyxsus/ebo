@@ -67,7 +67,7 @@ ordinary Ebo modules, including direct SafeTensors imports.
   For grouped-query attention the Qwen3 example spells out the same steps
   with `repeatAxis` for the smaller key and value head sets.
 * Dense operations compute in FP32. Numeric inputs can use Float16,
-  BFloat16, Float32 or Float64. Explicit `float32` converts integer
+  BFloat16, Float32 or Float64. Explicit `toFloat32` converts integer
   vectors and tensors. Empty feature axes and nonfinite arithmetic outputs fail. The causal mask
   uses negative infinity above the diagonal before softmax.
   The reference path recomputes the full prefix. Use short sequences
@@ -242,7 +242,7 @@ Only use trusted programs and checkpoints. There is no resource sandbox.
 ## Change the architecture
 
 The host binds `tokens`, `config` and `weights`. A lookup such as
-`weights::(cat("h.", i, ".ln_1.weight"))` selects a checkpoint tensor.
+`weights::(format("h.", i, ".ln_1.weight"))` selects a checkpoint tensor.
 Global expressions are computed once per forward pass. Functions take
 positional arguments by value. `fold(x, n, f)` applies `f(x, i)` for
 zero-based indices up to n exclusive. The program chooses the layer count,

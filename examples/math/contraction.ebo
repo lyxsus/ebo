@@ -17,8 +17,8 @@ distinct = asNat(A) @ asNat(anyOver(topics, T)).
 # Ask the compiler to discover the shared axis from a pattern.
 pub onTopic = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
 observed = match(ctx, onTopic).
-lowered = lower(ctx, onTopic, reviewers, topics, Natural).
-explained = lower(ctx, onTopic, reviewers, topics, Provenance).
+lowered = tabulate(ctx, onTopic, reviewers, topics, Natural).
+explained = tabulate(ctx, onTopic, reviewers, topics, Provenance).
 counts = rowSums(paths).
 sameCounts = lowered == paths.
 # The lowered path counts agree. The explanation retains all nine works/topics.

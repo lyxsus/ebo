@@ -193,6 +193,10 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        // `split` divides text at a separator or a stream by key.
+        if name == "split" && matches!(xs.first(), Some(Value::String(_))) {
+            return super::portable::apply(name, &xs).map_err(|e| self.error(env, node, "K001", e));
+        }
         apply(name, &xs).map_err(|e| self.error(env, node, "O002", e))
     }
 }

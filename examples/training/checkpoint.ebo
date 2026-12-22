@@ -3,7 +3,7 @@
 { square } = std::math.
 { hvp } = std::diff.
 layer(x) = tanh(square(x) + x).
-block(x) = checkpoint(layer, x).
+block(x) = recompute(layer, x).
 loss(x) = sum(block(block(x))).
 direct(x) = sum(layer(layer(x))).
 x = Float64[0.5, -1, 2].

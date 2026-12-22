@@ -455,14 +455,14 @@ impl Checker<'_> {
                     "snapshot" | "materialize" | "remove" | "add" | "canonicalize" => "Snapshot",
                     "encode" => "Graph",
                     "sampleToken" | "argmax" | "length" => "Int",
-                    "cat" => "String",
+                    "format" => "String",
                     "arange" | "chunk" => "List",
                     "matmul" | "gelu" | "geluNew" | "silu" | "layerNorm" | "rmsNorm"
                     | "int8Linear" | "cachedAttention" | "causalAttention" | "rope"
-                    | "causalMask" | "softmax" | "float32" | "addmm" | "concatLast"
+                    | "causalMask" | "softmax" | "toFloat32" | "addmm" | "concatLast"
                     | "repeatAxis" | "meanLast" | "sin" | "cos" | "rsqrt" | "tensor"
                     | "binaryResource" | "reshape" => "DenseTensor",
-                    "base64" | "hex" | "tensorBytes" => "Bytes",
+                    "fromBase64" | "fromHex" | "tensorBytes" => "Bytes",
                     "toHex" | "toBase64" | "dtype" => "String",
                     "shapeOf" => UNKNOWN,
                     "byteLength" => "Int",
@@ -559,11 +559,11 @@ impl Checker<'_> {
                         Some(domain) if self.primitive(m, &domain, args).is_some() => "Claim",
                         _ => UNKNOWN,
                     },
-                    "least" | "successors" | "union" | "singleton" | "objects" => "Set",
+                    "fixpoint" | "successors" | "union" | "singleton" | "objects" => "Set",
                     "matrix" | "inverse" | "dropRows" => "Matrix",
                     "axis" | "keys" | "columnKeys" => "Axis",
                     "keyed" => "Keyed",
-                    "lower" | "incidence" | "weighted" | "contract" | "comparePlans"
+                    "tabulate" | "incidence" | "weighted" | "contract" | "comparePlans"
                     | "anyOver" | "asNat" => "Tensor",
                     "applyMany" => "Placement",
                     "frame" | "scoreFrame" | "featureGradients" | "parameterGradients" => "Frame",
@@ -619,7 +619,12 @@ impl Checker<'_> {
                     "sgd" | "adamw" | "restoreTraining" => "Optimizer",
                     "trainingCheckpoint" => "Bytes",
                     "crossEntropy" => "Float",
-                    "random" | "split" => "Stream",
+                    "random" => "Stream",
+                    "split" => match n.children().nth(1).map(|a| self.kind(m, &a, args)) {
+                        Some("Stream") => "Stream",
+                        Some("String") => "List",
+                        _ => UNKNOWN,
+                    },
                     "axesOf" | "shuffle" | "ordered" | "take" | "orderCapabilities" => "List",
                     "storageSlot" | "position" => "Int",
                     "reduceSum" => "Float",
@@ -1159,8 +1164,8 @@ impl Checker<'_> {
                     Some("Int")
                 }
                 (
-                    "solve" | "witness" | "least" | "discover" | "discoverQuery" | "discoverPool"
-                    | "discoverChoice" | "discoverTop",
+                    "solve" | "witness" | "fixpoint" | "discover" | "discoverQuery"
+                    | "discoverPool" | "discoverChoice" | "discoverTop",
                     "budget",
                 ) => Some("Int"),
                 _ => None,
@@ -1304,7 +1309,8 @@ impl Checker<'_> {
             "uniform" if pos.len() == 2 => &[&["Stream"], &["List"]],
             "normal" => &[&["Stream"], &["List"]],
             "random" => &[&["Int"]],
-            "bernoulli" | "shuffle" | "split" => &[&["Stream"]],
+            "bernoulli" | "shuffle" => &[&["Stream"]],
+            "split" => &[&["Stream", "String"]],
             "axesOf" => &[&["DenseTensor", "FeatureCells", "List", "KeyedMap"]],
             "present" | "fill" | "completeRows" | "featureChanges" | "cellEvidence" => {
                 &[&["FeatureCells", "DenseTensor"]]
@@ -1329,7 +1335,7 @@ impl Checker<'_> {
                 &[&["DenseTensor"], &["DenseTensor"], &["DenseTensor"]]
             }
             "byteLength" | "slice" | "toList" => &[&["DenseTensor", "Bytes"]],
-            "base64" | "hex" | "tensor" => &[&["String"]],
+            "fromBase64" | "fromHex" | "tensor" => &[&["String"]],
             "toHex" | "toBase64" => &[&["Bytes"]],
             "scatterAdd" => &[&["List", "DenseTensor"], &["List", "DenseTensor"]],
             "shard" => &[&["List"], &["List"]],

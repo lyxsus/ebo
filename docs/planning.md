@@ -36,10 +36,10 @@ The compiler can discover the private axis from the pattern.
 ```text
 onTopic = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
 observed = match(ctx, onTopic).
-explained = lower(ctx, onTopic, reviewers, topics, Provenance).
+explained = tabulate(ctx, onTopic, reviewers, topics, Provenance).
 ```
 
-The public columns set the row and column order. `lower` takes an explicit
+The public columns set the row and column order. `tabulate` takes an explicit
 slice of those two domains. It reuses the incremental query compiler's slot
 allocation and accepts two positive, unannotated edges with one common private
 slot. It discovers possible middle terms from the first edge and orients both

@@ -57,7 +57,7 @@ the view. In-memory hosts supply bytes directly through `Source::binary`.
 
 | Form | Meaning |
 | --- | --- |
-| `Bytes`, also spelled `Buffer` | Immutable bytes. Construct with `hex"ff00"`, `base64"/wA="` or their one-string call forms. Convert with `toHex` and `toBase64`. |
+| `Bytes`, also spelled `Buffer` | Immutable bytes. Construct with `hex"ff00"`, `base64"/wA="` or call `fromHex` or `fromBase64` on a string. Convert with `toHex` and `toBase64`. |
 | `Tensor` | A dense tensor of any rank. `tensor("Int8", [], hex"ff")` is a scalar. |
 | `x: Int3[2,2] = rows.` | Validate exact dimensions, range and rectangularity or interpret an exact-length buffer. An existing tensor must match exactly. Earlier parameters can supply dimensions. |
 | `Int3[[1,2],[-4,3]]` | Infer shape from the literal. In a value position the brackets contain elements. In a contract they contain dimensions. A local binding shadows the constructor. |

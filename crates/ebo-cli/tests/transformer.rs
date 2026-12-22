@@ -263,7 +263,7 @@ fn prompt_chunks_preserve_absolute_positions_full_logits_and_sampling_state() {
     n=length(tokens).
     x=reshape(gather(weights::w,tokens),[1,n,3]).
     h=reshape(cachedAttention(x,x,x,0),[n,3]).
-    logits=h+reshape(float32(arange(position,position+n,1)),[n,1]).
+    logits=h+reshape(toFloat32(arange(position,position+n,1)),[n,1]).
     "#,
     );
     let run = |args: &[&str]| {

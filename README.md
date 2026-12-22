@@ -274,7 +274,7 @@ and `(3, 9)`. Each explicit answer is checked against the original goal.
 [Retry](examples/math/search.ebo) a finite search with a larger budget.
 An incomplete search retains the problem and reports why it stopped.
 See the [M5 guide](docs/solving.md) for statuses, certificates, limits and
-the distinction between `least(step)` and all solutions of a recursive equation.
+the distinction between `fixpoint(step)` and all solutions of a recursive equation.
 
 ## Exchange and incremental queries
 

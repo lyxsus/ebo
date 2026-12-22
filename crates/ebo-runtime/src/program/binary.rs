@@ -20,8 +20,8 @@ type Checked<T> = StdResult<T, String>;
 
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
-        "binaryResource" | "base64" | "hex" | "toBase64" | "toHex" | "tensorBytes" | "shapeOf"
-        | "dtype" | "toList" | "byteLength" => (1, &[]),
+        "binaryResource" | "fromBase64" | "fromHex" | "toBase64" | "toHex" | "tensorBytes"
+        | "shapeOf" | "dtype" | "toList" | "byteLength" => (1, &[]),
         "tensor" if n == 2 => (2, &[]),
         "reshape" => (2, &[]),
         "slice" if n == 4 => (4, &[]),
@@ -314,8 +314,8 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         ("dtype", [Value::Cells(t)]) => Ok(Value::String(
             t.dtype().ok_or("untyped feature cells")?.to_string(),
         )),
-        ("base64", [Value::String(s)]) => Bytes::from_base64(s).map(Value::Bytes),
-        ("hex", [Value::String(s)]) => Bytes::from_hex(s).map(Value::Bytes),
+        ("fromBase64", [Value::String(s)]) => Bytes::from_base64(s).map(Value::Bytes),
+        ("fromHex", [Value::String(s)]) => Bytes::from_hex(s).map(Value::Bytes),
         ("toHex", [Value::Bytes(b)]) => Ok(Value::String(b.hex())),
         ("toBase64", [Value::Bytes(b)]) => Ok(Value::String(b.base64())),
         ("byteLength", [Value::Bytes(b)]) => Ok(Value::Integer(b.len() as i64)),

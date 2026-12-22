@@ -93,7 +93,7 @@ impl Engine<'_> {
     ) -> Result<Value> {
         let pos = &args.positional;
         match name {
-            "least" => {
+            "fixpoint" => {
                 let limit = self.budget(env, args)?;
                 let slot = "$nodes";
                 let var = Value::Residual(Expr::variable(slot, self.site(env, node)));

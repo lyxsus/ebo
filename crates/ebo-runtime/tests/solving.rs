@@ -516,8 +516,8 @@ fn positive_pattern_closure_has_seeded_proofs_and_a_fixed_point_can_be_larger() 
         g = graph { a road b. b road c. c road b. d road d. a rail d. }.
         edges=pattern(?from,?to) { ?from road ?to. }.
         step(nodes)=union(singleton(a),successors(g,nodes,edges)).
-        leastSet=least(step).
-        also=least(n=>union(singleton(a),successors(g,n,road))).
+        leastSet=fixpoint(step).
+        also=fixpoint(n=>union(singleton(a),successors(g,n,road))).
         fixed=solve(step(?s)==?s).
     "#);
     let Value::Fixed(f) = get(&r, "leastSet") else {
@@ -555,12 +555,12 @@ fn feedback_requires_a_positive_body_and_stabilization() {
     let head =
         ":: = <urn:r:>. g=graph { a next b. }. step(n)=union(singleton(a),successors(g,n,next)). ";
     assert_eq!(
-        failure(&format!("{head} least(step,budget:2).")).code,
+        failure(&format!("{head} fixpoint(step,budget:2).")).code,
         "K004"
     );
     assert_eq!(
         failure(&format!(
-            "{head} least(s=>if(s==singleton(a),singleton(b),singleton(a)))."
+            "{head} fixpoint(s=>if(s==singleton(a),singleton(b),singleton(a)))."
         ))
         .code,
         "K003"

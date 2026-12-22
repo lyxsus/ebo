@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
-        "checkpoint" => (2, &[]),
+        "recompute" => (2, &[]),
         "batchMean" => (3, &["chunkSize"]),
         "gradient" if n == 2 => (2, &[]),
         "jvp" | "vjp" | "hvp" => (3, &[]),
@@ -342,7 +342,7 @@ impl Engine<'_> {
             .iter()
             .map(|x| self.eval(env, x))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
-        if name == "checkpoint" {
+        if name == "recompute" {
             let Value::Function(instance, id) = xs[0] else {
                 return Err(self.error(
                     env,

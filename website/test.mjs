@@ -61,7 +61,7 @@ for (const [query, target] of [
   ['Live ranker', 'playground.html#models'],
   ['Playground settings', 'playground.html#settings-help'],
   ['KV cache', 'transformers.html#what-goes-in-the-kv-cache'],
-  ['float32()', 'functions.html#fn-float32'],
+  ['toFloat32()', 'functions.html#fn-toFloat32'],
   ['Float32()', 'functions.html#fn-Float32'],
 ]) {
   assert.equal(find(w.pages, query)[0]?.url, target, query)

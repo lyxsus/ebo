@@ -5,16 +5,16 @@ type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "emptyMap" => (0, &[]),
-        "parseXml" | "toXml" | "stableIndices" | "mapEntries" => (1, &[]),
-        "compactDelta" | "mapDelete" | "mapLookup" => (2, &[]),
-        "mapPut" => (3, &[]),
+        "parseXml" | "toXml" | "sortOrder" | "entries" => (1, &[]),
+        "compactDelta" | "drop" | "get" => (2, &[]),
+        "put" => (3, &[]),
         "watchChanges" | "rowRecords" | "uniqueKeys" | "reverseDelta" => (1, &[]),
         "materializeCounts" | "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta" => (2, &[]),
-        "trim" | "upper" | "lowercase" | "words" | "lines" | "parseInt" | "codepoints" | "utf8"
+        "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "parseCsv" | "toCsv" | "fileName"
         | "extension" => (1, &[]),
-        "splitText" | "joinText" | "matchesRegex" | "gcd" | "lcm" => (2, &[]),
-        "replaceText" => (3, &[]),
+        "split" | "join" | "matchesRegex" | "gcd" | "lcm" => (2, &[]),
+        "replace" => (3, &[]),
         _ => return None,
     })
 }
@@ -72,7 +72,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
     Ok(match (op, xs) {
         ("parseXml", [S(s)]) => return super::xml::parse(s),
         ("toXml", [v]) => return super::xml::serialize(v).map(S),
-        ("stableIndices", [L(items)]) => {
+        ("sortOrder", [L(items)]) => {
             let mut keys = (0..items.len()).collect::<Vec<_>>();
             if items.iter().all(|v| matches!(v, I(_))) {
                 keys.sort_by_key(|&i| {
@@ -91,11 +91,11 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
                     }
                 });
             } else {
-                return Err("stableIndices expects homogeneous integer or string keys".into());
+                return Err("sortOrder expects homogeneous integer or string keys".into());
             }
             L(keys.into_iter().map(|k| I(k as i64)).collect())
         }
-        ("compactDelta" | "emptyMap" | "mapEntries" | "mapDelete" | "mapLookup" | "mapPut", _) => {
+        ("compactDelta" | "emptyMap" | "entries" | "drop" | "get" | "put", _) => {
             return super::collections::run(op, xs);
         }
         (
@@ -105,18 +105,18 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         ) => return super::collections::run(op, xs),
         ("trim", [S(x)]) => S(x.trim().into()),
         ("upper", [S(x)]) => S(x.to_uppercase()),
-        ("lowercase", [S(x)]) => S(x.to_lowercase()),
+        ("lower", [S(x)]) => S(x.to_lowercase()),
         ("words", [S(x)]) => strings(x.split_whitespace())?,
         ("lines", [S(x)]) => strings(x.lines())?,
-        ("splitText", [S(x), S(y)]) if !y.is_empty() => strings(x.split(y))?,
-        ("joinText", [L(xs), S(sep)]) => {
+        ("split", [S(x), S(y)]) if !y.is_empty() => strings(x.split(y))?,
+        ("join", [L(xs), S(sep)]) => {
             let items = row(xs)?;
             if sep.len().saturating_mul(items.len().saturating_sub(1)) > 16 << 20 {
                 return Err("separator expansion exceeds 16 MiB".into());
             }
             S(items.join(sep))
         }
-        ("replaceText", [S(x), S(before), S(after)]) => {
+        ("replace", [S(x), S(before), S(after)]) => {
             if x.matches(before).count().saturating_mul(after.len()) > 16 << 20 {
                 return Err("replacement exceeds 16 MiB".into());
             }
@@ -126,7 +126,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         ("codepoints", [S(x)]) if x.chars().count() <= 65536 => {
             L(x.chars().map(|c| I(c as i64)).collect())
         }
-        ("utf8", [S(x)]) => Value::Bytes(x.as_bytes().to_vec().into()),
+        ("toUtf8", [S(x)]) => Value::Bytes(x.as_bytes().to_vec().into()),
         ("fromUtf8", [Value::Bytes(b)]) => S(std::str::from_utf8(b.as_slice())
             .map_err(|e| e.to_string())?
             .into()),

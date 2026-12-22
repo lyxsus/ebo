@@ -946,3 +946,36 @@ fn shipment_outbox() {
     assert!(step("read", "pending").contains("[]"));
     assert!(step("write", "acknowledge").contains("no pending"));
 }
+
+#[test]
+fn split_serves_text_and_streams_and_old_names_are_gone() {
+    let dir = std::env::temp_dir().join(format!("ebo-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("names.ebo");
+    let path = file.to_str().unwrap();
+    std::fs::write(
+        &file,
+        "...std::prelude. ...std::text. ...std::random. ...std::tensor.
+         parts = split(lower(\"A B\"), \" \").
+         key = random(7).
+         result = [join(parts, \"-\"), split(key, 1) == split(key, 1), split(key, 1) == split(key, 2)].",
+    )
+    .unwrap();
+    assert_eq!(
+        run(&["run", "--checked", "--select", "result", path], true),
+        r#"result = ["a-b",true,false]"#
+    );
+    std::fs::write(&file, "x = std::text::split(\"a\", \"\").").unwrap();
+    run(&["run", path], false);
+    for old in [
+        "text::splitText",
+        "math::least",
+        "nn::cat",
+        "tensor::lower",
+        "encoding::utf8",
+    ] {
+        std::fs::write(&file, format!("f = std::{old}.")).unwrap();
+        run(&["run", path], false);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

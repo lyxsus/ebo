@@ -13,7 +13,7 @@ type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "softmax" | "causalMask" | "gelu" | "geluNew" | "silu" | "meanLast" | "rsqrt" | "sqrt"
-        | "sin" | "cos" | "float32" | "length" | "argmax" => (1, &[]),
+        | "sin" | "cos" | "toFloat32" | "length" | "argmax" => (1, &[]),
         "sampleToken" => (5, &[]),
         "matmul" | "chunk" | "concatLast" => (2, &[]),
         "transpose" if n == 3 => (3, &[]),
@@ -21,7 +21,7 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'stat
         "int8Linear" | "arange" | "repeatAxis" | "addmm" | "rmsNorm" | "fold" | "rope"
         | "causalAttention" => (3, &[]),
         "cachedAttention" | "layerNorm" => (4, &[]),
-        "cat" => (n.max(1), &[]),
+        "format" => (n.max(1), &[]),
         _ => return None,
     })
 }
@@ -88,7 +88,7 @@ impl Array {
                 .collect(),
             _ => {
                 return Err(
-                    "expected floating point tensor, use float32 for explicit conversion".into(),
+                    "expected floating point tensor, use toFloat32 for explicit conversion".into(),
                 );
             }
         };
@@ -401,13 +401,13 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
         ("length", [Value::Dense(t)]) => Ok(Value::Integer(
             *t.shape().first().ok_or("scalar has no length")? as i64,
         )),
-        ("cat", values) => {
+        ("format", values) => {
             let mut text = String::new();
             for x in values {
                 match x {
                     Value::String(s) => text.push_str(s),
                     Value::Integer(i) => text.push_str(&i.to_string()),
-                    _ => return Err("cat expects strings and integers".into()),
+                    _ => return Err("format expects strings and integers".into()),
                 }
             }
             Ok(Value::String(text))
@@ -428,12 +428,12 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
                     .collect(),
             ))
         }
-        ("float32", [Value::List(v)]) => Array {
+        ("toFloat32", [Value::List(v)]) => Array {
             shape: vec![v.len()],
             data: v.iter().map(scalar).collect::<Result<_>>()?,
         }
         .output(),
-        ("float32", [Value::Dense(t)]) if t.dtype().integer() => {
+        ("toFloat32", [Value::Dense(t)]) if t.dtype().integer() => {
             size(t.shape())?;
             let data = (0..t.len())
                 .map(|i| match t.get(i).unwrap() {
@@ -500,7 +500,7 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
         (_, [v]) => {
             let mut a = Array::read(v)?;
             match name {
-                "float32" => (),
+                "toFloat32" => (),
                 "argmax" => {
                     if a.shape.len() != 1 || a.data.iter().any(|v| !v.is_finite()) {
                         return Err("argmax expects a finite vector".into());

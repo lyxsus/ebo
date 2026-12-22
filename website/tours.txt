@@ -224,7 +224,7 @@ Make both copies retain only graphs for b1. Now the pair has a common explanatio
 
 ## queries/closure Follow roads described in two vocabularies
 A map records roads but the traversal follows a property called next. How can the traversal find any destinations?
-The schema declares every road to be a next link. The snapshot derives those links first. `least` starts with no places and repeatedly adds the starting place and the destinations of known places until the set stops changing.
+The schema declares every road to be a next link. The snapshot derives those links first. `fixpoint` starts with no places and repeatedly adds the starting place and the destinations of known places until the set stops changing.
 Read the rounds for a, b and c. Each step beyond a needs the road and the schema rule. The disconnected loop at d is never reached. The final capacity question therefore needs room for at least three places.
 Disable inference. Now only the seed a is reachable through the requested property. No roads were deleted from the original graph.
 > infer: rdfsClosure ~~ infer: none ~~ visits = {a}
@@ -259,7 +259,7 @@ Restore only logic in the final edit. The missing row returns, but it has a sing
 
 ## queries/recursion Does a circular bus route count if you can’t get on?
 You’re at stop a. A shuttle loops between b and c. Another circles stop d without visiting any other stop. A timetable lists all four stops. Which ones belong on your trip planner?
-One step keeps the start a and follows one edge out of every known place. `least` builds the smallest set stable under this step. The last line asks for every set that would be stable.
+One step keeps the start a and follows one edge out of every known place. `fixpoint` builds the smallest set stable under this step. The last line asks for every set that would be stable.
 The smallest contains a, b and c. The solver also finds a larger stable set with d. Its self-loop explains how it can stay once included, but gives no route from a.
 Add a road from c to d. The smallest stable set now has all four places and the solver has only one solution.
 > c next b. ~~ c next b. c next d. ~~ reachable = {a, b, c, d}
@@ -490,7 +490,7 @@ Try rechecking against the original snapshot. The same choice now passes. This i
 
 ## ref/bytes Read a byte buffer as a table
 A client sends four bytes encoded as text. Can two spellings describe the same data, and can you choose a table shape after decoding them?
-`hex` and `base64` decode two strings. `tensor` interprets the bytes as a 2 by 2 table of unsigned eight-bit values. `reshape` changes its view to one dimension. `gather` selects columns in the order you request.
+`fromHex` and `fromBase64` decode two strings. `tensor` interprets the bytes as a 2 by 2 table of unsigned eight-bit values. `reshape` changes its view to one dimension. `gather` selects columns in the order you request.
 The two byte values compare equal. The flattened slice starts with 0 and 1. The columns come out in reverse order, so the first row reads 1 then 0. The byte count stays four.
 Request the first column twice. Both result columns now contain the same values. Repeating an index is legal and leaves the original bytes available.
 > gather(rows, [1, 0], 1) ~~ gather(rows, [0, 0], 1) ~~ [[0,0],[2,2]]
@@ -567,7 +567,7 @@ Send sensitivity only through Bo by using [1, 0, 0, 0]. The parameter sensitivit
 
 ## neural/edits When should a model recompute?
 One topic disappears from a paper that still matches the request. Can you safely reuse the old feature table because the list of papers looks the same?
-The watches report changes to reviewer and work pairs. `lower` counts matches per reviewer and topic in each of the three snapshots. Those counts observe more than the pair list. This program builds the inputs without calling a scorer.
+The watches report changes to reviewer and work pairs. `tabulate` counts matches per reviewer and topic in each of the three snapshots. Those counts observe more than the pair list. This program builds the inputs without calling a scorer.
 Bo’s row changes from [1, 2] to [1, 1] and then [0, 1]. With weights 1 and 2 those inputs would score 5, 3 and 2. The first change already matters while the watch still has seven keys.
 Delete graphs first in the imported live query. The middle row for Bo now has zero graphs and two logic matches. The projected key count still hides the difference.
 > b1 topic logic. ~~ b1 topic graphs. ~~ 7 keys · 8 witnesses ~~ queries/live.ebo
@@ -916,7 +916,7 @@ Skip the removal. The inventory now sends you to two drawers. Ebo has no rule sa
 
 ## stories/ferry Can we get to the lighthouse?
 You’re in town with an unlimited ferry pass. The timetable lists a boat from the fort to the lighthouse. Can you actually get to the fort? Assume every route runs all day in the direction shown.
-Trace the trips with your finger. Start in town. Each round of `visit` follows one boat from every stop reached so far and includes town again. `least` stops when the list stops growing.
+Trace the trips with your finger. Start in town. Each round of `visit` follows one boat from every stop reached so far and includes town again. `fixpoint` stops when the list stops growing.
 Town leads to the island, then the beach. The boat back to town gives you no new destination. The lighthouse boat is running, but you can’t board it.
 Add a ferry from the beach to the fort. Only one route changes. Look at rounds four and five to see why two more destinations appear.
 > fort boat lighthouse. ~~ beach boat fort. fort boat lighthouse. ~~ round 5 adds lighthouse
@@ -1305,7 +1305,7 @@ Add a fourth pen. It costs 400 cents but saves 450 cents on delivery, so the tot
 
 ## training/checkpoint Replay a layer
 Can a derivative release the intermediate activations of a hidden layer?
-Compare a two-layer network with the same network using checkpoint. Nested derivatives use the ordinary tape.
+Compare a two-layer network with the same network using `recompute`. Nested derivatives use the ordinary tape.
 The gradient rows match. The two Hessian actions match too.
 Set all inputs to zero. All entries in the Hessian action become zero.
 > 0.5, -1, 2 ~~ 0, 0, 0 ~~ [0.0,0.0,0.0]

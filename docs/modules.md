@@ -231,7 +231,7 @@ output promises separately from body membership. Value and function
 annotations are enforced at use. `typecheck` links without evaluating a
 graph. `run --checked` gates publication of checked results.
 [M5](solving.md) supports curried calls, pure constraint patterns and exact
-solving. Positive recursion uses `least` on a fixed graph. General recursive
+solving. Positive recursion uses `fixpoint` on a fixed graph. General recursive
 functions and device kernels remain on the [roadmap](../ROADMAP.md).
 The [namespace overview](../examples/names/overview.ebo) runs with the
 [M7 numeric namespace](planning.md). Its uncalled `std` example is provisional.
