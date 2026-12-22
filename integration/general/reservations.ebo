@@ -1,0 +1,15 @@
+...std::prelude.
+...std::rdf::prelude.
+...std::collections.
+:: = <urn:stock:>.
+
+items = pattern(?i) { ?i: Item. }.
+held = pattern(?i, ?by) { ?i reservedBy ?by. }.
+size(data, query) = length(rowRecords(match(snapshot(data), query))).
+pub available(data, request) = size(data, items) - size(data, held).
+pub reserve(data, request) =
+    if(available(data, request) == 1,
+        (commit: true, value: "reserved", delete: graph {}, insert: graph { unit reservedBy ada. }),
+        (commit: false, value: "sold out")).
+pub release(data, request) =
+    (commit: true, value: "released", delete: graph { unit reservedBy ada. }, insert: graph {}).

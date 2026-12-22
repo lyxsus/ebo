@@ -250,3 +250,16 @@ Assume deterministic reset behavior with at most `N` reachable states. Refining 
 - `bank` tries subsets of up to eight supplied actions in increasing cardinality. Breadth-first composition finds shortest replacement words with free identity. A search beyond 4,096 transformations reports budget exhaustion.
 - `schedules` groups commuting action positions and checks reordered execution from every class. Two stages preserve final state here. Three keep each indexed Boolean reply because the last removal can change the answer.
 - `inverse` numbers predecessors per action and target. Keeping the action, target and one extra bit here recovers the prior class. This measures information, without estimating hardware cost.
+
+## Commit an Ebo decision against an RDF revision
+
+Start with one item and its named audit graph. In a fresh directory under the checkout, use a new database path each time.
+
+```sh
+ebo db commit stock.db 0 integration/general/stock.ebo
+ebo dataset read stock.db head integration/general/reservations.ebo available '{}'
+ebo dataset write stock.db 1 integration/general/reservations.ebo reserve '{}'
+ebo dataset write stock.db head integration/general/reservations.ebo reserve '{}'
+```
+
+Functions receive the pinned dataset and a JSON argument. Reads return a portable value. A write returns `(commit: false, value: reason)` or `(commit: true, value: reply, delete: removals, insert: additions)`. Only the host can publish the two graph deltas. A stale writer fails even when its query returned available. Repeating at the new head reports sold out. The full dataset is loaded per snapshot. The write transaction checks the whole revision and updates touched index entries.

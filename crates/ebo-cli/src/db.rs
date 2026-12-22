@@ -70,6 +70,10 @@ fn keys(data: &Dataset) -> R<BTreeSet<String>> {
     Ok(wanted)
 }
 fn patch(file: &str, base: u64, del: String, add: String) -> R<()> {
+    println!("{}", apply_patch(file, base, del, add)?);
+    Ok(())
+}
+pub fn apply_patch(file: &str, base: u64, del: String, add: String) -> R<serde_json::Value> {
     let remove = parse(&del)?;
     if remove.blank_count() != 0 {
         return Err("cannot delete by external blank label".into());
@@ -103,11 +107,9 @@ fn patch(file: &str, base: u64, del: String, add: String) -> R<()> {
         history.insert(next, delta.as_str())?;
     }
     tx.commit()?;
-    println!(
-        "{}",
-        json!({"revision":next,"removed":minus.len()/4,"added":added/4,"indexProbes":plus.len()+minus.len()})
-    );
-    Ok(())
+    Ok(
+        json!({"revision":next,"removed":minus.len()/4,"added":added/4,"indexProbes":plus.len()+minus.len()}),
+    )
 }
 pub fn commit(file: &str, base: u64, source: String) -> R<()> {
     if source.starts_with("\0patch:") {

@@ -1,5 +1,6 @@
 mod accelerate;
 mod app;
+mod application;
 mod batches;
 mod binary;
 mod branch;
@@ -80,6 +81,7 @@ fn run() -> Result<bool, String> {
         ebo_runtime::program::set_tensor_cells(n)?;
     }
     match command.as_str() {
+        "dataset" => return application::run(args.collect()),
         "db" => return db::run(args.collect()),
         "sparql" => return sparql::run(args.collect()),
         "io" => return provider::run(args.collect()),

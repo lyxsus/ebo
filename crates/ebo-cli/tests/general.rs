@@ -344,3 +344,23 @@ fn general_algorithms() {
         .contains("negative edge")
     );
 }
+#[test]
+fn rdf_stock() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stock");
+    let db = file.to_str().unwrap();
+    let p = "integration/general/reservations.ebo";
+    run(
+        &["db", "commit", db, "0", "integration/general/stock.ebo"],
+        true,
+    );
+    let op = |mode, rev, f, ok| run(&["dataset", mode, db, rev, p, f, "{}"], ok);
+    assert!(op("write", "1", "reserve", true).contains("reserved"));
+    assert!(op("write", "1", "reserve", false).contains("stale"));
+    assert!(op("write", "head", "reserve", true).contains("sold out"));
+    assert!(op("read", "1", "available", true).contains("\"value\":1"));
+    assert!(op("read", "head", "available", true).contains("\"value\":0"));
+    assert!(op("read", "head", "release", false).contains("nonportable"));
+    assert!(op("write", "2", "release", true).contains("released"));
+    assert!(run(&["db", "show", db, "3"], true).contains("urn:stock:audit"));
+}
