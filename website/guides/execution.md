@@ -52,3 +52,15 @@ ebo stream events.ebo price 3 --replies rates.json < events.jsonl
 [The example](https://github.com/lyxsus/ebo/tree/main/integration/general) prices incoming orders using a named rate. A handler returns `(tag: "Ask", key: ..., state: ...)` or `(tag: "Done", value: ...)`. The host answers from the supplied JSON object and calls `resume(state, reply)`. Missing replies stop the batch. No network access is granted. Keep the source, inputs and replies fixed to replay.
 
 A standalone module runs with 1–16 workers. Each worker links the same source once. A batch holds at most one input per worker. Rows are limited to 1 MiB and 64 transitions. Output is ordered. Earlier batches remain visible if a later batch fails. The host waits for active calls before returning.
+
+## Inspect effects and consume a reader
+
+```sh
+cd integration/general
+ebo effects read.ebo scan
+printf '"orders"\n' | ebo stream read.ebo scan 1 --read orders=events.jsonl --timeout-ms 5000
+```
+
+The [reader](https://github.com/lyxsus/ebo/blob/main/integration/general/read.ebo) requests a key. The caller chooses its file. Each task may hold one reader and must close it before Done. ReadLine consumes the current handle and returns `(handle, line, eof)` with a fresh generation. Reusing a stale handle fails. Cancellation drops live readers. Inspecting a program grants no access. The effect report walks linked calls and literal action tags, reports unresolved callees and uses * for computed keys. It is advisory.
+
+Use `--cancel-file PATH` to stop at a transition when a marker appears. Failure cancels sibling tasks. Deadlines are cooperative between transitions and batches. They cannot interrupt a blocked stdin read or a native call already running.

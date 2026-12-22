@@ -204,3 +204,51 @@ fn installed_source() {
         true,
     );
 }
+#[test]
+fn resources() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let source = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../integration/general/read.ebo"
+    );
+    let run_reader = |file: &str, opts: &[&str]| {
+        let mut p = Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .args(["stream", file, "scan", "2"])
+            .args(opts)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(p.stdin.take().unwrap(), "\"x\"").unwrap();
+        p.wait_with_output().unwrap()
+    };
+    let grant = format!("x={source}");
+    let ok = run_reader(source, &["--read", &grant]);
+    assert!(ok.status.success());
+    assert_eq!(
+        String::from_utf8(ok.stdout).unwrap().trim(),
+        "\"...std::prelude.\""
+    );
+    assert!(!run_reader(source, &[]).status.success());
+    assert!(!run_reader(source, &["--timeout-ms", "0"]).status.success());
+    assert!(
+        !run_reader(source, &["--cancel-file", source])
+            .status
+            .success()
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let bad = tmp.path().join("bad.ebo");
+    std::fs::write(
+        &bad,
+        std::fs::read_to_string(source)
+            .unwrap()
+            .replace("reply::handle", "1"),
+    )
+    .unwrap();
+    let out = run_reader(bad.to_str().unwrap(), &["--read", &grant]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("consumed reader"));
+    let summary = run(&["effects", source, "scan"], true);
+    assert!(summary.contains("Close:*") && summary.contains("Open:*"));
+}

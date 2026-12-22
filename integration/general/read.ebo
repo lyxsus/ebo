@@ -1,0 +1,6 @@
+...std::prelude.
+pub scan(key) = (tag: "Open", key: key, state: 0).
+pub resume(stage, reply) =
+    if(stage == 0, (tag: "ReadLine", handle: reply, state: 1),
+        if(stage == 1, (tag: "Close", handle: reply::handle, state: reply::line),
+            (tag: "Done", value: stage))).
