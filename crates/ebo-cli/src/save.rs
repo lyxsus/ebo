@@ -27,7 +27,9 @@ pub fn run(args: Vec<String>) -> app::Result<bool> {
         .run_checked(Some(name))
         .map_err(|e| e.to_string())?;
     let (_, value) = report.values.first().ok_or("missing result")?;
-    let archive = Archive::new(value).map_err(|e| format!("cannot save {name}. {e}"))?;
+    let archive = Archive::new(value)
+        .map_err(|e| format!("cannot save {name}. {e}"))?
+        .relative_to(&host.root_prefix());
     let text = archive
         .dataset
         .export(Format::TriG(RdfVersion::V12))

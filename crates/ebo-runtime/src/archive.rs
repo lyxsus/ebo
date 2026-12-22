@@ -8,7 +8,7 @@ use crate::{
     view::Data,
 };
 use ebo_data::Dataset;
-use oxrdf::{GraphName, NamedNode, NamedOrBlankNode, Term, Triple};
+use oxrdf::{GraphName, Literal, NamedNode, NamedOrBlankNode, Term, Triple};
 use std::rc::Rc;
 
 pub const CONCLUSIONS: &str = "urn:ebo:logic:conclusions";
@@ -53,6 +53,36 @@ impl Archive {
         let sources = std::mem::take(&mut explainer.sources);
         let derived = std::mem::take(&mut explainer.derived);
         Ok(Self::build(sources, derived, graph))
+    }
+
+    /// Name source files relative to this folder. A saved file is made to be
+    /// shared, and snapshot labels would otherwise show local folder names.
+    pub fn relative_to(mut self, folder: &str) -> Self {
+        let Some(proofs) = self.dataset.graph(&self.proofs) else {
+            return self;
+        };
+        let triples: Vec<_> = proofs
+            .triples()
+            .cloned()
+            .map(|mut t| {
+                let label = t.predicate.as_str().strip_prefix("urn:ebo:logic:");
+                if matches!(label, Some("snapshot" | "pattern" | "reason"))
+                    && let Term::Literal(l) = &t.object
+                {
+                    t.object = Literal::new_simple_literal(l.value().replace(folder, "")).into();
+                }
+                t
+            })
+            .collect();
+        let quads = self
+            .dataset
+            .graphs()
+            .filter(|(name, _)| **name != self.proofs)
+            .flat_map(|(name, g)| g.triples().map(|t| t.clone().in_graph(name.clone())))
+            .chain(triples.into_iter().map(|t| t.in_graph(self.proofs.clone())));
+        let names = self.dataset.graphs().map(|(name, _)| name.clone());
+        self.dataset = Dataset::from_quads(names, quads);
+        self
     }
 
     fn build(mut todo: Vec<Rc<Data>>, derived: Vec<[Term; 3]>, proofs: Graph) -> Self {

@@ -73,7 +73,7 @@ An export stops with `D004` when the format would lose part of the data. No form
 
 ## Know the limits
 
-- The proofs graph records the full path of each file you loaded, such as `/home/ada/members.ebo`. Check it before you share the file.
+- The proofs graph names each loaded file relative to your project folder, with a digest of its content. File IRIs in your own data stay as they are.
 - `derive` accepts only triples made of three IRIs. A name in quotes, a number, a blank node or a quoted triple in the graph it reads stops it with `K001`. Keep those in a named graph, as `survey` does here.
 - [`load`](functions.html#fn-load) reads TriG, but drops empty named graphs. `pending` is in the file and disappears when you load it.
 - A proof lists the direct reasons from the round in which a fact first appeared. [Read what a derivation keeps](logic.html#meaning).

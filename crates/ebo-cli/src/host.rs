@@ -94,6 +94,10 @@ impl Host {
     pub fn verify_link(&self, program: &ebo_modules::Program) -> Result<(), String> {
         self.project.verify_link(&self.root, program)
     }
+    /// The start of every local source location in this project.
+    pub fn root_prefix(&self) -> String {
+        self.root.join("").display().to_string()
+    }
     pub fn local_path(&self, from: &str, path: &str) -> Result<PathBuf, String> {
         if path.is_empty()
             || path.contains([':', '\\', '\0'])

@@ -591,6 +591,9 @@ fn saved_proofs() {
     assert!(trig.contains("GRAPH <urn:library:pending> {}"));
     assert!(trig.contains("<<(<urn:library:bo> <urn:library:joined> <urn:library:north>)>>"));
     assert!(trig.contains("GRAPH <urn:ebo:logic:proofs> {"));
+    // A shared file names its sources without the folders around them.
+    assert!(trig.contains("\"members.ebo@"));
+    assert!(!trig.contains(dir.path().to_str().unwrap()));
 
     let reasons = run(&["run", "--select", "reasons", &check], true);
     assert!(reasons.contains("?person = ada, ?branch = west"));

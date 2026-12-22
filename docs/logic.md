@@ -136,7 +136,7 @@ and the new graph gets the suffix `:2`, then `:3`. An answer that joins
 several snapshots combines their source graphs. If a rule program read the
 conclusions of an earlier one, the file has the first source facts and the
 proofs of both. Snapshot labels in the proof
-graph include the path and content digest of a loaded file.
+graph give the path of a loaded file inside the project and its digest.
 
 `load("./review.trig")` reads the file again. Its default graph holds the
 source facts alone, so the same rules can run on it. A loaded proof is a
