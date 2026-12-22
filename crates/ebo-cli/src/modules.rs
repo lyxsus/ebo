@@ -146,7 +146,7 @@ pub fn execute(
     }
 }
 
-fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
+pub(crate) fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
     let result = ebo_runtime::static_check::analyze(program);
     let mut text = String::new();
     let site = |s: &ebo_modules::Site| program.module(s.module).source.site(s.range);

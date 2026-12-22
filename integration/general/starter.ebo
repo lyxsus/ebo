@@ -1,0 +1,5 @@
+...std::prelude.
+pub square(x: Int) = x * x.
+pub answer = square(7).
+pub test_square() = square(7) == 49.
+pub test_zero() = square(0) == 0.

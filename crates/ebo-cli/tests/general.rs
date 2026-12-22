@@ -105,3 +105,57 @@ fn inventory() {
     assert!(submit(r#"{"id":"b","base":1,"event":5}"#, true).contains("\"reorder\":true"));
     assert_eq!(submit(a, true), first);
 }
+#[test]
+fn starter() {
+    let d = tempfile::tempdir().unwrap();
+    let project = d.path().join("receipts");
+    run(&["new", project.to_str().unwrap()], true);
+    run(&["new", project.to_str().unwrap()], false);
+    for args in [
+        vec!["test"],
+        vec!["check"],
+        vec!["run", "--select", "answer"],
+        vec!["bench", "main.ebo", "square", "[7]", "2"],
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(&project)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+    std::fs::write(project.join("main.ebo"), "pub test_failure() = false.").unwrap();
+    run(&["test", project.join("main.ebo").to_str().unwrap()], false);
+}
+#[test]
+fn portable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("app.json");
+    let file = out.to_str().unwrap();
+    run(&["build", "integration/general/arithmetic.ebo", file], true);
+    run(
+        &["build", "integration/general/arithmetic.ebo", file],
+        false,
+    );
+    let raw = std::fs::read_to_string(&out).unwrap();
+    assert!(!raw.contains(env!("CARGO_MANIFEST_DIR")));
+    assert_eq!(run(&["invoke", file, "double", "[4]"], true), "8");
+    std::fs::write(file, raw.replace("ebo-source/1", "ebo-source/2")).unwrap();
+    run(&["invoke", file, "double", "[4]"], false);
+}
+#[test]
+fn finite_properties() {
+    assert!(run(&["test", "integration/general/properties.ebo"], true).contains("2/2"));
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("p.ebo");
+    std::fs::write(
+        &path,
+        "...std::prelude. pub property_small(x: Int) = x * x < 9.",
+    )
+    .unwrap();
+    assert!(run(&["test", path.to_str().unwrap()], false).contains("input 3"));
+}

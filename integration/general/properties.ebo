@@ -1,0 +1,4 @@
+...std::prelude.
+c = src::"./stdlib/collections.ebo".
+pub property_nonnegative(n: Int) = n * n >= 0.
+pub property_reverse(n: Int) = c::reverse([n, 0])[1] == n.

@@ -140,3 +140,34 @@ target/release/ebo tokenize "$MODEL" "Which clause applies?" --chat
 ```
 
 Raw encoding uses tokenizer.json without adding special tokens. The chat option renders the string template from tokenizer_config.json with one user message, generation enabled and thinking disabled. Both return the rendered text and token IDs. See [running a local investigation](transformers.html) for scoring.
+
+## From an empty directory to tested code
+
+```sh
+ebo new receipts
+cd receipts
+ebo run --select answer
+ebo check
+ebo lint
+ebo test
+ebo doc
+ebo bench main.ebo square '[7]' 100
+ebo repl
+```
+
+The [starter](https://github.com/lyxsus/ebo/blob/main/integration/general/starter.ebo) includes a tiny calculation and two tests. File-oriented code commands default to `main.ebo` when it exists. `ebo test [FILE]` discovers zero-argument functions with names starting in `test_` and requires each to return true. An empty suite fails. Benchmarks time checked calls after linking, including argument handling. Use `ebo profile` for the register path.
+
+In the REPL enter `rate = 3.` followed by `rate * 4` on a separate line. Terminate declarations with periods. Expressions have no final period. `:reset` clears the session and `:quit` exits. The REPL relinks local declarations and accepts portable results. It has no import handler.
+
+## Carry a program to another machine
+
+```sh
+ebo build integration/general/arithmetic.ebo arithmetic.json
+ebo invoke arithmetic.json double '[21]'
+```
+
+This produces a versioned source bundle for the Ebo runtime. It includes the linked Ebo sources below the entry directory and their import edges. The output must be a new file. Invocation uses only the bundled resolver. Binary weights and external RDF resources are excluded. Source code remains readable, including private helpers. Review it before distribution. Only run trusted bundles.
+
+## Check finite integer properties
+
+Run `ebo test integration/general/properties.ebo`. Each `property_` function receives integers from −32 through 32 in order of increasing absolute value, positive first on ties. The first failure prints the counterexample. A pass covers only those 65 inputs. Enter `:types` in the REPL to examine inferred types, outstanding obligations and host requirements without evaluating the bindings.

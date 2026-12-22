@@ -8,6 +8,20 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 
 [Example guide](examples/README.md) · [Current grammar](ebo.lark) · [Syntax checks](test_grammar.py) · [Fixture checks](test_examples.py)
 
+## Native applications
+
+See [runnable applications](integration/general/README.md). These entries describe the current scope of each milestone.
+
+| Milestone | Available | Still open |
+| --- | --- | --- |
+| M31–36 | [Packed weights and shards](docs/affine.md), [branching, limits, native document input](integration/investigation/README.md), [checkpointing](docs/higher.md) | General hardware portability and arbitrary model families |
+| M37 | Checked calls, tagged records, explicit stack-safe steps | Static variant exhaustiveness, generic constraints and automatic tail calls |
+| M38 | Ebo collection functions, JSON, JSONL and line inputs | Native distribution of source libraries and wider text, numerical and system APIs |
+| M39 | Ordered concurrent streams, explicit local replies | Inferred effects, cancellable task groups and linear resources |
+| M40 | Checked integer register plans with fallback | Branches, closures, general bytecode execution and allocation profiling |
+| M41 | Durable single-writer transitions, views and a loopback JSON endpoint | Multi-store transactions, subscriptions, stable foreign ABI |
+| M42 | Project starter, tests, REPL, benchmarks and portable sources | Property shrinking, coverage, debugger, editor refactors and platform release installers |
+
 ## Where we are
 
 | Capability | Evidence today | Remaining boundary |
