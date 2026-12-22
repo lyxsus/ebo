@@ -257,8 +257,8 @@ Read the counts in order. Seven keys and nine witnesses become seven and eight, 
 Restore only logic in the final edit. The missing row returns, but it has a single reason now. Expect seven keys and eight witnesses at the end.
 > topic logic, graphs ~~ topic logic ~~ restored · positive watch · 7 keys · 8 witnesses
 
-## queries/recursion How far can you travel from a?
-A road map contains a loop between b and c, plus a road from d to itself. Does d count as reachable just because it can keep itself in a set?
+## queries/recursion Does a circular bus route count if you can’t get on?
+You’re at stop a. A shuttle loops between b and c. Another circles stop d without visiting any other stop. A timetable lists all four stops. Which ones belong on your trip planner?
 One step keeps the start a and follows one edge out of every known place. `least` builds the smallest set stable under this step. The last line asks for every set that would be stable.
 The smallest contains a, b and c. The solver also finds a larger stable set with d. Its self-loop explains how it can stay once included, but gives no route from a.
 Add a road from c to d. The smallest stable set now has all four places and the solver has only one solution.
@@ -376,8 +376,8 @@ The final comparison is true. Calling the local integer z in the expected formul
 Change only the free name in the expected expression to `?other`. The comparison now fails. Local names can be renamed consistently, whereas changing a free name changes the interface.
 > z => ?y != z ~~ z => ?other != z ~~ result = false
 
-## math/constraints Run a square in either direction
-A square operation usually takes one input and returns one output. What if you know the output instead? The same relation describes both questions.
+## math/constraints How wide is a square patio?
+You have nine square tiles, each a metre across. How long is one side of a square patio that uses all nine? See why a calculator working backwards also needs to know that lengths are positive.
 `Square` names two integer slots and one equation. The first search fixes the input, the second fixes the output, and the third adds a sign constraint. Later examples swap two names simultaneously and solve two linear equations separately.
 Three leads to nine. Nine leads to both −3 and 3. Restricting the sign leaves 3. At the end, an even number cannot equal 1, so the second integer equation has no solution.
 Ask the restricted question for a negative input instead. The backward search still has two answers, but the restricted one now keeps −3.
@@ -411,8 +411,8 @@ The final list reads true, true, false, true in the order written. The one failu
 Reverse the two arguments of `both` and compare with the conclusion instead. The failure moves to the second position. You are now testing the opposite implication.
 > entails(p, q) = both(p, q) == p. ~~ entails(p, q) = both(q, p) == q. ~~ truth = [true,false,true,true]
 
-## math/matrix Recover weights from scores
-Four reviewers received scores. If you know their topic counts, can you recover the two weights that produced those scores?
+## math/matrix Can you reconstruct the missing scorecard?
+A committee published everyone’s scores and lost the scoring formula. Bo got 5 for one graphs match and two logic matches. Cy got 3 for one of each. How many points was each topic worth?
 The first row counts one graphs and two logic matches. The remaining rows are identical. `forward` applies known weights. The three calls to `solve` then ask for weights from a complete, a reduced and an inconsistent set of observations.
 The first target determines 1 and 2 uniquely. Removing the distinctive first row leaves only the sum of the weights known. Asking identical rows to produce different scores gives a contradiction.
 Change the last target from 4 to 3. The binding still has the name `impossible`, but the system now has a unique solution. Inspect the data before trusting a label.
@@ -425,15 +425,15 @@ The first applicant imposes an upper bound of 2 and the second a lower bound of 
 Give the first applicant four works. The observation now permits several thresholds. Excluding everyone also requires a higher cutoff, starting at 5.
 > works = [2, 1, 2, 2] ~~ works = [4, 1, 2, 2] ~~ ?n >= 5
 
-## math/reduction Keep the part you cannot finish
-A calculation depends on two inputs, but only one has arrived. How much useful work can you do without guessing the other?
+## math/reduction Quote the job before delivery is priced
+A printer charges one dollar per square centimetre for two identical square stickers, plus delivery. You know the side length but the courier hasn’t called back. How much of the quote can you finish?
 The square of `?x` is reused twice. Supply 3 and both uses reduce to 9, leaving an expression containing `?y`. Supplying 4 finishes the job. The last two lines test whether a tempting simplification is always safe.
 Find `18 + ?y` and the final answer 22. The guarded ratio is valid for nonzero rationals. Dropping the guard brings zero back into scope, where division by zero cannot justify an answer of 1.
 Supply 5 for x. Both uses change together, making the unfinished expression 50 plus y and the completed answer 54.
 > reduce(total, x: 3) ~~ reduce(total, x: 5) ~~ answer = 54
 
-## math/search Found one or found them all?
-There are three choices for x and three for y. How much of that grid must you check before claiming you know all the pairs whose product is six?
+## math/search How many ways can you seat six guests?
+You can set up one to three tables, each seating one to three guests. All tables must be equally full. Finding one arrangement is easy. How do you know you’ve found every option?
 `witness` can stop at the first solution. `solve` must account for the full search space. A budget of eight is short of the nine combinations. The later cubic question shows how explicit bounds can turn an open problem into a finite one.
 Look for the first pair, the exhausted search, then both ordered pairs in the complete result. Further down, the bounded cube has the single solution 2. Verifying a proposed value is a separate task.
 Give the first full search all nine checks. It can establish completeness immediately. The two valid pairs have stayed the same.
@@ -446,8 +446,8 @@ At state zero with event zero, look at the end of `test` for the next state [0, 
 Keep the start state and request event one. The lookup now selects a different column. Compare the last two arrays to the first row of each bank.
 > kernel([0,0],0) ~~ kernel([0,0],1) ~~ [[1,0],[5,2,5,2]]
 
-## binary/tensors Four numbers in a single byte
-Four unsigned two-bit values fit exactly in one byte. Does writing out the four numbers give you the same tensor as reading the packed byte?
+## binary/tensors Fit a tiny picture in one byte
+Imagine a two-by-two icon with four shades of grey, from 0 for black to 3 for white. A display receives a single byte. Can you recover the bottom two pixels?
 Compare `small`, built from nested lists, with `same`, which interprets Base64 bytes under a declared shape. The row, column and repeated index examples each select something different. `toList` makes the shapes easy to read.
 The single byte is e4 in hexadecimal. The second row is [2, 3]. The first column keeps a length-one axis. The last pair, −4 and 3, shows the endpoints of a signed three-bit value.
 Select row zero instead. The first list in `test` becomes [0, 1]. The packed byte and the repeated selection stay unchanged because indexing leaves the tensor intact.
@@ -537,15 +537,15 @@ The answer contains both Lab and West. Read it as a set. The first value printed
 Add Lab again. The number of employers stays at two because repeating the exact same fact adds no new term.
 > employer lab, west ~~ employer lab, west, lab ~~ employers = {lab, west}
 
-## neural/attention The missing number in an average
-Two sites report attention outputs of 2 and 8. Is the combined answer 5? You need one more piece of information from each site to decide.
+## neural/attention How much should each side count?
+Think of two café counters reporting average waits of 2 and 8 minutes. You need the crowd sizes to combine them. In attention, the corresponding quantity is the total weight on each side.
 `meanOf` weights the values with exponentiated scores. `discoverPool` looks for a summary it can merge. The last two lines use explicit weights so you can see the ambiguity without reading the search trace.
 Equal weight gives 5. With three times as much weight on the left the answer is 3.5. The verified summary needs one extra scalar for this forward calculation. It says nothing yet about training.
 Give the right site three times the weight instead. The answer moves to 6.5 even though neither local mean changed.
 > merge(3, left, 1, right) ~~ merge(1, left, 3, right) ~~ moreLeft = 6.5
 
-## neural/axes When matching lengths mislead
-Two lists both contain a graphs value and a logic value, but the senders chose opposite orders. Can you spot the wrong score by its magnitude alone?
+## neural/axes Did the reviewer earn four points or five?
+A reviewer has one graphs match and two logic matches. Graphs earns one point and logic earns two. The scoring service sends the logic weight first. Can you catch the mix-up before it changes the shortlist?
 `values` discards the labels. The first dot product therefore multiplies the first positions together regardless of their names. `align` rearranges the incoming values to match the feature keys before multiplication.
 The unchecked answer is 4. Matching graphs with graphs and logic with logic gives 1 × 1 + 2 × 2, or 5. Both results are ordinary numbers. Only the labels reveal the error.
 Send the same values in the same order as the receiver. The unchecked answer becomes 5 too. The aligned answer stays correct under either order.
@@ -614,8 +614,8 @@ The reconstructed table matches `full`. The second transmitted row was used thre
 Set the last incoming signal to zero. The second accumulated value falls to 5. The forward table stays unchanged.
 > incoming = [1, 2, 3, 4] ~~ incoming = [1, 2, 3, 0] ~~ back = [1,5]
 
-## neural/shared-choice Draw once, use twice
-Toss a coin to choose a function. One coin chooses between keeping and flipping a bit. Another chooses between always returning zero and always returning one. Can you tell which coin was used?
+## neural/shared-choice What happens if you press the switch twice?
+A mystery switch controls a lamp. One factory randomly installs either a do-nothing switch or a toggle. Another installs either always-off or always-on. Can you tell the factories apart by pressing the same switch twice?
 Start at zero. A single call gives a fair bit in either case. Reuse the first function twice and both keeping and double flipping return zero. A constant function still returns its original constant. Sharing the draw is the key.
 The one-call averages are both 1/2. The two-call answers are 0 and 1/2. The extra correlation also separates them. The final search finds a third linear coordinate for this two-symbol consumer.
 Start the repeated call at one instead. Keeping or flipping twice now returns one, while the constants still average to a half. The single-call question stays as written.
@@ -892,3 +892,59 @@ In `sampleToken` the arguments after the scores give the temperature, candidate 
 The two calls with the same seed both draw ID 1. The narrower call stops after accumulating half of the probability, leaving ID 0 as the only possible result.
 Keep just the single best ID in the first draw. It now returns 0, while the unchanged replay still returns 1. The seed alone cannot reproduce a choice if the candidate set changes.
 > draw = sampleToken(scores, 1, 2, 1, seed) ~~ draw = sampleToken(scores, 1, 1, 1, seed) ~~ draw = 0
+
+## stories/cinema Can we afford a fifth ticket?
+Four friends have $40 between them. Tickets cost $9 each and the cinema charges $2 for the whole booking. Just before you pay, another friend texts. Can they come too?
+Read the receipt from the bottom up. `canGo` checks the total against the budget. In `total`, only the ticket price gets multiplied by the number of friends. You pay the fee once.
+Four tickets cost $36. With the fee, you spend $38 and have $2 left. The last line says `true`, so the original group can go.
+Invite the fifth friend. A negative balance tells you how much more you need. Can you change just the ticket price to make five tickets fit exactly?
+> friends = 4 ~~ friends = 5 ~~ left = -7
+
+## stories/pizza Which pizza can we share?
+You need one large pizza with olives. Sunset has olives and Ember is large. Does either pizza work? Read the three menu entries before checking the answer.
+The menu is a collection of facts called a graph. In the order, imagine writing a pizza name in both blanks marked `?pizza`. Both lines must be true for that same name.
+Only Garden qualifies. Its extra peppers are fine because the order asks for olives and leaves the other toppings open. Look for `?pizza = garden` in the result.
+Swap olives for peppers in the order. Will Garden still qualify? Count how many large pizzas you can choose from now.
+> ?pizza topping olives ~~ ?pizza topping peppers ~~ choices · 2 rows
+
+## stories/keys Why are my keys in two places?
+You move your only set of keys from the hall drawer to the desk. Your household inventory lets you add a location. Does that automatically erase the old one?
+Read `moved` in two steps. The minus sign removes the old fact. The vertical bar adds the new one. The same question, `where`, runs against each version of the inventory.
+The first answer is the hall and the second is the desk. Both versions still contain three facts. Moving the keys leaves the gloves in the hall.
+Skip the removal. The inventory now sends you to two drawers. Ebo has no rule saying an item can be in only one place. What if you actually owned two sets?
+> (drawers - graph { hall holds keys. }) ~~ drawers ~~ after · 2 rows
+
+## stories/ferry Can we get to the lighthouse?
+You’re in town with an unlimited ferry pass. The timetable lists a boat from the fort to the lighthouse. Can you actually get to the fort? Assume every route runs all day in the direction shown.
+Trace the trips with your finger. Start in town. Each round of `visit` follows one boat from every stop reached so far and includes town again. `least` stops when the list stops growing.
+Town leads to the island, then the beach. The boat back to town gives you no new destination. The lighthouse boat is running, but you can’t board it.
+Add a ferry from the beach to the fort. Only one route changes. Look at rounds four and five to see why two more destinations appear.
+> fort boat lighthouse. ~~ beach boat fort. fort boat lighthouse. ~~ round 5 adds lighthouse
+
+## stories/bakery One cupcake each, no leftovers
+Fourteen people are coming to a party. The bakery sells boxes of four or six cupcakes and has four boxes of each size in stock. What should you order?
+Imagine filling out an order form. The two blanks are the numbers of small and large boxes. Each can be zero through four. The last line of the puzzle requires exactly one cupcake per guest.
+Two small boxes and one large box give 8 + 6 = 14. The solver checked all 25 possible orders. That’s why it can say this order is unique.
+One more guest accepts. Before running, try to make 15 from groups of four and six. Every full box adds an even number. Then try 16 and see whether you have a choice.
+> guests = 14 ~~ guests = 15 ~~ orders · empty
+
+## stories/cab Who’s deciding the tip?
+Three friends split a $24 cab ride. The driver is waiting and nobody has picked a tip. Can the app prepare the bill without quietly treating the tip as zero?
+`?tip` stands for the missing amount. `reduce` works out what it can and leaves a calculation you can finish later. The final line supplies a single tip for the entire ride.
+The estimate still says `(24 + ?tip) / 3`. With a $6 tip, the total is $30 and everyone owes $10. The trace shows the addition before the division.
+Change the tip to $3. Each person saves one dollar. Check that the earlier estimate still leaves the tip open.
+> tip: 6 ~~ tip: 3 ~~ finalShare = 9
+
+## stories/groceries Why did the till charge $9?
+You buy two apples at $1 each and one pear at $4. The receipt says $9. The till has every price right, so where did the extra $3 come from?
+The basket lists apples first. The price feed lists pears first. `values` strips those names away and `dot` multiplies the entries in matching positions. Try that on paper.
+The till charged for two pears and one apple. `align` puts the prices in basket order before multiplying, so `correctTotal` is $6. The names on a vector can matter as much as the numbers.
+Have the shop send apples first, with the prices reordered too. Both totals now agree. Which calculation would you trust if the shop changed its ordering again?
+> [pears, apples], [4, 1] ~~ [apples, pears], [1, 4] ~~ receipt = 6
+
+## stories/cafe How long did customers wait?
+Three customers waited two minutes each at the front counter. One waited eight minutes at the back. The manager reports a five-minute average. Would a random customer agree?
+`byCounter` gives each counter one vote. `byCustomer` adds up all the minutes and divides by the number of people. The two calculations answer different questions.
+The two counters average five minutes. The four people waited 14 minutes in total, or `7/2` minutes each on average. That fraction means three minutes and thirty seconds.
+Add two more eight-minute waits at the back. The average at each counter stays the same. Why do the two ways of averaging now agree?
+> back = [8] ~~ back = [8, 8, 8] ~~ byCustomer = 5

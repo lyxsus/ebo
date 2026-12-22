@@ -2,7 +2,16 @@
 
 Choose a question and open its program. Each one comes with a walkthrough, a result to look for and a change you can run with one click. The original files come back with **Reset**.
 
-## Five places to start
+## Start with an everyday puzzle
+
+- **First program?** [Take four friends to the cinema](playground.html#stories/cinema). Predict what happens when a fifth friend texts. Then [split the cab fare](playground.html#stories/cab) while the tip is still undecided.
+- **Looking for a match?** [Order a pizza](playground.html#stories/pizza) that meets two requirements. Then [move your keys](playground.html#stories/keys) and see how an inventory can put them in two drawers at once.
+- **Planning around limits?** [Buy cupcakes without leftovers](playground.html#stories/bakery) or [find a ferry to the lighthouse](playground.html#stories/ferry). One extra guest spoils the order. One extra boat opens up a trip.
+- **Checking someone’s numbers?** [Dispute a grocery bill](playground.html#stories/groceries) or [check the wait at a café](playground.html#stories/cafe). Both puzzles turn up again in neural networks.
+
+Open **Walkthrough** in any puzzle to try a change and follow the same idea into a harder program.
+
+## Explore by topic
 
 - **I’m new to graphs.** [Read six facts about Bo](playground.html#record), then [find two paths to a city](playground.html#names/traversal.ebo). Change the second destination and watch two answers become one.
 - **I work with data.** [Compare a promise with a filter](playground.html#queries/hints.ebo), then [query a validation report](playground.html#reasoning/reports.ebo). Notice what each approach does with missing data.

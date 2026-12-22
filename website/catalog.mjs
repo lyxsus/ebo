@@ -1,3 +1,4 @@
+import { stories } from './stories.mjs'
 import { referenceExamples } from './reference-examples.mjs'
 import { teachingInputs } from './decoder-inputs.mjs'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -133,6 +134,7 @@ export const demos = {
     label: 'Six triples',
     source: ns + 'bo: Researcher, Reviewer { employer lab, west; topic graphs, logic }.',
   },
+  ...stories,
   review: {
     path: 'review.ebo',
     mode: 'review',

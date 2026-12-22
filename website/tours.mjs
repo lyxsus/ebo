@@ -1,6 +1,8 @@
+import { nextSteps } from './stories.mjs'
 import { readFileSync } from 'node:fs'
 export const groups = {
   start: 'Start here',
+  stories: 'Everyday puzzles',
   data: 'Facts and datasets',
   names: 'Names and modules',
   queries: 'Patterns and queries',
@@ -44,7 +46,10 @@ export function tours(demos, files) {
       throw Error('Check edit for ' + key + ': ' + before)
     const group = groups[key.includes('/') ? key.split('/')[0] : 'start']
     if (!group) throw Error('Missing category for ' + name)
+    const next = key.startsWith('stories/') && nextSteps[key.slice(8)]
+    if (next && !demos[next[0]]) throw Error('Missing follow-up for ' + key)
     demo.tour = {
+      ...(next ? { link: 'playground.html#' + next[0], linkText: next[1] } : {}),
       title,
       ...(key.startsWith('transformers/')
         ? { link: 'transformers.html', linkText: 'Run with local weights' }
