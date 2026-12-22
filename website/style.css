@@ -605,6 +605,10 @@ th:first-child {
 th:last-child {
   border-top-right-radius: 8px;
 }
+th,
+td:first-child {
+  overflow-wrap: break-word;
+}
 tr:last-child td {
   border-bottom: 1px solid var(--line);
 }

@@ -141,6 +141,18 @@ q = quantizedWeight(w::"proj.weight", w::"proj.scales",
     offsets: w::"proj.biases", groupSize: 32).
 ```
 
+## Talk to a local model
+
+`ebo chat` keeps a model loaded and prints each reply as it is written. Set `QWEN` to a Qwen3 checkpoint directory on your computer.
+
+```sh
+target/release/ebo chat "$QWEN"
+target/release/ebo chat "$QWEN" --system "Answer in one sentence."
+echo "What is a KV cache?" | target/release/ebo chat "$QWEN" --stats
+```
+
+Each line you type is one message. `/reset` starts over and `/exit` quits. The model keeps its attention history between messages, so it rereads little of the conversation each time. Add `--temperature 0` for the most likely reply every time, or `--seed` to repeat a sampled one. The [technical notes](#chat) cover other architectures, memory use and context length.
+
 ## Reuse a common prefix
 
 Run `ebo branch integration/investigation/branch.ebo integration/investigation/tree.json` from the repository. Both children reuse the two tokens of their parent. Compare their answers with the two fresh runs at the end. The children share attention history until they append new keys. Their recurrent state travels in `carry` and `nextState`. A new invocation starts empty.
@@ -156,7 +168,7 @@ answer = toList(causalAttention(q, k, k)).
 
 Two queries aligned to the end of four keys see three and four values respectively. Their means are 2 and 2.5. For larger numerical arrays use `ebo --tensor-cells 4194304 run FILE`. The default is 1,048,576 cells, with an opt-in maximum of 16,777,216. Tape and matrix work limits still apply.
 
-## Run an Apprentice document investigation
+## Ask a question about a PDF
 
 Build the native CLI with `cargo build --release --locked -p ebo-cli`. Set `MODEL` to a local tied-embedding Qwen3-4B affine Q4 group-64 checkpoint directory and `PDF` to a searchable source PDF.
 

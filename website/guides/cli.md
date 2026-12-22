@@ -141,6 +141,7 @@ Look for `masked-softmax` in the first report. With fusion disabled, the mask an
 | `neural` | [Pack a frame, compare scores or merge attention pools](neural.html). |
 | `tensor` | [Export or inspect dense numerical data](binary.html). |
 | `generate` | [Generate token IDs or text from a local checkpoint](transformers.html#generate-text-with-local-weights). |
+| `chat` | [Talk to a model on your computer](transformers.html#talk-to-a-local-model). |
 | `quantize` | [Create a weight-only Int8 checkpoint](transformers.html#weight-only-int8). |
 | `skill` | [Check a portable computation and its inputs](skills.html). |
 | `skill discover`, `skill verify-plan` | [Compare controller layouts and verify a replacement](packing.html#discover-the-e183-controller-from-its-behavior). |
