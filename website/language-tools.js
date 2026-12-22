@@ -26,23 +26,31 @@ function fail(message) {
   }
   pending.clear()
 }
-function request(payload) {
+function request(payload, started) {
   if (!worker) {
     worker = new Worker('lsp-worker.js' + buildQuery)
     worker.onerror = (e) => fail(e.message || 'Language server unavailable')
     worker.onmessage = ({ data }) => {
       const p = pending.get(data.id)
       if (!p) return
-      pending.delete(data.id)
       clearTimeout(p.timer)
+      if (data.started) {
+        p.started()
+        p.timer = setTimeout(() => fail('Language server timed out'), 12000)
+        return
+      }
+      pending.delete(data.id)
       if (data.error) p.reject(Error(data.error))
       else p.resolve(data.result)
     }
   }
   return new Promise((resolve, reject) => {
     const id = ++serial
-    const timer = setTimeout(() => fail('Language server timed out'), 12000)
-    pending.set(id, { resolve, reject, timer })
+    const timer = setTimeout(
+      () => fail('Language server loading timed out. Check your connection and retry.'),
+      120000,
+    )
+    pending.set(id, { resolve, reject, timer, started })
     worker.postMessage({ id, ...payload })
   })
 }
@@ -130,7 +138,7 @@ export function languageTools(config) {
     bar.append(b)
     return b
   }
-  const status = button('Checking…', 'Go to next diagnostic · F8', () => {
+  const status = button('Loading language tools…', 'Go to next diagnostic · F8', () => {
     view.focus()
     nextDiagnostic(view)
   })
@@ -138,7 +146,7 @@ export function languageTools(config) {
   status.setAttribute('aria-live', 'polite')
   const error = (e) => {
     if (!disposed) {
-      status.textContent = 'Editor unavailable'
+      status.textContent = 'Diagnostics unavailable · ' + e.message
       status.title = e.message
     }
   }
@@ -153,6 +161,8 @@ export function languageTools(config) {
         source: doc.toString(),
         position: pos == null ? undefined : position(doc, pos),
         files: config.project(),
+      }, () => {
+        if (method === 'analyze' && !disposed && rev === revision) status.textContent = 'Checking…'
       })
       if (!disposed && rev === revision) return reply
     } catch (e) {
@@ -211,7 +221,7 @@ export function languageTools(config) {
     last = []
     diagnostics = []
     clearTimeout(timer)
-    status.textContent = 'Checking…'
+    status.textContent = 'Loading language tools…'
     timer = setTimeout(check, 160)
   }
   async function format() {

@@ -43,7 +43,7 @@ function editor(parent, doc, lang, onEdit, run, config) {
     ],
   })
 }
-function runner(show) {
+function runner(show, loading) {
   let worker, timer
   const cancel = () => {
     worker?.terminate()
@@ -58,20 +58,36 @@ function runner(show) {
         show({ error: 'Stopped' })
         return
       }
-      const w = (worker = new Worker('worker.js' + buildQuery))
+      let w
+      try {
+        w = worker = new Worker('worker.js' + buildQuery)
+      } catch (e) {
+        show({ error: 'Could not start Ebo worker: ' + e.message })
+        return
+      }
       const finish = (r) => {
         if (worker === w) {
           cancel()
           show(r)
         }
       }
-      w.onmessage = (e) => finish(e.data)
+      w.onmessage = ({ data }) => {
+        if (worker !== w) return
+        if (!data.started) return finish(data)
+        loading(false)
+        clearTimeout(timer)
+        timer = setTimeout(
+          () => finish({ error: 'Time limit reached. Try a smaller program.' }),
+          15000,
+        )
+      }
       w.onerror = (e) =>
         finish({ error: e.message || 'Worker failed to start. Open this page over HTTP or HTTPS.' })
       timer = setTimeout(
-        () => finish({ error: 'Time limit reached. Try a smaller program.' }),
-        15000,
+        () => finish({ error: 'Ebo runtime loading timed out. Check your connection and retry.' }),
+        120000,
       )
+      loading(true)
       w.postMessage(args)
     },
   }
@@ -221,6 +237,8 @@ function playground() {
     const [summary, detail] = render(inspect, r)
     result.textContent = summary
     meta.textContent = detail
+  }, (pending) => {
+    meta.textContent = pending ? 'Loading Ebo…' : ''
   })
   function clear(msg) {
     $('#session').inert = false
@@ -565,6 +583,9 @@ function snippet(box) {
     status.textContent = [title, detail].filter(Boolean).join(' · ')
     status.className = r.error ? 'failure' : ''
     out.prepend(status)
+  }, (pending) => {
+    const label = live && history.isConnected ? phase : out
+    label.textContent = pending ? 'Loading Ebo…' : 'Running…'
   })
   function reset() {
     job.cancel()

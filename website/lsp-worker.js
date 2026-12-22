@@ -9,6 +9,7 @@ self.onmessage = async ({ data }) => {
   const { id } = data
   try {
     const handle = await (server ??= load())
+    self.postMessage({ id, started: true })
     self.postMessage({ id, result: handle(data) })
   } catch (e) {
     server = null

@@ -418,7 +418,7 @@ try {
         assert(!(await node.locator('.failure').count()), slug + ' ' + status)
         assert(await node.locator('.cm-content').count(), slug)
         await node
-          .locator('.language-status:not(:text("Checking…"))')
+          .locator('.language-status:not(:text("Checking…")):not(:text("Loading language tools…"))')
           .first()
           .waitFor({ timeout: 6000 })
         assert.equal(
