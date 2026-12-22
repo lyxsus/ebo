@@ -152,6 +152,32 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
         ("reflect", [Value::Clause(c)]) => Value::Graph(Rc::new(c.reflect())),
         ("reflect", [Value::Theory(t)]) => Value::Graph(Rc::new(t.reflect())),
         ("reflect", [Value::Evidence(e)]) => Value::Graph(Rc::new(e.reflect())),
+        ("reflect", [Value::Derivation(run)]) => Value::Graph(Rc::new(run.reflect())),
+        (
+            "reflect",
+            [
+                Value::Explanation {
+                    negative: false,
+                    rows,
+                    key,
+                },
+            ],
+        ) => Value::Graph(Rc::new(crate::logic::explain(
+            rows,
+            &key.iter().cloned().map(Some).collect::<Vec<_>>(),
+        )?)),
+        ("reflect", [Value::Explanations { rows, selection }]) => {
+            Value::Graph(Rc::new(crate::logic::explain(rows, selection)?))
+        }
+        (
+            "reflect",
+            [Value::Traversal(_) | Value::Calculation { .. } | Value::Explanation { .. }],
+        ) => {
+            return Err(
+                "reflect accepts why over rows, cards or a watch, not whyNot, a path or a calculation"
+                    .into(),
+            );
+        }
         _ => return Err(format!("unsupported arguments to {name}")),
     })
 }

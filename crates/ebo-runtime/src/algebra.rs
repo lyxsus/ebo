@@ -365,7 +365,33 @@ impl Rows {
     }
 }
 
+/// One term per column. An open column matches every value.
+pub type Selection = [Option<Ground>];
+
+fn matches(key: &Key, selection: &Selection) -> bool {
+    key.iter()
+        .zip(selection)
+        .all(|(term, want)| want.as_ref().is_none_or(|w| w == term))
+}
+
 impl<S: Clone> Rows<S> {
+    /// Every row that agrees with the chosen columns, in key order.
+    pub fn matching<'a>(
+        &'a self,
+        selection: &'a Selection,
+    ) -> impl Iterator<Item = (&'a Key, &'a Vec<Proof<S>>)> {
+        self.keys
+            .iter()
+            .filter(move |(key, _)| matches(key, selection))
+    }
+
+    /// Whether an unresolved exclusion could still add a matching row.
+    pub fn open(&self, selection: &Selection) -> bool {
+        self.rejected
+            .iter()
+            .any(|(key, reason)| reason.incomplete() && matches(key, selection))
+    }
+
     pub fn reason(&self, key: &[Ground]) -> Option<&Reason<S>> {
         (!self.keys.contains_key(key)).then(|| self.rejected.get(key).unwrap_or(&self.fallback))
     }

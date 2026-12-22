@@ -589,7 +589,7 @@ fn saved_proofs() {
         &["dataset", "write", &db, "1", &at("cards.ebo"), "save", "{}"],
         true,
     );
-    assert!(receipt.contains("\"added\":71"), "{receipt}");
+    assert!(receipt.contains("\"added\":75"), "{receipt}");
     let text = run(&["db", "show", &db, "head"], true);
     std::fs::write(&saved, &text).unwrap();
 

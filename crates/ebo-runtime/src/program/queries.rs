@@ -704,18 +704,42 @@ impl Engine<'_> {
         };
         let labels: Vec<_> = columns.iter().map(|s| s.trim_start_matches('?')).collect();
         self.signature(env, node, args, 1, &labels)?;
-        let mut key = Vec::new();
+        let mut selection = Vec::new();
         for label in labels {
-            let arg = args
-                .named
-                .get(label)
-                .ok_or_else(|| self.error(env, node, "P001", format!("missing key {label}")))?;
+            let Some(arg) = args.named.get(label) else {
+                // A refusal concerns one key. Listing absent rows has no bound.
+                if negative {
+                    return Err(self.error(env, node, "P001", format!("missing key {label}")));
+                }
+                selection.push(None);
+                continue;
+            };
             let term = self
                 .eval(env, arg)?
                 .as_ground()
                 .ok_or_else(|| self.error(env, arg, "P001", "expected an RDF term as key"))?;
-            key.push(term);
+            selection.push(Some(term));
         }
+        let Some(key) = selection.iter().cloned().collect::<Option<Vec<_>>>() else {
+            let (rows, watched) = match subject {
+                Value::Watch(w) => (w.current(), true),
+                Value::Rows(rows) => (rows, false),
+                Value::Cards(c) => (c.rows(), false),
+                _ => unreachable!("checked subject"),
+            };
+            if watched && rows.open(&selection) {
+                self.unmet(self.error(
+                    env,
+                    node,
+                    "P004",
+                    "missing completeness for a matching key",
+                ))?;
+            }
+            return Ok(Value::Explanations {
+                rows,
+                selection: selection.into(),
+            });
+        };
         let from_watch = matches!(subject, Value::Watch(_));
         let rows = match subject {
             Value::Watch(w) => w.for_explanation(&key),

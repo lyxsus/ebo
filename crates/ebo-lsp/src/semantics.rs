@@ -998,6 +998,24 @@ impl Editor<'_> {
                     self.items.push(hint);
                 }
             }
+            Output::Explanations { rows, selection } => {
+                let mut budget = 32;
+                for (key, proofs) in rows.matching(selection) {
+                    if budget == 0 {
+                        break;
+                    }
+                    let row = rows
+                        .columns
+                        .iter()
+                        .zip(key)
+                        .map(|(name, term)| format!("{name} = {}", term.text()))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let hint = Insight::new(span, format!("Supporting assertions · {row}"), None)
+                        .witnesses(self.session, proofs, &mut budget);
+                    self.items.push(hint);
+                }
+            }
             Output::List(values) => {
                 for item in values.iter().take(32) {
                     self.value(item, span)

@@ -9,6 +9,7 @@ use crate::{
     Ground,
     algebra::Assertion,
     graph::{Graph, Support, Triple},
+    view::Data,
 };
 use ebo_core::Profile;
 use std::{collections::HashSet, rc::Rc};
@@ -98,6 +99,8 @@ pub(crate) struct Arena {
     facts: Vec<Fact>,
     pub(crate) supports: Option<Vec<Derivation>>,
     pub(crate) reused: usize,
+    /// The complete input dataset, so evidence can be saved with its facts.
+    pub(crate) data: Option<Rc<Data>>,
 }
 
 /// Fact IDs are local to this snapshot. A trace can keep several roots,
@@ -111,6 +114,16 @@ pub struct Trace {
 impl Trace {
     pub fn conclusions(&self) -> impl Iterator<Item = &Fact> {
         self.roots.iter().map(|&id| &self.arena.facts[id])
+    }
+
+    /// The dataset that supplied these facts.
+    pub(crate) fn data(&self) -> Option<&Rc<Data>> {
+        self.arena.data.as_ref()
+    }
+
+    /// Fact numbers are unique only together with their arena.
+    pub(crate) fn owner(&self) -> *const () {
+        Rc::as_ptr(&self.arena).cast()
     }
 
     pub fn roots(&self) -> &[usize] {
@@ -138,6 +151,7 @@ impl Arena {
         Self {
             supports: track.then(Vec::new),
             reused: 0,
+            data: None,
             facts: assertions
                 .into_iter()
                 .map(|a| Fact {

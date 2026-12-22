@@ -13,7 +13,7 @@ use oxrdf::{
     BlankNode, GraphName, NamedOrBlankNode, Term, Triple,
     vocab::{rdf, rdfs},
 };
-use oxttl::TurtleParser;
+use oxttl::{TriGParser, TurtleParser};
 use std::{
     collections::{BTreeSet, HashMap},
     rc::Rc,
@@ -29,6 +29,14 @@ pub struct Data {
     original: Option<Rc<str>>,
     events: Rc<HashMap<Triple, Vec<usize>>>,
     origins: Rc<Origins>,
+}
+
+impl std::fmt::Debug for Data {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Data")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Only literal graphs can cross a worker boundary as a bare dataset. Its
@@ -77,6 +85,22 @@ impl Data {
                 resource,
             )
             .map_err(|d| format!("[{}] {}", d.code, d.message))?
+        } else if source.ends_with(".trig") {
+            let mut blanks = HashMap::<BlankNode, BlankNode>::new();
+            let quads = TriGParser::new()
+                .for_slice(bytes)
+                .map(|event| {
+                    let q = event.map_err(|e| format!("invalid TriG ({e})"))?;
+                    let mut name = q.graph_name;
+                    if let GraphName::BlankNode(b) = &mut name {
+                        *b = blanks.entry(b.clone()).or_default().clone();
+                    }
+                    let mut t = Triple::new(q.subject, q.predicate, q.object);
+                    scope(&mut t, &mut blanks);
+                    Ok(t.in_graph(name))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Dataset::from_quads([], quads)
         } else {
             let mut blanks = HashMap::new();
             let triples = TurtleParser::new()
@@ -420,6 +444,7 @@ impl View {
             }));
         }
         let mut arena = Arena::seed(assertions, track);
+        arena.data = Some(data.clone());
         arena.close(&mut graph, profile, previous)?;
         let identity = format!("{} {name} {}", data.source, profile.name()).into();
         Ok(Self {
