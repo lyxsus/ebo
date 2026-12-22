@@ -1,7 +1,7 @@
 import { walkthrough } from './walkthrough.js'
 import { tryEdit } from './example-edits.mjs'
 import { scenes, visualExample } from './visual-programs.mjs'
-import { languageTools, refreshEditor } from './language-tools.js'
+import { buildQuery, languageTools, refreshEditor } from './language-tools.js'
 import { basicSetup } from 'codemirror'
 import { EditorView, keymap } from '@codemirror/view'
 import { syntaxHighlighting } from '@codemirror/language'
@@ -55,7 +55,7 @@ function runner(show) {
         show({ error: 'Stopped' })
         return
       }
-      const w = (worker = new Worker('worker.js'))
+      const w = (worker = new Worker('worker.js' + buildQuery))
       const finish = (r) => {
         if (worker === w) {
           cancel()
@@ -88,6 +88,29 @@ function render(parent, r) {
   const add = (title, text, open = false) => panel(parent, title, text, open)
   if (r.error) return [r.error === 'Stopped' ? 'Stopped' : 'Couldn’t run', r.error]
   if (r.summary) {
+    const scores = r.json?.values?.logits
+    if (
+      scores?.shape?.length === 2 &&
+      scores.shape[1] === 4 &&
+      !scores.truncated &&
+      scores.preview?.length === scores.shape[0] * 4 &&
+      scores.preview.every(Number.isFinite)
+    ) {
+      const labels = ['ID 0', 'ID 1', 'ID 2', 'ID 3']
+      const rows = Array.from({ length: scores.shape[0] }, (_, i) => {
+        const row = scores.preview.slice(i * 4, i * 4 + 4)
+        return (
+          row.map((n) => n.toFixed(3).padStart(7)).join(' ') +
+          '    ' +
+          row.indexOf(Math.max(...row))
+        )
+      })
+      add(
+        'Token scores · logits',
+        labels.map((s) => s.padStart(7)).join(' ') + '  Pick\n' + rows.join('\n'),
+        true,
+      )
+    }
     if (r.output) {
       const output = panel(parent, 'Output', r.output, true)
       // Separate long, machine-readable bindings without hiding nearby answers.
@@ -293,6 +316,12 @@ function playground() {
     gpt2: 'One GPT-2 block with illustrative weights. Edit tokens 0–3 in Project files → gpt2.json.',
     qwen3:
       'One Qwen3 block with illustrative weights. Edit tokens 0–3 in Project files → qwen3.json.',
+    'gpt2-cached': 'Mini GPT-2 with a fresh cache. Only the final position is shown.',
+    'qwen3-cached': 'Mini Qwen3 with a fresh cache. Only the final position is shown.',
+    'gpt2-int8':
+      'Mini GPT-2 with Int8 projections. Compare the final position against the cached Float32 version.',
+    'qwen3-int8':
+      'Mini Qwen3 with Int8 projections. Compare the final position against the cached Float32 version.',
   }
   function settings() {
     binding.disabled = !['program', 'checked'].includes(mode.value)
@@ -338,8 +367,8 @@ function playground() {
     file.replaceChildren()
     const names = Object.keys(project).filter((k) => k !== current.path)
     const direct = new Set()
-    if (['gpt2', 'qwen3'].includes(current.host))
-      direct.add('transformers/' + current.host + '.json')
+    if (/^(gpt2|qwen3)(-cached|-int8)?$/.test(current.host))
+      direct.add('transformers/' + current.host.split('-')[0] + '.json')
     for (const [, name] of current.source.matchAll(/(?:import|load)\s*\(\s*"([^"]+)"/g)) {
       const path = new URL(name, 'https://local.invalid/' + current.path)
       direct.add(path.origin === 'https://local.invalid' ? path.pathname.slice(1) : name)

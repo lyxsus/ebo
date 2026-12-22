@@ -1,11 +1,38 @@
 //! Bind the tiny teaching checkpoints to the native dense evaluator.
 use ebo_binary::{Scalar, Tensor};
+use ebo_modules::Program;
 use ebo_runtime::{
-    program::Value,
+    program::{Engine, KvCache, Value, quantize_rows},
     tensor::{Float, Precision},
 };
 use serde_json::Value as Json;
 use std::{collections::BTreeMap, rc::Rc};
+
+// The last position is evaluated separately, so even a single run exercises
+// the populated cache. Never carry state between independent editor requests.
+pub fn prefill(program: &Program, input: &mut BTreeMap<String, Value>) -> Result<KvCache, String> {
+    let Some(Value::List(tokens)) = input.get("tokens") else {
+        return Err("Missing token IDs".into());
+    };
+    let (last, prefix) = tokens.split_last().ok_or("Expected at least one token")?;
+    let last = last.clone();
+    let n = prefix.len();
+    let mut cache = KvCache::default();
+    if !prefix.is_empty() {
+        let mut prefill = input.clone();
+        prefill.insert("tokens".into(), Value::List(prefix.to_vec()));
+        let mut deny = |_: &str, _: &str| Err("A decoder cannot load graphs during prefill".into());
+        let mut first = Engine::inference(program, &mut deny, prefill);
+        first.begin_decode(cache, n);
+        first
+            .run_checked(Some("logits"))
+            .map_err(|e| e.to_string())?;
+        cache = first.finish_decode()?;
+    }
+    input.insert("tokens".into(), Value::List(vec![last]));
+    input.insert("position".into(), Value::Integer(n as i64));
+    Ok(cache)
+}
 
 fn namespace(
     input: &Json,
@@ -27,6 +54,8 @@ fn namespace(
 }
 
 pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, String> {
+    let int8 = name.ends_with("-int8");
+    let name = name.split('-').next().unwrap_or(name);
     let src = files[format!("transformers/{name}.json")]
         .as_str()
         .ok_or("Missing teaching checkpoint")?;
@@ -47,7 +76,7 @@ pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, Strin
         .map(Value::Float)
         .map_err(|_| "Invalid floating point setting".into())
     })?;
-    let weights = namespace(&input, "weights", |v| {
+    let mut weights = namespace(&input, "weights", |v| {
         let shape: Vec<usize> =
             serde_json::from_value(v["shape"].clone()).map_err(|_| "Expected tensor dimensions")?;
         let xs: Vec<f64> = serde_json::from_value(v["values"].clone())
@@ -62,7 +91,51 @@ pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, Strin
         )
         .map(Value::Dense)
     })?;
+    // Convert the same teaching tensors on each request. The editable source
+    // checkpoint stays in Float32, including embeddings and normalizations.
+    if int8 && let Value::Namespace(entries) = &mut weights {
+        let mut scales = Vec::new();
+        for entry in entries.iter_mut() {
+            let Value::Single {
+                name,
+                origin,
+                value,
+            } = entry
+            else {
+                continue;
+            };
+            let gpt = name.starts_with("h.")
+                && [
+                    ".attn.c_attn.weight",
+                    ".attn.c_proj.weight",
+                    ".mlp.c_fc.weight",
+                    ".mlp.c_proj.weight",
+                ]
+                .iter()
+                .any(|s| name.ends_with(s));
+            let qwen = name.starts_with("model.layers.") && name.ends_with("_proj.weight");
+            if !gpt && !qwen {
+                continue;
+            }
+            let Value::Dense(tensor) = value.as_ref() else {
+                return Err("Expected a projection matrix".into());
+            };
+            let key = format!("{name}.scale");
+            if input["weights"].get(&key).is_some() {
+                return Err(format!("Scale already defined for {name}"));
+            }
+            let (q, s) = quantize_rows(tensor, gpt)?;
+            *value = Rc::new(Value::Dense(q));
+            scales.push(Value::Single {
+                name: key,
+                origin: origin.clone(),
+                value: Rc::new(Value::Dense(s)),
+            });
+        }
+        entries.extend(scales);
+    }
     Ok(BTreeMap::from([
+        ("position".to_owned(), Value::Integer(0)),
         ("config".to_owned(), config),
         ("weights".to_owned(), weights),
         (

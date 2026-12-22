@@ -24,11 +24,18 @@ function checkpoint(weights) {
   return Buffer.concat([size, header, ...blocks])
 }
 export async function compareDecoder(bin, root, sample) {
-  const { weights, config, tokens } = JSON.parse(files['transformers/' + sample.host + '.json'])
+  const int8 = sample.host.endsWith('-int8')
+  const cached = int8 || sample.host.endsWith('-cached')
+  const { weights, config, tokens } = JSON.parse(
+    files['transformers/' + sample.host.split('-')[0] + '.json'],
+  )
   const dir = mkdtempSync('.wasm/model-')
   try {
     writeFileSync(dir + '/config.json', JSON.stringify(config))
-    writeFileSync(dir + '/model.safetensors', checkpoint(weights))
+    const model = dir + '/model.safetensors'
+    const source = int8 ? dir + '/source.safetensors' : model
+    writeFileSync(source, checkpoint(weights))
+    if (int8) execFileSync(bin, ['quantize', source, model])
     const out = dir + '/scores.safetensors'
     const native = JSON.parse(
       execFileSync(
@@ -42,6 +49,7 @@ export async function compareDecoder(bin, root, sample) {
           '1',
           '--logits',
           out,
+          ...(cached ? ['--kv-cache'] : []),
         ],
         { encoding: 'utf8' },
       ),
@@ -51,11 +59,14 @@ export async function compareDecoder(bin, root, sample) {
     const scores = JSON.parse(buffer.subarray(8, start)).logits
     const result = await execute(sample)
     const actual = result.json.values.logits
-    assert.deepEqual(actual.shape, scores.shape)
+    assert.deepEqual(scores.shape, [tokens.length, config.vocab_size])
+    assert.deepEqual(actual.shape, cached ? [1, config.vocab_size] : scores.shape)
     assert.equal(actual.truncated, false)
-    assert.equal(4 * actual.preview.length, scores.data_offsets[1] - scores.data_offsets[0])
+    const offset =
+      scores.data_offsets[0] + (cached ? (tokens.length - 1) * config.vocab_size * 4 : 0)
+    assert.equal(4 * actual.preview.length, scores.data_offsets[1] - offset)
     for (const [i, v] of actual.preview.entries()) {
-      const expected = buffer.readFloatLE(start + scores.data_offsets[0] + i * 4)
+      const expected = buffer.readFloatLE(start + offset + i * 4)
       assert(Math.abs(expected - v) <= 1e-5, sample.path + ' logit ' + i + ' differs')
     }
     const last = actual.preview.slice(-config.vocab_size)

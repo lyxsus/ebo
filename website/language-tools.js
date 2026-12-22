@@ -12,6 +12,7 @@ import { Prec, StateEffect, StateField } from '@codemirror/state'
 import { syntaxTree } from '@codemirror/language'
 
 const dictionary = window.catalog.builtins
+export const buildQuery = new URL(document.currentScript.src).search
 let worker,
   serial = 0
 const pending = new Map(),
@@ -27,7 +28,7 @@ function fail(message) {
 }
 function request(payload) {
   if (!worker) {
-    worker = new Worker('lsp-worker.js')
+    worker = new Worker('lsp-worker.js' + buildQuery)
     worker.onerror = (e) => fail(e.message || 'Language server unavailable')
     worker.onmessage = ({ data }) => {
       const p = pending.get(data.id)

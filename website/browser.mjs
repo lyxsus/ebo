@@ -5,7 +5,7 @@ import { strict as assert } from 'node:assert'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 const server = createServer((req, res) => {
-  const f = req.url.slice(1) || 'index.html'
+  const f = req.url.split('?')[0].slice(1) || 'index.html'
   if (!/^[\w.-]+$/.test(f)) {
     res.writeHead(404).end()
     return
@@ -33,6 +33,11 @@ const base = process.argv[2] || 'http://127.0.0.1:' + server.address().port + '/
 const browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true })
 try {
   const p = await browser.newPage()
+  const requests = new Map()
+  p.on('request', (req) => {
+    const url = new URL(req.url())
+    if (url.href.startsWith(base)) requests.set(url.pathname.split('/').pop(), url.search)
+  })
   p.on('pageerror', (e) => console.log('Page error', e.message))
   p.on('console', (m) => {
     if (m.type() === 'error') console.log(m.text())
@@ -148,9 +153,23 @@ try {
     await result('Evaluated')
     assert.equal(await p.inputValue('#host'), name)
     assert.equal(await p.inputValue('#file'), 'transformers/' + name + '.json')
+    await p.locator('#source .language-bar').getByText('No issues').waitFor({ timeout: 6000 })
+    assert.equal(await p.locator('#source .cm-lintRange-error').count(), 0)
     assert.match(await p.innerText('#inspect'), /logits/)
+    await p.selectOption('#example', 'transformers/' + name + '-cached.ebo')
+    await result('Evaluated')
+    assert.match(await p.innerText('#inspect'), /Token scores/)
+    assert.match(await p.innerText('#host-note'), /final position/)
+    await p.selectOption('#example', 'transformers/' + name + '-int8.ebo')
+    await result('Evaluated')
+    assert.match(await p.innerText('#inspect'), /Token scores/)
+    assert.match(await p.innerText('#host-note'), /Int8/)
   }
   await p.selectOption('#example', 'transformers/greedy.ebo')
+  const version = requests.get('play.js')
+  assert.match(version, /^\?v=[a-f0-9]{16}$/)
+  for (const name of ['samples.js', 'lsp-worker.js', 'worker.js', 'ebo.wasm', 'ebo-lsp.wasm'])
+    assert.equal(requests.get(name), version, name)
   await result('Evaluated')
   assert.match(await p.innerText('#inspect'), /0,1,2,3,0,1,2,3/)
   await p.selectOption('#example', 'data.ebo')

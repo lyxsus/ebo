@@ -8,6 +8,15 @@ export function referenceExamples(files) {
     mode: 'program',
   })
   return {
+    sampling: make(
+      'Choose among tied scores',
+      `scores = Float32[0, 0, 0, 0].
+greedy = argmax(scores).
+seed = 0.
+draw = sampleToken(scores, 1, 2, 1, seed).
+replay = sampleToken(scores, 1, 2, 1, seed).
+narrow = sampleToken(scores, 1, 2, 0.5, seed).`,
+    ),
     heads: make(
       'Rearrange attention heads',
       `ids = arange(4).

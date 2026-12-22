@@ -24,7 +24,7 @@ const data = new Set([
   'ui/hypotheses.ebo',
 ])
 export function sample(path) {
-  const decoder = path.match(/^transformers\/(gpt2|qwen3)\.ebo$/)?.[1]
+  const decoder = path.match(/^transformers\/((?:gpt2|qwen3)(?:-(?:cached|int8))?)\.ebo$/)?.[1]
   if (decoder)
     return { mode: 'program', host: decoder, path, source: files[path], select: 'logits' }
   const mode = data.has(path) || path.startsWith('data/') ? 'dataset' : 'program'

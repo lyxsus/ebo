@@ -156,9 +156,25 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
         );
     }
     let mut reader = |from: &str, path: &str| load(files, from, path);
+    let cached = matches!(
+        args["host"].as_str(),
+        Some("gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8")
+    );
     let mut engine = match args["host"].as_str() {
-        Some(name @ ("gpt2" | "qwen3")) => {
-            Engine::inference(&program, &mut reader, decoder::inputs(files, name)?)
+        Some(
+            name @ ("gpt2" | "qwen3" | "gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8"),
+        ) => {
+            let mut inputs = decoder::inputs(files, name)?;
+            let prior = if cached {
+                Some(decoder::prefill(&program, &mut inputs)?)
+            } else {
+                None
+            };
+            let mut decoder = Engine::inference(&program, &mut reader, inputs);
+            if let Some(cache) = prior {
+                decoder.begin_decode(cache, 1)
+            }
+            decoder
         }
         _ => Engine::new(&program, &mut reader),
     }
@@ -191,6 +207,9 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
         engine.run(select)
     }
     .map_err(|e| e.to_string())?;
+    if cached && (select.is_none() || select == Some("logits")) {
+        engine.finish_decode()?;
+    }
     let render = |structured| -> Result<String, String> {
         results::emit(&program, &report, structured, None)?;
         Ok(BUFFER.with(|b| b.take()))

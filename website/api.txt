@@ -219,3 +219,6 @@ causalMask(scores) → Tensor | Hide future entries above the diagonal of each s
 causalAttention(query, key, value) → Tensor | Mix earlier and current values using scaled, masked scores. The last three axes are heads, positions and features. | transformers/greedy
 rope(input, base, offset) → Tensor | Rotate paired features across the two halves of each head using the position, frequency base and starting offset. | transformers/greedy
 argmax(vector) → Int | Return the first zero-based index attaining the largest value in a finite vector. | transformers/greedy
+cachedAttention(query, key, value, layer) → Tensor | Retain earlier keys and values during a decoding request. Call once per layer in zero-based order. Requires a cache supplied by the host. | transformers/qwen3-cached
+int8Linear(input, weights, scales) → Tensor | Apply an Int8 matrix in [output, input] order. Each output row has one positive scale. Arithmetic uses Float32, so the byte weights can change the result through rounding. | transformers/gpt2-int8
+sampleToken(scores, temperature, k, p, seed) → Int | Choose an ID from a vector of scores. Keep the best k IDs (0 keeps all), apply temperature, then keep the shortest prefix reaching probability p. The seed reproduces the draw. Temperature zero picks a maximum. | sampling

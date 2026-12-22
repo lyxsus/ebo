@@ -858,3 +858,37 @@ Each operation acts on every coordinate separately. GELU scales its input by a n
 The middle value is zero in all three rows. At −1 the two GELU versions are close to −0.159 and SiLU is near −0.269. The separate positive array has square roots 1, 2 and 3.
 Replace the positive array with 4, 9 and 16. The roots become 2, 3 and 4. The three activation rows keep their original values because their inputs never changed.
 > Float32[1, 4, 9] ~~ Float32[4, 9, 16] ~~ [2.0,3.0,4.0]
+
+## transformers/gpt2-cached Read the last position with a cache
+To predict one more token, do we need to recalculate every position in the prompt? The cached GPT-2 version keeps earlier keys and values for each layer. It still has to place the newest token at the correct position.
+The playground first processes all but the last input, then passes just the final token and its position to the same source. `cachedAttention` uses earlier entries from this request. Resetting or running the program again starts with an empty cache.
+Read the four output scores. Compare them with the last row of the full GPT-2 example. The first is near 0.929. These are the same one-layer teaching weights and the same three input tokens.
+Replace the last token with ID 3. The prefix stays fixed. The output now describes a different final position. Use Reset to restore the comparison.
+> "tokens": [0, 1, 2] ~~ "tokens": [0, 1, 3] ~~ "shape":[1,4] ~~ transformers/gpt2.json
+
+## transformers/qwen3-cached Reuse keys across two query heads
+Two query heads can consult the same history. Here a single key head and a single value head serve both. The cache keeps their earlier rows while the new position supplies two queries.
+Open `transformers/qwen3.json`. The first two IDs build the cache. The last ID enters with position two. Rotation uses the absolute position so the newest key and query line up with earlier ones.
+Only the final four scores are returned. The last score is near 0.312. Compare this row with the last row of the full Qwen3 example to check that reuse preserves the prediction.
+Remove the middle token and rerun. The final ID is still 2, but its history and position changed. A new request builds a fresh cache and computes different scores.
+> "tokens": [0, 1, 2] ~~ "tokens": [0, 2] ~~ "shape":[1,4] ~~ transformers/qwen3.json
+## transformers/gpt2-int8 Fit one scale to each output row
+How much does rounding change a prediction? Keep the GPT-2 program and the three input IDs in mind. This version stores its projection matrices in signed bytes. Its embeddings and normalization still use Float32.
+The playground converts the editable weights in `transformers/gpt2.json` at the start of each run. It turns the GPT-2 projections into rows of output weights. Each row has a scale. `int8Linear` uses that scale when calculating the result.
+Look at the first score. It is now about 0.932, compared with 0.929 in the cached Float32 example. ID 0 wins both times. A small gap between competing scores could change the winner on another input.
+Change the last ID to 3. The first score falls to about 0.365. Compare it with the other three scores to see how close the decision is.
+> "tokens": [0, 1, 2] ~~ "tokens": [0, 1, 3] ~~ 0.36476 ~~ transformers/gpt2.json
+
+## transformers/qwen3-int8 Find a change hidden by rounding
+Suppose two models both pick ID 3. Do they give it exactly the same score? The Qwen3 teaching model lets you check the difference all the way down to the stored values.
+Only projection matrices change to Int8. The host keeps one Float32 scale per output row. The token embedding, normalization and final output weights stay in full precision. A fresh cache holds the keys and values for this run.
+The last score rounds to 0.312 in both the cached and Int8 examples. Open the full result. The Int8 version gives about 0.311986, while the cached Float32 version gives about 0.311835.
+Change the last input to 3. ID 3 still wins, now with a score around 1.043. A score can exceed one because the table shows raw logits, before conversion to probabilities.
+> "tokens": [0, 1, 2] ~~ "tokens": [0, 1, 3] ~~ 1.04296 ~~ transformers/qwen3.json
+
+## ref/sampling Draw twice from the same scores
+Four tokens tie. Always picking the first would give ID 0. Sampling lets another token win, and a seed lets a reader repeat that exact decision.
+In `sampleToken` the arguments after the scores give the temperature, candidate count, probability cutoff and seed. Here the top two IDs survive the tie in ascending order. Each carries half of the remaining probability.
+The two calls with the same seed both draw ID 1. The narrower call stops after accumulating half of the probability, leaving ID 0 as the only possible result.
+Keep just the single best ID in the first draw. It now returns 0, while the unchanged replay still returns 1. The seed alone cannot reproduce a choice if the candidate set changes.
+> draw = sampleToken(scores, 1, 2, 1, seed) ~~ draw = sampleToken(scores, 1, 1, 1, seed) ~~ draw = 0

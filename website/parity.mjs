@@ -57,7 +57,7 @@ const cases = process.argv.includes('--repeat-blanks')
     ).flat()
   : examples
 for (const s of cases) {
-  if (['gpt2', 'qwen3'].includes(s.host)) {
+  if (/^(gpt2|qwen3)(-cached|-int8)?$/.test(s.host)) {
     await compareDecoder(bin, root, s)
     same++
     continue

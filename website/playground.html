@@ -73,6 +73,10 @@
           <option value="rank">Live ranker</option>
           <option value="gpt2">Mini GPT-2</option>
           <option value="qwen3">Mini Qwen3</option>
+          <option value="gpt2-cached">Mini GPT-2 · cached</option>
+          <option value="qwen3-cached">Mini Qwen3 · cached</option>
+          <option value="gpt2-int8">Mini GPT-2 · Int8</option>
+          <option value="qwen3-int8">Mini Qwen3 · Int8</option>
         </select></label
       >
       <p id="host-note" aria-live="polite"></p>
@@ -170,6 +174,22 @@
         architecture works with four possible IDs. No pretrained weights are included. Open
         <strong>Project files</strong> and change the last token in the JSON file. Scores at earlier
         positions stay fixed. See <a href="transformers.html">how to use a checkpoint</a>.
+      </dd>
+      <dt>Cached mini models</dt>
+      <dd>
+        The <a href="playground.html#transformers/gpt2-cached.ebo">cached GPT-2</a> and
+        <a href="playground.html#transformers/qwen3-cached.ebo">cached Qwen3</a> examples
+        process the prefix first. They keep its attention keys and values while scoring
+        the last token. Compare the single row with the last row of the full model.
+        Each run starts with an empty cache.
+      </dd>
+      <dt>Int8 mini models</dt>
+      <dd>
+        <a href="playground.html#transformers/gpt2-int8.ebo">GPT-2</a> and
+        <a href="playground.html#transformers/qwen3-int8.ebo">Qwen3</a> round each
+        projection row to signed bytes with a shared scale for that row. Edit the original
+        weights in Project files. Ebo converts them on each run and shows the final position.
+        Rounding can change which token wins.
       </dd>
       <dt>Scorer + gradients</dt>
       <dd>

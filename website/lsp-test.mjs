@@ -41,12 +41,23 @@ edit(client, 'main.ebo', project)
 assert.match(ask('hover', 1, 10).contents.value, /Bool/)
 assert(edit(client, 'main.ebo', {}).diagnostics.some((d) => d.code === 'M001'))
 assert.equal(edit('g = load("./not-open.ttl").').diagnostics.length, 0)
+assert.deepEqual(edit('out = transpose(Float32[[1, 2]], 0, 1).').diagnostics, [])
+assert.deepEqual(edit('out = transpose(m).').diagnostics, [])
+assert(edit('out = transpose(m, 0).').diagnostics.some((d) => d.code === 'P001'))
 for (const { source, path } of examples) {
   const report = edit(source, path)
   assert(Array.isArray(report.diagnostics), path)
   assert(Array.isArray(report.hints), path)
   if (path.startsWith('invalid/')) assert(report.diagnostics.length, path)
-  else assert(Array.isArray(ask('formatting')), path)
+  else {
+    if (path === 'queries/remote.ebo')
+      assert.deepEqual(
+        report.diagnostics.map((d) => d.code),
+        ['M001'],
+      )
+    else assert.deepEqual(report.diagnostics, [], path + ' has unexpected editor diagnostics')
+    assert(Array.isArray(ask('formatting')), path)
+  }
 }
 console.log(
   'Language server passed across ' +

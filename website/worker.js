@@ -1,7 +1,7 @@
 import { WASI, File, OpenFile, ConsoleStdout } from '@bjorn3/browser_wasi_shim'
 self.onmessage = async ({ data }) => {
   try {
-    const res = await fetch('ebo.wasm')
+    const res = await fetch('ebo.wasm' + self.location.search)
     if (!res.ok) throw Error('Could not load Ebo (' + res.status + ')')
     const input = new TextEncoder().encode(JSON.stringify(data))
     const stdout = [],

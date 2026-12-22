@@ -1,4 +1,4 @@
-import './build.mjs'
+import { version } from './assets.mjs'
 import { builtins } from './builtins.mjs'
 import { scenes } from './visual-programs.mjs'
 import { tryEdit } from './example-edits.mjs'
@@ -18,7 +18,9 @@ for (const page of html) {
   assert.match(body, /<h1[ >]/, page)
   for (const [, url] of body.matchAll(/(?:href|src)="([^"]+)"/g)) {
     if (/^(https?:|mailto:)/.test(url)) continue
-    const [file, hash] = url.split('#')
+    const [path, hash] = url.split('#')
+    const [file] = path.split('?')
+    if (/\.(js|css)$/.test(file)) assert.equal(path, file + version)
     assert(existsSync('dist/' + (file || page)), page + ' ' + url)
     if (file === 'playground.html' && hash && !['settings-help', 'models', 'main'].includes(hash)) {
       const [kind, name, pos] = hash.split('/')
@@ -126,6 +128,34 @@ for (const name of ['gpt2', 'qwen3']) {
   assert.deepEqual(first.preview.slice(0, 8), other.preview.slice(0, 8))
   assert.notDeepEqual(first.preview.slice(8), other.preview.slice(8))
   assert.match((await predict([4])).error, /0 and 3/)
+  const cached = demos['transformers/' + name + '-cached.ebo']
+  for (const tokens of [[0], [2, 1], [0, 1, 2], [3, 1, 0, 3, 1, 1, 2, 1]]) {
+    const incremental = await execute({
+      ...cached,
+      files: { ...files, [path]: JSON.stringify({ ...checkpoint, tokens }) },
+    })
+    assert(!incremental.error && !incremental.trap, incremental.error || incremental.trap)
+    const full = await execute({
+      ...sample,
+      source: sample.source + '\nlastRow = logits[length(tokens) - 1].',
+      select: 'lastRow',
+      files: { ...files, [path]: JSON.stringify({ ...checkpoint, tokens }) },
+    })
+    const prefix = full.json.values.lastRow.preview
+    assert.equal(prefix.length, 4)
+    const row = incremental.json.values.logits
+    assert.deepEqual(row.shape, [1, 4])
+    for (const [i, score] of prefix.entries())
+      assert(Math.abs(row.preview[i] - score) < 1e-5, name + ' cached position ' + tokens.length)
+  }
+  const rounded = (await execute(demos['transformers/' + name + '-int8.ebo'])).json.values.logits
+  assert.deepEqual(rounded.shape, [1, 4])
+  const original = first.preview.slice(-4)
+  assert.notDeepEqual(original, rounded.preview)
+  assert.equal(
+    rounded.preview.indexOf(Math.max(...rounded.preview)),
+    original.indexOf(Math.max(...original)),
+  )
   const change = (await execute({ ...sample, source: tryEdit(sample, files).source })).json.values
     .logits
   if (name === 'gpt2') assert.notDeepEqual(first, change)
