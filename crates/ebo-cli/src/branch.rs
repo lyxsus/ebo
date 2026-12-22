@@ -77,7 +77,7 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
                 Value::List(s.tokens.into_iter().map(Value::Integer).collect()),
             ),
             ("position".into(), Value::Integer(position as i64)),
-            ("carry".into(), Value::List(carry)),
+            ("carry".into(), Value::List(carry.into())),
         ]);
         let mut deny = |_: &str, _: &str| Err("branch cannot read external graphs".to_string());
         let mut engine = Engine::inference(&program, &mut deny, inputs);
@@ -97,7 +97,7 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
                 i,
                 State {
                     kv,
-                    carry: next,
+                    carry: next.into(),
                     position: position + n,
                 },
             );

@@ -233,7 +233,7 @@ impl Engine<'_> {
             if values.len() != dims.len() {
                 return Err(bad("tensor rank mismatch".into()));
             }
-            for (dim, x) in dims.iter().zip(&mut values) {
+            for (dim, x) in dims.iter().zip(values.iter_mut()) {
                 if dim.text() != "_" {
                     *x = self.eval(env, dim)?
                 }

@@ -136,10 +136,13 @@ pub(super) fn factor(
     match name {
         "qr" => {
             let (q, r) = mat.qr().unpack();
-            return Ok(Value::List(vec![
-                pack_as(&q, vec![axes[0].clone(), None])?,
-                pack_as(&r, vec![None, axes[1].clone()])?,
-            ]));
+            return Ok(Value::List(
+                vec![
+                    pack_as(&q, vec![axes[0].clone(), None])?,
+                    pack_as(&r, vec![None, axes[1].clone()])?,
+                ]
+                .into(),
+            ));
         }
         "cholesky" => {
             let l = mat
@@ -154,10 +157,13 @@ pub(super) fn factor(
             let mut order: Vec<_> = (0..n).collect();
             order.sort_by(|&i, &j| eig.eigenvalues[i].total_cmp(&eig.eigenvalues[j]));
             let q = DMatrix::from_fn(n, n, |i, j| eig.eigenvectors[(i, order[j])]);
-            return Ok(Value::List(vec![
-                vector(order.iter().map(|&j| eig.eigenvalues[j]).collect())?,
-                pack_as(&q, vec![axes[0].clone(), None])?,
-            ]));
+            return Ok(Value::List(
+                vec![
+                    vector(order.iter().map(|&j| eig.eigenvalues[j]).collect())?,
+                    pack_as(&q, vec![axes[0].clone(), None])?,
+                ]
+                .into(),
+            ));
         }
         "solve" if m != n => return Err("solve requires a square matrix. Use leastSquares".into()),
         _ => (),
@@ -173,11 +179,14 @@ pub(super) fn factor(
     let rank = s.iter().filter(|&&v| v > cutoff).count();
     match name {
         "rank" => Ok(Value::Integer(rank as i64)),
-        "svd" => Ok(Value::List(vec![
-            pack_as(svd.u.as_ref().unwrap(), vec![axes[0].clone(), None])?,
-            vector(s.to_vec())?,
-            pack_as(svd.v_t.as_ref().unwrap(), vec![None, axes[1].clone()])?,
-        ])),
+        "svd" => Ok(Value::List(
+            vec![
+                pack_as(svd.u.as_ref().unwrap(), vec![axes[0].clone(), None])?,
+                vector(s.to_vec())?,
+                pack_as(svd.v_t.as_ref().unwrap(), vec![None, axes[1].clone()])?,
+            ]
+            .into(),
+        )),
         "pinv" => {
             let inv = svd.pseudo_inverse(cutoff).map_err(str::to_owned)?;
             pack_as(&inv, vec![axes[1].clone(), axes[0].clone()])

@@ -101,7 +101,7 @@ impl Engine<'_> {
                     let mut frame = env.clone();
                     frame
                         .locals
-                        .insert(pos[0].first_token().unwrap().text().into(), var);
+                        .insert(pos[0].first_token().unwrap().text(), var);
                     self.eval(&frame, &pos[0].first_child().unwrap())?
                 } else {
                     let step = self.eval(env, &pos[0])?;

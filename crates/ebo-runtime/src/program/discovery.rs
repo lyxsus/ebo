@@ -333,7 +333,7 @@ impl Engine<'_> {
                     .into(),
                 )
             } else {
-                Value::List(keys[..i].to_vec())
+                Value::List(keys[..i].to_vec().into())
             };
             let args = Args {
                 positional: vec![node.clone()],

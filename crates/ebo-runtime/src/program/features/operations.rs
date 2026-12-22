@@ -137,7 +137,7 @@ impl Engine<'_> {
                     .changes
                     .iter()
                     .map(|(r, c)| {
-                        Value::Tuple(vec![Value::Term(r.clone()), Value::Term(c.clone())])
+                        Value::Tuple(vec![Value::Term(r.clone()), Value::Term(c.clone())].into())
                     })
                     .collect(),
             ));

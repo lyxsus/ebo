@@ -142,7 +142,7 @@ impl Engine<'_> {
                 )
             });
         }
-        Ok(Value::List(fields))
+        Ok(Value::List(fields.into()))
     }
 
     pub(in crate::program) fn propose(
@@ -198,7 +198,7 @@ impl Engine<'_> {
                 .ok_or_else(|| self.error(env, arg, "G003", format!("unexpected field {name}")))?;
             let values = match self.eval(env, arg)? {
                 Value::List(items) => items,
-                item => vec![item],
+                item => vec![item].into(),
             };
             for item in values {
                 let value = item

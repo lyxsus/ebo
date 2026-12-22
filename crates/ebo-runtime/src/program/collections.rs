@@ -78,9 +78,9 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                         stable(k)?;
                         row.push(Value::from_atom(Atom::Term(k.clone())))
                     }
-                    items.push(List(row))
+                    items.push(List(row.into()))
                 }
-                Ok(List(items))
+                Ok(List(items.into()))
             };
             Ok(record([
                 ("revision", Text(w.view().identity().into())),
@@ -112,11 +112,11 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                     );
                 }
                 out.push(record([
-                    ("fields", Record(fields)),
+                    ("fields", Record(fields.into())),
                     ("witnesses", Value::Integer(proofs.len() as i64)),
                 ]));
             }
-            Ok(List(out))
+            Ok(List(out.into()))
         }
         ("uniqueKeys", [List(items)]) => {
             let mut set = BTreeMap::new();
@@ -147,7 +147,7 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                         if op == "indexByKey" {
                             record([("key", k), ("value", vs.pop().unwrap())])
                         } else {
-                            record([("key", k), ("items", List(vs))])
+                            record([("key", k), ("items", List(vs.into()))])
                         }
                     })
                     .collect(),
@@ -199,7 +199,7 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 reverse.insert(a.into(), d.get(b).ok_or("missing patch field")?.clone());
                 reverse.insert(b.into(), d.get(a).ok_or("missing patch field")?.clone());
             }
-            Ok(Record(reverse))
+            Ok(Record(reverse.into()))
         }
         ("graphDelta", [Graph(a), Graph(b)]) => Ok(record([
             ("before", args[0].clone()),

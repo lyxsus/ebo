@@ -376,7 +376,7 @@ impl Engine<'_> {
                         e
                     })?;
             }
-            frame.locals.insert(token.text().into(), value);
+            frame.locals.insert(token.text(), value);
         }
         if groups.next().is_some() {
             return Ok(Value::Partial(Rc::new(super::Partial {
@@ -705,7 +705,7 @@ impl Engine<'_> {
                     }
                     joined.extend_from_slice(values);
                 }
-                Ok(Value::List(joined))
+                Ok(Value::List(joined.into()))
             }
             ("concat", parts) if matches!(parts.first(), Some(Value::Shard(_))) => {
                 let mut joined = vec![];
@@ -744,7 +744,7 @@ impl Engine<'_> {
                     )
                 }) =>
             {
-                Ok(Value::Namespace(members.clone()))
+                Ok(Value::Namespace(members.to_vec()))
             }
             ("moduleOf", [Value::String(key), v]) if !key.is_empty() && !key.contains("::") => {
                 Ok(Value::Single {

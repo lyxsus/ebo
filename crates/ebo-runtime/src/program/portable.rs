@@ -54,7 +54,7 @@ fn strings<'a>(items: impl Iterator<Item = &'a str>) -> Result<Value> {
     if values.len() > 65536 {
         return Err("list too long".into());
     }
-    Ok(Value::List(values))
+    Ok(Value::List(values.into()))
 }
 fn row(xs: &[Value]) -> Result<Vec<&str>> {
     xs.iter()
@@ -148,7 +148,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
                 }
                 rows.push(strings(r.map_err(|e| e.to_string())?.iter())?);
             }
-            L(rows)
+            L(rows.into())
         }
         ("toCsv", [L(rows)]) => {
             let mut w = csv::Writer::from_writer(vec![]);

@@ -25,9 +25,11 @@ mod discovery;
 mod linalg;
 mod scopes;
 mod scoring;
+mod values;
 pub mod vm;
 pub(crate) use calls::builtin_signature;
 pub use checks::{CHECKS_PER_SITE, Omitted};
+pub use values::{Fields, Items};
 mod expr;
 mod facets;
 pub mod features;
@@ -148,10 +150,10 @@ pub enum Value {
         reductions: Vec<Rc<crate::exact::Reduction>>,
     },
     Bool(bool),
-    List(Vec<Value>),
-    Tuple(Vec<Value>),
+    List(Items),
+    Tuple(Items),
     Map(Rc<BTreeMap<Ground, (Value, Value)>>),
-    Record(BTreeMap<String, Value>),
+    Record(Fields),
     Native(ebo_modules::standard::Native),
     ResourceRoot(Instance, String),
     Projection(Rc<Value>, std::collections::BTreeSet<String>),
@@ -354,7 +356,7 @@ pub struct Lambda {
 #[derive(Default, Clone)]
 struct Env {
     instance: Instance,
-    locals: BTreeMap<String, Value>,
+    locals: values::Locals,
     slots: Vec<Value>,
 }
 

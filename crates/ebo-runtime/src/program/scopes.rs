@@ -261,9 +261,9 @@ impl Engine<'_> {
             }
         }
         Ok(if named {
-            Value::Record(fields)
+            Value::Record(fields.into())
         } else {
-            Value::Tuple(ordered)
+            Value::Tuple(ordered.into())
         })
     }
 

@@ -232,9 +232,11 @@ pub(super) fn apply(name: &str, xs: &[Value]) -> Result<Value> {
             ))
         }
         ("contains", [v, k]) => contains(v, k).map(Value::Bool),
-        ("ordered" | "enumerate", [v]) => window(v, 0, count(v)?).map(Value::List),
+        ("ordered" | "enumerate", [v]) => {
+            window(v, 0, count(v)?).map(|items| Value::List(items.into()))
+        }
         ("first", [v]) => nth(v, 0),
-        ("take", [v, n]) => window(v, 0, integer(n)?).map(Value::List),
+        ("take", [v, n]) => window(v, 0, integer(n)?).map(|items| Value::List(items.into())),
         ("position", [v, k]) => window(v, 0, count(v)?)?
             .iter()
             .position(|x| super::names::same(x, k))

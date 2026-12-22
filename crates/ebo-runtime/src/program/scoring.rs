@@ -262,12 +262,15 @@ impl Engine<'_> {
         let calls = usize::from(!reused);
         plan.estimated_calls = Some(calls);
         let decision = json!({"reuse":plan,"calls":calls,"reused":reused,"rows":ordered.len(),"snapshot":rows.snapshot()});
-        Ok(Value::Record(BTreeMap::from([
-            ("scores".into(), scores),
-            ("order".into(), ids(ordered.len())),
-            ("leaders".into(), ids(tied)),
-            ("execution".into(), Value::Interaction(Rc::new(decision))),
-        ])))
+        Ok(Value::Record(
+            BTreeMap::from([
+                ("scores".into(), scores),
+                ("order".into(), ids(ordered.len())),
+                ("leaders".into(), ids(tied)),
+                ("execution".into(), Value::Interaction(Rc::new(decision))),
+            ])
+            .into(),
+        ))
     }
 }
 pub(super) fn score_rows(

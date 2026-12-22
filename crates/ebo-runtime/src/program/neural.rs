@@ -102,7 +102,7 @@ impl Engine<'_> {
                 let mut frame = f.frame.clone();
                 frame
                     .locals
-                    .insert(f.syntax.first_token().unwrap().text().into(), input);
+                    .insert(f.syntax.first_token().unwrap().text(), input);
                 self.eval(&frame, &f.syntax.first_child().unwrap())
             }
             Value::Jacobian(f) => self.differentiate_array(env, node, "jacobian", f, &input, None),
@@ -307,7 +307,7 @@ impl Engine<'_> {
             ("gradient", [f]) if callable(f) => Ok(Value::Gradient(Rc::new(f.clone()))),
             ("checkTraining", [a, b, Value::List(xs)]) => self.training(env, node, a, b, xs),
             ("uniform", [Value::List(items)]) if (1..=4096).contains(&items.len()) => {
-                Ok(Value::Distribution(items.clone().into()))
+                Ok(Value::Distribution(Rc::new(items.to_vec())))
             }
             ("expectation", [Value::Distribution(d), f]) => {
                 let results = self.mapped(env, node, f, d.as_ref().clone())?;
@@ -371,7 +371,7 @@ impl Engine<'_> {
                     })?;
                     *slot = self.math_op(env, node, Op::Add, &[slot.clone(), x.clone()])?;
                 }
-                Ok(Value::List(output))
+                Ok(Value::List(output.into()))
             }
             ("shard", [Value::List(scores), Value::List(vals)])
                 if scores.len() == vals.len() && scores.len() <= LIMIT =>

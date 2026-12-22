@@ -91,8 +91,8 @@ pub(super) fn parse(s: &str) -> Result<Value> {
                 stack.last_mut().unwrap().children.push(Record(
                     [
                         ("name".into(), Text(f.tag)),
-                        ("attributes".into(), Record(f.attrs)),
-                        ("children".into(), List(f.children)),
+                        ("attributes".into(), Record(f.attrs.into())),
+                        ("children".into(), List(f.children.into())),
                     ]
                     .into(),
                 ));

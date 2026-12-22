@@ -471,7 +471,7 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
                         .map(Value::Dense)
                 })
                 .collect::<Result<Vec<_>>>()
-                .map(Value::List)
+                .map(|items| Value::List(items.into()))
         }
         ("concatLast", [a, b]) => {
             let mut x = Array::read(a)?;

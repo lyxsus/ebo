@@ -364,7 +364,9 @@ impl Engine<'_> {
                 let f = self.eval(env, &pos[0])?;
                 match self.eval(env, &pos[1])? {
                     Value::Traversal(path) => self.map_subjects(env, node, &f, &path),
-                    Value::List(values) => self.mapped(env, node, &f, values).map(Value::List),
+                    Value::List(values) => self
+                        .mapped(env, node, &f, values.into())
+                        .map(|items| Value::List(items.into())),
                     Value::Mapped(axis, values) => self
                         .mapped(env, node, &f, (*values).clone())
                         .map(|v| Value::Mapped(axis, v.into())),
@@ -524,7 +526,7 @@ impl Engine<'_> {
                     closed = b;
                     vec![]
                 }
-                Value::List(values) => values,
+                Value::List(values) => values.into(),
                 _ => {
                     return Err(self.error(
                         env,

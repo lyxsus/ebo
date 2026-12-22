@@ -273,10 +273,9 @@ impl Trace {
             .propagate(&self.xs, &self.ys, &directions, mode, engine)?;
         let value = out.build(&dy, tracked)?;
         if name == "valueAndGrad" {
-            return Ok(Value::List(vec![
-                self.output.build(&self.ys, tracked)?,
-                value,
-            ]));
+            return Ok(Value::List(
+                vec![self.output.build(&self.ys, tracked)?, value].into(),
+            ));
         }
         Ok(value)
     }

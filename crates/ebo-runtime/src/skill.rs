@@ -125,10 +125,13 @@ fn turn(
     payload: &[i64],
     event: usize,
 ) -> Result<Turn> {
-    let z = Value::List(vec![
-        list(state),
-        Value::List(payload.iter().copied().map(Value::Integer).collect()),
-    ]);
+    let z = Value::List(
+        vec![
+            list(state),
+            Value::List(payload.iter().copied().map(Value::Integer).collect()),
+        ]
+        .into(),
+    );
     let value = engine
         .skill_call("turn", vec![bank.clone(), z, Value::Integer(event as i64)])
         .map_err(|e| e.to_string())?;

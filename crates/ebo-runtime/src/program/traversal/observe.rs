@@ -38,12 +38,12 @@ impl Traversal {
         if let Some(projection) = &self.projection
             && let Some(fields) = projection.get(term)
         {
-            return Value::Record(fields.clone());
+            return Value::Record(fields.clone().into());
         }
         if let Some(lists) = &self.lists
             && let Some(items) = lists.get(term)
         {
-            return Value::List(items.clone());
+            return Value::List(items.clone().into());
         }
         scalar(term)
     }
@@ -92,7 +92,7 @@ impl Engine<'_> {
             return Ok(Value::Traversal(path));
         }
         Ok(match name {
-            "known" => Value::List(path.known()),
+            "known" => Value::List(path.known().into()),
             "complete" => Value::Bool(path.complete()),
             "exists" => path
                 .exists()

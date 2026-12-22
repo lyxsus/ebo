@@ -334,7 +334,7 @@ fn apply(name: &str, xs: &[Value]) -> Result<Value> {
             }
             wrap(t.clone(), axes)
         }
-        ("axesOf", [Value::Mapped(a, _)]) => Ok(Value::List(vec![Value::Axis(a.clone())])),
+        ("axesOf", [Value::Mapped(a, _)]) => Ok(Value::List(vec![Value::Axis(a.clone())].into())),
         ("axesOf", [Value::Cells(x)]) => Ok(x.axis_values()),
         ("axesOf", [Value::Labeled(x)]) => Ok(x.axis_values()),
         ("axesOf", [Value::Dense(t)]) => Ok(Value::List(

@@ -385,7 +385,7 @@ impl Cells {
         if let State::Pending(_, why) = &cell.state {
             record.insert("reason".into(), Value::String(why.clone()));
         }
-        Ok(Value::Record(record))
+        Ok(Value::Record(record.into()))
     }
 }
 fn capacity(axes: &[Rc<Axis>; 2]) -> Checked<usize> {

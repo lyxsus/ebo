@@ -57,7 +57,10 @@ fn axes(domains: &Value, limit: usize) -> Result<Vec<Axis>> {
                     return Err("duplicate RDF term in a declared axis".into());
                 }
             }
-            Ok(Axis { values, ordinals })
+            Ok(Axis {
+                values: values.into(),
+                ordinals,
+            })
         })
         .collect()
 }

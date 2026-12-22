@@ -497,10 +497,10 @@ impl Engine<'_> {
                     named: BTreeMap::new(),
                 };
                 match self.invoke(env, node, predicate, &site, Some(vec![value.clone()]))? {
-                    Value::Bool(true) if name == "refine" => Ok(Value::Record(BTreeMap::from([
-                        ("law".into(), Value::Iri(law)),
-                        ("value".into(), value),
-                    ]))),
+                    Value::Bool(true) if name == "refine" => Ok(Value::Record(
+                        BTreeMap::from([("law".into(), Value::Iri(law)), ("value".into(), value)])
+                            .into(),
+                    )),
                     Value::Bool(true) => Ok(value),
                     Value::Bool(false) => Err(err("refinement refuted")),
                     _ => Err(err("refinement requires Boolean evidence")),
@@ -531,10 +531,13 @@ impl Engine<'_> {
                 let ty = schema.get(&tag).ok_or_else(|| err("unknown variant"))?;
                 self.sum_payload(env, node, &schema, ty, &mut payload, 0)?;
                 if constructing {
-                    return Ok(Value::Record(BTreeMap::from([
-                        ("tag".into(), Value::String(tag)),
-                        ("value".into(), payload),
-                    ])));
+                    return Ok(Value::Record(
+                        BTreeMap::from([
+                            ("tag".into(), Value::String(tag)),
+                            ("value".into(), payload),
+                        ])
+                        .into(),
+                    ));
                 }
                 let Value::Record(mut handlers) = self.eval(env, &pos[2])? else {
                     return Err(err("expected handler record"));
@@ -706,7 +709,7 @@ impl Engine<'_> {
         &mut self,
         env: &Env,
         node: &Node,
-        schema: &BTreeMap<String, Value>,
+        schema: &super::Fields,
         desc: &Value,
         payload: &mut Value,
         depth: usize,

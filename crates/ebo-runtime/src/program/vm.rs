@@ -179,12 +179,12 @@ impl Engine<'_> {
                 Code::Tuple(n) => {
                     let items = stack.split_off(stack.len() - n);
                     vm.allocated += items.capacity() * size_of::<Value>();
-                    stack.push(Value::Tuple(items));
+                    stack.push(Value::Tuple(items.into()));
                 }
                 Code::List(n) => {
                     let items = stack.split_off(stack.len() - n);
                     vm.allocated += items.capacity() * size_of::<Value>();
-                    stack.push(Value::List(items))
+                    stack.push(Value::List(items.into()))
                 }
                 Code::Jump(dest) => pc = *dest,
                 Code::Branch(n, dest) => match stack.pop().unwrap() {

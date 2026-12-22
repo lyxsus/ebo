@@ -384,7 +384,7 @@ impl Engine<'_> {
         let mut out = vec![];
         let mut budget = 65536;
         self.generate(env, &body, &clauses, &mut out, &mut budget)?;
-        Ok(Value::List(out))
+        Ok(Value::List(out.into()))
     }
     fn generate(
         &mut self,
@@ -429,7 +429,8 @@ impl Engine<'_> {
                 })
                 .collect(),
             _ => super::ordered::window(&value, 0, usize::MAX)
-                .map_err(|e| self.error(env, clause, "P001", e))?,
+                .map_err(|e| self.error(env, clause, "P001", e))?
+                .into(),
         };
         *budget = budget
             .checked_sub(items.len())

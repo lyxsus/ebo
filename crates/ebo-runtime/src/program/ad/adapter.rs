@@ -78,10 +78,13 @@ fn init(base: &Value, named: &BTreeMap<String, Value>) -> Result<Value> {
     let divisor = (k as f64).sqrt();
     let left = Layout::new(vec![k, rank], vec![layout.axes[1].clone(), None], layout.p)?;
     let right = Layout::new(vec![rank, n], vec![None, layout.axes[0].clone()], layout.p)?;
-    Ok(Value::List(vec![
-        Array::new(left, a.data.iter().map(|v| v / divisor).collect())?.value()?,
-        Array::new(right, vec![0.; rank * n])?.value()?,
-    ]))
+    Ok(Value::List(
+        vec![
+            Array::new(left, a.data.iter().map(|v| v / divisor).collect())?.value()?,
+            Array::new(right, vec![0.; rank * n])?.value()?,
+        ]
+        .into(),
+    ))
 }
 
 fn projection(name: &str, xs: &[Value], kernels: &super::Kernels) -> Result<Value> {
