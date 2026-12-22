@@ -31,20 +31,16 @@ pub lookup(db, goal, row) = store::scan(
     valueOf(goal::o, row)
 ).
 
-agree(seen, row, name, id) = if(
-    seen::tag == "Some",
-    (ok: seen::value == id, row: row),
-    (ok: true, row: put(row, name, id))
-).
 # Add one triple's values to a row. A repeated variable must agree with itself.
+agree(state, seen, name, id) = if(
+    seen::tag == "Some",
+    (ok: state::ok & seen::value == id, row: state::row),
+    (ok: state::ok, row: put(state::row, name, id))
+).
 bind(state, slot, id) = if(
-    state::ok,
-    if(
-        slot::open,
-        agree(get(state::row, slot::name), state::row, slot::name, id),
-        (ok: slot::id == id, row: state::row)
-    ),
-    state
+    slot::open,
+    agree(state, get(state::row, slot::name), slot::name, id),
+    (ok: state::ok & slot::id == id, row: state::row)
 ).
 pub extend(db, goal, row, i) = bind(
     bind(bind((ok: true, row: row), goal::s, db::s[i]), goal::p, db::p[i]),

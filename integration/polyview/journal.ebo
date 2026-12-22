@@ -52,50 +52,29 @@ pub asOf(journal, at) = [a for a in journal if a::at <= at].
 iri = "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]*$".
 literal = "^\"([^\"\\\\\\n\\r]|\\\\[tbnrf\"'\\\\])*\"(@[A-Za-z]+(-[A-Za-z0-9]+)*|\\^\\^<[^\\s<>\"{}|\\\\^`]+>)?$".
 isIri(x) = matchesRegex(x, iri).
-validTriple(row) = if(
+isObject(x) = isIri(x) | matchesRegex(x, literal).
+isTriple(row) = if(
     count(row) == 3,
-    if(
-        isIri(row[0]),
-        if(
-            isIri(row[1]),
-            if(isIri(row[2]), true, matchesRegex(row[2], literal)),
-            false
-        ),
-        false
-    ),
+    isIri(row[0]) & isIri(row[1]) & isObject(row[2]),
     false
 ).
 
 known(journal, id) = [a for a in journal if a::id == id].
-canUndo(journal, id) = {
-    found = known(journal, id).
-    if(count(found) == 1, count(found[0]::undoes) == 0, false)
-}.
-bad(xs, test) = count([x for x in xs if !test(x)]) > 0.
+refuse(broken, why) = if(broken, [why], []).
 
-# The reason to refuse an activity, or an empty string.
-pub problem(journal, a) = if(
-    count(known(journal, a::id)) > 0,
-    "this id is already in the journal",
-    if(
-        count([b for b in journal if b::at >= a::at]) > 0,
-        "time must move forward",
-        if(
-            if(a::confidence < 1, true, a::confidence > 100),
-            "confidence is a percentage from 1 to 100",
-            if(
-                bad(concat(a::asserts, a::denies), validTriple),
-                "a claim needs an IRI subject, an IRI predicate and an IRI or literal object",
-                if(
-                    !isIri(a::source),
-                    "source must be an IRI",
-                    if(
-                        bad(a::undoes, id => canUndo(journal, id)),
-                        "undo must name an earlier activity that is not itself an undo",
-                        ""
-                    )
-                )
-            )
-        )
+# Every reason to refuse an activity. An empty list means it can be added.
+pub problems(journal, a) = {
+    same = known(journal, a::id).
+    later = [b for b in journal if b::at >= a::at].
+    malformed = [row for row in concat(a::asserts, a::denies) if !isTriple(row)].
+    undoable = [b::id for b in journal if count(b::undoes) == 0].
+    lost = [id for id in a::undoes if !(id in undoable)].
+    concat(
+        refuse(count(same) > 0, "this id is already in the journal"),
+        refuse(count(later) > 0, "time must move forward"),
+        refuse(a::confidence < 1 | a::confidence > 100, "confidence is a percentage from 1 to 100"),
+        refuse(!isIri(a::source), "source must be an IRI"),
+        refuse(count(malformed) > 0, "a claim is an IRI, an IRI, then an IRI or literal"),
+        refuse(count(lost) > 0, "undo must name an earlier activity that is not itself an undo")
     )
-).
+}.

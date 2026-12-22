@@ -35,16 +35,13 @@ weigh(group) = {
         denials: denials,
         confidence: fuse(supports),
         at: max(concat([0], [c::at for c in supports])),
-        held: if(count(supports) == 0, false, count(denials) == 0)
+        held: count(supports) > 0 & count(denials) == 0
     )
 }.
 
 # Higher confidence wins, then the newer claim, then the later text.
-better(a, b) = if(
-    b::confidence == a::confidence,
-    if(b::at >= a::at, b, a),
-    if(b::confidence > a::confidence, b, a)
-).
+outranks(b, a) = b::confidence > a::confidence | (b::confidence == a::confidence & b::at >= a::at).
+better(a, b) = if(outranks(b, a), b, a).
 strongest(xs) = reduceList(xs, xs[0], better).
 
 rivals(records, functional) = groupByKey(
@@ -102,31 +99,22 @@ rated(id, word, r) = line(
     map(cite, r::supports)
 ).
 
-judge(id, r) = if(
-    count(r::denials) > 0,
-    line(id, "denied", map(cite, r::denials)),
-    if(r::held, rated(id, "outranked", r), line(id, "never claimed", []))
-).
-
-# Say why one triple holds or does not. The because field cites claims, or
-# names the premises of a rule.
+# Say why one triple holds or does not. The first line that applies wins. Its
+# because field cites claims, or names the premises of a rule.
 reason(view, id) = {
-    records = [r for r in view::folded::records if r::id == id].
-    winners = [w for w in view::folded::winners if w::id == id].
-    derived = [f for f in view::facts if store::textOf(f) == id].
-    if(
-        count(winners) == 1,
-        rated(id, "claimed", winners[0]),
-        if(
-            count(derived) == 1,
-            line(id, format("rule ", derived[0]::rule), derived[0]::premises),
-            if(
-                count(records) == 1,
-                judge(id, records[0]),
-                line(id, "never claimed", [])
-            )
-        )
-    )
+    folded = view::folded.
+    records = [r for r in folded::records if r::id == id].
+    concat(
+        [rated(id, "claimed", w) for w in folded::winners if w::id == id],
+        [
+            line(id, format("rule ", f::rule), f::premises) for f in view::facts if store::textOf(f) == id
+        ],
+        [
+            line(id, "denied", map(cite, r::denials)) for r in records if count(r::denials) > 0
+        ],
+        [rated(id, "outranked", r) for r in records if r::held],
+        [line(id, "never claimed", [])]
+    )[0]
 }.
 
 isRule(entry) = std::regex::matchesRegex(entry::status, "^rule ").
@@ -154,12 +142,9 @@ side(r) = (
     backing: uniqueKeys([c::source for c in r::supports]),
     against: uniqueKeys([c::source for c in r::denials])
 ).
-contested(r) = if(count(r::supports) > 0, count(r::denials) > 0, false).
-divided(g) = if(
-    count([f for f in g::facts if count(f::supports) > 0]) > 1,
-    true,
-    count([f for f in g::facts if contested(f)]) > 0
-).
+contested(r) = count(r::supports) > 0 & count(r::denials) > 0.
+divided(g) = count([f for f in g::facts if count(f::supports) > 0]) > 1 | some(g::facts, contested).
+some(xs, test) = count([x for x in xs if test(x)]) > 0.
 about(r) = (s: r::s, p: r::p).
 pub disputes(view) = {
     folded = view::folded.

@@ -56,7 +56,7 @@ pub export(entries) = join(
 # The three functions `ebo state` needs to keep the journal on disk.
 pub initial() = [].
 pub update(entries, activity) = {
-    why = journal::problem(entries, activity).
-    if(why == "", Ok(concat(entries, [activity])), Err(why))
+    why = journal::problems(entries, activity).
+    if(why == [], Ok(concat(entries, [activity])), Err(join(why, ", ")))
 }.
 pub view(entries) = (activities: count(entries), facts: count(facts(entries))).

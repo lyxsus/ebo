@@ -47,27 +47,9 @@ pub termAt(terms, i) = fromUtf8(slice(terms::heap, terms::starts[i], terms::star
 # Strings have no < operator. Sorting a pair answers the same question.
 before(a, b) = if(a == b, false, sortOrder([a, b])[0] == 0).
 
-powers = ints(
-    [
-        1,
-        2,
-        4,
-        8,
-        16,
-        32,
-        64,
-        128,
-        256,
-        512,
-        1024,
-        2048,
-        4096,
-        8192,
-        16384,
-        32768,
-        65536
-    ]
-).
+# 1, 2, 4, ... 65,536
+doubled(xs, i) = concat(xs, ints([xs[i] * 2])).
+powers = iterate(ints([1]), 16, doubled).
 
 depthOf(size) = count([p for p in toList(powers) if p < size + 1]).
 
@@ -150,40 +132,28 @@ pub build(facts) = {
 between(index, first, end) = (size: end - first, rows: slice(index::rows, first, end)).
 range(index, low, width) = between(index, lowerBound(index, low), lowerBound(index, low + width)).
 
-prefix(index, a, b, c, base) = if(
-    a == ANY,
-    (size: index::size, rows: index::rows),
-    if(
-        b == ANY,
-        range(index, a * base * base, base * base),
-        if(
-            c == ANY,
-            range(index, (a * base + b) * base, base),
-            range(index, (a * base + b) * base + c, 1)
-        )
-    )
+# Bound columns come first, so the matching keys start at the packed key with
+# zeros for the unbound columns and fill a block of base ^ unbound keys.
+digit(x) = max(x, 0).
+prefix(index, a, b, c, base) = range(
+    index,
+    (digit(a) * base + digit(b)) * base + digit(c),
+    base ^ count([x for x in [a, b, c] if x == ANY])
 ).
 
-# Rows matching a pattern of identifiers, using the order whose leading
+# Rows matching a pattern of identifiers. Each case uses the order whose leading
 # columns are the bound ones.
-pub scan(db, s, p, o) = if(
-    min(min(s, p), o) == MISSING,
-    (size: 0, rows: slice(db::spo::rows, 0, 0)),
+lookup(db, s, p, o) = if(
+    p == ANY & o != ANY,
+    prefix(db::osp, o, s, p, db::base),
     if(
-        s == ANY,
-        if(
-            p == ANY,
-            prefix(db::osp, o, s, p, db::base),
-            prefix(db::pos, p, o, s, db::base)
-        ),
-        if(
-            p == ANY,
-            if(
-                o == ANY,
-                prefix(db::spo, s, p, o, db::base),
-                prefix(db::osp, o, s, p, db::base)
-            ),
-            prefix(db::spo, s, p, o, db::base)
-        )
+        s != ANY,
+        prefix(db::spo, s, p, o, db::base),
+        prefix(db::pos, p, o, s, db::base)
     )
+).
+pub scan(db, s, p, o) = if(
+    MISSING in [s, p, o],
+    between(db::spo, 0, 0),
+    lookup(db, s, p, o)
 ).
