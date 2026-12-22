@@ -275,6 +275,41 @@ pub fn checked_counts(target: &str, a: &[u32], b: &[u32], k: usize) -> Result<Ve
     Ok(values)
 }
 
+struct Worker {
+    child: std::process::Child,
+    output: std::io::BufReader<std::process::ChildStdout>,
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Worker {
+    fn start(target: &str) -> Result<Self> {
+        let mut child =
+            Command::new(std::env::var_os("EBO_PYTHON").unwrap_or_else(|| "python3".into()))
+                .args(["-I", "-c", include_str!("xla.py"), target, "session"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .map_err(err)?;
+        let output = std::io::BufReader::new(child.stdout.take().unwrap());
+        Ok(Self { child, output })
+    }
+    fn product(&mut self, shape: [usize; 3], a: &[u32], b: &[u32]) -> Result<Vec<u32>> {
+        use std::io::BufRead;
+        let input = self.child.stdin.as_mut().unwrap();
+        serde_json::to_writer(&mut *input, &(shape, a, b)).map_err(err)?;
+        input.write_all(b"\n").map_err(err)?;
+        input.flush().map_err(err)?;
+        let mut line = String::new();
+        if self.output.read_line(&mut line).map_err(err)? == 0 {
+            return Err("XLA worker exited without a result".into());
+        }
+        Ok(serde_json::from_str::<Output>(&line).map_err(err)?.values)
+    }
+}
 pub fn compute(args: Vec<String>) -> Result<bool> {
     use std::{cell::Cell, rc::Rc};
     let [file, f, input, device] = args.as_slice() else {
@@ -291,14 +326,17 @@ pub fn compute(args: Vec<String>) -> Result<bool> {
     let count = Rc::new(Cell::new(0usize));
     let runs = count.clone();
     let mut session = ebo_runtime::tensor::DeviceSession::default();
+    let mut worker = None;
+    let tiles = Rc::new(Cell::new(0usize));
+    let launches = tiles.clone();
     vm.install_contract(Box::new(move |a, b, expected| {
         let (m, k) = a.dimensions();
         let n = b.dimensions().1;
         if a.columns() != Some(b.rows())
             || b.columns().is_none()
             || [m, k, n].contains(&0)
-            || m.saturating_mul(k).saturating_mul(n) > 1 << 24
-            || [m * k, k * n, m * n].iter().any(|&v| v > 1 << 20)
+            || m.saturating_mul(k).saturating_mul(n) > 1 << 27
+            || [m * k, k * n, m * n].iter().any(|&v| v > 1 << 22)
             || a.entries()
                 .values()
                 .chain(b.entries().values())
@@ -308,11 +346,52 @@ pub fn compute(args: Vec<String>) -> Result<bool> {
         }
         let left = dense(a);
         let right = dense(b);
-        let data = if target == "metal" {
-            session.metal_counts(&left, &right, k)?
-        } else {
-            checked_counts(&target, &left, &right, k)?
-        };
+        let mut data = vec![0; m * n];
+        for i in (0..m).step_by(256) {
+            let rows = (m - i).min(256);
+            for j in (0..n).step_by(256) {
+                let cols = (n - j).min(256);
+                for h in (0..k).step_by(256) {
+                    let depth = (k - h).min(256);
+                    let block = |v: &[u32],
+                                 stride: usize,
+                                 x: usize,
+                                 y: usize,
+                                 height: usize,
+                                 width: usize|
+                     -> Vec<u32> {
+                        (x..x + height)
+                            .flat_map(|r| v[r * stride + y..r * stride + y + width].iter().copied())
+                            .collect()
+                    };
+                    let l = block(&left, k, i, h, rows, depth);
+                    let r = block(&right, n, h, j, depth, cols);
+                    let partial = match target.as_str() {
+                        "metal" => session.metal_counts(&l, &r, depth)?,
+                        "cuda" | "tpu" | "xla-cpu" => {
+                            if worker.is_none() {
+                                worker = Some(Worker::start(&target)?)
+                            }
+                            worker
+                                .as_mut()
+                                .unwrap()
+                                .product([rows, depth, cols], &l, &r)?
+                        }
+                        _ => checked_counts(&target, &l, &r, depth)?,
+                    };
+                    if partial.len() != rows * cols {
+                        return Err("invalid tile".into());
+                    }
+                    launches.set(launches.get() + 1);
+                    for (index, v) in partial.into_iter().enumerate() {
+                        if v > depth as u32 {
+                            return Err("invalid partial count".into());
+                        }
+                        data[(i + index / cols) * n + j + index % cols] += v;
+                    }
+                }
+            }
+        }
         if data.len() != m * n {
             return Err("invalid device result shape".into());
         }
@@ -346,7 +425,7 @@ pub fn compute(args: Vec<String>) -> Result<bool> {
     }
     println!(
         "{}",
-        json!({"value":crate::app::encode(value)?,"device":device,"contractions":count.get(),"blocks":blocks})
+        json!({"value":crate::app::encode(value)?,"device":device,"tiles":tiles.get(),"contractions":count.get(),"blocks":blocks})
     );
     Ok(true)
 }

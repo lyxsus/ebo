@@ -16,3 +16,5 @@ pub totals(includeCounts) = {
     kinds = contract(depots, products, Boolean).
     if(includeCounts, (items: rowSums(counts), kinds: rowSums(asNat(kinds))), rowSums(asNat(kinds)))
 }.
+
+pub counts() = totals(true)::items.

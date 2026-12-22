@@ -748,3 +748,24 @@ fn resident_blocks() {
         assert_eq!(rows[1]["newBlocks"], 0);
     }
 }
+
+#[test]
+fn tiled_shared_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("tiles.ebo");
+    let keys = (1..=257)
+        .map(|n| format!("o{n}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let src = include_str!("../../../integration/general/dispatch.ebo")
+        .replace("[o1, o2, o3]", &format!("[{keys}]"))
+        .replace("o3 {", "o257 {");
+    std::fs::write(&file, src).unwrap();
+    let result = run(
+        &["compute", file.to_str().unwrap(), "totals", "[true]", "cpu"],
+        true,
+    );
+    let j: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(j["tiles"], 4);
+    assert_eq!(j["value"], serde_json::json!({"items":[3,1],"kinds":[2,1]}));
+}

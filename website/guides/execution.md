@@ -278,7 +278,7 @@ Run `ebo dataset replay stock.db 1 head integration/general/reservations.ebo for
 
 `ebo compute integration/general/dispatch.ebo totals '[true]' metal` runs two ordinary `contract` expressions. The first sums item occurrences by depot. The second tests membership before summing distinct kinds. Expect `[3,1]` items and `[2,1]` kinds. Try `cpu`, `xla-cpu`, `cuda` or `tpu` with the corresponding runtime installed. XLA targets require the JAX bridge described in the accelerator guide.
 
-The host supplies the device at invocation. It checks aligned binary matrices, compares each device result against the keyed CPU relation, then passes the checked cells to subsequent Ebo expressions. Scope is Natural and Boolean matrix products with at most 2²⁰ cells per matrix and 2²⁴ products. Provenance and explicit reference operations stay on CPU. At least one eligible contraction must execute. Metal shares a buffer session within a call. XLA starts a process per product.
+The host supplies the device at invocation. It checks aligned binary matrices, compares each device result against the keyed CPU relation, then passes the checked cells to subsequent Ebo expressions. Scope is Natural and Boolean matrix products with at most 2²² cells per matrix and 2²⁷ products. Provenance and explicit reference operations stay on CPU. At least one eligible contraction must execute. Metal shares a buffer session within a call. XLA reuses a process within a call.
 
 ## Serve a local inventory application
 
@@ -327,3 +327,7 @@ Run `ebo dataset session stock.db integration/general/reservations.ebo checked` 
 ```
 
 Each request supplies a revision string, public handler and argument. The host links once, reads a fresh snapshot and returns the revision, value, count of newly compiled blocks and comparison status. Use `vm` instead of `checked` to skip the independent evaluation. Both are read-only. Close stdin to unload the program. Errors terminate the session. Each line including its terminator must fit in 64 KiB.
+
+## Tiled RDF contractions
+
+Run `ebo compute integration/general/dispatch.ebo totals '[true]' metal` or substitute `cpu`, `xla-cpu`, `cuda` or `tpu`. The two products should yield items [3,1] and kinds [2,1]. The XLA targets require JAX with the requested backend. The process stays alive across tiles and products within this call. Shapes repeat through the JIT cache. Each block has at most 256 entries along each axis. Dense host buffers remain bounded at 2²² cells per matrix and 2²⁷ total products per contraction. Partial counts are summed before Boolean projection. The CPU checks the keyed result and keeps RDF evidence. The tiles field counts partial products, not hardware dispatches.
