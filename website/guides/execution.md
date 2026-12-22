@@ -101,6 +101,8 @@ Try the same proof with `badStart` to see an invalid handle rejected before acce
 
 ## Versioned RDF database
 
+To see how a database works inside, [read one written in Ebo](claims-database.html).
+
 `ebo db commit` replaces a complete dataset at a checked base revision. Zero starts a new database. Supply the previous revision for each subsequent commit. A stale base or malformed dataset leaves the previous revision intact.
 
 ```sh

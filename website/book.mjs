@@ -27,6 +27,7 @@ export const shelves = {
     'http-server': 'HTTP server in Ebo',
     'tune-server': 'Serve on CPU and GPU',
     saving: 'Save facts and proofs',
+    'claims-database': 'A database in Ebo',
     exchange: 'Track changes',
     interactive: 'Views and actions',
     live: 'Rank a shortlist',
