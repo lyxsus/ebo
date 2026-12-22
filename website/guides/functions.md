@@ -53,6 +53,39 @@ Compare `one` and the first number in `values`. Both are `16777216.0`. Just abov
 
 Change `n` to `16777218`. That number is representable, so both results keep it. For a case where rounding changes a prediction, [merge two attention pools](playground.html#neural/rounding.ebo).
 
+## Repeat a step and find the extremes
+
+You put 100 in savings and add a tenth of the balance each year. Quotes for the same repair come in at 80, 65 and 90.
+
+```ebo
+{ iterate, count, min, max } = std::prelude.
+grow(balance, year) = balance + balance / 10.
+savings = iterate(100, 2, grow).
+quotes = [80, 65, 90].
+cheapest = min(quotes).
+spread = max(quotes) - min(quotes).
+capped = min(cheapest, 60).
+received = count(quotes).
+```
+
+Look for `savings = 121`. [iterate](#fn-iterate) starts with 100 and calls `grow` twice. The second argument of `grow` is the step number, counting from zero. [min](#fn-min) and [max](#fn-max) take one list or two values. [count](#fn-count) gives the length of a list. It also counts sets, rows and the first axis of a tensor.
+
+Change the 2 to 0. `savings` is the starting value, 100. Use `iterate` when you know the number of steps. [fixpoint](#fn-fixpoint) keeps going until a set stops growing.
+
+## Recognize a function by its name
+
+Most names come from a short list of habits.
+
+| Name | What it tells you | Example |
+| --- | --- | --- |
+| `toX`, `fromX` | Converts to or from a format | `toHex`, `fromHex` |
+| `verifyX`, `checkX` | Tests a result and reports what it finds | `verifyEvidence` |
+| A plain verb | Works on the value in front of it | `split`, `join`, `put`, `get` |
+| `split`, `join`, `lower`, `format` | Text, from `std::text` | `join(["a", "b"], "-")` |
+| `put`, `get`, `drop`, `entries` | Maps, from `std::collections` | `get(map, key)` |
+
+Ebo is in alpha and some names changed recently. If an older program reports a missing name such as `fold`, `length` or `splitText`, look it up in the [table of renamed functions](https://github.com/lyxsus/ebo/blob/main/docs/migration.md#renamed-functions).
+
 ## Infer a leading type argument
 
 The [funds example](https://github.com/lyxsus/ebo/blob/main/integration/platform/m44.ebo) declares `choose(T: Type, a: T, b: T, left: Bool): T`. Run `ebo apply integration/platform/m44.ebo choose '[2,4,false]'` to get 4. Passing a string for the second choice fails even when the first branch wins.
