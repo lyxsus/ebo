@@ -528,3 +528,45 @@ pub cases() = [(answers: [false], weight: 1, value: "Ada"), (answers: [false], w
         "indistinguishable"
     );
 }
+
+#[test]
+fn reset_discovery() {
+    let file = "integration/platform/anonymous.ebo";
+    let word = r#"["urn:ledger:addA","urn:ledger:addB","urn:ledger:removeA","urn:ledger:removeB"]"#;
+    let model =
+        |args: &[&str]| serde_json::from_str::<serde_json::Value>(&run(args, true)).unwrap();
+    let learned = model(&["synthesize", file, "cpu", "--learn", "4", word]);
+    let reference = model(&["synthesize", "integration/platform/m54.ebo", "cpu", word]);
+    for key in [
+        "machine", "outputs", "trace", "messages", "circuit", "actions",
+    ] {
+        assert_eq!(learned[key], reference[key]);
+    }
+    assert_eq!(
+        learned["learning"]["distinguish"].as_array().unwrap().len(),
+        6
+    );
+    assert_eq!(learned["inverse"]["bits"], 1);
+    assert_eq!(
+        learned["schedules"]["final"],
+        serde_json::json!([[0, 1], [2, 3]])
+    );
+    assert_eq!(learned["schedules"]["indexed"].as_array().unwrap().len(), 3);
+    run(&["synthesize", file, "cpu", "--learn", "2"], false);
+    run(&["synthesize", file, "cpu", "--learn", "16"], false);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("toggle.ebo");
+    std::fs::write(
+        &path,
+        r#"pub actions() = ["urn:clear","urn:toggle","urn:set"].
+ pub states() = ["urn:a","urn:b"].
+ pub observe(i) = i == 1.
+ pub transition(i,a) = [[0,0],[1,0],[1,1]][a][i]."#,
+    )
+    .unwrap();
+    let result = model(&["synthesize", path.to_str().unwrap(), "cpu"]);
+    assert_eq!(
+        result["bank"]["words"],
+        serde_json::json!([[0], [1], [0, 1]])
+    );
+}

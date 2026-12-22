@@ -236,3 +236,17 @@ ebo sparql query controller.db 1 integration/platform/controller.rq
 ```
 
 Choose `metal` for Apple GPUs or `xla-cpu`, `cuda` or `tpu` for JAX execution. The device projects transition incidence onto the discovered classes. Exact CPU checks cover every cell. Synthesis and graph evaluation run on CPU. Requested hardware must be available.
+
+### Recover a controller from reset probes
+
+The [anonymous ledger](https://github.com/lyxsus/ebo/blob/main/integration/platform/anonymous.ebo) exports only `actions()` and `probe(word)`. Each call starts empty, applies zero-based action indices and asks whether any RDF loan exists. Pass action IRIs on the command line.
+
+```sh
+ebo synthesize integration/platform/anonymous.ebo cpu --learn 4 '["urn:ledger:addA","urn:ledger:addB","urn:ledger:removeA","urn:ledger:removeB"]'
+```
+
+Assume deterministic reset behavior with at most `N` reachable states. Refining the observation partition can split it at most `N-1` times. Ebo compares all continuations through that length and explores one prefix per distinct signature. It replays the probe cache and returns access words and a separating suffix per pair. Here 1,109 distinct probes recover four classes and the same seven-gate controller. A false bound can hide behavior beyond the probes. A detected contradiction fails, as does exceeding 65,536 suffixes or probes. `N` ranges from 1 to 16. Learned state IRIs are local labels. Use `--rdf` instead of a word to export the inferred graph.
+
+- `bank` tries subsets of up to eight supplied actions in increasing cardinality. Breadth-first composition finds shortest replacement words with free identity. A search beyond 4,096 transformations reports budget exhaustion.
+- `schedules` groups commuting action positions and checks reordered execution from every class. Two stages preserve final state here. Three keep each indexed Boolean reply because the last removal can change the answer.
+- `inverse` numbers predecessors per action and target. Keeping the action, target and one extra bit here recovers the prior class. This measures information, without estimating hardware cost.

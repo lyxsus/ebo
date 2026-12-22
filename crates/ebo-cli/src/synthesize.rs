@@ -175,25 +175,35 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         return Err("synthesize FILE DEVICE [JSON_ACTION_IRIS]".into());
     };
     let p = link(file)?;
-    let states = ids(&p, "states")?;
     let actions = ids(&p, "actions")?;
-    let n = states.len();
-    let mut y = vec![];
-    let mut table = vec![vec![]; actions.len()];
-    for s in 0..n {
-        y.push(
-            call(&p, "observe", vec![json!(s)])?
-                .as_bool()
-                .ok_or("expected Boolean observation")?,
-        );
-        for (a, t) in table.iter_mut().enumerate() {
-            let j = call(&p, "transition", vec![json!(s), json!(a)])?
-                .as_u64()
-                .filter(|&v| v < n as u64)
-                .ok_or("transition outside carrier")?;
-            t.push(j as usize);
+    let (states, y, table, evidence, rest) = if let [flag, b, tail @ ..] = rest
+        && flag == "--learn"
+    {
+        let (s, y, t, e) =
+            crate::learning::learn(&p, actions.len(), b.parse().map_err(|_| "invalid bound")?)?;
+        (s, y, t, e, tail)
+    } else {
+        let states = ids(&p, "states")?;
+        let n = states.len();
+        let mut y = vec![];
+        let mut table = vec![vec![]; actions.len()];
+        for s in 0..n {
+            y.push(
+                call(&p, "observe", vec![json!(s)])?
+                    .as_bool()
+                    .ok_or("expected Boolean observation")?,
+            );
+            for (a, t) in table.iter_mut().enumerate() {
+                let j = call(&p, "transition", vec![json!(s), json!(a)])?
+                    .as_u64()
+                    .filter(|&v| v < n as u64)
+                    .ok_or("transition outside carrier")?;
+                t.push(j as usize);
+            }
         }
-    }
+        (states, y, table, Value::Null, rest)
+    };
+    let n = states.len();
     let part = classes(&table, &y);
     let k = part.iter().max().unwrap() + 1;
     let mut outputs = vec![false; k];
@@ -295,11 +305,13 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     };
     let mut state = part[0];
     let mut trace = vec![outputs[state]];
+    let mut ops = vec![];
     for key in word {
         let a = actions
             .iter()
             .position(|k| *k == key)
             .ok_or("unknown action")?;
+        ops.push(a);
         state = circuit
             .as_ref()
             .map_or(t[a][state], |m| m.execute(state, a).0);
@@ -307,7 +319,100 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     }
     println!(
         "{}",
-        json!({"states":states,"actions":actions,"classes":part,"outputs":outputs,"machine":t,"device":device,"verifiedTransitions":actions.len()*n,"circuit":code,"finalStateCommutes":commute,"messages":messages(&t,k),"trace":trace})
+        json!({"schedules":{"final":schedule(&t,&outputs,&ops,false)?,"indexed":schedule(&t,&outputs,&ops,true)?},"bank":bank(&t,k),"inverse":inverse_labels(&t,k),"learning":evidence,"states":states,"actions":actions,"classes":part,"outputs":outputs,"machine":t,"device":device,"verifiedTransitions":actions.len()*n,"circuit":code,"finalStateCommutes":commute,"messages":messages(&t,k),"trace":trace})
     );
     Ok(true)
+}
+
+fn bank(t: &Table, n: usize) -> Value {
+    if t.len() > 8 {
+        return json!({"status":"budget"});
+    }
+    let mut masks = (0..1usize << t.len()).collect::<Vec<_>>();
+    masks.sort_by_key(|x| x.count_ones());
+    for mask in masks {
+        let id = (0..n).collect::<Vec<_>>();
+        let mut seen = BTreeMap::from([(id.clone(), Vec::<usize>::new())]);
+        let mut q = std::collections::VecDeque::from([id]);
+        while let Some(x) = q.pop_front() {
+            for (a, op) in t.iter().enumerate() {
+                if mask >> a & 1 == 0 {
+                    continue;
+                }
+                let y = compose(&x, op);
+                if !seen.contains_key(&y) {
+                    if seen.len() == 4096 {
+                        return json!({"status":"budget"});
+                    }
+                    let mut w = seen[&x].clone();
+                    w.push(a);
+                    seen.insert(y.clone(), w);
+                    q.push_back(y);
+                }
+            }
+            if t.iter().all(|v| seen.contains_key(v)) {
+                let words = t.iter().map(|v| &seen[v]).collect::<Vec<_>>();
+                return json!({"status":"verified","mask":mask,"words":words});
+            }
+        }
+    }
+    json!({"status":"budget"})
+}
+
+fn schedule(t: &Table, y: &[bool], word: &[usize], trace: bool) -> Result<Vec<Vec<usize>>> {
+    let mut stages: Vec<Vec<usize>> = vec![];
+    let mut last = vec![0; t.len()];
+    for (i, &a) in word.iter().enumerate() {
+        let stage = last
+            .iter()
+            .enumerate()
+            .filter(|&(b, _)| {
+                (0..y.len()).any(|s| {
+                    let x = t[a][s];
+                    let z = t[b][s];
+                    t[b][x] != t[a][z] || trace && (y[x] != y[t[a][z]] || y[z] != y[t[b][x]])
+                })
+            })
+            .map(|(_, l)| *l)
+            .max()
+            .unwrap_or(0);
+        if stages.len() == stage {
+            stages.push(vec![])
+        }
+        stages[stage].push(i);
+        last[a] = last[a].max(stage + 1);
+    }
+    for s in 0..y.len() {
+        let replay = |order: Vec<usize>| {
+            let mut state = s;
+            let mut values = vec![false; word.len()];
+            for i in order {
+                state = t[word[i]][state];
+                if trace {
+                    values[i] = y[state]
+                }
+            }
+            (state, values)
+        };
+        if replay((0..word.len()).collect()) != replay(stages.iter().flatten().copied().collect()) {
+            return Err("schedule replay mismatch".into());
+        }
+    }
+    Ok(stages)
+}
+
+fn inverse_labels(t: &Table, n: usize) -> Value {
+    let mut peak = 0;
+    let mut tags = vec![];
+    for op in t {
+        let mut counts = vec![0usize; n];
+        let mut row = vec![];
+        for &v in op {
+            row.push(counts[v]);
+            counts[v] += 1;
+            peak = peak.max(counts[v]);
+        }
+        tags.push(row)
+    }
+    json!({"predecessorTags":tags,"bits":usize::BITS-(peak-1).leading_zeros()})
 }
