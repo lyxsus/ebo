@@ -92,7 +92,7 @@ target/debug/ebo roundtrip --check examples/data.ebo
 target/debug/ebo export --format trig examples/data.ebo
 ```
 
-The first command restricts the syntax to data. The second checks source preservation. The last prints an RDF dataset in another notation. Pick the [right export](data.html#try-the-two-round-trips) before handing data to another system. These commands read source files. To keep the facts a program derives, [save them with their proofs](saving.html).
+The first command restricts the syntax to data. The second checks source preservation. The last prints an RDF dataset in another notation. Pick the [right export](data.html#try-the-two-round-trips) before handing data to another system. These commands read source files. To keep the facts a program derives, use `ebo save` and [write them out with their proofs](saving.html).
 
 ## Check a certificate
 

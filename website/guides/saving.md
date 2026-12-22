@@ -2,86 +2,80 @@
 
 Ada and Bo each joined a library branch, and a rule gives every member a card. You want to hand someone the memberships, the cards and the reason for each card in one file.
 
-## Put facts, rules and proofs in one graph
+## Turn proofs into triples
 
 ```ebo
 :: = <urn:library:>.
-meta:: = <urn:ebo:logic:>.
+logic:: = <urn:ebo:logic:>.
 card = rule([[?person, joined, ?branch]],
             [?person, has, libraryCard]).
-policy = theory([card]).
-source = snapshot(graph { ada joined west. }).
-run = derive(source, policy).
-proof = evidenceFor(run, [ada, has, libraryCard]).
-record = conclusions(run) | reflect(policy) | reflect(proof).
-status = match(snapshot(record), pattern(?status) {
-    ?proof { meta::kind meta::Evidence; meta::status ?status }.
+source = snapshot(graph { ada joined west. bo joined east. }).
+cards = derive(source, theory([card])).
+record = conclusions(cards) | reflect(cards).
+reasons = match(snapshot(record), pattern(?person, ?branch) {
+    ?fact { logic::subject ?person; logic::support ?use }.
+    ?use logic::input ?slot.
+    ?slot logic::value ?given.
+    ?given logic::object ?branch.
 }).
 ```
 
-Look for **49 triples** in `record`. Two are the membership and the card. The rest describe the rule and the proof. `|` joins two graphs, and [reflect](functions.html#fn-reflect) turns a rule or a proof into triples you can query. The last query finds one proof, marked `Proved`.
+Look at `reasons`. Ada has a card because of **West** and Bo because of **East**. [reflect](functions.html#fn-reflect) describes the rule and every proof as triples, and `|` joins them to the facts. The query then follows a saved proof from a card back to the membership it used.
 
-`conclusions` includes the starting facts. `evidenceFor` explains one fact, so a graph with several derived facts needs one call for each.
+## Save everything to one file
 
-## Write it to a file
-
-The browser can’t write files. From a [built checkout](install.html), look at the [starting data](https://github.com/lyxsus/ebo/blob/main/integration/general/members.ebo). The default graph holds the memberships. The named graph `survey` holds a quoted claim that Bo joined North, and `pending` is empty.
-
-[cards.ebo](https://github.com/lyxsus/ebo/blob/main/integration/general/cards.ebo) defines `save`. It uses [iterate](functions.html#fn-iterate) to add one proof per card and returns the result as triples to insert. The host commits them to a [versioned database](execution.html#versioned-rdf-database).
+The browser can’t write files, so continue from a [built checkout](install.html). The [starting data](https://github.com/lyxsus/ebo/blob/main/integration/general/members.ebo) has the two memberships, a named graph `survey` with a quoted claim that Bo joined North, and an empty graph called `pending`. [cards.ebo](https://github.com/lyxsus/ebo/blob/main/integration/general/cards.ebo) holds the rule and names the result `cards`.
 
 ```sh
 mkdir library
 cp integration/general/members.ebo integration/general/cards.ebo library
 cp integration/general/check-cards.ebo library
-target/debug/ebo db commit library/library.db 0 library/members.ebo
-target/debug/ebo dataset write library/library.db 1 library/cards.ebo save '{}'
-target/debug/ebo db show library/library.db head > library/saved.ebo
-target/debug/ebo export --format trig library/saved.ebo > library/saved.trig
+target/debug/ebo save library/cards.ebo cards library/saved.trig
 ```
 
-Revision 1 is what you were told. Revision 2 adds two cards, the rule and two proofs, **75 triples** in all. Both revisions stay in the database, so you can still see which facts came first.
+`ebo save` takes a program, the name of a result and a new file. It never replaces a file. Open `saved.trig` to find four parts.
 
-## Save one result directly
+| Part of the file | What it holds |
+| --- | --- |
+| Default graph | The two memberships, as you wrote them |
+| `survey` and `pending` | Your named graphs, with the quoted claim intact |
+| `<urn:ebo:logic:conclusions>` | The two cards that the rule added |
+| `<urn:ebo:logic:proofs>` | The rule and a proof for each card |
 
-`ebo save` does the same in one step for a derivation, a proof or a `why` answer. It writes a new TriG file with your source facts, the new facts in one named graph and every proof in another.
-
-```sh
-target/debug/ebo save examples/logic/rules.ebo run library/review.trig
-```
-
-## Choose a format
-
-| What you need to keep | `ebo`, `trig` | `nquads` | `turtle`, `ntriples` |
-| --- | --- | --- | --- |
-| Facts, conclusions, rules and proofs | Yes | Yes | Yes |
-| Named graphs | Yes | Yes | No |
-| Empty named graphs | Yes | No | No |
-| Quoted triples and claims about them | Yes | Yes | Yes |
-
-`ebo export` stops with `D004` when a format would lose part of the data. This example needs Ebo or TriG because of `pending`. `load` reads Ebo and TriG files. Loading TriG drops empty named graphs, so keep `saved.ebo` if you need those.
-
-Every format forgets repeated statements, comments and source positions. [Compare the round trips](data.html#try-the-two-round-trips) if you need those.
+The result can be a derivation, one `evidenceFor` answer or [`why` over rows](review.html). For a query, save `why(rows)` to keep the reason for every row.
 
 ## Check a saved proof
 
-A saved proof is a description. Anyone can edit it, so Ebo never accepts it as evidence. Use it to see the claimed reason, then derive the answer again from facts and rules you trust.
+A saved proof is a description. Anyone can edit the file, so Ebo never accepts it as evidence. Read it to see the claimed reason, then derive the answer again from facts and rules you trust. [check-cards.ebo](https://github.com/lyxsus/ebo/blob/main/integration/general/check-cards.ebo) does both.
 
 ```sh
 target/debug/ebo run --select reasons library/check-cards.ebo
 target/debug/ebo run --select checks library/check-cards.ebo
 ```
 
-The first command reads the proofs and lists Ada with West and Bo with East. The second derives every saved card again from `members.ebo` and prints `[true,true]`.
+The first command lists Ada with West and Bo with East. The second derives every saved card again from `members.ebo` and prints `[true,true]`.
 
-> **Forge a card.** Add this line to `library/saved.ebo` and run the second command again. The last check becomes `false`.
+> **Forge a card.** In `saved.trig`, add this line inside the conclusions graph and run the second command again. The last check becomes `false`.
 >
-> `<urn:library:cy> <urn:library:has> <urn:library:libraryCard>.`
+> `<urn:library:cy> <urn:library:has> <urn:library:libraryCard> .`
+
+## Choose another format
+
+`ebo save` writes TriG. To convert data that you keep in an Ebo file, use [`ebo export`](data.html#try-the-two-round-trips).
+
+| What you need to keep | `ebo`, `trig` | `nquads` | `turtle`, `ntriples` |
+| --- | --- | --- | --- |
+| Named graphs | Yes | Yes | No |
+| Empty named graphs | Yes | No | No |
+| Quoted triples and claims about them | Yes | Yes | Yes |
+
+An export stops with `D004` when the format would lose part of the data. No format keeps repeated statements, comments or source positions.
 
 ## Know the limits
 
+- The proofs graph records the full path of each file you loaded, such as `/home/ada/members.ebo`. Check it before you share the file.
 - `derive` accepts only triples made of three IRIs. A name in quotes, a number, a blank node or a quoted triple in the graph it reads stops it with `K001`. Keep those in a named graph, as `survey` does here.
-- `|` joins default graphs. The conclusions and proofs therefore share the default graph with your facts. Use the earlier revision to tell them apart.
-- A proof records its rule by position. Save the theory beside it, as `cards.ebo` does, and keep the order of the rules.
-- Facts inferred by a [snapshot profile](reasoning.html#choose-how-far-to-infer) are explained by `why`. Turn its answer into a graph with `reflect(why(rows))`, or write it to a file with `ebo save`.
+- [`load`](functions.html#fn-load) reads TriG, but drops empty named graphs. `pending` is in the file and disappears when you load it.
+- A proof lists the direct reasons from the round in which a fact first appeared. [Read what a derivation keeps](logic.html#meaning).
 
-To send a colleague a small certificate for one query, use [proof replay](proofs.html#pass-a-certificate-between-processes).
+To keep several versions, [import the file into a versioned database](execution.html#versioned-rdf-database). To send a colleague a small certificate for one query, use [proof replay](proofs.html#pass-a-certificate-between-processes).

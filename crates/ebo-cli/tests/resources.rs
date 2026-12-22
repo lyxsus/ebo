@@ -571,7 +571,7 @@ fn reset_discovery() {
     );
 }
 
-// The commands and counts in website/guides/saving.md.
+// The commands and results in website/guides/saving.md.
 #[test]
 fn saved_proofs() {
     let dir = tempfile::tempdir().unwrap();
@@ -583,31 +583,26 @@ fn saved_proofs() {
         );
         std::fs::copy(source, at(name)).unwrap();
     }
-    let (db, saved, check) = (at("library.db"), at("saved.ebo"), at("check-cards.ebo"));
-    run(&["db", "commit", &db, "0", &at("members.ebo")], true);
-    let receipt = run(
-        &["dataset", "write", &db, "1", &at("cards.ebo"), "save", "{}"],
-        true,
-    );
-    assert!(receipt.contains("\"added\":75"), "{receipt}");
-    let text = run(&["db", "show", &db, "head"], true);
-    std::fs::write(&saved, &text).unwrap();
+    let (saved, check) = (at("saved.trig"), at("check-cards.ebo"));
+    run(&["save", &at("cards.ebo"), "cards", &saved], true);
 
-    // Named graphs, the empty one and the quoted claim survive TriG.
-    let trig = run(&["export", "--format", "trig", &saved], true);
+    // The source keeps its empty graph and quoted claim beside the new graphs.
+    let trig = std::fs::read_to_string(&saved).unwrap();
     assert!(trig.contains("GRAPH <urn:library:pending> {}"));
     assert!(trig.contains("<<(<urn:library:bo> <urn:library:joined> <urn:library:north>)>>"));
-    assert_eq!(trig.matches("<urn:ebo:logic:Proved>").count(), 2);
-    for format in ["nquads", "turtle"] {
-        run(&["export", "--format", format, &saved], false);
-    }
+    assert!(trig.contains("GRAPH <urn:ebo:logic:proofs> {"));
 
     let reasons = run(&["run", "--select", "reasons", &check], true);
     assert!(reasons.contains("?person = ada, ?branch = west"));
     assert!(reasons.contains("?person = bo, ?branch = east"));
     let checks = || run(&["run", "--select", "checks", &check], true);
     assert!(checks().contains("[true,true]"));
-    let forged = "<urn:library:cy> <urn:library:has> <urn:library:libraryCard>.\n";
-    std::fs::write(&saved, text + forged).unwrap();
+    let opening = "GRAPH <urn:ebo:logic:conclusions> {\n";
+    let forged = "<urn:library:cy> <urn:library:has> <urn:library:libraryCard> .\n";
+    std::fs::write(
+        &saved,
+        trig.replace(opening, &(opening.to_owned() + forged)),
+    )
+    .unwrap();
     assert!(checks().contains("[true,true,false]"));
 }

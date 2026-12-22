@@ -1,39 +1,37 @@
-...std::prelude.
 ...std::collections.
-...std::rdf::prelude.
 ...std::logic::prelude.
+...std::prelude.
+...std::rdf::prelude.
+
 { policy } = src::"./cards.ebo".
 :: = <urn:library:>.
-meta:: = <urn:ebo:logic:>.
-saved = load("./saved.ebo").
+logic:: = <urn:ebo:logic:>.
+saved = load("./saved.trig").
+proofs = snapshot(selectGraph(saved, logic::proofs)).
+claimed = snapshot(selectGraph(saved, logic::conclusions)).
 
-# Which membership does each saved proof rest on?
+# Which membership does each saved card rest on?
 reasons = match(
-    snapshot(saved),
+    proofs,
     pattern(?person, ?branch) {
-        ?proof { meta::kind meta::Evidence; meta::root ?fact }.
-        ?fact { meta::subject ?person; meta::support ?use }.
-        ?use meta::input ?slot.
-        ?slot meta::value ?given.
-        ?given { meta::predicate joined; meta::object ?branch }.
+        ?fact { logic::subject ?person; logic::support ?use }.
+        ?use logic::input ?slot.
+        ?slot logic::value ?given.
+        ?given { logic::predicate joined; logic::object ?branch }.
     }
 ).
 
-# Derive again from the original facts. The saved proofs are not trusted.
+# Derive each saved card again from the original facts.
 source = snapshot(load("./members.ebo")).
 again = derive(source, policy).
 recheck(row) = {
     goal = [row::fields::person, has, libraryCard].
     pub ok = verifyEvidence(source, policy, goal, evidenceFor(again, goal)).
 }::ok.
-checks = map(
-    recheck,
-    rowRecords(
-        match(
-            snapshot(saved),
-            pattern(?person) {
-                ?person has libraryCard.
-            }
-        )
-    )
+holders = match(
+    claimed,
+    pattern(?person) {
+        ?person has libraryCard.
+    }
 ).
+checks = map(recheck, rowRecords(holders)).
