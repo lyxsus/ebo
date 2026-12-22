@@ -4,7 +4,7 @@
 
 Run the [greeting](quickstart/hello.ebo), [copy text](quickstart/copy.ebo), or serve the [hello route](quickstart/server.ebo) with its [initial dataset](quickstart/server-data.ebo).
 
-For HTTP framing and routing written in Ebo, see the [TCP server walkthrough](../docs/http-server.md).
+For an RDF database written in Ebo, see the [claims database](../integration/polyview/README.md). For HTTP framing and routing, see the [TCP server walkthrough](../docs/http-server.md).
 
 [Query DBpedia live][live-dbpedia] from the Playground. The [Ebo source](dbpedia/live.ebo) requests one country lookup. Read the query before sending it. The [two-triple example](https://lyxsus.github.io/ebo/playground.html#lesson/dbpedia/1) runs offline.
 

@@ -1,0 +1,62 @@
+# PolyView's core loop over a store written in Ebo.
+#
+#   journal -> claims -> fold -> rules -> indexed facts -> answers
+#
+# Each function takes the journal as JSON, so the file on disk is the database.
+...std::prelude.
+...std::collections.
+...std::text.
+Ok(x) = (tag: "Ok", value: x).
+Err(why) = (tag: "Err", value: why).
+store = src::store.
+query = src::query.
+journal = src::journal.
+picture = src::view.
+
+triple(row) = (s: row[0], p: row[1], o: row[2]).
+textOf(row) = store::textOf(triple(row)).
+
+# Answer a basic graph pattern. Variables start with a question mark.
+pub ask(entries, variables, where) = query::select(
+    picture::current(entries)::db,
+    variables,
+    map(triple, where)
+).
+pub facts(entries) = [[f::s, f::p, f::o] for f in picture::current(entries)::facts].
+pub factsAt(entries, at) = facts(journal::asOf(entries, at)).
+pub explain(entries, row) = picture::explain(picture::current(entries), textOf(row)).
+pub disputes(entries) = picture::disputes(picture::current(entries)).
+
+# Suggest who could settle each dispute. A source qualifies when the graph says
+# it verifies that property and it has not spoken yet. Nothing is contacted.
+verifies = "urn:polyview:verifies".
+witnesses(db, d) = map(
+    row => row[0],
+    query::select(db, ["?who"], [(s: "?who", p: verifies, o: d::about::p)])
+).
+spoken(d) = [x for side in d::sides for x in concat(side::backing, side::against)].
+suggest(db, d) = [
+    (ask: who, subject: d::about::s, property: d::about::p) for who in witnesses(db, d) if !(who in spoken(d))
+].
+suggestAll(now) = {
+    db = now::db.
+    [x for d in picture::disputes(now) for x in suggest(db, d)]
+}.
+pub checks(entries) = suggestAll(picture::current(entries)).
+
+# N-Triples for the current facts, so another RDF system can check them.
+nt(x) = if(std::regex::matchesRegex(x, "^\""), x, format("<", x, ">")).
+pub export(entries) = join(
+    [
+        format(nt(f[0]), " ", nt(f[1]), " ", nt(f[2]), " .\n") for f in facts(entries)
+    ],
+    ""
+).
+
+# The three functions `ebo state` needs to keep the journal on disk.
+pub initial() = [].
+pub update(entries, activity) = {
+    why = journal::problem(entries, activity).
+    if(why == "", Ok(concat(entries, [activity])), Err(why))
+}.
+pub view(entries) = (activities: count(entries), facts: count(facts(entries))).

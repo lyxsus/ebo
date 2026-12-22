@@ -1,0 +1,98 @@
+# Basic graph patterns over store.ebo. A term starting with ? is a variable.
+...std::prelude.
+...std::collections.
+...std::binary.
+...std::text.
+store = src::store.
+
+isVariable(term) = std::regex::matchesRegex(term, "^[?]").
+
+slot(db, term) = if(
+    isVariable(term),
+    (open: true, name: term, id: store::ANY),
+    (open: false, name: term, id: store::idOf(db::terms, term))
+).
+pub compile(db, t) = (
+    s: slot(db, t::s),
+    p: slot(db, t::p),
+    o: slot(db, t::o)
+).
+
+orAny(found) = if(found::tag == "Some", found::value, store::ANY).
+valueOf(slot, row) = if(
+    slot::open,
+    orAny(get(row, slot::name)),
+    slot::id
+).
+pub lookup(db, goal, row) = store::scan(
+    db,
+    valueOf(goal::s, row),
+    valueOf(goal::p, row),
+    valueOf(goal::o, row)
+).
+
+agree(seen, row, name, id) = if(
+    seen::tag == "Some",
+    (ok: seen::value == id, row: row),
+    (ok: true, row: put(row, name, id))
+).
+# Add one triple's values to a row. A repeated variable must agree with itself.
+bind(state, slot, id) = if(
+    state::ok,
+    if(
+        slot::open,
+        agree(get(state::row, slot::name), state::row, slot::name, id),
+        (ok: slot::id == id, row: state::row)
+    ),
+    state
+).
+pub extend(db, goal, row, i) = bind(
+    bind(bind((ok: true, row: row), goal::s, db::s[i]), goal::p, db::p[i]),
+    goal::o,
+    db::o[i]
+).
+
+names(goal) = [x::name for x in [goal::s, goal::p, goal::o] if x::open].
+connected(goal, known) = count([n for n in names(goal) if n in known]) > 0.
+
+# Prefer a pattern that shares a variable with the rows so far, then the one
+# with the fewest matches for its constants. The index gives exact counts.
+cost(db, goal, known) = {
+    size = lookup(db, goal, emptyMap())::size.
+    if(connected(goal, known), size, size + db::size + 1)
+}.
+without(xs, k) = [xs[i] for i in store::positions(xs) if i != k].
+
+# A goal with since > 0 only accepts facts from that round of inference on.
+matches(db, goal, row) = {
+    rows = toList(lookup(db, goal, row)::rows).
+    if(goal::since == 0, rows, [i for i in rows if db::rounds[i] >= goal::since])
+}.
+step(db, goal, rows) = [
+    next::row for row in rows for i in matches(db, goal, row) for next in [extend(db, goal, row, i)] if next::ok
+].
+
+pub join(db, goals) = {
+    advance(state, i) = {
+        costs = map(g => cost(db, g, state::known), state::goals).
+        k = sortOrder(costs)[0].
+        goal = state::goals[k].
+        (
+            goals: without(state::goals, k),
+            rows: step(db, goal, state::rows),
+            known: concat(state::known, names(goal))
+        )
+    }.
+    iterate((goals: goals, rows: [emptyMap()], known: []), count(goals), advance)::rows
+}.
+
+pub solve(db, where) = join(
+    db,
+    map(t => (...compile(db, t), since: 0), where)
+).
+pub textAt(db, row, name) = store::termAt(db::terms, get(row, name)::value).
+
+# One list of terms per solution, in the order of the requested variables.
+pub select(db, variables, where) = [
+    [textAt(db, row, v) for v in variables] for row in solve(db, where)
+].

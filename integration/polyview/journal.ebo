@@ -1,0 +1,101 @@
+# The journal is the only state. An activity asserts triples, denies triples or
+# undoes earlier activities. Nothing in it is ever edited or removed.
+#
+#   {"id": "a1", "at": 1, "source": "urn:shop:erp", "confidence": 90,
+#    "asserts": [[s, p, o]], "denies": [], "undoes": []}
+...std::prelude.
+...std::collections.
+...std::text.
+{ matchesRegex } = std::regex.
+
+triple(row) = (s: row[0], p: row[1], o: row[2]).
+
+claims(a, id, rows, denies, active) = [
+    (
+        ...triple(row),
+        id: id,
+        source: a::source,
+        at: a::at,
+        confidence: a::confidence,
+        denies: denies,
+        active: active
+    ) for row in rows
+].
+
+# Undo writes the opposite claims under its own name and time. An undone denial
+# also stops counting. The original claims stay in the journal and the output.
+compensate(a, b) = {
+    by = (source: a::source, at: a::at, confidence: b::confidence).
+    id = format(a::id, "/undo/", b::id).
+    concat(
+        claims(by, id, b::asserts, true, true),
+        claims(by, id, b::denies, false, true)
+    )
+}.
+
+pub expand(journal) = {
+    undone = [id for a in journal for id in a::undoes].
+    concat(
+        [c for a in journal for c in claims(a, a::id, a::asserts, false, true)],
+        [
+            c for a in journal for c in claims(a, a::id, a::denies, true, !(a::id in undone))
+        ],
+        [
+            c for a in journal for id in a::undoes for b in known(journal, id) for c in compensate(a, b)
+        ]
+    )
+}.
+
+# The journal as it stood at an earlier time.
+pub asOf(journal, at) = [a for a in journal if a::at <= at].
+
+iri = "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]*$".
+literal = "^\"([^\"\\\\\\n\\r]|\\\\[tbnrf\"'\\\\])*\"(@[A-Za-z]+(-[A-Za-z0-9]+)*|\\^\\^<[^\\s<>\"{}|\\\\^`]+>)?$".
+isIri(x) = matchesRegex(x, iri).
+validTriple(row) = if(
+    count(row) == 3,
+    if(
+        isIri(row[0]),
+        if(
+            isIri(row[1]),
+            if(isIri(row[2]), true, matchesRegex(row[2], literal)),
+            false
+        ),
+        false
+    ),
+    false
+).
+
+known(journal, id) = [a for a in journal if a::id == id].
+canUndo(journal, id) = {
+    found = known(journal, id).
+    if(count(found) == 1, count(found[0]::undoes) == 0, false)
+}.
+bad(xs, test) = count([x for x in xs if !test(x)]) > 0.
+
+# The reason to refuse an activity, or an empty string.
+pub problem(journal, a) = if(
+    count(known(journal, a::id)) > 0,
+    "this id is already in the journal",
+    if(
+        count([b for b in journal if b::at >= a::at]) > 0,
+        "time must move forward",
+        if(
+            if(a::confidence < 1, true, a::confidence > 100),
+            "confidence is a percentage from 1 to 100",
+            if(
+                bad(concat(a::asserts, a::denies), validTriple),
+                "a claim needs an IRI subject, an IRI predicate and an IRI or literal object",
+                if(
+                    !isIri(a::source),
+                    "source must be an IRI",
+                    if(
+                        bad(a::undoes, id => canUndo(journal, id)),
+                        "undo must name an earlier activity that is not itself an undo",
+                        ""
+                    )
+                )
+            )
+        )
+    )
+).

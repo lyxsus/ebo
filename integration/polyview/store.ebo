@@ -1,0 +1,189 @@
+# A triple store in packed buffers. Terms are strings, stored once in a byte
+# heap in sorted order. A term's rank is its identifier. Each index is a sorted
+# Int64 tensor holding one packed key per triple, so a triple pattern with any
+# bound positions is a contiguous range found by binary search.
+#
+# Tensors and byte buffers are shared when passed or sliced. Ebo lists are
+# copied, which would make every probe cost as much as a full scan.
+...std::prelude.
+...std::collections.
+...std::binary.
+...std::text.
+...std::encoding.
+
+ints(xs) = tensor("Int64", xs).
+pub ANY = -1.
+MISSING = -2.
+
+# [0, 1, 2, ...] with one position for each item.
+pub positions(xs) = sortOrder([0 for x in xs]).
+
+# Exclusive prefix sums with the total at the end. Blocks of 256 keep each
+# loop under the 4,096-step limit and each copied buffer small.
+offsets(sizes) = {
+    n = count(sizes).
+    push(state, i) = {
+        next = state::total + sizes[state::at + i].
+        (total: next, at: state::at, out: concat(state::out, ints([next])))
+    }.
+    block(state, b) = {
+        at = b * 256.
+        todo = max(0, min(256, n - at)).
+        part = iterate((total: state::total, at: at, out: ints([])), todo, push).
+        (total: part::total, out: concat(state::out, part::out))
+    }.
+    iterate((total: 0, out: ints([0])), 256, block)::out
+}.
+
+pub textOf(t) = format(t::s, " ", t::p, " ", t::o).
+
+# Keep the first record for each triple, in text order.
+pub distinct(facts) = [
+    g::items[0]::fact for g in groupByKey([(id: textOf(f), fact: f) for f in facts], "id")
+].
+
+pub termAt(terms, i) = fromUtf8(slice(terms::heap, terms::starts[i], terms::starts[i + 1])).
+
+# Strings have no < operator. Sorting a pair answers the same question.
+before(a, b) = if(a == b, false, sortOrder([a, b])[0] == 0).
+
+powers = ints(
+    [
+        1,
+        2,
+        4,
+        8,
+        16,
+        32,
+        64,
+        128,
+        256,
+        512,
+        1024,
+        2048,
+        4096,
+        8192,
+        16384,
+        32768,
+        65536
+    ]
+).
+
+depthOf(size) = count([p for p in toList(powers) if p < size + 1]).
+
+# Binary search by descending powers of two. below(i) must hold for a prefix
+# of the positions. The result is the length of that prefix. These functions
+# take arguments in stages because each evaluated { } block stays in memory.
+stride(size, below, lo, next) = if(next > size, lo, if(below(next - 1), next, lo)).
+halve(size, depth, below)(lo, k) = stride(size, below, lo, lo + powers[depth - 1 - k]).
+search(size, depth, below) = iterate(0, depth, halve(size, depth, below)).
+
+termBelow(terms, x)(i) = before(termAt(terms, i), x).
+exact(terms, x, at) = if(
+    at < terms::size,
+    if(termAt(terms, at) == x, at, MISSING),
+    MISSING
+).
+# The identifier of a term, or a value that matches nothing.
+pub idOf(terms, x) = exact(terms, x, search(terms::size, terms::depth, termBelow(terms, x))).
+
+keyBelow(keys, x)(i) = keys[i] < x.
+lowerBound(index, x) = search(index::size, index::depth, keyBelow(index::keys, x)).
+
+indexBy(a, b, c, base, rows) = {
+    keys = [(a[i] * base + b[i]) * base + c[i] for i in rows].
+    order = sortOrder(keys).
+    (
+        keys: gather(ints(keys), order),
+        rows: ints(order),
+        size: count(rows),
+        depth: depthOf(count(rows))
+    )
+}.
+
+encode(facts) = {
+    words = concat([f::s for f in facts], [f::p for f in facts], [f::o for f in facts]).
+    groups = groupByKey([(term: w) for w in words], "term").
+    # In sorted order, a one marks the last occurrence of each distinct term.
+    # The number of ones before a position is then the rank of its term.
+    n = count(words).
+    marks = concat(ints([0 for w in words]), ints([1])).
+    flags = [
+        m for g in groups for m in toList(slice(marks, n + 1 - count(g::items), n + 1))
+    ].
+    ranks = slice(offsets(ints(flags)), 0, n).
+    names = [g::key for g in groups].
+    (
+        ids: gather(ranks, sortOrder(sortOrder(words))),
+        terms: (
+            heap: toUtf8(join(names, "")),
+            starts: offsets(ints([byteLength(toUtf8(n)) for n in names])),
+            size: count(names),
+            depth: depthOf(count(names))
+        )
+    )
+}.
+
+# Build the dictionary and the three orders from distinct facts.
+pub build(facts) = {
+    n = count(facts).
+    coded = encode(facts).
+    column(k) = slice(coded::ids, k * n, k * n + n).
+    s = column(0).
+    p = column(1).
+    o = column(2).
+    base = coded::terms::size + 1.
+    rows = positions(facts).
+    (
+        terms: coded::terms,
+        base: base,
+        size: n,
+        s: s,
+        p: p,
+        o: o,
+        spo: indexBy(s, p, o, base, rows),
+        pos: indexBy(p, o, s, base, rows),
+        osp: indexBy(o, s, p, base, rows)
+    )
+}.
+
+between(index, first, end) = (size: end - first, rows: slice(index::rows, first, end)).
+range(index, low, width) = between(index, lowerBound(index, low), lowerBound(index, low + width)).
+
+prefix(index, a, b, c, base) = if(
+    a == ANY,
+    (size: index::size, rows: index::rows),
+    if(
+        b == ANY,
+        range(index, a * base * base, base * base),
+        if(
+            c == ANY,
+            range(index, (a * base + b) * base, base),
+            range(index, (a * base + b) * base + c, 1)
+        )
+    )
+).
+
+# Rows matching a pattern of identifiers, using the order whose leading
+# columns are the bound ones.
+pub scan(db, s, p, o) = if(
+    min(min(s, p), o) == MISSING,
+    (size: 0, rows: slice(db::spo::rows, 0, 0)),
+    if(
+        s == ANY,
+        if(
+            p == ANY,
+            prefix(db::osp, o, s, p, db::base),
+            prefix(db::pos, p, o, s, db::base)
+        ),
+        if(
+            p == ANY,
+            if(
+                o == ANY,
+                prefix(db::spo, s, p, o, db::base),
+                prefix(db::osp, o, s, p, db::base)
+            ),
+            prefix(db::spo, s, p, o, db::base)
+        )
+    )
+).

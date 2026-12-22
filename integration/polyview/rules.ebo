@@ -1,0 +1,101 @@
+# Horn rules to a fixed point. Each round joins facts found in the previous
+# round with everything known, so an old combination is not derived again.
+...std::prelude.
+...std::collections.
+...std::binary.
+...std::text.
+store = src::store.
+query = src::query.
+
+type = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type".
+subClassOf = "http://www.w3.org/2000/01/rdf-schema#subClassOf".
+subPropertyOf = "http://www.w3.org/2000/01/rdf-schema#subPropertyOf".
+domain = "http://www.w3.org/2000/01/rdf-schema#domain".
+range = "http://www.w3.org/2000/01/rdf-schema#range".
+t(s, p, o) = (s: s, p: p, o: o).
+
+pub rdfs = [
+    (
+        name: "subclass",
+        when: [t("?x", type, "?a"), t("?a", subClassOf, "?b")],
+        gives: t("?x", type, "?b")
+    ),
+    (
+        name: "subclass chain",
+        when: [t("?a", subClassOf, "?b"), t("?b", subClassOf, "?c")],
+        gives: t("?a", subClassOf, "?c")
+    ),
+    (
+        name: "subproperty chain",
+        when: [t("?p", subPropertyOf, "?q"), t("?q", subPropertyOf, "?r")],
+        gives: t("?p", subPropertyOf, "?r")
+    ),
+    (
+        name: "subproperty",
+        when: [t("?x", "?p", "?y"), t("?p", subPropertyOf, "?q")],
+        gives: t("?x", "?q", "?y")
+    ),
+    (
+        name: "domain",
+        when: [t("?x", "?p", "?y"), t("?p", domain, "?c")],
+        gives: t("?x", type, "?c")
+    ),
+    (
+        name: "range",
+        when: [t("?x", "?p", "?y"), t("?p", range, "?c")],
+        gives: t("?y", type, "?c")
+    )
+].
+
+fill(db, row, term) = {
+    found = get(row, term).
+    if(found::tag == "Some", store::termAt(db::terms, found::value), term)
+}.
+ground(db, row, t) = (
+    s: fill(db, row, t::s),
+    p: fill(db, row, t::p),
+    o: fill(db, row, t::o)
+).
+
+# Require premise k to come from the previous round. The join still starts from
+# whichever premise has the fewest matches, so a small schema drives the work.
+fire(db, rule, k, round) = {
+    goals = map(t => query::compile(db, t), rule::when).
+    recent = [
+        (...goals[j], since: if(j == k, round - 1, 0)) for j in store::positions(goals)
+    ].
+    [
+        (
+            ...ground(db, row, rule::gives),
+            round: round,
+            rule: rule::name,
+            premises: [store::textOf(ground(db, row, p)) for p in rule::when]
+        ) for row in query::join(db, recent)
+    ]
+}.
+
+# RDF allows a literal only as an object.
+legal(f) = !std::regex::matchesRegex(f::s, "^\"").
+
+close(facts, rules, round) = {
+    db = (
+        ...store::build(facts),
+        rounds: tensor("Int64", [f::round for f in facts])
+    ).
+    found = [
+        f for rule in rules for k in store::positions(rule::when) for f in fire(db, rule, k, round) if legal(f)
+    ].
+    next = store::distinct(concat(facts, found)).
+    (db: db, facts: next, done: count(next) == count(facts))
+}.
+advance(state, rules, round) = if(
+    state::done,
+    (db: state::db, facts: state::facts),
+    advance(close(state::facts, rules, round), rules, round + 1)
+).
+
+# Facts keep the rule and premises that first produced them. Round zero is given.
+pub infer(facts, rules) = {
+    given = store::distinct([(...f, round: 0, rule: "", premises: []) for f in facts]).
+    advance(close(given, rules, 1), rules, 2)
+}.
