@@ -63,3 +63,19 @@ ebo serve integration/general/inventory.ebo inventory-data 8080
 The first order leaves seven units. A retry with the same ID and payload returns the original receipt. A stale base or reused ID with changed input fails. Negative inventory is rejected before publishing the new state. Read `GET /` or use `POST /` with `Content-Type: application/json` and the same JSON envelope. Only local clients are supported. No authentication is provided. Run on a trusted machine.
 
 One process holds the store lock. Each committed revision is a complete JSON snapshot including its input and derived view. A temporary file is synced before atomic publication. Restart reads the revision history, which must match the module digests. Retain all revisions. This design targets small applications with a single writer.
+
+## Transfer between two accounts
+
+Each account in `integration/general/accounts.ebo` starts with ten units on first use. The host applies every change in order to a private copy. The last step publishes one revision for all accounts under the same directory lock. An overdraft aborts the whole request.
+
+```sh
+ebo transaction integration/general/accounts.ebo balances '{"id":"transfer","base":0,"event":[{"store":"Ada","event":-3},{"store":"Bo","event":3}]}'
+ebo subscribe balances 1
+ebo subscribe balances 2 --follow
+```
+
+Revision 1 shows Ada with 7 and Bo with 13. Repeat the identical request to replay its receipt. Use the next revision as the inclusive cursor when reconnecting. The local subscriber reads published JSON snapshots and polls every 100 ms with `--follow`. Keep the directory private. Each snapshot contains every balance. Transactions cannot span independent directories or external services.
+
+## Call Ebo from C
+
+Build `cargo build --locked -p ebo-cli --lib` and link against `ebo_ffi` with `include/ebo.h`. The complete host in `integration/general/embed.c` doubles 21. Pass a standalone program, entry name and JSON argument array as UTF-8 strings. Version one returns an owned JSON object with one key, `ok` or `error`. Call `ebo_free_v1` exactly once per result. Use trusted programs in process. This entry point supplies no module loader or live capabilities.

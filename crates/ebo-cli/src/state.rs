@@ -18,12 +18,15 @@ struct Request {
 }
 #[derive(Serialize, Deserialize)]
 struct Revision {
+    #[serde(default)]
+    multi: bool,
     program: Vec<String>,
     request: Option<Request>,
     state: Value,
     view: Value,
 }
 struct Store {
+    multi: bool,
     _lock: File,
     dir: PathBuf,
     p: Program,
@@ -33,7 +36,7 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 impl Store {
-    fn open(path: &str, dir: PathBuf) -> Result<Self> {
+    fn open(path: &str, dir: PathBuf, multi: bool) -> Result<Self> {
         let p = link(path)?;
         fs::create_dir_all(&dir).map_err(err)?;
         let lock = File::options()
@@ -45,6 +48,7 @@ impl Store {
         lock.try_lock().map_err(|_| "state directory busy")?;
         let mut s = Self {
             _lock: lock,
+            multi,
             p,
             dir,
             history: vec![],
@@ -64,13 +68,20 @@ impl Store {
             }
             let row: Revision =
                 serde_json::from_reader(File::open(path).map_err(err)?).map_err(err)?;
+            if row.multi != multi {
+                return Err("wrong store mode".into());
+            }
             if row.program != program {
                 return Err("program revision changed".into());
             }
             s.history.push(row);
         }
         if s.history.is_empty() {
-            let state = call(&s.p, "initial", vec![])?;
+            let state = if multi {
+                json!({})
+            } else {
+                call(&s.p, "initial", vec![])?
+            };
             s.commit(program, None, state)?;
         }
         Ok(s)
@@ -84,8 +95,18 @@ impl Store {
         request: Option<Request>,
         state: Value,
     ) -> Result<()> {
-        let view = call(&self.p, "view", vec![state.clone()])?;
+        let render = |v: &Value| call(&self.p, "view", vec![v.clone()]);
+        let view = if self.multi {
+            let mut views = json!({});
+            for (k, v) in state.as_object().ok_or("invalid store")? {
+                views[k] = render(v)?
+            }
+            views
+        } else {
+            render(&state)?
+        };
         let row = Revision {
+            multi: self.multi,
             program,
             request,
             state,
@@ -129,23 +150,51 @@ impl Store {
             return Err("stale revision".into());
         }
         let prev = &self.history[last];
-        let mut outcome = call(&self.p, "update", vec![prev.state.clone(), r.event.clone()])?;
-        if outcome["tag"] != "Ok" {
-            return Err(format!("rejected: {}", outcome["value"]));
-        }
-        let next = outcome.get_mut("value").ok_or("missing state")?.take();
+        let update = |state, event| -> Result<Value> {
+            let mut outcome = call(&self.p, "update", vec![state, event])?;
+            if outcome["tag"] != "Ok" {
+                return Err(format!("rejected: {}", outcome["value"]));
+            }
+            Ok(outcome.get_mut("value").ok_or("missing state")?.take())
+        };
+        let next = if self.multi {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Operation {
+                store: String,
+                event: Value,
+            }
+            let ops: Vec<Operation> = serde_json::from_value(r.event.clone()).map_err(err)?;
+            if ops.is_empty() {
+                return Err("empty transaction".into());
+            }
+            let mut states = prev.state.clone();
+            for op in ops {
+                if op.store.is_empty() {
+                    return Err("empty store key".into());
+                }
+                let old = match states.get(&op.store) {
+                    Some(v) => v.clone(),
+                    None => call(&self.p, "initial", vec![])?,
+                };
+                states[op.store] = update(old, op.event)?;
+            }
+            states
+        } else {
+            update(prev.state.clone(), r.event.clone())?
+        };
         self.commit(prev.program.clone(), Some(r), next)?;
         Ok(self.receipt(last + 1))
     }
 }
-pub fn run(args: Vec<String>, serve: bool) -> Result<bool> {
+pub fn run(args: Vec<String>, serve: bool, multi: bool) -> Result<bool> {
     let [path, dir, rest @ ..] = args.as_slice() else {
         return Err("expected state FILE DIR [JSON] or serve FILE DIR PORT".into());
     };
     if rest.len() > 1 || (serve && rest.is_empty()) {
         return Err("invalid argument count".into());
     }
-    let mut s = Store::open(path, dir.into())?;
+    let mut s = Store::open(path, dir.into(), multi)?;
     if !serve {
         println!("{}", s.execute(rest.first().map(String::as_str))?);
         return Ok(true);
@@ -190,4 +239,45 @@ pub fn run(args: Vec<String>, serve: bool) -> Result<bool> {
         }
     }
     Ok(true)
+}
+pub fn subscribe(args: Vec<String>) -> Result<bool> {
+    use std::io::Write;
+    let [dir, from, opts @ ..] = args.as_slice() else {
+        return Err("expected DIR FROM [--follow]".into());
+    };
+    let follow = match opts {
+        [] => false,
+        [x] if x == "--follow" => true,
+        _ => return Err("invalid subscription".into()),
+    };
+    let mut cursor = from.parse::<usize>().map_err(err)?;
+    let root = PathBuf::from(dir);
+    let mut out = std::io::stdout().lock();
+    loop {
+        let mut pending = vec![];
+        for item in fs::read_dir(&root).map_err(err)? {
+            let path = item.map_err(err)?.path();
+            if path.extension().is_some_and(|s| s == "json") {
+                pending.push(path)
+            }
+        }
+        pending.sort();
+        if cursor > pending.len() {
+            return Err("cursor past history".into());
+        }
+        for path in pending.into_iter().skip(cursor) {
+            if path != root.join(format!("{cursor:020}.json")) {
+                return Err("revision gap".into());
+            }
+            let rev: Revision =
+                serde_json::from_reader(File::open(path).map_err(err)?).map_err(err)?;
+            writeln!(out, "{}", json!({"revision":cursor,"view":rev.view})).map_err(err)?;
+            out.flush().map_err(err)?;
+            cursor += 1;
+        }
+        if !follow {
+            return Ok(true);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }

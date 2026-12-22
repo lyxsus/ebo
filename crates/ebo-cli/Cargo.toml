@@ -40,3 +40,8 @@ decoder-profile = ["ebo-runtime/decoder-profile"]
 [[example]]
 name = "decoder_bench"
 required-features = ["decoder-profile"]
+
+[lib]
+name = "ebo_ffi"
+path = "src/ffi.rs"
+crate-type = ["cdylib", "rlib"]

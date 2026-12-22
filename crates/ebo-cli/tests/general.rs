@@ -264,3 +264,19 @@ fn bytecode() {
     assert!(j["allocatedSlotBytes"].as_u64().unwrap() > 0);
     run(&["vm", file, "safe", "[0]"], true);
 }
+
+#[test]
+fn atomic_accounts() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().to_str().unwrap();
+    let mut a = vec!["transaction", "integration/general/accounts.ebo", d];
+    a.push(r#"{"id":"a","base":0,"event":[{"store":"A","event":-3},{"store":"B","event":3}]}"#);
+    let first = run(&a, true);
+    assert!(first.contains(r#""A":7,"B":13"#));
+    assert_eq!(first, run(&a, true));
+    a[3] = r#"{"id":"b","base":1,"event":[{"store":"A","event":100},{"store":"B","event":-100}]}"#;
+    assert!(run(&a, false).contains("overdraft"));
+    assert_eq!(first, run(&a[..3], true));
+    assert_eq!(first, run(&["subscribe", d, "1"], true));
+    assert_eq!(run(&["subscribe", d, "0"], true).lines().count(), 2);
+}
