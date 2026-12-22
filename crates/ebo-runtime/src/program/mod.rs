@@ -1,10 +1,12 @@
 //! Demand-driven evaluation of linked modules. A session owns its instances,
 //! lexical environments and graph revisions. Only the entry has observations.
+mod array;
 pub(crate) mod binary;
 mod calls;
 mod cards;
 mod computation;
 mod discovery;
+mod linalg;
 pub(crate) use calls::builtin_signature;
 mod expr;
 pub mod labeled;

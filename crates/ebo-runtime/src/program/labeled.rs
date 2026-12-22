@@ -1,9 +1,9 @@
 //! Logical axes, storage slots and numerical reduction order are independent.
 //! An axis permutation only changes a view until a positional kernel asks
 //! for bytes. The same checked routes serve reverse-mode pullbacks.
-use super::{Engine, Env, Value, binary, calls::Args, neural::LIMIT, ordered, tensor};
+use super::{Engine, Env, Value, binary, calls::Args, ordered};
 use crate::{
-    exact::{Atom, Op},
+    exact::Atom,
     tensor::{Axis, Float, Precision},
 };
 use ebo_binary::{Scalar, Tensor, elements};
@@ -297,104 +297,6 @@ pub(super) fn reduction(v: &Value, policy: &str) -> Result<Value> {
     Float::new(p, value)
         .map(Value::Float)
         .map_err(|e| e.message)
-}
-
-pub(super) fn product_axes(a: &Axes, b: &Axes) -> Result<(Axes, Axes, Axes)> {
-    if a.len() != 2 || b.len() != 2 {
-        return Err("keyed @ requires rank-two tensors".into());
-    }
-    let inner = canonical(&a[1])?;
-    permutation(&b[0], &inner)?;
-    Ok((
-        vec![a[0].clone(), inner.clone()],
-        vec![inner, b[1].clone()],
-        vec![a[0].clone(), b[1].clone()],
-    ))
-}
-pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {
-    let x = args
-        .iter()
-        .find_map(|v| {
-            if let Value::Labeled(x) = v {
-                Some(x)
-            } else {
-                None
-            }
-        })
-        .ok_or("missing labeled operand")?;
-    let p = precision(&x.data)?;
-    let mut axes = x.axes.clone();
-    let t = if *op == Op::Dot {
-        let [Value::Labeled(a), Value::Labeled(b)] = args else {
-            return Err("label both operands before keyed contraction".into());
-        };
-        if a.dtype() != b.dtype() {
-            return Err("contraction dtype mismatch".into());
-        }
-        let (left, right, result) = product_axes(&a.axes, &b.axes)?;
-        axes = result;
-        let a = a.aligned(&left)?;
-        let b = b.aligned(&right)?;
-        let (m, k, n) = (a.shape()[0], a.shape()[1], b.shape()[1]);
-        if k != b.shape()[0]
-            || m.saturating_mul(n) > LIMIT
-            || m.saturating_mul(n).saturating_mul(k) > 1 << 27
-        {
-            return Err("contraction shape or work budget exceeded".into());
-        }
-        let mut rows = Vec::with_capacity(m * n);
-        for i in 0..m {
-            for j in 0..n {
-                let mut acc = 0.;
-                for r in 0..k {
-                    acc = p.round(acc + p.round(read(&a, i * k + r)? * read(&b, r * n + j)?));
-                }
-                rows.push(Scalar::Float(acc));
-            }
-        }
-        Tensor::from_values(x.dtype(), vec![m, n], &rows)?
-    } else {
-        let inputs = args
-            .iter()
-            .map(|v| match v {
-                Value::Labeled(y) if y.shape() == x.shape() && y.dtype() == x.dtype() => {
-                    Ok((Some(y.aligned(&axes)?), 0.))
-                }
-                _ => tensor::cast(v, p)
-                    .map(|f| (None, f.value()))
-                    .map_err(|_| "expected matching keyed tensors or scalars".to_string()),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let size = x.data.len();
-        if size > LIMIT {
-            return Err("keyed arithmetic exceeds tensor budget".into());
-        }
-        let values = (0..size)
-            .map(|i| {
-                let get = |j: usize| match &inputs[j] {
-                    (Some(t), _) => read(t, i),
-                    (None, s) => Ok(*s),
-                };
-                let a = get(0)?;
-                let b = if inputs.len() > 1 { get(1)? } else { 0. };
-                let y = match op {
-                    Op::Add => a + b,
-                    Op::Sub => a - b,
-                    Op::Mul => a * b,
-                    Op::Div => a / b,
-                    Op::Neg => -a,
-                    Op::Pos => a,
-                    _ => return Err("unsupported keyed arithmetic".into()),
-                };
-                Ok(Scalar::Float(y))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Tensor::from_values(x.dtype(), x.shape().to_vec(), &values)?
-    };
-    for i in 0..t.len() {
-        read(&t, i)?;
-    }
-    wrap(t, axes)
 }
 
 fn apply(name: &str, xs: &[Value]) -> Result<Value> {

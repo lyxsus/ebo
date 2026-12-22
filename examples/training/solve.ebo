@@ -1,0 +1,16 @@
+# One system with a unique solution, one with a null space.
+A = Float64[[4, 1], [1, 3]].
+b = Float64[1, 2].
+x = solve(A, b).
+diagnostics = solveReport(A, b).
+L = cholesky(A).
+eig = eigen(A).
+singular = Float64[[1, 2], [2, 4], [3, 6]].
+fit = leastSquares(singular, Float64[3, 6, 9]).
+factors = svd(singular).
+rebuilt = factors[0] @ diag(factors[1]) @ factors[2].
+errors = [norm(A @ x - b), norm(A - L @ transpose(L)),
+          norm(A @ eig[1] - eig[1] @ diag(eig[0])),
+          norm(singular - rebuilt),
+          norm(singular @ pinv(singular) @ singular - singular)].
+test = [toList(x), rank(singular), toList(fit), errors].

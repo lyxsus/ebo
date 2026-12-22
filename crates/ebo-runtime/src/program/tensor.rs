@@ -217,6 +217,10 @@ impl Engine<'_> {
                 pos.push(self.eval(env, arg)?);
             }
         }
+        if name == "transpose" && matches!(&pos[0], Value::Dense(_) | Value::Labeled(_)) {
+            return super::linalg::transpose(&pos[0], None)
+                .map_err(|e| self.error(env, node, "A003", e));
+        }
         if let ("dot", [Value::List(a), Value::List(b)]) = (name, pos.as_slice())
             && (super::neural::floats(a) || super::neural::floats(b))
         {

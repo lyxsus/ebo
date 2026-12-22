@@ -574,8 +574,12 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
-        if name == "matmul" && xs.iter().any(|x| matches!(x, Value::Labeled(_))) {
-            return super::labeled::arithmetic(&Op::Dot, &xs)
+        if name == "transpose" && super::array::reference(&xs[0]) {
+            return super::linalg::transpose(&xs[0], Some((&xs[1], &xs[2])))
+                .map_err(|e| self.error(env, node, "A003", e));
+        }
+        if name == "matmul" && super::array::use_reference(&Op::Dot, &xs) {
+            return super::array::arithmetic(&Op::Dot, &xs)
                 .map_err(|e| self.error(env, node, "O003", e));
         }
         if name == "addmm"
@@ -709,6 +713,10 @@ impl Engine<'_> {
         }
         let w = self.eval(env, weight)?;
         let result = match &w {
+            v if super::array::reference(v) => {
+                super::linalg::transpose(v, Some((&Value::Integer(0), &Value::Integer(1))))
+                    .and_then(|w| super::array::arithmetic(&Op::Dot, &[left.clone(), w]))
+            }
             Value::Dense(t)
                 if t.shape().len() == 2
                     && matches!(t.dtype().to_string().as_str(), "Float32" | "BFloat16") =>

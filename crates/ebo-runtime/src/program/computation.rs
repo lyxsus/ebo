@@ -168,8 +168,8 @@ impl Engine<'_> {
     }
 
     pub(super) fn math_op(&self, env: &Env, n: &Node, op: Op, values: &[Value]) -> Result<Value> {
-        if values.iter().any(|v| matches!(v, Value::Labeled(_))) {
-            return super::labeled::arithmetic(&op, values)
+        if super::array::use_reference(&op, values) {
+            return super::array::arithmetic(&op, values)
                 .map_err(|e| self.error(env, n, "O003", e));
         }
         if matches!(

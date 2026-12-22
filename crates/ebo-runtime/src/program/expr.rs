@@ -187,7 +187,7 @@ impl Engine<'_> {
                     _ => (),
                 }
                 if op.kind() == Kind::At
-                    && matches!(left, Value::Dense(_))
+                    && matches!(&left,Value::Dense(t) if t.shape().len()>=2 && t.dtype().bits()<=32)
                     && rhs.kind() == Kind::Call
                     && let Some(value) = self.project_transposed(env, &rhs, &left)?
                 {

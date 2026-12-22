@@ -283,6 +283,9 @@ impl Engine<'_> {
                 let results = self.mapped(env, node, f, d.as_ref().clone())?;
                 self.total(env, node, &results, true)
             }
+            ("sum" | "mean", [x @ (Value::Dense(_) | Value::Labeled(_))]) => {
+                super::linalg::reduce(x, name == "mean").map_err(|e| error(&e))
+            }
             ("sum" | "mean", [Value::List(xs)]) => self.total(env, node, xs, name == "mean"),
             ("gather", [x @ (Value::Dense(_) | Value::Bytes(_)), route])
             | ("gather", [x @ Value::List(_), route @ Value::Dense(_)]) => {

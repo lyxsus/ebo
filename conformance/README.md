@@ -17,6 +17,7 @@ locked dependencies, the fixtures use local data and need no network.
 cargo build --locked
 cargo build --locked -p ebo-code -p ebo-skill
 uv run --locked --group binary python -m conformance.compare_binary target/debug/ebo
+uv run --locked --group binary python -m conformance.compare_numerical target/debug/ebo
 uv run --locked python -m conformance.compare_skill target/debug/ebo target/debug/ebo-skill-verify
 uv run --locked python -m conformance.compare_packing target/debug/ebo target/debug/ebo-skill-verify
 uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
@@ -64,6 +65,8 @@ Run the [frontend comparison](../README.md#check-the-frontend-against-the-gramma
 after changing grammar or examples.
 
 ## M21–M23 acceptance
+
+[Numerical solvers](compare_numerical.py) compares rank, minimum-norm fits, solves and factorization invariants with NumPy on generated small matrices in two precisions.
 
 [Binary interchange](compare_binary.py) compares native and packed storage
 with the Python SafeTensors reader. [Skill replay](compare_skill.py) parses

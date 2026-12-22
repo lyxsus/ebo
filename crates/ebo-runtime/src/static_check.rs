@@ -451,6 +451,25 @@ impl Checker<'_> {
                     "verifyWatch" => "Bool",
                     "decode" | "exists" => "Description",
                     "validate" => "Validation",
+                    "solve"
+                        if n.children()
+                            .skip(1)
+                            .filter(|v| v.kind() != Kind::NamedArgument)
+                            .count()
+                            == 2 =>
+                    {
+                        "DenseTensor"
+                    }
+                    "leastSquares" | "diag" | "pinv" | "cholesky" | "zerosLike" | "onesLike" => {
+                        "DenseTensor"
+                    }
+                    "qr" | "svd" | "eigen" => "List",
+                    "square" => n
+                        .children()
+                        .nth(1)
+                        .map_or(UNKNOWN, |x| self.kind(m, &x, args)),
+                    "norm" => "Float",
+                    "rank" => "Int",
                     "solve" | "witness" => "Solution",
                     "forall" => match n.children().nth(1).map(ungroup) {
                         Some(domain) if domain.kind() == Kind::List => "Bool",
@@ -953,6 +972,9 @@ impl Checker<'_> {
             "reflect" => &[&["Clause", "Theory", "Evidence", "Syntax", "RuleProof"]],
             "evidenceFor" => &[&["Derivation"], &["List"]],
             "verifyEvidence" => &[&["Snapshot"], &["Theory"], &["List"], &["Evidence"]],
+            "solve" if pos.len() == 2 => &[&["DenseTensor"], &["DenseTensor"]],
+            "leastSquares" | "solveReport" => &[&["DenseTensor"], &["DenseTensor"]],
+            "diag" | "pinv" | "rank" | "cholesky" | "svd" | "eigen" | "qr" => &[&["DenseTensor"]],
             "solve" | "witness" => &[&["Bool", "Constraint", "Solution"]],
             "matrix" | "vec" => &[&["List"]],
             "incidence" => &[
@@ -997,7 +1019,8 @@ impl Checker<'_> {
             "bernoulli" | "shuffle" | "split" => &[&["Stream"]],
             "axesOf" | "storageSlot" | "withAxes" | "positional" | "reduceSum" | "reorder"
             | "appendRows" => &[&["DenseTensor"]],
-            "uniform" | "sum" | "mean" => &[&["List"]],
+            "uniform" => &[&["List"]],
+            "sum" | "mean" => &[&["List", "DenseTensor"]],
             "expectation" => &[&["Distribution"]],
             "gather" => &[&["List", "DenseTensor", "Bytes"], &["List", "DenseTensor"]],
             "sampleToken" | "gelu" | "geluNew" | "silu" | "argmax" | "meanLast" | "softmax"

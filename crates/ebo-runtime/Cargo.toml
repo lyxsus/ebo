@@ -9,6 +9,7 @@ ebo-skill.workspace = true
 ebo-binary.workspace = true
 ebo-code.workspace = true
 ebo-kernel.workspace = true
+nalgebra = { version = "0.34.1", default-features = false, features = ["std"] }
 num-bigint = "0.4"
 num-integer = "0.1"
 num-rational = "0.4"
