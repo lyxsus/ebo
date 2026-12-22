@@ -250,3 +250,44 @@ fn resident() {
         .collect::<Vec<_>>();
     assert_eq!(writes, [12, 0, 1])
 }
+
+#[test]
+fn histories() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let file = "integration/platform/m46.ebo";
+    let pipe = |opts: &[&str], input: &str, ok: bool| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .args(["stream", file, "fetch", "1"])
+            .args(opts)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.success(), ok);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let record = [
+        "--history",
+        "record",
+        "--contract",
+        "integration/platform/feed-effects.json",
+        "--replies",
+        "integration/platform/replies.json",
+    ];
+    let log = pipe(&record, r#""tasks""#, true);
+    let replay = ["--history", "replay"];
+    assert!(pipe(&replay, &log, true).contains("Review"));
+    pipe(&replay, &log.replacen("tasks", "wrong", 1), false);
+    pipe(&record, r#""other""#, false);
+    run(&["limit", "0", file, "fetch", r#"["tasks"]"#], false);
+    run(&["limit", "10000", file, "fetch", r#"["tasks"]"#], true);
+}

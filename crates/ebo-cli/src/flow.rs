@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 struct Policy {
+    contract: Option<std::collections::BTreeSet<String>>,
+    history: String,
     replies: Value,
     handlers: Value,
     files: BTreeMap<String, String>,
@@ -39,9 +41,77 @@ fn handle(p: &Program, name: &str, input: Value, policy: &Policy) -> Result<Valu
     policy.check()?;
     let mut reader: Option<io::BufReader<fs::File>> = None;
     let mut generation = 0u64;
-    let mut action = call(p, name, vec![input])?;
+    let replay = policy.history == "replay";
+    let original = if replay {
+        input.get("input").ok_or("missing recorded input")?.clone()
+    } else {
+        input.clone()
+    };
+    let mut steps = vec![];
+    let mut action = call(p, name, vec![original.clone()])?;
+    let mut live = None;
+    let mut bytes = 0usize;
+    let mut signature = std::collections::BTreeSet::new();
     for _ in 0..64 {
         policy.check()?;
+        let tag = action["tag"].as_str().ok_or("expected action")?;
+        if tag != "Done" {
+            let key = action["key"].as_str().unwrap_or("*");
+            let effect = format!("{tag}:{key}");
+            if let Some(allowed) = &policy.contract
+                && !allowed.contains(&effect)
+                && !allowed.contains(&format!("{tag}:*"))
+            {
+                return Err(format!("undeclared effect {effect}"));
+            }
+            signature.insert(effect);
+        }
+        if replay && tag != "Done" {
+            let row = &input["steps"][steps.len()];
+            if row["request"] != action {
+                return Err("replay request mismatch".into());
+            }
+            let reply = &row["reply"];
+            if matches!(tag, "Open" | "ReadLine" | "Close") {
+                generation += 1;
+            }
+            match tag {
+                "Open" if live.is_none() && reply.as_u64() == Some(generation) => {
+                    live = reply.as_u64()
+                }
+                "ReadLine"
+                    if live.is_some()
+                        && live == action["handle"].as_u64()
+                        && reply["handle"].as_u64() == Some(generation)
+                        && reply["line"].is_string()
+                        && reply["eof"].is_boolean() =>
+                {
+                    live = reply["handle"].as_u64()
+                }
+                "Close" if live.is_some() && live == action["handle"].as_u64() && reply == true => {
+                    live = None
+                }
+                "Get" if reply.is_string() => (),
+                "Process" if reply.is_boolean() => (),
+                "Clock" if reply.as_i64().is_some_and(|n| n >= 0) => (),
+                "Ask" if row.get("reply").is_some() => (),
+                _ => return Err("invalid replay resource or observation type".into()),
+            }
+            steps.push(row.clone());
+            action = call(p, "resume", vec![action["state"].take(), reply.clone()])?;
+            continue;
+        }
+        let mut resume = |mut request: Value, reply: Value| -> Result<Value> {
+            if policy.history == "record" {
+                let row = serde_json::json!({"request":request,"reply":reply});
+                bytes += row.to_string().len();
+                if bytes > 8 << 20 {
+                    return Err("history exceeds 8 MiB".into());
+                }
+                steps.push(row)
+            }
+            call(p, "resume", vec![request["state"].take(), reply])
+        };
         match action["tag"].as_str() {
             Some("Open" | "ReadLine" | "Close") => {
                 let reply = if action["tag"] == "Open" {
@@ -80,16 +150,29 @@ fn handle(p: &Program, name: &str, input: Value, policy: &Policy) -> Result<Valu
                         serde_json::json!({"line":line.trim_end_matches(['\r','\n']),"eof":n==0,"handle":generation})
                     }
                 };
-                action = call(p, "resume", vec![action["state"].take(), reply])?;
+                action = resume(action, reply)?;
             }
             Some("Done") => {
                 if reader.is_some() {
                     return Err("unclosed reader".into());
                 }
-                return action
+                let value = action
                     .get_mut("value")
                     .map(Value::take)
-                    .ok_or("missing result".into());
+                    .ok_or("missing result")?;
+                if live.is_some() {
+                    return Err("unclosed replay handle".into());
+                }
+                if !policy.history.is_empty() {
+                    let envelope = serde_json::json!({"program":p.module(0).digest,"entry":name,"input":original,"steps":steps,"effects":signature,"value":value});
+                    if replay && envelope != input {
+                        return Err("history mismatch".into());
+                    }
+                    if !replay {
+                        return Ok(envelope);
+                    }
+                }
+                return Ok(value);
             }
             Some(tag @ ("Clock" | "Get" | "Process")) => {
                 let key = action["key"].as_str().ok_or("expected observation key")?;
@@ -106,7 +189,7 @@ fn handle(p: &Program, name: &str, input: Value, policy: &Policy) -> Result<Valu
                     return Err("invalid handler reply type".into());
                 }
                 policy.check()?;
-                action = call(p, "resume", vec![action["state"].take(), answer])?;
+                action = resume(action, answer)?;
             }
             Some("Ask") => {
                 let key = action["key"].as_str().ok_or("expected a reply key")?;
@@ -114,7 +197,7 @@ fn handle(p: &Program, name: &str, input: Value, policy: &Policy) -> Result<Valu
                     .replies
                     .get(key)
                     .ok_or_else(|| format!("blocked observation {key}"))?;
-                action = call(p, "resume", vec![action["state"].take(), answer.clone()])?;
+                action = resume(action, answer.clone())?;
             }
             _ => return Err("unknown stream action".into()),
         }
@@ -132,6 +215,8 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         .filter(|n| (1..=16).contains(n))
         .ok_or("expected 1..16 workers")?;
     let mut policy = Policy {
+        contract: None,
+        history: String::new(),
         replies: Value::Null,
         handlers: Value::Null,
         files: BTreeMap::new(),
@@ -144,6 +229,17 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             return Err("missing stream option value".into());
         };
         match flag.as_str() {
+            "--history"
+                if policy.history.is_empty() && matches!(arg.as_str(), "record" | "replay") =>
+            {
+                policy.history = arg.clone()
+            }
+            "--contract" if policy.contract.is_none() => {
+                policy.contract = Some(
+                    serde_json::from_reader(fs::File::open(arg).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?,
+                )
+            }
             "--handlers" => {
                 if !policy.handlers.is_null() {
                     return Err("duplicate handler file".into());
@@ -219,15 +315,20 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             let mut used = 0;
             for (send, _) in &workers {
                 let mut line = String::new();
+                let limit = if policy.history == "replay" {
+                    16 << 20
+                } else {
+                    1 << 20
+                };
                 let size = stdin
                     .by_ref()
-                    .take(1048577)
+                    .take((limit + 1) as u64)
                     .read_line(&mut line)
                     .map_err(|e| e.to_string())?;
                 if size == 0 {
                     break;
                 }
-                if size > 1048576 {
+                if size > limit {
                     return Err("row exceeds 1 MiB".to_string());
                 }
                 let row = serde_json::from_str(&line)
@@ -338,4 +439,43 @@ impl Policy {
             _ => Err("invalid observation grant".into()),
         }
     }
+}
+
+pub fn limit(args: Vec<String>) -> Result<bool> {
+    use std::{
+        io::{Seek, SeekFrom},
+        process::{Command, Stdio},
+    };
+    let [ms, file, name, json] = args.as_slice() else {
+        return Err("limit MS FILE ENTRY JSON_ARRAY".into());
+    };
+    let budget = Duration::from_millis(ms.parse().map_err(|_| "invalid milliseconds")?);
+    let start = Instant::now();
+    let run = || -> io::Result<bool> {
+        let mut out = tempfile::tempfile()?;
+        let mut child = Command::new(std::env::current_exe()?)
+            .args(["apply", file, name, json])
+            .stdin(Stdio::null())
+            .stdout(out.try_clone()?)
+            .spawn()?;
+        loop {
+            if start.elapsed() >= budget {
+                let _ = child.kill();
+                child.wait()?;
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "execution deadline exceeded",
+                ));
+            }
+            if let Some(status) = child.try_wait()? {
+                if status.success() {
+                    out.seek(SeekFrom::Start(0))?;
+                    io::copy(&mut out, &mut io::stdout())?;
+                }
+                return Ok(status.success());
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    run().map_err(|e| e.to_string())
 }

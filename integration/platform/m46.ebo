@@ -7,3 +7,4 @@ pub resume(stage, reply) = {
     item = if(stage == "feed", parseJson(reply), reply).
     (tag: "Done", value: item)
 }.
+pub feedContract = ["Get:tasks"].

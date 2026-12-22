@@ -77,3 +77,15 @@ target/debug/ebo effects integration/platform/m46.ebo fetch
 The program receives a UTF-8 response and parses the task document. It leaves JSON-LD expansion to the consumer. A keyed reply supplies the same observation for each use of a key. To use live handlers instead, pass `--handlers grants.json`. A host could grant `{"Get":{"tasks":"http://127.0.0.1:8080/tasks"},"Clock":{"today":true},"Process":{"lint":["/usr/bin/true"]}}`.
 
 The host fixes URLs and process arguments. HTTP GET accepts a successful response up to 1 MiB and refuses redirects. Clock returns Unix seconds. Process returns success with cleared environment and disconnected standard streams. Grant only trusted, bounded executables. They inherit the working directory and OS permissions. Cancellation targets the direct child only. GET and Process timeouts are capped at ten seconds. Keyed replies override grants. A missing grant fails closed. For offline tests omit grants entirely.
+
+## Replay a feed without credentials
+
+Run these commands at the repository root. The result contains the RDF identifier `urn:task:1`.
+
+```sh
+printf '"tasks"\n' | ebo stream integration/platform/m46.ebo fetch 1 --contract integration/platform/feed-effects.json --replies integration/platform/replies.json --history record > feed.jsonl
+ebo stream integration/platform/m46.ebo fetch 1 --history replay < feed.jsonl
+ebo limit 5000 integration/platform/m46.ebo fetch '["tasks"]'
+```
+
+A contract lists permitted requests such as `Get:tasks` or `Clock:*`. It narrows live grants. Recording captures actual effects, ordered requests and replies, the entry digest and result. Protect histories like the source data. Replay checks the trace including consumed reader generations without acquiring resources. It verifies consistency, so authenticate the file separately when its origin matters. The limit command interrupts an isolated apply process after a wall clock budget in milliseconds and releases stdout only on success. Stream deadlines are cooperative.
