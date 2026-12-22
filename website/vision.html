@@ -1,0 +1,53 @@
+<main id="main" class="research">
+  <small>Vision &amp; Research</small>
+  <h1>What must survive a change?</h1>
+  <p>Imagine replacing a neural operation with a cheaper one. Predictions match.
+  Can you still train the model? If you replace a graph query with a cached answer,
+  can you still explain it after a fact disappears?</p>
+  <p>Ebo is an experimental language for knowledge graphs, rules and neural computation.
+  Our goal is to move a computation between representations while preserving what
+  its caller depends on. Each experiment below tests a different promise.</p>
+  <section id="controller">
+    <h2>01 &nbsp; Move a skill to new data</h2>
+    <p>A controller chooses four operations that rearrange 16 values. Give each
+    position a distinct label. The output reveals the entire route for that state
+    and event. Repeat for 16 paired states and four events. The resulting 64 rows
+    contain the next states and 1,024 source indices.</p>
+    <p><strong>Try it.</strong> Select “Transfer to new data” to run five events on
+    a fresh payload. The browser compares every state and value from the extracted
+    table with the original Ebo program. Corrupt a route and see which row fails.</p>
+    <p>This works because the fixture only selects positions and its decisions are
+    independent of payload values. The experiment starts from a packaged controller.
+    It does not recover an arbitrary neural network from examples.</p>
+    <p><a href="playground.html#skill">Open the transfer experiment →</a></p>
+  </section>
+  <section id="training">
+    <h2>02 &nbsp; Preserve the training signal</h2>
+    <p>Two quantizers give the same vector <code>[-7, 0, 2]</code>.
+    For the sum of squares, one declared backward rule gives <code>[-14, 0, 4]</code>
+    and the other gives <code>[0, 0, 0]</code>. A prediction test alone misses the change.</p>
+    <p>Our small CPU comparison checks losses, gradients, adapter weights and optimizer
+    moments against PyTorch at initialization and after each of 32 updates.
+    It measures numerical agreement on this example. Throughput and large model quality
+    are open questions.</p>
+    <p><a href="https://github.com/lyxsus/ebo/blob/main/examples/training/causal.ebo">Read the training program →</a></p>
+  </section>
+  <section id="evidence">
+    <h2>03 &nbsp; Keep the reason for a decision</h2>
+    <p>Bo qualifies as a reviewer through two papers. Two topics support one paper.
+    Remove one topic and the answer stays the same, but its explanation must change.
+    Remove both and Bo loses eligibility. A ranking model can reorder eligible reviewers.
+    The policy decides who gets on the list.</p>
+    <p><a href="https://github.com/lyxsus/ebo/blob/main/docs/live.md">Replay the edits →</a></p>
+  </section>
+  <section id="outlook">
+    <h2>What remains open</h2>
+    <p>Can a compiler infer which observations matter, discover a smaller representation,
+    and decide what two machines need to exchange? Can a learned skill be moved into
+    another runtime with independently checkable evidence? Our current methods cover
+    finite tables and specific programs. The scalar proof checker covers a limited
+    instruction set. General transfer and verified neural compilation remain research goals.</p>
+    <p><a href="https://github.com/lyxsus/ebo/blob/main/docs/research.md">Reproduce the experiments →</a>
+    · <a href="https://github.com/lyxsus/ebo/actions/workflows/neural.yml">See CI results</a></p>
+  </section>
+</main>

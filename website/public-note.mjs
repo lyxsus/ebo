@@ -63,6 +63,8 @@ export function publicNote(source) {
     .replace('the [M21](binary.md) tensors', 'the [binary tensors](binary.md)')
     .replace('pre-M9 reader', 'version 1 reader')
     .replace('M1 implementation contract', 'Query implementation contract')
+    .replace('[M28]', '[higher-order differentiation]')
+    .replace('M27 boundaries', 'first-order differentiation limits')
     .replace('M3 contract', 'module contract')
     .replace('M1 contract', 'query contract')
     .replace('M3 views', 'Module views')

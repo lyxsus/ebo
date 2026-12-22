@@ -12,7 +12,7 @@ export function codeBlock(page, lang = '', text, lessons, legacy) {
       !text.startsWith('why(?'))
   const program = !isProgram
     ? null
-    : legacy
+    : legacy || ['adapters', 'training'].includes(page)
       ? snippet(page, text)
       : { path: 'lesson.ebo', mode, host, select, source: text }
   if (program && page === 'order' && !text.startsWith('::')) {

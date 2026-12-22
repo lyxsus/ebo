@@ -2150,3 +2150,25 @@ article .example-card h3 a:hover:after {
   background: var(--accent);
   color: var(--paper);
 }
+
+#transfer, .research section {
+  padding: clamp(16px, 3vw, 32px);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  margin: 1rem 0;
+}
+#transfer { background: var(--soft); }
+#transfer button { margin: 4px 6px 4px 0; }
+#transfer output {
+  display: block;
+  margin: 1rem 0;
+  font: 0.9rem/1.6 var(--mono);
+  overflow-wrap: anywhere;
+}
+.research { width: min(92%, 820px); margin: 3rem auto 6rem; line-height: 1.65; }
+.research h1 { font: 500 clamp(2.6rem, 7vw, 5rem)/1.06 var(--serif); margin: 1rem 0; }
+.research h2, #transfer h2 { margin: 0; line-height: 1.25; }
+.research section { scroll-margin-top: 6rem; }
+.research strong { color: var(--accent); }
+.research p:last-child { margin-bottom: 0; }

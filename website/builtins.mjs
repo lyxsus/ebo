@@ -16,6 +16,8 @@ function signatures() {
     )?.[1]
     if (!table) throw Error('Missing signature table ' + file)
     const remainder = table
+      .replace(/((?:"\w+"\s*\|\s*)*"\w+") => \(if n == 2 \{ 2 \} else \{ 1 \}, &\[\]\),/g,
+        '$1 => (1, &[]), $1 => (2, &[]),')
       .replace(/=>\s*\{\s*(\([^{}]+?\))\s*\},?/g, '=> $1,')
       .replace(
         /((?:"\w+"\s*\|\s*)*"\w+")\s*(?:if (?:positional|n) == \d+\s*)?=>\s*\(\s*(\d+|(?:positional|n)(?:\.max\(1\))?),\s*&\[([^\]]*)\],?\s*\),/g,

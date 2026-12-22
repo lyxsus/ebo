@@ -30,6 +30,8 @@ const data = new Set([
   'ui/hypotheses.ebo',
 ])
 export function sample(path) {
+  if (/^training\/(higher|fit|adapters|causal)\.ebo$/.test(path))
+    return { path, mode: 'checked', select: 'test', source: files[path] }
   if (path === 'training/session.ebo')
     return { path, mode: 'session', select: 'answer', source: files[path] }
   const decoder = path.match(/^transformers\/((?:gpt2|qwen3)(?:-(?:cached|int8))?)\.ebo$/)?.[1]
@@ -84,6 +86,15 @@ export function snippet(page, src) {
       '\nsameRows = match(ctx, same).\notherRows = match(ctx, ' +
       (src.includes('apart =') ? 'apart' : 'separate') +
       ').'
+  }
+  if (page === 'adapters' && !src.startsWith('W ='))
+    prefix = before('training/adapters.ebo', 'p0 =')
+  if (page === 'training' && !src.startsWith('p0 =')) {
+    prefix = before('training/fit.ebo', 'mid =')
+    if (src.startsWith('outgoing')) {
+      prefix = before('training/fit.ebo', 'restart =')
+      src = src.replace('observe("restart", Bytes)', 'saved')
+    }
   }
   if (page === 'planning' && src.startsWith('onTopic ='))
     prefix = context + 'reviewers = [bo, cy, di, eli].\ntopics = [graphs, logic].\n'

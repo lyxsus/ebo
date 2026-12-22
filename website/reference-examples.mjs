@@ -8,6 +8,19 @@ export function referenceExamples(files) {
     mode: 'program',
   })
   return {
+    trainstep: make(
+      'Inspect a training step',
+      `W = Float64[[1,0],[0,1]].
+q = quantize(W, Int4).
+weights = dequantize(quantizedWeight(q::codes, q::scales, axes: q::axes)).
+scores = causalSoftmax(weights).
+x = Float64[2,3].
+f(v) = square(v).
+loss(v) = sum(f(v)).
+initial = sgd(x, rate: 0.1).
+updated = sgd(initial, gradient(loss,x)).
+test = [toList(scores),toList(jacobian(f,x)),toList(updated::params)].`,
+    ),
     curves: make(
       'Shape a sensor reading',
       `reading = Float64[-2, 0, 2].

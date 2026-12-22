@@ -268,3 +268,17 @@ console.log('Both mini decoders preserve earlier scores on a future token edit')
   }
   console.log('Typed replies, grants, branching, replay and stale checkpoints checked')
 }
+
+const { extract, check, replay: transferReplay } = await import('./transfer.mjs')
+const table = extract()
+assert.equal(table.length, 64)
+assert.equal(check(table), -1)
+for (const patch of [{}, {
+  payload: Array.from({ length: 16 }, (_, i) => 100 + i),
+  events: [3, 2, 1, 0, 3],
+}, { state: [3, 2], events: [1, 3, 2] }]) {
+  const input = { ...JSON.parse(demos.skill.source), ...patch }
+  assert.deepEqual(transferReplay(table, input), (await replay(patch)).json.reference.steps)
+}
+table[0][1][0] ^= 1
+assert.equal(check(table), 0)

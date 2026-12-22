@@ -1,3 +1,4 @@
+import { transfer } from './transfer.mjs'
 import { sessions } from './session.js'
 import { walkthrough } from './walkthrough.js'
 import { decoderView } from './decoder-view.js'
@@ -207,7 +208,7 @@ function playground() {
     meta = $('#meta'),
     inspect = $('#inspect'),
     button = $('#run')
-  let source, dep, project, current
+  let source, dep, project, current, compareTransfer
   const session = sessions($('#session'), run, panel, result, meta, inspect)
   const job = runner((r) => {
     $('#session').inert = false
@@ -216,6 +217,7 @@ function playground() {
       return session.show(r)
     }
     button.textContent = '▶ Run'
+    if (compareTransfer && r.json?.reference?.steps) compareTransfer(r.json.reference)
     const [summary, detail] = render(inspect, r)
     result.textContent = summary
     meta.textContent = detail
@@ -224,6 +226,7 @@ function playground() {
     $('#session').inert = false
     job.cancel()
     button.textContent = '▶ Run'
+    $('#transfer output').textContent = msg
     result.textContent = msg
     meta.textContent = ''
     inspect.replaceChildren()
@@ -347,6 +350,7 @@ function playground() {
     }
   }
   function settings() {
+    $('#transfer').hidden = current !== demos.skill || mode.value !== 'skill'
     binding.disabled = !['program', 'checked', 'session'].includes(mode.value)
     $('#session').hidden = mode.value !== 'session'
     host.disabled = binding.disabled || mode.value === 'session'
@@ -385,6 +389,7 @@ function playground() {
       run,
       { path: current.path, project: () => project },
     )
+    compareTransfer = current === demos.skill ? transfer($('#transfer'), source, run) : null
     if (current.call) {
       const from = current.source.indexOf(current.call + (current.call === 'graph' ? '' : '('))
       if (from >= 0)

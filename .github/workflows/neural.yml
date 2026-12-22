@@ -1,0 +1,41 @@
+name: Neural and transfer conformance
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Install locked references
+        run: |
+          uv sync --locked --python 3.12 --group inference --group binary
+          .venv/bin/python -c 'import sys,torch; print(sys.version, torch.__version__)'
+          rustc -Vv
+          sha256sum Cargo.lock uv.lock
+      - name: Build CLI and independent checker
+        run: cargo build --locked --workspace
+      - name: Check adapter semantics and rejection cases
+        run: cargo test --locked -p ebo-cli --test adapters
+      - name: Compare quantization and adapter updates with PyTorch
+        run: .venv/bin/python -m conformance.compare_adapters target/debug/ebo
+      - name: Compare every causal training step with PyTorch
+        run: .venv/bin/python -m conformance.compare_causal_training target/debug/ebo
+      - name: Exhaustively check controller packing and replay
+        run: .venv/bin/python -m conformance.compare_packing target/debug/ebo target/debug/ebo-skill-verify

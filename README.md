@@ -1,12 +1,31 @@
 # Ebo
 
-[MIT license](LICENSE) · [Contributing and release checks](CONTRIBUTING.md)
+**A programming language for knowledge graphs, neural computation and independently checked programs.**
 
-[Documentation](https://lyxsus.github.io/ebo/) · [Playground](https://lyxsus.github.io/ebo/playground.html) · [Interactive experiments](https://lyxsus.github.io/ebo/labs.html)
+Can two operations give identical predictions and train differently? In Ebo,
+two quantizers return the same weights, yet one passes a gradient and the
+other stops it. Ebo lets you specify and test which behavior must survive
+a change in representation.
+
+[Vision & Research](https://lyxsus.github.io/ebo/vision.html) · [Documentation](https://lyxsus.github.io/ebo/) · [Playground](https://lyxsus.github.io/ebo/playground.html) · [Interactive experiments](https://lyxsus.github.io/ebo/labs.html)
+
+| Try it | What you can check |
+| --- | --- |
+| [Transfer a controller in your browser](https://lyxsus.github.io/ebo/playground.html#skill) | Extract 64 transitions, run new inputs and catch a corrupted route. |
+| [Train a small Transformer](docs/adapters.md) | Compare adapter weights, gradients and optimizer state with PyTorch. |
+| [Follow a decision](docs/live.md) | Remove a fact and see why an explanation changes before the answer does. |
+| [Check a compiled program](docs/verified-compiler.md) | Independently verify 31 proof steps before executing nine scalar instructions. |
+
+Ebo is experimental. The Rust runtime, finite controller and scalar proof
+checker have different scopes. [Reproduce the results and inspect their limits](docs/research.md).
+
+[MIT license](LICENSE) · [Contributing and release checks](CONTRIBUTING.md) · [Neural CI](https://github.com/lyxsus/ebo/actions/workflows/neural.yml)
+
+## Language and runtime
 
 [Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Accelerator execution](docs/accelerator.md) · [Proofs](docs/proofs.md) · [Rules](docs/logic.md) · [Self-hosted analysis](docs/self-hosting.md) · [Rule discovery](docs/rule-discovery.md) · [Verified compiler](docs/verified-compiler.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
-Ebo is a draft language for writing RDF data and querying it with typed expressions.
+Ebo supports RDF data and typed queries.
 The Rust implementation reads and writes **Ebo datasets**, links modules
 and evaluates **composable patterns** over Turtle and Ebo graphs. It checks
 type contracts, derives facts in explicit RDFS and OWL profiles, and validates

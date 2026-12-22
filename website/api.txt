@@ -269,3 +269,23 @@ tanh(x) → value | Map real inputs smoothly toward −1 or 1 with zero at the c
 erf(x) → value | Apply the Gaussian error function to each entry. | curves
 sigmoid(x) → value | Turn a score into a gate between zero and one. A score of zero gives one half. | curves
 relu(x) → value | Replace negative entries with zero and keep positive entries unchanged. | curves
+hvp(f, x, direction) → tensor | Apply the Hessian to one direction without asking for every entry. | training/higher
+jacobian(f) / jacobian(f, x) → function or tensor | Differentiate each output with respect to the inputs. | trainstep
+hessian(f) / hessian(f, x) → function or tensor | Collect second derivatives of a scalar loss. | training/higher
+causalSoftmax(scores) → tensor | Normalize each row using only visible positions up to the diagonal. | trainstep
+
+# Training and adapters | autodiff
+quantize(weights, dtype) → weight | Pack row-scaled weights into signed four-bit or eight-bit codes. | training/adapters
+linear(x, weight) → tensor | Project input features through a weight matrix. | training/adapters
+fakeQuantize(weights, dtype) → tensor | Simulate rounding with an explicit backward rule. | training/adapters
+quantizedWeight(codes, scales) → weight | Combine packed codes with their scales. | trainstep
+freeze(x) → value | Stop gradient propagation through this value. | training/adapters
+dequantize(weight) → tensor | Expand scaled codes to floating point. | trainstep
+loraInit(base) → pair | Initialize adapter factors for a base weight using a rank and random stream. | training/adapters
+lora(x, base, A, B, scale) → tensor | Add a scaled low-rank update to the base projection. | training/causal
+mergeLora(base, A, B, scale) → tensor | Form the effective weight for inference. | training/adapters
+sgd(params) / sgd(state, gradients) → state | Initialize or advance a stochastic gradient descent optimizer. | trainstep
+adamw(params) / adamw(state, gradients) → state | Initialize or update parameters and both moment estimates. | training/fit
+crossEntropy(logits, labels) → scalar | Measure the loss for the target classes. | training/fit
+restoreTraining(initial, bytes) → state | Resume from a checkpoint after checking its compatibility. | training/fit
+trainingCheckpoint(state) → bytes | Serialize optimizer state and associated training information. | training/fit

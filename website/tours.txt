@@ -1004,3 +1004,38 @@ Compare the positive values with the smooth gate. The gate is already half open 
 The positive filter returns zero, zero and two. The smooth curves respond differently to negative readings.
 Raise the last reading to five. Compare its full size with the bounded curves.
 > [-2, 0, 2] ~~ [-2, 0, 5] ~~ 5.0
+
+## training/adapters Can a small adapter change a frozen classifier?
+Keep the four-bit base fixed and train two small matrices.
+Compare validation losses before and after training. The Boolean compares resumed and uninterrupted checkpoints.
+After 24 updates the adapter loss is below 0.001 and both checkpoints match.
+Skip the second half after restoring. The shorter run ends at a different checkpoint.
+> again, 12 ~~ again, 0 ~~ false
+
+## training/causal Can one attention head learn a cycle?
+Train query and output adapters to predict the next token in a repeating sequence.
+The first two losses are for training. The final pair evaluates a shifted sequence.
+After 32 steps the final validation loss is about 0.116.
+Stop after one update. The validation loss remains above 1.9.
+> initial, 32 ~~ initial, 1 ~~ 1.941
+
+## training/fit Does restarting change training?
+Compare eight consecutive updates with two groups of four.
+The third result counts resumed steps. The final flag compares checkpoint bytes.
+Both runs reach step eight with identical checkpoints.
+Take just one step after restoring. The checkpoint at step five differs.
+> restart, 4 ~~ restart, 1 ~~ false
+
+## training/higher How does the gradient change?
+One factor starts at zero. Measure how a change in both factors affects the gradient.
+Compare the matrix of second derivatives with its action on the direction vector.
+The direction [2, 3] gives the action [54, 63].
+Raise the second coordinate to four. Both entries of the action become 72.
+> 2, 3 ~~ 2, 4 ~~ 72.0
+
+## ref/trainstep What does one update change?
+A pair of parameters should move toward zero to reduce their squared sum.
+Inspect the masked scores, the derivative matrix and then the updated parameters.
+With a rate of 0.1 the first parameter falls from two to 1.6.
+Halve the rate. The first parameter now stops at 1.8.
+> rate: 0.1 ~~ rate: 0.05 ~~ 1.8

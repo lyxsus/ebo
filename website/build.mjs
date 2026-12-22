@@ -298,6 +298,9 @@ const settings = help.split(/(?=<h[23] id=")/).flatMap((part) => {
   return sections
 })
 index.push(['playground', 'Playground', settings, 'Tools'])
+const vision = read('vision.html')
+index.push(['vision', 'Vision & Research', [['controller', 'Controller transfer', plain(vision)]], 'Learn'])
+out('vision.html', shell('vision', 'Vision & Research', vision, 'How Ebo tests whether a replacement preserves evidence, gradients and behavior.'))
 out('search.js', 'window.pages=' + JSON.stringify(index) + ';')
 out('lessons.js', 'window.lessons=' + JSON.stringify(lessons) + ';')
 out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
