@@ -412,7 +412,10 @@ impl ModelCache {
     /// Snapshots already held by the calling host are excluded.
     pub fn new<'a>(files: impl IntoIterator<Item = &'a ebo_binary::Archive>, limit: usize) -> Self {
         Self(Rc::new(RefCell::new(Pool {
-            archives: files.into_iter().map(|a| a.raw().clone()).collect(),
+            archives: files
+                .into_iter()
+                .flat_map(|a| a.storage().cloned())
+                .collect(),
             limit,
             loaded: VecDeque::new(),
             reserved: 0,

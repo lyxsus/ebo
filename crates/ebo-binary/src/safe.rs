@@ -56,11 +56,57 @@ struct Packed {
 #[derive(Debug)]
 pub struct Archive {
     raw: Bytes,
+    shards: Vec<Bytes>,
     tensors: BTreeMap<String, Tensor>,
     metadata: BTreeMap<String, String>,
 }
 
 impl Archive {
+    pub fn storage(&self) -> impl Iterator<Item = &Bytes> {
+        std::iter::once(&self.raw).chain(self.shards.iter())
+    }
+    /// Indexed archives expose a manifest identity and retain the private
+    /// snapshots behind their tensor views. No joined payload is allocated.
+    pub fn indexed(index: &str, mut read: impl FnMut(&str) -> Result<Bytes>) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Index {
+            weight_map: Unique<String>,
+        }
+        let map = serde_json::from_str::<Index>(index)
+            .map_err(|e| e.to_string())?
+            .weight_map
+            .0;
+        if map.is_empty() {
+            return Err("empty weight map".into());
+        }
+        let mut shards = vec![];
+        let mut tensors = BTreeMap::new();
+        let mut identity = vec![];
+        for file in map.values().collect::<std::collections::BTreeSet<_>>() {
+            if file.contains(['/', '\\', ':']) || !file.ends_with(".safetensors") {
+                return Err("invalid shard filename".into());
+            }
+            let part = Self::decode(read(file)?)?;
+            for (key, t) in part.tensors {
+                if map.get(&key) != Some(file) || tensors.insert(key, t).is_some() {
+                    return Err("misassigned shard parameter".into());
+                }
+            }
+            identity.push((file, part.raw.sha256()));
+            shards.push(part.raw);
+        }
+        if tensors.len() != map.len() {
+            return Err("incomplete weight map".into());
+        }
+        Ok(Self {
+            raw: serde_json::to_vec(&(index, identity))
+                .map_err(|e| e.to_string())?
+                .into(),
+            shards,
+            tensors,
+            metadata: BTreeMap::new(),
+        })
+    }
     pub fn raw(&self) -> &Bytes {
         &self.raw
     }
@@ -150,6 +196,7 @@ impl Archive {
         }
         Ok(Self {
             raw,
+            shards: vec![],
             tensors,
             metadata,
         })

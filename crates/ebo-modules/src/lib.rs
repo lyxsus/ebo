@@ -71,8 +71,13 @@ impl Source {
         location: impl Into<String>,
         raw: ebo_binary::Bytes,
     ) -> std::result::Result<Self, String> {
+        Self::from_archive(location, ebo_binary::Archive::decode(raw)?)
+    }
+    pub fn from_archive(
+        location: impl Into<String>,
+        archive: ebo_binary::Archive,
+    ) -> std::result::Result<Self, String> {
         use std::fmt::Write;
-        let archive = ebo_binary::Archive::decode(raw)?;
         let mut text = String::new();
         for name in archive.tensors().keys().filter(|s| ebo_syntax::is_name(s)) {
             writeln!(text, "{name} = binaryResource(\"{name}\").").unwrap();

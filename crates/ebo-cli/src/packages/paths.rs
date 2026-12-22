@@ -43,7 +43,19 @@ pub fn local(root: &Path, from: &str, path: &str, manifest: Option<&Manifest>) -
         Source::binary(name, ebo_binary::Bytes::snapshot(&path)?)?
     } else {
         let bytes = crate::host::bounded(fs::File::open(&path).map_err(|e| e.to_string())?)?;
-        decode(name, bytes)?
+        if name.ends_with(".safetensors.index.json") {
+            if manifest.is_some() {
+                return Err("indexed models require a local standalone project".into());
+            }
+            let index = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+            let archive = ebo_binary::Archive::indexed(index, |key| {
+                let shard = path.with_file_name(key);
+                ebo_binary::Bytes::snapshot(&file(root, &self::relative(root, &shard)?)?)
+            })?;
+            Source::from_archive(name, archive)?
+        } else {
+            decode(name, bytes)?
+        }
     };
     source.components = components;
     Ok(source)

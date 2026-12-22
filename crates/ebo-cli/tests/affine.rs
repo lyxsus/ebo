@@ -298,3 +298,33 @@ fn two_groups_have_independent_offsets_and_reverse_products() {
         json!([32, 752., 0., 15., 1., 31., 1.])
     );
 }
+
+#[test]
+fn indexed_source_validates_shard_membership() {
+    let d = tempfile::tempdir().unwrap();
+    for (key, n) in [("a.weight", 2.), ("b.weight", 3.)] {
+        let t =
+            Tensor::from_values("Float32".parse().unwrap(), vec![1], &[Scalar::Float(n)]).unwrap();
+        let bytes =
+            Archive::encode(&BTreeMap::from([(key.to_string(), t)]), BTreeMap::new()).unwrap();
+        fs::write(
+            d.path().join(format!("{key}.safetensors")),
+            bytes.as_slice(),
+        )
+        .unwrap();
+    }
+    let index = d.path().join("model.safetensors.index.json");
+    let mapping =
+        r#"{"weight_map":{"a.weight":"a.weight.safetensors","b.weight":"b.weight.safetensors"}}"#;
+    fs::write(&index, mapping).unwrap();
+    let source =
+        r#"m=src::"./model.safetensors.index.json". test=m::"a.weight"[0]+m::"b.weight"[0]."#;
+    assert_eq!(case(d.path(), source, "cpu")["values"]["test"], json!(5.));
+    fs::write(
+        index,
+        mapping.replace("b.weight.safetensors", "a.weight.safetensors"),
+    )
+    .unwrap();
+    let path = put(d.path(), "matrix.ebo", source);
+    failure(invoke(d.path(), &path, &["run"]), "incomplete");
+}

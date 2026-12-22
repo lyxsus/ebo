@@ -161,3 +161,19 @@ See [Qwen3 generation](transformers.md#four-bit-qwen3-and-chunked-prefill)
 for a full decoder, [resident evaluation](sessions.md#resident-execution)
 for handle reuse and [cross-checks](../conformance/README.md#packed-weights-chunked-differentiation-and-resident-execution)
 for exact packing, derivative and replay tests.
+
+## M32 · Local sharded models
+
+In an unpackaged local program, select an index as a single namespace.
+
+```text
+weights = src::"./model.safetensors.index.json".
+embedding = weights::"model.embed_tokens.weight".
+```
+
+The host checks the complete weight_map against shard headers, confines each
+filename to the project and includes shard hashes in the source identity.
+The regular filesystem host snapshots all files at link time. Tensor views
+share the file-backed snapshots. Pages are loaded on demand by the OS.
+Allow temporary disk space for the checkpoint. No combined model is allocated.
+Package locks and remote acquisition do not expand index dependencies.

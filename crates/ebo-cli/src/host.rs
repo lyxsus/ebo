@@ -120,6 +120,13 @@ impl Host {
             return Err("module larger than 8 MiB".into());
         }
         let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        if module && path.to_string_lossy().ends_with(".safetensors.index.json") {
+            let location = path.to_str().ok_or("model path must be UTF-8")?;
+            let archive = ebo_binary::Archive::indexed(&text, |name| {
+                ebo_binary::Bytes::snapshot(&self.local_path(location, name)?)
+            })?;
+            return Source::from_archive(location, archive);
+        }
         Ok(Source::new(
             path.to_str().ok_or("dependency path must be UTF-8")?,
             text,
