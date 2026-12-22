@@ -43,10 +43,17 @@ impl Data {
     }
 
     pub fn load(source: &str, bytes: &[u8]) -> Result<Self, String> {
+        Self::load_at(source, source, bytes)
+    }
+    pub fn load_at(source: &str, resource: &str, bytes: &[u8]) -> Result<Self, String> {
         let mut events = HashMap::<Triple, Vec<usize>>::new();
         let dataset = if source.ends_with(".ebo") {
             let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-            Dataset::parse(text).map_err(|d| format!("[{}] {}", d.code, d.message))?
+            Dataset::from_parse_at(
+                &ebo_syntax::parse(text, ebo_syntax::Entry::Dataset),
+                resource,
+            )
+            .map_err(|d| format!("[{}] {}", d.code, d.message))?
         } else {
             let mut blanks = HashMap::new();
             let triples = TurtleParser::new()
@@ -252,6 +259,7 @@ fn scope(t: &mut Triple, names: &mut HashMap<BlankNode, BlankNode>) {
 }
 
 pub struct View {
+    pub(crate) schema: Option<Rc<crate::program::traversal::Schema>>,
     pub data: Rc<Data>,
     pub profile: Regime,
     pub name: GraphName,
@@ -305,6 +313,7 @@ impl View {
             self.supports().is_some(),
             Some(&self.arena),
         )?;
+        view.schema = self.schema.clone();
         view.paths_closed = self.paths_closed;
         view.scoped = self.scoped.clone();
         if self.is_canonical() {
@@ -360,6 +369,7 @@ impl View {
             identity,
             arena: Rc::new(arena),
             watch_delta: Default::default(),
+            schema: None,
             visible: None,
         })
     }
@@ -494,6 +504,7 @@ impl View {
             graph,
             arena: self.arena.clone(),
             watch_delta: Default::default(),
+            schema: self.schema.clone(),
             visible: Some(visible.into()),
             identity: format!("{} canonical IRIs", self.identity).into(),
         })

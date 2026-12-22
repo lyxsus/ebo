@@ -95,3 +95,25 @@ impl Vocabularies {
         })
     }
 }
+
+/// A source locator is independent of its lexical namespace overrides.
+pub fn resource_iri(location: &str) -> String {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Ok(url) = url::Url::from_file_path(location) {
+        return url.into();
+    }
+    if NamedNode::new(location).is_ok() {
+        return location.to_owned();
+    }
+    format!("urn:ebo:memory:{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+impl Vocabularies {
+    pub fn seed(&mut self, resource: &str) {
+        let resource = resource_iri(resource);
+        let base = resource.split('#').next().unwrap();
+        let iri = NamedNode::new(format!("{base}#")).expect("validated resource IRI");
+        self.0.entry(String::new()).or_insert_with(|| Arc::new(iri));
+    }
+}

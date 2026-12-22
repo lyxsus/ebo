@@ -253,6 +253,7 @@ impl Program {
                         | Kind::Tuple
                         | Kind::Spread
                         | Kind::Select
+                        | Kind::TargetShape
                         | Kind::Shape
                         | Kind::Projection
                 ) || is_public(&n)
@@ -297,6 +298,7 @@ impl Program {
             root: root.clone(),
             facet_only,
             blocks: Default::default(),
+            declared_default: false,
             vocabularies: outer.map(|m| m.vocabularies.clone()).unwrap_or_default(),
             locals: Default::default(),
             opens: Default::default(),
@@ -359,6 +361,17 @@ impl Program {
                 });
             }
         }
+        module.declared_default = parent.map(|i| self.module(i)).map_or_else(
+            || module.vocabulary("").is_some(),
+            |m| {
+                m.declared_default
+                    || root.children().any(|n| {
+                        n.kind() == Kind::Namespace
+                            && n.first_token().is_some_and(|t| t.text() == "::")
+                    })
+            },
+        );
+        module.vocabularies.seed(&module.source.resource_iri);
         self.modules.push(module);
         Ok(())
     }

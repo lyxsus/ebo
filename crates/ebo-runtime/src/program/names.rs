@@ -119,6 +119,15 @@ impl Engine<'_> {
             return self.unique(&env, &b.statement, name, candidates);
         }
         match b.kind {
+            KindOfBinding::Rdf => {
+                let m = self.program.module(b.owner);
+                Ok(Value::Iri(
+                    m.vocabularies
+                        .resolve(&b.statement)
+                        .map_err(|d| m.source.diagnostic(d))?
+                        .value,
+                ))
+            }
             KindOfBinding::Vocabulary => Ok(Value::Vocabulary(
                 self.program
                     .module(b.owner)
@@ -477,21 +486,27 @@ impl Engine<'_> {
             input.clone()
         } else if !rdf
             && !m.explicit()
-            && m.vocabulary("").is_none()
+            && !m.declared_default
             && let Some(unary) = super::Unary::named(text)
         {
             Value::Unary(unary)
-        } else if !rdf && !m.explicit() && text == "i" && m.vocabulary("").is_none() {
+        } else if !rdf && !m.explicit() && text == "i" && !m.declared_default {
             Value::Exact(crate::exact::Atom::Imaginary(crate::exact::integer(1)))
         } else if !rdf
             && !m.explicit()
             && !capture
             && parts.peek().is_none()
-            && m.vocabulary("").is_none()
+            && !m.declared_default
             && let Some(d) = crate::exact::Domain::named(name)
         {
             Value::Exact(crate::exact::Atom::Domain(d))
-        } else if !rdf && m.explicit() && m.vocabulary("").is_none() {
+        } else if !rdf
+            && m.explicit()
+            && !m.declared_default
+            && !m
+                .declarations(name)
+                .any(|id| self.program.binding(id).kind == ebo_modules::KindOfBinding::Rdf)
+        {
             return Err(self.error(
                 env,
                 node,

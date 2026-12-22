@@ -230,7 +230,7 @@ fn reject_programs_and_invalid_data_before_exposing_a_dataset() {
     }
     for (source, expected) in [
         ("x = import(\"./people.ebo\").", "S001"),
-        ("a p b.", "R002"),
+        ("a p missing::b.", "R002"),
         (":: = <urn:x:>. a missing::p b.", "R002"),
         (":: = <urn:x:>. a p missing::ns::b.", "R001"),
         (":: = <urn:x:>. a p <https://bad/%XX>.", "R002"),
@@ -270,4 +270,11 @@ fn static_vocabularies_expand_without_fetching_or_guessing_separators() {
     let concrete = Dataset::parse("<urn:x:s> <urn:x:p> <urn:x:o>.").unwrap();
     assert!(legacy.is_isomorphic_to(&concrete));
     assert!(Dataset::parse("namespace x \"relative\". x::s x::p x::o.").is_err());
+}
+
+#[test]
+fn logical_source_uses_one_fragment() {
+    let p = ebo_syntax::parse("bo: Researcher.", ebo_syntax::Entry::Dataset);
+    let d = ebo_data::Dataset::from_parse_at(&p, "https://example.org/a?x=1#old").unwrap();
+    assert!(d.to_ebo().contains("<https://example.org/a?x=1#bo>"));
 }

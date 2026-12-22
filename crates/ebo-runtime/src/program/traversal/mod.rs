@@ -5,8 +5,10 @@ mod observe;
 pub(super) use observe::scalar;
 mod reach;
 mod relation;
+mod resources;
 mod shape;
 pub use relation::Relation;
+pub(crate) use shape::Schema;
 pub use shape::Shape;
 
 use super::{Engine, Env, Value};
@@ -85,11 +87,35 @@ pub struct Traversal {
     pub projection: Option<BTreeMap<Ground, BTreeMap<String, Value>>>,
     pub operation: Option<&'static str>,
     pub explain: bool,
-    pub(super) shape: Option<Rc<Shape>>,
+    pub(in crate::program) shape: Option<Rc<Shape>>,
     access: Rc<Access>,
     lists: Option<BTreeMap<Ground, Vec<Value>>>,
 }
 impl Traversal {
+    pub(in crate::program) fn can_validate(&self) -> bool {
+        self.shape
+            .as_ref()
+            .and_then(|s| s.target.as_ref())
+            .is_some_and(|class| {
+                let target = Ground::Iri(class.clone());
+                self.keys.keys().all(|subject| {
+                    self.view
+                        .edges(
+                            Some(subject),
+                            oxrdf::vocab::rdf::TYPE.as_str(),
+                            Some(&target),
+                        )
+                        .next()
+                        .is_some()
+                })
+            })
+            && self.access.closed
+            && self.access.denied.is_empty()
+            && self.access.unavailable.is_empty()
+            && self.complete()
+            && self.valid()
+            && !self.keys.is_empty()
+    }
     pub fn complete(&self) -> bool {
         !self.obligations.keys().any(|i| *i != Issue::Invalid)
     }

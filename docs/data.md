@@ -75,9 +75,10 @@ employer. The distinction follows [RDF 1.2 triple terms and reification](https:/
 - Vocabulary prefixes are registered for the whole document. `::` names
   the default vocabulary. `org::name` appends `name` to the declared IRI
   exactly. The reader accepts the legacy `namespace org "urn:o:".` spelling.
-  A bare name needs a default vocabulary. Absolute IRIs and qualified terms
-  need none. There is no file-derived base, implicit separator, URL fetch,
-  module execution or OWL identity merging.
+  Without a declaration, bare names use the logical resource IRI stripped
+  of any fragment, followed by `#`. Local file URLs expose location. Choose a
+  package base for stable resource names. Explicit vocabulary declarations
+  win verbatim. No fetch, module execution or OWL identity merging occurs.
 - An IRI uses `<...>` with an absolute scheme. The lexer admits Unicode and
   no backslash escapes in IRI tokens. The reader validates the expanded IRI
   and preserves its spelling. String literals use JSON escapes, including

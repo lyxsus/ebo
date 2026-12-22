@@ -94,8 +94,11 @@ fn static_extraction_has_zero_dependency_requests_and_zero_host_reads() {
         }
         assert_eq!((deps.get(), effects.get()), (0, 0));
     }
+    assert_eq!(
+        Dataset::extract("a: Researcher.").unwrap().triple_count(),
+        1
+    );
     for bad in [
-        "a: Researcher.",
         ":: = <urn:x:>. x p missing::value.",
         ":: = <urn:x:>. x p $value.",
         ":: = <urn:x:>. x { p }.",

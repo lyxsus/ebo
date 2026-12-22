@@ -4,7 +4,7 @@ dataset: ((namespace | named_graph | fact) ".")*
 expression: expr
 
 ?statement: declaration | expr
-?declaration: namespace | import_stmt | named_graph | fact | definition
+?declaration: targeted_shape | namespace | import_stmt | named_graph | fact | definition
             | spread_scope | destructure | public_decl
 public_decl: _PUB (definition | expose | destructure | spread_scope | namespace)
 spread_scope: "..." expr
@@ -108,6 +108,8 @@ graph_value_body: "{" ((fact | spread) ".")* "}"
 
 // In an expression, braces construct a structural type. In an RDF object
 // position they construct a blank node. Group a compound field type with ().
+targeted_shape: _TARGET_SHAPE ref ("{" named_shape_field (";" named_shape_field)* "}" | "=" expr)
+%declare _TARGET_SHAPE
 named_shape: _SHAPEINTRO "{" named_shape_field (";" named_shape_field)* "}"
 named_shape_field: ref ":" postfix multiplicity? ["=" expr]
 structure: _SHAPE shape_field (";" shape_field)* "}"

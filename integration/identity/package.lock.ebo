@@ -1,0 +1,4 @@
+:: = <ebo:lock/>.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+project: Package { name "library"; version "1.0.0"; edition "2027"; entry "review.ebo"; source "workspace"; revision ""; manifest "e8776833b86d765917a339f26c021d02728efe36b962ce732f0bc9acc9e436f1" }.
+link0: Link { origin "project/review.ebo"; request "./models/people.ebo"; destination "project/models/people.ebo"; components "0" }.

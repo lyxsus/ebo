@@ -69,6 +69,7 @@ Put these files next to one another and run `ebo run --checked --select result c
 - [facets.ebo](scopes/facets.ebo) runs the same query inside and outside its defining resource.
 
 ## Graph-bound values and binary relationships
+- [team.ebo](paths/team.ebo) combines two contracts, checks a workload and proposes a new employee.
 - [people.ebo](paths/people.ebo) keeps each employer paired with its own city through nested projections.
 - [relations.ebo](paths/relations.ebo) defines a reusable relationship library with a recursive shape.
 - [hierarchy.ebo](paths/hierarchy.ebo) applies a relationship three ways and checks a two-step path against an explicit join.

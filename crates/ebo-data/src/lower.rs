@@ -17,7 +17,7 @@ struct Loader {
     blank_count: usize,
 }
 
-pub(super) fn lower(parsed: &Parse) -> Result<Dataset> {
+pub(super) fn lower(parsed: &Parse, resource: &str) -> Result<Dataset> {
     if let Some(error) = parsed.diagnostics.first() {
         return Err(error.clone());
     }
@@ -34,6 +34,7 @@ pub(super) fn lower(parsed: &Parse) -> Result<Dataset> {
     for node in root.children().filter(|n| n.kind() == Kind::Namespace) {
         loader.vocabularies.declare(&node)?;
     }
+    loader.vocabularies.seed(resource);
     statements(loader, root.children())
 }
 
@@ -47,6 +48,9 @@ impl Dataset {
     }
 
     pub fn extract_scope(parsed: &Parse, scope: Option<TextRange>) -> Result<Self> {
+        Self::extract_at(parsed, scope, &ebo_core::resource_iri(""))
+    }
+    pub fn extract_at(parsed: &Parse, scope: Option<TextRange>, resource: &str) -> Result<Self> {
         if let Some(d) = parsed.diagnostics.first() {
             return Err(d.clone());
         }
@@ -79,6 +83,7 @@ impl Dataset {
                 loader.vocabularies.declare(&declaration)?;
             }
         }
+        loader.vocabularies.seed(resource);
         statements(
             loader,
             body.children()

@@ -75,9 +75,17 @@ impl Report {
 /// Conformance is a value. An invalid or unsupported shapes graph, or
 /// an incomplete computation, instead returns a diagnostic.
 pub fn validate(view: &View, shapes: &View) -> Result<Report> {
+    validate_selected(view, shapes, None)
+}
+
+pub(crate) fn validate_selected(
+    view: &View,
+    shapes: &View,
+    requested: Option<&std::collections::BTreeSet<Ground>>,
+) -> Result<Report> {
     let mut budget = Budget(1 << 20);
     let program = compile::compile(shapes, &mut budget)?;
-    evaluate::run(view, shapes, &program, &mut budget)
+    evaluate::run(view, shapes, &program, requested, &mut budget)
 }
 
 struct Budget(usize);
@@ -139,6 +147,7 @@ enum Test {
     Class,
     Kind,
     Datatype,
+    MinInclusive(i128),
     HasValue,
     In(std::collections::BTreeSet<Ground>),
     Property,
@@ -165,3 +174,107 @@ impl Test {
 }
 
 type Shapes = BTreeMap<Ground, Shape>;
+
+/// A direct property projection of a compiled SHACL program. Keep the original
+/// graph for full validation. Never interpret an unsupported test as success.
+pub(crate) struct DirectField {
+    pub class: ebo_core::Iri,
+    pub predicate: ebo_core::Iri,
+    pub min: usize,
+    pub max: Option<usize>,
+    pub ty: crate::types::Type,
+    pub label: Option<String>,
+    pub order: Option<i64>,
+    pub minimum: Option<i128>,
+}
+
+pub(crate) fn direct_fields(view: &View) -> Result<Vec<DirectField>> {
+    use crate::{datatype, types::Type};
+    let mut budget = Budget(1 << 20);
+    let program = compile::compile(view, &mut budget)?;
+    let mut fields = vec![];
+    let unsupported = || {
+        Fault::new(
+            "V002",
+            "typed projection supports direct class targets and simple property constraints; use validate(data, shapes) for the full graph",
+        )
+    };
+    for shape in program.values().filter(|s| s.active) {
+        for (_, target, node) in &shape.targets {
+            let Ground::Iri(class) = node else {
+                return Err(unsupported());
+            };
+            if target != "targetClass" {
+                return Err(unsupported());
+            }
+            for edge in &shape.rules {
+                budget.charge(1)?;
+                if !matches!(edge.test, Test::Property) {
+                    return Err(unsupported());
+                }
+                let prop = program.get(&edge.parameter).ok_or_else(unsupported)?;
+                if !prop.active {
+                    continue;
+                }
+                let Some((_, Ground::Iri(predicate), path::Path::Predicate(_))) = &prop.path else {
+                    return Err(unsupported());
+                };
+                let mut f = DirectField {
+                    class: class.clone(),
+                    predicate: predicate.clone(),
+                    min: 0,
+                    max: None,
+                    ty: Type::Primitive("Term"),
+                    minimum: None,
+                    label: None,
+                    order: None,
+                };
+                for rule in &prop.rules {
+                    match &rule.test {
+                        Test::Count { min: true, limit } => f.min = *limit,
+                        Test::Count { min: false, limit } => f.max = Some(*limit),
+                        Test::MinInclusive(n) => f.minimum = Some(*n),
+                        Test::Class | Test::Datatype | Test::Kind => {
+                            let Ground::Iri(i) = &rule.parameter else {
+                                return Err(unsupported());
+                            };
+                            let ty = match i.as_str() {
+                                "http://www.w3.org/2001/XMLSchema#integer" => {
+                                    Type::Primitive("Int")
+                                }
+                                "http://www.w3.org/2001/XMLSchema#string" => {
+                                    Type::Primitive("String")
+                                }
+                                "http://www.w3.org/2001/XMLSchema#boolean" => {
+                                    Type::Primitive("Bool")
+                                }
+                                "http://www.w3.org/ns/shacl#IRI" => Type::Primitive("IRI"),
+                                _ if matches!(rule.test, Test::Class) => Type::Class(i.clone()),
+                                _ if matches!(rule.test, Test::Datatype) => {
+                                    Type::Datatype(i.clone())
+                                }
+                                _ => return Err(unsupported()),
+                            };
+                            f.ty = if f.ty == Type::Primitive("Term") {
+                                ty
+                            } else {
+                                Type::Both(f.ty.into(), ty.into())
+                            };
+                        }
+                        _ => return Err(unsupported()),
+                    }
+                }
+                let annotation = |key: &str| {
+                    objects(view, &edge.parameter, key)
+                        .into_iter()
+                        .filter_map(|(_, v)| datatype::literal(&v).map(|l| l.value().to_owned()))
+                        .min()
+                };
+                f.label = annotation("name");
+                f.order = annotation("order").and_then(|v| v.parse().ok());
+                fields.push(f);
+            }
+        }
+    }
+    Ok(fields)
+}

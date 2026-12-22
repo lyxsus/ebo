@@ -300,7 +300,12 @@ fn run() -> Result<bool, String> {
         return Ok(result["ok"] == true);
     }
     let mut db = Database::default();
-    db.set_source(&path, source);
+    if matches!(command.as_str(), "export" | "extract" | "roundtrip" | "run") {
+        db.set_resource((&path).into(), source, packages::resource(&path)?);
+    } else {
+        db.set_source(&path, source);
+    }
+
     let analysis = db.analyze(Path::new(&path), entry).unwrap();
     let parsed = &analysis.parse;
     let ok = parsed.diagnostics.is_empty();

@@ -26,7 +26,9 @@ pub(crate) fn builtin_signature(
         "exists" if positional == 1 => (1, &[]),
         "otherwise" | "subjects" => (2, &[]),
         "Cardinality" => (3, &[]),
-        "exports" | "syntax" => (1, &[]),
+        "identity" | "location" | "properties" | "validators" | "describe" | "editor"
+        | "numericFields" => (1, &[]),
+        "schema" | "exports" | "syntax" => (1, &[]),
         "dataset" => (positional.max(1), &[]),
         "selectGraph" if positional == 2 => (2, &[]),
         "selectGraph" => (1, &[]),
@@ -38,8 +40,9 @@ pub(crate) fn builtin_signature(
         "max" if positional == 2 => (2, &[]),
         "sameInstance" | "isomorphic" | "moduleOf" | "candidates" | "remove" | "add" | "match"
         | "checkTypes" | "map" => (2, &[]),
-        "snapshot" => (1, &["infer", "named", "complete", "incremental"]),
+        "snapshot" => (1, &["infer", "named", "complete", "incremental", "shapes"]),
         "materialize" => (2, &["named", "complete", "incremental"]),
+        "validate" | "conforms" if positional == 1 => (1, &[]),
         "validate" | "conforms" => (2, &[]),
         "reportGraph" | "asserted" | "canonicalize" => (1, &[]),
         "equivalent" => (3, &[]),
@@ -201,6 +204,9 @@ impl Engine<'_> {
             return self.native_call(env, node, name, &args);
         }
         let target = self.eval(env, &head)?;
+        if let Value::Iri(class) = target {
+            return self.propose(env, node, &head, class, &args);
+        }
         self.invoke(env, node, target, &args, None)
     }
 
@@ -535,6 +541,24 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if matches!(
+            name,
+            "identity"
+                | "location"
+                | "properties"
+                | "validators"
+                | "describe"
+                | "editor"
+                | "numericFields"
+        ) {
+            return self.resource_metadata(env, node, name, &args.positional[0]);
+        }
+        if name == "schema" {
+            let Value::Module(instance) = self.eval(env, &args.positional[0])? else {
+                return Err(self.error(env, node, "G003", "schema expects a module"));
+            };
+            return self.schema_graph(instance);
+        }
         if matches!(
             name,
             "view"

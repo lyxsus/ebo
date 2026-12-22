@@ -29,6 +29,7 @@ pub(super) fn run(
     view: &View,
     shapes: &View,
     program: &Shapes,
+    requested: Option<&std::collections::BTreeSet<Ground>>,
     budget: &mut Budget,
 ) -> Result<Report> {
     let v = Validator {
@@ -67,6 +68,9 @@ pub(super) fn run(
                 _ => unreachable!(),
             };
             for (node, steps) in selected {
+                if requested.is_some_and(|keys| !keys.contains(&node)) {
+                    continue;
+                }
                 focus.entry(node).or_insert((source, steps));
             }
         }
@@ -305,6 +309,22 @@ impl Validator<'_> {
                                 continue;
                             }
                             format!("no class evidence for {} as {}", node.text(), param.text())
+                        }
+                        Test::MinInclusive(bound) => {
+                            if let Some(l) = datatype::literal(node)
+                                && l.datatype() == oxrdf::vocab::xsd::INTEGER
+                            {
+                                let n = l.value().parse::<i128>().map_err(|_| {
+                                    crate::reason::Fault::new(
+                                        "V002",
+                                        "sh:minInclusive needs an integer in the i128 range",
+                                    )
+                                })?;
+                                if n >= *bound {
+                                    continue;
+                                }
+                            }
+                            format!("{} must be an integer at least {bound}", node.text())
                         }
                         Test::Datatype => {
                             if datatype::accepts(node, param.text()) {

@@ -254,6 +254,15 @@ impl Project {
         }
         let mut src =
             paths::decode(&format!("{INSTANCE}{dest}"), data)?.with_profile(package.profile());
+        if !package.manifest.is_empty() {
+            let bytes = cached(root, &package.manifest, &format!("{target}/{MANIFEST}"))?;
+            if let Some(iri) =
+                Manifest::parse(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?
+                    .resource(file)?
+            {
+                src.resource_iri = iri;
+            }
+        }
         src.components = link.components;
         Ok(src)
     }

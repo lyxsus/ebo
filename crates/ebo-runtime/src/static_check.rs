@@ -356,7 +356,9 @@ impl Checker<'_> {
                     }
                     return self.infer(id);
                 }
-                if self.fixed(m, n, args).is_some() {
+                if (t.kind() != Kind::Name || self.program.module(m).declared_default)
+                    && self.fixed(m, n, args).is_some()
+                {
                     "IRI"
                 } else {
                     UNKNOWN
@@ -461,7 +463,7 @@ impl Checker<'_> {
                     | "binaryResource" | "reshape" => "DenseTensor",
                     "base64" | "hex" | "tensorBytes" => "Bytes",
                     "toHex" | "toBase64" | "dtype" => "String",
-                    "shapeOf" => "List",
+                    "shapeOf" => UNKNOWN,
                     "byteLength" => "Int",
                     "gather"
                         if n.children()
@@ -752,6 +754,11 @@ impl Checker<'_> {
                         .ok()
                         .flatten()
                         .is_none()
+                    && !self
+                        .program
+                        .module(owner)
+                        .declarations(&name)
+                        .any(|id| self.program.binding(id).kind == KindOfBinding::Rdf)
                     && !self.captured(&head, &name)
                 {
                     self.diagnostic(
@@ -896,7 +903,7 @@ impl Checker<'_> {
                                 .ok()
                                 .flatten()
                                 .is_none()
-                            && self.program.module(m).vocabulary("").is_none()
+                            && !self.program.module(m).declared_default
                         {
                             self.diagnostic(
                                 m,
@@ -1313,7 +1320,7 @@ impl Checker<'_> {
             ],
             "sampleToken" | "gelu" | "geluNew" | "silu" | "argmax" | "meanLast" | "softmax"
             | "causalMask" | "rope" | "rsqrt" | "cos" | "sin" | "chunk" | "repeatAxis"
-            | "tensorBytes" | "shapeOf" | "dtype" | "reshape" => &[&["DenseTensor"]],
+            | "tensorBytes" | "dtype" | "reshape" => &[&["DenseTensor"]],
             "matmul" | "concatLast" | "rmsNorm" => &[&["DenseTensor"], &["DenseTensor"]],
             "int8Linear" | "layerNorm" | "addmm" | "cachedAttention" | "causalAttention" => {
                 &[&["DenseTensor"], &["DenseTensor"], &["DenseTensor"]]
@@ -1332,8 +1339,8 @@ impl Checker<'_> {
             "asserted" | "canonicalize" => &[&["Snapshot"]],
             "remove" | "add" => &[&["Snapshot"], &["Graph"]],
             "match" => &[view, &["Pattern", "Relationship"]],
-            "subjects" => &[view, &["Pattern", "List"]],
-            "view" => &[&["Shape"], &["Path"]],
+            "subjects" => &[view, &["Pattern", "List", "IRI"]],
+            "view" => &[&["Shape", "IRI"], &["Path"]],
             "edge" => &[&["IRI"]],
             "transitive" | "closure" => &[&["Pattern", "Relationship"]],
             "watch" => &[&["Snapshot"], &["Pattern"]],
@@ -1391,6 +1398,7 @@ impl Checker<'_> {
                 &[view]
             }
             "checkTypes" => &[view, &["Pattern"]],
+            "validate" | "conforms" if pos.len() == 1 => &[&["Path"]],
             "validate" | "conforms" => &[view, view],
             "equivalent"
                 if pos[2].kind() == Kind::Reference

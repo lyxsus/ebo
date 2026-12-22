@@ -207,10 +207,10 @@ fn contracts_are_directional_and_lists_stay_ordered() {
         bo { schema::employer lab; tags ["a","b","a"] }.
     }.
     named = snapshot(self, named: ::live, complete: true).
-    bo = view(Shape, named[::bo]).
-    literal = bo::employer.
-    qualified = bo::(schema::employer).
-    tagValues = unique(bo::tags).
+    boView = view(Shape, named[::bo]).
+    literal = boView::employer.
+    qualified = boView::(schema::employer).
+    tagValues = unique(boView::tags).
     employers = edge(schema::employer).
     reverse = transpose(employers).
     employees = reverse(named[::lab]).

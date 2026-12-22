@@ -45,6 +45,7 @@ pub enum Profile {
 #[derive(Clone, Debug)]
 pub struct Source {
     pub location: String,
+    pub resource_iri: String,
     pub text: String,
     binary: Option<std::sync::Arc<ebo_binary::Archive>>,
     foreign_rdf: Option<std::sync::Arc<[u8]>>,
@@ -55,8 +56,10 @@ pub struct Source {
 
 impl Source {
     pub fn new(location: impl Into<String>, text: impl Into<String>) -> Self {
+        let location = location.into();
         Self {
-            location: location.into(),
+            resource_iri: ebo_core::resource_iri(&location),
+            location,
             text: text.into(),
             binary: None,
             profile: Profile::Auto,
@@ -82,8 +85,10 @@ impl Source {
         for name in archive.tensors().keys().filter(|s| ebo_syntax::is_name(s)) {
             writeln!(text, "{name} = binaryResource(\"{name}\").").unwrap();
         }
+        let location = location.into();
         Ok(Self {
-            location: location.into(),
+            resource_iri: ebo_core::resource_iri(&location),
+            location,
             text,
             binary: Some(archive.into()),
             profile: Profile::Auto,
@@ -168,6 +173,7 @@ impl std::error::Error for Problem {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KindOfBinding {
+    Rdf,
     Vocabulary,
     Module(ModuleId),
     Selective(ModuleId),
@@ -229,6 +235,7 @@ pub struct Module {
     pub opens: BTreeMap<String, BTreeSet<BindingId>>,
     pub(crate) declarations: Vec<Node>,
     pub vocabularies: Vocabularies,
+    pub declared_default: bool,
     pub locals: BTreeMap<String, BindingId>,
     pub imports: HashMap<TextRange, ModuleId>,
     pub statements: Vec<Node>,
@@ -286,6 +293,7 @@ pub struct Program {
     modules: Vec<Module>,
     bindings: Vec<Binding>,
     aliases: BTreeMap<BindingId, Vec<BindingId>>,
+    terms: BTreeMap<Iri, BindingId>,
 }
 
 impl Program {

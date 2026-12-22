@@ -1,0 +1,31 @@
+...std::prelude.
+...std::rdf::prelude.
+...std::tensor::prelude.
+
+people = src::people.
+{ Researcher, bo } = people.
+
+data = snapshot(people, shapes: schema(people), infer: rdfsClosure, complete: true).
+member: at(data, Researcher) = bo.
+person = view(Researcher, data[bo]).
+
+office = person::employer::name.
+report = validate(person).
+
+team = subjects(data, Researcher).
+profiles = team::{name, employer::{name}}.
+X: Float32?[_, _] = team::{age, workload}.
+
+structure = shapeOf(Researcher).
+validatedMember: at(data, Researcher & shapeOf(Researcher)) = bo.
+form = editor(person).
+columns = numericFields(person).
+proposal = Researcher(id: ::cy, name: "Cy", age: 22, employer: people::lab).
+
+
+# Count shared employers in the requested order.
+pub colleagues(reverse) = {
+    keys = if(reverse, [people::lab, people::bo, people::ada], [people::ada, people::bo, people::lab]).
+    matrix = incidence(data, people::employer, keys, [people::lab]).
+    rowSums(contract(matrix, transpose(matrix), Natural))
+}.

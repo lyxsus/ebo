@@ -16,7 +16,7 @@ The price is that **the author must choose what names denote**. Two identifiers 
 
 Suppose `org::` expands to `<https://example.org/dept#>`. Adding a slash before `lab` would mint a different identifier. Removing a trailing slash from someone else’s base could do the same. There is no universal separator that works for paths, fragments and URNs.
 
-Ebo appends exactly the local name. A base spelling error can therefore be a valid but wrong name. The benefit is reproducibility. A file can move without its graph silently acquiring new identifiers. A host can supply a vocabulary explicitly, but a filename is a poor long-lived identity.
+Ebo appends exactly the local name. A base spelling error can therefore be a valid but wrong name. The benefit is reproducibility. An explicit vocabulary keeps the terms stable when a file moves. If you omit it, a standalone file uses its absolute file URL followed by `#`. That can expose your local directory. Choose a [package base](modules.html#give-every-clone-the-same-identity) before sharing the graph across machines.
 
 [Compare default and explicit qualification](playground.html#names/defaults.ebo). Use a module instead when you need a closed list of permitted names.
 

@@ -152,6 +152,9 @@ impl Engine<'_> {
             }
         }
         let value = self.eval(env, node)?;
+        if let Value::Shape(shape) = value {
+            return shape.record_type(self, env, node);
+        }
         self.as_type(env, node, value)
     }
 

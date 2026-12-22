@@ -570,7 +570,8 @@ fn implicit_class_targets_retain_both_type_routes_and_the_data_witness() {
 #[test]
 fn graph_free_call_shapes_use_the_evaluators_arity_and_label_rules() {
     for (src, code) in [
-        ("validate(graph {}).", "P001"),
+        ("validate().", "P001"),
+        ("validate(graph {}).", "T001"),
         ("match(graph {},graph {},odd:1).", "P001"),
         ("snapshot(graph {},infer:none,infer:owlRL).", "R003"),
         ("checkTypes(graph {}).", "P001"),

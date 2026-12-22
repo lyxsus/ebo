@@ -13,7 +13,71 @@ pub struct Candidate {
 }
 
 impl Program {
+    fn export_terms(&mut self) -> Result<()> {
+        for (owner, m) in self.modules.iter_mut().enumerate() {
+            if m.facet_only {
+                continue;
+            }
+            let mut seen = BTreeSet::new();
+            for statement in m
+                .statements
+                .iter()
+                .filter(|n| matches!(n.kind(), Kind::Fact | Kind::NamedGraph))
+            {
+                for term in statement
+                    .descendants()
+                    .filter(|n| n.kind() == Kind::Reference)
+                {
+                    let Some(token) = term.first_token() else {
+                        continue;
+                    };
+                    if !matches!(token.kind(), Kind::Name | Kind::Path) {
+                        continue;
+                    }
+                    let key = token
+                        .text()
+                        .strip_prefix("::")
+                        .unwrap_or(token.text())
+                        .to_owned();
+                    if key.contains("::") || !seen.insert(key.clone()) {
+                        continue;
+                    }
+                    if let Some(&other) = m.locals.get(&key) {
+                        let binding = &self.bindings[other];
+                        if matches!(
+                            binding.kind,
+                            KindOfBinding::Member | KindOfBinding::Selective(_)
+                        ) && token.kind() == Kind::Name
+                        {
+                            continue;
+                        }
+                        let mut problem=m.source.error("M004",token.text_range(),format!("ambiguous RDF export {key}. Rename the binding or give the term a named vocabulary"));
+                        problem.notes.push(m.source.site(binding.name.text_range()));
+                        return Err(problem);
+                    }
+                    let iri = m
+                        .vocabularies
+                        .resolve(&term)
+                        .map_err(|d| m.source.diagnostic(d))?
+                        .value;
+                    let id = self.bindings.len();
+                    self.terms.entry(iri).or_insert(id);
+                    self.bindings.push(crate::Binding {
+                        owner,
+                        name: token,
+                        statement: term,
+                        kind: KindOfBinding::Rdf,
+                        opened_name: Some(key.clone()),
+                    });
+                    m.exports.entry(key).or_default().insert(id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn resolve_exports(&mut self) -> Result<()> {
+        self.export_terms()?;
         // Each edge forwards a whole namespace or a single named export.
         // Only new (module, name, declaration) facts enter the worklist.
         let mut forward = vec![Vec::new(); self.modules.len()];
@@ -73,6 +137,30 @@ impl Program {
         }
 
         self.resolve_openings()?;
+        // A bare assertion must not silently create a second public identity
+        // for an RDF name brought in by a private spread.
+        for (id, term) in self
+            .bindings()
+            .filter(|(_, b)| b.kind == KindOfBinding::Rdf && b.name.kind() == Kind::Name)
+        {
+            let m = self.module(term.owner);
+            let Some(opened) = m.opens.get(term.key()) else {
+                continue;
+            };
+            for &candidate in opened {
+                if let Ok(imported @ Target::Term(..)) = self.declaration_target(candidate)
+                    && imported != self.declaration_target(id)?
+                {
+                    let mut problem = m.source.error("M004", term.name.text_range(),
+                        format!("ambiguous RDF name {}. Qualify the imported term or use ::{} for the local term", term.key(), term.key()));
+                    problem.notes.push(
+                        m.source
+                            .site(self.binding(candidate).statement.text_range()),
+                    );
+                    return Err(problem);
+                }
+            }
+        }
         let mut paths = Vec::new();
         for id in 0..self.bindings.len() {
             let binding = self.binding(id);
@@ -258,6 +346,11 @@ impl Program {
                     })
                     .and_then(|n| m.vocabularies.resolve(&n).ok())
                     .map(|v| v.value);
+                let iri = if b.kind == KindOfBinding::Rdf {
+                    m.vocabularies.resolve(&b.statement).ok().map(|v| v.value)
+                } else {
+                    iri
+                };
                 let key = if explicit {
                     let index = identities
                         .iter()

@@ -68,7 +68,7 @@ kinds! {
     Compare, In, Range, Plus, Minus, Star, Slash, At, Bang, Caret, Question, Datatype,
     Root, Error, Namespace, Import, NamedGraph, GraphBody, Graph, Fact, Fields,
     Field, Anonymous, Collection, Triple, Literal, Reference, Definition, Parameters,
-    Parameter, Annotation, Pattern, Output, Structure, Shape, ShapeField, ProjectionItem, ProjectionFields, Group, List, Generator, Guard,
+    Parameter, Annotation, Pattern, Output, Structure, Shape, TargetShape, ShapeField, ProjectionItem, ProjectionFields, Group, List, Generator, Guard,
     Lookup, Call, Index, ByteLiteral, NamedArgument, Unary, Binary, Lambda,
     PubKw, Ellipsis, Open, Destructure, Expose, Select, Projection, Spread, Tuple, Record,
     Block, ResultExpr, ArgumentSlot,

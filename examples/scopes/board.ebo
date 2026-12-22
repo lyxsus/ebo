@@ -20,13 +20,13 @@ row(r) = {
 # Return one card per distinct task ID, sorted by ID.
 pub cards() = map(pair => pair::value, indexByKey(map(row, rowRecords(match(snapshot(data), owned))), "id")).
 dependencies = pattern(?task, ?prior) { ?task requires ?prior. }.
-code(resource) = unique(std::rdf::view(TaskInfo, data[resource])::code).
+taskCode(resource) = unique(std::rdf::view(TaskInfo, data[resource])::code).
 # Check all direct prerequisites against completed task IDs.
 pub ready(id, done) = {
     links = rowRecords(match(snapshot(data), dependencies)).
     step(ok, i) = {
         link = links[i]::fields.
-        if(ok, if(code(link::task) == id, contains(done, code(link::prior)), true), false)
+        if(ok, if(taskCode(link::task) == id, contains(done, taskCode(link::prior)), true), false)
     }.
     fold(true, length(links), step)
 }.

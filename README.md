@@ -671,9 +671,12 @@ around declaration punctuation and between complete tokens is insignificant.
 **Linking contract.** A namespace relates local names to typed
 values and their origins. A vocabulary constructs IRIs by exact concatenation,
 without inserting a slash or hash. A closed module must report missing exports.
-Unqualified RDF terms need a declared default when evaluated.
-Never turn the current file path into an RDF identity. Pure code and qualified
-data need no default. Re-exporting preserves the original term. Merge identical
+With no explicit default, RDF names use the logical resource IRI without
+its fragment, followed by `#`. A standalone file uses its absolute file URL,
+which changes on relocation and can expose private paths. Set an explicit
+vocabulary or a [package base](integration/identity/package.ebo) for shared data.
+Asserted local RDF names are public module members. Ordinary explicit-module
+bindings still need `pub`. Re-exporting preserves the original term. Merge identical
 bindings while retaining origins, and report competing values at unique lookup.
 Import order and OWL equivalence cannot resolve an RDF term collision.
 

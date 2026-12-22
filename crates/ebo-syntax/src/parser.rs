@@ -312,6 +312,22 @@ impl<'s> Parser<'s> {
         })
     }
     fn statement(&mut self, entry: Entry) -> Result {
+        if entry == Entry::Program
+            && self.kind() == Name
+            && self.significant().next().unwrap().text == "shape"
+            && matches!(self.nth(1), Name | Path | Iri)
+            && matches!(self.nth(2), LBrace | Equal)
+        {
+            return self.node(TargetShape, |p| {
+                p.bump();
+                p.reference(false, false)?;
+                if p.eat(Equal) {
+                    p.expr(0)
+                } else {
+                    p.structure(true)
+                }
+            });
+        }
         if entry == Entry::Program && self.starts_declaration() {
             return self.declaration();
         }

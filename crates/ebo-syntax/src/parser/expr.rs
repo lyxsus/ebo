@@ -198,9 +198,9 @@ impl Parser<'_> {
             _ => self.fail("expected an expression"),
         }
     }
-    fn structure(&mut self, named: bool) -> Result {
+    pub(super) fn structure(&mut self, named: bool) -> Result {
         self.node(if named { Shape } else { Structure }, |p| {
-            if named {
+            if named && !p.at(LBrace) {
                 p.bump()
             }
             p.bump();

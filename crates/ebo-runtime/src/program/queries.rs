@@ -47,15 +47,70 @@ impl Engine<'_> {
                         "equivalence requires simpleEntailment or integerLogic",
                     ));
                 }
-                let a = self.view_arg(env, &pos[0])?;
-                let b = self.view_arg(env, &pos[1])?;
+                let mut focus = None;
+                let (a, b) = if pos.len() == 1 {
+                    let Value::Traversal(t) = self.eval(env, &pos[0])? else {
+                        return Err(self.error(env, node, "T001", "expected a graph-bound view"));
+                    };
+                    if !t.can_validate() {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "G003",
+                            "validation needs a nonempty complete focus with class coverage and unrestricted access",
+                        ));
+                    }
+                    let schema = t
+                        .view
+                        .schema
+                        .as_ref()
+                        .ok_or_else(|| self.error(env, node, "G003", "no schema selected"))?;
+                    let b = View::new(
+                        schema.graph.clone(),
+                        Regime::None,
+                        GraphName::DefaultGraph,
+                        BTreeSet::new(),
+                    )
+                    .map_err(|e| self.fault(env, node, e))?;
+                    focus = Some(t.clone());
+                    (t.view.clone(), Rc::new(b))
+                } else {
+                    (self.view_arg(env, &pos[0])?, self.view_arg(env, &pos[1])?)
+                };
+
                 if name == "equivalent" {
                     return crate::entailment::equivalent(&a, &b)
                         .map(Value::Bool)
                         .map_err(|f| self.fault(env, node, f));
                 }
-                let report =
-                    crate::validation::validate(&a, &b).map_err(|f| self.fault(env, node, f))?;
+                let mut report = crate::validation::validate_selected(
+                    &a,
+                    &b,
+                    focus
+                        .as_ref()
+                        .map(|t| t.keys.keys().cloned().collect::<BTreeSet<_>>())
+                        .as_ref(),
+                )
+                .map_err(|f| self.fault(env, node, f))?;
+                if let Some(t) = focus {
+                    report
+                        .targets
+                        .retain(|item| t.keys.contains_key(&item.focus));
+                    report
+                        .results
+                        .retain(|item| t.keys.contains_key(&item.focus));
+                    if t.keys
+                        .keys()
+                        .any(|key| !report.targets.iter().any(|target| &target.focus == key))
+                    {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "G003",
+                            "selected shapes did not cover every requested focus",
+                        ));
+                    }
+                }
                 if name == "validate" {
                     if let Some(first) = report.results.first() {
                         let summary = match report.results.len() {
@@ -143,9 +198,12 @@ impl Engine<'_> {
                     log.record(module, path, source.text.as_bytes())
                         .map_err(|s| self.error(env, node, "S002", s))?;
                 }
-                let data = Data::load(&source.location, source.text.as_bytes()).map_err(|s| {
-                    self.error(env, node, "R003", format!("{} ({s})", source.location))
-                })?;
+                let data = Data::load_at(
+                    &source.location,
+                    &source.resource_iri,
+                    source.text.as_bytes(),
+                )
+                .map_err(|s| self.error(env, node, "R003", format!("{} ({s})", source.location)))?;
                 let pinned = self
                     .graph_inputs
                     .entry(source.location)
@@ -446,12 +504,25 @@ impl Engine<'_> {
                 _ => return Err(self.error(env, n, "P001", "incremental expects a Boolean")),
             },
         };
+        let schema = if let Some(arg) = args.named.get("shapes") {
+            let graph = self.data_arg(env, arg)?;
+            Some(
+                if let Some(s) = self.schemas.iter().find(|s| Rc::ptr_eq(&s.graph, &graph)) {
+                    s.clone()
+                } else {
+                    self.external_schema(env, arg, graph)?
+                },
+            )
+        } else {
+            None
+        };
         if incremental {
             View::tracked(data, profile, graph, complete)
         } else {
             View::new(data, profile, graph, complete)
         }
         .map(|mut v| {
+            v.schema = schema;
             v.paths_closed = closed;
             v.scoped = scoped;
             Value::Snapshot(Rc::new(v))

@@ -1344,3 +1344,10 @@ Load the task graph, validate each card and sum remaining points by owner.
 The three-point review is complete, leaving seven points.
 Mark the notes complete too to leave five points.
 > completed = ["R1"]. ~~ completed = ["R1", "D1"]. ~~ 5
+
+## paths/team Check a workload before using a default
+How does an employee with no workload differ from one with zero?
+Combine the name and employment requirements on one subject. Select the policy on a complete snapshot, validate Ada and inspect the fields used by a form.
+Ada has no workload value, so the fallback gives two. Cy’s proposed facts stay separate.
+Record zero for Ada and check that it survives the fallback.
+> name "Ada" ~~ name "Ada"; workload 0 ~~ work = 0

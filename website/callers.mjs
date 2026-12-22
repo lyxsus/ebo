@@ -2,10 +2,10 @@
 // caller in the playground. Keep the repository file intact for CLI parity.
 export const callers = {
   'features/columns.ebo': `
-ada { age 27; paper x, y }.
+sample = graph { ada { age 27; paper x, y }.
 x citations 5.
-y citations 5.
-result = [publications(self[::ada]), citations(self[::ada])].`,
+y citations 5. }.
+result = [publications(sample[::ada]), citations(sample[::ada])].`,
   'scopes/metrics.ebo': 'result = distance(12, 8).',
   'scopes/people.ebo': 'result = find().',
   'scopes/prelude.ebo': 'result = [distance(7, 5), metrics::energy([1, 2, 3])].',

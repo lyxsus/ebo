@@ -38,6 +38,10 @@ class ContextualNames:
                 )
             ):
                 tokens[i] = token.update(type="_PUB")
+            elif (token.type == "NAME" and token == "shape"
+                  and nxt is not None and nxt.type in ("NAME", "QUALIFIED", "IRI")
+                  and after in ("{", "=") and (prev is None or prev in (".", "{"))):
+                tokens[i] = token.update(type="_TARGET_SHAPE")
             elif (
                 token.type == "NAME"
                 and token == "shape"
@@ -91,6 +95,7 @@ class ContextualNames:
                     token == "{"
                     and prev != "::"
                     and (prev is None or prev.type != "_SHAPEINTRO")
+                    and (i < 2 or tokens[i-2].type != "_TARGET_SHAPE")
                     and nxt is not None
                     and nxt.type in ("NAME", "QUALIFIED", "IRI")
                     and after == ":"

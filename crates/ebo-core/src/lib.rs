@@ -8,8 +8,8 @@ use oxrdf::{NamedNode, Term};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub use pattern::{lower_body, lower_pattern};
-pub use resolve::prepare;
-pub use vocabulary::Vocabularies;
+pub use resolve::{prepare, prepare_at};
+pub use vocabulary::{Vocabularies, resource_iri};
 
 /// Identity is the exact RDF IRI. Allocation identity has no significance.
 pub type Iri = Arc<NamedNode>;

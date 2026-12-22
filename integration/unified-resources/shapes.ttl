@@ -1,0 +1,35 @@
+@prefix : <urn:lab:> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+
+:S a sh:NodeShape ;
+    sh:targetClass :Researcher ;
+    sh:property :N, :A, :J, :W .
+
+:N sh:path :name ;
+    sh:datatype xsd:string ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:name "Name" ;
+    sh:order 1 .
+
+:A sh:path :age ;
+    sh:datatype xsd:integer ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:minInclusive 18 ;
+    sh:name "Age" ;
+    sh:order 2 .
+
+:J sh:path :employer ;
+    sh:class :Organization ;
+    sh:minCount 1 ;
+    sh:maxCount 1 ;
+    sh:name "Employer" ;
+    sh:order 3 .
+
+:W sh:path :workload ;
+    sh:datatype xsd:integer ;
+    sh:maxCount 1 ;
+    sh:name "Open reviews" ;
+    sh:order 4 .

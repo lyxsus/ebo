@@ -253,6 +253,15 @@ impl Program {
         }
         let target = match b.kind {
             K::Module(m) => Target::Module(m),
+            K::Rdf => {
+                let m = self.module(owner);
+                let iri = m
+                    .vocabularies
+                    .resolve(&b.statement)
+                    .map_err(|d| m.source.diagnostic(d))?
+                    .value;
+                Target::Term(self.terms[&iri], iri.as_str().to_owned())
+            }
             K::Vocabulary => Target::Vocabulary(id),
             K::Member => {
                 let source = b.statement.first_child().unwrap();

@@ -1,0 +1,30 @@
+# Explicit contracts and a complete default graph.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:lab:>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+sh:: = <http://www.w3.org/ns/shacl#>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+
+facts = graph {
+    Fellow rdfs::subClassOf Researcher.
+    bo: Fellow { name "Bo"; age 31; workload 0 }.
+    ada: Researcher { name "Ada"; age 25 }.
+}.
+
+policy = graph {
+    S: sh::NodeShape {
+        sh::targetClass Researcher;
+        sh::property {
+            sh::path age;
+            sh::datatype xsd::integer;
+            sh::minCount 1;
+            sh::maxCount 1
+        }
+    }.
+}.
+
+Profile = shape { name: String; age: Int; workload: Int? }.
+pub report = validate(facts, policy).
+pub boWork = otherwise(view(Profile, facts[::bo])::workload, 2).
+pub adaWork = otherwise(view(Profile, facts[::ada])::workload, 2).

@@ -58,7 +58,15 @@ impl Session {
         {
             return Ok(source);
         }
-        if let Some((_, m)) = self.project(&source.location)? {
+        if let Some((base, m)) = self.project(&source.location)? {
+            if let Some(root) = &m.base
+                && let Some(relative) = source.location.strip_prefix(base.as_str())
+            {
+                source.resource_iri = url::Url::parse(root)
+                    .and_then(|u| u.join(relative))
+                    .map_err(|e| e.to_string())?
+                    .into();
+            }
             source.profile = profile(&m)
         }
         Ok(source)

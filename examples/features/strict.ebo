@@ -20,8 +20,8 @@ papers = subjects(
 features = [age, salary].
 X: Float32[researchers, features] = researchers::{salary, age}.
 inferred: Float32[_, _] = researchers::{age, salary}.
-author = edge(::author).
-A: Bool[papers, researchers] = author.
+authorEdge = edge(::author).
+A: Bool[papers, researchers] = authorEdge.
 row = X[::bo, salary].
 whySalary = cellEvidence(X, ::bo, salary).
 # Two identical profiles retain distinct researcher keys. Only Bo wrote paper.

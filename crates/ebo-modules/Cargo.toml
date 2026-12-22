@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+url = "2"
 ebo-binary.workspace = true
 ebo-data.workspace = true
 oxrdf.workspace = true

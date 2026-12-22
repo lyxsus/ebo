@@ -142,9 +142,18 @@ impl Engine<'_> {
         let mut result = path.clone();
         for label in ebo_syntax::labels(node) {
             let k = label.text();
-            result
-                .fields
-                .insert(k.to_owned(), self.feature_key(env, node, k)?);
+            result.fields.insert(
+                k.to_owned(),
+                if let Some((_, predicate, _)) = path
+                    .shape
+                    .as_ref()
+                    .and_then(|s| s.fields().find(|(name, _, _)| *name == k))
+                {
+                    Ground::Iri(predicate.clone())
+                } else {
+                    self.feature_key(env, node, k)?
+                },
+            );
         }
         result.projection = Some(output);
         Ok(Value::Traversal(Rc::new(result)))
@@ -172,14 +181,7 @@ impl Engine<'_> {
         let xs = &args.positional;
         match name {
             "view" => {
-                let Value::Shape(shape) = self.eval(env, &xs[0])? else {
-                    return Err(self.error(
-                        env,
-                        node,
-                        "G003",
-                        "view expects a shape and a graph-bound resource",
-                    ));
-                };
+                let target = self.eval(env, &xs[0])?;
                 let Value::Traversal(mut input) = self.eval(env, &xs[1])? else {
                     return Err(self.error(
                         env,
@@ -189,7 +191,33 @@ impl Engine<'_> {
                     ));
                 };
                 let path = Rc::make_mut(&mut input);
-                path.shape = Some(shape);
+                path.shape = Some(match target {
+                    Value::Shape(shape) => shape,
+                    Value::Iri(class) => {
+                        let schema = path.view.schema.as_ref().ok_or_else(|| {
+                            self.error(
+                                env,
+                                node,
+                                "G003",
+                                "select shapes: schema(module) on the snapshot",
+                            )
+                        })?;
+                        schema
+                            .for_class(&path.view, &class)
+                            .map_err(|e| self.error(env, node, "G003", e))?
+                            .ok_or_else(|| {
+                                self.error(
+                                    env,
+                                    node,
+                                    "G003",
+                                    format!("no selected shape for {class}"),
+                                )
+                            })?
+                    }
+                    _ => {
+                        return Err(self.error(env, node, "G003", "expected a shape or class IRI"));
+                    }
+                });
                 // These constraints only narrow the observable predicates.
                 let access = Rc::make_mut(&mut path.access);
                 if let Some(n) = args.named.get("denied") {
@@ -221,7 +249,33 @@ impl Engine<'_> {
                 };
                 let closed = data.paths_closed || !matches!(source, Value::Snapshot(_));
                 let mut keys = BTreeMap::new();
+                let mut shape = None;
                 match selector {
+                    Value::Iri(class) => {
+                        if let Some(schema) = &data.schema {
+                            shape = schema
+                                .for_class(&data, &class)
+                                .map_err(|e| self.error(env, node, "G003", e))?;
+                        }
+                        for (i, f) in data.edges(
+                            None,
+                            oxrdf::vocab::rdf::TYPE.as_str(),
+                            Some(&Ground::Iri(class)),
+                        ) {
+                            let subject = f.triple[0].clone();
+                            let trace = data.trace(vec![i]);
+                            let step = crate::algebra::Step::Body {
+                                site: self.site(env, node),
+                                snapshot: data.scope(),
+                                terms: [("?subject".into(), subject.clone())].into(),
+                                paths: vec![trace.assertions()],
+                                derivations: vec![trace],
+                                checks: vec![],
+                                unproven: vec![],
+                            };
+                            keys.insert(subject, vec![vec![Rc::new(step)]]);
+                        }
+                    }
                     Value::List(items) => {
                         for v in items {
                             let Some(item) = v.as_ground() else {
@@ -291,7 +345,7 @@ impl Engine<'_> {
                     projection: None,
                     operation: None,
                     explain: false,
-                    shape: None,
+                    shape,
                     lists: None,
                 })))
             }

@@ -47,3 +47,6 @@ yes	A: Bool[papers, researchers] = author. X: Float32[researchers, features] = f
 no	bad: Float32??[rows, cols] = xs.
 no	bad: Float32[rows, cols]? = xs.
 yes	Long = (first: (Int, Int) -> Int, second: (Int, Int) -> Int, third: ((Int, Int),) -> Int).
+yes	shape Person { name: String; age: Int? }.
+yes	shape Employee = Named & Employed.
+no	shape Person { name: }.

@@ -96,6 +96,15 @@ fn a_dataset_is_cached_per_input_snapshot_and_entry() {
         db.analyze(path, Dataset)
             .unwrap()
             .dataset()
+            .unwrap()
+            .triple_count(),
+        1
+    );
+    db.set_source(path, "a bad::p b.");
+    assert_eq!(
+        db.analyze(path, Dataset)
+            .unwrap()
+            .dataset()
             .unwrap_err()
             .code,
         "R002"

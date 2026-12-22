@@ -263,10 +263,17 @@ impl Resolver {
 /// Resolve every declaration before granting access to any dependency. Call on
 /// a program parse. Syntax diagnostics take precedence over semantic errors.
 pub fn prepare(parsed: &Parse) -> Result<Request> {
+    prepare_at(parsed, "")
+}
+pub fn prepare_at(parsed: &Parse, resource: &str) -> Result<Request> {
     if let Some(diagnostic) = parsed.diagnostics.first() {
         return Err(diagnostic.clone());
     }
     let mut resolver = Resolver::default();
+    resolver
+        .scope
+        .vocabularies
+        .seed(&crate::resource_iri(resource));
     let root = parsed.root();
     if parsed.entry() != Entry::Program {
         return Err(error(&root, "R001", "execution requires a program"));

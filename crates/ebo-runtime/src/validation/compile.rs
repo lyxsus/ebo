@@ -217,6 +217,7 @@ fn shape(
     qualified(shapes, n, &mut rules, path.is_some(), budget)?;
     for (name, component) in [
         ("class", "ClassConstraintComponent"),
+        ("minInclusive", "MinInclusiveConstraintComponent"),
         ("datatype", "DatatypeConstraintComponent"),
         ("nodeKind", "NodeKindConstraintComponent"),
         ("in", "InConstraintComponent"),
@@ -228,7 +229,7 @@ fn shape(
         ("or", "OrConstraintComponent"),
         ("xone", "XoneConstraintComponent"),
     ] {
-        if matches!(name, "datatype" | "nodeKind" | "in") {
+        if matches!(name, "datatype" | "minInclusive" | "nodeKind" | "in") {
             one(shapes, n, name)?;
         }
         for (id, param) in objects(shapes, n, name) {
@@ -237,6 +238,18 @@ fn shape(
                 "class" => {
                     require_iri(n, name, &param)?;
                     Test::Class
+                }
+                "minInclusive" => {
+                    let n = datatype::literal(&param)
+                        .filter(|l| l.datatype() == xsd::INTEGER)
+                        .and_then(|l| l.value().parse::<i128>().ok())
+                        .ok_or_else(|| {
+                            Fault::new(
+                                "V002",
+                                "sh:minInclusive requires an integer in the i128 range",
+                            )
+                        })?;
+                    Test::MinInclusive(n)
                 }
                 "datatype" => {
                     require_iri(n, name, &param)?;
@@ -368,6 +381,7 @@ pub(super) fn compile(shapes: &View, budget: &mut Budget) -> Result<Shapes> {
             | "datatype"
             | "nodeKind"
             | "property"
+            | "minInclusive"
             | "minCount"
             | "maxCount"
             | "qualifiedMinCount"

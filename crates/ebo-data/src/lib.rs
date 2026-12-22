@@ -71,7 +71,10 @@ impl Dataset {
 
     /// Reuse a checked syntax tree. No partially lowered graph escapes on error.
     pub fn from_parse(parsed: &Parse) -> Result<Self, Diagnostic> {
-        lower::lower(parsed)
+        Self::from_parse_at(parsed, "")
+    }
+    pub fn from_parse_at(parsed: &Parse, resource: &str) -> Result<Self, Diagnostic> {
+        lower::lower(parsed, &ebo_core::resource_iri(resource))
     }
 
     pub fn default_graph(&self) -> &Graph {

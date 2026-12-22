@@ -12,9 +12,9 @@ Rental = shape { customer: String; trip: Cardinality(Trip, 1, 8); credit: Int? }
 bill = view(Rental, self[::rental]).
 charge(trip) = unique(trip::hours) * unique(trip::rate).
 subtotal = sum(map(charge, bill::trip)).
-credit = otherwise(bill::credit, 0).
+discount = otherwise(bill::credit, 0).
 result = (
     customer: unique(bill::customer),
     rides: count(bill::trip),
-    dueCents: max(0, subtotal - credit)
+    dueCents: max(0, subtotal - discount)
 ).

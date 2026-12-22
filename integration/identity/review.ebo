@@ -1,0 +1,7 @@
+...std::prelude.
+...std::rdf::prelude.
+people = src::"./models/people.ebo".
+pub ...people::{Researcher, bo}.
+pub identity = people::bo.
+pub same = identity == <https://example.org/library/models/people.ebo#bo>.
+pub data = dataset(people).

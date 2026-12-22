@@ -42,6 +42,7 @@ pub fn execute(
                 return Ok(false);
             }
         };
+        warn_file(&text);
         return write_stdout(&text);
     }
 
@@ -75,11 +76,12 @@ pub fn execute(
     write_stdout(&original)
 }
 pub fn extract(path: &str, analysis: &Analysis, format: Format) -> Result<bool, String> {
-    let data = Dataset::extract_scope(&analysis.parse, None)
+    let data = Dataset::extract_at(&analysis.parse, None, &analysis.resource)
         .map_err(|d| diagnostic(path, analysis, &d))?;
     let text = data
         .export(format)
         .map_err(|e| format!("{path} [D004] {e}"))?;
+    warn_file(&text);
     if analysis.parse.root().children().any(|n| {
         !matches!(
             n.kind(),
@@ -91,4 +93,12 @@ pub fn extract(path: &str, analysis: &Analysis, format: Format) -> Result<bool, 
         );
     }
     write_stdout(&text)
+}
+
+pub(crate) fn warn_file(text: &str) {
+    if text.contains("<file:///") {
+        eprintln!(
+            "warning [R010] exported file IRIs depend on this location and may reveal local paths. Set an explicit default or package base."
+        )
+    }
 }

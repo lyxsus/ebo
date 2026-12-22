@@ -97,3 +97,42 @@ Two references to the same module can share a blank node. A fresh instance can h
 ## Read an older file
 
 Edition 2027 uses private bindings and explicit imports. Standalone files using the new forms opt into explicit resolution. In older files you may see `lib = import("./shipping.ebo").` or `import {delivery} from "./shipping.ebo".`. When migrating, first mark the supplier’s public declarations with `pub`. Switch the caller to `src` and import any standard names it uses. A legacy file can still rely on implicit exports and built-ins.
+
+## Export RDF names from a complete document
+
+Save this entire document as `people.ebo`.
+
+```text
+bo: Researcher.
+```
+
+In `review.ebo` beside it, write
+
+```text
+...std::prelude.
+...std::rdf::prelude.
+people = src::people.
+pub ...people::{bo, Researcher}.
+pub subject = people::bo.
+pub same = people::("Researcher") == exports(people)::Researcher.
+pub facts = dataset(people).
+```
+
+Run `ebo run --checked --select same review.ebo`. The result is true. A misspelling such as `people::Reseacher` fails. Only local identifiers found in static asserted triples or graph names are available this way. Predicates, classes and objects count too. Blank nodes, foreign vocabulary terms, patterns and graph-valued definitions do not create public names. Keep a shape and an asserted class under different names to avoid an ambiguous export.
+
+Ordinary bindings in explicit modules still require `pub`. Opening a namespace imports names. Reading the static dataset requires access to the source. Neither grants permission to execute its program. Use an explicit vocabulary to construct arbitrary IRIs, including names absent from the data.
+
+## Give every clone the same identity
+
+Without a declaration, Ebo removes any fragment from the logical resource IRI and appends `#`. The RDF spellings `bo` and `::bo` then identify the same subject. A standalone file gets an escaped absolute file URL. Moving it changes its terms. Exporting those IRIs can reveal a username or directory. A URL resource uses its logical URL. In-memory hosts can supply a resource identity, otherwise generated identifiers are temporary.
+
+For stable public names, use a package base in `package.ebo`.
+
+```text
+:: = <https://example.org/library/>.
+project: Package { name "library"; version "1.0.0"; edition "2027"; entry "review.ebo" }.
+```
+
+In the [complete package](https://github.com/lyxsus/ebo/tree/main/integration/identity), move `people.ebo` into `models/` and use `people = src::"./models/people.ebo".`. Bo becomes `<https://example.org/library/models/people.ebo#bo>`. Import aliases preserve the defining resource. Blank nodes retain their separate load scope. Run `ebo fetch review.ebo` when the manifest changes.
+
+The legacy manifest vocabulary `ebo:project/` keeps local file identities. A package base must end in `/`. Inside an ordinary module, a declaration like `:: = <urn:staff:>.` overrides the derived namespace verbatim and makes Bo `<urn:staff:bo>`. Preserve existing declarations when migrating to keep stored terms stable.

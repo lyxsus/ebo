@@ -389,6 +389,7 @@ pub struct Engine<'p> {
     read: &'p mut Reader<'p>,
     instances: Vec<ModuleId>,
     captures: HashMap<Instance, Env>,
+    schemas: Vec<Rc<traversal::Schema>>,
     opened: HashMap<(Instance, ebo_syntax::TextRange), Cached>,
     datasets: HashMap<Instance, Rc<Data>>,
     closed_views: HashMap<*const Data, Rc<crate::view::View>>,
@@ -432,6 +433,7 @@ impl<'p> Engine<'p> {
             vm: None,
             instances: (0..program.modules().len()).collect(),
             captures: HashMap::new(),
+            schemas: Vec::new(),
             opened: HashMap::new(),
             datasets: HashMap::new(),
             closed_views: HashMap::new(),
@@ -611,6 +613,9 @@ impl<'p> Engine<'p> {
         }
         let mut facts = false;
         for node in &entry.statements {
+            if node.kind() == Kind::TargetShape {
+                continue;
+            }
             if matches!(node.kind(), Kind::Fact | Kind::NamedGraph) {
                 facts = true;
                 continue;

@@ -455,6 +455,12 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<Result<Vec<_>>>()?;
+        if name == "shapeOf"
+            && let [Value::Iri(class)] = xs.as_slice()
+        {
+            let (_, shape) = self.class_shape(env, &args.positional[0], class)?;
+            return Ok(Value::Shape(shape));
+        }
         if super::ad::tracked(&xs) {
             return super::ad::apply(name, &xs).map_err(|e| self.error(env, node, "N003", e));
         }

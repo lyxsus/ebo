@@ -28,8 +28,12 @@ impl Engine<'_> {
             self.datasets.insert(id, data.clone());
             return Ok(data);
         }
-        let dataset = Dataset::extract_scope(&m.parse, m.parent.map(|_| m.root.text_range()))
-            .map_err(|d| m.source.diagnostic(d))?;
+        let dataset = Dataset::extract_at(
+            &m.parse,
+            m.parent.map(|_| m.root.text_range()),
+            &m.source.resource_iri,
+        )
+        .map_err(|d| m.source.diagnostic(d))?;
         let data = Rc::new(Data::new(
             format!(
                 "{}@{} instance {id}",

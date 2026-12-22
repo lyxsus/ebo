@@ -91,6 +91,22 @@ fn root_for(base: &Path) -> &Path {
     }
     base
 }
+pub fn resource(path: &str) -> Result<String> {
+    if path == "-" {
+        return Ok(ebo_core::resource_iri(""));
+    }
+    let file = Path::new(path).canonicalize().map_err(|e| e.to_string())?;
+    let root = root_for(file.parent().ok_or("missing parent")?);
+    if file.file_name().is_some_and(|n| n != MANIFEST && n != LOCK)
+        && let Some(m) = project_manifest(root)?.0
+        && let Some(iri) = m.resource(&paths::relative(root, &file)?)?
+    {
+        return Ok(iri);
+    }
+    Ok(ebo_core::resource_iri(
+        file.to_str().ok_or("expected UTF-8 file path")?,
+    ))
+}
 pub fn in_project(path: &str) -> bool {
     Path::new(path)
         .canonicalize()

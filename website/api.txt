@@ -38,7 +38,7 @@ graphDelta(before, after) → Record | Compare two default graphs and keep both 
 reverseDelta(delta) → Record | Exchange base and destination and recompute the changes. | scopes/directory
 applyDelta(base, delta) → Graph | Check the default graph base before selecting the destination snapshot. | scopes/directory
 load(path) → Graph | Read a graph or dataset from a project file. A relative path starts in the calling module’s directory. Loading a file enables no inference. | review
-snapshot(data) → Snapshot | Choose a fixed view of a graph. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch. | review
+snapshot(data) → Snapshot | Choose a fixed view of a graph. Use shapes: schema(module) to attach a policy. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch. | review
 match(view, pattern) → Rows | Match a pattern against a snapshot. Return distinct output rows and retain hidden bindings as witnesses. Use a resource or graph to query its default graph. | review
 project(input, …columns) → Pattern or Rows | Keep only the named columns of a pattern or result. Projecting before a join can let the sides use different witnesses. | queries/witnesses
 atLeast(pattern, minimum) → Pattern | Keep groups meeting a threshold. Both labels are required. Pass by: for the grouping column or list and distinct: for the column to count once per value. | queries/shortlist
@@ -53,8 +53,8 @@ asserted(view) → Graph | Read the assertions behind a snapshot so that you can
 canonicalize(view) → Snapshot | Project aliases to representatives. Distinct RDF term counts can change, so retain the original view for source-level checks. | reasoning/aliases
 equivalent(left, right, profile) → Bool | Compare supported RDF views by mutual simpleEntailment or compare inert descriptions modulo bound names with integerLogic. Neither comparison establishes identical update behavior. | math/binders
 checkTypes(view, pattern) / checkTypes(view, value, type) → Rows or check | Check promised output columns or one value in a particular view. Inspection can show candidates whose promises remain unknown. | reasoning/contracts
-validate(data, shapes) → Validation | Check the selected data against supported SHACL shapes. Inspect targets and violations in Run mode. Run checked rejects a nonconforming report. | reasoning/reports
-conforms(data, shapes) → Bool | Ask whether a SHACL check passes without requiring a conforming report. Useful for comparing possible repairs. | reasoning/aliases
+validate(focus) / validate(data, shapes) → Validation | Check the selected data against supported SHACL shapes. Inspect targets and violations in Run mode. Run checked rejects a nonconforming report. | reasoning/reports
+conforms(focus) / conforms(data, shapes) → Bool | Ask whether a SHACL check passes without requiring a conforming report. Useful for comparing possible repairs. | reasoning/aliases
 reportGraph(report) → Graph | Convert a validation report into RDF. Match focus nodes, result paths and constraint components like ordinary facts. | reasoning/reports
 # Names and modules | modules
 vocabulary(base) → vocabulary | Turn an absolute IRI or its string spelling into an open name source. Local names append exactly. No separators are inserted. | names/templates
@@ -70,6 +70,14 @@ selectGraph(data) / selectGraph(data, name) → Graph | Select the default graph
 
 # Shapes and paths | paths
 Cardinality(type, min, max) → field contract | Bound the number of distinct values per subject, including both limits. | programs/invoice
+identity(value) → IRI | Read the logical module IRI or a unique resource key. | paths/team
+location(module) → String | Read the source location for diagnostics. Local paths can reveal private directory names. | paths/team
+properties(value) → List | Return declared field IRIs for a class or typed view. | paths/team
+validators(value) → Graph | Inspect the selected SHACL graph for a module, class or typed view. | paths/team
+describe(value) → List | Return field names, property IRIs, types and bounds for a direct contract. | paths/team
+editor(value) → List | Derive advisory field descriptors for a form. Editing requires independent permission. | paths/team
+numericFields(value) → List | Return the IRIs of numeric fields in a typed view. | paths/team
+schema(module) → Graph | Compile targeted shape declarations to a separate SHACL graph. Pass that graph to validate or select it with shapes: on a snapshot. | paths/team
 view(shape, path) → path | Bind a structural shape to graph subjects. Check each field on demand. Access limits remain distinct from absent values. | paths/people
 edge(predicate) → relation | Follow one RDF predicate from subject to object. Use source: and target: to constrain the endpoints. | paths/relations
 transitive(relation) → relation | Reach endpoints in one or more steps. A cycle can establish a path back to its starting point. | paths/relations
@@ -193,7 +201,7 @@ toHex(bytes) → String | Encode bytes as hexadecimal text. Useful for inspectin
 toBase64(bytes) → String | Encode bytes for compact inline text. Keep the dtype and shape if you need to reconstruct a tensor. | bytes
 tensor(dtype, items) / tensor(dtype, shape, data) → Tensor | Infer dimensions from nested values or supply a shape and matching data. Use a string such as "UInt8" for the element type. | bytes
 tensorBytes(tensor) → Bytes | Return the canonical bits of a dense tensor. Packed integer fields start at the low end of the first byte. | binary/tensors
-shapeOf(tensor) → List | Read the axis lengths in order. An empty shape denotes a scalar. | bytes
+shapeOf(value) → List or Shape | Read tensor axis lengths or the structural contract of a declared class. An empty shape denotes a scalar. | bytes
 dtype(tensor) → String | Read the canonical element type name, including the bit width where applicable. | bytes
 byteLength(value) → Int | Measure the byte length of a buffer or tensor payload, including final padding. The element count can differ. | bytes
 toList(value) → ordinary values | Materialize tensor elements or bytes as Ebo values. Large conversions have an element budget. | binary/tensors

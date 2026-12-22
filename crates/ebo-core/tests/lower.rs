@@ -102,7 +102,6 @@ fn unsupported_or_ambiguous_programs_fail_during_preflight() {
         ("?r: Researcher.", "?r: bad::Researcher.", "R002"),
         ("?r: Researcher.", "?r: a::b::Researcher.", "R001"),
         ("q {", "q { extra \"abc\"; ", "R002"),
-        (":: = <https://example.org/review/>.", "", "R002"),
         (
             ":: = <https://example.org/review/>.",
             "namespace \"https://example.org/review/\".",
@@ -146,4 +145,15 @@ fn a_long_forward_alias_chain_has_the_same_meaning_as_a_direct_reference() {
     let diagnostic = prepare(&parse(&cycle, Entry::Program)).unwrap_err();
     assert_eq!(diagnostic.code, "R004");
     assert_eq!(fragment(&cycle, diagnostic.range), "p0");
+}
+
+#[test]
+fn implicit_review_uses_logical_source() {
+    let input = PROGRAM.replace(":: = <https://example.org/review/>.", "");
+    let parsed = parse(&input, Entry::Program);
+    let request = ebo_core::prepare_at(&parsed, "https://example.org/review.ebo#section").unwrap();
+    assert_eq!(
+        request.selected()[0].as_str(),
+        "https://example.org/review.ebo#bo"
+    );
 }

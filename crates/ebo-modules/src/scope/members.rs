@@ -32,6 +32,20 @@ impl Program {
             }
             current = self.resolve_expr(b.owner, &shape).ok()?;
         }
+        if let Target::Term(id, iri) = current {
+            let m = self.binding(id).owner;
+            let module = self.module(m);
+            for decl in module
+                .statements
+                .iter()
+                .filter(|n| n.kind() == Kind::TargetShape)
+            {
+                let target = module.vocabularies.resolve(&decl.first_child()?).ok()?;
+                if target.value.as_str() == iri && decl.last_child()?.kind() == Kind::Shape {
+                    return Some((m, decl.last_child()?));
+                }
+            }
+        }
         None
     }
     fn record_label(

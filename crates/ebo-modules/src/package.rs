@@ -136,6 +136,7 @@ pub struct Dependency {
 }
 #[derive(Clone, Debug)]
 pub struct Manifest {
+    pub base: Option<String>,
     pub name: String,
     pub version: Version,
     pub edition: String,
@@ -144,8 +145,25 @@ pub struct Manifest {
     pub mappings: BTreeMap<String, String>,
 }
 impl Manifest {
+    pub fn resource(&self, relative: &str) -> Result<Option<String>> {
+        let Some(base) = &self.base else {
+            return Ok(None);
+        };
+        let mut u = url::Url::parse(base).map_err(|e| e.to_string())?;
+        let mut segments = u.path_segments_mut().map_err(|_| "invalid package base")?;
+        segments.pop_if_empty();
+        for s in relative.split('/') {
+            if matches!(s, "" | "." | "..") {
+                return Err("invalid logical resource component".into());
+            }
+            segments.push(s);
+        }
+        drop(segments);
+        Ok(Some(u.into()))
+    }
     pub fn standalone(name: &str, entry: &str) -> Self {
         Self {
+            base: None,
             name: name.into(),
             version: Version::new(0, 0, 0),
             edition: "2027".into(),
@@ -155,7 +173,39 @@ impl Manifest {
         }
     }
     pub fn parse(src: &str) -> Result<Self> {
-        let doc = Document::parse(src, VOCAB)?;
+        // A package base identifies modules. Decode metadata against the
+        // reserved vocabulary, replacing only the actual namespace token.
+        let mut schema = src.to_owned();
+        let mut base = None;
+        let parsed = ebo_syntax::parse(src, ebo_syntax::Entry::Dataset);
+        if let Some(n) = parsed.root().children().find(|n| {
+            n.kind() == ebo_syntax::Kind::Namespace
+                && n.first_token().is_some_and(|t| t.text() == "::")
+        }) && let Some(token) = n.last_token()
+            && token.kind() == ebo_syntax::Kind::Iri
+            && token.text() != "<ebo:project/>"
+        {
+            let value = &token.text()[1..token.text().len() - 1];
+            let u = url::Url::parse(value).map_err(|e| e.to_string())?;
+            if u.cannot_be_a_base()
+                || u.query().is_some()
+                || u.fragment().is_some()
+                || !value.ends_with('/')
+                || !u.username().is_empty()
+                || u.password().is_some()
+            {
+                return Err(
+                    "expected a package base ending in / without query, credentials or fragment"
+                        .into(),
+                );
+            }
+            base = Some(u.to_string());
+            schema.replace_range(
+                usize::from(token.text_range().start())..usize::from(token.text_range().end()),
+                "<ebo:project/>",
+            );
+        }
+        let doc = Document::parse(&schema, VOCAB)?;
         let row = doc.row("ebo:project/project")?;
         check(
             row,
@@ -229,6 +279,7 @@ impl Manifest {
             }
         }
         Ok(Self {
+            base,
             name,
             version,
             edition,

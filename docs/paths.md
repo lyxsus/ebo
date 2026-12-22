@@ -58,10 +58,10 @@ Contact = shape {
     tags: List(String)
 }.
 directory = snapshot(self, named: ::live, complete: true).
-bo = view(Contact, directory[::bo]).
-employers = bo::employer.
-same = bo::(schema::employer).
-tags = unique(bo::tags).
+personView = view(Contact, directory[::bo]).
+employers = personView::employer.
+same = personView::(schema::employer).
+tagList = unique(personView::tags).
 ```
 
 A bare selector uses the shape's spelling or the current default
@@ -146,12 +146,12 @@ child = transpose(parentEdge).
 grandparent = parentEdge @ parentEdge.
 ancestor = transitive(parentEdge).
 ancestorOrSelf = closure(parentEdge).
-Organization = shape {
-    parent: Organization*;
-    children: Organization* = child;
-    ancestors: Organization* = ancestor
+OrganizationShape = shape {
+    parent: OrganizationShape*;
+    children: OrganizationShape* = child;
+    ancestors: OrganizationShape* = ancestor
 }.
-start = view(Organization, self[::lab]).
+start = view(OrganizationShape, self[::lab]).
 a = ancestor(start).
 b = start::(ancestor).
 c = start::ancestors.

@@ -193,6 +193,14 @@ impl Engine<'_> {
                 } else {
                     self.eval(env, &rhs)?
                 };
+                if op.kind() == Kind::Amp
+                    && let (Value::Shape(a), Value::Shape(b)) = (&left, &right)
+                {
+                    return a
+                        .conjoin(b)
+                        .map(|s| Value::Shape(Rc::new(s)))
+                        .map_err(|msg| self.error(env, node, "G003", msg));
+                }
                 if op.kind() == Kind::At
                     && (matches!(left, Value::Relationship(_) | Value::Pattern(_))
                         || matches!(right, Value::Relationship(_) | Value::Pattern(_)))

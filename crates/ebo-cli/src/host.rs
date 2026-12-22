@@ -69,8 +69,9 @@ impl Host {
             }
         }
         let project = crate::packages::Project::open(root)?;
-        let entry = Source::new(path.to_str().ok_or("source path must be UTF-8")?, text)
+        let mut entry = Source::new(path.to_str().ok_or("source path must be UTF-8")?, text)
             .with_profile(project.profile());
+        entry.resource_iri = crate::packages::resource(&entry.location)?;
         Ok((
             Self {
                 root: root.into(),
@@ -127,10 +128,11 @@ impl Host {
             })?;
             return Source::from_archive(location, archive);
         }
-        Ok(Source::new(
-            path.to_str().ok_or("dependency path must be UTF-8")?,
-            text,
-        ))
+        let mut source = Source::new(path.to_str().ok_or("dependency path must be UTF-8")?, text);
+        if source.location.ends_with(".ebo") {
+            source.resource_iri = crate::packages::resource(&source.location)?;
+        }
+        Ok(source)
     }
 
     pub fn graph(&self, from: &str, path: &str) -> Result<Source, String> {

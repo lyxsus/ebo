@@ -206,6 +206,7 @@ pub(crate) fn typecheck(program: &Program, json: bool) -> Result<bool, String> {
 
 fn category(program: &Program, id: BindingId) -> &'static str {
     match program.binding(id).kind {
+        KindOfBinding::Rdf => "rdf",
         KindOfBinding::Vocabulary => "vocabulary",
         KindOfBinding::Module(_) => "module",
         KindOfBinding::Selective(_) | KindOfBinding::Member => "import",

@@ -1,0 +1,21 @@
+...std::rdf::prelude.
+:: = <urn:team:>.
+Named = shape { name: String }.
+Employed = shape { workload: Int? }.
+shape Employee = Named & Employed.
+bo: Employee { name "Bo"; workload 0 }.
+ada: Employee { name "Ada" }.
+
+policy = schema(self).
+data = snapshot(self, shapes: policy, complete: true).
+person = view(Employee, data[ada]).
+report = validate(person).
+work = otherwise(person::workload, 2).
+key = identity(person).
+source = location(self).
+fields = properties(person).
+rules = validators(person).
+details = describe(person).
+form = editor(person).
+columns = numericFields(person).
+proposal = Employee(id: ::cy, name: "Cy").

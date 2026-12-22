@@ -91,3 +91,17 @@ assert(
   }).diagnostics.length,
 )
 console.log('Project navigation, privacy and root enforcement checked')
+const peopleFiles = { ...projectFiles, 'app/people.ebo': 'bo: Researcher. hidden = 1.' }
+const peopleCode = 'm = src::people.\nresult = m::'
+edit(peopleCode, 'app/main.ebo', peopleFiles)
+const members = ask('completion', 1, 12).map((entry) => entry.label)
+assert(members.includes('bo') && members.includes('Researcher') && !members.includes('hidden'))
+assert(edit(peopleCode + 'Reseacher.', 'app/main.ebo', peopleFiles).diagnostics.length)
+
+const shapeFiles = {
+  ...projectFiles,
+  'app/people.ebo': '...std::rdf::prelude. shape Person { title: String }. bo: Person { title "Bo" }.',
+}
+const shapeClient = '...std::rdf::prelude. m = src::people. data = snapshot(m, shapes: schema(m)). p = view(m::Person, data[m::bo]).\nresult = p::'
+edit(shapeClient, 'app/main.ebo', shapeFiles)
+assert(ask('completion', 1, 12).some((entry) => entry.label === 'title'))

@@ -1,0 +1,11 @@
+@prefix : <urn:lab:> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+
+:Fellow rdfs:subClassOf :Researcher .
+:Researcher rdfs:subClassOf :Person .
+
+:employer a owl:FunctionalProperty ;
+    owl:inverseOf :employs ;
+    rdfs:domain :Person ;
+    rdfs:range :Organization .

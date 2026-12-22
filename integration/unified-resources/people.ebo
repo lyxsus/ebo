@@ -1,0 +1,25 @@
+...std::rdf::prelude.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+
+Person: rdfs::Class.
+Researcher: rdfs::Class { rdfs::subClassOf Person }.
+Fellow: rdfs::Class { rdfs::subClassOf Researcher }.
+Organization: rdfs::Class.
+
+shape Person {
+    name: String;
+    age: Int?
+}.
+
+shape Organization {
+    name: String
+}.
+
+shape Researcher {
+    employer: Organization;
+    workload: Int?
+}.
+
+lab: Organization { name "Open Research Lab" }.
+bo: Fellow { name "Bo"; age 31; employer lab; workload 0 }.
+ada: Researcher { name "Ada"; age 25; employer lab }.

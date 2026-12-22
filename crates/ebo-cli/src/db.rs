@@ -181,14 +181,28 @@ pub fn commit(file: &str, base: u64, source: String) -> R<()> {
     );
     Ok(())
 }
+fn read_data(path: &str) -> R<String> {
+    let text = fs::read_to_string(path)?;
+    let parsed = ebo_syntax::parse(&text, ebo_syntax::Entry::Dataset);
+    if parsed.root().children().any(|n| {
+        n.kind() == ebo_syntax::Kind::Namespace && n.first_token().is_some_and(|t| t.text() == "::")
+    }) {
+        return Ok(text);
+    }
+    let iri = crate::packages::resource(path)?;
+    let data = Dataset::from_parse_at(&parsed, &iri).map_err(|d| d.message)?;
+    let durable = data.to_ebo();
+    crate::data::warn_file(&durable);
+    Ok(durable)
+}
 fn command(args: &[String]) -> R<()> {
     match args {
         [op, file, base, del, add] if op == "patch" => {
-            let read = |s: &str| {
+            let read = |s: &str| -> R<String> {
                 if s == "-" {
                     Ok(String::new())
                 } else {
-                    fs::read_to_string(s)
+                    read_data(s)
                 }
             };
             patch(file, base.parse()?, read(del)?, read(add)?)?
@@ -217,9 +231,7 @@ fn command(args: &[String]) -> R<()> {
             }
         }
 
-        [op, file, base, src] if op == "commit" => {
-            commit(file, base.parse()?, fs::read_to_string(src)?)?
-        }
+        [op, file, base, src] if op == "commit" => commit(file, base.parse()?, read_data(src)?)?,
         [op, file, rev] if op == "show" => print!("{}", snapshot(file, rev)?.1),
         [op, file, axis, value] if op == "find" => {
             let i = ["s", "p", "o", "g"]

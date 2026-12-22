@@ -57,6 +57,11 @@ pub fn local(root: &Path, from: &str, path: &str, manifest: Option<&Manifest>) -
             decode(name, bytes)?
         }
     };
+    if let Some(m) = manifest
+        && let Some(iri) = m.resource(&relative)?
+    {
+        source.resource_iri = iri;
+    }
     source.components = components;
     Ok(source)
 }

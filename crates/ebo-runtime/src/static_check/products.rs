@@ -154,7 +154,7 @@ impl Checker<'_> {
                     );
                 } else if sort == UNKNOWN
                     && field.kind() == Kind::Reference
-                    && self.program.module(m).vocabulary("").is_none()
+                    && !self.program.module(m).declared_default
                     && !self.captured(&field, field.first_token().unwrap().text())
                     && self
                         .program

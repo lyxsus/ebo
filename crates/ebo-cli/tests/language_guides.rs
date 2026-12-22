@@ -30,7 +30,7 @@ fn language_guides_execute_their_claims_from_clean_directories() {
             vec![
                 json!({"/contact": "No email", "/offices/values/0/city/values": ["Tbilisi"],
                 "/offices/values/1/city/values": ["Paris"]}),
-                json!({"/tags": ["a","b","a"]}),
+                json!({"/tagList": ["a","b","a"]}),
                 json!({"/any": true, "/done": false, "/seen": ["Paris"],
                    "/howMany/status": "unknown", "/only/status":"unknown"}),
                 json!({"/a/keys":orgs,"/b/keys":orgs,"/c/keys":orgs,

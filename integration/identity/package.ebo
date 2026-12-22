@@ -1,0 +1,2 @@
+:: = <https://example.org/library/>.
+project: Package { name "library"; edition "2027"; version "1.0.0"; entry "review.ebo" }.
