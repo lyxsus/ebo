@@ -3,7 +3,11 @@
 mod discovery;
 mod expand;
 pub use discovery::{RuleDiscovery, RulePlan, RuleProof};
+mod explain;
 mod reflect;
+pub(crate) use explain::Explainer;
+pub use explain::explain;
+pub(crate) use reflect::Graph;
 mod search;
 use search::Closure;
 pub use search::DEFAULT_BUDGET;
@@ -266,6 +270,13 @@ impl Derivation {
             ),
         )
     }
+    pub(crate) fn data(&self) -> &Rc<Data> {
+        &self.view.data
+    }
+    /// Conclusions without the initial assertions.
+    pub(crate) fn derived(&self) -> impl Iterator<Item = Row> + '_ {
+        self.rows().skip(self.result.given)
+    }
     pub fn report(&self) -> Json {
         json!({"kind":"derivation","snapshot":self.view.identity(),"given":self.result.given,
                "firstRoundFacts":self.result.first_round.len(),"shortcutFirings":self.shortcuts,"facts":self.result.facts.len(),"rounds":self.result.rounds,"probes":self.result.probes,
@@ -312,6 +323,20 @@ impl Evidence {
         let result = &self.owner.result;
         result.check(&rules, &facts).is_ok()
             && theory.check(&facts, &goal, &result.program(id)).is_ok()
+    }
+    pub(crate) fn data(&self) -> &Rc<Data> {
+        self.owner.data()
+    }
+    /// Conclusions used by this proof, or nothing without a proof.
+    pub(crate) fn derived(&self) -> Option<Vec<Row>> {
+        let run = &self.owner;
+        let ids = run.result.ancestors(self.id?, true);
+        Some(
+            ids.into_iter()
+                .filter(|i| *i >= run.result.given)
+                .map(|i| run.symbols.decode(&run.result.facts[i]))
+                .collect(),
+        )
     }
     pub fn report(&self) -> Json {
         let run = &self.owner;

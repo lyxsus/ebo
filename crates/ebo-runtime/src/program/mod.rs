@@ -182,6 +182,11 @@ pub enum Value {
         rows: Rc<Rows>,
         key: Key,
     },
+    /// Every row that agrees with the chosen columns. The rows stay shared.
+    Explanations {
+        rows: Rc<Rows>,
+        selection: Rc<crate::algebra::Selection>,
+    },
 }
 
 impl Value {
@@ -277,7 +282,7 @@ impl Value {
             Self::Validation(_) => "validation report",
             Self::Type(_) => "type",
             Self::Check(_) => "type check",
-            Self::Explanation { .. } => "explanation",
+            Self::Explanation { .. } | Self::Explanations { .. } => "explanation",
         }
     }
 

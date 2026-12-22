@@ -1,25 +1,32 @@
 //! Inert descriptions. Blank nodes distinguish positions, shared slots,
 //! derivation nodes and alternative firings even when two graphs are merged.
-use super::{Clause, Data, Evidence, Part, Policy, Template};
-use oxrdf::{BlankNode, Literal, NamedNode, Term, Triple};
-use std::collections::BTreeMap;
+use super::{Clause, Data, Derivation, Evidence, Part, Policy, Template};
+use oxrdf::{BlankNode, Literal, NamedNode, NamedOrBlankNode, Term, Triple, vocab::rdf};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
-struct Graph(Vec<Triple>);
+pub(crate) struct Graph(Vec<Triple>);
 fn vocab(name: &str) -> NamedNode {
     NamedNode::new_unchecked(format!("urn:ebo:logic:{name}"))
 }
 
+pub(super) fn literal(text: &str) -> Literal {
+    Literal::new_simple_literal(text)
+}
+
 impl Graph {
-    fn push(&mut self, s: &BlankNode, p: &str, o: impl Into<Term>) {
+    pub(super) fn push(&mut self, s: &BlankNode, p: &str, o: impl Into<Term>) {
         self.0.push(Triple::new(s.clone(), vocab(p), o));
     }
-    fn node(&mut self, kind: &str) -> BlankNode {
+    pub(super) fn symbol(&mut self, s: &BlankNode, p: &str, name: &str) {
+        self.push(s, p, vocab(name));
+    }
+    pub(super) fn node(&mut self, kind: &str) -> BlankNode {
         let n = BlankNode::default();
         self.push(&n, "kind", vocab(kind));
         n
     }
-    fn indexed(&mut self, s: &BlankNode, p: &str, i: usize, o: BlankNode) {
+    pub(super) fn indexed(&mut self, s: &BlankNode, p: &str, i: usize, o: BlankNode) {
         let item = BlankNode::default();
         self.push(s, p, item.clone());
         self.push(&item, "index", Literal::from(i as i64));
@@ -42,6 +49,31 @@ impl Graph {
         }
         id
     }
+    /// Describe a ground triple and tie the description to the statement
+    /// itself. Reification does not assert the statement.
+    pub(super) fn fact(&mut self, [s, p, o]: &[Term; 3]) -> BlankNode {
+        let id = self.node("Atom");
+        for (role, term) in ["subject", "predicate", "object"]
+            .into_iter()
+            .zip([s, p, o])
+        {
+            self.push(&id, role, term.clone());
+        }
+        // Entailment regimes may place a literal in subject position.
+        let subject: Option<NamedOrBlankNode> = match s {
+            Term::NamedNode(n) => Some(n.clone().into()),
+            Term::BlankNode(b) => Some(b.clone().into()),
+            _ => None,
+        };
+        if let (Some(s), Term::NamedNode(p)) = (subject, p) {
+            self.0.push(Triple::new(
+                id.clone(),
+                rdf::REIFIES.into_owned(),
+                Triple::new(s, p.clone(), o.clone()),
+            ));
+        }
+        id
+    }
     fn clause(&mut self, c: &Clause) -> BlankNode {
         let id = self.node("Rule");
         let mut vars = BTreeMap::new();
@@ -53,8 +85,70 @@ impl Graph {
         self.push(&id, "head", head);
         id
     }
-    fn finish(self) -> Data {
+    fn theory(&mut self, policy: &Policy) -> BlankNode {
+        let root = self.node("Theory");
+        for (i, c) in policy.rules().iter().enumerate() {
+            let id = self.clause(c);
+            self.indexed(&root, "rule", i, id);
+        }
+        root
+    }
+    /// Every premise of a listed fact must also be listed. Facts are numbered
+    /// in dependency order.
+    fn facts(&mut self, run: &Derivation, ids: BTreeSet<usize>) -> BTreeMap<usize, BlankNode> {
+        let mut facts = BTreeMap::<usize, BlankNode>::new();
+        for i in ids {
+            let row = run.symbols.decode(&run.result.facts[i]);
+            let fact = self.fact(&row.map(|n| (*n).clone().into()));
+            if i < run.result.given {
+                self.push(&fact, "assertion", Literal::from(i as i64));
+            }
+            for firing in &run.result.supports[i] {
+                let support = self.node("Application");
+                self.push(&fact, "support", support.clone());
+                self.push(&support, "ruleIndex", Literal::from(firing.rule as i64));
+                for (j, input) in firing.inputs.iter().enumerate() {
+                    self.indexed(&support, "input", j, facts[input].clone());
+                }
+            }
+            facts.insert(i, fact);
+        }
+        facts
+    }
+    /// One node per fact, shared by all proofs of the closure. Reflecting the
+    /// evidence of each conclusion separately would repeat common premises.
+    pub(crate) fn derivation(&mut self, run: &Derivation) {
+        let root = self.node("Derivation");
+        self.push(&root, "snapshot", literal(run.view.identity()));
+        let theory = self.theory(&run.policy);
+        self.push(&root, "theory", theory);
+        let facts = self.facts(run, (0..run.result.facts.len()).collect());
+        for fact in facts.into_values().skip(run.result.given) {
+            self.push(&root, "conclusion", fact);
+        }
+    }
+    pub(crate) fn evidence(&mut self, e: &Evidence, theory: bool) {
+        let root = self.node("Evidence");
+        let goal = self.atom(&e.goal.clone().map(Part::Name), &mut BTreeMap::new());
+        self.push(&root, "goal", goal);
+        self.push(&root, "snapshot", literal(e.owner.view.identity()));
+        if theory {
+            let policy = self.theory(&e.owner.policy);
+            self.push(&root, "theory", policy);
+        }
+        let Some(id) = e.id else {
+            self.symbol(&root, "status", "Unknown");
+            return;
+        };
+        self.symbol(&root, "status", "Proved");
+        let facts = self.facts(&e.owner, e.owner.result.ancestors(id, true));
+        self.push(&root, "root", facts[&id].clone());
+    }
+    pub(crate) fn finish(self) -> Data {
         Data::new("reflection".into(), ebo_data::Dataset::from_triples(self.0))
+    }
+    pub(crate) fn into_triples(self) -> Vec<Triple> {
+        self.0
     }
 }
 
@@ -68,49 +162,22 @@ impl Clause {
 impl Policy {
     pub fn reflect(&self) -> Data {
         let mut g = Graph::default();
-        let root = g.node("Theory");
-        for (i, c) in self.rules().iter().enumerate() {
-            let id = g.clause(c);
-            g.indexed(&root, "rule", i, id);
-        }
+        g.theory(self);
         g.finish()
     }
 }
 impl Evidence {
     pub fn reflect(&self) -> Data {
         let mut g = Graph::default();
-        let root = g.node("Evidence");
-        let goal = g.atom(&self.goal.clone().map(Part::Name), &mut BTreeMap::new());
-        g.push(&root, "goal", goal);
-        g.push(
-            &root,
-            "snapshot",
-            Literal::new_simple_literal(self.owner.view.identity()),
-        );
-        let Some(id) = self.id else {
-            g.push(&root, "status", vocab("Unknown"));
-            return g.finish();
-        };
-        g.push(&root, "status", vocab("Proved"));
-        let mut facts = BTreeMap::<usize, BlankNode>::new();
-        let result = &self.owner.result;
-        for i in result.ancestors(id, true) {
-            let row = self.owner.symbols.decode(&result.facts[i]);
-            let fact = g.atom(&row.map(Part::Name), &mut BTreeMap::new());
-            if i < result.given {
-                g.push(&fact, "assertion", Literal::from(i as i64));
-            }
-            for firing in &result.supports[i] {
-                let support = g.node("Application");
-                g.push(&fact, "support", support.clone());
-                g.push(&support, "ruleIndex", Literal::from(firing.rule as i64));
-                for (j, input) in firing.inputs.iter().enumerate() {
-                    g.indexed(&support, "input", j, facts[input].clone());
-                }
-            }
-            facts.insert(i, fact);
-        }
-        g.push(&root, "root", facts[&id].clone());
+        g.evidence(self, false);
+        g.finish()
+    }
+}
+
+impl Derivation {
+    pub fn reflect(&self) -> Data {
+        let mut g = Graph::default();
+        g.derivation(self);
         g.finish()
     }
 }

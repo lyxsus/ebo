@@ -328,6 +328,11 @@ pub(crate) fn json_value(value: &Value) -> Json {
             "witnesses":rows.keys.get(k).map_or_else(Vec::new, |v|evidence(v)),
             "reason":rows.reason(k).map(reason)
         }),
+        Value::Explanations { rows, selection } => json!({
+            "kind":"why","columns":rows.columns,
+            "selected":selection.iter().map(|t|t.as_ref().map(Ground::text)).collect::<Vec<_>>(),
+            "rows":rows.matching(selection).map(|(k,v)|json!({"key":key(k),"witnesses":evidence(v)})).collect::<Vec<_>>()
+        }),
     }
 }
 
@@ -751,6 +756,26 @@ impl Render<'_> {
                     }
                 }
             }
+            Value::Explanations { rows, selection } => {
+                let (columns, terms): (Vec<_>, Vec<_>) = rows
+                    .columns
+                    .iter()
+                    .zip(selection.iter())
+                    .filter_map(|(c, t)| Some((c.clone(), t.clone()?)))
+                    .unzip();
+                let count = rows.matching(selection).count();
+                writeln!(
+                    text,
+                    "why({}) · {count} row{}",
+                    self.bindings(&columns, &terms),
+                    if count == 1 { "" } else { "s" }
+                )
+                .unwrap();
+                for (key, proofs) in rows.matching(selection) {
+                    writeln!(text, "  {}", self.bindings(&rows.columns, key)).unwrap();
+                    self.proofs(text, proofs, "    ");
+                }
+            }
             Value::PoolPlan(p) => self.discovery(text, name, p.report()),
             Value::PoolRun(e) => self.discovery(text, name, e.report()),
             Value::Representation(p) => self.discovery(text, name, p.report()),
@@ -802,6 +827,7 @@ fn incomplete(value: &Value) -> bool {
         Value::Watch(w) => w.incomplete(),
         Value::Rows(r) => r.rejected.values().any(Reason::incomplete),
         Value::Explanation { rows, key, .. } => rows.reason(key).is_some_and(Reason::incomplete),
+        Value::Explanations { rows, selection } => rows.open(selection),
         Value::Record(fields) => fields.values().any(incomplete),
         Value::List(v) | Value::Tuple(v) => v.iter().any(incomplete),
         _ => false,
@@ -813,7 +839,9 @@ fn unproven(v: &Value) -> bool {
         Value::Check(c) => c.status != Status::Established,
         Value::Watch(w) => w.unproven(),
         Value::Rows(r) => !r.unproven().is_empty(),
-        Value::Explanation { rows, .. } => !rows.unproven().is_empty(),
+        Value::Explanation { rows, .. } | Value::Explanations { rows, .. } => {
+            !rows.unproven().is_empty()
+        }
         Value::Record(fields) => fields.values().any(unproven),
         Value::List(vs) | Value::Tuple(vs) => vs.iter().any(unproven),
         _ => false,

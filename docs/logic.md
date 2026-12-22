@@ -66,8 +66,8 @@ search effort, separate from time and memory.
 
 ## RDF reflection
 
-`reflect(rule)`, `reflect(theory)` and `reflect(proof)` produce inert
-default graphs. With `meta:: = <urn:ebo:logic:>.` the following query
+`reflect(rule)`, `reflect(theory)`, `reflect(result)` and `reflect(proof)`
+produce inert default graphs. With `meta:: = <urn:ebo:logic:>.` the following query
 counts immediate alternatives without expanding all proof combinations.
 
 ```text
@@ -84,6 +84,51 @@ identity within its clause. A theory has ordered `rule` links.
 Evidence has `snapshot`, `goal`, `status` and, for a positive result,
 `root`. Facts carry an `assertion` index or a `support` per firing,
 with `ruleIndex` and ordered `input` links. Each ordered link passes
-through a node with `index` and `value`. Description nodes are fresh
-blank nodes. Importing, merging or editing these graphs cannot install a
+through a node with `index` and `value`. Each fact in a proof also points at
+its statement with the standard `rdf:reifies`, which does not assert it.
+`reflect(result)` describes a whole derivation. It has `snapshot`, `theory`
+and a `conclusion` link per new fact, and all proofs share one node per
+fact. Description nodes are fresh blank nodes. Importing, merging or editing these graphs cannot install a
 rule or construct verified evidence.
+
+### Answers to `why`
+
+`why(rows)` explains every row, and `why(rows, r: bo)` explains every row
+that agrees with the given columns. Naming every column selects one row and
+also reports why a missing row is absent. `whyNot` always needs every column.
+Rows, cards and a watch work the same way.
+
+`reflect(why(rows))` describes these answers. An `Explanation` has a
+`status`, one `binding` per column with `name` and `value`, and a `witness`
+per proof. A witness has ordered `step` links to a `Match`, `Count` or
+`Absence`. A match has its private bindings, ordered `premise` facts and any
+type `check` with its `result`. A fact inferred by the snapshot has a
+`support` with a `ruleName`. A fact or step used by several rows is described
+once. No matching row gives an empty graph for a partial key and an `Unknown`
+status for a complete one. `whyNot`, paths and calculations are not accepted.
+
+## Save facts, conclusions and proofs
+
+```sh
+cargo run --locked -- save examples/logic/rules.ebo run review.trig
+```
+
+`ebo save PROGRAM NAME OUTPUT.trig` evaluates one name in checked mode and
+writes one new TriG file. It never replaces a file. The name must hold a
+derivation, one `evidenceFor` result, or `why` over rows. The file contains
+
+- every source graph, with its named graphs, quoted triples and blank nodes
+- the new facts in `<urn:ebo:logic:conclusions>`. For a single proof or a
+  `why` answer, only the inferred facts that it uses
+- the reflected proofs in `<urn:ebo:logic:proofs>`, including the theory for
+  a derivation or its evidence
+
+If the source already has a graph with one of these names, it stays as it is
+and the new graph gets the suffix `:2`, then `:3`. An answer that joins
+several snapshots combines their source graphs. Snapshot labels in the proof
+graph include the path and content digest of a loaded file.
+
+`load("./review.trig")` reads the file again. Its default graph holds the
+source facts alone, so the same rules can run on it. A loaded proof is a
+description. Run `derive` and `verifyEvidence` again to establish a result.
+TriG readers do not report empty named graphs, so loading drops them.

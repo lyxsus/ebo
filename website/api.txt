@@ -47,7 +47,7 @@ match(view, pattern) → Rows | Match a pattern against a snapshot. Return disti
 project(input, …columns) → Pattern or Rows | Keep only the named columns of a pattern or result. Projecting before a join can let the sides use different witnesses. | queries/witnesses
 atLeast(pattern, minimum) → Pattern | Keep groups meeting a threshold. Both labels are required. Pass by: for the grouping column or list and distinct: for the column to count once per value. | queries/shortlist
 intersectAll(cases) → Rows | Keep keys present in every result. Supply a nonempty list of row sets with matching columns. Project first if you need agreement on keys alone. | queries/certain
-why(result, …bindings) → explanation | Explain the selected answer. Supply column labels without the question marks. For a supported calculation, call why(value) to inspect its reduction. | review
+why(result, …bindings) → explanation | Explain the selected answers. Supply column labels without the question marks. Leave out a column to explain every row that matches the others. For a supported calculation, call why(value) to inspect its reduction. | review
 whyNot(result, …bindings) → explanation | Ask why a requested key failed. Inspect exclusions, missing evidence or a missed threshold before changing the query. | queries/shortlist
 objects(data, subject, property) → set | Collect distinct objects of one property for one subject. A subject can have several objects. | objects
 isomorphic(left, right) → Bool | Compare datasets up to one consistent renaming of blank nodes. Text, comments and statement order can differ. | names/instances
@@ -155,7 +155,7 @@ derive(view, theory) → Derivation | Apply supported rules in rounds on a finit
 conclusions(derivation) → Graph | Materialize initial facts and derived conclusions for ordinary queries. Keep the derivation separately for evidence. | logic/discovery
 evidenceFor(derivation, triple) → Evidence | Retrieve positive support for a ground triple or an unknown result. Missing support does not establish the opposite. | logic/rules
 verifyEvidence(view, theory, goal, evidence) → Bool | Replay evidence for the supplied goal in the same snapshot and ordered theory. The consumer chooses the goal. | logic/rules
-reflect(value) → Graph | Expose supported syntax, rules, theories and proof structures as inert RDF that another query can inspect. | logic/rules
+reflect(value) → Graph | Expose supported syntax, rules, theories, derivations, proofs and why answers over rows as inert RDF that another query can inspect. | logic/rules
 proveRule(theory, clause) → rule proof report | Attempt to derive a proposed rule using the original theory with the clause premises as assumptions. Distinguish a counterexample from budget exhaustion. | clauses
 verifyRule(theory, clause, proof) → Bool | Check a proposed shortcut against the specified theory and clause, keeping the claim variables rigid. | clauses
 claimOf(proof) → Clause | Extract the clause a rule proof report is about. A claim by itself has no proof authority. | clauses

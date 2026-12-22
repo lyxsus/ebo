@@ -2,6 +2,7 @@
 //! M3 evaluates linked modules over explicitly selected dataset snapshots.
 //! Neither API supplies implicit graph or network authority.
 pub mod algebra;
+pub mod archive;
 mod capability;
 pub mod compiler;
 mod datatype;
