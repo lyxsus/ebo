@@ -332,6 +332,21 @@ pub(super) fn wire(v: &Value) -> Checked<Json> {
         Value::Bool(b) => json!(b),
         Value::String(s) => json!(s),
         Value::Iri(i) => json!({"iri":i.as_str()}),
+        Value::Rows(rows) => {
+            let keys = rows
+                .keys
+                .keys()
+                .map(|key| {
+                    key.iter()
+                        .map(|v| match v {
+                            crate::Ground::Iri(i) => Ok(json!({"iri":i.as_str()})),
+                            _ => Err("session rows currently require IRI bindings".to_owned()),
+                        })
+                        .collect::<Checked<Vec<_>>>()
+                })
+                .collect::<Checked<Vec<_>>>()?;
+            json!({"columns":rows.columns,"rows":keys})
+        }
         Value::Float(f) => json!(f.value()),
         Value::Bytes(b) => json!({"base64":b.base64()}),
         Value::Dense(t) => {

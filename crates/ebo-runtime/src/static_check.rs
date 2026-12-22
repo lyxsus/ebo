@@ -1338,7 +1338,10 @@ impl Checker<'_> {
             "snapshot" | "materialize" | "dataset" | "selectGraph" => &[&["Graph", "Module"]],
             "asserted" | "canonicalize" => &[&["Snapshot"]],
             "remove" | "add" => &[&["Snapshot"], &["Graph"]],
-            "match" => &[view, &["Pattern", "Relationship"]],
+            "match" => &[
+                &["Graph", "Snapshot", "Module", "IRI"],
+                &["Pattern", "Relationship"],
+            ],
             "subjects" => &[view, &["Pattern", "List", "IRI"]],
             "view" => &[&["Shape", "IRI"], &["Path"]],
             "edge" => &[&["IRI"]],

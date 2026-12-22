@@ -1,13 +1,21 @@
-// The program proposes a query. The browser owns the destination and the grant.
-// Match the whole string, including the limit, even after an editor change.
+// Authorize the compiled RDF edge, never construct a query in the browser.
 const endpoint = 'https://dbpedia.org/sparql'
 const format = 'application/sparql-results+json'
-const allowed = new Set(['Berlin', 'Paris', 'Tokyo'].map((city) =>
-  `SELECT DISTINCT ?country WHERE { <http://dbpedia.org/resource/${city}> <http://dbpedia.org/ontology/country> ?country } LIMIT 5`,
+const subjects = new Set(['Berlin', 'Paris', 'Tokyo'].map((city) =>
+  'http://dbpedia.org/resource/' + city,
 ))
 
-async function fetchCountries(query, signal) {
-  if (!allowed.has(query)) throw Error('Only the three published country queries are allowed.')
+function allowed(request) {
+  const { edge, limit, select } = request.payload ?? {}
+  return request.channel === endpoint && request.contract.dtype === 'String' &&
+    !request.contract.shape && limit === 5 && typeof select === 'string' &&
+    subjects.has(edge?.subject) && edge.predicate === 'http://dbpedia.org/ontology/country' &&
+    edge.variable === 'country'
+}
+
+async function fetchCountries(request, signal) {
+  if (!allowed(request)) throw Error('This pattern is outside the browser grant.')
+  const query = request.payload.select
   const url = new URL(endpoint)
   url.search = new URLSearchParams({ query, format })
   const response = await fetch(url, {
@@ -61,7 +69,7 @@ export function dbpedia(root, send, panel, result, meta) {
   function show({ checkpoint, action }) {
     const state = JSON.parse(checkpoint)
     const pending = state.pending
-    const query = (pending || state.receipts[0]?.request)?.payload
+    const query = (pending || state.receipts[0]?.request)?.payload?.select
     const box = document.createElement('section')
     box.id = 'dbpedia-live'
     root.replaceChildren(box)
@@ -80,14 +88,16 @@ export function dbpedia(root, send, panel, result, meta) {
       return
     }
     add('b', endpoint)
-    add('code', query, 'dbpedia-query')
+    if (query) {
+      const details = panel(box, 'Generated SPARQL', query)
+      details.querySelector('pre').id = 'dbpedia-query'
+    }
     if (!pending) {
       result.textContent = replay ? 'Replay verified' : 'Live reply'
       meta.textContent = (replay ? 'Recorded response · ' : 'HTTP 200 · ') + received
-      const record = state.result?.record
-      const countries = record?.countries
-      const lines = Array.isArray(countries) && countries.every((v) => typeof v?.iri === 'string')
-        ? countries.map((v) => v.iri).join('\n') || 'No bindings returned'
+      const rows = state.result?.rows
+      const lines = Array.isArray(rows)
+        ? rows.map((row) => row.map((term) => term.iri).join(' · ')).join('\n') || 'No bindings returned'
         : JSON.stringify(state.result, null, 2)
       add('strong', lines, 'dbpedia-result')
       panel(box, 'Raw SPARQL response', state.receipts[0].value)
@@ -95,13 +105,7 @@ export function dbpedia(root, send, panel, result, meta) {
       panel(box, 'Inspect checkpoint', checkpoint)
       return
     }
-    if (
-      state.receipts.length ||
-      pending.channel !== 'dbpedia' ||
-      pending.contract.dtype !== 'String' ||
-      pending.contract.shape ||
-      !allowed.has(query)
-    ) {
+    if (state.receipts.length || !allowed(pending)) {
       result.textContent = 'Request blocked'
       meta.textContent = state.receipts.length ? 'A second request is outside this example.' : 'No request sent.'
       add('p', 'Choose the original country query for Berlin, Paris or Tokyo. Reset restores Berlin.', 'dbpedia-error')
@@ -109,7 +113,7 @@ export function dbpedia(root, send, panel, result, meta) {
     }
     result.textContent = 'Ready to query'
     meta.textContent = 'No request sent.'
-    add('small', 'Send this query once to the public endpoint. DBpedia will see your IP address. Results can change or be incomplete.')
+    add('small', 'Look up the country for ' + pending.payload.edge.subject.split('/').pop() + ' once. DBpedia will see your IP address. Results can change or be incomplete.')
     const button = add('button', 'Query DBpedia', 'dbpedia-fetch')
     button.className = 'go'
     const error = add('small', '', 'dbpedia-error')
@@ -127,7 +131,7 @@ export function dbpedia(root, send, panel, result, meta) {
       result.textContent = 'Querying DBpedia…'
       meta.textContent = 'Waiting up to 30 seconds.'
       try {
-        const text = await fetchCountries(query, request.signal)
+        const text = await fetchCountries(pending, request.signal)
         if (controller !== request) return
         request.signal.throwIfAborted()
         reply = { query, text }
@@ -135,7 +139,7 @@ export function dbpedia(root, send, panel, result, meta) {
         send({
           action: 'resume',
           checkpoint,
-          permit: 'dbpedia',
+          permit: pending.channel,
           request: pending.id,
           value: JSON.stringify(text),
         })

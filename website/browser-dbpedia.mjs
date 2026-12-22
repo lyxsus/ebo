@@ -33,7 +33,7 @@ try {
   p.on('request', (req) => { if (remote(req.url())) requests.push(req) })
   p.on('pageerror', (err) => errors.push(err.message))
   const query = (city) =>
-    `SELECT DISTINCT ?country WHERE { <http://dbpedia.org/resource/${city}> <http://dbpedia.org/ontology/country> ?country } LIMIT 5`
+    `SELECT DISTINCT ?country WHERE { <http://dbpedia.org/resource/${city}> <http://dbpedia.org/ontology/country> ?country .  } LIMIT 5`
   const fetchButton = p.locator('#dbpedia-fetch')
   const result = p.locator('#dbpedia-result')
   const ready = async (city, count) => {
@@ -99,7 +99,7 @@ try {
   const original = await p.evaluate(() => window.catalog.demos['dbpedia/live.ebo'].source)
   await editor.focus()
   await editor.press('ControlOrMeta+a')
-  await p.keyboard.insertText(original.replace('LIMIT 5', 'LIMIT 6'))
+  await p.keyboard.insertText(original.replace('dbo::country', 'dbo::capital'))
   await p.click('#run')
   await p.waitForFunction(() => document.querySelector('#result').textContent === 'Request blocked')
   assert.equal(await fetchButton.count(), 0)

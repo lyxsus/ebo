@@ -4,12 +4,14 @@ Which country does DBpedia list for Berlin today? [Open the live query in the Pl
 
 ## Ask DBpedia from the browser
 
-1. Read the proposed `SELECT` under **Result**. Opening the program and choosing **Run** only prepare the request.
+1. Check the city under **Result**. Expand **Generated SPARQL** if you want to see the translation. Opening the program and choosing **Run** only prepare the request.
 2. Choose **Query DBpedia** to send it once to [the public endpoint](https://dbpedia.org/sparql). DBpedia sees the query and your IP address. The browser omits credentials and the referring URL.
 3. Compare the country IRI with **Raw SPARQL response**. Choose **Replay checkpoint** to recompute using the recorded reply without another request.
-4. Choose **Walkthrough → Apply edit and run** for Paris, or edit `city` to `"Tokyo"` and choose **Run**. Review the new query before sending it.
+4. Choose **Walkthrough → Apply edit and run** for Paris, or replace `dbr::Berlin` with `dbr::Tokyo` and choose **Run**. Review the new query before sending it.
 
-The [Ebo program](https://github.com/lyxsus/ebo/blob/main/examples/dbpedia/live.ebo) builds the SPARQL string and pauses at `observe("dbpedia", query)`. The browser allows only the three displayed city choices and sends the approved string directly to DBpedia over HTTPS. DBpedia evaluates the query. Ebo resumes with the response text, parses the bindings, checks their term kinds and reconstructs RDF identifiers.
+The [Ebo program](https://github.com/lyxsus/ebo/blob/main/examples/dbpedia/live.ebo) uses the same `pattern` and `match` as the saved graph below. The first argument to `match` is the endpoint IRI. The runtime compiles the pattern with the same translator as `ebo sparql translate`, adds a five-row limit and pauses the session for approval. DBpedia evaluates the generated query. Ebo decodes the reply into distinct RDF rows.
+
+The browser grants only one country edge for Berlin, Paris or Tokyo per approval. Other endpoints and predicates remain blocked. The runtime supports positive untyped patterns, projections, joins and unions with fully bound IRI outputs in this session path. The returned rows describe the bounded reply. They cannot establish completeness or recover DBpedia’s underlying proofs.
 
 Each request asks for up to five distinct country IRIs. The browser refuses redirects and replies over 32 KiB and stops waiting after 30 seconds. An empty response table means no bindings were returned. An endpoint error, browser restriction or timeout leaves the question unanswered. Retry later or try the offline example below. A live answer can change or be incomplete.
 

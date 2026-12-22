@@ -309,7 +309,21 @@ impl Engine<'_> {
                 }
             }
             "match" | "checkTypes" => {
-                let view = self.view_arg(env, &pos[0])?;
+                let source = self.eval(env, &pos[0])?;
+                if name == "match"
+                    && let Value::Iri(endpoint) = &source
+                {
+                    let Value::Pattern(plan) = self.eval(env, &pos[1])? else {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "P001",
+                            "endpoint match requires a pattern",
+                        ));
+                    };
+                    return self.remote_match(env, node, endpoint.as_str(), &plan);
+                }
+                let view = self.as_view(env, &pos[0], source)?;
                 let input = self.eval(env, &pos[1])?;
                 if let Value::Relationship(rel) = &input {
                     let rows = rel
@@ -400,8 +414,61 @@ impl Engine<'_> {
         }
     }
 
+    fn remote_match(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        endpoint: &str,
+        plan: &crate::algebra::Plan,
+    ) -> Result<Value> {
+        let bad = |s: &Self, msg: &str| s.error(env, node, "P001", msg);
+        if !endpoint.starts_with("https://") {
+            return Err(bad(self, "remote match requires an HTTPS endpoint"));
+        }
+        let select = plan.sparql().map_err(|e| bad(self, &e))?;
+        // Describe the actual operator for hosts that authorize only a
+        // single anchored edge. Ordinary observation records use a separate
+        // wire tag and cannot manufacture this compiler-generated envelope.
+        let mut payload = serde_json::json!({
+            "select": format!("{select} LIMIT {REMOTE_LIMIT}"),
+            "limit": REMOTE_LIMIT,
+        });
+        if let crate::algebra::Operation::Leaf { pattern, .. } = plan.op.as_ref()
+            && let [atom] = pattern.atoms()
+            && let ebo_core::Port::Constant(crate::Ground::Iri(subject)) = &atom.subject.value
+            && let ebo_core::Port::Slot(i) = atom.object.value
+            && plan.columns == [pattern.variables()[i].clone()]
+        {
+            payload["edge"] = serde_json::json!({
+                "subject":subject.as_str(), "predicate":atom.predicate.value.as_str(),
+                "variable":pattern.variables()[i].trim_start_matches('?')
+            });
+        }
+        let Value::String(text) = self.typed_request(
+            env,
+            node,
+            endpoint.into(),
+            super::session::Contract {
+                dtype: "String".into(),
+                shape: None,
+            },
+            payload,
+        )?
+        else {
+            return Err(bad(self, "expected SPARQL Results JSON"));
+        };
+        let rows = select_rows(plan, endpoint, &text).map_err(|e| bad(self, &e))?;
+        self.check_output(env, node, &rows)?;
+        Ok(Value::Rows(Rc::new(rows)))
+    }
+
     pub(super) fn view_arg(&mut self, env: &Env, node: &Node) -> Result<Rc<View>> {
-        match self.eval(env, node)? {
+        let source = self.eval(env, node)?;
+        self.as_view(env, node, source)
+    }
+
+    fn as_view(&mut self, env: &Env, node: &Node, source: Value) -> Result<Rc<View>> {
+        match source {
             Value::Snapshot(v) => Ok(v),
             Value::Module(id) => View::new(
                 self.resource_data(id)?,
@@ -669,4 +736,79 @@ impl Engine<'_> {
             key,
         })
     }
+}
+
+const REMOTE_LIMIT: usize = 5;
+
+/// A remote SELECT establishes membership only. Keep its endpoint and returned
+/// bindings as evidence, without inventing local assertions or hidden matches.
+fn select_rows(
+    plan: &crate::algebra::Plan,
+    endpoint: &str,
+    text: &str,
+) -> std::result::Result<crate::algebra::Rows, String> {
+    use crate::{
+        Ground,
+        algebra::{Rows, Step},
+    };
+    use std::sync::Arc;
+    if text.len() > 32768 {
+        return Err("SPARQL response exceeds 32 KiB".into());
+    }
+    let data: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let names: Vec<_> = plan
+        .columns
+        .iter()
+        .map(|s| s.trim_start_matches('?'))
+        .collect();
+    let vars = data["head"]["vars"]
+        .as_array()
+        .ok_or("missing SELECT columns")?;
+    if vars.len() != names.len()
+        || !names
+            .iter()
+            .all(|s| vars.iter().any(|v| v.as_str() == Some(*s)))
+    {
+        return Err("unexpected SELECT columns".into());
+    }
+    let bindings = data["results"]["bindings"]
+        .as_array()
+        .ok_or("missing SELECT bindings")?;
+    if bindings.len() > REMOTE_LIMIT {
+        return Err("too many SELECT bindings".into());
+    }
+    let mut rows = Rows::new(plan.columns.clone());
+    for binding in bindings {
+        if binding.as_object().map(|m| m.len()) != Some(names.len()) {
+            return Err("expected fully bound SELECT row".into());
+        }
+        let mut key = vec![];
+        for &name in &names {
+            let term = &binding[name];
+            if term["type"] != "uri" {
+                return Err("remote match currently requires IRI bindings".into());
+            }
+            let iri = oxrdf::NamedNode::new(term["value"].as_str().ok_or("missing IRI")?)
+                .map_err(|e| e.to_string())?;
+            key.push(Ground::Iri(Arc::new(iri)));
+        }
+        let step = Step::Body {
+            site: plan.label.clone(),
+            snapshot: endpoint.into(),
+            terms: plan
+                .columns
+                .iter()
+                .cloned()
+                .zip(key.iter().cloned())
+                .collect(),
+            paths: vec![],
+            derivations: vec![],
+            checks: vec![],
+            unproven: vec![],
+        };
+        rows.keys
+            .entry(key)
+            .or_insert_with(|| vec![vec![Rc::new(step)]]);
+    }
+    Ok(rows)
 }

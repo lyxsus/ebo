@@ -424,23 +424,33 @@ for (const edited of [false, true]) {
   const names = ['First', 'Second']
   const state = await conversation('dbpedia/live', [cityReply(names.map(iri))], edited)
   const city = edited ? 'Paris' : 'Berlin'
-  assert.deepEqual(state.result.record, {
-    city: { iri: iri(city).value },
-    countries: names.map((name) => ({ iri: iri(name).value })),
+  assert.deepEqual(state.result, {
+    columns: ['?country'],
+    rows: names.map((name) => [{ iri: iri(name).value }]),
   })
   const { channel, payload } = state.receipts[0].request
-  assert.equal(channel, 'dbpedia')
-  assert.equal(payload,
-    `SELECT DISTINCT ?country WHERE { <${iri(city).value}> <http://dbpedia.org/ontology/country> ?country } LIMIT 5`)
+  assert.equal(channel, 'https://dbpedia.org/sparql')
+  assert.equal(payload.edge.subject, iri(city).value)
+  assert.equal(payload.select,
+    `SELECT DISTINCT ?country WHERE { <${iri(city).value}> <http://dbpedia.org/ontology/country> ?country .  } LIMIT 5`)
 }
-assert.deepEqual((await conversation('dbpedia/live', [cityReply([])])).result.record.countries, [])
+assert.deepEqual((await conversation('dbpedia/live', [cityReply([])])).result.rows, [])
+assert.equal((await conversation('dbpedia/live', [cityReply([iri('A'), iri('A')])])).result.rows.length, 1)
 const liveDemo = demos['dbpedia/live.ebo']
+assert.doesNotMatch(liveDemo.source, /SELECT|observe\(|parseJson|LIMIT/)
+const other = await execute({
+  ...liveDemo,
+  source: liveDemo.source.replace('dbo::country', 'dbo::capital').replaceAll('?country', '?place'),
+})
+const compiled = JSON.parse(other.checkpoint).pending.payload
+assert.match(compiled.select, /SELECT DISTINCT \?place WHERE .*ontology\/capital>/)
+assert.equal(compiled.edge.variable, 'place')
 const waiting = await execute(liveDemo)
 const { pending } = JSON.parse(waiting.checkpoint)
 for (const text of [
   'bad JSON',
   cityReply([{ type: 'literal', value: 'Germany' }]),
-  cityReply([{ type: 'uri', value: 'https://example.org/foreign' }]),
+  cityReply([{ type: 'uri', value: 'bad IRI' }]),
   cityReply(Array(6).fill(iri('Extra'))),
 ]) {
   const bad = await execute({

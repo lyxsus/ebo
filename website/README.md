@@ -22,7 +22,7 @@ After building the site, run `node browser-catalog.mjs chromium` and `node brows
 
 ## Live DBpedia example
 
-`playground.html#dbpedia/live.ebo` starts an ordinary Ebo session. Its only network action requires a separate **Query DBpedia** click. The browser checks the complete query against three exact strings and sends a single credential-free GET to `https://dbpedia.org/sparql`. There is no server proxy. The response must be JSON, no larger than 32 KiB and arrive within 30 seconds. Editing, resetting or leaving the example cancels the pending browser fetch. Replay works from the recorded reply.
+`playground.html#dbpedia/live.ebo` starts an ordinary Ebo session. Its only network action requires a separate **Query DBpedia** click. The browser checks the compiler’s edge description against the allowed subjects, predicate, output and limit and sends a single credential-free GET to `https://dbpedia.org/sparql`. There is no server proxy. The response must be JSON, no larger than 32 KiB and arrive within 30 seconds. Editing, resetting or leaving the example cancels the pending browser fetch. Replay works from the recorded reply.
 
 The release suite uses synthetic replies offline. To contact DBpedia explicitly and compare the live results with the network response, run `node browser-dbpedia.mjs chromium` or `node browser-dbpedia.mjs webkit`. These checks expect Berlin and Paris to return Germany and France. They also simulate a blocked third request. Remote data, browser policy and endpoint availability can change independently of the local tests.
 

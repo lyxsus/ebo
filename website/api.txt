@@ -42,7 +42,7 @@ reverseDelta(delta) → Record | Exchange base and destination and recompute the
 applyDelta(base, delta) → Graph | Check the default graph base before selecting the destination snapshot. | scopes/directory
 load(path) → Graph | Read a graph or dataset from a project file. A relative path starts in the calling module’s directory. Loading a file enables no inference. | review
 snapshot(data) → Snapshot | Choose a fixed view of a graph. Use shapes: schema(module) to attach a policy. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch. | review
-match(view, pattern) → Rows | Match a pattern against a snapshot. Return distinct output rows and retain hidden bindings as witnesses. Use a resource or graph to query its default graph. | review
+match(view, pattern) → Rows | Match a pattern against a snapshot. Return distinct output rows and retain hidden bindings as witnesses. Use a resource or graph to query its default graph. In a session, an HTTPS endpoint IRI requests a bounded SPARQL translation with IRI outputs. | review
 project(input, …columns) → Pattern or Rows | Keep only the named columns of a pattern or result. Projecting before a join can let the sides use different witnesses. | queries/witnesses
 atLeast(pattern, minimum) → Pattern | Keep groups meeting a threshold. Both labels are required. Pass by: for the grouping column or list and distinct: for the column to count once per value. | queries/shortlist
 intersectAll(cases) → Rows | Keep keys present in every result. Supply a nonempty list of row sets with matching columns. Project first if you need agreement on keys alone. | queries/certain
