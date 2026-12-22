@@ -95,6 +95,53 @@ fn evaluate(
     }
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
+    if let [op, file, path, policy] = args.as_slice()
+        && op == "session"
+    {
+        use std::io::{BufRead, Write};
+        let check = match policy.as_str() {
+            "checked" => true,
+            "vm" => false,
+            _ => return Err("expected checked or vm".into()),
+        };
+        let p = link(path)?;
+        let mut vm = ebo_runtime::program::vm::Prepared::new(&p);
+        let mut output = std::io::stdout().lock();
+        let mut source = std::io::stdin().lock();
+        loop {
+            let mut line = Vec::new();
+            if source
+                .by_ref()
+                .take(65537)
+                .read_until(b'\n', &mut line)
+                .map_err(err)?
+                == 0
+            {
+                break;
+            }
+            if line.len() > 65536 {
+                return Err("session request exceeds 64 KiB".into());
+            }
+            let (base, fun, input): (String, String, Json) =
+                serde_json::from_slice(&line).map_err(err)?;
+            let (revision, text) = db::snapshot(file, &base).map_err(err)?;
+            let data = Data::new(format!("{file}@{revision}"), db::parse(&text).map_err(err)?);
+            let args = vec![Value::Graph(Rc::new(data)), decode(input)?];
+            let (actual, new_blocks) = vm.call(&fun, args.clone()).map_err(err)?;
+            let value = encode(actual)?;
+            if check && encode(offline_call(&p, &fun, args).map_err(err)?)? != value {
+                return Err("VM disagreement".into());
+            }
+            writeln!(
+                output,
+                "{}",
+                json!({"revision":revision,"value":value,"newBlocks":new_blocks,"checked":check})
+            )
+            .map_err(err)?;
+            output.flush().map_err(err)?;
+        }
+        return Ok(true);
+    }
     if let [op, file, start, limit, idle, path, f, initial] = args.as_slice()
         && op == "follow"
     {

@@ -26,3 +26,5 @@ pub routes() = [
 pub occupied(data, request) = size(data, held).
 
 pub monitor(data, revision, total) = (state: total + occupied(data, revision), value: reorder(data, revision)).
+
+pub shortfall(data, target) = target - available(data, target).

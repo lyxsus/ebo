@@ -697,3 +697,54 @@ fn follow_resume() {
     assert_eq!(all.lines().last(), follow("2").lines().next());
     assert!(all.contains(r#""state":1"#));
 }
+
+#[test]
+fn resident_blocks() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("db");
+    let db = file.to_str().unwrap();
+    run(
+        &["db", "commit", db, "0", "integration/general/stock.ebo"],
+        true,
+    );
+    for policy in ["vm", "checked"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .args([
+                "dataset",
+                "session",
+                db,
+                "integration/general/reservations.ebo",
+                policy,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(
+                br#"["1","shortfall",4]
+["head","shortfall",6]
+"#,
+            )
+            .unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert!(o.status.success());
+        let rows: Vec<serde_json::Value> = std::str::from_utf8(&o.stdout)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(rows[0]["value"], 3);
+        assert_eq!(rows[1]["value"], 5);
+        assert_eq!(rows[1]["checked"], policy == "checked");
+        assert_eq!(rows[1]["newBlocks"], 0);
+    }
+}

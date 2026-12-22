@@ -316,3 +316,14 @@ The function sees only matching quads across graphs. Use s, p, o or g with the e
 ## Following committed changes
 
 Run `ebo dataset follow stock.db 1 10 5000 integration/general/reservations.ebo monitor 0`. The linked handler receives a snapshot, revision and previous JSON state. This example counts occupied observations across up to ten revisions, waiting five seconds for each next revision. Return `(state: next, value: output)` and optionally `stop: true`. Each flushed line includes the next cursor and state. Save both together and resume with the same database history and module. A slow pipe applies backpressure. After interruption replay from the last saved line. Concurrent file access can require retry. Use idempotent downstream handling.
+
+## Keeping bytecode resident
+
+Run `ebo dataset session stock.db integration/general/reservations.ebo checked` and send one JSON array per line.
+
+```json
+["1","shortfall",4]
+["head","shortfall",6]
+```
+
+Each request supplies a revision string, public handler and argument. The host links once, reads a fresh snapshot and returns the revision, value, count of newly compiled blocks and comparison status. Use `vm` instead of `checked` to skip the independent evaluation. Both are read-only. Close stdin to unload the program. Errors terminate the session. Each line including its terminator must fit in 64 KiB.
