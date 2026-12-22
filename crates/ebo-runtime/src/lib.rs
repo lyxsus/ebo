@@ -175,3 +175,28 @@ impl Observation {
 
 #[cfg(feature = "decoder-profile")]
 pub mod decoder_profile;
+
+/// One ordinary positional group with a leading type witness and a direct occurrence.
+fn inferred_parameter(
+    program: &ebo_modules::Program,
+    b: &ebo_modules::Binding,
+    supplied: usize,
+) -> Option<String> {
+    let mut groups = b
+        .statement
+        .children()
+        .filter(|n| n.kind() == ebo_syntax::Kind::Parameters);
+    let group = groups.next()?;
+    if groups.next().is_some() || supplied == 0 || group.children().count() != supplied + 1 {
+        return None;
+    }
+    let mut params = group.children();
+    let first = params.next()?;
+    let name = first.first_token()?.text().to_owned();
+    let ty = first.first_child()?.first_child()?;
+    let arg = params.next()?.first_child()?.first_child()?;
+    (program.native(b.owner, &ty).as_deref() == Some("Type")
+        && arg.kind() == ebo_syntax::Kind::Reference
+        && arg.text() == name.as_str())
+    .then_some(name)
+}

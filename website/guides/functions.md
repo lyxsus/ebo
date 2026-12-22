@@ -52,3 +52,9 @@ dimensions = shapeOf(row).
 Compare `one` and the first number in `values`. Both are `16777216.0`. Just above 16,777,216, consecutive representable Float32 numbers are two integers apart. Both calls round the input the same way. Only `row` has a tensor shape, `[2]`.
 
 Change `n` to `16777218`. That number is representable, so both results keep it. For a case where rounding changes a prediction, [merge two attention pools](playground.html#neural/rounding.ebo).
+
+## Infer a leading type argument
+
+The [funds example](https://github.com/lyxsus/ebo/blob/main/integration/platform/m44.ebo) declares `choose(T: Type, a: T, b: T, left: Bool): T`. Run `ebo apply integration/platform/m44.ebo choose '[2,4,false]'` to get 4. Passing a string for the second choice fails even when the first branch wins.
+
+In a single positional group the first value must have the leading type variable as its direct annotation. Ebo evaluates it once. Scalars, IRIs, graphs, bytes, tuples and records with inferable fields can supply the type. The checker compares known scalar arguments and the evaluator enforces the resulting contract. Named calls, unresolved values and more complex generic relationships require explicit type arguments. An IRI alone cannot establish Person membership. Use graph-scoped checks for that.

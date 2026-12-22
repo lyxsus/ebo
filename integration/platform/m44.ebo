@@ -1,0 +1,13 @@
+...std::prelude.
+:: = <urn:funds:>.
+pub choose(T: Type, a: T, b: T, left: Bool): T = if(left, a, b).
+pub identity(T: Type, value: T): T = value.
+pub amount(n: Int) = {
+    Outcome = (Accepted: Int, Rejected: String).
+    if(n > 0, variant(Outcome, "Accepted", n), variant(Outcome, "Rejected", "positive amount required"))
+}.
+pub test_explicit() = identity(Int, 4) == 4.
+pub test_infer() = choose(2, 4, false) == 4.
+pub test_record() = identity((account: ::ada, cents: 25))::cents == 25.
+pub test_iri() = choose(::ada, ::bo, true) == ::ada.
+pub test_guard() = amount(0)::tag == "Rejected".

@@ -277,6 +277,11 @@ impl Checker<'_> {
                 }
             }
         }
+        let implicit = named
+            .is_empty()
+            .then(|| crate::inferred_parameter(self.program, b, ordered.len()))
+            .flatten();
+        let params = &params[usize::from(implicit.is_some())..];
         if named.is_empty() && params.len() != ordered.len() || params.len() < ordered.len() {
             self.diagnostic(
                 m,
@@ -301,6 +306,14 @@ impl Checker<'_> {
         }
         let mut earlier = Params::new();
         let mut concrete = BTreeMap::new();
+        if let Some(t) = implicit {
+            let (owner, node) = &ordered[0];
+            let sort = self.kind(*owner, node, args);
+            if matches!(sort, "Int" | "Bool" | "String" | "Graph" | "IRI" | "Bytes") {
+                concrete.insert(t.clone(), sort);
+            }
+            earlier.insert(t, UNKNOWN);
+        }
         for (i, param) in params.iter().enumerate() {
             let Some((caller, value)) = ordered.get(i).or_else(|| named.get(param.text())) else {
                 self.diagnostic(m, n, "P001", format!("missing argument {}", param.text()));

@@ -309,9 +309,15 @@ impl Engine<'_> {
             .filter(|n| n.kind() == Kind::Parameters)
             .skip(group);
         let params = groups.next().unwrap();
+        let implicit = args
+            .named
+            .is_empty()
+            .then(|| crate::inferred_parameter(self.program, b, args.positional.len()))
+            .flatten();
+        let skip = usize::from(implicit.is_some());
         let args_by_name;
         let ordered = if args.named.is_empty() {
-            self.signature(env, node, args, params.children().count(), &[])?;
+            self.signature(env, node, args, params.children().count() - skip, &[])?;
             &args.positional
         } else {
             let mut named = args.named.clone();
@@ -341,13 +347,22 @@ impl Engine<'_> {
             args_by_name = ordered;
             &args_by_name
         };
-        for (i, (param, arg)) in params.children().zip(ordered).enumerate() {
+        for (i, (param, arg)) in params.children().skip(skip).zip(ordered).enumerate() {
             let token = param.first_token().unwrap();
             let annotation = param.first_child();
             let mut value = match &ready {
                 Some(values) => values[i].clone(),
+                None if i == 0 && implicit.is_some() => self.eval(env, arg)?,
                 None => self.argument(env, arg, &frame, annotation.as_ref())?,
             };
+            if i == 0
+                && let Some(name) = &implicit
+            {
+                let ty = infer_type(&value).ok_or_else(|| {
+                    self.error(env, arg, "T003", "supply an explicit type for this value")
+                })?;
+                frame.locals.insert(name.clone(), Value::Type(ty));
+            }
             if let Some(ann) = annotation {
                 self.enforce(&frame, &ann, &mut value, token.text())
                     .map_err(|mut e| {
@@ -744,4 +759,28 @@ impl Engine<'_> {
         }
         Ok((head, args))
     }
+}
+
+fn infer_type(v: &Value) -> Option<crate::types::Type> {
+    use crate::types::Type;
+    Some(match v {
+        Value::Bool(_) => Type::Primitive("Bool"),
+        Value::Integer(_) => Type::Primitive("Int"),
+        Value::String(_) => Type::Primitive("String"),
+        Value::Iri(_) => Type::Primitive("IRI"),
+        Value::Graph(_) => Type::Primitive("Graph"),
+        Value::Bytes(_) => Type::Primitive("Bytes"),
+        Value::Tuple(xs) => Type::Tuple(
+            xs.iter()
+                .map(infer_type)
+                .collect::<Option<Vec<_>>>()?
+                .into(),
+        ),
+        Value::Record(xs) => Type::Product(Rc::new(
+            xs.iter()
+                .map(|(k, v)| Some((k.clone(), infer_type(v)?)))
+                .collect::<Option<_>>()?,
+        )),
+        _ => return None,
+    })
 }

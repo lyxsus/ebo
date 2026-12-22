@@ -37,3 +37,11 @@ fn directory() {
         assert!(log.contains(msg), "{log}");
     }
 }
+
+#[test]
+fn inference() {
+    let file = "integration/platform/m44.ebo";
+    assert!(run(&["test", file], true).contains("5/5"));
+    let log = run(&["apply", file, "choose", r#"[1,"no",true]"#], false);
+    assert!(log.contains("Int"), "{log}");
+}
