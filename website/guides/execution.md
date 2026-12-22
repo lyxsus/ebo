@@ -111,6 +111,18 @@ ebo db show library.db 1
 
 A redb transaction stores the source bytes and updates four ordered indexes. Find takes an exact RDF term under `s`, `p`, `o` or `g` and streams current quads as JSON arrays. Use `DEFAULT` for the default graph. Show accepts a revision number or `head` and preserves comments and empty graphs. Blank labels are snapshot-local. Commit scans the current index and the new dataset, writing only changed entries. Historical queries reparse the source. Each process opens the database exclusively. Indexed keys have a 64 KiB limit.
 
+### Atomic RDF patches and recovery
+
+```sh
+ebo db patch library.db 1 integration/platform/return.ebo integration/platform/checkout.ebo
+ebo db find library.db p '<urn:library:borrows>' 1
+ebo db restore library.db 2 1
+```
+
+Patch takes a checked base, a deletion dataset and an insertion dataset. Use `-` for either empty side. The example transfers a loan and adds a provenance statement in twelve index probes. Missing deletions, overlap and stale bases abort the transaction. A separate file cannot identify existing blank nodes for deletion. Use a full replacement for those changes.
+
+Patched revisions keep the two deltas. Historical lookup and show reconstruct from the preceding full snapshot, preserving empty named graphs. Restore commits a new full snapshot and retains all previous revisions.
+
 ## Query a pinned RDF snapshot
 
 Use the library from the database example. The Ebo function returns SPARQL text. A `VALUES` clause deliberately produces two rows for one borrower. The engine keeps both.

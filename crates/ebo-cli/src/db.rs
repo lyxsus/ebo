@@ -19,10 +19,35 @@ pub fn snapshot(file: &str, revision: &str) -> R<(u64, String)> {
     } else {
         revision.parse()?
     };
-    Ok((rev, t.get(rev)?.ok_or("unknown revision")?.value().into()))
+    let mut cursor = rev;
+    let mut edits = vec![];
+    let base = loop {
+        let row = t.get(cursor)?.ok_or("unknown revision")?;
+        if let Some(delta) = row.value().strip_prefix("\0patch:") {
+            edits.push(serde_json::from_str::<[String; 2]>(delta)?);
+            cursor = cursor.checked_sub(1).ok_or("invalid history")?;
+        } else {
+            break row.value().to_owned();
+        }
+    };
+    if edits.is_empty() {
+        return Ok((rev, base));
+    }
+    let mut data = parse(&base)?;
+    for [del, add] in edits.into_iter().rev() {
+        let remove = parse(&del)?;
+        for (name, graph) in remove.graphs() {
+            if graph.triples().len() > 0 {
+                data = data
+                    .difference_at(name, &remove.select(name).unwrap())
+                    .ok_or("missing graph")?;
+            }
+        }
+        data = data.merge(&parse(&add)?);
+    }
+    Ok((rev, data.to_ebo()))
 }
-fn commit(file: &str, base: u64, source: String) -> R<()> {
-    let data = parse(&source)?;
+fn keys(data: &Dataset) -> R<BTreeSet<String>> {
     let mut wanted = BTreeSet::new();
     for (g, graph) in data.graphs() {
         for t in graph.triples() {
@@ -42,6 +67,54 @@ fn commit(file: &str, base: u64, source: String) -> R<()> {
             }
         }
     }
+    Ok(wanted)
+}
+fn patch(file: &str, base: u64, del: String, add: String) -> R<()> {
+    let remove = parse(&del)?;
+    if remove.blank_count() != 0 {
+        return Err("cannot delete by external blank label".into());
+    }
+    let minus = keys(&remove)?;
+    let plus = keys(&parse(&add)?)?;
+    if !minus.is_disjoint(&plus) {
+        return Err("overlapping delete and insert".into());
+    }
+    let db = Database::open(file)?;
+    let tx = db.begin_write()?;
+    let next = base.checked_add(1).ok_or("revision overflow")?;
+    let mut added = 0;
+    {
+        let mut history = tx.open_table(SOURCES)?;
+        if history.last()?.ok_or("empty database")?.0.value() != base {
+            return Err("stale revision".into());
+        }
+        let mut index = tx.open_table(QUADS)?;
+        for key in &minus {
+            if index.remove(key.as_str())?.is_none() {
+                return Err("missing deletion, patch rolled back".into());
+            }
+        }
+        for key in &plus {
+            if index.insert(key.as_str(), ())?.is_none() {
+                added += 1;
+            }
+        }
+        let delta = format!("\0patch:{}", serde_json::to_string(&[del, add])?);
+        history.insert(next, delta.as_str())?;
+    }
+    tx.commit()?;
+    println!(
+        "{}",
+        json!({"revision":next,"removed":minus.len()/4,"added":added/4,"indexProbes":plus.len()+minus.len()})
+    );
+    Ok(())
+}
+pub fn commit(file: &str, base: u64, source: String) -> R<()> {
+    if source.starts_with("\0patch:") {
+        return Err("invalid source".into());
+    }
+    let data = parse(&source)?;
+    let mut wanted = keys(&data)?;
     let db = if base == 0 {
         Database::create(file)?
     } else {
@@ -79,6 +152,40 @@ fn commit(file: &str, base: u64, source: String) -> R<()> {
 }
 fn command(args: &[String]) -> R<()> {
     match args {
+        [op, file, base, del, add] if op == "patch" => {
+            let read = |s: &str| {
+                if s == "-" {
+                    Ok(String::new())
+                } else {
+                    fs::read_to_string(s)
+                }
+            };
+            patch(file, base.parse()?, read(del)?, read(add)?)?
+        }
+        [op, file, base, rev] if op == "restore" => {
+            commit(file, base.parse()?, snapshot(file, rev)?.1)?
+        }
+        [op, file, axis, value, rev] if op == "find" => {
+            let i = ["s", "p", "o", "g"]
+                .iter()
+                .position(|a| *a == axis)
+                .ok_or("expected s p o or g")?;
+            let (_, source) = snapshot(file, rev)?;
+            for (g, graph) in parse(&source)?.graphs() {
+                for t in graph.triples() {
+                    let row = [
+                        t.subject.to_string(),
+                        t.predicate.to_string(),
+                        t.object.to_string(),
+                        g.to_string(),
+                    ];
+                    if row[i] == *value {
+                        println!("{}", serde_json::to_string(&row)?);
+                    }
+                }
+            }
+        }
+
         [op, file, base, src] if op == "commit" => {
             commit(file, base.parse()?, fs::read_to_string(src)?)?
         }

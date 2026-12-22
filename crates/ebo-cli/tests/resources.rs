@@ -285,3 +285,27 @@ pub observe(s) = true."#,
     assert!(report.contains("\"classes\":[0,0]") && report.contains("fallback"));
     run(&["synthesize", file, "cpu", "[\"urn:wrong\"]"], false);
 }
+
+#[test]
+fn delta_history() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("db");
+    let f = path.to_str().unwrap();
+    let old = "integration/platform/return.ebo";
+    let new = "integration/platform/checkout.ebo";
+    run(
+        &["db", "commit", f, "0", "integration/platform/m49.ebo"],
+        true,
+    );
+    assert!(run(&["db", "patch", f, "1", old, new], true).contains("\"indexProbes\":12"));
+    run(
+        &["db", "patch", f, "2", "integration/platform/m49.ebo", "-"],
+        false,
+    );
+    assert!(run(&["db", "find", f, "p", "<urn:library:borrows>"], true).contains(":bo>"));
+    assert!(run(&["db", "find", f, "p", "<urn:library:borrows>", "1"], true).contains(":ada>"));
+    run(&["db", "patch", f, "2", new, old], true);
+    run(&["db", "restore", f, "3", "2"], true);
+    assert!(run(&["db", "show", f, "head"], true).contains("pending"));
+    assert!(run(&["db", "find", f, "p", "<urn:library:borrows>"], true).contains(":bo>"));
+}
