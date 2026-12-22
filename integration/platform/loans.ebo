@@ -1,0 +1,4 @@
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:library:>.
+pub query() = pattern(?reader, ?title) { ?reader borrows ?book. ?book title ?title. }.

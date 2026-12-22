@@ -136,6 +136,18 @@ In another terminal run `ebo sparql client http://127.0.0.1:8080/sparql integrat
 
 Local `query` accepts a plain query file or an Ebo `query()` entry. Append an exact endpoint URL for each permitted SERVICE target. The server has no such grants. Federated requests can share query terms with the named endpoints. Oxigraph translates queries over an in-memory copy of the selected revision. Keep RDF term identity and result multiplicity separate when consuming rows.
 
+### Translate patterns and commit SPARQL updates
+
+```sh
+ebo sparql translate integration/platform/loans.ebo
+ebo sparql update library.db 3 integration/platform/transfer.ru
+ebo sparql query library.db 4 integration/platform/loans.ebo
+```
+
+These commands follow the restore example. Positive untyped patterns, joins, projections and unions use SELECT DISTINCT at each boundary. Raw SELECT retains bags. The client also accepts N-Triples graph results. `ebo sparql import DB BASE FILE.ttl` replaces a snapshot using the RDF format indicated by its extension. Imports and updates materialize Oxigraph terms, which can normalize typed literals. Keep the original source revision for lexical evidence.
+
+For trusted local writers append `--updates TOKEN_FILE` to serve. Supply a private random token of at least 32 characters. POST `application/sparql-update` with a matching Bearer token and `If-Match: "1"` for revision one. The server validates the candidate dataset and commits against the pinned base before switching snapshots. Failed and stale requests leave the previous view in place. Reads remain accessible to local clients.
+
 ## Read a catalog through typed providers
 
 The program requests a logical key. The host selects one provider and one exact target. A different request fails before access. The two headings in the local fixture are Transactions and Inference.

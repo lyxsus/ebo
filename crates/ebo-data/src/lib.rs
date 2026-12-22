@@ -173,6 +173,26 @@ impl Dataset {
         Some(out)
     }
 
+    /// Assemble a dataset from one scoped RDF import, retaining empty graphs.
+    pub fn from_quads(
+        names: impl IntoIterator<Item = GraphName>,
+        quads: impl IntoIterator<Item = oxrdf::Quad>,
+    ) -> Self {
+        let mut data = Self::default();
+        for g in names {
+            data.graphs.entry(g).or_default();
+        }
+        for q in quads {
+            data.graphs
+                .entry(q.graph_name)
+                .or_default()
+                .assertions
+                .entry(Triple::new(q.subject, q.predicate, q.object))
+                .or_default();
+        }
+        data.recount_blanks();
+        data
+    }
     /// Construct one default graph from already scoped RDF terms. No source
     /// ranges are invented for assertions supplied by a host or a Turtle reader.
     pub fn from_triples(triples: impl IntoIterator<Item = Triple>) -> Self {

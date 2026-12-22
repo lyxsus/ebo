@@ -70,8 +70,11 @@ fn federation() {
         &["db", "commit", f, "0", "integration/platform/m49.ebo"],
         true,
     );
+    let token = d.path().join("token");
+    std::fs::write(&token, "x".repeat(32)).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
-        .args(["sparql", "serve", f, "1", "0"])
+        .args(["sparql", "serve", f, "1", "0", "--updates"])
+        .arg(token)
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -88,6 +91,20 @@ fn federation() {
         .unwrap()
         .unwrap();
     let _guard = Guard(child);
+    let change = |key: &str| match ureq::post(&url)
+        .set("Authorization", &format!("Bearer {key}"))
+        .set("Content-Type", "application/sparql-update")
+        .set("If-Match", "\"1\"")
+        .send_string("INSERT DATA { <urn:x> <urn:y> <urn:z> }")
+    {
+        Ok(r) => r.status(),
+        Err(ureq::Error::Status(s, _)) => s,
+        Err(e) => panic!("{e}"),
+    };
+    assert_eq!(change("wrong"), 403);
+    assert_eq!(change(&"x".repeat(32)), 204);
+    assert_eq!(change(&"x".repeat(32)), 412);
+    assert!(run(&["db", "find", f, "s", "<urn:x>"], true).contains("urn:z"));
     assert_eq!(
         run(
             &["sparql", "client", &url, "integration/platform/m50.ebo"],
@@ -308,4 +325,28 @@ fn delta_history() {
     run(&["db", "restore", f, "3", "2"], true);
     assert!(run(&["db", "show", f, "head"], true).contains("pending"));
     assert!(run(&["db", "find", f, "p", "<urn:library:borrows>"], true).contains(":bo>"));
+}
+
+#[test]
+fn update_and_translate() {
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("db");
+    let f = db.to_str().unwrap();
+    let ttl = d.path().join("loans.ttl");
+    std::fs::write(&ttl,"@prefix lib: <urn:library:> . lib:ada lib:borrows lib:paper . lib:paper lib:title \"Transactions\" .").unwrap();
+    let q = "integration/platform/loans.ebo";
+    assert!(run(&["sparql", "translate", q], true).contains("SELECT DISTINCT"));
+    run(&["sparql", "import", f, "0", ttl.to_str().unwrap()], true);
+    let u = [
+        "sparql",
+        "update",
+        f,
+        "1",
+        "integration/platform/transfer.ru",
+    ];
+    run(&u, true);
+    run(&u, false);
+    for (rev, reader) in [("1", "urn:library:ada"), ("2", "urn:library:bo")] {
+        assert!(run(&["sparql", "query", f, rev, q], true).contains(reader));
+    }
 }

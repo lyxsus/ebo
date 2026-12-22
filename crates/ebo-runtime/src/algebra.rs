@@ -188,6 +188,52 @@ fn schema(op: Operator, left: &[String], right: &[String]) -> Result<Vec<String>
 }
 
 impl Plan {
+    /// Translate set-valued membership. Keep private variables below each projection.
+    pub fn sparql(&self) -> Result<String, String> {
+        use ebo_core::Port;
+        let var = |s: &str| format!("?{}", s.trim_start_matches('?'));
+        let cols = self
+            .columns
+            .iter()
+            .map(|s| var(s))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if cols.is_empty() {
+            return Err("expected a visible column".into());
+        }
+        let body = match self.op.as_ref() {
+            Operation::Leaf {
+                pattern, contracts, ..
+            } if contracts.is_empty() => {
+                let term = |x: &Port| match x {
+                    Port::Slot(i) => Ok(var(&pattern.variables()[*i])),
+                    Port::Constant(Ground::Iri(i)) => Ok(i.to_string()),
+                    Port::Constant(Ground::Other(s)) if !s.starts_with("_:") => Ok(s.to_string()),
+                    _ => Err("cannot translate scoped blank identity"),
+                };
+                let mut out = String::new();
+                for a in pattern.atoms() {
+                    out += &format!(
+                        "{} {} {} . ",
+                        term(&a.subject.value)?,
+                        a.predicate.value,
+                        term(&a.object.value)?
+                    );
+                }
+                out
+            }
+            Operation::Project(input, _) => format!("{{ {} }}", input.sparql()?),
+            Operation::Combine(op @ (Operator::Join | Operator::Union), a, b) => format!(
+                "{{ {} }} {} {{ {} }}",
+                a.sparql()?,
+                if *op == Operator::Union { "UNION" } else { "" },
+                b.sparql()?
+            ),
+            _ => return Err("SPARQL translation requires positive untyped membership".into()),
+        };
+        Ok(format!("SELECT DISTINCT {cols} WHERE {{ {body} }}"))
+    }
+
     pub fn leaf(pattern: Pattern, site: String) -> Self {
         let contracts = pattern
             .columns()
