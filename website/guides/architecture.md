@@ -26,3 +26,11 @@ Open [the reviewer example](playground.html#review). Remove `logic` from b1 in *
 ## Where the newer pieces fit
 
 [Binary values](binary.html) give numerical data a shape and a byte interpretation. [Skills](skills.html) bundle a small executable contract and its evidence. [Representation discovery](packing.html) can replace a finite controller with packed tables, subject to replay. [Transformer programs](transformers.html) use dense tensors with a separate checkpoint host. The numerical and exact paths need different checks.
+
+## Profile integer expressions
+
+```sh
+ebo profile integration/general/cost.ebo quote '[[3,2],[10,4]]'
+```
+
+[The quote function](https://github.com/lyxsus/ebo/blob/main/integration/general/cost.ebo) repeats a subtotal. The register backend shares identical pure instructions and folds constant arithmetic. Each input row is checked independently against the original evaluator. Unsupported expressions follow the evaluator path. Integers outside signed 64-bit range stop execution. `executionNs` measures register execution only, excluding linking, lowering, I/O and reference checks. The instruction list is diagnostic data, separate from the proof-checked scalar compiler.

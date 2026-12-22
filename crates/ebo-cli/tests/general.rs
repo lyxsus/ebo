@@ -74,3 +74,15 @@ fn ordered_stream() {
         assert_eq!(out.stdout, b"250\n225\n375\n");
     }
 }
+#[test]
+fn register_profile() {
+    let p = "integration/general/cost.ebo";
+    let out = run(&["profile", p, "quote", "[[3,2],[10,4]]"], true);
+    let j: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(j["values"], serde_json::json!([36, 240]));
+    assert_eq!(j["backend"], "register");
+    assert_eq!(j["folded"], 1);
+    assert!(j["shared"].as_u64().unwrap() > 0);
+    assert!(run(&["profile", p, "clamp", "[[-1]]"], true).contains("reference"));
+    run(&["profile", p, "quote", "[[9223372036854775807,2]]"], false);
+}

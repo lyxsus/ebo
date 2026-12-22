@@ -1,0 +1,3 @@
+...std::prelude.
+pub quote(units, price) = (units * price) * (2 + 3) + (units * price).
+pub clamp(n) = if(n < 0, 0, n).
