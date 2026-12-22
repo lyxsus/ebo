@@ -44,7 +44,7 @@ least(step) → fixed point | Start from the empty set and apply a supported mon
 # Reduction and solving | solving
 reduce(expression, …bindings) → value or residual | Supply known values by name and simplify. Use price: 7 to fill ?price. Unbound inputs can remain visible. | math/reduction
 substitute(expression, …bindings) → expression | Replace free slots simultaneously without capturing names bound inside the expression. Use this to rewire an open calculation. | math/binders
-solve(goal) → solution report | Find satisfying bindings in the supported domain. Read the status before using the answers. A search that ran out of budget can leave a residual. | math/constraints
+solve(goal) / solve(A, b) → report or tensor | With two arguments solve a square full-rank numerical system. With one argument use exact constraints. Find satisfying bindings in the supported domain. Read the status before using the answers. A search that ran out of budget can leave a residual. | math/constraints
 witness(goal) → search report | Request one satisfying assignment. Finding one is cheaper in some searches and establishes no uniqueness. | math/search
 GF(prime) → field | Select arithmetic modulo a supported prime. For example, twice 3 is 1 in GF(5). | math/domains
 exists(domain, predicate) → expression | Bind one variable in an existential proposition. A free slot outside the binder stays distinct. | math/binders
@@ -245,3 +245,18 @@ split(stream, key) → stream | Derive a repeatable substream for one key. | tra
 normal(stream, axes) → Tensor | Draw normal samples addressed by their coordinates. | training/keys
 shuffle(stream, items) → List | Permute items reproducibly with a fixed stream. | roster
 bernoulli(stream, probability, axes) → Tensor | Draw a mask of zeroes and ones at the given success probability. | roster
+
+# Numerical linear algebra | numerical
+leastSquares(A, b) → tensor | Minimize residual error, choosing the shortest solution in the retained subspace. | training/solve
+solveReport(A, b) → report | Inspect numerical rank, cutoff, conditioning, uniqueness and residuals. | training/solve
+rank(A) → Int | Count singular values above the relative cutoff. | training/solve
+pinv(A) → tensor | Compute a pseudoinverse with weak directions below the cutoff removed. | training/solve
+qr(A) → factors | Return a thin orthogonal factor and upper trapezoidal factor. | factors
+svd(A) → factors | Get U, descending singular values and transposed right singular vectors. | training/solve
+cholesky(A) → tensor | Factor a symmetric positive definite matrix into a lower triangular matrix and its transpose. | training/solve
+eigen(A) → factors | Return ascending eigenvalues and eigenvectors for a real symmetric matrix. | training/solve
+diag(vector) → tensor | Place a vector on the diagonal of a matrix. | training/solve
+norm(A) → number | Measure the square root of the sum of squared entries. | training/solve
+square(A) → tensor | Square each real entry. | factors
+zerosLike(A) → tensor | Fill a matching array with zeroes. | factors
+onesLike(A) → tensor | Fill a matching array with ones. | factors

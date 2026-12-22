@@ -1,4 +1,4 @@
-export function sessions(root, send, panel, result, meta) {
+export function sessions(root, send, panel, result, meta, inspect) {
   const history = []
   let selected = -1
   function reset() {
@@ -9,11 +9,22 @@ export function sessions(root, send, panel, result, meta) {
   function show(response) {
     if (response.action !== 'replay') {
       const parent = response.action === 'start' ? null : selected
-      selected = history.push({ raw: response.checkpoint, parent }) - 1
+      const state = JSON.parse(response.checkpoint)
+      const last = state.receipts.at(-1)
+      const preview = (value) => {
+        const text = JSON.stringify(value)
+        return text.length > 42 ? text.slice(0, 39) + '…' : text
+      }
+      const via = last ? last.request.channel + ' ← ' + preview(last.value) : 'Start'
+      const outcome = state.pending
+        ? 'Waiting for ' + state.pending.channel
+        : state.target + ' = ' + preview(state.result)
+      selected = history.push({ raw: response.checkpoint, parent, via, outcome }) - 1
     }
     draw(response.action === 'replay')
   }
-  function draw(verified = false) {
+  function draw(verified = false, focus = false) {
+    const open = root.querySelector('details')?.open
     root.replaceChildren()
     const { raw } = history[selected]
     const state = JSON.parse(raw)
@@ -26,26 +37,43 @@ export function sessions(root, send, panel, result, meta) {
       root.append(el)
       return el
     }
-    const list = add('select', '')
-    list.setAttribute('aria-label', 'Checkpoint')
-    history.forEach(({ raw, parent }, i) => {
-      const s = JSON.parse(raw)
-      list.add(
-        new Option(
-          '#' +
-            (i + 1) +
-            (parent === null ? ' · Start' : ' from #' + (parent + 1)) +
-            ' · ' +
-            (s.pending?.channel ?? 'Complete'),
-          i,
-        ),
-      )
+    add('b', 'Session history')
+    const tree = add('ul', '')
+    tree.className = 'history'
+    tree.setAttribute('aria-label', 'Session checkpoints')
+    const children = new Map()
+    const path = new Set()
+    for (let i = selected; i !== null; i = history[i].parent) path.add(i)
+    let active
+    history.forEach(({ parent, via, outcome }, i) => {
+      const item = document.createElement('li')
+      if (path.has(i)) item.className = 'on-path'
+      const node = document.createElement('button')
+      node.dataset.checkpoint = i + 1
+      const number = document.createElement('span')
+      number.textContent = '#' + (i + 1)
+      const title = document.createElement('span')
+      title.textContent = via
+      const detail = document.createElement('span')
+      detail.textContent = outcome
+      node.append(number, title, detail)
+      if (i === selected) {
+        node.setAttribute('aria-current', 'step')
+        active = node
+      }
+      node.onclick = () => {
+        if (selected === i) return
+        selected = i
+        inspect.replaceChildren()
+        draw(false, true)
+      }
+      const branch = document.createElement('ul')
+      children.set(i, branch)
+      item.append(node, branch)
+      const container = parent === null ? tree : children.get(parent)
+      container.append(item)
     })
-    list.selectedIndex = selected
-    list.onchange = () => {
-      selected = list.selectedIndex
-      draw()
-    }
+    add('b', 'Checkpoint #' + (selected + 1))
     for (const { request, value } of state.receipts)
       add('code', request.channel + ' ← ' + JSON.stringify(value))
     if (q) {
@@ -107,7 +135,13 @@ export function sessions(root, send, panel, result, meta) {
         })
     } else add('strong', state.target + ' = ' + JSON.stringify(state.result))
     add('button', 'Replay checkpoint').onclick = () => send({ action: 'replay', checkpoint: raw })
-    panel(root, 'Inspect checkpoint', raw)
+    panel(root, 'Inspect checkpoint', raw, open)
+    if (focus) active.focus({ preventScroll: true })
+    tree.scrollTop =
+      active.getBoundingClientRect().top -
+      tree.getBoundingClientRect().top -
+      tree.clientHeight / 2 +
+      active.offsetHeight / 2
   }
   return { show, reset }
 }

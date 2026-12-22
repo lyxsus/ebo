@@ -208,7 +208,7 @@ function playground() {
     inspect = $('#inspect'),
     button = $('#run')
   let source, dep, project, current
-  const session = sessions($('#session'), run, panel, result, meta)
+  const session = sessions($('#session'), run, panel, result, meta, inspect)
   const job = runner((r) => {
     $('#session').inert = false
     if (r.checkpoint) {

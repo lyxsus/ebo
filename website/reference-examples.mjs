@@ -8,6 +8,14 @@ export function referenceExamples(files) {
     mode: 'program',
   })
   return {
+    factors: make(
+      'Rebuild a table',
+      `A = Float64[[4,1],[1,3]].
+parts = qr(A).
+error = norm(parts[0] @ parts[1] - A).
+blank = zerosLike(A).
+adjusted = square(A) + onesLike(A).`,
+    ),
     roster: make(
       'Who opens the shop?',
       `:: = <urn:shop:>.

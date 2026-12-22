@@ -2038,15 +2038,14 @@ article .example-card h3 a:hover:after {
   grid-template-columns: minmax(0, 1fr);
   margin: 18px 0;
 }
-#session :is(select, textarea, button) {
+#session > :is(textarea, button) {
   font: inherit;
   padding: 10px;
   border: 1px solid currentColor;
   border-radius: 10px;
   max-width: 100%;
 }
-#session textarea,
-#session select {
+#session textarea {
   background: var(--soft);
   color: inherit;
 }
@@ -2063,4 +2062,84 @@ article .example-card h3 a:hover:after {
 #session button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+.history,
+.history ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.history {
+  max-height: 340px;
+  overflow: auto;
+  padding: 4px;
+}
+.history ul {
+  padding-left: 22px;
+}
+.history ul:empty {
+  display: none;
+}
+.history li {
+  position: relative;
+  padding-top: 8px;
+}
+.history ul > li::before,
+.history ul > li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: -12px;
+  top: 0;
+  border-left: 2px solid var(--muted);
+  opacity: 0.48;
+}
+.history ul > li::before {
+  width: 12px;
+  height: 35px;
+  border-bottom: 2px solid var(--muted);
+  border-bottom-left-radius: 10px;
+}
+.history ul > li:not(:last-child)::after {
+  bottom: 0;
+}
+.history button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  width: 100%;
+  min-width: 155px;
+  text-align: left;
+  padding: 8px 10px;
+  align-items: center;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 12px;
+}
+.history button span:first-child {
+  grid-row: span 2;
+  background: var(--soft);
+  padding: 4px 7px;
+  border-radius: 8px;
+  color: var(--accent);
+  font: bold 12px var(--mono);
+}
+.history button span:nth-child(2) {
+  font: 600 13px var(--mono);
+}
+.history button span:last-child {
+  font-size: 13px;
+  color: var(--muted);
+}
+.history .on-path > button,
+.history button:hover {
+  border-color: var(--accent);
+}
+.history button[aria-current] {
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--sky);
+}
+.history button[aria-current] span:first-child {
+  background: var(--accent);
+  color: var(--paper);
 }
