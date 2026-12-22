@@ -674,3 +674,26 @@ fn partition_decisions() {
     assert!(call("decide", "<urn:stock:unit>", "reserve", false).contains("stale index slice"));
     assert!(call("decide", "<urn:stock:factory>", "reserve", true).contains("false"));
 }
+
+#[test]
+fn follow_resume() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("db");
+    let db = file.to_str().unwrap();
+    let p = "integration/general/reservations.ebo";
+    run(
+        &["db", "commit", db, "0", "integration/general/stock.ebo"],
+        true,
+    );
+    run(&["dataset", "write", db, "1", p, "reserve", "{}"], true);
+    let follow = |start: &str| {
+        run(
+            &["dataset", "follow", db, start, "3", "10", p, "monitor", "0"],
+            true,
+        )
+    };
+    let all = follow("1");
+    assert_eq!(all.lines().count(), 2);
+    assert_eq!(all.lines().last(), follow("2").lines().next());
+    assert!(all.contains(r#""state":1"#));
+}

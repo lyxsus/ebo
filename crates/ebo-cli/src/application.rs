@@ -95,6 +95,69 @@ fn evaluate(
     }
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
+    if let [op, file, start, limit, idle, path, f, initial] = args.as_slice()
+        && op == "follow"
+    {
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        let mut rev = start.parse::<u64>().map_err(err)?;
+        let count = limit.parse::<u32>().map_err(err)?;
+        let wait = Duration::from_millis(idle.parse::<u64>().map_err(err)?);
+        if rev == 0 || count == 0 {
+            return Err("expected positive start and limit".into());
+        }
+        let p = link(path)?;
+        let mut state = serde_json::from_str(initial).map_err(err)?;
+        let mut out = std::io::stdout().lock();
+        for _ in 0..count {
+            let began = Instant::now();
+            loop {
+                match db::head(file) {
+                    Ok(head) if head >= rev => break,
+                    Err(e) if !e.to_string().contains("already open") => return Err(err(e)),
+                    _ => (),
+                }
+                if began.elapsed() >= wait {
+                    return Ok(true);
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            let (_, text) = db::snapshot(file, &rev.to_string()).map_err(err)?;
+            let data = Data::new(format!("{file}@{rev}"), db::parse(&text).map_err(err)?);
+            let step = encode(
+                offline_call(
+                    &p,
+                    f,
+                    vec![
+                        Value::Graph(Rc::new(data)),
+                        Value::Integer(rev.try_into().map_err(err)?),
+                        decode(state)?,
+                    ],
+                )
+                .map_err(err)?,
+            )?;
+            state = step.get("state").ok_or("missing state")?.clone();
+            decode(state.clone())?;
+            let value = step.get("value").ok_or("missing value")?;
+            let stop = step
+                .get("stop")
+                .map(|v| v.as_bool().ok_or("expected Boolean stop"))
+                .transpose()?
+                .unwrap_or(false);
+            rev += 1;
+            writeln!(
+                out,
+                "{}",
+                json!({"next":rev,"state":state,"value":value,"stop":stop})
+            )
+            .map_err(err)?;
+            out.flush().map_err(err)?;
+            if stop {
+                break;
+            }
+        }
+        return Ok(true);
+    }
     if let [op, file, base, axis, term, path, f, input] = args.as_slice()
         && matches!(op.as_str(), "slice" | "decide")
     {

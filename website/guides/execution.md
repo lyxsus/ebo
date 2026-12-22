@@ -312,3 +312,7 @@ ebo dataset slice stock.db head s '<urn:stock:unit>' integration/general/reserva
 ```
 
 The function sees only matching quads across graphs. Use s, p, o or g with the exact stored term spelling. Empty graph declarations and blank-node scopes require the full dataset. Both delta graphs must stay inside the selected partition. An older base is accepted only if the entire matching set is unchanged. A concurrent change after selection still fails the commit check. Use full reads for cross-partition invariants. Current reads use the index, while historical comparisons and writes may process full snapshots.
+
+## Following committed changes
+
+Run `ebo dataset follow stock.db 1 10 5000 integration/general/reservations.ebo monitor 0`. The linked handler receives a snapshot, revision and previous JSON state. This example counts occupied observations across up to ten revisions, waiting five seconds for each next revision. Return `(state: next, value: output)` and optionally `stop: true`. Each flushed line includes the next cursor and state. Save both together and resume with the same database history and module. A slow pipe applies backpressure. After interruption replay from the last saved line. Concurrent file access can require retry. Use idempotent downstream handling.
