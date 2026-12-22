@@ -350,3 +350,98 @@ fn update_and_translate() {
         assert!(run(&["sparql", "query", f, rev, q], true).contains(reader));
     }
 }
+
+#[test]
+fn log_replay() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("new");
+    let log = d.path().join("log");
+    let f = path.to_str().unwrap();
+    let l = log.to_str().unwrap();
+    let p = "integration/platform/catalog-copy.ebo";
+    let result = run(
+        &[
+            "io",
+            p,
+            "\"catalog\"",
+            "--grant",
+            "Html",
+            "catalog",
+            "integration/platform/catalog.html",
+            "--grant",
+            "Create",
+            "summary",
+            f,
+            "--record",
+            l,
+        ],
+        true,
+    );
+    assert_eq!(std::fs::read_to_string(f).unwrap(), "Transactions");
+    std::fs::remove_file(f).unwrap();
+    assert_eq!(run(&["io", p, "\"catalog\"", "--replay", l], true), result);
+    assert!(!path.exists());
+    run(&["io", p, "\"other\"", "--replay", l], false);
+    let text = std::fs::read_to_string(l).unwrap();
+    std::fs::write(l, text.replace("Transactions", "Tampered")).unwrap();
+    run(&["io", p, "\"catalog\"", "--replay", l], false);
+}
+
+#[test]
+fn replay_checks_stream_end() {
+    let d = tempfile::tempdir().unwrap();
+    let log = d.path().join("stream");
+    let l = log.to_str().unwrap();
+    let p = "integration/platform/m51.ebo";
+    let original = run(
+        &[
+            "io",
+            p,
+            "\"Lines\"",
+            "--grant",
+            "Lines",
+            "catalog",
+            "integration/platform/catalog.html",
+            "--record",
+            l,
+        ],
+        true,
+    );
+    let args = ["io", p, "\"Lines\"", "--replay", l];
+    assert_eq!(run(&args, true), original);
+    let text = std::fs::read_to_string(l).unwrap();
+    std::fs::write(l, text.lines().take(2).collect::<Vec<_>>().join("\n")).unwrap();
+    run(&args, false);
+}
+#[test]
+#[ignore = "opens a local POST receiver"]
+fn post() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.server_addr());
+    let worker = std::thread::spawn(move || {
+        let mut r = server
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.method(), &tiny_http::Method::Post);
+        let mut body = String::new();
+        r.as_reader().read_to_string(&mut body).unwrap();
+        assert_eq!(body, "Catalog ready");
+        r.respond(tiny_http::Response::from_string("received"))
+            .unwrap();
+    });
+    let result = run(
+        &[
+            "io",
+            "integration/platform/m51.ebo",
+            "\"Post\"",
+            "--grant",
+            "Post",
+            "catalog",
+            &url,
+        ],
+        true,
+    );
+    assert!(result.contains("received"));
+    worker.join().unwrap();
+}

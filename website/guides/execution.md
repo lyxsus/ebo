@@ -161,6 +161,17 @@ ebo io integration/platform/m51.ebo '"Dataset"' --grant Dataset catalog integrat
 
 Each output row contains the result of `resume(state, reply)` and an RDF receipt for the observed value. Ordinals identify rows within this invocation. Digests cover JSON values, and establish neither source authenticity nor future freshness.
 
+### Chain observations and replay without grants
+
+```sh
+ebo io integration/platform/catalog-copy.ebo '"catalog"' --grant Html catalog integration/platform/catalog.html --grant Create summary summary.txt --record receipts.jsonl
+ebo io integration/platform/catalog-copy.ebo '"catalog"' --replay receipts.jsonl
+```
+
+Start in a directory with fresh output names. The Ebo continuation returns a Request for the next operation. Only the live host can map each kind and key to a target. This example copies the first heading, Transactions, and records both replies. Replay checks module digests, requests, ordinals and value digests without accessing the original targets. Authenticate the file independently and protect its contents. An interrupted recording may contain a prefix and external effects cannot be rolled back.
+
+A chain has up to 64 nonstreaming requests. Lines is a terminal streaming provider with a recorded end marker. List returns sorted UTF-8 directory names. Bytes returns up to 1 MiB as unsigned integers. Post requires a separate grant for an exact URL and sends UTF-8 plain text. Do not grant it to untrusted code.
+
 ## Resume a loan review
 
 A process starts with an Ebo action. A scheduling round advances each yielded journal by one transition. `Ask` waits for a typed observation and preserves an explicit continuation. The loan count comes from an RDF pattern in the program.
