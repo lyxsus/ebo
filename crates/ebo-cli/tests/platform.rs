@@ -201,3 +201,52 @@ fn type_schemes() {
     assert!(run(&["infer", p, "invalid"], false).contains("infinite type"));
     assert!(run(&["apply", p, "forged", "[]"], false).contains("refinement refuted"));
 }
+
+#[test]
+fn incremental_calls() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(&root)
+        .args([
+            "maintain",
+            "integration/platform/m45.ebo",
+            "remaining",
+            "--verify",
+        ])
+        .stdin(std::fs::File::open(root.join("integration/platform/changes.jsonl")).unwrap())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let frames = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(frames[1]["changed"], serde_json::json!([]));
+    assert_eq!(frames[1]["recomputed"], serde_json::json!(["urn:ada"]));
+    assert_eq!(frames[2]["removed"], serde_json::json!(["urn:bo"]));
+}
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "uses Metal"]
+fn resident() {
+    let result = run(
+        &[
+            "accelerate",
+            "integration/platform/m47.ebo",
+            "work,work,revised",
+            "--device",
+            "metal",
+        ],
+        true,
+    );
+    let writes = result
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<serde_json::Value>(line).unwrap()["inputWrites"]
+                .as_u64()
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(writes, [12, 0, 1])
+}

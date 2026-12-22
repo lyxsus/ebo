@@ -15,3 +15,6 @@ labels = incidence(s, tag, tasks, tags).
 pub work() = (assignment, labels).
 pub wrong() = (labels, labels).
 pub proof = contract(assignment, labels, Provenance).
+
+edited = remove(s, graph { t2 tag review. }).
+pub revised() = (transpose(incidence(edited, owner, tasks, people)), incidence(edited, tag, tasks, tags)).

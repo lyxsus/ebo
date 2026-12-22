@@ -19,3 +19,5 @@ pub test_keep() = isomorphic(counts(a), counts(b)).
 pub test_proof() = watchChanges(b)::deletedWitnesses == 1.
 pub test_lost() = length(watchChanges(c)::removed) == 1.
 pub test_fresh() = isomorphic(counts(c), counts(watch(two, query, by: ?person))).
+
+pub remaining(points) = sum([n for n in points if n > 0]).

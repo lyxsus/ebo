@@ -246,12 +246,57 @@ impl Context {
 
 /// Return the live allocation of this synchronous dispatch's temporary
 /// Metal buffers. This includes alignment, not pipeline or driver state.
+#[derive(Default)]
+pub struct Resident {
+    inputs: [Option<(Buffer, Vec<u32>)>; 2],
+    pub writes: usize,
+}
+impl Resident {
+    fn update(&mut self, gpu: &Context, j: usize, x: &[f32]) -> Result<Buffer> {
+        let slot = &mut self.inputs[j];
+        if let Some((buffer, words)) = slot
+            && words.len() == x.len()
+        {
+            for (i, (prior, v)) in words.iter_mut().zip(x).enumerate() {
+                if *prior != v.to_bits() {
+                    // SAFETY: the buffer is shared memory allocated for exactly this many words.
+                    // Previous submissions complete synchronously. Only this owner can write.
+                    unsafe {
+                        buffer
+                            .contents()
+                            .cast::<u32>()
+                            .as_ptr()
+                            .add(i)
+                            .write(v.to_bits())
+                    };
+                    *prior = v.to_bits();
+                    self.writes += 1;
+                }
+            }
+            return Ok(buffer.clone());
+        }
+        let buf = gpu.floats(x)?;
+        *slot = Some((buf.clone(), x.iter().map(|v| v.to_bits()).collect()));
+        self.writes += x.len();
+        Ok(buf)
+    }
+}
 pub(crate) fn dense(
     x: &[f32],
     w: &[f32],
     y: &mut [f32],
     k: usize,
     transposed: bool,
+) -> Result<usize> {
+    dense_impl(x, w, y, k, transposed, None)
+}
+pub(crate) fn dense_impl(
+    x: &[f32],
+    w: &[f32],
+    y: &mut [f32],
+    k: usize,
+    transposed: bool,
+    mut resident: Option<&mut Resident>,
 ) -> Result<usize> {
     if k == 0
         || x.is_empty()
@@ -286,8 +331,14 @@ pub(crate) fn dense(
             );
             let buffers = [
                 gpu.words(&[m as u32, k as u32, n as u32, transposed as u32])?,
-                upload(x)?,
-                upload(w)?,
+                match &mut resident {
+                    Some(r) => r.update(gpu, 0, x)?,
+                    None => upload(x)?,
+                },
+                match &mut resident {
+                    Some(r) => r.update(gpu, 1, w)?,
+                    None => upload(w)?,
+                },
                 gpu.output(y.len())?,
             ];
             #[cfg(feature = "decoder-profile")]

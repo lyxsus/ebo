@@ -87,3 +87,14 @@ Run `ebo test integration/platform/m45.ebo`. The first task has two tags. Projec
 `std::collections::materializeCounts(w, ::openTasks)` emits a separate default graph from the watch’s current group index. Group by one IRI. Only represented groups produce triples. The count is revision-relative and carries no claim about unobserved tasks. The operator refuses unresolved watch obligations.
 
 `std::collections::watchChanges(w)` exposes the revision, evaluation strategy, added and removed keys, proof changes, reason changes and witness totals for the last transition. Use `current(w)` and `why` to inspect a surviving key. The watch maintains the index. Emitting a graph walks the represented groups.
+
+## Maintain keyed computations
+
+```sh
+ebo maintain integration/platform/m45.ebo remaining --verify < integration/platform/changes.jsonl
+ebo accelerate integration/platform/m47.ebo work,work,revised --device metal
+```
+
+Each JSON line maps IRIs to complete argument arrays. The host reuses a result when the key and all inputs survive. Removing a key drops its cache. The second frame recomputes Ada’s result while the total stays five. Include shared inputs in every dependent row or pass the whole collection as a single input. This works at function-call granularity for deterministic offline expressions. `--verify` also evaluates each row from scratch.
+
+Comma-separated device entries share one Metal session. The two input buffers stay allocated across equal-sized revisions. `inputWrites` counts 32-bit input words written, excluding outputs and control buffers. This example writes 12, then zero, then one. Each dispatch checks the full matrix against the keyed CPU plan.
