@@ -2054,3 +2054,13 @@ article .example-card h3 a:hover:after {
   overflow: auto;
   max-height: 90px;
 }
+
+#session textarea {
+  height: auto;
+  min-height: 3em;
+  resize: vertical;
+}
+#session button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

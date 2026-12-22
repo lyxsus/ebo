@@ -61,11 +61,43 @@ export function sessions(root, send, panel, result, meta) {
       const input = add('textarea', '')
       label.htmlFor = input.id = 'observation'
       input.rows = 2
-      input.placeholder =
-        q.channel === 'camera' ? '[1.5, 2]' : q.channel === 'human' ? '4' : 'Enter a JSON value'
+      const sample =
+        q.channel === 'camera' &&
+        q.contract.dtype === 'Float32' &&
+        JSON.stringify(q.contract.shape) === '[2]'
+          ? '[1.5, 2]'
+          : q.channel === 'human' && q.contract.dtype === 'Int' && !q.contract.shape
+            ? '4'
+            : ''
+      input.value = sample
+      input.placeholder = 'Enter a JSON value'
+      const help = add('small', '')
+      help.id = 'reply-help'
+      help.setAttribute('aria-live', 'polite')
+      input.setAttribute('aria-describedby', help.id)
       const resume = add('button', 'Allow once and resume')
       resume.className = 'go'
+      function validate() {
+        const value = input.value.trim()
+        let message = ''
+        if (!value) message = 'Enter a reply before resuming.'
+        else {
+          try {
+            JSON.parse(value)
+          } catch {
+            message = 'Check the JSON syntax. Use double quotes for strings.'
+          }
+        }
+        help.textContent =
+          message || (sample ? 'Edit the sample or resume with the value shown.' : '')
+        input.setAttribute('aria-invalid', String(Boolean(message)))
+        resume.disabled = Boolean(message)
+        return !message
+      }
+      input.oninput = validate
+      validate()
       resume.onclick = () =>
+        validate() &&
         send({
           action: 'resume',
           checkpoint: raw,

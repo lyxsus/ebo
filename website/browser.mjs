@@ -367,6 +367,20 @@ try {
     console.log(count + ' browser snippets passed')
     assert(count >= 117)
   }
+  await p.goto(base + 'playground.html#training/session.ebo')
+  await p.waitForSelector('#observation')
+  assert.equal(await p.inputValue('#observation'), '[1.5, 2]')
+  assert((await p.locator('#observation').boundingBox()).height < 150)
+  for (const invalid of ['   ', '[1,']) {
+    await p.fill('#observation', invalid)
+    assert(await p.isDisabled('#session .go'))
+  }
+  await p.fill('#observation', '[1.5, 2]')
+  await p.click('#session .go')
+  await p.waitForFunction(() => document.querySelector('#observation')?.value === '4')
+  await p.click('#session .go')
+  await p.waitForSelector('#session strong')
+  assert.equal(await p.innerText('#session strong'), 'answer = [3.5,4,4]')
   console.log('Passed', base)
 } finally {
   await browser.close()

@@ -330,11 +330,13 @@ function playground() {
       b.setAttribute('aria-pressed', String(b.textContent === binding.value.trim()))
     if (!current.call)
       $('#hint').textContent =
-        !binding.disabled && binding.value.trim() && stages.hidden
-          ? 'Binding selects ' +
-            binding.value.trim() +
-            ' only. Clear it to evaluate the full module.'
-          : ''
+        mode.value === 'session'
+          ? 'Use Allow once and resume to continue. Run starts a new session.'
+          : !binding.disabled && binding.value.trim() && stages.hidden
+            ? 'Binding selects ' +
+              binding.value.trim() +
+              ' only. Clear it to evaluate the full module.'
+            : ''
   }
   for (const button of stageButtons) {
     button.onclick = () => {
