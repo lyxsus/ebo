@@ -32,7 +32,7 @@ target/debug/ebo app io examples/quickstart/copy.ebo '"input"' \
 cat "$tmp/output.txt"
 ```
 
-After the JSON receipts, look for `Hello, files!`. The extra quotes around `input` pass a JSON string through the shell. Try the `io` command again with the same paths. The host refuses to overwrite the file. [Inspect the read request in the playground](playground.html#quickstart/copy.ebo) without accessing your disk.
+After the JSON receipts, look for `Hello, files!`. The extra quotes around `input` pass a JSON string through the shell. Try the `app io` command again with the same paths. The host refuses to overwrite the file. [Inspect the read request in the playground](playground.html#quickstart/copy.ebo) without accessing your disk.
 
 ## Serve a greeting
 

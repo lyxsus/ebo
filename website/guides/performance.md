@@ -58,7 +58,7 @@ target/debug/ebo db find facts.db s '<urn:p:s7>'
 target/debug/ebo db sparql query facts.db 1 question.rq
 ```
 
-`db find` reads an index and returns the triples about one subject. `sparql query` suits questions with many answers, because it prints rows without keeping the evidence for each one. Use `match` when you want to ask [why](review.html). To give an Ebo function only the matching rows, use [an indexed decision](execution.html#indexed-decisions).
+`db find` reads an index and returns the triples about one subject. `db sparql query` suits questions with many answers, because it prints rows without keeping the evidence for each one. Use `match` when you want to ask [why](review.html). To give an Ebo function only the matching rows, use [an indexed decision](execution.html#indexed-decisions).
 
 ## What we measured
 

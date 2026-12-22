@@ -167,7 +167,7 @@ preparation.
 
 On macOS put `--device metal` after `--steps N`. Matrix products and projections
 run on Metal, with CPU softmax, normalization and token handling. Device or
-dispatch failure stops generation. The default for `generate` is CPU.
+dispatch failure stops generation. The default for `model generate` is CPU.
 
 FP32 and BF16 checkpoint matrices stay in the private file mapping, and Metal
 reads them there. No weight is copied after the snapshot, and the mapping adds

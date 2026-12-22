@@ -148,7 +148,7 @@ Look for `masked-softmax` in the first report. With fusion disabled, the mask an
 | `app cluster` | [Audit placement and exercise local workers](distributed.html). |
 | `lsp` | [Connect the language server to an editor](install.html#connect-an-editor). |
 
-The groups are `db`, `data`, `package`, `app`, `model`, `learn`, `proof`, `inspect` and `device`. Run `ebo help` for the everyday commands, `ebo help db` for a group and `ebo help run` for one command with its flags. If you mistype a command or flag, Ebo names the closest one. If a command fails, keep the first diagnostic with its filename and position when [tracing the problem](errors.html).
+The groups are `db`, `data`, `package`, `app`, `model`, `learn`, `proof`, `inspect` and `device`. Run `ebo help` for the everyday commands, `ebo help db` for a group and `ebo help run` for one command with its flags. If you mistype a command or flag, Ebo names the closest one. Many commands moved into these groups recently. An old name such as `generate` prints its new one, and the [table of changed commands](https://github.com/lyxsus/ebo/blob/main/docs/migration.md#changed-commands) lists them all. If a command fails, keep the first diagnostic with its filename and position when [tracing the problem](errors.html).
 
 ## Read a local document and tokenize a question
 
