@@ -81,6 +81,42 @@ fn patch(file: &str, base: u64, del: String, add: String) -> R<()> {
 pub fn apply_patch(file: &str, base: u64, del: String, add: String) -> R<serde_json::Value> {
     apply_once(file, base, del, add, None)
 }
+const LOG: TableDefinition<&str, &str> = TableDefinition::new("ebo.requests.1");
+
+pub fn refuse(
+    file: &str,
+    base: u64,
+    id: &str,
+    key: &str,
+    response: &serde_json::Value,
+) -> R<serde_json::Value> {
+    let db = Database::open(file)?;
+    let tx = db.begin_write()?;
+    {
+        let mut log = tx.open_table(LOG)?;
+        if let Some(raw) = log.get(id)? {
+            let (prior, reply): (String, serde_json::Value) = serde_json::from_str(raw.value())?;
+            if prior != key {
+                return Err("request identity conflict".into());
+            }
+            return Ok(reply);
+        }
+        if tx
+            .open_table(SOURCES)?
+            .last()?
+            .ok_or("empty database")?
+            .0
+            .value()
+            != base
+        {
+            return Err("stale revision".into());
+        }
+        let raw = serde_json::to_string(&(key, response))?;
+        log.insert(id, raw.as_str())?;
+    }
+    tx.commit()?;
+    Ok(response.clone())
+}
 pub fn apply_once(
     file: &str,
     base: u64,
@@ -88,7 +124,6 @@ pub fn apply_once(
     add: String,
     intent: Option<(&str, &str)>,
 ) -> R<serde_json::Value> {
-    const LOG: TableDefinition<&str, &str> = TableDefinition::new("ebo.requests.1");
     let remove = parse(&del)?;
     if remove.blank_count() != 0 {
         return Err("cannot delete by external blank label".into());

@@ -50,7 +50,9 @@ finishUnit(data, unit, ship) = {
 }.
 pub release(data, request) = finish(data, request, false).
 pub fulfill(data, request) = finish(data, request, true).
+pub shipments(data, request) = countRows(data, sent).
 pub routes() = [
+    (method: "GET", path: "/shipments", handler: "shipments"),
     (method: "GET", path: "/stock", handler: "stock"),
     (method: "POST", path: "/reserve", handler: "reserve"),
     (method: "POST", path: "/release", handler: "release"),

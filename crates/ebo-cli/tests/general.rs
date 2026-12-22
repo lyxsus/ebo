@@ -631,6 +631,23 @@ fn warehouse_http() {
     assert_eq!(post("reserve", 2, "e", "kit2").0, 412);
     // A saved receipt still answers a retry against its original revision.
     assert_eq!(post("reserve", 1, "b", "kit2"), first);
+    assert_eq!(post("reserve", 1, "a", "nope"), unknown);
+    assert_eq!(post("reserve", 1, "a", "kit2").0, 409);
+    drop(_child);
+    let roles = serde_json::json!([{"name":"reader","token":"x".repeat(32),"routes":["GET /stock"]},{"name":"writer","token":"y".repeat(32),"routes":["POST /reserve"]}]);
+    std::fs::write(&token, format!("ebo-access-v1\n{roles}")).unwrap();
+    let (_server, url) = serve(db, "integration/general/orders.ebo", &token);
+    let req = agent
+        .post(&format!("{url}/reserve"))
+        .set("Authorization", &auth);
+    assert!(matches!(req.call(), Err(ureq::Error::Status(403, _))));
+    assert!(
+        agent
+            .get(&format!("{url}/stock"))
+            .set("Authorization", &auth)
+            .call()
+            .is_ok()
+    );
 }
 
 #[test]

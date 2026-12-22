@@ -63,6 +63,11 @@ fn evaluate(
     let value = encode(fields.remove("value").ok_or("missing decision value")?)?;
     match fields.remove("commit") {
         Some(Value::Bool(false)) if fields.is_empty() => {
+            if let Some(id) = request {
+                let key = json!([identity, false, value]).to_string();
+                let response = json!({"revision":revision,"committed":false,"value":value,"receipt":{"revision":revision,"approved":false}});
+                return db::refuse(file, revision, id, &key, &response).map_err(err);
+            }
             // Approvals are checked while committing. A refusal must not
             // describe a revision that has since been replaced either.
             if db::head(file).map_err(err)? != revision {
@@ -370,6 +375,14 @@ fn replay(file: &str, start: u64, end: &str, path: &str, fun: &str) -> Result<bo
     Ok(true)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Principal {
+    name: String,
+    token: String,
+    routes: Vec<String>,
+}
+
 fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
     let p = link(path)?;
     let routes = crate::app::call(&p, "routes", vec![])?;
@@ -390,10 +403,34 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
     }
     let token = std::fs::read_to_string(token).map_err(err)?;
     let token = token.trim();
-    if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("expected a token of at least 32 visible ASCII bytes".into());
+    let mut auth = BTreeMap::new();
+    let users: Vec<Principal> = if let Some(config) = token.strip_prefix("ebo-access-v1\n") {
+        serde_json::from_str(config).map_err(|_| "invalid access policy")?
+    } else {
+        vec![Principal {
+            name: String::new(),
+            token: token.to_owned(),
+            routes: table.keys().cloned().collect(),
+        }]
+    };
+    if users.is_empty() {
+        return Err("empty access policy".into());
     }
-    let auth = format!("Bearer {token}");
+    for user in users {
+        if (token.starts_with("ebo-access-v1\n") && user.name.is_empty())
+            || user.token.len() < 32
+            || !user.token.bytes().all(|b| b.is_ascii_graphic())
+            || user.routes.iter().any(|r| !table.contains_key(r))
+            || auth
+                .values()
+                .any(|(n, _): &(String, Vec<String>)| n == &user.name)
+            || auth
+                .insert(format!("Bearer {}", user.token), (user.name, user.routes))
+                .is_some()
+        {
+            return Err("invalid principal, credential or route".into());
+        }
+    }
     db::snapshot(file, "head").map_err(err)?;
     let server = Server::http(("127.0.0.1", port)).map_err(err)?;
     let addr = server.server_addr().to_string();
@@ -449,7 +486,7 @@ struct Gate {
     /// Handlers by method and path, such as `GET /stock`.
     table: BTreeMap<String, String>,
     addr: String,
-    auth: String,
+    auth: BTreeMap<String, (String, Vec<String>)>,
 }
 impl Gate {
     /// Check a request and read its body in full before queueing any work.
@@ -461,15 +498,28 @@ impl Gate {
                 .map(|h| h.value.as_str())
         };
         if header("Host") != Some(self.addr.as_str())
-            || header("Authorization") != Some(self.auth.as_str())
+            || req
+                .headers()
+                .iter()
+                .filter(|h| h.field.equiv("Authorization"))
+                .count()
+                != 1
         {
             return Err(403);
         }
+        let (name, allowed) = self
+            .auth
+            .get(header("Authorization").ok_or(403u16)?)
+            .ok_or(403u16)?;
+        let route = format!("{} {}", req.method(), req.url());
         let handler = self
             .table
             .get(&format!("{} {}", req.method(), req.url()))
             .ok_or(404u16)?
             .clone();
+        if !allowed.contains(&route) {
+            return Err(403);
+        }
         let write = if req.method() == &Method::Get {
             None
         } else {
@@ -477,6 +527,11 @@ impl Gate {
                 .filter(|x| !x.is_empty() && x.len() <= 128)
                 .ok_or(400u16)?
                 .to_owned();
+            let id = if name.is_empty() {
+                id
+            } else {
+                format!("\0{}", json!([name, id]))
+            };
             let rev = header("If-Match")
                 .and_then(|v| v.strip_prefix('"'))
                 .and_then(|v| v.strip_suffix('"'))

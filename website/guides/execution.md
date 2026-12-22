@@ -286,7 +286,7 @@ The [reservations module](https://github.com/lyxsus/ebo/blob/main/integration/ge
 
 Send `Authorization: Bearer …` with every request. `GET /stock` returns the current availability and an ETag. To reserve or release the single demonstration unit, POST `{}` as `application/json` to `/reserve` or `/release` with that ETag in `If-Match` and a unique `Idempotency-Key`. A commit or a refusal based on a stale revision returns 412. Retrying the same approved request with the original revision returns the saved receipt. A changed approved proposal under that key returns 409.
 
-This local server trusts the loaded module and a single bearer. It evaluates and commits one request at a time, after reading its whole body. A stalled upload therefore holds up only its own connection. There is no upload timeout. Successful writes store input, proposed deltas, result and receipt in the same database transaction. Keep the database private. Refusals do not consume a key. The example assumes one item, one borrower and complete input. It has no public deployment or multi-tenant isolation.
+This local server trusts the loaded module and the configured bearers. It evaluates and commits one request at a time, after reading its whole body. A stalled upload therefore holds up only its own connection. There is no upload timeout. Successful writes store input, proposed deltas, result and receipt in the same database transaction. Keep the database private. A fresh business refusal consumes its key and saves the response without advancing the RDF revision. Stale and unauthorized requests do not consume keys. The example assumes one item, one borrower and complete input. It has no public deployment or multi-tenant isolation.
 
 ### Follow an order through fulfillment
 
@@ -331,3 +331,17 @@ Each request supplies a revision string, public handler and argument. The host l
 ## Tiled RDF contractions
 
 Run `ebo compute integration/general/dispatch.ebo totals '[true]' metal` or substitute `cpu`, `xla-cpu`, `cuda` or `tpu`. The two products should yield items [3,1] and kinds [2,1]. The XLA targets require JAX with the requested backend. The process stays alive across tiles and products within this call. Shapes repeat through the JIT cache. Each block has at most 256 entries along each axis. Dense host buffers remain bounded at 2²² cells per matrix and 2²⁷ total products per contraction. Partial counts are summed before Boolean projection. The CPU checks the keyed result and keeps RDF evidence. The tiles field counts partial products, not hardware dispatches.
+
+## Restricting service routes
+
+The token file can contain one token or the following policy format. Replace both placeholders with independent random secrets of at least 32 visible ASCII characters. Keep the file private and restart to rotate credentials.
+
+```text
+ebo-access-v1
+[
+  {"name":"audit","token":"REPLACE_AUDIT","routes":["GET /shipments"]},
+  {"name":"desk","token":"REPLACE_DESK","routes":["GET /stock","POST /reserve"]}
+]
+```
+
+Use this policy with `integration/general/orders.ebo`. The audit principal can count shipped units while the desk principal can reserve stock. Both see the same underlying database. A stable principal name scopes retry keys across token rotation. Switching from single-token mode changes this scope. Drain pending requests before switching. The server recomputes the proposal against the original revision before matching a saved decision. A changed proposal conflicts. Shipments describe RDF state only. No carrier receives messages.
