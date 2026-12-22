@@ -13,7 +13,7 @@ use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 const PROGRAM: &str = include_str!("../../../../integration/http/server.ebo");
-const USAGE: &str = "usage: ebo-http [--async [--metal]] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)";
+const USAGE: &str = "usage: ebo-http [--async [--metal | --tunes [--metal] [--workers 1..=8]]] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)";
 const READ_TIME: Duration = Duration::from_secs(3);
 const IDLE_TIME: Duration = Duration::from_secs(30);
 const WRITE_TIME: Duration = Duration::from_secs(1);
@@ -142,7 +142,16 @@ fn main() -> io::Result<()> {
     let usage = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
     let mut args = std::env::args().skip(1).peekable();
     let asynchronous = args.next_if(|a| a == "--async").is_some();
+    let tunes = asynchronous && args.next_if(|a| a == "--tunes").is_some();
     let metal = asynchronous && args.next_if(|a| a == "--metal").is_some();
+    let workers = if tunes && args.next_if(|a| a == "--workers").is_some() {
+        args.next()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|n| (1..=8).contains(n))
+            .ok_or_else(usage)?
+    } else {
+        4
+    };
     let port = args
         .next()
         .and_then(|s| s.parse::<u16>().ok())
@@ -156,25 +165,38 @@ fn main() -> io::Result<()> {
     if !(1..=64).contains(&count) || args.next().is_some() {
         return Err(usage());
     }
-    let program = if metal {
-        jobs::app()?
+    let device = if metal {
+        jobs::Device::Metal
     } else {
-        Program::link(Source::new("server.ebo", PROGRAM), |_, _| {
-            Err("external resources disabled".into())
-        })
-        .map_err(|e| io::Error::other(e.to_string()))?
+        jobs::Device::Cpu
     };
-    let worker = if metal {
-        Some(jobs::Worker::metal(|| {})?)
+    // The depot refuses overlapping work. Tune requests wait for a worker.
+    let app = if tunes {
+        Some((jobs::TUNES, workers, reactor::ACTIVE))
+    } else if metal {
+        Some((jobs::DEPOT, 1, 1))
     } else {
         None
+    };
+    let (program, pool) = if let Some((app, workers, limit)) = app {
+        let hooks = (0..workers)
+            .map(|_| Box::new(|| {}) as jobs::Hook)
+            .collect();
+        let pool = jobs::Pool::start(app, device, limit, hooks)?;
+        (app.link()?, Some(pool))
+    } else {
+        let program = Program::link(Source::new("server.ebo", PROGRAM), |_, _| {
+            Err("external resources disabled".into())
+        })
+        .map_err(|e| io::Error::other(e.to_string()))?;
+        (program, None)
     };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     listener.set_nonblocking(true)?;
     println!("{}", listener.local_addr()?);
     io::stdout().flush()?;
     if asynchronous {
-        return reactor::run(&program, listener, count, worker.as_ref());
+        return reactor::run(&program, listener, count, pool.as_ref());
     }
     for _ in 0..count {
         let stream = accept(&listener)?;

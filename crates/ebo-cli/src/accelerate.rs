@@ -1,6 +1,6 @@
 //! The external XLA process receives numeric buffers only, never RDF terms.
 use crate::app::{Result, link};
-use crate::contract::{Session, dense};
+use crate::contract::{Session, dense, reference_counts};
 use ebo_runtime::{
     program::{Value, offline_call},
     tensor::{Algebra, Permission},
@@ -250,12 +250,7 @@ pub fn checked_counts(target: &str, a: &[u32], b: &[u32], k: usize) -> Result<Ve
     if m.saturating_mul(k).saturating_mul(n) > 1 << 24 {
         return Err("discovery contraction budget".into());
     }
-    let mut reference = vec![0; m * n];
-    for i in 0..m {
-        for j in 0..n {
-            reference[i * n + j] = (0..k).map(|h| a[i * k + h] * b[h * n + j]).sum()
-        }
-    }
+    let reference = reference_counts(a, b, k);
     let values = match target {
         "cpu" => return Ok(reference),
         "metal" => ebo_runtime::tensor::metal_counts(a, b, k)?,

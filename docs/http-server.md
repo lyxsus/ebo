@@ -103,6 +103,10 @@ This shows that the reactor can serve another client while a job is pending.
 It does not establish simultaneous execution of GPU kernels. The shipping
 binary has no gate.
 
+To run several requests at once, each with CPU and GPU work, see
+[Name a tune on the CPU and GPU](tune-server.md). The depot server above admits
+one compute job at a time.
+
 ## Limits
 
 This prototype serves one exchange per connection on IPv4

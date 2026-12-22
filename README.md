@@ -152,6 +152,8 @@ cargo run --locked -p ebo-cli --bin ebo-http -- --async --metal 8080 4
 
 In another terminal, run `curl --noproxy '*' http://127.0.0.1:8080/depot/a`. Ebo validates the depot on the CPU, runs two GPU contractions and checks the result against an independent RDF query before returning **3 items of 2 kinds**. The [depot walkthrough](integration/http/README.md) covers all four requests. One compute job can run at a time, with no CPU fallback.
 
+[Name a tune on the CPU and GPU](docs/tune-server.md) serves several requests at once. Each worker reads the notes on the CPU, matches them against a songbook on the GPU and picks the winner on the CPU. It also runs without a GPU.
+
 Use stable Rust from the repository root. The binary is called `ebo`.
 For an existing checkout, see [moving to Ebo](docs/migration.md) before
 opening an older journal or sending packets to an older peer.
