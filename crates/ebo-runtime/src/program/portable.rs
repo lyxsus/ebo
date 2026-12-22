@@ -13,10 +13,43 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "parseCsv" | "toCsv" | "fileName"
         | "extension" => (1, &[]),
-        "split" | "join" | "matchesRegex" | "gcd" | "lcm" => (2, &[]),
+        "split" | "join" | "matchesRegex" | "findRegex" | "gcd" | "lcm" => (2, &[]),
         "replace" => (3, &[]),
         _ => return None,
     })
+}
+/// Every match in order. Positions count Unicode characters, like `codepoints`.
+fn find(text: &str, pattern: &str) -> Result<Value> {
+    let regex = regex::Regex::new(pattern).map_err(|e| e.to_string())?;
+    let (mut byte, mut position) = (0, 0);
+    let mut advance = |to: usize| {
+        position += text[byte..to].chars().count();
+        byte = to;
+        Value::Integer(position as i64)
+    };
+    let mut found = vec![];
+    for captures in regex.captures_iter(text) {
+        if found.len() == 65536 {
+            return Err("too many matches".into());
+        }
+        let whole = captures.get(0).unwrap();
+        // A group that took no part in the match reads as an empty string.
+        let groups = captures
+            .iter()
+            .skip(1)
+            .map(|g| Value::String(g.map_or("", |g| g.as_str()).into()))
+            .collect();
+        found.push(Value::Record(
+            [
+                ("text".into(), Value::String(whole.as_str().into())),
+                ("start".into(), advance(whole.start())),
+                ("end".into(), advance(whole.end())),
+                ("groups".into(), Value::List(groups)),
+            ]
+            .into(),
+        ));
+    }
+    Ok(Value::List(found.into()))
 }
 pub fn decode(j: Json) -> Result<Value> {
     Ok(match j {
@@ -134,6 +167,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         ("matchesRegex", [S(x), S(p)]) => {
             Value::Bool(regex::Regex::new(p).map_err(|e| e.to_string())?.is_match(x))
         }
+        ("findRegex", [S(x), S(p)]) => find(x, p)?,
         ("parseJson", [S(x)]) => decode(serde_json::from_str(x).map_err(|e| e.to_string())?)?,
         ("toJson", [v]) => S(encode(v.clone())?.to_string()),
         ("parseCsv", [S(x)]) => {

@@ -31,6 +31,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "replace",
             "parseInt",
             "codepoints",
+            "findRegex",
             "format",
         ],
     ),
