@@ -1,3 +1,4 @@
+import { dbpedia } from './dbpedia.js'
 import { exampleMenu } from './example-menu.js'
 import { transfer } from './transfer.mjs'
 import { sessions } from './session.js'
@@ -220,21 +221,24 @@ function playground() {
     button = $('#run')
   let source, dep, project, current, compareTransfer
   const session = sessions($('#session'), run, panel, result, meta, inspect)
+  const live = dbpedia($('#session'), run, panel, result, meta)
   const job = runner((r) => {
     $('#session').inert = false
     if (r.checkpoint) {
       button.textContent = '▶ Run'
-      return session.show(r)
+      return current === demos['dbpedia/live.ebo'] ? live.show(r) : session.show(r)
     }
     button.textContent = '▶ Run'
     if (compareTransfer && r.json?.reference?.steps) compareTransfer(r.json.reference)
     const [summary, detail] = render(inspect, r)
     result.textContent = summary
     meta.textContent = detail
+    if (r.error && current === demos['dbpedia/live.ebo']) live.failed()
   }, (pending) => {
     meta.textContent = pending ? 'Loading Ebo…' : ''
   })
-  function clear(msg) {
+  function clear(msg, continuing = false) {
+    live.clear(continuing)
     $('#session').inert = false
     job.cancel()
     button.textContent = '▶ Run'
@@ -274,7 +278,7 @@ function playground() {
       clear('Stopped')
       return
     }
-    clear('Running…')
+    clear('Running…', options.action === 'resume' || options.action === 'replay')
     button.textContent = '■ Stop'
     const text = source.state.doc.toString()
     $('#session').inert = true
@@ -345,7 +349,15 @@ function playground() {
       host.value !== current.host
     for (const b of stageButtons)
       b.setAttribute('aria-pressed', String(b.textContent === binding.value.trim()))
-    if (!current.call)
+    if (current === demos['dbpedia/live.ebo'] && mode.value === 'session') {
+      const review = document.createElement('button')
+      review.textContent = 'Review the query and result ↓'
+      review.onclick = () => {
+        result.closest('.output').scrollIntoView({ block: 'center' })
+        $('#dbpedia-fetch')?.focus({ preventScroll: true })
+      }
+      $('#hint').replaceChildren(review)
+    } else if (!current.call)
       $('#hint').textContent =
         mode.value === 'session'
           ? 'Use Allow once and resume to continue. Run starts a new session.'
@@ -371,7 +383,10 @@ function playground() {
     host.closest('div').hidden = host.disabled
     binding.closest('div').hidden = binding.disabled
     $('#fixture').hidden = ['skill', 'attention'].includes(mode.value)
-    $('#mode-note').textContent = modes[mode.value]
+    $('#mode-note').textContent =
+      current === demos['dbpedia/live.ebo'] && mode.value === 'session'
+        ? 'Run prepares a query locally. Only Query DBpedia sends it.'
+        : modes[mode.value]
     $('#host-note').textContent = models[host.value]
     $('#binding-note').textContent =
       mode.value === 'session'

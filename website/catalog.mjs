@@ -42,7 +42,7 @@ export function sample(path) {
     }
   if (/^training\/(higher|fit|adapters|causal|affine|batched)\.ebo$/.test(path))
     return { path, mode: 'checked', select: 'test', source: files[path] }
-  if (path === 'features/resume.ebo')
+  if (path === 'features/resume.ebo' || path === 'dbpedia/live.ebo')
     return { path, mode: 'session', select: 'result', source: files[path] }
   if (['training/session.ebo', 'training/resident.ebo'].includes(path))
     return { path, mode: 'session', select: 'answer', source: files[path] }

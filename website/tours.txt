@@ -1379,3 +1379,10 @@ The declaration creates an empty named graph with a stable vocabulary.
 The initial dataset contains no assertions.
 Add a type assertion and check the new triple count.
 > graph empty {} ~~ graph empty { bo: Reader. } ~~ 1 triple
+
+## dbpedia/live Query DBpedia live
+Which country does DBpedia list for Berlin today? Choose Query DBpedia in Result to send the displayed query once.
+Ebo builds a bounded SELECT. The browser asks for approval and passes the raw JSON reply back to the waiting program.
+Look for the country IRI. Open the raw response to compare it with the Ebo result. Replay uses that reply offline.
+Switch from Berlin to Paris. Check that the subject changed before approving the new query. You can also try Tokyo.
+> city = "Berlin". ~~ city = "Paris". ~~ Paris

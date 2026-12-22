@@ -167,7 +167,9 @@
       <code>[1.5, 2]</code> and then <code>4</code>. Each approval supplies one JSON value. Replay
       checks recorded replies against the current project. Click a waiting checkpoint in the history
       tree to branch and try another answer. History stays in memory until you reset, switch
-      examples or reload. The playground uses only your typed replies. It never opens a camera. The native
+      examples or reload. The camera in the parcel example is simulated. The
+      <a href="playground.html#dbpedia/live.ebo">live DBpedia example</a> can send one displayed
+      country query when you choose <strong>Query DBpedia</strong>. The native
       <a href="sessions.html#resident-execution">resident host</a> can also keep model handles
       and optimizer state in memory between replies.
     </p>
@@ -298,7 +300,7 @@
       for a 64-wide packed projection with its own untrained checkpoint. See
       <a href="affine.html">four-bit weights</a> for the group layout.
       Open <strong>Project files</strong> to edit an import, a model or a graph. Files live in
-      memory. Execution stops after 15 seconds. Loading the runtime has a separate two-minute limit. Remote fetching, persistent stores, external
+      memory. Execution stops after 15 seconds. Loading the runtime has a separate two-minute limit. General remote fetching, persistent stores, external
       processes and Metal need a native host.
     </p>
     <a href="playground.html#main">Back to the editor ↑</a>

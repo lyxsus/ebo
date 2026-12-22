@@ -2,6 +2,8 @@
 
 Which country does DBpedia associate with Berlin, and is Berlin also its capital? Start with two pinned triples. Then try a live lookup, save a fresh graph and join a local fact with a live one. See the [website walkthrough](https://lyxsus.github.io/ebo/dbpedia.html).
 
+For a live browser lookup, [open the Ebo program](https://lyxsus.github.io/ebo/playground.html#dbpedia/live.ebo) and choose **Query DBpedia**. The [source](../../examples/dbpedia/live.ebo) builds the query, waits for one approved reply and validates its country IRIs. Try Paris by editing the city. Replaying a checkpoint uses the saved reply. The [offline lesson](https://lyxsus.github.io/ebo/playground.html#lesson/dbpedia/1) only reads the two saved triples.
+
 Run the examples from the repository root in the same shell. Once the CLI is built, the first section works offline.
 
 ## Read a fixed snapshot

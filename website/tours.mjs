@@ -1,6 +1,7 @@
 import { nextSteps } from './stories.mjs'
 import { readFileSync } from 'node:fs'
 export const groups = {
+  dbpedia: 'Live DBpedia',
   quickstart: "Quickstart",
   start: 'Start here',
   programs: 'Complete programs',
@@ -58,6 +59,9 @@ export function tours(demos, files) {
     demo.tour = {
       ...(next ? { link: 'playground.html#' + next[0], linkText: next[1] } : {}),
       title,
+      ...(key === 'dbpedia/live.ebo'
+        ? { link: 'dbpedia.html', linkText: 'Try the offline graph' }
+        : {}),
       ...(key.startsWith('transformers/')
         ? { link: 'transformers.html', linkText: 'Run with local weights' }
         : {}),

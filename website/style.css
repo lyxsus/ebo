@@ -2560,3 +2560,39 @@ article .example-card h3 a:hover:after {
     margin-top: -10px;
   }
 }
+
+#dbpedia-live {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 15px;
+}
+#dbpedia-live :is(code, strong) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--paper);
+  max-height: none;
+}
+#dbpedia-query {
+  font: 13px/1.6 var(--mono);
+}
+#hint button {
+  color: var(--accent);
+  font-weight: 650;
+}
+#dbpedia-live small {
+  color: var(--muted);
+  text-transform: none;
+  font: inherit;
+  font-size: 14px;
+  letter-spacing: normal;
+}
+#dbpedia-error:empty {
+  display: none;
+}
+#dbpedia-live > button:not(.go) {
+  font-weight: 650;
+  color: var(--accent);
+}

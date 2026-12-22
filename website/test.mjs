@@ -413,3 +413,40 @@ assert.match(
   /32-bit word/,
 )
 console.log('Downloads, edited decisions, four new sessions and native Q4 format checked')
+
+// Exercise the real Ebo program with controlled SPARQL replies. No network in CI.
+const cityReply = (countries) => JSON.stringify({
+  head: { vars: ['country'] },
+  results: { bindings: countries.map((country) => ({ country })) },
+})
+const iri = (name) => ({ type: 'uri', value: 'http://dbpedia.org/resource/' + name })
+for (const edited of [false, true]) {
+  const names = ['First', 'Second']
+  const state = await conversation('dbpedia/live', [cityReply(names.map(iri))], edited)
+  const city = edited ? 'Paris' : 'Berlin'
+  assert.deepEqual(state.result.record, {
+    city: { iri: iri(city).value },
+    countries: names.map((name) => ({ iri: iri(name).value })),
+  })
+  const { channel, payload } = state.receipts[0].request
+  assert.equal(channel, 'dbpedia')
+  assert.equal(payload,
+    `SELECT DISTINCT ?country WHERE { <${iri(city).value}> <http://dbpedia.org/ontology/country> ?country } LIMIT 5`)
+}
+assert.deepEqual((await conversation('dbpedia/live', [cityReply([])])).result.record.countries, [])
+const liveDemo = demos['dbpedia/live.ebo']
+const waiting = await execute(liveDemo)
+const { pending } = JSON.parse(waiting.checkpoint)
+for (const text of [
+  'bad JSON',
+  cityReply([{ type: 'literal', value: 'Germany' }]),
+  cityReply([{ type: 'uri', value: 'https://example.org/foreign' }]),
+  cityReply(Array(6).fill(iri('Extra'))),
+]) {
+  const bad = await execute({
+    ...liveDemo, action: 'resume', checkpoint: waiting.checkpoint,
+    request: pending.id, permit: pending.channel, value: JSON.stringify(text),
+  })
+  assert(bad.error && !bad.checkpoint)
+}
+console.log('DBpedia queries, empty and multiple results, invalid terms and row bounds checked')

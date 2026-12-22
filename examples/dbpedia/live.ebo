@@ -1,0 +1,38 @@
+# Change Berlin to Paris or Tokyo. The host must approve the exact query.
+...std::prelude.
+city = "Berlin".
+base = "http://dbpedia.org/resource/".
+dbr = vocabulary(base).
+entity = require(
+    if(city == "Berlin", true, if(city == "Paris", true, city == "Tokyo")),
+    city,
+    message: "Choose Berlin, Paris or Tokyo"
+).
+query = concat(
+    "SELECT DISTINCT ?country WHERE { <",
+    base,
+    entity,
+    "> <http://dbpedia.org/ontology/country> ?country } LIMIT 5"
+).
+reply: String = observe("dbpedia", query).
+
+# Decode the actual SPARQL Results JSON. Empty bindings yield an empty list.
+response = std::json::parseJson(reply).
+rows = require(
+    response::head::vars == ["country"],
+    response::results::bindings,
+    message: "Expected the country column"
+).
+country(row) = {
+    term = row::country.
+    iri = require(term::type == "uri", term::value, message: "Expected a country IRI").
+    valid = std::regex::matchesRegex(iri, "^http://dbpedia[.]org/resource/[A-Za-z0-9_().,%-]+$").
+    local = require(
+        valid,
+        std::text::replaceText(iri, base, ""),
+        message: "Unsupported DBpedia resource IRI"
+    ).
+    dbr::(local)
+}.
+countries = require(length(rows) <= 5, map(country, rows), message: "Too many country bindings").
+result = (city: dbr::(entity), countries: countries).

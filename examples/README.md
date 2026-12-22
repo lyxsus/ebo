@@ -6,6 +6,8 @@ Run the [greeting](quickstart/hello.ebo), [copy text](quickstart/copy.ebo), or s
 
 For HTTP framing and routing written in Ebo, see the [TCP server walkthrough](../docs/http-server.md).
 
+[Query DBpedia live](https://lyxsus.github.io/ebo/playground.html#dbpedia/live.ebo) from the Playground. The [Ebo source](dbpedia/live.ebo) requests one country lookup. Read the query before sending it. The [two-triple example](https://lyxsus.github.io/ebo/playground.html#lesson/dbpedia/1) runs offline.
+
 **Start with [review.ebo](review.ebo).** A reviewer wrote two papers. One of them covers both subjects of the submitted paper. How many works should the reviewer get credit for? [The Turtle fixture](review.ttl) makes the difference observable.
 
 Try [seven standalone programs](https://lyxsus.github.io/ebo/programs.html) or the

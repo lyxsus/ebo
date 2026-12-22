@@ -1,10 +1,23 @@
 # Query DBpedia with Ebo
 
-Which country is Berlin in, and is Berlin its capital? Start with two facts in the browser. Then use the CLI to save a small graph and ask DBpedia for one more relationship.
+Which country does DBpedia list for Berlin today? [Open the live query in the Playground](playground.html#dbpedia/live.ebo).
 
-## Follow the link in your browser
+## Ask DBpedia from the browser
 
-Choose **Run**. This example uses a [two-triple fixture](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/berlin.nq) from DBpedia. The browser makes no requests to the endpoint.
+1. Read the proposed `SELECT` under **Result**. Opening the program and choosing **Run** only prepare the request.
+2. Choose **Query DBpedia** to send it once to [the public endpoint](https://dbpedia.org/sparql). DBpedia sees the query and your IP address. The browser omits credentials and the referring URL.
+3. Compare the country IRI with **Raw SPARQL response**. Choose **Replay checkpoint** to recompute using the recorded reply without another request.
+4. Choose **Walkthrough → Apply edit and run** for Paris, or edit `city` to `"Tokyo"` and choose **Run**. Review the new query before sending it.
+
+The [Ebo program](https://github.com/lyxsus/ebo/blob/main/examples/dbpedia/live.ebo) builds the SPARQL string and pauses at `observe("dbpedia", query)`. The browser allows only the three displayed city choices and sends the approved string directly to DBpedia over HTTPS. DBpedia evaluates the query. Ebo resumes with the response text, parses the bindings, checks their term kinds and reconstructs RDF identifiers.
+
+Each request asks for up to five distinct country IRIs. The browser refuses redirects and replies over 32 KiB and stops waiting after 30 seconds. An empty response table means no bindings were returned. An endpoint error, browser restriction or timeout leaves the question unanswered. Retry later or try the offline example below. A live answer can change or be incomplete.
+
+<a id="follow-the-link-in-your-browser"></a>
+
+## Offline example with two saved triples
+
+Use the saved facts to see how an RDF join works even without a network connection. Choose **Run**. This example uses a [two-triple fixture](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/berlin.nq) from DBpedia. This example never contacts DBpedia.
 
 ```ebo checked none result
 dbr:: = <http://dbpedia.org/resource/>.
