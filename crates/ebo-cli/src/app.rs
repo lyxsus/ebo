@@ -54,7 +54,7 @@ pub fn apply(args: Vec<String>) -> Result<bool> {
         return Err("expected apply FILE FUNCTION JSON_ARRAY [--steps N]".into());
     };
     let p = link(path)?;
-    let mut a: Vec<Json> = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let mut a = arguments(input)?;
     let limit = match opts {
         [] => 1,
         [flag, n] if flag == "--steps" && a.len() == 1 => n
@@ -81,4 +81,23 @@ pub fn apply(args: Vec<String>) -> Result<bool> {
         }
     }
     Err("step budget exhausted".into())
+}
+fn arguments(input: &str) -> Result<Vec<Json>> {
+    let Some(path) = input.strip_prefix('@') else {
+        return serde_json::from_str(input).map_err(|e| e.to_string());
+    };
+    let s = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let value = if path.ends_with(".txt") {
+        Json::Array(s.lines().map(Json::from).collect())
+    } else if path.ends_with(".jsonl") {
+        Json::Array(
+            s.lines()
+                .enumerate()
+                .map(|(i, s)| serde_json::from_str(s).map_err(|e| format!("line {}: {e}", i + 1)))
+                .collect::<Result<_>>()?,
+        )
+    } else {
+        serde_json::from_str(&s).map_err(|e| e.to_string())?
+    };
+    Ok(vec![value])
 }

@@ -32,3 +32,12 @@ fn tagged() {
     a[5] = "5";
     assert!(run(&a, false).contains("exhausted"));
 }
+#[test]
+fn ledger() {
+    let p = "integration/general/ledger.ebo";
+    let a = "@integration/general/orders.json";
+    assert_eq!(run(&["apply", p, "balance", a], true), "475");
+    assert_eq!(run(&["apply", p, "alerts", a], true), r#"["Bo"]"#);
+    assert_eq!(run(&["apply", p, "balance", "[[]]"], true), "0");
+    run(&["apply", p, "balance", "[null]"], false);
+}

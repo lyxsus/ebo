@@ -1,0 +1,5 @@
+...std::prelude.
+c = src::"./stdlib/collections.ebo".
+charge(total, order) = total + order::cents.
+pub balance(rows) = c::reduceRows(rows, 0, charge).
+pub alerts(rows) = c::distinct(map(r => r::account, c::filter(rows, r => r::late))).

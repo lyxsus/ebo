@@ -57,3 +57,15 @@ Each subject namespace, such as `std::nn`, also has a `prelude` containing its d
 `project` also names the RDF projection function. Use `std::rdf::project(p, ?x)` for a pattern `p`, or open `...std::rdf::{project}.` to call `project` directly. The `project` root is reserved, so an explicit local binding named `project` is rejected.
 
 See [imports and exports](modules.html) for a working three-file checkout, [packages](packages.html) for pins and versions, and [the function reference](functions.html) for call signatures.
+
+## A source library for small collections
+
+The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/collections.ebo) uses ordinary Ebo exports. Import it with `c = src::"./stdlib/collections.ebo".` from its parent folder. Copy it alongside your program. This source library is separate from the native namespace table.
+
+```sh
+cd integration/general
+ebo apply ledger.ebo balance @orders.json
+ebo apply ledger.ebo alerts @orders.json
+```
+
+`@file.json` gives one argument. For a UTF-8 text file use `@file.txt` to pass a list of lines, or `@file.jsonl` for one list of parsed rows. Files are explicit caller inputs. The ledger sums integer cents and keeps the first occurrence of each overdue account. The fold limit is 4096 steps. Filtering and deduplication copy lists and are intended for small inputs.

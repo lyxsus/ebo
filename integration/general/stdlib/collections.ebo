@@ -1,0 +1,26 @@
+...std::prelude.
+pub reduceRows(xs, initial, f) = {
+    step(a, i) = f(a, xs[i]).
+    fold(initial, length(xs), step)
+}.
+pub filter(xs, test) = {
+    keep(a, x) = if(test(x), concat(a, [x]), a).
+    reduceRows(xs, [], keep)
+}.
+pub any(xs, test) = {
+    check(a, x) = if(a, true, test(x)).
+    reduceRows(xs, false, check)
+}.
+pub contains(xs, x) = any(xs, y => y == x).
+pub distinct(xs) = {
+    insert(a, x) = if(contains(a, x), a, concat(a, [x])).
+    reduceRows(xs, [], insert)
+}.
+pub reverse(xs) = {
+    push(a, x) = concat([x], a).
+    reduceRows(xs, [], push)
+}.
+pub range(start, count) = {
+    step(a, i) = concat(a, [start + i]).
+    fold([], count, step)
+}.
