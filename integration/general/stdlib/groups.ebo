@@ -1,0 +1,19 @@
+...std::prelude.
+...src::collections.
+
+# Keep the first occurrence of each key and every occurrence inside a group.
+pub groupBy(xs, key) = {
+    keys = distinct(map(key, xs)).
+    group(k) = (key: k, rows: filter(xs, x => key(x) == k)).
+    map(group, keys)
+}.
+pub bag(xs) = map(g => (key: g::key, count: length(g::rows)), groupBy(xs, x => x)).
+pub sortBy(xs, key) = {
+    insert(sorted, x) = {
+        before = filter(sorted, y => key(y) <= key(x)).
+        after = filter(sorted, y => key(y) > key(x)).
+        concat(concat(before, [x]), after)
+    }.
+    reduceRows(xs, [], insert)
+}.
+pub choose(v, handlers) = handlers::(v::tag)(v::value).

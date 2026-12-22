@@ -325,3 +325,22 @@ fn developer_tools() {
         "{out}"
     );
 }
+
+#[test]
+fn general_algorithms() {
+    let p = "integration/general/algorithms.ebo";
+    assert!(run(&["test", p], true).contains("7/7"));
+    assert_eq!(run(&["apply", p, "odd", "[2001]"], true), "true");
+    assert!(
+        run(
+            &[
+                "apply",
+                p,
+                "distances",
+                r#"[[{"source":0,"target":1,"weight":-1}],0]"#
+            ],
+            true
+        )
+        .contains("negative edge")
+    );
+}

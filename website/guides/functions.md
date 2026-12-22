@@ -66,3 +66,11 @@ Run `ebo infer integration/platform/m44.ebo compose`. Variables shared between t
 In [the alternatives example](playground.html#scopes/variants.ebo), `"Self"` in a variant payload refers to the enclosing schema. Both construction and elimination check the selected branch down to depth 64. `refine` pairs a value with an RDF law IRI after a predicate succeeds. `checkRefinement` requires the same IRI and reruns the supplied predicate. A serialized receipt alone cannot establish the claim. Choose a trusted predicate when consuming external data.
 
 Run `ebo infer integration/platform/m44.ebo roster`. The example maps two RDF identifiers through a polymorphic status function. Its branches list the fields in opposite orders. Inference unifies them by label and reports `List((id: IRI, label: String))`. Try `inconsistent` in place of `roster` to see the incompatible fields rejected. The rule for `map` covers homogeneous lists and unary functions. The rule for `if` requires a Boolean condition and compatible alternatives.
+
+## Compute shortest paths
+
+Run `ebo test integration/general/algorithms.ebo` from the checkout. The queue holds a node key and total cost. Each visit settles the lowest-cost unsettled key. Negative weights return an error. The same module tests a dependency cycle, tagged handlers and a JSON expression tree.
+
+The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/groups.ebo) groups in first-key order and preserves repeated rows within each group. Its stable insertion sort suits small lists.
+
+For mutually recursive functions such as `even` and `odd`, a positional tail call in a direct `if` arm can reuse the evaluator frame. This applies to single-group functions in the same module without return annotations. Parameter checks still run at every jump. The evaluator permits 100,000 jumps. Symbolic and differentiated calls keep the regular depth limit.

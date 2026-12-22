@@ -1,0 +1,46 @@
+...std::prelude.
+...src::"./stdlib/collections.ebo".
+...src::"./stdlib/groups.ebo".
+...src::result.
+
+pub even(n: Int) = if(n == 0, true, odd(n - 1)).
+pub odd(n: Int) = if(n == 0, false, even(n - 1)).
+
+# Nonnegative edge weights. The queue may contain stale entries.
+visit(q, edges) = {
+    item = q::queue[0].
+    rest = map(i => q::queue[i], range(1, length(q::queue) - 1)).
+    out = filter(edges, e => e::source == item::id).
+    fresh = map(e => (id: e::target, cost: item::cost + e::weight), out).
+    if(any(q::done, d => d::id == item::id),
+       (queue: rest, done: q::done),
+       (queue: sortBy(concat(rest, fresh), x => x::cost), done: concat(q::done, [item])))
+}.
+walk(q, edges) = if(length(q::queue) == 0, Ok(q::done), walk(visit(q, edges), edges)).
+pub distances(edges, start) = if(any(edges, e => e::weight < 0), Err("negative edge"),
+    walk((queue: [(id: start, cost: 0)], done: []), edges)).
+pub test_parity() = even(2000).
+pub test_paths() = {
+    edges = [(source: 0, target: 2, weight: 6), (source: 0, target: 1, weight: 1), (source: 1, target: 2, weight: 2)].
+    distances(edges, 0)::value[2]::cost == 3
+}.
+pub test_bag() = bag([3, 2, 3])[0]::count == 2.
+pub test_result() = choose(Err(8), (Ok: x => 0, Err: x => x)) == 8.
+
+
+# Dependency order, including cycle and missing-key diagnostics.
+ready(nodes, done) = filter(nodes, n => if(contains(done, n::key), false, any(n::deps, d => contains(done, d) == false) == false)).
+advance(done, nodes) = concat(done, map(n => n::key, ready(nodes, done))).
+pub resolve(nodes) = {
+    step(done, i) = advance(done, nodes).
+    order = fold([], length(nodes), step).
+    if(length(order) == length(nodes), Ok(order), Err("missing dependency or cycle"))
+}.
+pub test_cycle() = resolve([(key: 1, deps: [2]), (key: 2, deps: [1])])::tag == "Err".
+pub test_order() = resolve([(key: 1, deps: [2]), (key: 2, deps: [])])::value[0] == 2.
+
+# A tiny integer expression interpreter over JSON records.
+pub interpret(e) = if(e::tag == "literal", e::value,
+    if(e::tag == "plus", interpret(e::left) + interpret(e::right),
+    interpret(e::left) * interpret(e::right))).
+pub test_expression() = interpret(std::json::parseJson("{\"tag\":\"plus\",\"left\":{\"tag\":\"literal\",\"value\":2},\"right\":{\"tag\":\"literal\",\"value\":3}}")) == 5.
