@@ -173,7 +173,7 @@ impl Engine<'_> {
             Op::Dot | Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Neg | Op::Pos
         ) && values.iter().any(|v| matches!(v, Value::Dense(_)))
         {
-            return super::transformer::arithmetic(&op, values)
+            return super::transformer::arithmetic(&op, values, self.dense_metal)
                 .map_err(|e| self.error(env, n, "B002", e));
         }
         // The explicit floating inference profile accepts fractional powers.

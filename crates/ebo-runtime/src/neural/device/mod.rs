@@ -8,6 +8,8 @@ mod metal;
 use super::{Activation, ChoiceScope};
 #[cfg(target_os = "macos")]
 use job::Job;
+#[cfg(target_os = "macos")]
+pub(crate) use metal::dense;
 
 use super::{
     Backward, Dtype, Execution, Frame, Grant, Model, Result, Tolerance, invalid, math::Math,

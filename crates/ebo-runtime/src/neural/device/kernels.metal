@@ -87,3 +87,14 @@ kernel void ebo_parameters(
     dw[j] = grad;
     updated[j] = params[j]-rate*grad;
 }
+
+kernel void ebo_dense(constant uint *s [[buffer(0)]],
+ device const float *x [[buffer(1)]], device const float *w [[buffer(2)]],
+ device float *y [[buffer(3)]], uint id [[thread_position_in_grid]]) {
+    uint m=s[0], k=s[1], n=s[2];
+    if (id >= m*n) return;
+    uint i=id/n, j=id%n;
+    float sum=0;
+    for (uint t=0;t<k;t++) sum+=x[i*k+t]*w[s[3]?j*k+t:t*n+j];
+    y[id]=sum;
+}

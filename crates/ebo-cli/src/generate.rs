@@ -97,6 +97,14 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         .ok()
         .filter(|n| (1..=4096).contains(n))
         .ok_or("expected 1 to 4096 generation steps")?;
+    let (metal, rest) = match rest {
+        [flag, device, rest @ ..] if flag == "--device" => match device.as_str() {
+            "metal" => (true, rest),
+            "cpu" => (false, rest),
+            _ => return Err("expected cpu or metal".into()),
+        },
+        _ => (false, rest),
+    };
     let cached = rest.iter().any(|s| s == "--kv-cache");
     let options: Vec<_> = rest
         .iter()
@@ -178,6 +186,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         ]);
         let mut deny = |_: &str, _: &str| Err("generation cannot load graphs".to_owned());
         let mut engine = Engine::inference(&model, &mut deny, inputs);
+        if metal {
+            engine.enable_dense_metal()?;
+        }
         if cached {
             engine.begin_decode(std::mem::take(&mut cache), current.len())
         }
@@ -221,8 +232,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             .and_then(|mut f| f.write_all(bytes.as_slice()))
             .map_err(|e| e.to_string())?;
     }
-    let mut report =
-        json!({"generated":generated,"tokens":tokens,"device":"cpu","precision":"Float32"});
+    let mut report = json!({"generated":generated,"tokens":tokens,"device":if metal{"metal"}else{"cpu"},"precision":"Float32"});
     if let Some(t) = tokenizer {
         let ids = tokens
             .into_iter()

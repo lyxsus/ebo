@@ -24,6 +24,7 @@ type Pipeline = Object<dyn MTLComputePipelineState>;
 struct Context {
     device: Object<dyn MTLDevice>,
     queue: Object<dyn MTLCommandQueue>,
+    dense: Pipeline,
     counts: Pipeline,
     forward: Pipeline,
     reverse: Pipeline,
@@ -64,6 +65,7 @@ impl Context {
                 .map_err(|e| format!("{name}: {e}"))
         };
         Ok(Self {
+            dense: kernel("ebo_dense")?,
             counts: kernel("ebo_counts")?,
             forward: kernel("ebo_forward")?,
             reverse: kernel("ebo_reverse")?,
@@ -238,4 +240,74 @@ impl Context {
             rescored,
         })
     }
+}
+
+pub(crate) fn dense(x: &[f32], w: &[f32], y: &mut [f32], k: usize, transposed: bool) -> Result<()> {
+    if k == 0
+        || x.is_empty()
+        || w.is_empty()
+        || !x.len().is_multiple_of(k)
+        || !w.len().is_multiple_of(k)
+        || [x.len(), w.len(), y.len()]
+            .iter()
+            .any(|&n| n > u32::MAX as usize)
+    {
+        return Err("invalid Metal dimensions".into());
+    }
+    let (m, n) = (x.len() / k, w.len() / k);
+    if m.checked_mul(n) != Some(y.len()) {
+        return Err("invalid Metal output".into());
+    }
+    autoreleasepool(|_| {
+        GPU.with(|slot| {
+            let gpu = slot
+                .get_or_init(Context::new)
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let upload = |a: &[f32]| {
+                // SAFETY: f32 and u32 have identical alignment and width and all bits are valid.
+                gpu.words(unsafe { std::slice::from_raw_parts(a.as_ptr().cast(), a.len()) })
+            };
+            let buffers = [
+                gpu.words(&[m as u32, k as u32, n as u32, transposed as u32])?,
+                upload(x)?,
+                upload(w)?,
+                gpu.output(y.len())?,
+            ];
+            let cb = gpu.queue.commandBuffer().ok_or("missing command buffer")?;
+            let encoder = cb.computeCommandEncoder().ok_or("missing encoder")?;
+            encoder.setComputePipelineState(&gpu.dense);
+            for (i, b) in buffers.iter().enumerate() {
+                // SAFETY: validated element counts and fixed shader signature above.
+                unsafe {
+                    encoder.setBuffer_offset_atIndex(Some(b), 0, i);
+                }
+            }
+            let width = gpu.dense.threadExecutionWidth();
+            let size = |width| MTLSize {
+                width,
+                height: 1,
+                depth: 1,
+            };
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(
+                size(y.len().div_ceil(width)),
+                size(width),
+            );
+            encoder.endEncoding();
+            cb.commit();
+            cb.waitUntilCompleted();
+            if cb.status() != MTLCommandBufferStatus::Completed {
+                return Err(format!("Metal failed: {:?}", cb.error()));
+            }
+            // SAFETY: completed shader writes every element exactly once.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    buffers[3].contents().cast::<f32>().as_ptr(),
+                    y.as_mut_ptr(),
+                    y.len(),
+                )
+            }
+            Ok(())
+        })
+    })
 }

@@ -209,7 +209,20 @@ fn offset(mut idx: usize, out: &[usize], input: &[usize]) -> usize {
     }
     base
 }
-fn matmul(a: &Array, b: &Array) -> Result<Array> {
+#[cfg(target_os = "macos")]
+use crate::neural::device::dense;
+#[cfg(not(target_os = "macos"))]
+fn dense(_: &[f32], _: &[f32], _: &mut [f32], _: usize, _: bool) -> Result<()> {
+    Err("Metal requires macOS".into())
+}
+impl Engine<'_> {
+    pub fn enable_dense_metal(&mut self) -> Result<()> {
+        dense(&[1.], &[1.], &mut [0.], 1, false)?;
+        self.dense_metal = true;
+        Ok(())
+    }
+}
+fn matmul(a: &Array, b: &Array, metal: bool) -> Result<Array> {
     let [aa @ .., m, k] = a.shape.as_slice() else {
         return Err("matrix product needs rank >= 2".into());
     };
@@ -228,6 +241,10 @@ fn matmul(a: &Array, b: &Array) -> Result<Array> {
         let j = offset(batch, batches, bb) * k * n;
         let left = &a.data[i..i + m * k];
         let right = &b.data[j..j + k * n];
+        if metal {
+            dense(left, right, z, *k, false)?;
+            continue;
+        }
         for (coeffs, row) in left.chunks_exact(*k).zip(z.chunks_exact_mut(*n)) {
             for (&c, weights) in coeffs.iter().zip(right.chunks_exact(*n)) {
                 for (slot, w) in row.iter_mut().zip(weights) {
@@ -239,7 +256,7 @@ fn matmul(a: &Array, b: &Array) -> Result<Array> {
     Ok(Array { shape, data })
 }
 
-pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {
+pub(super) fn arithmetic(op: &Op, args: &[Value], metal: bool) -> Result<Value> {
     if let [v] = args {
         let mut a = Array::read(v)?;
         match op {
@@ -255,7 +272,7 @@ pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {
     let a = Array::input(x)?;
     let b = Array::input(y)?;
     if *op == Op::Dot {
-        return matmul(&a, &b)?.output();
+        return matmul(&a, &b, metal)?.output();
     }
     let shape = broadcast(&a.shape, &b.shape)?;
     let mut data = Vec::with_capacity(size(&shape)?);
@@ -295,19 +312,19 @@ fn norm(mut a: Array, w: Array, b: Option<Array>, eps: f32) -> Result<Value> {
     a.output()
 }
 
-fn attention(q: Array, k: Array, v: Array) -> Result<Value> {
+fn attention(q: Array, k: Array, v: Array, metal: bool) -> Result<Value> {
     if q.shape.len() < 3 || q.shape != k.shape || k.shape != v.shape {
         return Err("expected matching [..., heads, tokens, features] tensors".into());
     }
     let rank = q.shape.len();
     let scale = (q.last()? as f32).sqrt().recip();
-    let mut scores = matmul(&q, &k.transpose(rank - 2, rank - 1)?)?;
+    let mut scores = matmul(&q, &k.transpose(rank - 2, rank - 1)?, metal)?;
     for x in &mut scores.data {
         *x *= scale
     }
     scores.mask()?;
     scores.softmax()?;
-    matmul(&scores, &v)?.output()
+    matmul(&scores, &v, metal)?.output()
 }
 
 fn rotary(mut x: Array, base: f32, start: usize) -> Result<Value> {
@@ -329,15 +346,16 @@ fn rotary(mut x: Array, base: f32, start: usize) -> Result<Value> {
     x.output()
 }
 
-fn apply(name: &str, xs: &[Value]) -> Result<Value> {
+fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
     match (name, xs) {
-        ("matmul", [_, _]) => arithmetic(&Op::Dot, xs),
+        ("matmul", [_, _]) => arithmetic(&Op::Dot, xs, metal),
         ("addmm", [bias, x, w]) => arithmetic(
             &Op::Add,
             &[
-                matmul(&Array::read(x)?, &Array::read(w)?)?.output()?,
+                matmul(&Array::read(x)?, &Array::read(w)?, metal)?.output()?,
                 bias.clone(),
             ],
+            metal,
         ),
         ("layerNorm", [x, w, b, e]) => norm(
             Array::read(x)?,
@@ -347,7 +365,7 @@ fn apply(name: &str, xs: &[Value]) -> Result<Value> {
         ),
         ("rmsNorm", [x, w, e]) => norm(Array::read(x)?, Array::read(w)?, None, scalar(e)?),
         ("causalAttention", [q, k, v]) => {
-            attention(Array::read(q)?, Array::read(k)?, Array::read(v)?)
+            attention(Array::read(q)?, Array::read(k)?, Array::read(v)?, metal)
         }
         ("rope", [x, base, start]) => rotary(Array::read(x)?, scalar(base)?, integer(start)?),
         ("transpose", [x, i, j]) => Array::read(x)?
@@ -528,7 +546,7 @@ impl Engine<'_> {
                 .kv
                 .as_mut()
                 .ok_or_else(|| "cachedAttention requires --kv-cache".to_string())
-                .and_then(|cache| cache.evaluate(&xs))
+                .and_then(|cache| cache.evaluate(&xs, self.dense_metal))
                 .map_err(|e| self.error(env, node, "B002", e));
         }
         if name == "fold" {
@@ -558,13 +576,13 @@ impl Engine<'_> {
             }
             return Ok(acc);
         }
-        apply(name, &xs).map_err(|e| self.error(env, node, "B002", e))
+        apply(name, &xs, self.dense_metal).map_err(|e| self.error(env, node, "B002", e))
     }
 }
 
 // x @ transpose(w, 0, 1) occurs in every Qwen projection. Decode a single
 // contiguous weight row at a time, retaining the same accumulation order.
-fn project(input: &Value, w: &Tensor) -> Result<Value> {
+fn project(input: &Value, w: &Tensor, metal: bool) -> Result<Value> {
     let x = Array::read(input)?;
     let [n, k] = w.shape() else {
         return Err("expected matrix".into());
@@ -576,6 +594,11 @@ fn project(input: &Value, w: &Tensor) -> Result<Value> {
     }
     *shape.last_mut().unwrap() = *n;
     let mut data = vec![0.; size(&shape)?];
+    if metal {
+        let weights = Array::read(&Value::Dense(w.clone()))?;
+        dense(&x.data, &weights.data, &mut data, *k, true)?;
+        return Array { data, shape }.output();
+    }
     let bytes = w.bytes();
     let mut scratch = vec![0f32; *k];
     let width = w.dtype().bits() / 8;
@@ -630,10 +653,14 @@ impl Engine<'_> {
                 if t.shape().len() == 2
                     && matches!(t.dtype().to_string().as_str(), "Float32" | "BFloat16") =>
             {
-                project(left, t)
+                project(left, t, self.dense_metal)
             }
-            _ => apply("transpose", &[w, Value::Integer(0), Value::Integer(1)])
-                .and_then(|w| arithmetic(&Op::Dot, &[left.clone(), w])),
+            _ => apply(
+                "transpose",
+                &[w, Value::Integer(0), Value::Integer(1)],
+                self.dense_metal,
+            )
+            .and_then(|w| arithmetic(&Op::Dot, &[left.clone(), w], self.dense_metal)),
         };
         result
             .map(Some)
@@ -665,7 +692,7 @@ impl Engine<'_> {
     }
 }
 impl KvCache {
-    fn evaluate(&mut self, xs: &[Value]) -> Result<Value> {
+    fn evaluate(&mut self, xs: &[Value], metal: bool) -> Result<Value> {
         let index = integer(&xs[3])?;
         let q = Array::read(&xs[0])?;
         let k = Array::read(&xs[1])?;
@@ -719,6 +746,32 @@ impl KvCache {
         };
         for head in 0..h {
             let base = head / (h / heads) * (start + n) * d;
+            if metal {
+                let startq = head * n * d;
+                let end = base + (start + n) * d;
+                dense(
+                    &q.data[startq..startq + n * d],
+                    &k.data[base..end],
+                    &mut scores.data,
+                    d,
+                    true,
+                )?;
+                for (i, row) in scores.data.chunks_mut(start + n).enumerate() {
+                    for x in &mut row[..=start + i] {
+                        *x *= scale
+                    }
+                    row[start + i + 1..].fill(f32::NEG_INFINITY);
+                }
+                scores.softmax()?;
+                dense(
+                    &scores.data,
+                    &v.data[base..end],
+                    &mut out[startq..startq + n * d],
+                    start + n,
+                    false,
+                )?;
+                continue;
+            }
             for (i, row) in scores.data.chunks_mut(start + n).enumerate() {
                 let x = (head * n + i) * d;
                 for (j, s) in row.iter_mut().enumerate() {
@@ -788,13 +841,44 @@ mod cache_tests {
                 block(2, n, vals),
                 Value::Integer(0),
             ];
-            let result = cache.evaluate(&xs).unwrap();
+            let result = cache.evaluate(&xs, false).unwrap();
             let actual = Array::read(&result).unwrap();
             for (a, b) in actual.data.iter().zip(expected) {
                 assert!((a - b).abs() < 1e-5, "step {step}")
             }
-            assert!(cache.evaluate(&xs).is_err());
+            assert!(cache.evaluate(&xs, false).is_err());
             cache.position += n;
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "requires live Metal"]
+fn dense_metal_matches_cpu() {
+    let a = Array {
+        shape: vec![2, 2, 3],
+        data: (0..12).map(|i| i as f32 / 7.).collect(),
+    };
+    let b = Array {
+        shape: vec![3, 2],
+        data: vec![1., 2., 3., 4., 5., 6.],
+    };
+    let cpu = matmul(&a, &b, false).unwrap();
+    let gpu = matmul(&a, &b, true).unwrap();
+    for (x, y) in cpu.data.iter().zip(gpu.data) {
+        assert!((x - y).abs() < 0.00001)
+    }
+    let make = || Array {
+        shape: a.shape.clone(),
+        data: a.data.clone(),
+    };
+    let run = |m| {
+        Array::read(&attention(make(), make(), make(), m).unwrap())
+            .unwrap()
+            .data
+    };
+    for (x, y) in run(false).iter().zip(run(true)) {
+        assert!((x - y).abs() < 0.00001)
     }
 }

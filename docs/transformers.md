@@ -84,6 +84,14 @@ Queries use [heads, tokens, width]. K and V can have fewer heads when the
 query count is divisible by their count. The cache retains FP32 keys and
 values and resets between requests. Full-prefix examples remain independent.
 
+### Metal matrix products
+
+On macOS put `--device metal` after `--steps N`. Matrix products, projections,
+and the score and value products inside attention run on Metal, with CPU
+softmax, normalization and token handling. Device or dispatch failure stops
+generation. Transfers are synchronous and can dominate short sequences.
+The default is CPU. No speedup is assumed.
+
 ## Python reference runner
 
 The [Python tensor runner](../tensor_run.py) parses the same model source
