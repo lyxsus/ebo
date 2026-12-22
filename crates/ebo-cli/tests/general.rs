@@ -443,17 +443,34 @@ fn embedded_contractions() {
         false,
     );
 }
+struct Service(std::process::Child);
+impl Drop for Service {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn serve(db: &str, module: &str, token: &std::path::Path) -> (Service, String) {
+    use std::io::{BufRead, BufReader};
+    let mut child = Service(
+        Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .args(["dataset", "serve", db, module, "0"])
+            .arg(token)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let url = BufReader::new(child.0.stderr.take().unwrap())
+        .lines()
+        .next()
+        .unwrap()
+        .unwrap();
+    (child, url)
+}
 #[test]
 #[ignore = "loopback inventory service"]
 fn inventory_http() {
-    use std::io::{BufRead, BufReader};
-    struct Child(std::process::Child);
-    impl Drop for Child {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     let d = tempfile::tempdir().unwrap();
     let file = d.path().join("stock");
     let db = file.to_str().unwrap();
@@ -463,29 +480,7 @@ fn inventory_http() {
         &["db", "commit", db, "0", "integration/general/stock.ebo"],
         true,
     );
-    let start = || {
-        let mut child = Child(
-            Command::new(env!("CARGO_BIN_EXE_ebo"))
-                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-                .args([
-                    "dataset",
-                    "serve",
-                    db,
-                    "integration/general/reservations.ebo",
-                    "0",
-                ])
-                .arg(&token)
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        let url = BufReader::new(child.0.stderr.take().unwrap())
-            .lines()
-            .next()
-            .unwrap()
-            .unwrap();
-        (child, url)
-    };
+    let start = || serve(db, "integration/general/reservations.ebo", &token);
     let auth = format!("Bearer {}", "x".repeat(32));
     let write = |url: &str, key: &str, body: &str| match ureq::post(&format!("{url}/reserve"))
         .set("Authorization", &auth)
@@ -543,4 +538,97 @@ fn warehouse_lifecycle() {
     assert_eq!(trace.lines().count(), 3);
     assert!(trace.lines().last().unwrap().contains("\"shipped\":1"));
     assert!(run(&["db", "show", db, "3"], true).contains("urn:dispatch:sources"));
+}
+
+#[test]
+fn warehouse_refusals() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("orders");
+    let db = file.to_str().unwrap();
+    let p = "integration/general/orders.ebo";
+    run(
+        &["db", "commit", db, "0", "integration/general/warehouse.ebo"],
+        true,
+    );
+    let write = |rev, f, input, ok| run(&["dataset", "write", db, rev, p, f, input], ok);
+    for f in ["reserve", "release", "fulfill"] {
+        for input in [r#"{"unit":"nope"}"#, r#"{"unit":3}"#] {
+            assert!(write("1", f, input, true).contains("unknown unit"));
+        }
+    }
+    let unit = r#"{"unit":"kit2"}"#;
+    write("1", "reserve", unit, true);
+    assert!(write("2", "reserve", unit, true).contains("unavailable"));
+    write("2", "release", unit, true);
+    // Revision 2 would refuse, but the unit is available again at revision 3.
+    assert!(write("2", "reserve", unit, false).contains("stale revision"));
+    assert!(write("3", "reserve", unit, true).contains("reserved"));
+}
+
+#[test]
+#[ignore = "loopback warehouse service"]
+fn warehouse_http() {
+    use std::{io::Write, net::TcpStream, time::Duration};
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("orders");
+    let db = file.to_str().unwrap();
+    let token = d.path().join("key");
+    std::fs::write(&token, "x".repeat(32)).unwrap();
+    run(
+        &["db", "commit", db, "0", "integration/general/warehouse.ebo"],
+        true,
+    );
+    let (_child, url) = serve(db, "integration/general/orders.ebo", &token);
+    let auth = format!("Bearer {}", "x".repeat(32));
+    let host = url.strip_prefix("http://").unwrap();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(10))
+        .build();
+
+    // Bodies above 1 KiB are not buffered by the HTTP library. One client may
+    // write and stalls, the other is rejected with its body still unsent.
+    let _stalled: Vec<_> = [auth.as_str(), "Bearer wrong"]
+        .into_iter()
+        .map(|auth| {
+            let mut socket = TcpStream::connect(host).unwrap();
+            write!(
+                socket,
+                "POST /reserve HTTP/1.1\r\nHost: {host}\r\nAuthorization: {auth}\r\n\
+                 If-Match: \"1\"\r\nIdempotency-Key: stalled\r\n\
+                 Content-Type: application/json\r\nContent-Length: 4096\r\n\r\n{{"
+            )
+            .unwrap();
+            socket
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(300));
+
+    let stock = agent
+        .get(&format!("{url}/stock"))
+        .set("Authorization", &auth)
+        .call()
+        .unwrap();
+    assert_eq!(stock.header("ETag"), Some("\"1\""));
+    let post = |f: &str, rev: u64, key: &str, unit: &str| match agent
+        .post(&format!("{url}/{f}"))
+        .set("Authorization", &auth)
+        .set("If-Match", &format!("\"{rev}\""))
+        .set("Idempotency-Key", key)
+        .set("Content-Type", "application/json")
+        .send_string(&format!(r#"{{"unit":"{unit}"}}"#))
+    {
+        Ok(r) => (r.status(), r.into_string().unwrap()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap()),
+        Err(e) => panic!("{e}"),
+    };
+    let unknown = post("reserve", 1, "a", "nope");
+    assert_eq!(unknown.0, 200);
+    assert!(unknown.1.contains("unknown unit"));
+    let first = post("reserve", 1, "b", "kit2");
+    assert_eq!(first.0, 200);
+    assert!(post("reserve", 2, "c", "kit2").1.contains("unavailable"));
+    assert_eq!(post("release", 2, "d", "kit2").0, 200);
+    assert_eq!(post("reserve", 2, "e", "kit2").0, 412);
+    // A saved receipt still answers a retry against its original revision.
+    assert_eq!(post("reserve", 1, "b", "kit2"), first);
 }

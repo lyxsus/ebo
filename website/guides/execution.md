@@ -284,9 +284,9 @@ The host supplies the device at invocation. It checks aligned binary matrices, c
 
 The [reservations module](https://github.com/lyxsus/ebo/blob/main/integration/general/reservations.ebo) exports a list of routes. Run `ebo dataset serve stock.db integration/general/reservations.ebo 0 TOKEN_FILE` after creating the stock database. Provide a private file with a random bearer token of at least 32 visible ASCII characters. Port zero chooses a free port. Use the printed loopback address.
 
-Send `Authorization: Bearer …` with every request. `GET /stock` returns the current availability and an ETag. To reserve or release the single demonstration unit, POST `{}` as `application/json` to `/reserve` or `/release` with that ETag in `If-Match` and a unique `Idempotency-Key`. A stale competing commit returns 412. Retrying the same approved request with the original revision returns the saved receipt. A changed approved proposal under that key returns 409.
+Send `Authorization: Bearer …` with every request. `GET /stock` returns the current availability and an ETag. To reserve or release the single demonstration unit, POST `{}` as `application/json` to `/reserve` or `/release` with that ETag in `If-Match` and a unique `Idempotency-Key`. A commit or a refusal based on a stale revision returns 412. Retrying the same approved request with the original revision returns the saved receipt. A changed approved proposal under that key returns 409.
 
-This synchronous local server trusts the loaded module and a single bearer. Successful writes store input, proposed deltas, result and receipt in the same database transaction. Keep the database private. Refusals do not consume a key. The example assumes one item, one borrower and complete input. It has no public deployment or multi-tenant isolation.
+This local server trusts the loaded module and a single bearer. It evaluates and commits one request at a time, after reading its whole body. A stalled upload therefore holds up only its own connection. There is no upload timeout. Successful writes store input, proposed deltas, result and receipt in the same database transaction. Keep the database private. Refusals do not consume a key. The example assumes one item, one borrower and complete input. It has no public deployment or multi-tenant isolation.
 
 ### Follow an order through fulfillment
 
