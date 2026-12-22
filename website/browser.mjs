@@ -369,6 +369,12 @@ try {
   }
   await p.goto(base + 'playground.html#training/session.ebo')
   await p.waitForSelector('#observation')
+  for (const width of [320, 720, 721, 1024, 1440]) {
+    await p.setViewportSize({ width, height: 850 })
+    assert((await p.locator('#select').boundingBox()).width >= 150)
+    assert.equal(await p.inputValue('#select'), 'answer')
+    assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
   assert.equal(await p.inputValue('#observation'), '[1.5, 2]')
   assert((await p.locator('#observation').boundingBox()).height < 150)
   for (const invalid of ['   ', '[1,']) {

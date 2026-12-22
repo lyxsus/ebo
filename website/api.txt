@@ -152,7 +152,7 @@ propose(frame, subject, predicate, object) → Graph | Return a graph describing
 log(value) → number | Compute the natural logarithm of a positive input. Log mass is useful when pooling weighted values. | neural/stable
 exp(value) → number | Compute the natural exponential. Large positive inputs can exceed the numerical range. | neural/stable
 stopGradient(value) → value | Keep a value on the forward pass and block its derivative on the reverse path. | neural/backward
-gradient(function) → function | Construct a derivative for a supported scalar function. Apply the returned function at an input. | neural/backward
+gradient(function) / gradient(function, x) → function or gradient | Supply x to evaluate directly. Construct a derivative for a supported scalar function. Apply the returned function at an input. | neural/backward
 checkTraining(left, right, inputs) → comparison | Compare forward results and derivatives on the supplied inputs. Passing these cases does not prove equality everywhere. | neural/backward
 uniform(items) / uniform(stream, axes) → distribution or tensor | Draw keyed uniform values with two arguments. Put equal weight on positions in a finite nonempty list. The items can be functions. | neural/shared-choice
 expectation(distribution, function) → number | Average a scalar observation over possible choices. Reuse a choice inside the function when two calls must share it. | neural/shared-choice
@@ -260,3 +260,12 @@ norm(A) → number | Measure the square root of the sum of squared entries. | tr
 square(A) → tensor | Square each real entry. | factors
 zerosLike(A) → tensor | Fill a matching array with zeroes. | factors
 onesLike(A) → tensor | Fill a matching array with ones. | factors
+
+# Differentiation | autodiff
+jvp(f, x, direction) → tangent | Follow a small change in the inputs forward through f. The direction matches the input structure. | training/gradients
+vjp(f, x, seed) → cotangent | Trace a weighted combination of outputs back to the inputs. The seed matches the output structure. | training/gradients
+valueAndGrad(f, x) → pair | Compute a scalar result and its gradient together. Repeated uses of a parameter contribute to the same gradient. | training/gradients
+tanh(x) → value | Map real inputs smoothly toward −1 or 1 with zero at the centre. | curves
+erf(x) → value | Apply the Gaussian error function to each entry. | curves
+sigmoid(x) → value | Turn a score into a gate between zero and one. A score of zero gives one half. | curves
+relu(x) → value | Replace negative entries with zero and keep positive entries unchanged. | curves

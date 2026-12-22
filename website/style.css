@@ -1445,15 +1445,22 @@ summary,
   grid-template-columns: 1fr;
 }
 .run-options:has([hidden]) > div {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(270px, 32%) minmax(0, 1fr);
   gap: 18px;
   align-items: center;
 }
 .run-options:has([hidden]) p {
   margin: 0;
 }
-.lab .run-options:has([hidden]) select {
-  width: 168px;
+.lab .run-options:has([hidden]) label {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: 10px;
+}
+.lab .run-options:has([hidden]) :is(select, input) {
+  width: 100%;
+  max-width: 100%;
 }
 .lab #hint:not(:empty) {
   font-size: 15px;

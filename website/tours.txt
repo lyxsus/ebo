@@ -990,3 +990,17 @@ Multiply the two QR factors together and measure the size of the difference. The
 The reconstruction error should be close to zero. The adjusted table squares every entry and adds one.
 Change the first value to five. The adjusted entry becomes 26. Check the reconstruction error again.
 > [[4,1] ~~ [[5,1] ~~ 26
+
+## training/gradients Did we count the second visit?
+A customer visits twice and a second customer visits once. How much does each visit influence a model that scores visits?
+The row numbers [1, 0, 1] reuse the same customer twice. The loss averages the squared scores for all three visits.
+The loss is 25.25. Following a change forward and tracing its influence backward give the same total of 119.
+Double the first seed entry. Both calculations should increase by seven because the first visit uses the row [3, 4].
+> seed = Float64[[1, 2] ~~ seed = Float64[[2, 2] ~~ 126
+
+## ref/curves Which readings trigger the alarm?
+A sensor reports a change below zero, no change, then a rise. Which readings survive a filter that keeps only increases?
+Compare the positive values with the smooth gate. The gate is already half open when the sensor reports zero.
+The positive filter returns zero, zero and two. The smooth curves respond differently to negative readings.
+Raise the last reading to five. Compare its full size with the bounded curves.
+> [-2, 0, 2] ~~ [-2, 0, 5] ~~ 5.0

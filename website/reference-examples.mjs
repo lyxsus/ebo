@@ -8,6 +8,15 @@ export function referenceExamples(files) {
     mode: 'program',
   })
   return {
+    curves: make(
+      'Shape a sensor reading',
+      `reading = Float64[-2, 0, 2].
+positive = relu(reading).
+bounded = tanh(reading).
+gate = sigmoid(reading).
+curve = erf(reading).
+test = toList(positive).`,
+    ),
     factors: make(
       'Rebuild a table',
       `A = Float64[[4,1],[1,3]].
