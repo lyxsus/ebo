@@ -49,7 +49,7 @@ impl Engine<'_> {
         {
             return Ok(Some(Value::ResourceRoot(env.instance, name.into())));
         }
-        let mut frame = env.clone();
+        let mut frame = env;
         loop {
             let m = self.program.module(self.module_of(frame.instance));
             if let Some(value) = frame.locals.get(name) {
@@ -68,7 +68,7 @@ impl Engine<'_> {
             let Some(outer) = self.captures.get(&frame.instance) else {
                 break;
             };
-            frame = outer.clone();
+            frame = outer;
         }
         Ok(match name {
             "std" | "host" => Some(Value::Native(Native::Namespace(name.into()))),
