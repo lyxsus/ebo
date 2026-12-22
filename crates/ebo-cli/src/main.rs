@@ -1,4 +1,5 @@
 mod binary;
+mod branch;
 mod cluster;
 mod data;
 mod exchange;
@@ -55,6 +56,7 @@ fn run() -> Result<bool, String> {
         "add" | "fetch" => return packages::command(&command, args.collect()),
         "model" => return model::run(args.collect()),
         "quantize" => return generate::quantize(args.collect()),
+        "branch" => return branch::run(args.collect()),
         "generate" => return generate::run(args.collect()),
         "skill" => return skill::run(args.collect()),
         "tensor" => return binary::run(args.collect()),

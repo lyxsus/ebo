@@ -1,0 +1,8 @@
+...std::prelude.
+...std::nn.
+x = reshape(float32(tokens), [1, length(tokens), 1]).
+context = cachedAttention(x * 0, x, x, 0).
+start = if(position == 0, 0, carry[0]).
+step(s, i) = 2 * s + tokens[i].
+nextState = [fold(start, length(tokens), step)].
+answer = [nextState[0], context[0, length(tokens) - 1, 0]].

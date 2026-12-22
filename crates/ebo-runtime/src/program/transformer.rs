@@ -53,6 +53,7 @@ pub(super) fn scalar(x: &Value) -> Result<f32> {
         Err("nonfinite scalar".into())
     }
 }
+#[derive(Clone)]
 struct Array {
     shape: Vec<usize>,
     data: Vec<f32>,
@@ -774,9 +775,9 @@ impl Engine<'_> {
 }
 
 /// One request, contiguous layers. Store compact KV heads, even for GQA.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct KvCache {
-    layers: Vec<(Array, Array)>,
+    layers: Vec<std::rc::Rc<(Array, Array)>>,
     cursor: usize,
     position: usize,
     count: usize,
@@ -788,8 +789,11 @@ impl Engine<'_> {
         self.kv = Some(cache)
     }
     pub fn finish_decode(&mut self) -> Result<KvCache> {
+        self.end_branch(true)
+    }
+    pub fn end_branch(&mut self, require_attention: bool) -> Result<KvCache> {
         let mut cache = self.kv.take().ok_or("missing session")?;
-        if cache.cursor == 0 || cache.cursor != cache.layers.len() {
+        if (require_attention && cache.cursor == 0) || cache.cursor != cache.layers.len() {
             return Err("expected cachedAttention once per layer".into());
         }
         cache.position += cache.count;
@@ -822,11 +826,12 @@ impl KvCache {
         }
         let start = self.position;
         if start == 0 {
-            self.layers.push((k, v))
+            self.layers.push(std::rc::Rc::new((k, v)))
         } else {
             let (keys, values) = self
                 .layers
                 .get_mut(index)
+                .map(std::rc::Rc::make_mut)
                 .ok_or("unexpected new cache layer")?;
             for (a, b) in [(keys, k), (values, v)] {
                 if a.shape != [heads, start, d] {
@@ -845,7 +850,7 @@ impl KvCache {
             }
         }
         self.cursor += 1;
-        let (k, v) = &self.layers[index];
+        let (k, v) = &*self.layers[index];
         let mut out = vec![0.; q.data.len()];
         let scale = (d as f32).sqrt().recip();
         let cols = start + n;

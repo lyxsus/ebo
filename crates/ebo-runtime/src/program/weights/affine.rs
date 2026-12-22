@@ -402,7 +402,7 @@ impl super::super::Engine<'_> {
     }
 }
 impl ModelCache {
-    pub(in crate::program) fn for_program(program: &ebo_modules::Program, bytes: usize) -> Self {
+    pub fn for_program(program: &ebo_modules::Program, bytes: usize) -> Self {
         Self::new(
             program.modules().iter().filter_map(|m| m.source.archive()),
             bytes,
