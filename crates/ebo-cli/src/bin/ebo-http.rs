@@ -1,0 +1,151 @@
+//! A bounded byte transport for the embedded Ebo connection machine.
+use ebo_binary::Bytes;
+use ebo_modules::{Program, Source};
+use ebo_runtime::program::{Value, offline_call};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+const PROGRAM: &str = include_str!("../../../../integration/http/server.ebo");
+const USAGE: &str =
+    "usage: ebo-http PORT [CONNECTIONS] (0 for an assigned port, 1..=64 connections)";
+const READ_TIME: Duration = Duration::from_secs(3);
+const IDLE_TIME: Duration = Duration::from_secs(30);
+const WRITE_TIME: Duration = Duration::from_secs(1);
+
+enum Action {
+    Read(Value),
+    WriteAndClose(Bytes),
+    Close,
+}
+
+fn evaluate(program: &Program, entry: &str, args: Vec<Value>) -> io::Result<Action> {
+    let result = offline_call(program, entry, args).map_err(|e| io::Error::other(e.to_string()))?;
+    if let Value::Record(mut record) = result
+        && let Some(Value::String(op)) = record.remove("op")
+    {
+        match (op.as_str(), record.remove("value")) {
+            ("read", Some(state)) => return Ok(Action::Read(state)),
+            ("write_close", Some(Value::Bytes(bytes))) if bytes.len() <= 8192 => {
+                return Ok(Action::WriteAndClose(bytes));
+            }
+            ("close", _) => return Ok(Action::Close),
+            _ => {}
+        }
+    }
+    Err(io::Error::other("invalid Ebo transport action"))
+}
+
+fn read_event(stream: &mut TcpStream, deadline: Instant) -> io::Result<(&'static str, Bytes)> {
+    let mut buf = [0; 4096];
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(&mut buf) {
+            Ok(0) => return Ok(("eof", vec![].into())),
+            Ok(n) => return Ok(("bytes", buf[..n].to_vec().into())),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(("timeout", vec![].into()))
+}
+
+fn exchange(program: &Program, mut stream: TcpStream) -> io::Result<()> {
+    stream.set_nonblocking(false)?;
+    let deadline = Instant::now() + READ_TIME;
+    let mut action = evaluate(program, "start", vec![])?;
+    let mut budget = 8192;
+    while let Action::Read(state) = action {
+        let (event, bytes) = read_event(&mut stream, deadline)?;
+        if bytes.len() > budget {
+            return Err(io::Error::other("transport read budget exhausted"));
+        }
+        budget -= bytes.len();
+        action = evaluate(
+            program,
+            "step",
+            vec![state, Value::String(event.into()), Value::Bytes(bytes)],
+        )?;
+        if event != "bytes" && matches!(action, Action::Read(_)) {
+            return Err(io::Error::other("read after terminal event"));
+        }
+    }
+    if let Action::WriteAndClose(bytes) = action {
+        stream.set_write_timeout(Some(WRITE_TIME))?;
+        stream.write_all(bytes.as_slice())?;
+        // Closing with unread input can reset the connection before the
+        // peer sees EOF. Discard at most 64 KiB already queued, never wait.
+        stream.shutdown(Shutdown::Write)?;
+        stream.set_nonblocking(true)?;
+        let mut discard = [0; 4096];
+        for _ in 0..16 {
+            match stream.read(&mut discard) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(()) // Dropping the owned stream closes it on every path.
+}
+
+fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
+    let deadline = Instant::now() + IDLE_TIME;
+    while Instant::now() < deadline {
+        match listener.accept() {
+            Ok((stream, _)) => return Ok(stream),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::TimedOut, "listener idle"))
+}
+
+fn main() -> io::Result<()> {
+    let usage = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
+    let mut args = std::env::args().skip(1);
+    let port = args
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(usage)?;
+    let count = args
+        .next()
+        .as_deref()
+        .unwrap_or("1")
+        .parse::<usize>()
+        .map_err(|_| usage())?;
+    if !(1..=64).contains(&count) || args.next().is_some() {
+        return Err(usage());
+    }
+    let program = Program::link(Source::new("server.ebo", PROGRAM), |_, _| {
+        Err("external resources disabled".into())
+    })
+    .map_err(|e| io::Error::other(e.to_string()))?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    listener.set_nonblocking(true)?;
+    println!("{}", listener.local_addr()?);
+    io::stdout().flush()?;
+    for _ in 0..count {
+        let stream = accept(&listener)?;
+        if let Err(e) = exchange(&program, stream) {
+            eprintln!("connection closed: {e}");
+        }
+    }
+    Ok(())
+}

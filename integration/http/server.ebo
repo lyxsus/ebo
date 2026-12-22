@@ -1,0 +1,177 @@
+# One HTTP/1.1 exchange per connection. The host supplies untrusted bytes
+# and transport events. Only this module decides when a request is complete.
+...std::prelude.
+...std::text.
+...std::encoding.
+...std::binary.
+...std::regex.
+
+limit = 4096.
+crlf = "\r\n".
+delimiter = "\r\n\r\n".
+
+pub start() = (op: "read", value: "").
+
+response(status, extra, body) = (op: "respond", status: status, extra: extra, body: body).
+reject(status) = response(status, "", concat(status, "\n")).
+bad() = reject("400 Bad Request").
+tooLarge() = reject("431 Request Header Fields Too Large").
+
+encode(reply, head) = {
+    body = utf8(reply::body).
+    size = std::json::toJson(byteLength(body)).
+    headers = utf8(
+        concat(
+            "HTTP/1.1 ",
+            reply::status,
+            crlf,
+            "Content-Type: text/plain; charset=utf-8",
+            crlf,
+            "Content-Length: ",
+            size,
+            crlf,
+            reply::extra,
+            "Connection: close",
+            delimiter
+        )
+    ).
+    (op: "write_close", value: if(head, headers, concat(headers, body)))
+}.
+
+route(path) = if(
+    path == "/",
+    response("200 OK", "", "Hello from Ebo!\n"),
+    if(
+        path == "/health",
+        response("200 OK", "", "ok\n"),
+        reject("404 Not Found")
+    )
+).
+
+dispatch(line) = {
+    parts = splitText(line, " ").
+    if(
+        matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+ /[A-Za-z0-9/._~-]* HTTP/1[.]1$"),
+        if(
+            matchesRegex(parts[0], "^(GET|HEAD)$"),
+            route(parts[1]),
+            response("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "405 Method Not Allowed\n")
+        ),
+        bad()
+    )
+}.
+
+# The fold retains just the two single-valued headers we interpret.
+# Reject unsupported framing, repeated fields and folded continuation lines.
+badFields = (valid: false, host: false, sized: false).
+
+validHost(line, parts) = if(
+    matchesRegex(line, "^[^:]+:[\\t ]*[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?[\\t ]*$"),
+    if(length(parts) == 3, parseInt(trim(parts[2])) < 65536, true),
+    false
+).
+
+field(state, line) = {
+    parts = splitText(line, ":").
+    name = lowercase(parts[0]).
+    if(
+        matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+:[\\t -~]*$"),
+        if(
+            name == "host",
+            if(
+                state::host,
+                badFields,
+                (valid: validHost(line, parts), host: true, sized: state::sized)
+            ),
+            if(
+                name == "content-length",
+                if(
+                    state::sized,
+                    badFields,
+                    (
+                        valid: matchesRegex(line, "^[^:]+:[\\t ]*0+[\\t ]*$"),
+                        host: state::host,
+                        sized: true
+                    )
+                ),
+                if(
+                    matchesRegex(name, "^(transfer-encoding|expect|upgrade|trailer)$"),
+                    badFields,
+                    state
+                )
+            )
+        ),
+        badFields
+    )
+}.
+
+request(rows) = {
+    absorb(state, i) = if(state::valid, field(state, rows[i + 1]), state).
+    headers = fold((valid: true, host: false, sized: false), length(rows) - 1, absorb).
+    if(headers::valid, if(headers::host, dispatch(rows[0]), bad()), bad())
+}.
+
+completeRequest(rows) = if(length(rows) > 33, tooLarge(), request(rows)).
+
+frame(text) = {
+    parts = splitText(text, delimiter).
+    size = byteLength(utf8(text)).
+    if(
+        size > limit,
+        tooLarge(),
+        if(
+            matchesRegex(text, "(^|[^\\r])\\n|\\r[^\\n]"),
+            bad(),
+            if(
+                length(parts) == 1,
+                if(size == limit, tooLarge(), (op: "read", value: text)),
+                if(
+                    length(parts) == 2,
+                    if(parts[1] == "", completeRequest(splitText(parts[0], crlf)), bad()),
+                    bad()
+                )
+            )
+        )
+    )
+}.
+
+# Validate byte pairs before decoding. This profile accepts printable ASCII,
+# horizontal tab, CR and LF. A split CRLF or delimiter stays in the buffer.
+advance(buffer, event, chunk) = if(
+    event == "eof",
+    if(buffer == "", (op: "close", value: ""), bad()),
+    if(
+        event == "timeout",
+        reject("408 Request Timeout"),
+        if(
+            matchesRegex(toHex(chunk), "^(09|0a|0d|[2-6][0-9a-f]|7[0-9a-e])+$"),
+            frame(concat(buffer, fromUtf8(chunk))),
+            bad()
+        )
+    )
+).
+
+# Suppress the entity on HEAD even if the rest of the message is malformed.
+pub step(buffer, event, chunk) = {
+    next = advance(buffer, event, chunk).
+    prefix = toHex(utf8("HEAD ")).
+    if(
+        next::op == "respond",
+        encode(
+            next,
+            matchesRegex(toHex(concat(utf8(buffer), chunk)), concat("^", prefix))
+        ),
+        next
+    )
+}.
+
+pub test_fragments() = {
+    firstPart = step("", "bytes", utf8("GET / HTTP/1.1\r\nHost: localhost\r\n\r")).
+    reply = step(firstPart::value, "bytes", utf8("\n")).
+    fromUtf8(reply::value) == "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 16\r\nConnection: close\r\n\r\nHello from Ebo!\n"
+}.
+pub test_disconnect() = step("", "eof", hex"")::op == "close".
+pub test_utf8_length() = {
+    reply = encode(response("200 OK", "", "café"), false).
+    matchesRegex(fromUtf8(reply::value), "Content-Length: 5\r\n")
+}.
