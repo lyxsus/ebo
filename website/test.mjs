@@ -11,6 +11,8 @@ import { createHash } from 'node:crypto'
 import { runInNewContext } from 'node:vm'
 
 const read = (f) => readFileSync('dist/' + f, 'utf8')
+const w = {}
+runInNewContext(read('lessons.js'), { window: w })
 const html = readdirSync('dist').filter((f) => f.endsWith('.html'))
 let links = 0
 for (const page of html) {
@@ -26,12 +28,12 @@ for (const page of html) {
       const [kind, name, pos] = hash.split('/')
       if (kind === 'call') assert(demos[builtins()[name].demo], url)
       else if (kind === 'viz') assert.equal(Number(pos), scenes[name].initial, url)
+      else if (kind === 'lesson') assert(Object.hasOwn(w.lessons, name + '/' + pos), url)
       else assert(Object.hasOwn(demos, hash), url)
     } else if (hash) assert(read(file || page).includes('id="' + hash + '"'), page + ' ' + url)
     links++
   }
 }
-const w = {}
 runInNewContext(read('search.js'), { window: w })
 assert.equal(w.pages.length, html.length - 2)
 for (const [k] of w.pages) assert(html.includes(k + '.html'))
@@ -48,14 +50,28 @@ console.log(api.length + ' function and language form entries checked')
 let inline = 0
 for (const page of html) {
   const content = read(page)
-  for (const [, encoded] of content.matchAll(/data-program="([^"]+)"/g)) {
+  for (const [, key, encoded] of content.matchAll(
+    /data-lesson="([^"]+)" data-program="([^"]+)"/g,
+  )) {
     const args = JSON.parse(decodeURIComponent(encoded))
+    const { tour, ...lesson } = w.lessons[key]
+    assert.equal(JSON.stringify(lesson), JSON.stringify(args), key)
+    assert(
+      tour.title &&
+        tour.link.startsWith(page + '#') &&
+        content.includes('id="' + tour.link.split('#')[1] + '"'),
+      key,
+    )
     const result = await execute(args)
-    assert(result.summary, page + ': ' + JSON.stringify(result).slice(0, 350))
+    assert(
+      result.summary || result.artifact?.instructions,
+      page + ': ' + JSON.stringify(result).slice(0, 350),
+    )
     inline++
   }
 }
-assert(inline >= 45)
+assert(inline >= 116)
+assert.equal(inline, Object.keys(w.lessons).length)
 console.log(inline + ' rendered Ebo blocks evaluated in WASM')
 let good = 0,
   bad = 0

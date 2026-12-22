@@ -2,11 +2,13 @@
 
 Choose a question and open its program. Each one comes with a walkthrough, a result to look for and a change you can run with one click. The original files come back with **Reset**.
 
-## Three good places to start
+## Five places to start
 
 - **I’m new to graphs.** [Read six facts about Bo](playground.html#record), then [find two paths to a city](playground.html#names/traversal.ebo). Change the second destination and watch two answers become one.
 - **I work with data.** [Compare a promise with a filter](playground.html#queries/hints.ebo), then [query a validation report](playground.html#reasoning/reports.ebo). Notice what each approach does with missing data.
 - **I build models.** [Fix a misaligned dot product](playground.html#neural/axes.ebo), then [take a training step](playground.html#ref/train). Look at the labels on the inputs before comparing the numbers.
+- **I want to understand a decoder.** [Generate a repeating sequence](playground.html#transformers/greedy.ebo). Then [reuse a prefix](playground.html#transformers/gpt2-cached.ebo) or [sample among tied scores](playground.html#ref/sampling).
+- **I work with arrays.** [Pack the pixels](playground.html#binary/tensors.ebo), [read the controller](playground.html#binary/controller.ebo) and [replay its events](playground.html#skill). Then compare [a packed switch](playground.html#binary/lookup.ebo) with [three selections in one pass](playground.html#binary/routes.ebo).
 
 Prefer to explore by sight? [Change a diagram](visuals.html), then take its exact settings into the playground.
 

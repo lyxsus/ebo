@@ -1,4 +1,4 @@
-# Graphs and patterns | modules
+# Graphs and patterns | patterns
 load(path) → Graph | Read a graph or dataset from a project file. A relative path starts in the calling module’s directory. Loading a file enables no inference. | review
 snapshot(data) → Snapshot | Choose a fixed view of a graph. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch. | review
 match(view, pattern) → Rows | Match a pattern against a snapshot. Return each distinct set of output values once, keeping hidden bindings as witnesses. | review
@@ -25,7 +25,7 @@ mergeExports(modules) → namespace | Combine exports, keeping origins. A name w
 candidates(namespace, name) → candidates | Inspect the alternatives and their origins before requesting a unique lookup. Supply the local name as a string. | names/collisions
 instantiate(module) → module | Create a fresh instance, including fresh blank-node identities for evaluated graph literals. | names/instances
 sameInstance(left, right) → Bool | Test whether two module references share an instance. Equal graph shape alone cannot establish this. | names/instances
-# Values and collections | overview
+# Values and collections | expressions
 if(condition, yes, no) → value | Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. | numbers
 map(function, items) → List | Apply a unary function to each item of a list in order. The results keep their positions. | numbers
 at(items, index) → element | Read an element using a zero-based index. In a type annotation, at(view, type) specifies the view that must establish a graph contract. | numbers

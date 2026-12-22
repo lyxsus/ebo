@@ -49,7 +49,7 @@ const forms = {
   pattern: [
     'pattern(?columns) { conditions }',
     'Describe a relation. The header lists the visible columns. Other variables remain local witnesses.',
-    'modules',
+    'patterns',
     'review.ebo',
   ],
 }

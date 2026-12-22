@@ -1,8 +1,4 @@
 import { visualTours } from './tours.mjs'
-import { library } from './library.mjs'
-import { visual } from './visuals.mjs'
-import { evaluateScenes } from './visual-build.mjs'
-const sceneData = await evaluateScenes()
 import {
   mkdirSync,
   readFileSync,
@@ -12,212 +8,289 @@ import {
   existsSync,
 } from 'node:fs'
 import { resolve, relative, dirname, basename } from 'node:path'
-import { builtins } from './builtins.mjs'
+import { buildSync } from 'esbuild'
 import { marked } from 'marked'
+import { pages, notes, shelves } from './book.mjs'
+import { builtins } from './builtins.mjs'
 import { codeBlock } from './docs-code.mjs'
 import { files as project, demos } from './catalog.mjs'
-
+import { visual } from './visuals.mjs'
+import { evaluateScenes } from './visual-build.mjs'
+import { pictures } from './diagrams.mjs'
+import { scenes } from './visual-programs.mjs'
+import { esc, library } from './library.mjs'
 const read = (p) => readFileSync(p, 'utf8')
 const out = (p, s) => writeFileSync('dist/' + p, s)
-const esc = (s) =>
+const github = 'https://github.com/lyxsus/ebo'
+const plain = (s) =>
   s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-const cli = 'ebo'
-const groups = {
-  'Start here': ['intro', 'functions', 'visuals', 'labs', 'overview', 'examples'],
-  Language: [
-    'data',
-    'modules',
-    'reasoning',
-    'solving',
-    'logic',
-    'proofs',
-    'self-hosting',
-    'rule-discovery',
-  ],
-  Applications: [
-    'exchange',
-    'interactive',
-    'live',
-    'neural',
-    'planning',
-    'execution',
-    'distributed',
-    'accelerator',
-  ],
-  Research: ['foundations', 'discovery', 'checked-discovery', 'representation', 'composition'],
-  Project: ['architecture', 'roadmap'],
-}
-const pages = Object.values(groups).flat()
-const files = { overview: 'README.md', examples: 'examples/README.md', roadmap: 'ROADMAP.md' }
-for (const file of readdirSync('../docs').filter((f) => f.endsWith('.md'))) {
-  const slug = basename(file, '.md')
-  if (!pages.includes(slug)) (groups.Project.push(slug), pages.push(slug))
-  files[slug] = 'docs/' + file
-}
-const links = Object.fromEntries(Object.entries(files).map(([k, v]) => [v, k + '.html']))
-links['labs.md'] = 'labs.html'
-const intro = `# Your first query
-
-In Ebo, a graph records what you know. A pattern describes what you want to find. Each match can explain which facts made it true.
-
-
-[Try the editable experiments](labs.md) for eight short programs.
-
-## Run the reviewer example
-
-From the repository root with stable Rust installed, run
-
-~~~sh
-cargo build --locked
-target/debug/${cli} run examples/review.${cli}
-~~~
-
-The program reads a local Turtle graph. Its question is which researchers opted in and wrote a paper on a requested topic.
-
-~~~text
-${read('../examples/review.' + cli).trim()}
-~~~
-
-## Follow a shared variable
-
-Look at \`?t\`. It appears in the request and in the paper. Both must bind to the **same topic**. Giving them different names would admit unrelated papers.
-
-The snapshot enables subclass inference. An assertion that Bo is a Fellow can therefore establish that Bo is a Researcher when the class hierarchy supplies the link.
-
-## Inspect the evidence
-
-The final \`why\` expression asks about Bo and paper b1. Two topics support this pair. The result has seven distinct pairs and nine witnesses. Losing one matching topic can change the explanation while leaving the pair in place.
-
-Try [patterns and modules](docs/modules.md), [type checking](docs/reasoning.md) or [proof replay](docs/proofs.md) next.
-`
-const texts = Object.fromEntries(
-  pages.map((k) => [
-    k,
-    k === 'intro'
-      ? intro
-      : k === 'functions'
-        ? read('guides/functions.md')
-        : k === 'visuals'
-          ? read('guides/visuals.md')
-          : k === 'labs'
-            ? read('labs.md')
-            : read('../' + files[k]),
-  ]),
-)
-texts.examples =
-  read('guides/examples.md') +
-  '\n\n## Project example notes\n\n' +
-  texts.examples.replace(/^# .+\n/, '')
-for (const k of pages)
-  texts[k] = texts[k].replace(/\[([^\]]+)\]\(https:\/\/app\.notion\.com\/[^)]+\)/g, '$1')
-const titles = Object.fromEntries(
-  pages.map((k) => [
-    k,
-    texts[k]
-      .split('\n')[0]
-      .replace(/^# (M\d+ · )?/, '')
-      .replace(/ in M\d+$/, ''),
-  ]),
-)
-Object.assign(titles, {
-  overview: 'Reference overview',
-  examples: 'Examples',
-  roadmap: 'Roadmap',
-  intro: 'Your first query',
-})
+    .replace(/<[^>]*>/g, '')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&quot;', '"')
+    .replaceAll(/\s+/g, ' ')
+    .trim()
 const slug = (s) =>
   s
     .toLowerCase()
     .replace(/[^\p{L}\p{N} _-]/gu, '')
     .replaceAll(' ', '-')
+const sceneData = await evaluateScenes()
 mkdirSync('dist', { recursive: true })
 for (const f of ['style.css', 'visuals.css', 'mark.svg']) copyFileSync(f, 'dist/' + f)
 out('.nojekyll', '')
-out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
-out(
-  'search.js',
-  'window.pages=' + JSON.stringify(pages.map((k) => [k, titles[k], texts[k].toLowerCase()])) + ';',
-)
-const a = (k) => `<a href="${k}.html">${esc(titles[k])}</a>`
-function shell(title, body) {
-  return `<!doctype html><html lang="en"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · Ebo</title><link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css"><script defer src="search.js"></script><link rel="stylesheet" href="visuals.css"><script defer src="visual-data.js"></script><script defer src="app.js"></script>
- <script defer src="samples.js"></script><script defer src="play.js"></script><header><nav><a class="brand" href="index.html"><img width="33" height="33" src="mark.svg" alt="">Ebo</a><a href="intro.html">Docs</a><a class="github" href="functions.html">Functions</a><a href="playground.html">Playground</a><a class="github" href="https://github.com/lyxsus/ebo">GitHub ↗</a><button id="find">Search <kbd>/</kbd></button><button id="theme" aria-label="Toggle theme">◐</button></nav></header>
- <dialog><form method="dialog"><input type="search" placeholder="Find a guide…" aria-label="Search documentation"><button>Close</button></form><div id="hits"></div></dialog>
- ${body}</html>`
+const index = [],
+  lessons = {}
+const cards = new Map()
+for (const line of read('lesson-cards.txt').split(/\r?\n/).filter(Boolean)) {
+  const [id, lead, explanation, result, edit, ...rest] = line.split(' | ')
+  if (
+    cards.has(id) ||
+    rest.length ||
+    ![lead, explanation, result, edit].every((s) => s?.length > 15)
+  )
+    throw Error('Invalid lesson card ' + id)
+  cards.set(id, { lead, read: explanation, result, edit })
 }
-for (const [i, k] of pages.entries()) {
-  const path = files[k] || 'intro.md'
-  const ids = new Set()
-  const html = marked
-    .parse(texts[k], {
+for (const name of readdirSync('../docs').filter((f) => f.endsWith('.md'))) {
+  const key = basename(name, '.md')
+  notes[key] = 'docs/' + name
+  if (!pages().some((p) => p.key === key))
+    shelves.Project[key] = read('../docs/' + name)
+      .split('\n')[0]
+      .replace(/^# (M\d+ · )?/, '')
+}
+const book = pages()
+const get = (key) => book.find((p) => p.key === key)
+const rel = Object.fromEntries(Object.entries(notes).map(([k, v]) => [v, k + '.html']))
+rel['labs.md'] = 'labs.html'
+function resolveLinks(html, path) {
+  return html.replace(/href="([^"]+)"/g, (m, url) => {
+    if (/^([a-z]+:|#|\/)/i.test(url) || /^[\w-]+\.html(#|$)/.test(url)) return m
+    const [p, hash] = url.split('#')
+    const dest = relative('.', resolve(dirname(path), p))
+    if (dest.startsWith('examples/') && demos[dest.slice(9)])
+      return 'href="playground.html#' + dest.slice(9) + '"'
+    const fixtures = {
+      'examples/neural/pool.json': 'pool',
+      'examples/neural/scorer.json': 'neural/messages.ebo',
+      'examples/ui/ranker.json': 'ui/live.ebo',
+      'examples/review.ttl': 'review',
+    }
+    if (Object.hasOwn(fixtures, dest)) return 'href="playground.html#' + fixtures[dest] + '"'
+    const link = rel[dest] || github + '/blob/main/' + dest
+    return 'href="' + esc(link + (hash ? '#' + hash : '')) + '"'
+  })
+}
+function shell(key, title, body, description) {
+  const hasViz = body.includes('data-scene=')
+  const hasEditors = body.includes('data-program=') || key === 'playground'
+  const nav = (url, label, show) =>
+    `<a class="nav-${url}" href="${url}.html"${show ? ' aria-current="page"' : ''}>${label}</a>`
+  const canonical = 'https://lyxsus.github.io/ebo/' + (key === 'index' ? '' : key + '.html')
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · Ebo</title>
+<meta name="description" content="${esc(description)}"><link rel="canonical" href="${canonical}">
+<meta property="og:title" content="${esc(title)} · Ebo"><meta property="og:description" content="${esc(description)}">
+<link rel="icon" href="mark.svg"><link rel="preload" as="font" type="font/woff2" href="dm-sans-normal.woff2" crossorigin>
+<script>let t;try{t=localStorage.getItem('theme')}catch{}document.documentElement.dataset.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="visuals.css">
+${hasViz ? '<script defer src="visual-data.js"></script>' : ''}
+<script defer src="app.js"></script>
+${hasEditors ? '<script defer src="samples.js"></script>' + (key === 'playground' ? '<script defer src="lessons.js"></script>' : '') + '<script defer src="play.js"></script>' : ''}
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><nav aria-label="Main">
+<a class="brand" href="index.html"><img width="32" height="32" src="mark.svg" alt="">Ebo</a>
+${nav('overview', 'Docs', key !== 'index' && !['playground', 'examples', 'visuals', 'functions'].includes(key))}
+${nav('examples', 'Examples', ['examples', 'visuals'].includes(key))}
+${nav('functions', 'Functions', key === 'functions')}
+${nav('playground', 'Playground', key === 'playground')}
+<button id="find" aria-label="Search documentation" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span>Search</span><kbd>/</kbd></button>
+<a class="github" href="${github}">GitHub ↗</a>
+<button id="theme" aria-label="Toggle theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 4a8 8 0 0 0 0 16Z"/></svg></button>
+</nav></header>
+<dialog id="search" aria-label="Search documentation"><form method="dialog"><input type="search" placeholder="Search guides, examples and functions" aria-label="Search" autocomplete="off"><button>Close</button></form><div id="found" role="status">Loading index…</div><div id="hits"></div></dialog>
+${body}
+<footer class="colophon"><span>Ebo documentation</span><a href="install.html">Install</a><a href="roadmap.html">Roadmap</a><a href="${github}">GitHub ↗</a></footer>
+</body></html>`
+}
+function sidebar(page) {
+  return `<aside class="sidebar"><button id="menu" aria-controls="book" aria-expanded="false">All guides <span>↓</span></button><nav id="book" aria-label="Chapters">${Object.entries(
+    shelves,
+  )
+    .map(
+      ([shelf, group]) =>
+        `<details ${[page.shelf, 'Learn Ebo', 'Reference'].includes(shelf) ? 'open' : ''}><summary>${shelf}</summary>${Object.entries(
+          group,
+        )
+          .map(
+            ([k, label]) =>
+              `<a href="${k}.html"${k === page.key ? ' aria-current="page"' : ''}>${esc(label)}</a>`,
+          )
+          .join('')}</details>`,
+    )
+    .join('')}</nav></aside>`
+}
+function render(page) {
+  const { key, shelf, step, total, prev, next } = page
+  const ids = new Set(),
+    toc = [],
+    sections = [],
+    programs = {}
+  function parse(source, legacy = false) {
+    let html = marked.parse(source, {
       renderer: Object.assign(new marked.Renderer(), {
         code({ lang, text }) {
-          return codeBlock(k, lang, text)
+          return codeBlock(key, lang, text, programs, legacy)
         },
       }),
     })
-    .replace('<!--library:examples-->', () => library('examples', []))
-    .replace('<!--library:functions-->', () => library('functions', []))
-    .replace(/<!--visual:([a-z]+)-->/g, (_, name) => visual(name, sceneData))
-    .replace(/href="([^"]+)"/g, (m, url) => {
-      if (/^([a-z]+:|#|\/)/i.test(url)) return m
-      const [p, hash] = url.split('#')
-      const dest = relative('.', resolve(dirname(path), p))
-      if (/^[\w-]+\.html(#|$)/.test(url)) return m
-      if (dest.startsWith('examples/') && demos[dest.slice(9)])
-        return 'href="playground.html#' + dest.slice(9) + '"'
-      if (dest === 'examples/neural/pool.json') return 'href="playground.html#pool"'
-      if (dest === 'examples/neural/scorer.json')
-        return 'href="playground.html#neural/messages.ebo"'
-      if (dest === 'examples/ui/ranker.json') return 'href="playground.html#ui/live.ebo"'
-      if (dest === 'examples/review.ttl') return 'href="playground.html#review"'
-      const link = links[dest] || 'https://github.com/lyxsus/ebo/blob/main/' + dest
-      return 'href="' + esc(link + (hash ? '#' + hash : '')) + '"'
-    })
-    .replace(/<h([1234])>(.*?)<\/h\1>/g, (_, level, text) => {
-      let id = slug(text.replace(/<[^>]*>/g, ''))
+    html = resolveLinks(html, legacy ? notes[key] : 'guide.md')
+    return html.replace(/<h([1-5])>(.*?)<\/h\1>/g, (_, level, text) => {
+      const label = plain(text)
+      let id = slug(text.replace(/<[^>]*>/g, '')) || 'section'
       while (ids.has(id)) id += '-1'
       ids.add(id)
-      return `<h${level} id="${id}">${text}</h${level}>`
+      if (level === '2' && !legacy) toc.push([id, label])
+      const rank = legacy ? Math.min(6, +level + 1) : +level
+      const anchor =
+        rank === 1
+          ? ''
+          : `<a class="permalink" href="#${id}" aria-label="Link to ${esc(label)}">#</a>`
+      return `<h${rank} id="${id}">${text}${anchor}</h${rank}>`
     })
-  const side = Object.entries(groups)
-    .map(
-      ([label, ks]) =>
-        '<h3>' +
-        label +
-        '</h3>' +
-        ks
-          .map((key) => (key === k ? a(key).replace('<a ', '<a aria-current="page" ') : a(key)))
-          .join(''),
+  }
+  function collect(html) {
+    for (const block of html.split(/(?=<h[1-5] id=")/)) {
+      const h = block.match(/^<h([1-5]) id="([^"]+)">([\s\S]*?)<\/h\1>/)
+      if (!h) continue
+      const body = plain(
+        block
+          .slice(h[0].length)
+          .replace(/<div class="codebar">.*?<\/div>/g, '')
+          .replace(/<\/(?:p|li|td|tr|pre)>/g, ' '),
+      )
+      sections.push([h[2], plain(h[3].replace(/<a class="permalink".*/s, '')), body])
+    }
+  }
+  const source = key === 'labs' ? 'labs.md' : 'guides/' + key + '.md'
+  const manuscript = read(source)
+  const manuscriptPath = 'website/' + source
+  const title = manuscript.split('\n')[0].slice(2)
+  let html = parse(manuscript)
+  const description = plain(html.match(/<p>([\s\S]*?)<\/p>/)?.[1] || page.label)
+  collect(html)
+  html = html
+    .replace(/<!--visual:([a-z]+)-->/g, (_, name) => visual(name, sceneData))
+    .replace(/<!--library:(examples|functions)-->/g, (_, kind) => library(kind, sections))
+  let technical = ''
+  if (notes[key]) {
+    const raw = read('../' + notes[key]).replace(
+      /\[([^\]]+)\]\(https:\/\/app\.notion\.com\/[^)]+\)/g,
+      '$1',
     )
-    .join('')
-  out(
-    k + '.html',
-    shell(
-      titles[k],
-      `<main class="docs"><aside><button id="menu" aria-expanded="false">Browse guides ↓</button><div>${side}</div></aside><article>${html}<footer>${i ? a(pages[i - 1]) : ''} ${i < pages.length - 1 ? a(pages[i + 1]) + ' →' : ''}</footer></article></main>`,
-    ),
-  )
+    // Distinguish the reference path from newer optional decoder backends.
+    const reference =
+      key === 'transformers'
+        ? raw.replace(
+            'There is no KV cache or accelerator backend for these dense operators.',
+            'For incremental generation or selected Metal operations, see the next two sections.',
+          )
+        : raw
+    const old = parse(reference, true)
+    const root = old.match(/^<h2 id="([^"]+)">.*?<\/h2>/)
+    const parts = old
+      .slice(root?.[0].length || 0)
+      .split(/(?=<h3 id=")/)
+      .filter((s) => s.trim())
+    const label =
+      key === 'roadmap'
+        ? 'Milestone details'
+        : key === 'examples'
+          ? 'Project example notes'
+          : 'Technical notes'
+    toc.push(['notes', label])
+    technical = `<section class="notes" id="notes"><h2>${label}</h2><p>From <a href="${github}/blob/main/${notes[key]}">${notes[key]} ↗</a>. Open a section for details and limits.</p>`
+    for (const part of parts) {
+      const h = part.match(/^<h3 id="([^"]+)">([\s\S]*?)<\/h3>/)
+      const anchor = h?.[1] || root?.[1] || 'reference'
+      const label = h ? h[2].replace(/<a class="permalink".*/s, '') : 'Scope and examples'
+      const content = part.slice(h?.[0].length || 0)
+      collect(`<h3 id="${anchor}">${label}</h3>` + content)
+      technical += `<details class="note" id="${anchor}"><summary>${label}</summary><div>${content}<a class="section-link" href="#${anchor}">Link to this section</a></div></details>`
+    }
+    technical += '</section>'
+  }
+  index.push([key, title, sections, shelf])
+  for (const [id, program] of Object.entries(programs)) {
+    if (!cards.has(id)) throw Error('Write the lesson walkthrough in lesson-cards.txt for ' + id)
+    const before = (html + technical).split('data-lesson="' + id + '"')[0]
+    const heading = [...before.matchAll(/<(h[1-6]|summary)\b[^>]*>(.*?)<\/\1>/g)].at(-1)?.[2]
+    const topic = heading ? plain(heading.replace(/<a class="permalink".*/s, '')) : page.label
+    const link = key + '.html#lesson-' + id.split('/')[1]
+    lessons[id] = {
+      ...program,
+      tour: { title: topic, ...cards.get(id), link, linkText: page.label },
+    }
+    cards.delete(id)
+  }
+  const outline = toc.map(([id, t]) => `<a href="#${id}">${esc(t)}</a>`).join('')
+  const nav = (k, text) =>
+    k ? `<a href="${k}.html"><span>${text}</span>${get(k).label}</a>` : '<span></span>'
+  const article = `<main id="main" class="docs">${sidebar(page)}
+    <article>
+      <div class="eyebrow">${shelf}${shelf === 'Learn Ebo' ? ' · ' + step + ' / ' + total : ''}</div>
+      ${html.replace(/<\/p>/, (m) => m + (outline ? '<details class="jump"><summary>On this page</summary>' + outline + '</details>' : ''))}
+      ${technical}
+      <nav class="turns" aria-label="Reading order">${nav(prev, '← Previous')}${nav(next, 'Next →')}</nav>
+    </article>
+    <nav class="outline" aria-label="On this page">${outline ? '<b>On this page</b>' + outline : ''}
+      <a class="source-link" href="${github}/blob/main/${manuscriptPath}">Page source ↗</a>
+    </nav>
+    </main>`
+  out(key + '.html', shell(key, title, article, description))
 }
+for (const page of book) render(page)
+if (cards.size) throw Error('Unknown lesson cards ' + [...cards.keys()].join(', '))
+out('search.js', 'window.pages=' + JSON.stringify(index) + ';')
+out('lessons.js', 'window.lessons=' + JSON.stringify(lessons) + ';')
+out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
+const home = read('home.html')
+  .replace('<!--deck-->', visual('record', sceneData, true))
+  .replace(/<!--icon:(\w+)-->/g, (_, name) => {
+    const i = scenes[name].initial
+    return `<svg class="drawing" viewBox="0 0 380 202" aria-hidden="true">${pictures[name](i, sceneData[name][i]).svg}</svg>`
+  })
 out(
   'index.html',
   shell(
-    'Knowledge you can execute',
-    read('home.html').replace('<!--deck-->', visual('record', sceneData, true)),
+    'index',
+    'Ask a question. Keep the why.',
+    home,
+    'Learn Ebo with interactive graph diagrams, runnable examples and a browser playground.',
   ),
 )
-import { buildSync } from 'esbuild'
+out(
+  'playground.html',
+  shell(
+    'playground',
+    'Playground',
+    read('playground.html'),
+    'Run Ebo programs, edit data and inspect evidence in your browser.',
+  ),
+)
 buildSync({
-  entryPoints: ['app.js', 'worker.js', 'lsp-worker.js'],
+  entryPoints: ['app.js', 'worker.js', 'lsp-worker.js', 'play.js'],
   bundle: true,
   minify: true,
   outdir: 'dist',
 })
-buildSync({ entryPoints: ['play.js'], bundle: true, minify: true, outfile: 'dist/play.js' })
 out(
   'samples.js',
   'window.catalog=' +
@@ -229,7 +302,6 @@ out(
     }) +
     ';',
 )
-out('playground.html', shell('Playground', read('playground.html')))
 for (const family of ['dm-sans', 'newsreader', 'jetbrains-mono']) {
   const dir = 'node_modules/@fontsource-variable/' + family
   copyFileSync(dir + '/LICENSE', 'dist/' + family + '-LICENSE.txt')

@@ -1,6 +1,6 @@
 # Experiments you can edit
 
-Each program runs locally in a fresh WebAssembly instance. Change one input, run it again and compare the result.
+Pick a question. Predict the result before you press **Run**. Then change one input and see whether the effect matches your prediction. **Reset** restores the original program. **Playground** carries your changes to a larger editor in this tab.
 
 ## Who works together?
 
@@ -20,6 +20,8 @@ peers = pattern(?a, ?b) {
 pairs = match(snapshot(g), peers).
 ```
 
+**Check your count.** Ada and Bo give four ordered pairs together. Cy adds a fifth. Move Cy to the lab and the result grows to nine. [See how the join works](patterns.html).
+
 ## An explanation with two paths
 
 Change one topic and inspect the witnesses that still support the row.
@@ -38,6 +40,8 @@ answers = match(snapshot(g), related).
 why(answers, p: bo).
 ```
 
+Look for Bo’s two witnesses, maps and rivers. Remove rivers from Bo alone. Ada and Bo still share maps, so Bo remains in the list with one witness. [Try the same edit in a review](review.html).
+
 ## Solve a small packing problem
 
 Find all ways to fill exactly 24 slots using packs of four and six. Try 25.
@@ -46,6 +50,8 @@ Find all ways to fill exactly 24 slots using packs of four and six. Try 25.
 space = (?a in 0..6) & (?b in 0..4) & (4 * ?a + 6 * ?b == 24).
 packs = solve(space).
 ```
+
+For 24, the pairs of pack counts are (0, 4), (3, 2) and (6, 0). Both pack sizes are even, so an odd total is impossible. Compare this with [running out of search time](solving.html).
 
 ## Work with missing information
 
@@ -58,6 +64,8 @@ total = reduce(quoted, tickets: 3).
 why(total).
 ```
 
+The quote still contains `?tickets`. Three tickets bring the total to 23. Set the count to zero and check which charge remains.
+
 ## Match features by name
 
 The two rows use opposite column orders. Compare a positional dot product with a keyed one.
@@ -68,6 +76,8 @@ features = keyed(["math", "art"], [1, 5]).
 naive = dot(values(weights), values(features)).
 aligned = dot(weights, align(features, keys(weights))).
 ```
+
+The first calculation gives 37. Aligning the labels gives 2 × 5 + 7 × 1 = 17. Can you reorder the input without changing the second score? [Follow a matrix by key](planning.html).
 
 ## Derive a consequence
 
@@ -84,6 +94,8 @@ support = evidenceFor(facts, goal).
 valid = verifyEvidence(source, policy, goal, support).
 ```
 
+The first check gives `true`. A new fact about someone else cannot prove the same claim about Bo. [Read how proof checking works](proofs.html).
+
 ## A reusable type
 
 Replace the string with a Boolean and compare normal evaluation with checked evaluation.
@@ -94,6 +106,8 @@ Label = optionalText(Int).
 code: Label = 17.
 fallback: Label = "pending".
 ```
+
+`Label` accepts either an integer or a string. Replace `"pending"` with `false` and open **Playground** to compare the two modes. Changing mode requires a fresh run.
 
 ## Change a graph without losing the original
 
@@ -107,3 +121,5 @@ next = remove(start, graph { bo employer west. }).
 before = match(start, jobs).
 after = match(next, jobs).
 ```
+
+The old view returns both places. The new view only returns East. [Track the answers across several edits](exchange.html) or [pick another problem](examples.html).

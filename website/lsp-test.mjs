@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
+import { runInNewContext } from 'node:vm'
 import { createServer } from './lsp-adapter.mjs'
 import { files, examples } from './catalog.mjs'
 
@@ -10,6 +11,14 @@ const edit = (source, path = 'test.ebo', project = files) =>
 const ask = (method, line = 0, character = 0) =>
   send({ revision, method, position: { line, character } })
 
+const window = {}
+runInNewContext(readFileSync('dist/lessons.js', 'utf8'), { window })
+for (const [key, { source, path }] of Object.entries(window.lessons)) {
+  assert.deepEqual(edit(source, path).diagnostics, [], key)
+}
+console.log(
+  'No unexpected diagnostics in ' + Object.keys(window.lessons).length + ' guide examples',
+)
 const source = '# Count boxes\nboxes=7. y=boxes*2.'
 assert.deepEqual(
   edit(source).hints.map((h) => h.label),

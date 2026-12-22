@@ -1,0 +1,40 @@
+# Run a plan and check its answer
+
+A yes or no about one paper can take less work than listing all its supporting topics. Ebo lets you name that difference before asking the compiler for a read plan.
+
+## Same inputs, different questions
+
+```ebo
+:: = <https://example.org/review/>.
+query = import("./queries/library.ebo").
+ctx = snapshot(load("./review.ttl"), infer: subclass,
+               complete: [author, employer]).
+p = query::works(q).
+member = compileQuery(ctx, p, [bo, b1]).
+countProofs = compileQuery(ctx, p, [bo, b1], observe: "witnesses").
+edited = remove(ctx, graph { b1 topic logic. }).
+stillHere = answer(execute(member, edited)).
+before = answer(execute(countProofs, ctx)).
+after = answer(execute(countProofs, edited)).
+```
+
+Bo still appears. The number of supporting topics falls from 2 to 1. A membership plan can stop after finding one match. A witness plan has to distinguish the two cases.
+
+**Try a change.** Remove `graphs, logic` together. The same question about membership now gives a different answer. Compare this with [watching the full query](exchange.html).
+
+## See the fallback
+
+```ebo
+src = import("./compiler/execute.ebo").
+limited = execute(src::decide, src::ctx, limit: 0).
+result = answer(limited).
+checked = verifyExecution(src::decide, src::ctx, limited).
+```
+
+Zero optimized reads leave the reference evaluator to decide. It returns `accepted`. Remove `, limit: 0` and compare the execution record. The decision is the same but the way it was obtained has changed.
+
+A plan is a value you can inspect. It records which facts may vary, permitted observations and resource limits. The [full policy example](playground.html#compiler/execute.ebo) shows what happens after an unexpected fact changes the scope.
+
+## Ask for something else
+
+A rejection message can distinguish insufficient work from a conflict of interest. Compiling a membership bit alone can discard this information. Use the decision observation when a user needs the reason. For a different kind of plan, [execute a weighted mean](playground.html#neural/merge.ebo) and inspect what has to stay fixed.

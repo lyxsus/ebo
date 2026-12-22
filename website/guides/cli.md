@@ -1,0 +1,103 @@
+# Command line
+
+Use this page to choose the smallest command that answers your question. The examples run from the root of a [built checkout](install.html). Commands here use the native executable. Editable Ebo programs run in the browser.
+
+## Read a source file
+
+```sh
+target/debug/ebo check examples/review.ebo
+target/debug/ebo lint examples/review.ebo
+target/debug/ebo symbols examples/review.ebo
+target/debug/ebo fmt --check examples/review.ebo
+```
+
+`check` examines syntax and local names. `lint` adds style diagnostics. `symbols` lists definitions with positions. `fmt --check` tells you whether formatting would change the source. Omit `--check` to print formatted source.
+
+For one expression, pipe text to the parser. The dash means standard input. The tree shows how the operators group before any values are needed.
+
+```sh
+echo 'A @ B @ x + b' | target/debug/ebo tree --start expression -
+```
+
+## Follow dependencies and run
+
+```sh
+target/debug/ebo link examples/queries/shortlist.ebo
+target/debug/ebo doc examples/queries/library.ebo
+target/debug/ebo typecheck examples/reasoning/contracts.ebo
+target/debug/ebo run examples/queries/shortlist.ebo
+```
+
+Use `link` to diagnose a dependency, `doc` to inspect a module and `typecheck` for static information. A check depending on data may have to wait for execution. `run` needs a file as the entry point so relative imports have a location.
+
+| Flag on run | Use it when |
+| --- | --- |
+| `--json` | Another tool needs structured output. |
+| `--select answer` | You only want one binding and its dependencies. Other checks can be skipped. |
+| `--checked` | An unmet required check must prevent release of a result. |
+| `--model FILE` | Supply a scorer. A backward route requires a separate grant. |
+| `--live-ranker FILE` | Rank eligible cards with a compatible model. |
+| `--device cpu` | Select the CPU explicitly. See [device receipts](accelerator.html) for other choices. |
+| `--allow-network` | Allow the native loader to resolve supported network dependencies. Only enable it for trusted projects. |
+
+Run one named calculation and read the value 22, then run the entire file to see the proof obligations that sit beside it.
+
+```sh
+target/debug/ebo run --select answer examples/math/reduction.ebo
+target/debug/ebo run examples/math/reduction.ebo
+```
+
+## Work with data only
+
+```sh
+target/debug/ebo check --start dataset examples/data.ebo
+target/debug/ebo roundtrip --check examples/data.ebo
+target/debug/ebo export --format trig examples/data.ebo
+```
+
+The first command restricts the syntax to data. The second checks source preservation. The last prints an RDF dataset in another notation. Pick the [right export](data.html#try-the-two-round-trips) before handing data to another system.
+
+## Check a certificate
+
+```sh
+target/debug/ebo proof issue examples/review.ebo | target/debug/ebo proof verify examples/review.ebo -
+target/debug/ebo compile examples/logic/scalar.ebo | target/debug/ebo verify examples/logic/scalar.ebo - --run
+```
+
+The first pipeline checks evidence for a query. The second checks a compiled scalar program against its source, then runs it. The source passed to the checker is an independent input. See [proof replay](proofs.html) and [verified compilation](verified-compiler.html) for their different scopes.
+
+## Generate a sequence
+
+Start with a self-contained model. It uses hand-picked weights and needs no downloads.
+
+```sh
+target/debug/ebo run --checked --select generated examples/transformers/greedy.ebo
+```
+
+Look for `[0,1,2,3,0,1,2,3]`. For a local checkpoint, set `GPT` to its directory. Use a prompt if it includes a tokenizer, or pass a JSON list of token IDs.
+
+```sh
+target/debug/ebo generate examples/transformers/gpt2.ebo "$GPT" --prompt "Hello" --steps 2
+target/debug/ebo generate examples/transformers/gpt2-cached.ebo "$GPT" '[42]' --steps 2 --kv-cache --plan
+```
+
+The second command prints operation counts. `--plan` reports the choices made by the decoder. The separate `ebo plan` command below audits finite query plans. [Compare generation options](transformers.html#bring-real-weights) before changing the device, sampling strategy or weight representation.
+
+## Choose a specialist tool
+
+| Command family | Purpose and worked example |
+| --- | --- |
+| `exchange` | [Inspect an expression or invoke it explicitly](exchange.html). |
+| `store` | [Record revisions and watch a query](exchange.html#journal-and-recovery). |
+| `ui` | [Inspect cards or replay a local interaction](interactive.html). |
+| `neural` | [Pack a frame, compare scores or merge attention pools](neural.html). |
+| `tensor` | [Export or inspect dense numerical data](binary.html). |
+| `generate` | [Generate token IDs or text from a local checkpoint](transformers.html#generate-text-with-local-weights). |
+| `quantize` | [Create a weight-only Int8 checkpoint](transformers.html#weight-only-int8). |
+| `skill` | [Check a portable computation and its inputs](skills.html). |
+| `skill discover`, `skill verify-plan` | [Compare controller layouts and verify a replacement](packing.html#discover-the-e183-controller-from-its-behavior). |
+| `plan` | [Audit and replay a finite query plan](execution.html). |
+| `cluster` | [Audit placement and exercise local workers](distributed.html). |
+| `lsp` | [Connect the language server to an editor](install.html#connect-an-editor). |
+
+Run the binary without arguments to see the usage and flags supported by that build. If a command fails, keep the first diagnostic with its filename and position when [tracing the problem](errors.html).

@@ -178,18 +178,18 @@
       <dt>Cached mini models</dt>
       <dd>
         The <a href="playground.html#transformers/gpt2-cached.ebo">cached GPT-2</a> and
-        <a href="playground.html#transformers/qwen3-cached.ebo">cached Qwen3</a> examples
-        process the prefix first. They keep its attention keys and values while scoring
-        the last token. Compare the single row with the last row of the full model.
-        Each run starts with an empty cache.
+        <a href="playground.html#transformers/qwen3-cached.ebo">cached Qwen3</a> examples process
+        the prefix first. They keep its attention keys and values while scoring the last token.
+        Compare the single row with the last row of the full model. Each run starts with an empty
+        cache.
       </dd>
       <dt>Int8 mini models</dt>
       <dd>
         <a href="playground.html#transformers/gpt2-int8.ebo">GPT-2</a> and
-        <a href="playground.html#transformers/qwen3-int8.ebo">Qwen3</a> round each
-        projection row to signed bytes with a shared scale for that row. Edit the original
-        weights in Project files. Ebo converts them on each run and shows the final position.
-        Rounding can change which token wins.
+        <a href="playground.html#transformers/qwen3-int8.ebo">Qwen3</a> round each projection row to
+        signed bytes with a shared scale for that row. Edit the original weights in Project files.
+        Ebo converts them on each run and shows the final position. Rounding can change which token
+        wins.
       </dd>
       <dt>Scorer + gradients</dt>
       <dd>

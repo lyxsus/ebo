@@ -334,7 +334,7 @@ function playground() {
       'Evaluate one named definition or leave blank to run the whole program.'
     edited()
   }
-  function load() {
+  function load(draft) {
     current = choices[choose.value] || choices.review
     project = { ...files }
     mode.value = current.mode
@@ -383,11 +383,31 @@ function playground() {
       : current.select
         ? 'Binding selects ' + current.select + ' only. Clear it to evaluate the full module.'
         : ''
-    run()
+    if (typeof draft === 'string' && draft !== current.source) {
+      source.dispatch({ changes: { from: 0, to: source.state.doc.length, insert: draft } })
+      $('#hint').textContent =
+        'Your edits came with you. Run to evaluate them or Reset to recover the published example.'
+    } else run()
   }
   function fromHash() {
     const key = location.hash.slice(1)
     if (['settings-help', 'models', 'main'].includes(key)) return
+    let draft
+    if (key.startsWith('lesson/') && Object.hasOwn(window.lessons, key.slice(7))) {
+      const lesson = window.lessons[key.slice(7)]
+      if (!Object.hasOwn(choices, key)) {
+        choices[key] = lesson
+        add(choose, key, 'Guide · ' + lesson.tour.title)
+      }
+      try {
+        const stored = sessionStorage.getItem('ebo.handoff')
+        sessionStorage.removeItem('ebo.handoff')
+        if (stored) {
+          const recent = JSON.parse(stored)
+          if (recent.key === key && Date.now() - recent.time < 60000) draft = recent.source
+        }
+      } catch {}
+    }
     const name = key.slice(5)
     const call =
       key.startsWith('call/') && Object.hasOwn(window.catalog.builtins, name)
@@ -411,7 +431,7 @@ function playground() {
       add(choose, key, 'Diagram · ' + choices[key].label)
     }
     choose.value = Object.hasOwn(choices, key) ? key : 'review'
-    load()
+    load(draft)
     if (window.scrollY > 300) $('#main').scrollIntoView()
   }
   choose.onchange = () => {
@@ -446,8 +466,24 @@ function snippet(box) {
   }
   if (!box.dataset.program) return
   const program = JSON.parse(decodeURIComponent(box.dataset.program))
-  if (program.host !== 'none') {
-    find('.codebar span').textContent += ' · CPU scorer + gradients'
+  if (program.host !== 'none')
+    find('.codebar span').textContent +=
+      program.host === 'rank' ? ' · Live ranker' : ' · Scorer + gradients'
+  const openExample = find('.open-example')
+  openExample.onclick = (event) => {
+    if (!edit || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const source = edit.state.doc.toString()
+    if (source === program.source) return
+    try {
+      sessionStorage.setItem(
+        'ebo.handoff',
+        JSON.stringify({ key: openExample.hash.slice(1), source, time: Date.now() }),
+      )
+    } catch {
+      event.preventDefault()
+      out.textContent =
+        'This tab blocks draft transfer. Copy your edits before opening the playground.'
+    }
   }
   const change = find('[data-edit]'),
     button = find('[data-run]'),

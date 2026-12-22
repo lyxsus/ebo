@@ -1,0 +1,76 @@
+# Follow a decoder from IDs to scores
+
+A decoder reads the tokens it has so far and predicts what could come next. Before dealing with a tokenizer or a large checkpoint, try four possible IDs and a model small enough to read on one screen.
+
+## Generate a repeating pattern
+
+```ebo
+decoder = import("./transformers/greedy.ebo").
+start = [0, 1].
+next = decoder::step(start, 0).
+longer = fold(start, 6, decoder::step).
+```
+
+The next list is `[0, 1, 2]`. The longer one is `[0, 1, 2, 3, 0, 1, 2, 3]`. The [complete model](playground.html#transformers/greedy.ebo) uses illustrative weights chosen to make this easy to follow. Each step takes the highest score at the last position, appends its index and reads the growing list again.
+
+**Try a change.** Replace six steps with zero. `fold` returns its starting value. The separate calculation of `next` still makes one prediction.
+
+## Keep the future out
+
+```ebo
+scores = Float32[[0, 0], [0, 0]].
+free = toList(softmax(scores)).
+causal = toList(softmax(causalMask(scores))).
+```
+
+The first result splits both rows equally. The second gives the first row `[1, 0]`. A mask hides the second position from the first. The second position still sees both. [Watch this happen inside a matrix product](playground.html#ref/heads).
+
+## Compare two architectures
+
+The browser runs the same Ebo source as the checkpoint examples using tiny, **untrained** inputs. Each teaching checkpoint has one layer, two query heads and a four-token vocabulary. The numbers show how information flows. They cannot produce meaningful prose.
+
+- [GPT-2](playground.html#transformers/gpt2.ebo) adds a vector for each position. Its output projection reuses the input embedding table.
+- [Qwen3](playground.html#transformers/qwen3.ebo) rotates coordinates to represent position. Two query heads share a key and value head in this example. The output projection has its own weights.
+
+Open **Project files**. Change the last token in the JSON from 2 to 3. Read the twelve output scores as three rows of four. The first two rows stay fixed. The last row changes.
+
+Each row contains **logits**, one raw score per possible next ID. The largest score wins when decoding greedily. A score can be negative, or greater than one. Use `softmax` when you need probabilities.
+
+## Choose the next ID
+
+```ebo
+scores = Float32[0, 0, 0, 0].
+best = argmax(scores).
+draw = sampleToken(scores, 1, 2, 1, 0).
+narrow = sampleToken(scores, 1, 2, 0.5, 0).
+```
+
+All four IDs tie. `argmax` takes the first, ID 0. The second call keeps the top two at temperature 1. Each has probability 0.5. With seed 0 the draw gives ID 1. The third call cuts off the list as soon as the cumulative probability reaches 0.5. Only ID 0 remains.
+
+**Try a change.** Set the first argument after `scores` in `draw` to zero. Temperature zero selects the highest score directly. [Explore replay with a fixed seed](playground.html#ref/sampling).
+
+## Reuse a prefix
+
+Run [cached GPT-2](playground.html#transformers/gpt2-cached.ebo) or [cached Qwen3](playground.html#transformers/qwen3-cached.ebo). The first two tokens fill the cache with attention keys and values. The final token enters separately with its original position, 2. Only that position’s scores come back. Compare them with the last row of the full example.
+
+The cache belongs to one run. A change in the earlier tokens or the weights could change every saved value. A new request starts fresh. The [native examples](#incremental-generation) show how to reuse the cache while generating a longer sequence.
+
+## Trade precision for storage
+
+Open [Int8 GPT-2](playground.html#transformers/gpt2-int8.ebo). Ebo takes a row of original projection weights and represents each with one signed byte. The row shares one Float32 scale. For a row of 100 Float32 weights this takes 104 bytes instead of 400, before file metadata. Embeddings and normalization parameters keep their original precision.
+
+Rounding can affect a decision. In [Int8 Qwen3](playground.html#transformers/qwen3-int8.ebo), ID 3 wins with about 0.311986. The [cached Float32 version](playground.html#transformers/qwen3-cached.ebo) gives it about 0.311835. Both round to 0.312 in the table. Expand **Structured result** to see the difference. The same winner here says little about another prompt.
+
+## Bring real weights
+
+The [native checkpoint instructions](#generate-text-with-local-weights) use local files and a compatible vocabulary. Start with a short prompt and change one thing at a time.
+
+| Question | Where to look |
+| --- | --- |
+| Can I reuse previous tokens? | Match a cached program with [`--kv-cache`](#incremental-generation). The plain programs evaluate the whole prefix. |
+| What did the compiler combine? | [`--plan`](#execution-plans) counts operations. Compare with `--no-fusion` to separate the mask and softmax steps. |
+| Can my Mac run it? | [`--device metal`](#metal-matrix-products) sends selected matrix operations to Metal. Normalization and token handling stay on the CPU. |
+| Can I shrink the checkpoint? | [`ebo quantize`](#weight-only-int8) converts compatible, single-file weights. Use the matching Int8 program. |
+| Can I repeat a draw? | Keep [temperature, top-k, top-p and seed](#sampling) together with the model, input and numerical settings. |
+
+The playground uses the CPU in your browser. Measuring it tells you little about a full checkpoint or a Metal run. See [how Ebo represents bytes](binary.html) and [why numerical policy matters](why-models.html).

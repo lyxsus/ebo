@@ -201,7 +201,32 @@ try {
   await checkEditor(p, snip, setEditor)
   await snip.locator('[data-edit]').click()
   assert.equal(await snip.locator('.cm-editor').count(), 0)
-  for (const width of [390, 1280]) {
+  await p.goto(base + 'intro.html')
+  const first = p.locator('[data-lesson="intro/1"]')
+  await first.locator('[data-edit]').click()
+  await setEditor(first.locator('.cm-content'), 'answer = 12 * 7.')
+  await first.locator('.open-example').click()
+  await p.waitForURL('**/playground.html#lesson/intro/1')
+  await result('Edited · run again')
+  assert.match(await p.innerText('#source .cm-content'), /12 \* 7/)
+  await p.click('#run')
+  await result('Evaluated')
+  assert.match(await p.innerText('#inspect'), /84/)
+  await p.click('#restore')
+  await result('Evaluated')
+  assert.match(await p.innerText('#inspect'), /atlas/)
+  await p.click('#walk-toggle')
+  assert.equal(await p.locator('#walk-link').getAttribute('href'), 'intro.html#lesson-1')
+  await p.click('#walk-link')
+  await p.waitForURL('**/intro.html#lesson-1')
+  await p.goto(base + 'overview.html#lesson-1')
+  const hidden = p.locator('[data-lesson="overview/1"]')
+  await hidden.waitFor({ state: 'visible' })
+  await hidden.locator('.open-example').click()
+  await p.waitForURL('**/playground.html#lesson/overview/1')
+  await result('6 triples')
+  console.log('Transferred edits, reset, return and direct links to folded programs passed')
+  for (const width of [320, 390, 820, 1280]) {
     await p.setViewportSize({ width, height: 850 })
     for (const name of [
       'index',
@@ -222,7 +247,8 @@ try {
         await p.click('button:text-is("Researcher")')
         assert.equal(await p.innerText('.finding strong'), '5 triples')
         await p.click('#find')
-        await p.fill('input', 'subclass')
+        await p.fill('#search input', 'subclass')
+        await p.locator('#hits a').first().waitFor({ timeout: 8000 })
         assert(await p.locator('#hits a').count())
       }
     }
@@ -230,7 +256,11 @@ try {
   if (process.env.SWEEP) {
     let count = 0
     await p.setViewportSize({ width: 1280, height: 900 })
-    const pages = await p.evaluate(() => window.pages.map(([k]) => k))
+    await p.goto(base + 'overview.html')
+    const pages = await p
+      .locator('#book a')
+      .evaluateAll((links) => links.map((a) => a.getAttribute('href').split('.')[0]))
+    assert(pages.length >= 49)
     for (const slug of pages) {
       await p.goto(base + slug + '.html')
       const snippets = p.locator('.snippet[data-program]')
@@ -238,6 +268,10 @@ try {
       if (!n) continue
       for (let i = 0; i < n; i++) {
         const node = snippets.nth(i)
+        await node.evaluate((n) => {
+          const note = n.closest('details.note')
+          if (note) note.open = true
+        })
         await node.locator('[data-run]').click()
         await node.locator('.inline-result > div').waitFor()
         const status = await node.locator('.inline-result > div').innerText()
@@ -247,14 +281,18 @@ try {
           .locator('.language-status:not(:text("Checking…"))')
           .first()
           .waitFor({ timeout: 6000 })
-        assert.doesNotMatch(await node.locator('.language-status').innerText(), /unavailable/, slug)
+        assert.equal(
+          await node.locator('.language-status').innerText(),
+          'No issues',
+          slug + ' lesson ' + (i + 1),
+        )
         assert(await node.locator('button:text-is("Format")').count())
         await node.locator('[data-edit]').click()
         count++
       }
     }
     console.log(count + ' browser snippets passed')
-    assert(count >= 45)
+    assert(count >= 116)
   }
   console.log('Passed', base)
 } finally {

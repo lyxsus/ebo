@@ -1,0 +1,49 @@
+# Rank only the people who qualify
+
+Bo loses a matching topic and moves **up** the list. Then a second correction removes Bo entirely. Follow those changes to see where an eligibility rule ends and a ranking model begins.
+
+## Two questions about the same papers
+
+The program committee requires two distinct relevant works, an opt-in and evidence of Researcher membership. It excludes authors and their colleagues. [Inspect the policy](review.html) first if you want to know why Cy and Di are absent.
+
+The example ranker subtracts logic matches from graphs matches. This deliberately simple choice makes the effects visible. Bo’s papers initially give one graphs match and two logic matches, so the score is −1. Eli has one of each and scores 0.
+
+## Six revisions
+
+<!--visual:rank-->
+
+| Revision | Change | Bo | Eli |
+| --- | --- | --- | --- |
+| 0 | Original | Eligible, −1 | Eligible, 0 |
+| 1 | Remove logic from b1 | Eligible, 0 | Eligible, 0 |
+| 2 | Also remove graphs from b1 | Too few works | Eligible, 0 |
+| 3 | Restore both topics | Eligible, −1 | Eligible, 0 |
+| 4 | Add the author’s employer to Bo | Conflict | Eligible, 0 |
+| 5 | Remove that employer | Eligible, −1 | Eligible, 0 |
+
+Move between the first two states. The same people qualify. Bo now ties Eli and the key breaks the tie. The next edit changes the roster itself. At revision four the conflict wins regardless of the score.
+
+## Run one revision
+
+```ebo program rank
+:: = <https://example.org/review/>.
+policy = import("./queries/shortlist.ebo").
+view = snapshot(load("./review.ttl"), infer: subclass,
+                incremental: true, complete: [author, employer]).
+eligible = watch(view, policy::eligible(q, 2)).
+features = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
+counts = watch(view, features).
+first = rankCards(cards(eligible, q), counts, [graphs, logic]).
+```
+
+Look at `first` for Eli followed by Bo. Both watches read the same view. The model receives only the eligible keys. In the [full example](playground.html#ui/live.ebo), select **None** under Example model. The roster stays intact and falls back to key order.
+
+## Follow the cost of an edit
+
+The [full program](playground.html#ui/live.ebo) names snapshots `s0` through `s5`, eligibility watches `w0` through `w5` and feature watches `f0` through `f5`. Read `history` for each ranking. At the first edit only Bo’s features change. Eli’s score can be reused.
+
+A model reply belongs to particular keys and a revision. Using a score from the wrong view could make a correct eligibility decision look like a new prediction. Read the [ranking contract](#rank-only-the-permitted-rows) or see [why model inputs carry names](why-models.html).
+
+## Try a larger change
+
+[Compare three execution routes](playground.html#compiler/pipeline.ebo) for Bo on the first three snapshots. Each must report two acceptances and then a shortfall. The ranking model has no vote in that decision.
