@@ -1,3 +1,4 @@
+import { exampleMenu } from './example-menu.js'
 import { transfer } from './transfer.mjs'
 import { sessions } from './session.js'
 import { walkthrough } from './walkthrough.js'
@@ -203,23 +204,16 @@ function render(parent, r) {
 
 function playground() {
   const choices = { ...demos }
-  const choose = $('#example'),
-    mode = $('#mode'),
+  const mode = $('#mode'),
     host = $('#host'),
     binding = $('#select'),
     file = $('#file')
   const add = (select, value, name) => select.add(new Option(name, value))
-  const categories = new Map()
-  for (const [key, s] of Object.entries(demos)) {
-    const { group, title, diagnostic } = s.tour
-    if (!categories.has(group)) {
-      const items = document.createElement('optgroup')
-      items.label = group
-      choose.add(items)
-      categories.set(group, items)
-    }
-    categories.get(group).append(new Option((diagnostic ? '⚠ ' : '') + title, key))
-  }
+  const menu = exampleMenu(demos, (key) => {
+    history.replaceState(null, '', '#' + key)
+    load()
+    if (window.scrollY > 300) $('#main').scrollIntoView()
+  })
   const result = $('#result'),
     meta = $('#meta'),
     inspect = $('#inspect'),
@@ -388,7 +382,7 @@ function playground() {
   }
   function load(draft) {
     session.reset()
-    current = choices[choose.value] || choices.review
+    current = choices[menu.value]
     project = { ...files }
     mode.value = current.mode
     host.value = current.host || 'none'
@@ -456,7 +450,7 @@ function playground() {
       const lesson = window.lessons[key.slice(7)]
       if (!Object.hasOwn(choices, key)) {
         choices[key] = lesson
-        add(choose, key, 'Guide · ' + lesson.tour.title)
+        menu.add(key, lesson.tour.linkText || 'Guide examples', lesson.tour.title, lesson.path)
       }
       try {
         const stored = sessionStorage.getItem('ebo.handoff')
@@ -475,7 +469,7 @@ function playground() {
     if (call?.demo && !Object.hasOwn(choices, key)) {
       const item = demos[call.demo]
       choices[key] = { ...item, call: name, note: call.info }
-      add(choose, key, name + ' · ' + (item.label || item.path))
+      menu.add(key, 'Built-in functions', name + ' · ' + (item.label || item.path), item.path)
     }
     const viz = key.match(/^viz\/([a-z]+)\/(\d{1,2})$/)
     if (
@@ -487,15 +481,11 @@ function playground() {
       choices[key] = visualExample(viz[1], Number(viz[2]), files)
       const { states, ...tour } = window.catalog.diagrams[viz[1]]
       choices[key].tour = { ...tour, result: states[Number(viz[2])] }
-      add(choose, key, 'Diagram · ' + choices[key].label)
+      menu.add(key, 'Diagrams', choices[key].label, choices[key].path)
     }
-    choose.value = Object.hasOwn(choices, key) ? key : 'review'
+    menu.select(Object.hasOwn(choices, key) ? key : 'review')
     load(draft)
     if (window.scrollY > 300) $('#main').scrollIntoView()
-  }
-  choose.onchange = () => {
-    history.replaceState(null, '', '#' + choose.value)
-    load()
   }
   window.addEventListener('hashchange', fromHash)
   button.onclick = run
@@ -507,7 +497,7 @@ function playground() {
   }
   file.onchange = dependency
   if (['settings-help', 'models', 'main'].includes(location.hash.slice(1))) {
-    choose.value = 'review'
+    menu.select('review')
     load()
   } else fromHash()
 }
@@ -641,5 +631,5 @@ function snippet(box) {
   }
   button.onclick = run
 }
-if ($('.lab #example')) playground()
+if ($('#example')) playground()
 document.querySelectorAll('.snippet').forEach(snippet)

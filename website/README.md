@@ -14,6 +14,12 @@ python3 -m http.server 8080 --directory dist
 
 The release build compiles the local language crates in an isolated Cargo workspace. It reuses the CLI result renderer, bundles CodeMirror and the WASI shim, copies licensed fonts and renders the guides. Build inputs include docs, the repository README, example index, labs, Ebo and Turtle samples and CPU fixtures. The public site needs only static files.
 
+## Browsing Playground examples
+
+The Playground groups programs by the walkthrough category in `tours.txt`. Search matches words across the title, category and source path. Choose a result to open its original project and settings. Choosing the current example again keeps your edits. Use Reset to discard them. Guide links, diagrams and built-in recipes keep their own URL fragments.
+
+After building the site, run `node browser-catalog.mjs chromium` and `node browser-catalog.mjs webkit` with Chrome and Playwright WebKit installed. Set `WEBKIT_EXECUTABLE_PATH` if the WebKit executable is outside Playwright’s default location.
+
 ## Editing the book
 
 The shelf order, navigation labels and suggested next chapters live in `book.mjs`. Give a new chapter a stable key, a `guides/<key>.md` manuscript and a short opening problem. Use `labs.md` for the practice collection. Technical sections from the corresponding repository note remain available below the introduction, including their heading links. Keep browser examples independent of local credentials, paths, devices and external services.

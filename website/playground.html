@@ -1,3 +1,23 @@
+<div class="playground-shell">
+  <aside id="example-dock">
+    <nav id="example" aria-labelledby="example-heading">
+      <div class="catalog-header">
+        <h2 id="example-heading">Examples</h2>
+        <span id="example-count" role="status" aria-atomic="true"></span>
+        <button id="example-close" aria-label="Close examples">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <label class="catalog-search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+        <input id="example-search" type="search" aria-label="Search examples by title, category or file"
+          placeholder="Search examples" autocomplete="off" spellcheck="false" />
+      </label>
+      <div id="example-list"></div>
+      <p id="example-empty" hidden>No examples found. Try another title or category.</p>
+    </nav>
+  </aside>
+  <dialog id="example-drawer" aria-label="Browse examples"></dialog>
 <main id="main" class="lab">
   <div class="lab-title">
     <h1>Playground</h1>
@@ -5,10 +25,10 @@
     <a href="examples.html">Example library →</a>
   </div>
   <div class="toolbar">
-    <label
-      >Example
-      <select id="example"></select
-    ></label>
+    <button id="example-toggle" aria-haspopup="dialog" aria-controls="example-drawer" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg>
+      Examples
+    </button>
     <a class="options-link" href="functions.html"
       ><span class="optional">Built-in </span>functions</a
     >
@@ -135,6 +155,11 @@
   </div>
   <section class="lab-help">
     <h2 id="settings-help">Playground settings</h2>
+    <p>
+      Browse the example groups on the left or open <strong>Examples</strong> on a smaller screen.
+      Search by title, category or file. Use the arrow keys to browse and Enter to open an example.
+      Escape clears the search, then closes the drawer.
+    </p>
     <p>
       <strong>Resumable session</strong> runs the binding you choose until it needs a reply. Try the
       <a href="playground.html#training/session.ebo">parcel counter</a> or
@@ -279,3 +304,4 @@
     <a href="playground.html#main">Back to the editor ↑</a>
   </section>
 </main>
+</div>

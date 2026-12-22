@@ -958,9 +958,6 @@ dialog button,
   gap: 22px;
   margin: 26px 0 15px;
 }
-.toolbar label {
-  margin-right: auto;
-}
 select {
   font: inherit;
   color: inherit;
@@ -1042,9 +1039,6 @@ summary {
   .toolbar {
     flex-wrap: wrap;
     gap: 12px;
-  }
-  .toolbar label {
-    width: 100%;
   }
   select {
     max-width: 70%;
@@ -1259,12 +1253,8 @@ summary,
   white-space: pre-wrap;
   text-wrap: balance;
 }
-#example {
-  max-width: min(60vw, 420px);
-}
 @media (max-width: 600px) {
-  .settings label,
-  .toolbar label {
+  .settings label {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -1503,7 +1493,7 @@ summary,
 #meta {
   overflow-wrap: anywhere;
 }
-@media (max-width: 1020px) {
+@media (max-width: 1020px), (min-width: 1140px) and (max-width: 1430px) {
   .run-options label {
     display: grid;
     gap: 4px;
@@ -1678,19 +1668,6 @@ summary,
 }
 .lab .toolbar {
   margin: 19px 0 14px;
-}
-.toolbar label {
-  display: flex;
-  align-items: center;
-  font-weight: 650;
-  max-width: 100%;
-  min-width: 0;
-}
-.lab .toolbar select {
-  max-width: min(55vw, 390px);
-  font-size: 15px;
-  min-width: 0;
-  flex: auto;
 }
 .walk {
   padding: 20px 24px;
@@ -1962,13 +1939,6 @@ summary,
   .lab .toolbar {
     gap: 10px 15px;
   }
-  .lab .toolbar select {
-    max-width: 100%;
-    width: 0;
-  }
-  .toolbar button:first-of-type {
-    margin-left: auto;
-  }
   .walk {
     padding: 16px;
   }
@@ -1993,13 +1963,6 @@ summary,
   }
 }
 @media (max-width: 720px) {
-  .lab .toolbar label {
-    width: 100%;
-    gap: 10px;
-  }
-  .lab .toolbar select {
-    margin: 0;
-  }
   .toolbar .optional {
     display: none;
   }
@@ -2362,4 +2325,238 @@ article .example-card h3 a:hover:after {
   border: 1px solid var(--line);
   border-radius: 5px;
   font-weight: 600;
+}
+
+/* The same example catalog is docked on wide screens and modal elsewhere. */
+#example-dock,
+#example-dock #example-close {
+  display: none;
+}
+#restore {
+  margin-left: auto;
+}
+#example-toggle,
+#example-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 9px;
+  min-height: 42px;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 650;
+}
+#example-toggle {
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+#example-close {
+  margin-left: auto;
+  width: 42px;
+}
+#example svg,
+#example-toggle svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  fill: none;
+}
+#example-drawer {
+  width: min(365px, 92vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0 16px 16px 0;
+  overflow: hidden;
+}
+#example {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: max(12px, env(safe-area-inset-top)) 16px env(safe-area-inset-bottom);
+  color: var(--ink);
+}
+.catalog-header {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 10px;
+}
+.catalog-header h2 {
+  font: 550 27px/1.1 var(--serif);
+  letter-spacing: -0.025em;
+  margin: 4px 0 0;
+}
+#example-count {
+  padding: 2px 8px;
+  background: var(--soft);
+  border-radius: 20px;
+  font: 550 12px/1.5 var(--mono);
+  color: var(--accent);
+}
+.catalog-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 10px 0 12px;
+  padding: 0 11px;
+  color: var(--muted);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.catalog-search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+#example-search {
+  width: 0;
+  flex: 1;
+  height: 42px;
+  padding: 0;
+  font-size: 16px;
+  outline: none;
+  color: var(--ink);
+}
+#example-search::placeholder {
+  color: var(--muted);
+}
+#example-empty {
+  margin: 6px;
+  font-size: 15px;
+  color: var(--muted);
+}
+#example-list {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  padding: 4px 5px 16px;
+  margin: 0 -5px;
+  scroll-padding: 6px;
+  overflow-wrap: anywhere;
+}
+#example-list summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px;
+  border-radius: 7px;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 660;
+  list-style: none;
+}
+#example-list summary::-webkit-details-marker {
+  display: none;
+}
+#example-list summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border: solid currentColor;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(-45deg);
+  color: var(--muted);
+}
+#example-list details[open] summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+#example-list details:has([aria-current]) > summary {
+  color: var(--accent);
+}
+#example-list summary span {
+  margin-left: auto;
+  font: 500 12px/1.5 var(--mono);
+  color: var(--muted);
+}
+#example-list button {
+  width: 100%;
+  position: relative;
+  text-align: left;
+  padding: 10px 9px 10px 24px;
+  border-radius: 8px;
+  color: var(--body);
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 450;
+  overflow-wrap: anywhere;
+}
+#example-list button.diagnostic::before {
+  content: '⚠ ';
+  color: var(--tint);
+}
+#example-list :is(button, summary):hover,
+#example-toggle:hover,
+#example-close:hover {
+  background: var(--soft);
+  text-decoration: none;
+}
+#example-list [aria-current='true'] {
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 680;
+}
+#example-list [aria-current='true']::after {
+  content: '';
+  position: absolute;
+  inset: 8px auto 8px 8px;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 4px;
+}
+@media (min-width: 1140px) {
+  .playground-shell {
+    width: min(94%, 1500px);
+    margin: auto;
+    display: grid;
+    grid-template-columns: clamp(262px, 21vw, 304px) minmax(0, 1fr);
+    gap: clamp(22px, 2.4vw, 40px);
+    align-items: start;
+  }
+  .playground-shell .lab {
+    margin: 0;
+    width: 100%;
+  }
+  #example-toggle {
+    display: none;
+  }
+  #example-dock {
+    display: block;
+    position: sticky;
+    top: var(--bar);
+    height: calc(100dvh - var(--bar));
+    border-right: 1px solid var(--line);
+  }
+  #example-dock #example {
+    padding: 28px 17px 0 0;
+  }
+  #example-search,
+  #example-list button {
+    font-size: 14px;
+  }
+  #example-list button {
+    padding-block: 7px;
+  }
+}
+@media (max-width: 535px) {
+  .lab .toolbar .options-link {
+    order: 1;
+  }
+  .lab .toolbar .go {
+    margin-right: 0;
+  }
+  .lab .toolbar::after {
+    content: '';
+    width: 100%;
+    margin-top: -10px;
+  }
 }
