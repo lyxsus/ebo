@@ -1257,6 +1257,7 @@ summary,
 }
 #meta {
   white-space: pre-wrap;
+  text-wrap: balance;
 }
 #example {
   max-width: min(60vw, 420px);
@@ -1791,6 +1792,136 @@ summary,
 }
 #inspect pre {
   overflow-wrap: anywhere;
+}
+#stages:not([hidden]),
+.token-scores .positions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 14px;
+}
+#stages {
+  margin: 16px 0 22px;
+}
+#stages span,
+.token-scores .positions span {
+  margin-right: 6px;
+}
+#stages button,
+.token-scores .positions button {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 2px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font: 600 13px var(--mono);
+}
+#stages button {
+  padding: 6px 12px;
+}
+#stages button:hover,
+.token-scores .positions button:hover {
+  border-color: var(--accent);
+}
+#stages button[aria-pressed='true'],
+.token-scores .positions button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--paper);
+}
+.token-scores .prediction {
+  margin: 14px 0 8px;
+  font: 600 14px/1.6 var(--mono);
+}
+.token-scores table {
+  font-size: 14px;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 3px;
+}
+.token-scores td,
+.token-scores th {
+  text-align: right;
+  padding: 5px 8px;
+  white-space: nowrap;
+}
+.token-scores thead th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.token-scores th:first-child {
+  text-align: center;
+}
+.token-scores tbody tr {
+  background: var(--paper);
+  font: 500 13px/1.75 var(--mono);
+}
+.token-scores tbody th {
+  border-radius: 9px 0 0 9px;
+  background: inherit;
+  color: inherit;
+}
+.token-scores td:last-child {
+  width: 55%;
+  position: relative;
+  border-radius: 0 9px 9px 0;
+}
+.token-scores td:last-child:has(.signed) {
+  width: 45%;
+}
+.token-scores td span {
+  position: absolute;
+  inset: calc(50% - 4px) 67px auto 8px;
+  height: 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--line);
+}
+.token-scores td span::after {
+  content: '';
+  display: block;
+  width: var(--share);
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+}
+.token-scores td .signed {
+  right: 8px;
+}
+.token-scores td .signed::after {
+  margin-left: 50%;
+}
+.token-scores td .negative::after {
+  margin-left: calc(50% - var(--share));
+  background: var(--tint);
+}
+.token-scores td .signed::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: var(--ink);
+}
+.token-scores tbody .winner {
+  background: var(--peach);
+  font-weight: 700;
+  color: var(--tint);
+}
+.token-scores .winner span::after {
+  background: var(--tint);
+}
+.token-scores .score-note,
+.token-scores a {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.token-scores .score-note {
+  color: var(--muted);
+  margin: 10px 0 4px;
 }
 #inspect > details > details pre {
   max-height: 400px;

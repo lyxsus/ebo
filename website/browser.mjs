@@ -1,4 +1,5 @@
 import { checkVisuals } from './browser-viz.mjs'
+import { files } from './catalog.mjs'
 import { checkEditor } from './browser-tools.mjs'
 import { chromium } from 'playwright-core'
 import { strict as assert } from 'node:assert'
@@ -156,16 +157,72 @@ try {
     await p.locator('#source .language-bar').getByText('No issues').waitFor({ timeout: 6000 })
     assert.equal(await p.locator('#source .cm-lintRange-error').count(), 0)
     assert.match(await p.innerText('#inspect'), /logits/)
+    assert.equal(await p.innerText('#meta'), '1 binding · 0 observations · 1 module')
+    const scores = p.locator('#inspect .token-scores')
+    const winner = name === 'gpt2' ? '0' : '3'
+    assert.equal(await scores.locator('.winner th').innerText(), winner)
+    assert.equal(await scores.locator('.prediction').innerText(), 'After [0, 1, 2] → ID ' + winner)
+    assert.equal(await scores.locator('tbody tr').count(), 4)
+    const full = await scores.locator('tbody').innerText()
+    const stages = p.locator('#stages')
+    for (const stage of ['embedded', 'stack', 'hidden']) {
+      await stages.getByText(stage, { exact: true }).click()
+      await result('Evaluated')
+      assert.equal(await p.inputValue('#select'), stage)
+      assert.match(await scores.locator('.prediction').innerText(), /Input ID 2 at position 3/)
+      assert.equal(await scores.locator('.signed').count(), 4)
+      assert.equal(await scores.locator('.winner').count(), 0)
+      if (stage === 'hidden') {
+        const viewport = p.viewportSize()
+        await p.setViewportSize({ width: 320, height: 720 })
+        assert(
+          await scores.evaluate(
+            (box) =>
+              box.scrollWidth <= box.clientWidth &&
+              [...box.querySelectorAll('th, td')].every(
+                (cell) => cell.clientHeight < 2 * parseFloat(getComputedStyle(cell).lineHeight),
+              ),
+          ),
+        )
+        await p.setViewportSize(viewport)
+      }
+    }
+    await stages.getByText('logits', { exact: true }).click()
+    await result('Evaluated')
+    assert.equal(await scores.locator('tbody').innerText(), full)
+    await scores.getByRole('button', { name: 'Position 1, input ID 0' }).click()
+    assert.match(await scores.locator('.prediction').innerText(), /^After \[0\] →/)
+    const first = await scores.locator('tbody').innerText()
+    assert.notEqual(first, full)
+    assert.match(first, name === 'gpt2' ? /1\.282/ : /-0\.129/)
+    await scores.getByRole('button', { name: 'Position 3, input ID 2' }).click()
+    assert.equal(await scores.locator('tbody').innerText(), full)
+    await p.locator('#fixture summary').click()
+    const input = p.locator('#data .cm-content')
+    const checkpoint = files['transformers/' + name + '.json']
+    await setEditor(input, checkpoint.replace('[0, 1, 2]', '[0, 1, 3]'))
+    await p.locator('#run').click()
+    await result('Evaluated')
+    assert.match(await scores.locator('.prediction').innerText(), /\[0, 1, 3\]/)
+    assert.notEqual(await scores.locator('tbody').innerText(), full)
+    await scores.getByRole('button', { name: 'Position 1, input ID 0' }).click()
+    assert.equal(await scores.locator('tbody').innerText(), first)
+    await p.locator('#fixture summary').click()
     await p.selectOption('#example', 'transformers/' + name + '-cached.ebo')
     await result('Evaluated')
     assert.match(await p.innerText('#inspect'), /Token scores/)
     assert.match(await p.innerText('#host-note'), /final position/)
+    assert.equal(await scores.locator('.positions').innerText(), 'Final position 3')
+    assert.equal(await scores.locator('tbody').innerText(), full)
     await p.selectOption('#example', 'transformers/' + name + '-int8.ebo')
     await result('Evaluated')
     assert.match(await p.innerText('#inspect'), /Token scores/)
     assert.match(await p.innerText('#host-note'), /Int8/)
+    assert.equal(await scores.locator('.winner th').innerText(), winner)
+    assert.notEqual(await scores.locator('tbody').innerText(), full)
   }
   await p.selectOption('#example', 'transformers/greedy.ebo')
+  assert(await p.locator('#stages').isHidden())
   const version = requests.get('play.js')
   assert.match(version, /^\?v=[a-f0-9]{16}$/)
   for (const name of ['samples.js', 'lsp-worker.js', 'worker.js', 'ebo.wasm', 'ebo-lsp.wasm'])

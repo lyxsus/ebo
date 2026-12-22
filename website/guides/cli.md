@@ -81,7 +81,14 @@ target/debug/ebo generate examples/transformers/gpt2.ebo "$GPT" --prompt "Hello"
 target/debug/ebo generate examples/transformers/gpt2-cached.ebo "$GPT" '[42]' --steps 2 --kv-cache --plan
 ```
 
-The second command prints operation counts. `--plan` reports the choices made by the decoder. The separate `ebo plan` command below audits finite query plans. [Compare generation options](transformers.html#bring-real-weights) before changing the device, sampling strategy or weight representation.
+The second command includes operation counts in `plan.operations`. The separate `ebo plan` command below audits finite query plans. To see what the decoder combined, keep the model, prompt and step count fixed and change one flag.
+
+```sh
+target/debug/ebo generate examples/transformers/gpt2.ebo "$GPT" '[42]' --steps 1 --plan
+target/debug/ebo generate examples/transformers/gpt2.ebo "$GPT" '[42]' --steps 1 --plan --no-fusion
+```
+
+Look for `masked-softmax` in the first report. With fusion disabled, the mask and softmax run separately, so the combined operation disappears. These counts describe execution choices. They don’t measure a speedup. [Compare generation options](transformers.html#bring-real-weights) before changing the device, sampling strategy or weight representation.
 
 ## Choose a specialist tool
 

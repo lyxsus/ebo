@@ -47,6 +47,7 @@ export async function compareDecoder(bin, root, sample) {
           JSON.stringify(tokens),
           '--steps',
           '1',
+          '--plan',
           '--logits',
           out,
           ...(cached ? ['--kv-cache'] : []),
@@ -54,6 +55,29 @@ export async function compareDecoder(bin, root, sample) {
         { encoding: 'utf8' },
       ),
     )
+    if (sample.host === 'gpt2') {
+      assert.equal(native.plan.fusion, true)
+      assert.equal(native.plan.operations['masked-softmax'], config.n_layer)
+      const separate = JSON.parse(
+        execFileSync(
+          bin,
+          [
+            'generate',
+            root + sample.path,
+            dir,
+            JSON.stringify(tokens),
+            '--steps',
+            '1',
+            '--plan',
+            '--no-fusion',
+          ],
+          { encoding: 'utf8' },
+        ),
+      )
+      assert.equal(separate.plan.fusion, false)
+      assert.equal(separate.plan.operations['masked-softmax'], undefined)
+      assert.deepEqual(native.generated, separate.generated)
+    }
     const buffer = readFileSync(out)
     const start = 8 + Number(buffer.readBigUInt64LE())
     const scores = JSON.parse(buffer.subarray(8, start)).logits

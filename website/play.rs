@@ -92,15 +92,22 @@ fn write_stdout(text: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 fn dataset(source: &str) -> Result<Value, String> {
     use ebo_data::{Dataset, Format, RdfVersion};
     let data = Dataset::parse(source).map_err(|d| format!("{} {}", d.code, d.message))?;
     let export = data
         .export(Format::TriG(RdfVersion::V12))
         .map_err(|e| e.to_string())?;
-    Ok(
-        json!({"summary":format!("{} triples",data.triple_count()),"detail":format!("{} named graphs · {} blank nodes",data.named_graphs().len(),data.blank_count()),"output":export,"json":data.to_ebo()}),
-    )
+    Ok(json!({
+        "summary": count(data.triple_count(), "triple"),
+        "detail": format!("{} · {}", count(data.named_graphs().len(), "named graph"), count(data.blank_count(), "blank node")),
+        "output": export,
+        "json": data.to_ebo()
+    }))
 }
 
 fn load(files: &Value, from: &str, path: &str) -> Result<Source, String> {
@@ -151,20 +158,24 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
             .iter()
             .map(|(i, t)| format!("{}   {}", program.site(*i), t))
             .collect::<Vec<_>>();
-        return Ok(
-            json!({"summary":format!("{} diagnostics", errors.len()),"output":([errors,types].concat()).join("\n"),"detail":format!("{} deferred checks",a.deferred.len())}),
-        );
+        return Ok(json!({
+            "summary": count(errors.len(), "diagnostic"),
+            "output": ([errors, types].concat()).join("\n"),
+            "detail": count(a.deferred.len(), "deferred check")
+        }));
     }
     let mut reader = |from: &str, path: &str| load(files, from, path);
     let cached = matches!(
         args["host"].as_str(),
         Some("gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8")
     );
+    let mut prompt = None;
     let mut engine = match args["host"].as_str() {
         Some(
             name @ ("gpt2" | "qwen3" | "gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8"),
         ) => {
             let mut inputs = decoder::inputs(files, name)?;
+            prompt = inputs.get("tokens").map(results::json_value);
             let prior = if cached {
                 Some(decoder::prefill(&program, &mut inputs)?)
             } else {
@@ -215,8 +226,31 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
         Ok(BUFFER.with(|b| b.take()))
     };
     let text = render(false)?;
-    let json: Value = serde_json::from_str(&render(true)?).map_err(|e| e.to_string())?;
-    Ok(
-        json!({"summary":"Evaluated","detail":format!("{} bindings · {} observations · {} modules",report.values.len(),report.observations.len(),program.modules().len()),"output":text,"json":json}),
-    )
+    let mut json: Value = serde_json::from_str(&render(true)?).map_err(|e| e.to_string())?;
+    // The normal CLI preview stops at 16 cells. The largest classroom prompt
+    // has eight positions and four choices. Keep the last row visible too.
+    if prompt.is_some() {
+        for (name, value) in &report.values {
+            if matches!(name.as_str(), "embedded" | "stack" | "hidden" | "logits")
+                && let ebo_runtime::program::Value::Dense(t) = value
+                && matches!(t.shape(), [1..=8, 4])
+            {
+                json["values"][name] = t.preview(32);
+            }
+        }
+    }
+    let detail = [
+        count(report.values.len(), "binding"),
+        count(report.observations.len(), "observation"),
+        count(program.modules().len(), "module"),
+    ]
+    .join(" · ");
+    Ok(json!({
+        "summary": "Evaluated",
+        "detail": detail,
+        "output": text,
+        "json": json,
+        "prompt": prompt,
+        "cached": cached,
+    }))
 }

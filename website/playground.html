@@ -95,6 +95,13 @@
     </div>
   </section>
   <p id="hint"></p>
+  <div id="stages" role="group" aria-label="Inspect decoder stage" hidden>
+    <span>Run a stage</span>
+    <button type="button">embedded</button>
+    <button type="button">stack</button>
+    <button type="button">hidden</button>
+    <button type="button">logits</button>
+  </div>
   <div class="workbench">
     <div class="editor">
       <strong id="entry"></strong>
@@ -171,9 +178,13 @@
         These supply token IDs, settings and small illustrative weights to
         <a href="playground.html#transformers/gpt2.ebo">GPT-2</a> and
         <a href="playground.html#transformers/qwen3.ebo">Qwen3</a>. The scores show how the
-        architecture works with four possible IDs. No pretrained weights are included. Open
-        <strong>Project files</strong> and change the last token in the JSON file. Scores at earlier
-        positions stay fixed. See <a href="transformers.html">how to use a checkpoint</a>.
+        architecture works with four possible IDs. No pretrained weights are included. Use
+        <strong>Run a stage</strong> to <a href="transformers.html#look-inside-a-block">follow an
+        input through the model</a>. In
+        <strong>Token scores</strong>, choose a position to inspect the prediction after that input.
+        The table shows the raw scores and a softmax preview at temperature 1. Try changing the
+        final token in <strong>Project files</strong> and run again. Earlier scores stay fixed.
+        See <a href="transformers.html#compare-two-architectures">how to read the numbers</a>.
       </dd>
       <dt>Cached mini models</dt>
       <dd>

@@ -38,9 +38,26 @@ The browser runs the same Ebo source as the checkpoint examples using tiny, **un
 - [GPT-2](playground.html#transformers/gpt2.ebo) adds a vector for each position. Its output projection reuses the input embedding table.
 - [Qwen3](playground.html#transformers/qwen3.ebo) rotates coordinates to represent position. Two query heads share a key and value head in this example. The output projection has its own weights.
 
-Open **Project files**. Change the last token in the JSON from 2 to 3. Read the twelve output scores as three rows of four. The first two rows stay fixed. The last row changes.
+Under **Token scores**, choose position 1. The input so far is `[0]`. Choose position 3 to see the prediction after `[0, 1, 2]`. Each position has four scores, one per possible next ID. GPT-2 picks ID 0 at the last position. Qwen3 picks ID 3.
 
-Each row contains **logits**, one raw score per possible next ID. The largest score wins when decoding greedily. A score can be negative, or greater than one. Use `softmax` when you need probabilities.
+The **Logit** column gives raw scores. The largest wins when decoding greedily. A logit can be negative or greater than one. For comparison, the playground applies `softmax` at temperature 1 to display each ID’s probability. The bars show the distribution you could sample from. Greedy decoding always picks a maximum.
+
+**Try a change.** Open **Project files** and change the last token in the JSON from 2 to 3. Run again. The first two positions keep their scores. Only the third changes. To compare all twelve numbers side by side, expand **Structured result** and read `preview` in groups of four.
+
+## Look inside a block
+
+Open the [mini GPT-2 program](playground.html#transformers/gpt2.ebo) with its original inputs. Use **Run a stage** above the editor to follow position 3 through the model. Each button runs a real named definition. You can also type its name into **Binding**.
+
+| Stage | What position 3 contains | First number |
+| --- | --- | --- |
+| `embedded` | A lookup for token 2 plus a vector for its position. | −0.375 |
+| `stack` | The result after attention and the feed-forward layer have updated the input. | −0.537 |
+| `hidden` | The normalized vector the output projection will read. | −0.754 |
+| `logits` | One score per candidate. The first number now belongs to token 0. | 0.929 |
+
+The numbers in the first three rows are **features**. A large feature at index 3 does not tell you to emit ID 3. The output projection combines all four features to get each token score. This example happens to have four features and four IDs. A larger model may have thousands of features and a much larger vocabulary.
+
+**Try a change.** In **Project files**, change the first token to 3 and leave the last two alone. At position 3, `embedded` stays fixed. The first change appears in `stack`, where attention can see the earlier token. Contrast this with changing the last token and examining the first position.
 
 ## Choose the next ID
 
@@ -77,6 +94,7 @@ The [native checkpoint instructions](#generate-text-with-local-weights) use loca
 
 | Question | Where to look |
 | --- | --- |
+| Can I save all the first-pass scores? | [`--logits FILE`](#generate-text-with-local-weights) writes a new SafeTensors file. It contains one row per prompt token, even if you generate several more IDs. |
 | Can I reuse previous tokens? | Match a cached program with [`--kv-cache`](#incremental-generation). The plain programs evaluate the whole prefix. |
 | What did the compiler combine? | [`--plan`](#execution-plans) counts operations. Compare with `--no-fusion` to separate the mask and softmax steps. |
 | Can my Mac run it? | [`--device metal`](#metal-matrix-products) sends selected matrix operations to Metal. Normalization and token handling stay on the CPU. |

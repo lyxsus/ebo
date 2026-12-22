@@ -1,4 +1,5 @@
 import { walkthrough } from './walkthrough.js'
+import { decoderView } from './decoder-view.js'
 import { tryEdit } from './example-edits.mjs'
 import { scenes, visualExample } from './visual-programs.mjs'
 import { buildQuery, languageTools, refreshEditor } from './language-tools.js'
@@ -88,31 +89,14 @@ function render(parent, r) {
   const add = (title, text, open = false) => panel(parent, title, text, open)
   if (r.error) return [r.error === 'Stopped' ? 'Stopped' : 'Couldn’t run', r.error]
   if (r.summary) {
-    const scores = r.json?.values?.logits
-    if (
-      scores?.shape?.length === 2 &&
-      scores.shape[1] === 4 &&
-      !scores.truncated &&
-      scores.preview?.length === scores.shape[0] * 4 &&
-      scores.preview.every(Number.isFinite)
-    ) {
-      const labels = ['ID 0', 'ID 1', 'ID 2', 'ID 3']
-      const rows = Array.from({ length: scores.shape[0] }, (_, i) => {
-        const row = scores.preview.slice(i * 4, i * 4 + 4)
-        return (
-          row.map((n) => n.toFixed(3).padStart(7)).join(' ') +
-          '    ' +
-          row.indexOf(Math.max(...row))
-        )
-      })
-      add(
-        'Token scores · logits',
-        labels.map((s) => s.padStart(7)).join(' ') + '  Pick\n' + rows.join('\n'),
-        true,
-      )
-    }
+    const hasView = decoderView(parent, r)
     if (r.output) {
-      const output = panel(parent, 'Output', r.output, true)
+      const onlyStage =
+        hasView &&
+        Object.keys(r.json.values).length === 1 &&
+        !r.json.observations.length &&
+        !r.json.checks?.length
+      const output = panel(parent, 'Output', r.output, !onlyStage)
       // Separate long, machine-readable bindings without hiding nearby answers.
       if (r.output.length > 600) {
         const lines = r.output.split('\n')
@@ -323,6 +307,31 @@ function playground() {
     'qwen3-int8':
       'Mini Qwen3 with Int8 projections. Compare the final position against the cached Float32 version.',
   }
+  const stages = $('#stages')
+  const stageButtons = stages.querySelectorAll('button')
+  function updateStage() {
+    stages.hidden =
+      binding.disabled ||
+      !/^transformers\/(gpt2|qwen3)(-cached|-int8)?\.ebo$/.test(current.path) ||
+      host.value !== current.host
+    for (const b of stageButtons)
+      b.setAttribute('aria-pressed', String(b.textContent === binding.value.trim()))
+    if (!current.call)
+      $('#hint').textContent =
+        !binding.disabled && binding.value.trim() && stages.hidden
+          ? 'Binding selects ' +
+            binding.value.trim() +
+            ' only. Clear it to evaluate the full module.'
+          : ''
+  }
+  for (const button of stageButtons) {
+    button.onclick = () => {
+      binding.value = button.textContent
+      updateStage()
+      edited()
+      run()
+    }
+  }
   function settings() {
     binding.disabled = !['program', 'checked'].includes(mode.value)
     host.disabled = binding.disabled
@@ -332,6 +341,7 @@ function playground() {
     $('#host-note').textContent = models[host.value]
     $('#binding-note').textContent =
       'Evaluate one named definition or leave blank to run the whole program.'
+    updateStage()
     edited()
   }
   function load(draft) {
@@ -378,11 +388,7 @@ function playground() {
     for (const key of names.sort((a, b) => priority(a) - priority(b))) add(file, key, key)
     dependency()
     $('#fixture').open = false
-    $('#hint').textContent = current.call
-      ? current.call + ' · ' + current.note
-      : current.select
-        ? 'Binding selects ' + current.select + ' only. Clear it to evaluate the full module.'
-        : ''
+    if (current.call) $('#hint').textContent = current.call + ' · ' + current.note
     if (typeof draft === 'string' && draft !== current.source) {
       source.dispatch({ changes: { from: 0, to: source.state.doc.length, insert: draft } })
       $('#hint').textContent =
@@ -442,7 +448,10 @@ function playground() {
   button.onclick = run
   $('#restore').onclick = load
   mode.onchange = host.onchange = settings
-  binding.oninput = edited
+  binding.oninput = () => {
+    updateStage()
+    edited()
+  }
   file.onchange = dependency
   if (['settings-help', 'models', 'main'].includes(location.hash.slice(1))) {
     choose.value = 'review'

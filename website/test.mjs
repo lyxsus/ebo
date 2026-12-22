@@ -146,11 +146,18 @@ for (const name of ['gpt2', 'qwen3']) {
   assert.match((await predict([4])).error, /0 and 3/)
   const cached = demos['transformers/' + name + '-cached.ebo']
   for (const tokens of [[0], [2, 1], [0, 1, 2], [3, 1, 0, 3, 1, 1, 2, 1]]) {
+    const ordinary = await predict(tokens)
+    assert.deepEqual(ordinary.prompt, tokens)
+    assert.equal(ordinary.cached, false)
+    assert.equal(ordinary.json.values.logits.truncated, false)
+    assert.equal(ordinary.json.values.logits.preview.length, 4 * tokens.length)
     const incremental = await execute({
       ...cached,
       files: { ...files, [path]: JSON.stringify({ ...checkpoint, tokens }) },
     })
     assert(!incremental.error && !incremental.trap, incremental.error || incremental.trap)
+    assert.deepEqual(incremental.prompt, tokens)
+    assert.equal(incremental.cached, true)
     const full = await execute({
       ...sample,
       source: sample.source + '\nlastRow = logits[length(tokens) - 1].',
@@ -158,6 +165,7 @@ for (const name of ['gpt2', 'qwen3']) {
       files: { ...files, [path]: JSON.stringify({ ...checkpoint, tokens }) },
     })
     const prefix = full.json.values.lastRow.preview
+    assert.deepEqual(ordinary.json.values.logits.preview.slice(-4), prefix)
     assert.equal(prefix.length, 4)
     const row = incremental.json.values.logits
     assert.deepEqual(row.shape, [1, 4])
@@ -176,5 +184,30 @@ for (const name of ['gpt2', 'qwen3']) {
     .logits
   if (name === 'gpt2') assert.notDeepEqual(first, change)
   else assert.deepEqual(first, change)
+}
+{
+  const example = demos['transformers/gpt2.ebo']
+  const path = 'transformers/gpt2.json'
+  const input = JSON.parse(files[path])
+  const last = async (select, tokens) => {
+    const output = await execute({
+      ...example,
+      select,
+      files: { ...files, [path]: JSON.stringify({ ...input, tokens }) },
+    })
+    return output.json.values[select].preview.slice(-4)
+  }
+  for (const [stage, first] of Object.entries({
+    embedded: -0.375,
+    stack: -0.537,
+    hidden: -0.754,
+    logits: 0.929,
+  })) {
+    const original = await last(stage, [0, 1, 2])
+    const changed = await last(stage, [3, 1, 2])
+    assert.equal(+original[0].toFixed(3), first, stage)
+    if (stage === 'embedded') assert.deepEqual(original, changed)
+    else assert.notDeepEqual(original, changed)
+  }
 }
 console.log('Both mini decoders preserve earlier scores on a future token edit')
