@@ -8,6 +8,40 @@ export function referenceExamples(files) {
     mode: 'program',
   })
   return {
+    heads: make(
+      'Rearrange attention heads',
+      `ids = arange(4).
+positions = arange(0, 8, 2).
+width = length(ids).
+samples = float32(ids).
+row = reshape(samples, [1, 4]).
+parts = chunk(row, 2).
+swapped = concatLast(parts[1], parts[0]).
+heads = repeatAxis(swapped, 2, 0).
+scales = Float32[1, 1, 1, 1].
+bias = Float32[0, 0, 0, 0].
+norm = layerNorm(heads, scales, bias, 0.00001).
+weights = transpose(heads, 0, 1).
+matrix = matmul(heads, weights).
+shifted = addmm(Float32[1, 0], heads, weights).
+mask = softmax(causalMask(matrix)).
+ratios = toList(mask).
+name = cat("layer.", width, ".weight").`,
+    ),
+    gates: make(
+      'Compare activation functions',
+      `x = Float32[-1, 0, 1].
+exactFormula = toList(gelu(x)).
+approximation = toList(geluNew(x)).
+gated = toList(silu(x)).
+meanSquare = toList(meanLast(x * x)).
+positive = Float32[1, 4, 9].
+roots = toList(sqrt(positive)).
+inverse = toList(rsqrt(positive)).
+sine = sin(x).
+cosine = cos(x).
+nearOne = toList(sine * sine + cosine * cosine).`,
+    ),
     bytes: make(
       'Pack and reshape bytes',
       `a = hex("00010203").

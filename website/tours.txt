@@ -825,15 +825,36 @@ Lower the forecast to one visit. Sequential dispatch applies the operations in o
 > "uses": 8 ~~ "uses": 1 ~~ sequential dispatch
 
 ## transformers/gpt2 Read a GPT-2 block
-How does a row of token IDs become a prediction? Start at `embedded` and follow one trip through `block`. This example opens in Syntax tree mode so you can inspect the entire model without downloading its weights.
+How does a row of token IDs become a prediction? Start at `embedded` and follow one trip through `block`. The browser supplies a one-layer teaching model with four tokens and small, untrained weights.
 The input adds token and position vectors. A layer mixes information from earlier tokens, then processes each position independently. Both steps add a correction to the previous value. The final projection reuses the input embedding table.
-Look for `fold`, which repeats the block for each layer, and `logits`, one score per vocabulary item and position. Syntax accepted means the program parsed. To compute those scores with real weights, run the linked local example.
-Multiply the attention correction by zero. Find `attentionScale` in the new tree. The source still parses and the feed-forward correction remains active. Compare the output scores on the same prompt in the local runner.
-> block(x, i) = finish(x + mix( ~~ attentionScale = 0.\nblock(x, i) = finish(x + attentionScale * mix( ~~ attentionScale
+Read `logits` as three rows of four scores. The last row starts near 0.929. Its largest number is at index zero, so a greedy decoder would pick ID 0 next. Open `transformers/gpt2.json` under Project files to see the input and weights.
+Multiply the attention correction by zero. The feed-forward correction stays active. Compare the scores before and after the edit, keeping the token IDs and every weight fixed.
+> block(x, i) = finish(x + mix( ~~ attentionScale = 0.\nblock(x, i) = finish(x + attentionScale * mix( ~~ "shape":[3,4]
 
 ## transformers/qwen3 Follow two kinds of attention head
-Why can a decoder have more query heads than key heads? This Qwen3 example shows how several queries share one set of keys and values. The playground opens the syntax tree without loading a checkpoint.
+Why can a decoder have more query heads than key heads? The browser provides a one-layer Qwen3 teaching model with two query heads and just one key and value head. Its weights are illustrative.
 Start at `query` and `key`. Each uses its own head count. Both rotate pairs of coordinates to carry positions. `expandHeads` then repeats keys and values so each query can read the matching head. The mask blocks later tokens.
-Find `kvHeads` and `repeatAxis` in the tree. The last projection reads a separate output weight. Parsing checks the expression structure. A local run with compatible weights produces the actual vocabulary scores.
-Give the repeated key groups a name. Look for `groupsPerHead` in the tree. The ratio still uses the same two configuration values, so this edit should preserve the arithmetic for the same checkpoint.
-> expandHeads(x) = repeatAxis(x, heads / kvHeads, 0). ~~ groupsPerHead = heads / kvHeads.\nexpandHeads(x) = repeatAxis(x, groupsPerHead, 0). ~~ groupsPerHead
+The output has three positions with four token scores each. ID 3 has the largest score at the last position. The projection uses a separate output weight. Inspect it in `transformers/qwen3.json` under Project files.
+Give the repeat count a name. The ratio still uses the same two settings, so the twelve scores stay identical. Then change the last token from 2 to 3. The first two rows should stay fixed.
+> expandHeads(x) = repeatAxis(x, heads / kvHeads, 0). ~~ groupsPerHead = heads / kvHeads.\nexpandHeads(x) = repeatAxis(x, groupsPerHead, 0). ~~ "shape":[3,4]
+
+## transformers/greedy Let a decoder write six IDs
+Can you follow an entire generation loop without a model file? Four token IDs stand in for a vocabulary. All the small matrices are in the source. The aim is to understand how the loop feeds its own answer back.
+Read the last three lines first. `step` feeds the current list to `forward` and appends the index of the largest score in its last row. `fold` repeats the step. Another fold runs two blocks inside a single prediction.
+The prompt [0, 1] grows to [0, 1, 2, 3, 0, 1, 2, 3]. Each prediction has to use the longer prefix. The repeating pattern comes from the illustrative weights. This example does not learn them.
+Request two predictions instead of six. The list now has four items including the prompt. Change the final number in the prompt to investigate which score wins next.
+> fold(prompt, 6, step) ~~ fold(prompt, 2, step) ~~ generated = [0,1,2,3]
+
+## ref/heads Trace a causal mask
+What does a mask actually hide? Build a two-row score matrix in which both rows are identical. Before masking, there is no reason to favor one column over another.
+The input [0, 1, 2, 3] splits in half. The halves swap positions. Repeating that row gives two identical vectors. Multiplying by the transpose gives four equal scores. The mask hides future positions, then softmax makes each row sum to one.
+In `ratios`, the first row is [1, 0] and the second is [0.5, 0.5]. The first position can only see itself. The second sees both and divides the weight equally.
+Remove the mask but keep the same scores. Now the first row also gives half its weight to a future token. This is exactly what a causal decoder must prevent.
+> softmax(causalMask(matrix)) ~~ softmax(matrix) ~~ [[0.5,0.5],[0.5,0.5]]
+
+## ref/gates Compare three smooth gates
+What happens to negative values in a neural layer? Send the same three numbers through two versions of GELU and one version of SiLU. Inspect the whole output instead of just the maximum.
+Each operation acts on every coordinate separately. GELU scales its input by a normal cumulative probability. The second implementation approximates that curve. SiLU multiplies by a sigmoid. The remaining lines exercise means, roots and trigonometry on the same kind of array.
+The middle value is zero in all three rows. At −1 the two GELU versions are close to −0.159 and SiLU is near −0.269. The separate positive array has square roots 1, 2 and 3.
+Replace the positive array with 4, 9 and 16. The roots become 2, 3 and 4. The three activation rows keep their original values because their inputs never changed.
+> Float32[1, 4, 9] ~~ Float32[4, 9, 16] ~~ [2.0,3.0,4.0]

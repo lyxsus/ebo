@@ -71,6 +71,8 @@
           <option value="none">None</option>
           <option value="score">Scorer + gradients</option>
           <option value="rank">Live ranker</option>
+          <option value="gpt2">Mini GPT-2</option>
+          <option value="qwen3">Mini Qwen3</option>
         </select></label
       >
       <p id="host-note" aria-live="polite"></p>
@@ -151,15 +153,23 @@
     </dl>
     <h3 id="models">What is an example model?</h3>
     <p>
-      It’s a small scoring function that the browser can supply to your program. Choosing one makes
-      it available. Only a program that asks for a score, ranking or training step uses it. Both
-      examples run locally on the CPU.
+      Each choice supplies a specific set of inputs or operations. They all run on your CPU in this
+      browser. Choosing a scorer makes it available to a program that requests it.
     </p>
     <dl>
       <dt>None</dt>
       <dd>
         Use this for graphs, ordinary queries and calculations. A view can still list eligible
         people in key order. An explicit request to score a frame needs a model.
+      </dd>
+      <dt>Mini GPT-2 and Mini Qwen3</dt>
+      <dd>
+        These supply token IDs, settings and small illustrative weights to
+        <a href="playground.html#transformers/gpt2.ebo">GPT-2</a> and
+        <a href="playground.html#transformers/qwen3.ebo">Qwen3</a>. The scores show how the
+        architecture works with four possible IDs. No pretrained weights are included. Open
+        <strong>Project files</strong> and change the last token in the JSON file. Scores at earlier
+        positions stay fixed. See <a href="transformers.html">how to use a checkpoint</a>.
       </dd>
       <dt>Scorer + gradients</dt>
       <dd>

@@ -1,4 +1,5 @@
 import { referenceExamples } from './reference-examples.mjs'
+import { teachingInputs } from './decoder-inputs.mjs'
 import { readFileSync, readdirSync } from 'node:fs'
 const read = (p) => readFileSync(p, 'utf8')
 const root = '../examples/'
@@ -9,6 +10,12 @@ export const files = Object.fromEntries(
     .map((k) => [k, read(root + k)]),
 )
 files['https://example.org/people.ebo'] = files['names/people.ebo']
+for (const model of ['gpt2', 'qwen3']) {
+  files['transformers/' + model + '.json'] = JSON.stringify(teachingInputs(model), null, 2).replace(
+    /\[\n([^\[\]]+)\]/g,
+    (_, xs) => '[' + xs.trim().split(/,\s*/).join(', ') + ']',
+  )
+}
 const data = new Set([
   'data.ebo',
   'names/defaults.ebo',
@@ -17,11 +24,10 @@ const data = new Set([
   'ui/hypotheses.ebo',
 ])
 export function sample(path) {
-  const mode = path.startsWith('transformers/')
-    ? 'syntax'
-    : data.has(path) || path.startsWith('data/')
-      ? 'dataset'
-      : 'program'
+  const decoder = path.match(/^transformers\/(gpt2|qwen3)\.ebo$/)?.[1]
+  if (decoder)
+    return { mode: 'program', host: decoder, path, source: files[path], select: 'logits' }
+  const mode = data.has(path) || path.startsWith('data/') ? 'dataset' : 'program'
   const host = /neural\/(device|fit|messages)\./.test(path)
     ? 'score'
     : /ui\/live|compiler\/pipeline/.test(path)
@@ -32,7 +38,13 @@ export function sample(path) {
     host,
     path,
     source: files[path],
-    select: path.startsWith('names/cycle-') ? 'Fellow' : path === 'expressions.ebo' ? 'roots' : '',
+    select: path.startsWith('names/cycle-')
+      ? 'Fellow'
+      : path === 'expressions.ebo'
+        ? 'roots'
+        : path === 'transformers/greedy.ebo'
+          ? 'generated'
+          : '',
   }
 }
 export const examples = Object.keys(files)

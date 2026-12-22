@@ -88,7 +88,7 @@ executeCode(verified) → scalar | Execute code after verification. A verified c
 vec(items) → vector | Construct a vector of supported scalar values for exact vector and matrix expressions. | math/matrix
 matrix(rows) → matrix | Make a rectangular matrix from row lists. Use @ to apply it to a compatible vector. | math/matrix
 dropRows(matrix, n) → matrix | Remove the first n rows. Dropping an independent constraint can turn a unique solution into a family. | math/matrix
-transpose(table) → table | Swap row and column roles. For complex numbers this leaves the entries unconjugated. | math/adjoint
+transpose(table) / transpose(tensor, first, second) → table or tensor | Swap row and column roles without conjugating, or exchange two numbered axes of a floating tensor. | math/adjoint
 adjoint(matrix) → matrix | Conjugate and transpose the matrix. This is the linear map for the reverse inner-product identity. | math/adjoint
 inverse(matrix) → matrix | Invert a supported nonsingular square matrix. A reverse pass need not be an inverse. | math/adjoint
 inner(left, right) → scalar | Form an inner product, conjugating the first argument for complex vectors. | math/adjoint
@@ -193,3 +193,29 @@ verifyTable(table, rows) → Bool | Check the packed mapping against the origina
 lookup(table, inputs) → List | Read the outputs in their declared order. Supply one key per input axis. | binary/lookup
 tableBytes(table) → Bytes | Read the packed record bytes. Keep the domain and layout description for interpretation. | binary/lookup
 discoverGather(bank, actions) → Tensor | Compose a sequence of indexed selections into a single route. Repeating an index can discard information and is allowed. | binary/routes
+# Dense models | transformers
+length(value) → Int | Count the items in a list or read the first dimension of a tensor. A scalar has no first dimension. | heads
+cat(…pieces) → String | Join one or more text and integer pieces. Useful for building a checkpoint key from a layer number. | heads
+arange(end) / arange(start, end, step) → List | Generate increasing nonnegative integer positions up to but excluding end. The step must be positive. | heads
+fold(initial, steps, update) → value | Repeatedly call update with the previous value and a zero-based index. Zero steps returns initial. The limit is 4,096 steps. | transformers/greedy
+float32(value) → Tensor | Convert a numerical list or tensor to Float32 before using floating-point operators. | heads
+matmul(left, right) → Tensor | Multiply the last two axes as matrices and broadcast any leading axes. The dense form of @. | heads
+addmm(bias, input, weights) → Tensor | Add a broadcast bias to a matrix product. Dense layer weights here have input rows and output columns. | heads
+chunk(tensor, parts) → List | Split the final axis into equal sections. That axis must divide evenly by the positive part count. | heads
+concatLast(left, right) → Tensor | Join two floating tensors on their final axis. The preceding dimensions must match. | heads
+repeatAxis(tensor, count, axis) → Tensor | Repeat each entry along the given axis consecutively. Two copies of A and B give A, A, B, B. | heads
+meanLast(tensor) → Tensor | Average along the last dimension, retaining an axis of length one for later broadcasting. | gates
+sqrt(tensor) → Tensor | Take a square root at each coordinate. A negative real input fails the finite output check. | gates
+rsqrt(tensor) → Tensor | Take one over each square root. Normalization formulas add a small positive term first to avoid division by zero. | gates
+sin(tensor) → Tensor | Take the sine of each angle in radians. Used to rotate attention coordinates. | gates
+cos(tensor) → Tensor | Take the cosine of each angle in radians. Combine with sine to rotate a pair of values. | gates
+gelu(tensor) → Tensor | Apply the Gaussian error linear unit with the error-function formula to each element. | gates
+geluNew(tensor) → Tensor | Apply the tanh approximation to GELU used in the GPT-2 example. The two formulas can differ. | gates
+silu(tensor) → Tensor | Multiply each number by its sigmoid. A negative input can still contribute to the output. | gates
+layerNorm(input, scale, bias, epsilon) → Tensor | Center each final-axis row, divide by the square root of population variance plus epsilon, then scale and shift. | heads
+rmsNorm(input, scale, epsilon) → Tensor | Divide by the square root of the last-axis mean square plus epsilon and apply a scale. No mean is subtracted. | transformers/greedy
+softmax(scores) → Tensor | Convert each final-axis row of scores into weights that sum to one, up to rounding. | heads
+causalMask(scores) → Tensor | Hide future entries above the diagonal of each square score matrix with negative infinity. Pass the result to softmax. | heads
+causalAttention(query, key, value) → Tensor | Mix earlier and current values using scaled, masked scores. The last three axes are heads, positions and features. | transformers/greedy
+rope(input, base, offset) → Tensor | Rotate paired features across the two halves of each head using the position, frequency base and starting offset. | transformers/greedy
+argmax(vector) → Int | Return the first zero-based index attaining the largest value in a finite vector. | transformers/greedy

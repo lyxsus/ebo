@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import { execute } from './probe.mjs'
 import { examples, files } from './catalog.mjs'
+import { compareDecoder } from './parity-decoder.mjs'
 const root = realpathSync('../examples') + '/'
 const bin = process.env.EBO_BIN || '../target/debug/ebo'
 let same = 0,
@@ -56,15 +57,9 @@ const cases = process.argv.includes('--repeat-blanks')
     ).flat()
   : examples
 for (const s of cases) {
-  if (s.mode === 'syntax') {
-    const native = spawnSync(bin, ['check', root + s.path], { encoding: 'utf8' })
-    if (native.error) throw native.error
-    const wasm = await execute(s)
-    if (native.status === 0 && wasm.summary === 'Syntax accepted') same++
-    else {
-      diff++
-      console.error(s.path, native.stderr, wasm.error)
-    }
+  if (['gpt2', 'qwen3'].includes(s.host)) {
+    await compareDecoder(bin, root, s)
+    same++
     continue
   }
   const args =

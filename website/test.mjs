@@ -113,3 +113,22 @@ assert.match((await replay({ events: [4] })).error, /invalid event/)
 assert.match((await replay({ uses: 0 })).error, /positive reuse/)
 assert.deepEqual((await replay({ events: [0] })).json.reference.finalState, [0, 1])
 console.log('Both plans matched the native 24-event trace, one-step edit and refusals checked')
+
+for (const name of ['gpt2', 'qwen3']) {
+  const sample = demos['transformers/' + name + '.ebo']
+  const path = 'transformers/' + name + '.json'
+  const checkpoint = JSON.parse(files[path])
+  const predict = (tokens) =>
+    execute({ ...sample, files: { ...files, [path]: JSON.stringify({ ...checkpoint, tokens }) } })
+  const first = (await predict([0, 1, 2])).json.values.logits
+  const other = (await predict([0, 1, 3])).json.values.logits
+  assert.deepEqual(first.shape, [3, 4])
+  assert.deepEqual(first.preview.slice(0, 8), other.preview.slice(0, 8))
+  assert.notDeepEqual(first.preview.slice(8), other.preview.slice(8))
+  assert.match((await predict([4])).error, /0 and 3/)
+  const change = (await execute({ ...sample, source: tryEdit(sample, files).source })).json.values
+    .logits
+  if (name === 'gpt2') assert.notDeepEqual(first, change)
+  else assert.deepEqual(first, change)
+}
+console.log('Both mini decoders preserve earlier scores on a future token edit')

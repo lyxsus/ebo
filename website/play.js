@@ -290,6 +290,9 @@ function playground() {
     score:
       'Scores topic counts on this CPU and can compute how inputs and weights affect the score.',
     rank: 'Orders eligible reviewers by graphs minus logic matches. It cannot change eligibility.',
+    gpt2: 'One GPT-2 block with illustrative weights. Edit tokens 0–3 in Project files → gpt2.json.',
+    qwen3:
+      'One Qwen3 block with illustrative weights. Edit tokens 0–3 in Project files → qwen3.json.',
   }
   function settings() {
     binding.disabled = !['program', 'checked'].includes(mode.value)
@@ -335,6 +338,8 @@ function playground() {
     file.replaceChildren()
     const names = Object.keys(project).filter((k) => k !== current.path)
     const direct = new Set()
+    if (['gpt2', 'qwen3'].includes(current.host))
+      direct.add('transformers/' + current.host + '.json')
     for (const [, name] of current.source.matchAll(/(?:import|load)\s*\(\s*"([^"]+)"/g)) {
       const path = new URL(name, 'https://local.invalid/' + current.path)
       direct.add(path.origin === 'https://local.invalid' ? path.pathname.slice(1) : name)

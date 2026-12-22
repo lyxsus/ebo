@@ -143,6 +143,16 @@ try {
 
   await result('Evaluated')
   assert.match(await p.innerText('#inspect'), /losses/)
+  for (const name of ['gpt2', 'qwen3']) {
+    await p.selectOption('#example', 'transformers/' + name + '.ebo')
+    await result('Evaluated')
+    assert.equal(await p.inputValue('#host'), name)
+    assert.equal(await p.inputValue('#file'), 'transformers/' + name + '.json')
+    assert.match(await p.innerText('#inspect'), /logits/)
+  }
+  await p.selectOption('#example', 'transformers/greedy.ebo')
+  await result('Evaluated')
+  assert.match(await p.innerText('#inspect'), /0,1,2,3,0,1,2,3/)
   await p.selectOption('#example', 'data.ebo')
   await p.waitForFunction(() => document.querySelector('#result').innerText.includes('triples'))
   await p.selectOption('#example', 'review.ebo')

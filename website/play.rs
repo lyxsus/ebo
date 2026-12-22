@@ -1,3 +1,4 @@
+mod decoder;
 mod skill;
 use serde_json::{Value, json};
 use std::io::{self, Read};
@@ -155,9 +156,14 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
         );
     }
     let mut reader = |from: &str, path: &str| load(files, from, path);
-    let mut engine = Engine::new(&program, &mut reader)
-        .with_device(Runner::new(Device::Cpu))
-        .map_err(|e| e.to_string())?;
+    let mut engine = match args["host"].as_str() {
+        Some(name @ ("gpt2" | "qwen3")) => {
+            Engine::inference(&program, &mut reader, decoder::inputs(files, name)?)
+        }
+        _ => Engine::new(&program, &mut reader),
+    }
+    .with_device(Runner::new(Device::Cpu))
+    .map_err(|e| e.to_string())?;
     if let Some(host @ ("score" | "rank")) = args["host"].as_str() {
         let key = if host == "rank" {
             "ui/ranker.json"
