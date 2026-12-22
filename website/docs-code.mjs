@@ -15,6 +15,12 @@ export function codeBlock(page, lang = '', text, lessons, legacy) {
     : legacy
       ? snippet(page, text)
       : { path: 'lesson.ebo', mode, host, select, source: text }
+  if (program && page === 'order' && !text.startsWith('::')) {
+    const keys = demos['training/keys.ebo'].source
+    program.source =
+      keys.slice(0, keys.indexOf(text.startsWith('features') ? 'features =' : 'W: Float32')) + text
+    program.setup = true
+  }
   const label = program
     ? { dataset: 'Ebo · data', scalar: 'Ebo · verified', checked: 'Ebo · checked' }[program.mode] ||
       'Ebo'

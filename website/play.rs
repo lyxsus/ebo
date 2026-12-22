@@ -33,7 +33,7 @@ fn run(input: &str) -> Result<Value, String> {
     let args: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
     let source = args["source"].as_str().ok_or("missing program")?;
     match args["mode"].as_str() {
-        Some("program" | "checked" | "types") => return program(&args, source),
+        Some("session" | "program" | "checked" | "types") => return program(&args, source),
         Some("skill") => return skill::run(source),
         Some("attention") => {
             let pool: ebo_runtime::neural::attention::Pool =
@@ -165,6 +165,42 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
         }));
     }
     let mut reader = |from: &str, path: &str| load(files, from, path);
+    if args["mode"] == "session" {
+        use ebo_runtime::program::session::{Checkpoint, Reply};
+        let text = |k: &str| args[k].as_str().ok_or_else(|| format!("Missing {k}"));
+        let op = args["action"].as_str().unwrap_or("start");
+        let state = if op == "start" {
+            Checkpoint::start(
+                &program,
+                &mut reader,
+                text("select")?,
+                args["id"].as_str().unwrap_or("example"),
+            )?
+        } else {
+            let prior: Checkpoint =
+                serde_json::from_str(text("checkpoint")?).map_err(|e| e.to_string())?;
+            prior.inspect()?;
+            match op {
+                "replay" => {
+                    prior.replay(&program, &mut reader)?;
+                    prior
+                }
+                "resume" => {
+                    let reply = Reply {
+                        id: text("request")?.into(),
+                        value: serde_json::from_str(text("value")?)
+                            .map_err(|e| format!("Enter JSON: {e}"))?,
+                    };
+                    prior.resume(&program, &mut reader, reply, text("permit")?)?
+                }
+                _ => return Err("Unknown session operation".into()),
+            }
+        };
+        state.inspect()?;
+        return Ok(
+            json!({"summary": if state.pending().is_some() {"Waiting"} else {"Complete"}, "action":op,"checkpoint":serde_json::to_string_pretty(&state).map_err(|e|e.to_string())?}),
+        );
+    }
     let cached = matches!(
         args["host"].as_str(),
         Some("gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8")

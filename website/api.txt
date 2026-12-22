@@ -26,7 +26,7 @@ candidates(namespace, name) → candidates | Inspect the alternatives and their 
 instantiate(module) → module | Create a fresh instance, including fresh blank-node identities for evaluated graph literals. | names/instances
 sameInstance(left, right) → Bool | Test whether two module references share an instance. Equal graph shape alone cannot establish this. | names/instances
 # Typed observations | sessions
-observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payload) → typed reply | Pause a session for a host reply. A binding annotation can supply the type so the second argument can carry a payload. The ordinary evaluator reports that a session is required. | training/session
+observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payload) → typed reply | Pause a session for a host reply. A binding annotation can supply the type so the second argument can carry a payload. Choose Resumable session and enter the target binding in the playground. | training/session
 
 # Values and collections | expressions
 if(condition, yes, no) → value | Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. | numbers
@@ -154,7 +154,7 @@ exp(value) → number | Compute the natural exponential. Large positive inputs c
 stopGradient(value) → value | Keep a value on the forward pass and block its derivative on the reverse path. | neural/backward
 gradient(function) → function | Construct a derivative for a supported scalar function. Apply the returned function at an input. | neural/backward
 checkTraining(left, right, inputs) → comparison | Compare forward results and derivatives on the supplied inputs. Passing these cases does not prove equality everywhere. | neural/backward
-uniform(items) → distribution | Put equal weight on positions in a finite nonempty list. The items can be functions. | neural/shared-choice
+uniform(items) / uniform(stream, axes) → distribution or tensor | Draw keyed uniform values with two arguments. Put equal weight on positions in a finite nonempty list. The items can be functions. | neural/shared-choice
 expectation(distribution, function) → number | Average a scalar observation over possible choices. Reuse a choice inside the function when two calls must share it. | neural/shared-choice
 scatterAdd(values, indices) → List | Accumulate contributions at destination indices. Repeated destinations add together. Specify size: to set the result length. | neural/routing
 shard(scores, values) → shard | Pair scores and values in one local partition. Keep their correspondence when combining partitions. | neural/top-two
@@ -225,3 +225,23 @@ argmax(vector) → Int | Return the first zero-based index attaining the largest
 cachedAttention(query, key, value, layer) → Tensor | Retain earlier keys and values during a decoding request. Call once per layer in zero-based order. Requires a cache supplied by the host. | transformers/qwen3-cached
 int8Linear(input, weights, scales) → Tensor | Apply an Int8 matrix in [output, input] order. Each output row has one positive scale. Arithmetic uses Float32, so the byte weights can change the result through rounding. | transformers/gpt2-int8
 sampleToken(scores, temperature, k, p, seed) → Int | Choose an ID from a vector of scores. Keep the best k IDs (0 keeps all), apply temperature, then keep the shortest prefix reaching probability p. The seed reproduces the draw. Temperature zero picks a maximum. | sampling
+
+# Ordering and streams | order
+positional(tensor) → Tensor | Drop axis labels for indexing by position. | shelf
+axesOf(tensor) → List | Read the logical axes with their keys. | shelf
+withAxes(tensor, axes) → Tensor | Give existing coordinates names without changing values. | shelf
+reduceSum(tensor, policy) → number | Choose left, pairwise or wide accumulation to control rounding. | shelf
+reorder(tensor, axis, keys) → Tensor | View an axis in a different key order. | shelf
+storageSlot(tensor, axis, key) → Int | Find the physical index behind a logical key. | training/keys
+appendRows(tensor, keys, rows) → Tensor | Add rows while preserving previous slot numbers. | training/keys
+ordered(value) → List | Materialize members in deterministic order. | roster
+first(value) → member | Read the first member currently present. Empty inputs fail. | training/keys
+orderCapabilities(value) → report | Inspect whether a value supports ordering, enumeration and indexing. | roster
+minimum(snapshot, pattern) / minimum(snapshot, pattern, partitions) → member | Verify the least match using declared completeness and optionally check partition coverage. | roster
+take(value, count) → List | Read a bounded prefix in logical order. | roster
+position(rows, key) → Int | Find a key’s zero-based rank in logical order. | roster
+random(seed) → stream | Start a reproducible stream with an unsigned seed. | training/keys
+split(stream, key) → stream | Derive a repeatable substream for one key. | training/keys
+normal(stream, axes) → Tensor | Draw normal samples addressed by their coordinates. | training/keys
+shuffle(stream, items) → List | Permute items reproducibly with a fixed stream. | roster
+bernoulli(stream, probability, axes) → Tensor | Draw a mask of zeroes and ones at the given success probability. | roster

@@ -950,8 +950,29 @@ Add two more eight-minute waits at the back. The average at each counter stays t
 > back = [8] ~~ back = [8, 8, 8] ~~ byCustomer = 5
 
 ## training/session How many parcels are on the belt?
-Two camera readings suggest 3.5 parcels. A person can count the actual boxes. Can we use their answer twice without asking them to count again?
-The first `observe` asks for two numbers. The next sends their sum to a human and waits for a whole number. Both uses of `label` read the same reply. See Typed observations and replay for the command-line session.
-The playground reports that a session is required. It has no camera or human connected. With readings of 1.5 and 2 and a human count of 4, the expected answer is the estimate followed by the same count twice.
-Use the recorded readings and count as local inputs. Try changing just the count. Which two entries change together?
-> image: Float32[2] = observe("camera").\nprediction = image[0] + image[1].\nlabel: Int = observe("human", prediction). ~~ image = Float32[1.5, 2].\nprediction = image[0] + image[1].\nlabel = 4. ~~ answer = [3.5,4,4]
+Two camera readings estimate a parcel count. Enter [1.5, 2] for the camera, then 4 for the person counting the boxes. Choose Allow once and resume after each reply.
+The camera expects two numbers. The human receives their sum and returns one integer. Inspect any checkpoint to see the request, its type and the replies so far.
+The result is [3.5,4,4]. Only one person replied. Replay checks the recorded inputs against the program. Select checkpoint #2 and reply 3 to compare two endings.
+Double the estimate. Run with the same camera readings. The person now receives 7. Replaying an earlier checkpoint against the edited source should fail.
+> image[0] + image[1] ~~ (image[0] + image[1]) * 2 ~~ Waiting
+
+## training/keys Did Ada take Bo’s place?
+A new employee appears first alphabetically. Can a payroll system still find Bo’s salary without moving every row?
+The table stores age before salary. The scoring weights list salary first. Keys tell the calculation which values belong together.
+Bo’s score is 32 and Cy’s is 54. After adding Ada, Bo still occupies slot zero and his salary and random draw stay the same.
+Double the salary weight. Check that Bo’s score rises to 62 while his stored salary stays at 3.
+> [[10], [1]] ~~ [[20], [1]] ~~ 62.0
+
+## ref/roster Who opens the shop?
+Bo and Cy are ready for work. Who comes first on the official roster?
+The snapshot declares that everyone ready is listed. Compare the alphabetical list with a shuffled rotation.
+Bo has position zero. The shuffle uses its own seed and leaves the roster alone.
+Add Ada to the team. Bo moves to position one even though his name hasn’t changed.
+> cy ready yes. ~~ cy ready yes. ada ready yes. ~~ rank = 1
+
+## ref/shelf Count the stock
+Two shops display red and blue items in different orders. Does moving blue to the front change the stock total?
+Look for the two sets of labels. Only the colour order changes on display.
+The four counts add up to 14 across both shops. The raw view drops the labels.
+Add one red item at the first shop. The total should become 15.
+> [[2,3] ~~ [[3,3] ~~ 15

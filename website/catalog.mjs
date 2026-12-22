@@ -30,6 +30,8 @@ const data = new Set([
   'ui/hypotheses.ebo',
 ])
 export function sample(path) {
+  if (path === 'training/session.ebo')
+    return { path, mode: 'session', select: 'answer', source: files[path] }
   const decoder = path.match(/^transformers\/((?:gpt2|qwen3)(?:-(?:cached|int8))?)\.ebo$/)?.[1]
   if (decoder)
     return { mode: 'program', host: decoder, path, source: files[path], select: 'logits' }

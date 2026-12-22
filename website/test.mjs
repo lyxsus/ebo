@@ -235,3 +235,36 @@ for (const name of ['gpt2', 'qwen3']) {
   }
 }
 console.log('Both mini decoders preserve earlier scores on a future token edit')
+
+// Drive the same JSON boundary used by the playground worker.
+{
+  const program = demos['training/session.ebo']
+  const start = await execute(program)
+  const resume = (state, value, permit) => {
+    const { pending } = JSON.parse(state.checkpoint)
+    return execute({
+      ...program,
+      action: 'resume',
+      checkpoint: state.checkpoint,
+      request: pending.id,
+      permit: permit ?? pending.channel,
+      value,
+    })
+  }
+  assert((await resume(start, '[1]')).error)
+  assert((await resume(start, '[1,2]', 'human')).error)
+  const middle = await resume(start, '[1.5,2]')
+  assert.equal(JSON.parse(middle.checkpoint).pending.payload, 3.5)
+  assert((await resume(middle, '3.5')).error)
+  for (const n of [4, 3]) {
+    const { checkpoint } = await resume(middle, String(n))
+    const state = JSON.parse(checkpoint)
+    assert.deepEqual(state.result, [3.5, n, n])
+    assert.equal(state.receipts.length, 2)
+    const replay = { ...program, checkpoint, action: 'replay' }
+    assert.equal((await execute(replay)).checkpoint, checkpoint)
+    assert((await execute({ ...replay, source: program.source.replace(' + ', ' - ') })).error)
+    assert((await execute({ ...replay, checkpoint: checkpoint.replace('1.5', '1.6') })).error)
+  }
+  console.log('Typed replies, grants, branching, replay and stale checkpoints checked')
+}

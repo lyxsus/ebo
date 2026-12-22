@@ -19,9 +19,7 @@ export const groups = {
   invalid: 'Fix a mistake',
 }
 export const expectedError = (k) =>
-  k === 'training/session.ebo' ||
-  k === 'invalid' ||
-  /^(invalid\/|queries\/remote|compiler\/processes)/.test(k)
+  k === 'invalid' || /^(invalid\/|queries\/remote|compiler\/processes)/.test(k)
 export function tours(demos, files) {
   const touched = new Set(),
     checks = []

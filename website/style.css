@@ -2031,3 +2031,26 @@ article .example-card h3 a:hover:after {
   font-weight: 660;
   color: var(--kw);
 }
+
+#session:not(:empty):not([hidden]) {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 18px 0;
+}
+#session :is(select, textarea, button) {
+  font: inherit;
+  padding: 10px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  max-width: 100%;
+}
+#session textarea,
+#session select {
+  background: var(--soft);
+  color: inherit;
+}
+#session code {
+  overflow: auto;
+  max-height: 90px;
+}

@@ -8,6 +8,31 @@ export function referenceExamples(files) {
     mode: 'program',
   })
   return {
+    roster: make(
+      'Who opens the shop?',
+      `:: = <urn:shop:>.
+g = graph { cy ready yes. bo ready yes. }.
+s = snapshot(g, complete: [ready]).
+p = pattern(?person) { ?person ready yes. }.
+team = match(s,p).
+available = ordered(team).
+tools = orderCapabilities(team).
+opener = minimum(s,p).
+backup = take(team,2).
+rank = position(team,bo).
+rng = random(42).
+rotation = shuffle(rng,team).
+mask = bernoulli(rng,0.5,[2]).`,
+    ),
+    shelf: make(
+      'Count the stock',
+      `:: = <urn:shop:>.
+stock = withAxes(Float32[[2,3],[4,5]],[[east,west],[red,blue]]).
+labels = axesOf(stock).
+display = reorder(stock,1,[blue,red]).
+raw = positional(display).
+total = reduceSum(stock,"wide").`,
+    ),
     sampling: make(
       'Choose among tied scores',
       `scores = Float32[0, 0, 0, 0].

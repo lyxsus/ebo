@@ -200,13 +200,13 @@ function render(page) {
   )
   const manuscriptPath = standalone.has(key) ? notes[key] : 'website/' + source
   const title = manuscript.split('\n')[0].slice(2)
-  // The web evaluator has no session host. Keep the CLI source intact
+  // Keep the CLI source intact
   // and let the reader run the calculation with the two recorded replies.
   const lesson =
     key === 'sessions'
       ? manuscript.replace('```ebo', '```text').replace(
           'Build the CLI',
-          `Run the same calculation here with recorded replies. The camera estimates 3.5 parcels and the person counts four. Change the count to see both uses of the label update together.
+          `Open the [interactive session](playground.html#training/session.ebo) to answer each request, inspect checkpoints and replay. Or run the same calculation here with recorded replies. The camera estimates 3.5 parcels and the person counts four. Change the count to see both uses of the label update together.
 
 \`\`\`ebo
 image = Float32[1.5, 2].

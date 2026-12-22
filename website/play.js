@@ -1,3 +1,4 @@
+import { sessions } from './session.js'
 import { walkthrough } from './walkthrough.js'
 import { decoderView } from './decoder-view.js'
 import { tryEdit } from './example-edits.mjs'
@@ -207,13 +208,20 @@ function playground() {
     inspect = $('#inspect'),
     button = $('#run')
   let source, dep, project, current
+  const session = sessions($('#session'), run, panel, result, meta)
   const job = runner((r) => {
+    $('#session').inert = false
+    if (r.checkpoint) {
+      button.textContent = '▶ Run'
+      return session.show(r)
+    }
     button.textContent = '▶ Run'
     const [summary, detail] = render(inspect, r)
     result.textContent = summary
     meta.textContent = detail
   })
   function clear(msg) {
+    $('#session').inert = false
     job.cancel()
     button.textContent = '▶ Run'
     result.textContent = msg
@@ -246,7 +254,7 @@ function playground() {
     guide.edited()
     clear('Edited · run again')
   }
-  function run() {
+  function run(options = {}) {
     if (button.textContent.includes('Stop')) {
       clear('Stopped')
       return
@@ -254,7 +262,9 @@ function playground() {
     clear('Running…')
     button.textContent = '■ Stop'
     const text = source.state.doc.toString()
+    $('#session').inert = true
     job.run({
+      ...(mode.value === 'session' ? (options.action ? options : { id: crypto.randomUUID() }) : {}),
       path: current.path,
       source: text,
       mode: mode.value,
@@ -281,6 +291,8 @@ function playground() {
     )
   }
   const modes = {
+    session:
+      'Run starts a new session. Select a checkpoint to replay or branch. Reset or switching examples clears this history.',
     program: 'Evaluate expressions and show the results, including any unmet checks.',
     checked: 'Withhold results if a required check fails.',
     types: 'Analyze the source without running it. Some checks need data at runtime.',
@@ -333,18 +345,23 @@ function playground() {
     }
   }
   function settings() {
-    binding.disabled = !['program', 'checked'].includes(mode.value)
-    host.disabled = binding.disabled
-    host.closest('div').hidden = binding.closest('div').hidden = binding.disabled
+    binding.disabled = !['program', 'checked', 'session'].includes(mode.value)
+    $('#session').hidden = mode.value !== 'session'
+    host.disabled = binding.disabled || mode.value === 'session'
+    host.closest('div').hidden = host.disabled
+    binding.closest('div').hidden = binding.disabled
     $('#fixture').hidden = ['skill', 'attention'].includes(mode.value)
     $('#mode-note').textContent = modes[mode.value]
     $('#host-note').textContent = models[host.value]
     $('#binding-note').textContent =
-      'Evaluate one named definition or leave blank to run the whole program.'
+      mode.value === 'session'
+        ? 'Enter the binding to resume, such as answer.'
+        : 'Evaluate one named definition or leave blank to run the whole program.'
     updateStage()
     edited()
   }
   function load(draft) {
+    session.reset()
     current = choices[choose.value] || choices.review
     project = { ...files }
     mode.value = current.mode
