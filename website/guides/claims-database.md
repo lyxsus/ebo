@@ -52,15 +52,15 @@ The answer says `outranked at 80%` and cites the shop system’s claim.
 
 ## Follow a fact through the database
 
-`orders.jsonl` is the journal, with one activity per line. It is the only thing the database stores. Each command rebuilds the rest from it.
+`orders.jsonl` is the journal, with one activity per line. It is the only thing the database stores. Each command rebuilds the rest from it. Each step links to its code.
 
-| Step | What happens | Read the code |
-| --- | --- | --- |
-| Check | Refuse an activity with a repeated id, an earlier time or a broken triple | [journal.ebo](https://github.com/lyxsus/ebo/blob/main/integration/polyview/journal.ebo) |
-| Resolve | Combine the claims and choose one value where only one is allowed | [view.ebo](https://github.com/lyxsus/ebo/blob/main/integration/polyview/view.ebo) |
-| Infer | Apply RDFS rules until nothing new follows, and remember the premises | [rules.ebo](https://github.com/lyxsus/ebo/blob/main/integration/polyview/rules.ebo) |
-| Index | Number each term and keep three sorted indexes in packed buffers | [store.ebo](https://github.com/lyxsus/ebo/blob/main/integration/polyview/store.ebo) |
-| Answer | Join triple patterns, starting with the one that matches least | [query.ebo](https://github.com/lyxsus/ebo/blob/main/integration/polyview/query.ebo) |
+| Step | What happens |
+| --- | --- |
+| [Check](https://github.com/lyxsus/ebo/blob/main/integration/polyview/journal.ebo) | Refuse an activity with a repeated id, an earlier time or a broken triple |
+| [Resolve](https://github.com/lyxsus/ebo/blob/main/integration/polyview/view.ebo) | Combine the claims and choose one value where only one is allowed |
+| [Infer](https://github.com/lyxsus/ebo/blob/main/integration/polyview/rules.ebo) | Apply RDFS rules until nothing new follows, and remember the premises |
+| [Index](https://github.com/lyxsus/ebo/blob/main/integration/polyview/store.ebo) | Number each term and keep three sorted indexes in packed buffers |
+| [Answer](https://github.com/lyxsus/ebo/blob/main/integration/polyview/query.ebo) | Join triple patterns, starting with the one that matches least |
 
 Nothing in the journal is ever edited. To take something back, you add an activity that denies a triple or undoes an earlier activity. Rules run after that step, so conclusions drawn from the old triple disappear too. `factsAt` rebuilds the picture at an earlier time.
 
