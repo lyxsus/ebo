@@ -18,6 +18,7 @@ pub(crate) mod binary;
 mod calls;
 mod capabilities;
 mod cards;
+mod collections;
 mod computation;
 mod discovery;
 mod linalg;

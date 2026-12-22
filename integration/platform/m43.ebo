@@ -1,0 +1,19 @@
+...std::prelude.
+...std::collections.
+:: = <urn:directory:>.
+directory = graph {
+    ada department ops.
+    bo department ops.
+    cy department design.
+}.
+staff = pattern(?person, ?department) { ?person department ?department. }.
+pub employees() = map(r => r::fields, rowRecords(match(snapshot(directory), staff))).
+pub report() = map(g => length(g::items), groupByKey(employees(), "department")).
+pub test_groups() = sum(report()) == 3.
+pub test_unique() = length(uniqueKeys(map(p => p::department, employees()))) == 2.
+pub test_index() = length(indexByKey(employees(), "person")) == 3.
+pub test_patch() = {
+    changed = graph { ada department design. }.
+    delta = graphDelta(directory, changed).
+    isomorphic(applyDelta(applyDelta(directory, delta), reverseDelta(delta)), directory)
+}.

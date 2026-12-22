@@ -4,6 +4,8 @@ use serde_json::Value as Json;
 type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "rowRecords" | "uniqueKeys" | "reverseDelta" => (1, &[]),
+        "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta" => (2, &[]),
         "trim" | "upper" | "lowercase" | "words" | "lines" | "parseInt" | "codepoints" | "utf8"
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "parseCsv" | "toCsv" | "fileName"
         | "extension" => (1, &[]),
@@ -64,6 +66,11 @@ fn row(xs: &[Value]) -> Result<Vec<&str>> {
 pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
     use Value::{Integer as I, List as L, String as S};
     Ok(match (op, xs) {
+        (
+            "rowRecords" | "uniqueKeys" | "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta"
+            | "reverseDelta",
+            _,
+        ) => return super::collections::run(op, xs),
         ("trim", [S(x)]) => S(x.trim().into()),
         ("upper", [S(x)]) => S(x.to_uppercase()),
         ("lowercase", [S(x)]) => S(x.to_lowercase()),

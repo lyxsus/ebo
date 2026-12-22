@@ -22,6 +22,13 @@ lcm(a, b) → Int | Least common multiple of signed integers. | scopes/logs
 fileName(path) → String | Read the final component of a slash-separated path without accessing files. | scopes/logs
 extension(path) → String | Read a filename extension or the empty string without accessing files. | scopes/logs
 # Graphs and patterns | patterns
+rowRecords(rows) → List | Expose each answer as fields and a witness count in key order. | scopes/directory
+uniqueKeys(items) → List | Deduplicate scalar RDF keys in canonical order. | scopes/directory
+groupByKey(items, field) → List | Group records by a scalar field and retain input order within groups. | scopes/directory
+indexByKey(items, field) → List | Emit sorted key and value pairs and reject duplicates. | scopes/directory
+graphDelta(before, after) → Record | Compare two default graphs and keep both snapshots. | scopes/directory
+reverseDelta(delta) → Record | Exchange base and destination and recompute the changes. | scopes/directory
+applyDelta(base, delta) → Graph | Check the default graph base before selecting the destination snapshot. | scopes/directory
 load(path) → Graph | Read a graph or dataset from a project file. A relative path starts in the calling module’s directory. Loading a file enables no inference. | review
 snapshot(data) → Snapshot | Choose a fixed view of a graph. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch. | review
 match(view, pattern) → Rows | Match a pattern against a snapshot. Return distinct output rows and retain hidden bindings as witnesses. Use a resource or graph to query its default graph. | review

@@ -61,3 +61,11 @@ In `same`, both `?r` and `?w` must agree. In `apart`, each side has already hidd
 ## Add an alternative or exclude a row
 
 Use `|` between compatible patterns for alternatives. Use `-` to exclude matches on shared columns. Before concluding someone has no conflict, ask **how complete is the list of conflicts?** The [review policy](review.html) makes that assumption explicit.
+
+## Count memberships without counting proofs twice
+
+Open [the directory](playground.html#scopes/directory.ebo). The pattern returns distinct person and team pairs. `std::collections::rowRecords` turns each into a record with `fields` and `witnesses`. Project fields after deciding whether you need the count. Keep the original rows to inspect full proofs.
+
+`groupByKey` retains input order within each group. `indexByKey` requires a unique scalar key. A person in two teams breaks the person index, even though both memberships are valid. `uniqueKeys` follows RDF term order and rejects unstable blank node keys.
+
+`graphDelta` stores both default graph snapshots plus inserted and removed membership. `applyDelta` checks base membership, then selects the destination. Use `reverseDelta` to return. This is an in-memory snapshot operation. It does not confer write access or compare source revisions.
