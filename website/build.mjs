@@ -75,7 +75,8 @@ const readNote = (key) =>
   )
 for (const name of readdirSync('../docs').filter((f) => f.endsWith('.md'))) {
   const key = basename(name, '.md')
-  if (retired.has(key)) continue
+  // The language tour is the technical note under the overview.
+  if (retired.has(key) || key === 'language') continue
   notes[key] = 'docs/' + name
   if (!pages().some((p) => p.key === key)) {
     shelves.Project[key] = readNote(key).split('\n')[0].replace(/^# /, '')
@@ -86,6 +87,7 @@ const book = pages()
 const get = (key) => book.find((p) => p.key === key)
 const rel = Object.fromEntries(Object.entries(notes).map(([k, v]) => [v, k + '.html']))
 rel['labs.md'] = 'labs.html'
+rel['README.md'] = 'overview.html'
 function resolveLinks(html, path) {
   return html.replace(/href="([^"]+)"/g, (m, url) => {
     if (/^(programs|shop)\/[a-z-]+\.ebo$/.test(url) && project[url]) return m

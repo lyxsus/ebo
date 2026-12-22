@@ -50,7 +50,7 @@ export function codeBlock(page, lang = '', text, lessons, legacy) {
     actions = ''
   if (program) {
     const n = 1 + Object.keys(lessons).length
-    // The README gained an explicit prelude before the legacy query tour.
+    // The language tour gained an explicit prelude before the legacy query tour.
     // Preserve the existing public overview/2 through overview/8 routes.
     position = page === 'overview' && n > 1 && n <= 9 ? (n === 2 ? 9 : n - 1) : n
     // Keep bookmarks to the two original technical notes stable.

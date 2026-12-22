@@ -44,6 +44,67 @@ This checks repeatability on one host. It does not establish reproducibility
 across machines, toolchains or operating systems. The [workflow](.github/workflows/compiler.yml)
 does not publish binaries. Include the commit and workflow link in release notes.
 
+## Check the frontend against the grammar
+
+Run from this repository with Python 3.12 and uv.
+
+```sh
+uv run --locked python grammar.py examples/data.ebo --start dataset
+uv run --locked python grammar.py examples/review.ebo --tree
+echo 'solve((?x in Int) & (?x ^ 2 == 9))' | uv run --locked python grammar.py --start expression --tree -
+uv run --locked python -m unittest -v
+cargo test --workspace --locked
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --locked
+uv run --locked python compare_parsers.py target/debug/ebo
+```
+
+[ebo.lark](ebo.lark) is the machine-readable grammar. [grammar.py](grammar.py)
+builds a strict LALR parser with a shared lexer and checks the restrictions on
+binders described in [the language tour](docs/language.md#expressions-and-types). Import `parse(source, start="program")` to obtain a tree.
+Use [test_grammar.py](test_grammar.py) and [syntax-cases.tsv](syntax-cases.tsv)
+to reproduce the syntax checks. The comparison script runs every distinct
+source and entry point seen by the reference tests through the Rust CLI.
+It checks acceptance and verifies that formatting every accepted input keeps
+the reference tree and reaches a stable result in one pass. Rust tests also
+exercise precedence, exact text round trips, recovery, diagnostics and cache invalidation.
+
+## Compare against the reference
+
+The [conformance suite](conformance/README.md) includes a test-only Python
+model of the [first program](docs/language.md#first-program). It reads a fixed host-provided dependency and prints
+the projected keys and Bo's full witness paths as JSON. Its dependencies are
+optional. Run these commands from the Ebo checkout.
+
+```sh
+cargo build --locked
+cargo build --locked --release
+cargo build --locked -p ebo-code
+uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
+uv run --locked --group conformance python -m conformance.request
+uv run --locked --group conformance python -m conformance.compare_datasets target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_evaluator target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_modules target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_reasoning target/debug/ebo
+uv run --locked python -m conformance.compare_solving target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_exchange target/debug/ebo
+uv run --locked python -m conformance.compare_planning target/debug/ebo
+uv run --locked python -m conformance.compare_neural target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_interactive target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_discovery target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_live target/debug/ebo
+uv run --locked --group conformance python -m conformance.compare_execution target/release/ebo
+uv run --locked --group conformance python -m conformance.compare_representation target/release/ebo
+uv run --locked --group conformance python -m conformance.compare_distributed target/release/ebo
+uv run --locked --group conformance python -m conformance.compare_device target/release/ebo
+uv run --locked --group conformance python -m unittest discover -s conformance -p 'check_*.py'
+```
+
+Compare the [expected bindings](conformance/review.tsv) with the
+[Rust build contract](docs/foundations.md). The [discovery study](docs/discovery.md)
+explores which connections and summaries the compiler can derive.
+
 ## License
 
 Original Ebo code and accompanying documentation are distributed under

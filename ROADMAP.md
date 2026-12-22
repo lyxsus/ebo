@@ -75,7 +75,7 @@ M0 through M30 are listed here. Later milestones are in the three tables above.
 | M0.5 · Rust frontend | Lossless trees, recovery, syntax checks, cached outline and a namespace lint | File-level invalidation only |
 | Reference answers | Independent Python checks read selected literals, matrices, routes and counts from examples | They do not execute Ebo functions |
 | [Conformance probes](conformance/README.md) | Test-only model of the first request, Rust tree and Turtle checks, comparisons with SPARQL, OWL-RL and SHACL, finite discovery algorithms | Python dependencies are optional test oracles |
-| M1 · Explained query | [Rust execution](README.md#first-program), proof replay, [differential tests](conformance/compare_evaluator.py) and offline editor server | One local IRI graph and positive fixed-predicate patterns |
+| M1 · Explained query | [Rust execution](docs/language.md#first-program), proof replay, [differential tests](conformance/compare_evaluator.py) and offline editor server | One local IRI graph and positive fixed-predicate patterns |
 | M2 · Lossless data | [Rust datasets](docs/data.md), [interchange checks](conformance/compare_datasets.py), [formatter](crates/ebo-syntax/tests/formatter.rs) and [VS Code client](editors/vscode/README.md) | In-memory data profile 0.2 and standard RDF exports |
 | M3 · Modules and patterns | [Linker](crates/ebo-modules/src/lib.rs), [pattern execution](crates/ebo-runtime/src/algebra.rs), [CLI and editor checks](crates/ebo-cli/tests/modules.rs), [independent comparisons](conformance/compare_modules.py) | Finite in-memory execution, explicit predicate completeness and open-buffer navigation |
 | M4 · Types, inference and validation | [Contracts and profiles](docs/reasoning.md), [runtime](crates/ebo-runtime/tests/reasoning.rs), [CLI](crates/ebo-cli/tests/reasoning.rs), [comparisons](conformance/compare_reasoning.py) | Explicit graph views, bounded RDFS, OWL RL and SHACL Core fragments |
@@ -157,7 +157,7 @@ inputs, correct grouping of operators and immutable analysis snapshots.
 
 **Tooling alongside the milestones**
 
-- **Now** — use `check`, `tree`, `symbols` and `lint`. Run [both parsers](README.md#check-the-frontend-against-the-grammar) after each grammar change.
+- **Now** — use `check`, `tree`, `symbols` and `lint`. Run [both parsers](CONTRIBUTING.md#check-the-frontend-against-the-grammar) after each grammar change.
 - **M1** — `run` links atom paths and output obligations to their source ranges. `ebo lsp` serves syntax diagnostics, lint warnings and document symbols. [Tests](crates/ebo-cli/tests/lsp.rs) exercise edits, UTF-16 positions and stale versions. The server tests cover pending cancellation.
 - **M2** — `fmt` and LSP formatting share the comment-preserving [Rust formatter](crates/ebo-syntax/src/format.rs). [Check idempotence and tree equality](compare_parsers.py). The [VS Code client](editors/vscode/README.md) launches the same server.
 - **M3** — `doc` renders linked signatures. The [server](crates/ebo-lsp/src/navigation.rs) uses resolved scopes for completion, definitions, references and conservative rename. [Tests](crates/ebo-cli/tests/lsp.rs) cover RDF identity, shadowing and sibling importers.

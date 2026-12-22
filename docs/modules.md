@@ -179,7 +179,7 @@ Functions can return patterns, namespaces and ordinary values. A returned functi
 | `remove(ctx, delta)` | Build a revised default graph snapshot without changing the old one. Graph subtraction requires single default graphs. |
 
 Use parentheses to make grouping explicit. In particular `-` binds more
-tightly than `&`. See [operator precedence](../README.md#precedence-from-tightest-to-loosest).
+tightly than `&`. See [operator precedence](language.md#precedence-from-tightest-to-loosest).
 The [certainty example](../examples/queries/certain.ebo) uses the small
 `map(x => ..., list)` and `intersectAll` operations to compare observations
 from multiple snapshots.
@@ -207,7 +207,7 @@ witness steps or a reason. A body step identifies its source site, snapshot,
 local bindings and paths. The aligned `origins` preserve one-based Turtle
 event numbers or half-open UTF-8 byte ranges in Ebo. Duplicate assertions
 remain one graph fact. M1's single explained Turtle request keeps the
-[original JSON contract](../README.md#what-runs-in-m1).
+[original JSON contract](language.md#local-query-scope).
 
 Unresolved exclusions (P004) and unproved type hints (E004) leave inspection
 results available and exit 1. A normal policy exclusion is a successful result.

@@ -137,7 +137,7 @@ test only under a specified view.
 | `Fellow <: Researcher` | Ask about inclusion in a declared theory |
 | `Fellow rdfs::subClassOf Researcher.` | Assert a schema triple |
 
-**Output policy in [M1](../README.md#what-runs-in-m1) and [M4](reasoning.md).** A hint never inserts a triple or silently
+**Output policy in [M1](language.md#local-query-scope) and [M4](reasoning.md).** A hint never inserts a triple or silently
 removes a row. Preserve every candidate in an inspection result with unmet
 obligations. Release a result as fully checked only after all applicable
 promises have evidence. An unhinted expression has no such promise. In

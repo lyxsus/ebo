@@ -61,7 +61,7 @@ fixed and variable target strategies to direct enumeration of shortest paths.
 
 The core Python grammar
 suite remains independently runnable with `uv run --locked python -m unittest`.
-Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
+Run the [frontend comparison](../CONTRIBUTING.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
 
 ## Atlas and explicit modules
