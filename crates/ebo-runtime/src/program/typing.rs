@@ -269,7 +269,7 @@ impl Engine<'_> {
                     return Ok(());
                 }
                 Err(e) if matches!(e.code, "T001" | "T002" | "M003") => {
-                    self.evidence.checks.retain(|&i, _| i < mark);
+                    self.evidence.checks.undo(mark);
                     let result = self.enforce_value(env, target, scope, value, right, name);
                     return match result {
                         Err(other) if e.code == "T002" && other.code == "T001" => Err(e),
@@ -421,10 +421,7 @@ impl Engine<'_> {
             }
             return Err(problem);
         }
-        self.evidence
-            .checks
-            .insert(self.next_check, std::rc::Rc::new(check));
-        self.next_check += 1;
+        self.checked(check);
         Ok(())
     }
 }

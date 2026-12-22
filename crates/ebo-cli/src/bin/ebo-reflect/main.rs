@@ -10,6 +10,9 @@ use ebo_runtime::{
 };
 use std::io::Read;
 
+#[global_allocator]
+static MEMORY: ebo_runtime::memory::Counted = ebo_runtime::memory::Counted;
+
 const QUOTATION: &str = include_str!("../../../../../examples/logic/quotation.ebo");
 const OPTIMIZER: &str = include_str!("../../../../../examples/logic/optimizer.ebo");
 fn read(path: &str, limit: u64) -> Result<String, String> {
@@ -40,6 +43,7 @@ fn produce(name: &str, args: Vec<Value>) -> Result<String, String> {
     Ok(out)
 }
 fn run() -> Result<(), String> {
+    ebo_runtime::memory::configure(None)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [flag, file] if flag == "--quote" => {

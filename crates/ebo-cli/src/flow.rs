@@ -455,6 +455,10 @@ pub fn limit(args: Vec<String>) -> Result<bool> {
         let mut out = tempfile::tempfile()?;
         let mut child = Command::new(std::env::current_exe()?)
             .args(["apply", file, name, json])
+            .env(
+                ebo_runtime::memory::VARIABLE,
+                ebo_runtime::memory::inherited(),
+            )
             .stdin(Stdio::null())
             .stdout(out.try_clone()?)
             .spawn()?;

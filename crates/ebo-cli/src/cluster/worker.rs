@@ -66,6 +66,10 @@ impl Worker {
         let mut child = std::process::Command::new(std::env::current_exe().map_err(err)?)
             .args(["cluster", "worker"])
             .env_clear()
+            .env(
+                ebo_runtime::memory::VARIABLE,
+                ebo_runtime::memory::inherited(),
+            )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

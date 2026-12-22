@@ -309,8 +309,7 @@ impl Engine<'_> {
         } else {
             cells.dense().map_err(bad)?
         };
-        self.evidence.checks.insert(self.next_check, check.into());
-        self.next_check += 1;
+        self.checked(check);
         Ok(Some(out))
     }
 }

@@ -221,6 +221,10 @@ fn subprocess(
 ) -> Result<Replies> {
     let mut cmd = Command::new(std::env::current_exe().map_err(explain)?);
     cmd.args(["neural", "serve", config]);
+    cmd.env(
+        ebo_runtime::memory::VARIABLE,
+        ebo_runtime::memory::inherited(),
+    );
     if transfer.codec == Encoding::RowDictionary {
         cmd.arg("--compact");
     }

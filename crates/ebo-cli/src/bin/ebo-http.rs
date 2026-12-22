@@ -12,6 +12,9 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
+#[global_allocator]
+static MEMORY: ebo_runtime::memory::Counted = ebo_runtime::memory::Counted;
+
 const PROGRAM: &str = include_str!("../../../../integration/http/server.ebo");
 const USAGE: &str = "usage: ebo-http [--async [--metal]] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)";
 const READ_TIME: Duration = Duration::from_secs(3);
@@ -139,6 +142,7 @@ fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
 }
 
 fn main() -> io::Result<()> {
+    ebo_runtime::memory::configure(None).map_err(io::Error::other)?;
     let usage = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
     let mut args = std::env::args().skip(1).peekable();
     let asynchronous = args.next_if(|a| a == "--async").is_some();

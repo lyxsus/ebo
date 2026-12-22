@@ -43,6 +43,10 @@ spelling = match(view, lookup("01"^^xsd::integer)).
 
 Only `spelling` returns Ada. Matching a stored RDF term preserves its lexical form. If the spelling looks right, check the graph name, then the inference profile, then which variables are shared across conditions.
 
+## The program reached its memory limit
+
+`M009` names the expression that was running when Ebo passed its limit. Large pattern products and long lists of live arrays are common causes. Add a condition that shares a variable between the two halves of a pattern, or [set a larger limit](cli.html#limit-memory).
+
 ## The result has too many or too few rows
 
 1. Check the header of the pattern. It decides what constitutes one visible answer.

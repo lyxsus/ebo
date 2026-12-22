@@ -19,6 +19,7 @@ mod inference;
 pub mod interactive;
 mod join;
 pub mod logic;
+pub mod memory;
 pub mod neural;
 pub mod program;
 pub mod proof;

@@ -3,7 +3,11 @@ use ebo_runtime::program::parallel::{MAX_WORKERS, Plan, Policy, SOURCE_LIMIT};
 use serde_json::json;
 use std::io::Read;
 
+#[global_allocator]
+static MEMORY: ebo_runtime::memory::Counted = ebo_runtime::memory::Counted;
+
 fn run() -> Result<(), String> {
+    ebo_runtime::memory::configure(None)?;
     let usage =
         "usage: ebo-parallel FILE DEFINITION [--workers 1..8] [--device auto|cpu|metal] [--plan]";
     let mut args = std::env::args().skip(1);
