@@ -16,24 +16,31 @@ pub stock(data, request) = {
 }.
 
 # Explicit SKU and unit catalog. Request strings never become executable syntax.
-catalog = (
-    kit1: (item: pattern(?s) { kit1 status ?s. }, exists: pattern(?k) { kit1 sku ?k. },
+catalog = [
+    (name: "kit1", item: pattern(?s) { kit1 status ?s. }, exists: pattern(?k) { kit1 sku ?k. },
            hold: graph { kit1 status reserved. }, ship: graph { kit1 status shipped. }),
-    kit2: (item: pattern(?s) { kit2 status ?s. }, exists: pattern(?k) { kit2 sku ?k. },
+    (name: "kit2", item: pattern(?s) { kit2 status ?s. }, exists: pattern(?k) { kit2 sku ?k. },
            hold: graph { kit2 status reserved. }, ship: graph { kit2 status shipped. }),
-    cable1: (item: pattern(?s) { cable1 status ?s. }, exists: pattern(?k) { cable1 sku ?k. },
+    (name: "cable1", item: pattern(?s) { cable1 status ?s. }, exists: pattern(?k) { cable1 sku ?k. },
            hold: graph { cable1 status reserved. }, ship: graph { cable1 status shipped. })
-).
+].
+# An unknown name matches no entry. Selecting it as a field would be an error.
+lookup(request) = [u for u in catalog if u::name == request::unit].
 deny(reason) = (commit: false, value: reason).
 change(message, del, addRows) = (commit: true, value: message, delete: del, insert: addRows).
 pub reserve(data, request) = {
-    unit = catalog::(request::unit).
+    found = lookup(request).
+    if(length(found) == 1, reserveUnit(data, found[0]), deny("unknown unit"))
+}.
+reserveUnit(data, unit) =
     if(countRows(data, unit::exists) == 1,
         if(countRows(data, unit::item) == 0, change("reserved", graph {}, unit::hold), deny("unavailable")),
-        deny("unknown unit"))
-}.
+        deny("unknown unit")).
 finish(data, request, ship) = {
-    unit = catalog::(request::unit).
+    found = lookup(request).
+    if(length(found) == 1, finishUnit(data, found[0], ship), deny("unknown unit"))
+}.
+finishUnit(data, unit, ship) = {
     rows = rowRecords(match(snapshot(data), unit::item)).
     if(length(rows) == 1,
         if(rows[0]::fields::s == ::reserved,

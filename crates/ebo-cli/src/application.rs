@@ -8,7 +8,14 @@ use ebo_runtime::{
     view::Data,
 };
 use serde_json::{Value as Json, json};
-use std::rc::Rc;
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    rc::Rc,
+    sync::{Arc, mpsc},
+    thread,
+};
+use tiny_http::{Header, Method, Request, Response, Server};
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -42,6 +49,11 @@ pub fn invoke(
     let value = encode(fields.remove("value").ok_or("missing decision value")?)?;
     match fields.remove("commit") {
         Some(Value::Bool(false)) if fields.is_empty() => {
+            // Approvals are checked while committing. A refusal must not
+            // describe a revision that has since been replaced either.
+            if db::head(file).map_err(err)? != revision {
+                return Err("stale revision".into());
+            }
             Ok(json!({"revision":revision,"committed":false,"value":value}))
         }
         Some(Value::Bool(true)) if fields.len() == 2 => {
@@ -114,7 +126,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
 }
 
 fn watch(file: &str, start: u64, end: &str, path: &str, fun: &str, workers: usize) -> Result<bool> {
-    use std::{io::Write, thread};
+    use std::io::Write;
     if !(1..=16).contains(&workers) {
         return Err("expected 1..16 workers".into());
     }
@@ -210,19 +222,19 @@ fn replay(file: &str, start: u64, end: &str, path: &str, fun: &str) -> Result<bo
 }
 
 fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
-    use std::io::Read;
-    use tiny_http::{Header, Method, Response, Server};
     let p = link(path)?;
     let routes = crate::app::call(&p, "routes", vec![])?;
     let routes = routes.as_array().ok_or("expected routes list")?;
-    let mut table = std::collections::BTreeMap::new();
+    let mut table = BTreeMap::new();
     for route in routes {
         let method = route["method"].as_str().ok_or("missing method")?;
         let path = route["path"].as_str().ok_or("missing path")?;
         let handler = route["handler"].as_str().ok_or("missing handler")?;
         if !matches!(method, "GET" | "POST")
             || !path.starts_with('/')
-            || table.insert((method, path), handler).is_some()
+            || table
+                .insert(format!("{method} {path}"), handler.to_owned())
+                .is_some()
         {
             return Err("invalid or duplicate route".into());
         }
@@ -237,23 +249,81 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
     let server = Server::http(("127.0.0.1", port)).map_err(err)?;
     let addr = server.server_addr().to_string();
     eprintln!("http://{addr}");
-    for mut req in server.incoming_requests() {
-        let response = (|| -> std::result::Result<Json, u16> {
-            let header = |name: &'static str| {
-                req.headers()
-                    .iter()
-                    .find(|h| h.field.equiv(name))
-                    .map(|h| h.value.as_str())
-            };
-            if header("Host") != Some(&addr) || header("Authorization") != Some(auth.as_str()) {
-                return Err(403);
+    // Each request gets a thread for its socket, because reading a body, sending
+    // a reply and discarding an unread body can all wait on the client. Programs
+    // are not Send, so this thread alone evaluates and commits, one job at a time.
+    // The threads are detached so that a panic here still ends the process.
+    let (jobs, queue) = mpsc::channel::<Job>();
+    let gate = Arc::new(Gate { table, addr, auth });
+    thread::spawn(move || {
+        for req in server.incoming_requests() {
+            let (gate, jobs) = (gate.clone(), jobs.clone());
+            let work = move || gate.answer(req, &jobs);
+            if let Err(error) = thread::Builder::new().spawn(work) {
+                eprintln!("request dropped: {error}")
             }
-            let f = *table
-                .get(&(req.method().as_str(), req.url()))
-                .ok_or(404u16)?;
-            if req.method() == &Method::Get {
-                return invoke(&p, file, "head", f, json!({}), false, None).map_err(|_| 500);
-            }
+        }
+    });
+    for job in queue {
+        let result = match &job.write {
+            None => invoke(&p, file, "head", &job.handler, json!({}), false, None).map_err(|_| 500),
+            Some((id, rev, input)) => invoke(
+                &p,
+                file,
+                &rev.to_string(),
+                &job.handler,
+                input.clone(),
+                true,
+                Some(id),
+            )
+            .map_err(|e| match e.as_str() {
+                "stale revision" | "unknown revision" => 412,
+                "request identity conflict" => 409,
+                _ => 422,
+            }),
+        };
+        let _ = job.reply.send(result);
+    }
+    Ok(true)
+}
+
+type Reply = std::result::Result<Json, u16>;
+struct Job {
+    handler: String,
+    /// Idempotency key, expected revision and input. Reads have none.
+    write: Option<(String, u64, Json)>,
+    reply: mpsc::Sender<Reply>,
+}
+
+/// What a request must match before it can queue a job.
+struct Gate {
+    /// Handlers by method and path, such as `GET /stock`.
+    table: BTreeMap<String, String>,
+    addr: String,
+    auth: String,
+}
+impl Gate {
+    /// Check a request and read its body in full before queueing any work.
+    fn accept(&self, req: &mut Request, jobs: &mpsc::Sender<Job>) -> Reply {
+        let header = |name: &'static str| {
+            req.headers()
+                .iter()
+                .find(|h| h.field.equiv(name))
+                .map(|h| h.value.as_str())
+        };
+        if header("Host") != Some(self.addr.as_str())
+            || header("Authorization") != Some(self.auth.as_str())
+        {
+            return Err(403);
+        }
+        let handler = self
+            .table
+            .get(&format!("{} {}", req.method(), req.url()))
+            .ok_or(404u16)?
+            .clone();
+        let write = if req.method() == &Method::Get {
+            None
+        } else {
             let id = header("Idempotency-Key")
                 .filter(|x| !x.is_empty() && x.len() <= 128)
                 .ok_or(400u16)?
@@ -274,16 +344,20 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
             if bytes.len() > 65536 {
                 return Err(413);
             }
-            let input = serde_json::from_slice(&bytes).map_err(|_| 400u16)?;
-            invoke(&p, file, &rev.to_string(), f, input, true, Some(&id)).map_err(|e| {
-                match e.as_str() {
-                    "stale revision" | "unknown revision" => 412,
-                    "request identity conflict" => 409,
-                    _ => 422,
-                }
-            })
-        })();
-        let (status, body) = match response {
+            Some((id, rev, serde_json::from_slice(&bytes).map_err(|_| 400u16)?))
+        };
+        let (reply, result) = mpsc::channel();
+        jobs.send(Job {
+            handler,
+            write,
+            reply,
+        })
+        .map_err(|_| 500u16)?;
+        result.recv().map_err(|_| 500u16)?
+    }
+
+    fn answer(&self, mut req: Request, jobs: &mpsc::Sender<Job>) {
+        let (status, body) = match self.accept(&mut req, jobs) {
             Ok(v) => (200, v),
             Err(code) => (code, json!({"status":code})),
         };
@@ -298,5 +372,4 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
             eprintln!("response failed: {error}")
         }
     }
-    Ok(true)
 }
