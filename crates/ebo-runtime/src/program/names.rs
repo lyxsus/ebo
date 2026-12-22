@@ -572,6 +572,15 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
                 && a.iter()
                     .all(|(k, (_, v))| b.get(k).is_some_and(|(_, other)| same(v, other)))
         }
+        (Value::Question(a), Value::Question(b)) if a.same(b) => true,
+        // Real values of this kind could be equal. Fail the replay later
+        // instead of choosing a branch the program would not take.
+        (Value::Question(q), v) | (v, Value::Question(q)) => {
+            if q.kind() == v.kind() {
+                crate::logic::replay::UNDECIDED.set(true);
+            }
+            false
+        }
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
         (Value::LookupTable(a), Value::LookupTable(b)) => Rc::ptr_eq(a, b),
         (Value::Dense(a), Value::Dense(b)) => a == b,

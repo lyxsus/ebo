@@ -14,7 +14,60 @@ and 18 steps. Removing the logic assertion changes the graph digest. Issue a
 new certificate to see one binding. Removing the remaining matching topic
 leaves no positive certificate. A failed search proves no negative claim.
 
+## Current programs
+
+The same commands accept linked programs with rules, inference, thresholds
+and exclusions. They answer the program's only `why` statement. When there
+are several, or the claim is an `evidenceFor` result, give its name.
+
+```sh
+target/debug/ebo proof issue examples/programs/dispatch.ebo > target/lee.proof
+target/debug/ebo proof verify examples/programs/dispatch.ebo target/lee.proof
+target/debug/ebo proof issue examples/logic/rules.ebo support > target/bo.proof
+target/debug/ebo proof verify examples/logic/rules.ebo target/bo.proof support
+```
+
+These certificates use the format `ebo-proof/2`. The verifier evaluates the
+program with symbolic snapshots. A rule program, an inferred view or a match
+then stays a description, and no closure or query runs. The description
+becomes one kernel theory with a separate relation for each graph, view and
+row set. A fact that one snapshot supports cannot support another, and a
+conclusion of one rule program can be a premise of the next.
+
+| Supported | Notes |
+| --- | --- |
+| `snapshot` | All four `infer` profiles, `named` and `complete` |
+| `add`, `remove`, `asserted` | Edits of source data, not of conclusions |
+| `derive`, `conclusions`, `evidenceFor` | One rule program can read the conclusions of another |
+| Graph union | Source graphs and conclusions |
+| `match` with a pattern, `project` | Every column of `why` needs a value |
+| Join, union and exclusion | Patterns and rows |
+| `atLeast` | Thresholds up to 22 |
+
+`why` over a path, a watch, cards or a calculation has no certificate yet.
+Neither has `whyNot`. A program whose claim needs such an operation is
+refused. So is one that compares two graphs or row sets, because their
+contents are unknown during a symbolic run.
+
+An exclusion needs more than Horn steps. The snapshot must be complete for
+every excluded predicate, as in an ordinary query. The verifier then scans
+the stated facts itself and rejects the certificate when it finds a match. It
+refuses a predicate that a rule or profile could add, because a scan would
+miss those facts. For that reason exclusions work with `infer: none`, and with
+`infer: subclass` for any predicate except `rdf::type`.
+
+The receipt lists the selected row, the pattern matches behind each proof,
+the number of steps and the number of checked absences. It makes no claim
+about type promises in a pattern signature, about further witnesses or about
+the consistency of an OWL view. Issuing does check promises and consistency.
+
 ## Authority
+
+This section describes the first format, for a single request over one Turtle
+file. In both formats the caller chooses the program and its data, and the
+certificate supplies steps only. For linked programs the trusted boundary also
+includes the evaluation of ordinary values such as a threshold or a function
+argument, the closed rule table of each profile and the scan for exclusions.
 
 The caller chooses the source file. Its M1 request supplies the selected
 row, pattern, relative graph path and inference profile. The CLI resolves
@@ -52,6 +105,18 @@ conclusions of steps 2 and 3. Rule 0 joins the pattern atoms in source
 order, rule 1 projects the public columns and rule 2 is available only in
 the subclass profile. Each array ends in the selected answer. Rule bodies,
 binding values, names, paths and grants are never supplied by the wire.
+
+`ebo-proof/2` has the fields `format`, `question` and `proofs`. The question
+is one SHA-256 over the lowered rules, source facts, terms, exclusions and
+goal. A change to any of them invalidates the certificate. A comment or a
+different folder does not. Blank nodes count by first occurrence. Besides
+`apply`, there are three kinds of premises.
+
+| Instruction | Meaning |
+| --- | --- |
+| `{"assume":{"graph":0,"fact":9}}` | The tenth fact of the first source graph |
+| `{"distinct":[4,7]}` | Two terms that differ, used to count values |
+| `{"absent":{"exclusion":0,"values":[4]}}` | No excluded match has these values |
 
 The CLI caps certificate input at 4 MiB. There are at most 16,384 total
 instructions per request. Unknown fields and versions fail closed.

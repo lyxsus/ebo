@@ -2,6 +2,7 @@ use super::{Engine, Env, Value, calls::Args};
 use crate::reason::Regime;
 use crate::{
     algebra::Operator,
+    logic::replay::Question,
     view::{Data, View},
 };
 use ebo_modules::Result;
@@ -140,7 +141,16 @@ impl Engine<'_> {
                 }
             }
             "asserted" | "canonicalize" => {
-                let Value::Snapshot(view) = self.eval(env, &pos[0])? else {
+                let input = self.eval(env, &pos[0])?;
+                if name == "asserted"
+                    && let Value::Question(q) = &input
+                {
+                    return q
+                        .asserted()
+                        .map(Value::Question)
+                        .map_err(|e| self.error(env, node, "K001", e));
+                }
+                let Value::Snapshot(view) = input else {
                     return Err(self.error(
                         env,
                         node,
@@ -220,9 +230,14 @@ impl Engine<'_> {
             }
             "snapshot" | "materialize" => self.snapshot(env, node, args),
             "remove" | "add" => {
-                let (Value::Snapshot(view), Value::Graph(delta)) =
-                    (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?)
-                else {
+                let values = (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?);
+                if let (Value::Question(q), Value::Graph(delta)) = &values {
+                    return q
+                        .revise(delta, name == "add")
+                        .map(Value::Question)
+                        .map_err(|e| self.error(env, node, "K001", e));
+                }
+                let (Value::Snapshot(view), Value::Graph(delta)) = values else {
                     return Err(self.error(
                         env,
                         node,
@@ -323,6 +338,21 @@ impl Engine<'_> {
                     };
                     return self.remote_match(env, node, endpoint.as_str(), &plan);
                 }
+                if self.symbolic && name == "match" {
+                    let view = self.symbol(env, &pos[0], source)?.viewed();
+                    let Value::Pattern(plan) = self.eval(env, &pos[1])? else {
+                        return Err(self.error(
+                            env,
+                            &pos[1],
+                            "K001",
+                            "proof replay supports matches of a pattern",
+                        ));
+                    };
+                    return view
+                        .and_then(|q| q.matching(plan))
+                        .map(Value::Question)
+                        .map_err(|e| self.error(env, node, "K001", e));
+                }
                 let view = self.as_view(env, &pos[0], source)?;
                 let input = self.eval(env, &pos[1])?;
                 if let Value::Relationship(rel) = &input {
@@ -354,6 +384,7 @@ impl Engine<'_> {
                 match self.eval(env, &pos[0])? {
                     Value::Pattern(p) => p.project(cols).map(Value::Pattern),
                     Value::Rows(rows) => rows.project(&cols).map(|v| Value::Rows(Rc::new(v))),
+                    Value::Question(q) => q.project(&cols).map(Value::Question),
                     _ => Err("project requires a pattern or rows".into()),
                 }
                 .map_err(|s| self.error(env, node, "P001", s))
@@ -472,6 +503,12 @@ impl Engine<'_> {
     fn as_view(&mut self, env: &Env, node: &Node, source: Value) -> Result<Rc<View>> {
         match source {
             Value::Snapshot(v) => Ok(v),
+            Value::Question(_) => Err(self.error(
+                env,
+                node,
+                "K001",
+                "this use of a snapshot has no proof replay",
+            )),
             Value::Module(id) => View::new(
                 self.resource_data(id)?,
                 Regime::None,
@@ -565,6 +602,14 @@ impl Engine<'_> {
                 }
             }
         }
+        if self.symbolic {
+            let source = self.eval(env, &args.positional[0])?;
+            return self
+                .symbol(env, &args.positional[0], source)?
+                .snapshot(profile, graph, (!closed).then_some(complete))
+                .map(Value::Question)
+                .map_err(|e| self.error(env, node, "K001", e));
+        }
         let data = self.data_arg(env, &args.positional[0])?;
         let incremental = match args.named.get("incremental") {
             None => false,
@@ -597,6 +642,21 @@ impl Engine<'_> {
             Value::Snapshot(Rc::new(v))
         })
         .map_err(|e| self.fault(env, node, e))
+    }
+
+    /// Read a value as part of a proof question. Source data stays as it is.
+    fn symbol(&mut self, env: &Env, node: &Node, value: Value) -> Result<Question> {
+        match value {
+            Value::Question(q) => Ok(q),
+            Value::Graph(data) => Ok(Question::raw(data)),
+            Value::Module(id) => self.resource_data(id).map(Question::raw),
+            v => Err(self.error(
+                env,
+                node,
+                "K001",
+                format!("proof replay expects a graph, got {}", v.kind()),
+            )),
+        }
     }
 
     fn column(&self, env: &Env, n: &Node) -> Result<String> {
@@ -696,6 +756,10 @@ impl Engine<'_> {
             Value::Watch(w) => w.columns(),
             Value::Rows(rows) => &rows.columns,
             Value::Cards(c) => &c.rows().columns,
+            Value::Question(q) => match q.columns() {
+                Some(columns) => columns,
+                None => return Err(self.error(env, node, "K001", "why expects rows here")),
+            },
             _ if !negative && args.named.is_empty() => {
                 return Ok(Value::Calculation {
                     subject: Rc::new(subject),
@@ -722,7 +786,28 @@ impl Engine<'_> {
                 .ok_or_else(|| self.error(env, arg, "P001", "expected an RDF term as key"))?;
             selection.push(Some(term));
         }
-        let Some(key) = selection.iter().cloned().collect::<Option<Vec<_>>>() else {
+        let key = selection.iter().cloned().collect::<Option<Vec<_>>>();
+        if let Value::Question(q) = &subject {
+            let key = match key {
+                Some(key) if !negative => key,
+                Some(_) => {
+                    return Err(self.error(env, node, "K001", "a proof cannot replay whyNot"));
+                }
+                None => {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "K001",
+                        "name every column in why, because a proof answers for one row",
+                    ));
+                }
+            };
+            return q
+                .why(key)
+                .map(Value::Question)
+                .map_err(|e| self.error(env, node, "K001", e));
+        }
+        let Some(key) = key else {
             let (rows, watched) = match subject {
                 Value::Watch(w) => (w.current(), true),
                 Value::Rows(rows) => (rows, false),

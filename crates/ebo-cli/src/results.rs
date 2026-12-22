@@ -259,6 +259,8 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Cards(c) => json!(c.render()),
         Value::Selection(c, k) => c.select(k).expect("validated selection"),
         Value::Preview(v) => v.report().clone(),
+        // Only ebo proof builds questions, and it never prints one.
+        Value::Question(_) => json!({"kind":value.kind()}),
         Value::Interaction(v) | Value::Discovery(v) => json!(v.as_ref()),
         Value::RuleProof(d) => d.report(),
         Value::RuleDiscovery(d) => d.report(),

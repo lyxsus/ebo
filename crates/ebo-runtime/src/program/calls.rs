@@ -222,7 +222,18 @@ impl Engine<'_> {
         }
         let value = self.builtin(env, node, name, args);
         self.demand = saved;
-        value
+        if !self.symbolic {
+            return value;
+        }
+        value.map_err(|mut e| {
+            if e.notes.is_empty() && e.code != "K001" {
+                e.notes.push(format!(
+                    "{name} may have no proof replay. The proof kernel supports {}",
+                    crate::logic::replay::OPERATIONS
+                ));
+            }
+            e
+        })
     }
 
     // A partial application owns its defining instance and the earlier

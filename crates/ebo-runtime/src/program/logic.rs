@@ -113,6 +113,17 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
         ("derive", [Value::Snapshot(s), Value::Theory(t)]) => {
             Value::Derivation(Rc::new(Derivation::run(s.clone(), t.clone(), budget)?))
         }
+        ("derive", [Value::Question(view), Value::Theory(t)]) => {
+            Value::Question(view.derive(t.clone())?)
+        }
+        // A shortcut only speeds up the search. The base rules define the result.
+        ("derive", [Value::Question(view), Value::RulePlan(p)]) => {
+            Value::Question(view.derive(p.base().clone())?)
+        }
+        ("conclusions", [Value::Question(run)]) => Value::Question(run.conclusions()?),
+        ("evidenceFor", [Value::Question(run), triple]) => {
+            Value::Question(run.evidence(row(triple)?)?)
+        }
         ("conclusions", [Value::Derivation(run)]) => Value::Graph(Rc::new(run.graph())),
         ("evidenceFor", [Value::Derivation(run), triple]) => {
             Value::Evidence(Rc::new(run.evidence(row(triple)?)))

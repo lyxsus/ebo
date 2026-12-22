@@ -94,6 +94,8 @@ pub enum Value {
     Theory(Rc<crate::logic::Policy>),
     Derivation(Rc<crate::logic::Derivation>),
     Evidence(Rc<crate::logic::Evidence>),
+    /// A symbolic graph, row set or claim, used to check a proof.
+    Question(crate::logic::replay::Question),
     Iri(Iri),
     Term(Ground),
     Vocabulary(Iri),
@@ -205,6 +207,7 @@ impl Value {
             Self::Theory(_) => "theory",
             Self::Derivation(_) => "derivation",
             Self::Evidence(_) => "evidence",
+            Self::Question(q) => q.kind(),
             Self::Iri(_) => "IRI",
             Self::Term(_) => "RDF term",
             Self::Vocabulary(_) => "vocabulary",
@@ -435,6 +438,8 @@ pub struct Engine<'p> {
     live_ranker: Option<crate::interactive::LiveRanker>,
     device: Option<crate::neural::device::Runner>,
     strict: bool,
+    /// Describe snapshots, rules and queries instead of evaluating them.
+    symbolic: bool,
     // Pure arithmetic inside an unresolved branch must stay suspended.
     suspended: usize,
     demand: Demand,
@@ -479,6 +484,7 @@ impl<'p> Engine<'p> {
             live_ranker: None,
             device: None,
             strict: false,
+            symbolic: false,
             suspended: 0,
             demand: Demand::Value,
         }
@@ -651,6 +657,68 @@ impl<'p> Engine<'p> {
         }
         self.evidence.describe(&mut report);
         Ok(report)
+    }
+
+    /// The question that a named claim asks, or else the program's only `why`
+    /// statement. Rules, inference and queries stay unevaluated.
+    pub fn question(&mut self, name: Option<&str>) -> Result<crate::logic::replay::Question> {
+        use crate::logic::replay::UNDECIDED;
+        UNDECIDED.set(false);
+        self.symbolic = true;
+        let value = self.claim(name);
+        self.symbolic = false;
+        let text = match value? {
+            _ if UNDECIDED.take() => {
+                "this program compares graphs or rows, which has no proof replay".to_owned()
+            }
+            Value::Question(q) if matches!(q.kind(), "explanation" | "evidence") => return Ok(q),
+            Value::Traversal(_) => "why over a path has no proof replay yet".to_owned(),
+            Value::Calculation { .. } => "why over a calculation has no proof replay".to_owned(),
+            v => format!("expected a why or evidenceFor result, got {}", v.kind()),
+        };
+        let site = self.program.module(0).parse.root();
+        Err(self.error(&Env::default(), &site, "K001", text))
+    }
+
+    /// Evaluate the claim that `question` describes, with its witnesses.
+    pub fn answer(&mut self, name: Option<&str>) -> Result<Value> {
+        self.claim(name)
+    }
+
+    fn claim(&mut self, name: Option<&str>) -> Result<Value> {
+        self.strict = true;
+        let result = self.preflight(&Env::default()).and_then(|()| match name {
+            Some(name) => self.select(name),
+            None => {
+                let env = Env::default();
+                let module = self.program.module(0);
+                let mut found = module.statements.iter().filter(|n| {
+                    n.kind() == Kind::Call
+                        && n.first_child().is_some_and(|head| {
+                            self.native_name(&env, &head).as_deref() == Some("why")
+                        })
+                });
+                let (first, second) = (found.next(), found.next());
+                match (first, second) {
+                    (Some(node), None) => self.eval(&env, node),
+                    (_, extra) => {
+                        let text = if extra.is_some() {
+                            "this program asks why more than once"
+                        } else {
+                            "this program has no why statement of its own"
+                        };
+                        Err(self.error(
+                            &env,
+                            extra.unwrap_or(&module.parse.root()),
+                            "K001",
+                            format!("{text}. Give one why or evidenceFor result a name and pass that name"),
+                        ))
+                    }
+                }
+            }
+        });
+        self.strict = false;
+        result
     }
 
     fn eval(&mut self, env: &Env, node: &Node) -> Result<Value> {

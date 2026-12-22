@@ -13,6 +13,7 @@ pub use lineage::{
     Justification, ProofFact, Support, is_derived, lineage, report as lineage_report,
 };
 pub(crate) use reflect::Graph;
+pub mod replay;
 mod search;
 use search::Closure;
 pub use search::DEFAULT_BUDGET;

@@ -553,10 +553,14 @@ const COMMANDS: &[Command] = &[
         "Check a layout",
     ),
     // proof
-    cmd("proof issue", "SOURCE", "Write a certificate for a query"),
+    cmd(
+        "proof issue",
+        "PROGRAM [NAME]",
+        "Write a certificate for one why or evidenceFor result",
+    ),
     cmd(
         "proof verify",
-        "SOURCE CERTIFICATE|-",
+        "PROGRAM CERTIFICATE|- [NAME]",
         "Check a certificate",
     ),
     cmd(
