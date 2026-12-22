@@ -38,7 +38,15 @@ fn projection_broadcast_and_fold() {
         ])
     );
     let t = tempfile::tempdir().unwrap();
-    for name in ["greedy", "gpt2", "qwen3"] {
+    for name in [
+        "greedy",
+        "gpt2",
+        "qwen3",
+        "gpt2-cached",
+        "qwen3-cached",
+        "gpt2-int8",
+        "qwen3-int8",
+    ] {
         let path = example(&format!("transformers/{name}.ebo"));
         success(invoke(t.path(), &path, &["typecheck"]));
         if name == "greedy" {
@@ -189,4 +197,18 @@ fn local_checkpoint_generation_stops_on_eos_and_checks_index() {
         r#"{"weight_map":{"h.0.matrix":"../weights.safetensors"}}"#,
     );
     failure(generate(d, "[0]"), "shard filename");
+}
+
+#[test]
+fn fused_paths_preserve_results_and_name_resolution() {
+    let got = evaluate(
+        "x=Float32[[1,2],[3,4]]. b=Float32[1,-1]. masked=causalMask(x). test=[addmm(b,x,x)==((x @ x)+b),softmax(causalMask(x))==softmax(masked)].",
+    );
+    assert_eq!(got, json!([true, true]));
+    assert_eq!(
+        evaluate(
+            "causalMask(x)=x. x=Float32[[1,2],[3,4]]. test=softmax(causalMask(x))==softmax(x)."
+        ),
+        json!(true)
+    );
 }

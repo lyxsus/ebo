@@ -97,6 +97,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         .ok()
         .filter(|n| (1..=4096).contains(n))
         .ok_or("expected 1 to 4096 generation steps")?;
+    let mut explain = false;
+    let mut fusion = true;
+    let mut plans = BTreeMap::<String, usize>::new();
     let mut metal = false;
     let mut cached = false;
     let mut temp = None;
@@ -110,6 +113,14 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     while let Some(flag) = args.next() {
         if !seen.insert(flag) {
             return Err(format!("duplicate {flag}"));
+        }
+        if flag == "--plan" {
+            explain = true;
+            continue;
+        }
+        if flag == "--no-fusion" {
+            fusion = false;
+            continue;
         }
         if flag == "--kv-cache" {
             cached = true;
@@ -242,6 +253,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         }
         let mut deny = |_: &str, _: &str| Err("generation cannot load graphs".to_owned());
         let mut engine = Engine::inference(&model, &mut deny, inputs);
+        engine.set_fusion(fusion);
         if metal {
             engine.enable_dense_metal()?;
         }
@@ -272,6 +284,11 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         if cached {
             cache = engine.finish_decode()?;
         }
+        if explain {
+            for (op, count) in engine.dense_plans() {
+                *plans.entry(op.clone()).or_default() += count
+            }
+        }
         generated.push(id);
         tokens.push(id);
         if config["eos_token_id"] == id
@@ -289,6 +306,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             .map_err(|e| e.to_string())?;
     }
     let mut report = json!({"generated":generated,"tokens":tokens,"device":if metal{"metal"}else{"cpu"},"precision":"Float32"});
+    if explain {
+        report["plan"] = json!({"fusion":fusion,"operations":plans})
+    }
     if sample {
         report["sampling"] = json!({"temperature":temp,"top_k":k,"top_p":p,"seed":seed});
     }

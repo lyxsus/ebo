@@ -123,6 +123,18 @@ retain top k, apply temperature softmax, retain the smallest prefix reaching
 p, and renormalize. A SplitMix64 draw uses seed plus the generation step.
 Identical inputs replay deterministically. Device rounding can change logits.
 
+### Execution plans
+
+`--plan` reports counts of selected dense operations across generation steps.
+`--no-fusion` keeps the separate mask and softmax, the general broadcast
+bias path and full per-head score matrices for comparison. The runtime
+recognizes unshadowed `softmax(causalMask(x))` calls and rank-two
+`addmm` with a row bias. On CPU it enumerates query tile sizes for cached
+attention. It minimizes the number of tiles fitting a 32 KiB score buffer
+target, then scratch size, allowing at least one row. Metal keeps a whole
+head per dispatch pair. These are local choices using shapes and the requested
+device. They do not estimate device latency or change accumulation order.
+
 ## Python reference runner
 
 The [Python tensor runner](../tensor_run.py) parses the same model source

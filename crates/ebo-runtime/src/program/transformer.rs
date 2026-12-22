@@ -545,17 +545,64 @@ impl Engine<'_> {
         name: &str,
         args: &Args,
     ) -> ebo_modules::Result<Value> {
+        if self.fusion && name == "softmax" && args.positional[0].kind() == ebo_syntax::Kind::Call {
+            let (head, inner) = self.arguments(env, &args.positional[0])?;
+            if head.kind() == ebo_syntax::Kind::Reference
+                && head.text() == "causalMask"
+                && !env.locals.contains_key("causalMask")
+                && !self
+                    .program
+                    .module(self.module_of(env.instance))
+                    .locals
+                    .contains_key("causalMask")
+                && inner.named.is_empty()
+                && inner.positional.len() == 1
+            {
+                let x = self.eval(env, &inner.positional[0])?;
+                self.record_plan("masked-softmax");
+                return Array::read(&x)
+                    .and_then(|mut a| {
+                        a.mask()?;
+                        a.softmax()?;
+                        a.output()
+                    })
+                    .map_err(|e| self.error(env, node, "B002", e));
+            }
+        }
         let mut xs = args
             .positional
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if name == "addmm"
+            && self.fusion
+            && let [Value::Dense(b), Value::Dense(x), Value::Dense(w)] = xs.as_slice()
+            && x.shape().len() == 2
+            && w.shape().len() == 2
+            && b.shape() == &w.shape()[1..]
+        {
+            self.record_plan("projection-bias");
+            return biased(&xs, self.dense_metal).map_err(|e| self.error(env, node, "B002", e));
+        }
         if name == "cachedAttention" {
+            let rows = self
+                .kv
+                .as_ref()
+                .map(|kv| {
+                    schedule(
+                        kv.count,
+                        kv.position + kv.count,
+                        self.fusion,
+                        self.dense_metal,
+                    )
+                })
+                .unwrap_or(1);
+            self.record_plan(&format!("attention/{rows}"));
             return self
                 .kv
                 .as_mut()
                 .ok_or_else(|| "cachedAttention requires --kv-cache".to_string())
-                .and_then(|cache| cache.evaluate(&xs, self.dense_metal))
+                .and_then(|cache| cache.evaluate(&xs, self.dense_metal, rows))
                 .map_err(|e| self.error(env, node, "B002", e));
         }
         if name == "fold" {
@@ -701,7 +748,7 @@ impl Engine<'_> {
     }
 }
 impl KvCache {
-    fn evaluate(&mut self, xs: &[Value], metal: bool) -> Result<Value> {
+    fn evaluate(&mut self, xs: &[Value], metal: bool, rows: usize) -> Result<Value> {
         let index = integer(&xs[3])?;
         let q = Array::read(&xs[0])?;
         let k = Array::read(&xs[1])?;
@@ -749,60 +796,49 @@ impl KvCache {
         let (k, v) = &self.layers[index];
         let mut out = vec![0.; q.data.len()];
         let scale = (d as f32).sqrt().recip();
+        let cols = start + n;
+        size(&[n, cols])?;
         let mut scores = Array {
-            shape: vec![n, start + n],
-            data: vec![0.; size(&[n, start + n])?],
+            shape: vec![rows, cols],
+            data: Vec::with_capacity(rows * cols),
         };
         for head in 0..h {
             let base = head / (h / heads) * (start + n) * d;
-            if metal {
-                let startq = head * n * d;
-                let end = base + (start + n) * d;
-                dense(
-                    &q.data[startq..startq + n * d],
-                    &k.data[base..end],
-                    &mut scores.data,
-                    d,
-                    true,
-                )?;
-                for (i, row) in scores.data.chunks_mut(start + n).enumerate() {
-                    for x in &mut row[..=start + i] {
-                        *x *= scale
+            let end = base + cols * d;
+            for first in (0..n).step_by(rows) {
+                let count = rows.min(n - first);
+                let offset = (head * n + first) * d;
+                let query = &q.data[offset..offset + count * d];
+                let output = &mut out[offset..offset + count * d];
+                scores.data.resize(count * cols, 0.);
+                scores.shape[0] = count;
+                if metal {
+                    dense(query, &k.data[base..end], &mut scores.data, d, true)?;
+                }
+                for (i, row) in scores.data.chunks_mut(cols).enumerate() {
+                    let visible = start + first + i + 1;
+                    for (j, s) in row[..visible].iter_mut().enumerate() {
+                        if !metal {
+                            let y = base + j * d;
+                            *s = query[i * d..(i + 1) * d]
+                                .iter()
+                                .zip(&k.data[y..y + d])
+                                .fold(0., |a, (b, c)| a + b * c);
+                        }
+                        *s *= scale;
                     }
-                    row[start + i + 1..].fill(f32::NEG_INFINITY);
+                    row[visible..].fill(f32::NEG_INFINITY);
                 }
                 scores.softmax()?;
-                dense(
-                    &scores.data,
-                    &v.data[base..end],
-                    &mut out[startq..startq + n * d],
-                    start + n,
-                    false,
-                )?;
-                continue;
-            }
-            for (i, row) in scores.data.chunks_mut(start + n).enumerate() {
-                let x = (head * n + i) * d;
-                for (j, s) in row.iter_mut().enumerate() {
-                    let y = base + j * d;
-                    *s = if j > start + i {
-                        f32::NEG_INFINITY
-                    } else {
-                        q.data[x..x + d]
-                            .iter()
-                            .zip(&k.data[y..y + d])
-                            .fold(0., |a, (b, c)| a + b * c)
-                            * scale
-                    };
+                if metal {
+                    dense(&scores.data, &v.data[base..end], output, cols, false)?;
+                    continue;
                 }
-            }
-            scores.softmax()?;
-            for (i, row) in scores.data.chunks(start + n).enumerate() {
-                let x = (head * n + i) * d;
-                for (j, p) in row.iter().enumerate() {
-                    let y = base + j * d;
-                    for (z, w) in out[x..x + d].iter_mut().zip(&v.data[y..y + d]) {
-                        *z += p * w
+                for (result, row) in output.chunks_mut(d).zip(scores.data.chunks(cols)) {
+                    for (p, values) in row.iter().zip(v.data[base..end].chunks(d)) {
+                        for (z, w) in result.iter_mut().zip(values) {
+                            *z += p * w
+                        }
                     }
                 }
             }
@@ -850,12 +886,12 @@ mod cache_tests {
                 block(2, n, vals),
                 Value::Integer(0),
             ];
-            let result = cache.evaluate(&xs, false).unwrap();
+            let result = cache.evaluate(&xs, false, 1).unwrap();
             let actual = Array::read(&result).unwrap();
             for (a, b) in actual.data.iter().zip(expected) {
                 assert!((a - b).abs() < 1e-5, "step {step}")
             }
-            assert!(cache.evaluate(&xs, false).is_err());
+            assert!(cache.evaluate(&xs, false, 1).is_err());
             cache.position += n;
         }
     }
@@ -1053,4 +1089,73 @@ fn seeded_sampling_filters_and_replays() {
     assert_eq!(seen, [false, true, true]);
     assert!(draw(-1., 0, 1., 0).is_err());
     assert!(draw(1., 0, 0., 0).is_err())
+}
+
+impl Engine<'_> {
+    pub fn set_fusion(&mut self, enabled: bool) {
+        self.fusion = enabled
+    }
+    fn record_plan(&mut self, name: &str) {
+        *self.dense_plans.entry(name.into()).or_default() += 1;
+    }
+    pub fn dense_plans(&self) -> &std::collections::BTreeMap<String, usize> {
+        &self.dense_plans
+    }
+}
+fn biased(xs: &[Value], metal: bool) -> Result<Value> {
+    let mut a = matmul(&Array::read(&xs[1])?, &Array::read(&xs[2])?, metal)?;
+    let bias = Array::read(&xs[0])?;
+    for row in a.data.chunks_mut(bias.data.len()) {
+        for (x, b) in row.iter_mut().zip(&bias.data) {
+            *x += b
+        }
+    }
+    a.output()
+}
+/// Minimize dispatch count under a 32 KiB score scratch target, then
+/// minimize scratch at equal dispatch count. Keep Metal dispatches whole.
+fn schedule(n: usize, cols: usize, enabled: bool, metal: bool) -> usize {
+    if !enabled || metal || n <= 1 {
+        return n.max(1);
+    }
+    (1..=n.min((8192 / cols).max(1)))
+        .min_by_key(|&rows| (n.div_ceil(rows), rows))
+        .unwrap()
+}
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    #[test]
+    fn choose_tiles_and_match_reference() {
+        assert_eq!(schedule(512, 512, true, false), 16);
+        assert_eq!(schedule(512, 512, true, true), 512);
+        assert_eq!(schedule(512, 512, false, false), 512);
+        let a = Array {
+            shape: vec![2, 7, 3],
+            data: (0..42).map(|i| (i as f32).sin()).collect(),
+        }
+        .output()
+        .unwrap();
+        let run = |rows| {
+            KvCache {
+                count: 7,
+                ..Default::default()
+            }
+            .evaluate(
+                &[a.clone(), a.clone(), a.clone(), Value::Integer(0)],
+                false,
+                rows,
+            )
+            .unwrap()
+        };
+        let Value::Dense(expected) = run(7) else {
+            unreachable!()
+        };
+        for i in 1..7 {
+            let Value::Dense(actual) = run(i) else {
+                unreachable!()
+            };
+            assert_eq!(actual, expected)
+        }
+    }
 }
