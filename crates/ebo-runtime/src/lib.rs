@@ -2,6 +2,7 @@
 //! M3 evaluates linked modules over explicitly selected dataset snapshots.
 //! Neither API supplies implicit graph or network authority.
 pub mod algebra;
+mod capability;
 pub mod compiler;
 mod datatype;
 pub mod discovery;
@@ -171,3 +172,6 @@ impl Observation {
         }
     }
 }
+
+#[cfg(feature = "decoder-profile")]
+pub mod decoder_profile;

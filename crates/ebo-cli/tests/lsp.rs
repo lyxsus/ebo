@@ -568,3 +568,181 @@ fn lookup_hover_describes_the_checked_layout_only_when_enabled() {
         );
     }
 }
+#[test]
+fn projections_public_reexports_and_shapes_navigate_without_opening_files() {
+    let prefix = "file:///nowhere/geometry";
+    let lib = format!("{prefix}/metrics.ebo");
+    let pre = format!("{prefix}/prelude.ebo");
+    let app = format!("{prefix}/src/main.ebo");
+    let config = format!("{prefix}/package.ebo");
+    let open = |uri: &str, text: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"ebo","text":text}}});
+    let pos = |id: u32, method: &str, line: u32, ch: u32| json!({"id":id,"method":format!("textDocument/{method}"),"params":{"textDocument":{"uri":app},"position":{"line":line,"character":ch},"context":{"includeDeclaration":true}}});
+    let src = "...std::rdf::prelude.\n...project::prelude.\n:: = <urn:x:>.\nx = energy(2).\nv = api::energy(3).\nk = (x: x,y: v).\nz = k::x.\nPerson = shape { name: String; other: Person* }.\nbo = view(Person,self[::bo]).\nlabel = bo::other::name.\nunit = { factor = 4. pub mul(x) = factor*x. }.\nresult = unit::mul(x).\nvalue = project::metrics::energy(4).\npath = bo::{other::{name}}.";
+    let changes = |version: u32, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":app,"version":version},"contentChanges":[{"text":text}]}});
+    let replies = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        open(
+            &config,
+            r#":: = <ebo:project/>. project: Package { name "demo"; version "1.0.0"; edition "2027" }."#,
+        ),
+        open(
+            &lib,
+            "hidden = 4.\n# Squared energy\npub energy(x) = x * x.\npub other = 6.",
+        ),
+        open(
+            &pre,
+            "pub ...src::metrics::{energy}.\npub api = src::metrics::{energy}.",
+        ),
+        open(&app, src),
+        pos(2, "definition", 3, 7),
+        pos(3, "definition", 4, 11),
+        pos(4, "hover", 4, 11),
+        pos(5, "definition", 6, 7),
+        pos(6, "definition", 9, 21),
+        pos(7, "definition", 11, 16),
+        pos(8, "completion", 4, 10),
+        pos(9, "completion", 9, 20),
+        pos(10, "completion", 11, 16),
+        pos(11, "definition", 12, 28),
+        pos(12, "definition", 13, 21),
+        pos(13, "references", 3, 7),
+        changes(2, "x = project::metrics::"),
+        pos(14, "completion", 0, 22),
+        changes(3, "x = std::tensor::"),
+        pos(15, "completion", 0, 17),
+        changes(4, "x = project::metrics::hidden."),
+        json!({"id":16,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let result = |id| &replies.iter().find(|r| r["id"] == json!(id)).unwrap()["result"];
+    for id in [2, 3, 11] {
+        assert_eq!(result(id)[0]["uri"], lib, "id={id} {:?}", result(id));
+        assert_eq!(result(id)[0]["range"]["start"]["line"], 2);
+    }
+    assert!(
+        result(4).to_string().contains("Squared energy"),
+        "{}",
+        result(4)
+    );
+    for (id, line) in [(5, 5), (6, 7), (7, 10), (12, 7)] {
+        assert_eq!(result(id)[0]["uri"], app, "{id} {:?}", result(id));
+        assert_eq!(result(id)[0]["range"]["start"]["line"], line)
+    }
+    let labels = |id| {
+        result(id)
+            .as_array()
+            .unwrap_or_else(|| panic!("{id} {:?}", result(id)))
+            .iter()
+            .map(|r| r["label"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels(8), ["energy"]);
+    assert_eq!(labels(9), ["name", "other"]);
+    assert_eq!(labels(10), ["mul"]);
+    assert_eq!(labels(14), ["energy", "other"]);
+    assert!(labels(15).contains(&"featurize"));
+    assert!(
+        result(13)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["uri"] == pre)
+    );
+    assert!(
+        replies
+            .iter()
+            .any(|v| v["params"]["diagnostics"].as_array().is_some_and(|d| d
+                .iter()
+                .any(|i| i["code"] == "M003" && i["message"].to_string().contains("private"))))
+    );
+}
+#[test]
+fn literal_resources_project_paths_and_open_package_entries_share_navigation() {
+    let app = "file:///open/demo/main.ebo";
+    let module = "file:///open/demo/math/lib.ebo";
+    let pkg = "file:///open/demo/vendor/lib.ebo";
+    let imported = "https://example.org/geometry.ebo";
+    let logical = "file:///open/demo/people.ebo";
+    let literal = "file:///open/demo/people";
+    let open = |uri: &str, text: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"ebo","text":text}}});
+    let src = r#"a = src::"./math/lib.ebo"::energy(2).
+b = project::math::lib::energy(1).
+c = packages::stats::predict(4).
+d = src::<https://example.org/geometry.ebo>::"area"(4).
+e = import("./math/lib.ebo").
+f = src::people::logical.
+g = src::"people"::exact."#;
+    let pos = |id: u32, method: &str, line: usize, ch: usize| json!({"id":id,"method":format!("textDocument/{method}"),"params":{"textDocument":{"uri":app},"position":{"line":line,"character":ch}}});
+    let def = |id, i, name: &str| {
+        pos(
+            id,
+            "definition",
+            i,
+            src.lines().nth(i).unwrap().find(name).unwrap() + 1,
+        )
+    };
+    let lit = r#"q = src::"./math/lib.ebo"::"#;
+    let narrowed = "p = packages::stats::{predict}::";
+    let change = |version: u32, text: &str| json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":app,"version":version},"contentChanges":[{"text":text}]}});
+    let replies = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        open(
+            "file:///open/demo/package.ebo",
+            r#":: = <ebo:project/>. project: Package { name "demo"; version "1.0.0"; edition "2027"; dependencies [stats] }. stats: Dependency { source "./vendor"; version "^1" }."#,
+        ),
+        open(
+            "file:///open/demo/vendor/package.ebo",
+            r#":: = <ebo:project/>. project: Package { name "stats"; version "1.0.4"; edition "2027" }."#,
+        ),
+        open(pkg, "inner = 1.\npub predict(x) = x + inner.\npub fit = 0."),
+        open(module, "inner = 1.\npub energy(x) = x * x."),
+        open(imported, "inner = 1.\npub area(x) = x * x."),
+        open(logical, "hidden = 2.\npub logical = 1."),
+        open(literal, "hidden = 1.\npub exact = 2."),
+        open(app, src),
+        def(2, 0, "math"),
+        def(3, 0, "energy"),
+        def(4, 1, "lib"),
+        def(5, 1, "energy"),
+        def(6, 2, "stats"),
+        def(7, 2, "predict"),
+        def(8, 3, "example"),
+        def(9, 3, "area"),
+        def(10, 4, "math"),
+        def(20, 5, "people"),
+        def(21, 5, "logical"),
+        def(22, 6, "people"),
+        def(23, 6, "exact"),
+        change(2, lit),
+        pos(11, "completion", 0, lit.len()),
+        change(3, narrowed),
+        pos(12, "completion", 0, narrowed.len()),
+        json!({"id":13,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let result = |id| &replies.iter().find(|r| r["id"] == json!(id)).unwrap()["result"];
+    for (id, uri, line) in [
+        (2, module, 0),
+        (3, module, 1),
+        (4, module, 0),
+        (5, module, 1),
+        (6, pkg, 0),
+        (7, pkg, 1),
+        (8, imported, 0),
+        (9, imported, 1),
+        (10, module, 0),
+        (20, logical, 0),
+        (21, logical, 1),
+        (22, literal, 0),
+        (23, literal, 1),
+    ] {
+        assert_eq!(result(id)[0]["uri"], uri, "id={id} {replies:?}");
+        assert_eq!(result(id)[0]["range"]["start"]["line"], line, "id={id}");
+    }
+    for (id, name) in [(11, "energy"), (12, "predict")] {
+        assert_eq!(result(id)[0]["label"], name, "id={id} {:?}", result(id));
+        assert_eq!(result(id).as_array().unwrap().len(), 1);
+    }
+}

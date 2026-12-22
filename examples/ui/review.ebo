@@ -1,6 +1,8 @@
 # From a single source change to an updated shortlist.
+...std::rdf::prelude.
+...std::ui::prelude.
 :: = <https://example.org/review/>.
-lib = import("../queries/library.ebo").
+lib = src::"../queries/library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 rule = atLeast(lib::works(q), 2, by: ?r, distinct: ?w).
 qualifies(s) = match(s, rule).

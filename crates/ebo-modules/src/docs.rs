@@ -5,7 +5,7 @@ use ebo_syntax::Kind;
 impl Program {
     pub fn signature(&self, binding: BindingId) -> String {
         let b = self.binding(binding);
-        let name = b.name.text();
+        let name = b.key();
         let annotation = b
             .annotation()
             .map(|a| a.text().to_string())
@@ -39,6 +39,14 @@ impl Program {
         let b = self.binding(binding);
         let prefix =
             &self.module(b.owner).source.text[..usize::from(b.statement.text_range().start())];
+        let prefix = if ebo_syntax::is_public(&b.statement) {
+            prefix
+                .trim_end_matches([' ', '\t'])
+                .strip_suffix("pub")
+                .unwrap_or(prefix)
+        } else {
+            prefix
+        };
         let mut lines = prefix.lines().rev();
         let mut comments = Vec::new();
         if !prefix.ends_with(['\r', '\n']) && lines.next().is_some_and(|s| !s.trim().is_empty()) {

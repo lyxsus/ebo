@@ -184,7 +184,7 @@ fn minimum(args: &[Value]) -> Result<Value> {
         );
     }
     let rows = view.evaluate(p).map_err(|e| e.message)?;
-    if !rows.predicates.is_subset(&view.complete) {
+    if !view.paths_closed && !rows.predicates.is_subset(&view.complete) {
         return Err("incomplete predicates: first gives only the smallest known key".into());
     }
     if let [parts] = parts {

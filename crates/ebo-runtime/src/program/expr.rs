@@ -35,6 +35,7 @@ impl Engine<'_> {
     pub(super) fn expression(&mut self, env: &Env, node: &Node) -> Result<Value> {
         let first = node.first_token().unwrap();
         match node.kind() {
+            Kind::ArgumentSlot => Ok(env.slots[first.text().parse::<usize>().unwrap()].clone()),
             Kind::Reference if first.kind() == Kind::Var => Ok(Value::Residual(
                 crate::exact::Expr::variable(first.text(), self.site(env, node)),
             )),
@@ -49,26 +50,13 @@ impl Engine<'_> {
                 let m = self.program.module(self.module_of(env.instance));
                 Ok(Value::Module(m.imports[&node.text_range()]))
             }
+            Kind::Tuple | Kind::Record => self.product_value(env, node),
+            Kind::Projection | Kind::Select => self.selector(env, node),
+            Kind::Block => self.block(env, node),
             Kind::Lookup => {
                 let ns = self.reference(env, node, first.text(), false)?;
                 let key = self.eval(env, &node.first_child().unwrap())?;
-                let Value::String(name) = key else {
-                    return Err(self.error(
-                        env,
-                        node,
-                        "M007",
-                        "dynamic selection requires a string key",
-                    ));
-                };
-                if name.is_empty() || name.contains("::") {
-                    return Err(self.error(
-                        env,
-                        node,
-                        "M007",
-                        "select one nonempty member at a time",
-                    ));
-                }
-                self.member(env, node, ns, &name)
+                self.computed_selector(env, node, ns, key)
             }
             Kind::Triple => self.constant(env, node).map(Value::Term),
             Kind::Literal if first.kind() == Kind::Localized || node.first_child().is_some() => {
@@ -99,6 +87,7 @@ impl Engine<'_> {
                 .map(Value::List),
             Kind::Group => self.eval(env, &node.first_child().unwrap()),
             Kind::Graph => self.graph(env, &node.first_child().unwrap()),
+            Kind::Shape => self.shape(env, node),
             Kind::Structure => self.type_expr(env, node).map(Value::Type),
             Kind::Pattern
                 if node
@@ -202,6 +191,17 @@ impl Engine<'_> {
                     self.eval(env, &rhs)?
                 };
                 if op.kind() == Kind::At
+                    && (matches!(left, Value::Relationship(_) | Value::Pattern(_))
+                        || matches!(right, Value::Relationship(_) | Value::Pattern(_)))
+                {
+                    let a = self.relationship(env, node, left)?;
+                    let b = self.relationship(env, node, right)?;
+                    return a
+                        .then(&b)
+                        .map(Value::Relationship)
+                        .map_err(|e| self.error(env, node, "G002", e));
+                }
+                if op.kind() == Kind::At
                     && let (Value::Tensor(a), Value::Tensor(b)) = (&left, &right)
                 {
                     if a.algebra() != b.algebra() {
@@ -280,9 +280,10 @@ impl Engine<'_> {
                 };
                 let err = |text| self.error(env, node, "P001", text);
                 match (&left, &right) {
-                    (Value::Type(_) | Value::Iri(_), Value::Type(_) | Value::Iri(_))
-                        if operator != Operator::Minus =>
-                    {
+                    (
+                        Value::Type(_) | Value::Iri(_) | Value::Record(_),
+                        Value::Type(_) | Value::Iri(_) | Value::Record(_),
+                    ) if operator != Operator::Minus => {
                         let a = self.as_type(env, node, left)?.into();
                         let b = self.as_type(env, node, right)?.into();
                         let ty = if operator == Operator::Union {
@@ -342,6 +343,16 @@ impl Engine<'_> {
         let dataset = Dataset::from_program(&module.parse, body, names)
             .map_err(|d| module.source.diagnostic(d))?;
         let source = format!("{}@{}", self.site(env, node), module.digest);
-        Ok(self.own_graph(env, Data::new(source, dataset)))
+        let mut data = Data::new(source, dataset);
+        for spread in node.children().filter(|n| n.kind() == Kind::Spread) {
+            let other = self.data_arg(env, &spread.first_child().unwrap())?;
+            if other.dataset.named_graphs().len() != 0 {
+                return Err(self.error(env,&spread,"D004","graph spread would lose named graphs. Use selectGraph(resource, name) or dataset(resource)"));
+            }
+            data = data
+                .union(&other)
+                .map_err(|e| self.error(env, &spread, "D004", e))?;
+        }
+        Ok(self.own_graph(env, data))
     }
 }

@@ -1,7 +1,7 @@
 # Graphs and patterns | patterns
 load(path) → Graph | Read a graph or dataset from a project file. A relative path starts in the calling module’s directory. Loading a file enables no inference. | review
 snapshot(data) → Snapshot | Choose a fixed view of a graph. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch. | review
-match(view, pattern) → Rows | Match a pattern against a snapshot. Return each distinct set of output values once, keeping hidden bindings as witnesses. | review
+match(view, pattern) → Rows | Match a pattern against a snapshot. Return distinct output rows and retain hidden bindings as witnesses. Use a resource or graph to query its default graph. | review
 project(input, …columns) → Pattern or Rows | Keep only the named columns of a pattern or result. Projecting before a join can let the sides use different witnesses. | queries/witnesses
 atLeast(pattern, minimum) → Pattern | Keep groups meeting a threshold. Both labels are required. Pass by: for the grouping column or list and distinct: for the column to count once per value. | queries/shortlist
 intersectAll(cases) → Rows | Keep keys present in every result. Supply a nonempty list of row sets with matching columns. Project first if you need agreement on keys alone. | queries/certain
@@ -25,14 +25,43 @@ mergeExports(modules) → namespace | Combine exports, keeping origins. A name w
 candidates(namespace, name) → candidates | Inspect the alternatives and their origins before requesting a unique lookup. Supply the local name as a string. | names/collisions
 instantiate(module) → module | Create a fresh instance, including fresh blank-node identities for evaluated graph literals. | names/instances
 sameInstance(left, right) → Bool | Test whether two module references share an instance. Equal graph shape alone cannot establish this. | names/instances
+dataset(resource, …others) → dataset | Extract static assertions from a resource. Combine additional datasets without dropping named graphs. Graph-valued definitions stay private to the computation until used. | scopes/facets
+exports(resource) → namespace | Inspect public names without opening them. Private helpers remain in their defining environment. | scopes/facets
+syntax(resource) → syntax | Inspect the source structure of a linked Ebo resource. | scopes/facets
+selectGraph(data) / selectGraph(data, name) → Graph | Select the default graph or one named graph by IRI. Missing names fail. | scopes/facets
+
+# Shapes and paths | paths
+Cardinality(type, min, max) → field contract | Bound the number of distinct values per subject, including both limits. | programs/invoice
+view(shape, path) → path | Bind a structural shape to graph subjects. Check each field on demand. Access limits remain distinct from absent values. | paths/people
+edge(predicate) → relation | Follow one RDF predicate from subject to object. Use source: and target: to constrain the endpoints. | paths/relations
+transitive(relation) → relation | Reach endpoints in one or more steps. A cycle can establish a path back to its starting point. | paths/relations
+closure(relation) → relation | Include zero steps over the carrier as well as all positive paths. Supply carrier: to include isolated keys. | paths/relations
+known(path) → List | Read the distinct materialized endpoints. An empty result alone cannot establish absence. | paths/open
+complete(path) → Bool | Check whether further observations are outstanding at this revision. | paths/open
+unique(path) → value | Extract a single established endpoint. An open path can still require evidence even with one known value. | programs/invoice
+otherwise(path, fallback) → value | Use a default only for established absence. Conflicting, denied or unknown values do not silently default. | programs/invoice
+
+# Keyed features | keyed-features
+subjects(source, domain) → path | Bind a single-column pattern or a list of keys to its source snapshot. Equal profiles retain separate keys. | features/strict
+featurize(subjects, columns) → features | Compute public projected functions for each subject. A tensor annotation fixes precision and axis order. | features/computed
+cellEvidence(table, row, field) → evidence | Inspect a cell’s revision, paths and any imputation by semantic key. | features/strict
+present(table) → mask | Identify observed cells, including zero. Supplying a fallback preserves the original presence mask. | features/optional
+fill(table, defaults) → table | Fill established absences with a scalar or per-field record. Unsettled entries remain pending. | programs/supplier
+completeRows(table) → table | Keep only fully observed rows, preserving their keys. This changes the population. | features/optional
+resolveCells(table, channel) → table | In a session, request typed replies for unresolved cells. Replies populate the table without asserting facts. | features/resume
+categorical(value, keys) → Int | Encode a category by position in a stable vocabulary. Set unknown: to a fallback key or request an error. | features/gradients
+refreshFeatures(previous, subjects, columns) → table | Recompute changed features at the new snapshot and refresh evidence. Recompute dependent reductions separately. | features/edits
+featureChanges(table) → report | Inspect which feature cells were recalculated during a refresh. | features/edits
+
 # Typed observations | sessions
 observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payload) → typed reply | Pause a session for a host reply. A binding annotation can supply the type so the second argument can carry a payload. Choose Resumable session and enter the target binding in the playground. | training/session
 
 # Values and collections | expressions
+require(condition, value) → value | Return the value if the requirement holds. Supply message: for a helpful refusal. | programs/restock
 if(condition, yes, no) → value | Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. | numbers
-map(function, items) → List | Apply a unary function to each item of a list in order. The results keep their positions. | numbers
+map(function, items) → List | Transform each list item in order. Map over keyed subjects to preserve independent contributions from resources with equal values. | numbers
 at(items, index) → element | Read an element using a zero-based index. In a type annotation, at(view, type) specifies the view that must establish a graph contract. | numbers
-count(collection) → Int | Count entries. Repeated elements occupy separate positions in a list, while a set contains each member once. | numbers
+count(collection) → Int | Count list positions or distinct set members. Exact path counts require complete information. | numbers
 concat(…parts) → combined value | Concatenate like parts in order. Strings, lists, bytes, compatible tensors and scored shards have separate rules. | binary/controller
 max(items) / max(left, right) → number | Take the largest supported value from a list or compare two inputs directly. | numbers
 sum(items) → number | Add the numbers in a list. Input precision matters for floating-point evaluation. | numbers
@@ -47,7 +76,7 @@ substitute(expression, …bindings) → expression | Replace free slots simultan
 solve(goal) / solve(A, b) → report or tensor | With two arguments solve a square full-rank numerical system. With one argument use exact constraints. Find satisfying bindings in the supported domain. Read the status before using the answers. A search that ran out of budget can leave a residual. | math/constraints
 witness(goal) → search report | Request one satisfying assignment. Finding one is cheaper in some searches and establishes no uniqueness. | math/search
 GF(prime) → field | Select arithmetic modulo a supported prime. For example, twice 3 is 1 in GF(5). | math/domains
-exists(domain, predicate) → expression | Bind one variable in an existential proposition. A free slot outside the binder stays distinct. | math/binders
+exists(path) / exists(domain, predicate) → observation or expression | Check for a path witness or an inferred existential. False needs established absence. With a domain and a predicate, bind one variable in an existential proposition. | paths/open
 forall(domain, predicate) → proposition | State a universal claim over a domain. Use prove to request evidence for a supported law. | compiler/guarded
 prove(claim) → proof report | Check a mathematical claim within the available proof methods. Inspect guards and counterexamples before treating it as a rewrite. | compiler/guarded
 orient(proof, direction) → rewrite rule | Choose a direction for a proved equation. Its preconditions continue to apply. | compiler/guarded
@@ -55,6 +84,7 @@ simplify(expression, rule) → expression or value | Apply a directed rewrite to
 encode(expression, …captures) → description | Quote a supported scalar expression or function, providing explicit values for captures. The resulting description is inert. | math/exchange
 decode(graph) → description | Validate an encoded expression and recover its structure. Reading it grants no permission to invoke it. | math/exchange
 # Live queries and views | exchange
+scoreCards(cards, scores) → cards | Rank the original cards with one keyed score per eligible row. A stale or mismatched axis fails. | programs/supplier
 add(view, facts) → Snapshot | Return a revision with the supplied assertions added. The input snapshot remains readable. | queries/live
 remove(view, facts) → Snapshot | Return a revision with the requested assertions removed. Another witness can keep a projected answer present. | queries/live
 watch(view, pattern) → watch | Track answers and their evidence over an incremental snapshot. An optional by: column or list requests grouped maintenance. | queries/live
@@ -91,7 +121,7 @@ executeCode(verified) → scalar | Execute code after verification. A verified c
 vec(items) → vector | Construct a vector of supported scalar values for exact vector and matrix expressions. | math/matrix
 matrix(rows) → matrix | Make a rectangular matrix from row lists. Use @ to apply it to a compatible vector. | math/matrix
 dropRows(matrix, n) → matrix | Remove the first n rows. Dropping an independent constraint can turn a unique solution into a family. | math/matrix
-transpose(table) / transpose(tensor, first, second) → table or tensor | Swap row and column roles without conjugating, or exchange two numbered axes of a floating tensor. | math/adjoint
+transpose(table) / transpose(tensor, first, second) → relation, table or tensor | Reverse a relationship, swap rows and columns without conjugating or exchange two numbered tensor axes. | math/adjoint
 adjoint(matrix) → matrix | Conjugate and transpose the matrix. This is the linear map for the reverse inner-product identity. | math/adjoint
 inverse(matrix) → matrix | Invert a supported nonsingular square matrix. A reverse pass need not be an inverse. | math/adjoint
 inner(left, right) → scalar | Form an inner product, conjugating the first argument for complex vectors. | math/adjoint
@@ -261,6 +291,9 @@ square(A) → tensor | Square each real entry. | factors
 zerosLike(A) → tensor | Fill a matching array with zeroes. | factors
 onesLike(A) → tensor | Fill a matching array with ones. | factors
 
+# Higher derivatives | higher
+batchMean(loss, parameters, rows) → scalar | Average a row-separable loss using chunkSize: rows at a time. A short final chunk contributes in proportion to its size. | training/batched
+
 # Differentiation | autodiff
 jvp(f, x, direction) → tangent | Follow a small change in the inputs forward through f. The direction matches the input structure. | training/gradients
 vjp(f, x, seed) → cotangent | Trace a weighted combination of outputs back to the inputs. The seed matches the output structure. | training/gradients
@@ -274,13 +307,18 @@ jacobian(f) / jacobian(f, x) → function or tensor | Differentiate each output 
 hessian(f) / hessian(f, x) → function or tensor | Collect second derivatives of a scalar loss. | training/higher
 causalSoftmax(scores) → tensor | Normalize each row using only visible positions up to the diagonal. | trainstep
 
-# Training and adapters | autodiff
-quantize(weights, dtype) → weight | Pack row-scaled weights into signed four-bit or eight-bit codes. | training/adapters
+# Training and adapters | training
+keyedScores(predict, parameters, inputs) → record | Compute a score for every keyed row. Read order for a deterministic ranking and leaders for every top tie. | programs/supplier
+moduleRevision(module) → String | Identify a source module and its resolved imports independently of their physical locations. | programs/calibrate
+modelBundle(parameters, contract) → Bytes | Export inference parameters under an explicit contract. Add provenance: to describe how they were obtained. | programs/calibrate
+modelInfo(bytes) → report | Inspect a model bundle’s layout, contract and provenance before loading. | programs/calibrate
+restoreModel(template, contract, bytes) → parameters | Load inference weights only if the layout and contract agree. Use restoreTraining to resume an optimizer. | programs/calibrate
+quantize(weights, dtype) → weight | Pack signed four-bit or eight-bit rows. With groupSize: 64 use four-bit affine groups and a scale and offset per group. Rounding defaults to nearestEven. | training/adapters
 linear(x, weight) → tensor | Project input features through a weight matrix. | training/adapters
 fakeQuantize(weights, dtype) → tensor | Simulate rounding with an explicit backward rule. | training/adapters
-quantizedWeight(codes, scales) → weight | Combine packed codes with their scales. | trainstep
+quantizedWeight(codes, scales) → weight | Load row-scaled codes or pass UInt32 words with groupSize: 64 and offsets: for a packed affine projection. biases: is an alias for offsets:. | training/affine
 freeze(x) → value | Stop gradient propagation through this value. | training/adapters
-dequantize(weight) → tensor | Expand scaled codes to floating point. | trainstep
+dequantize(weight) → tensor | Materialize a dense floating matrix from scaled codes and any group offsets. Use linear directly for large matrices. | trainstep
 loraInit(base) → pair | Initialize adapter factors for a base weight using a rank and random stream. | training/adapters
 lora(x, base, A, B, scale) → tensor | Add a scaled low-rank update to the base projection. | training/causal
 mergeLora(base, A, B, scale) → tensor | Form the effective weight for inference. | training/adapters

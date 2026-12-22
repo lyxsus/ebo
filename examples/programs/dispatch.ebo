@@ -1,0 +1,24 @@
+# Find a technician for a job that requires both skills.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:repair:>.
+
+job { area east; needs wiring, plumbing }.
+lee: Technician { covers east; knows wiring, plumbing }.
+jo: Technician { covers east; knows wiring }.
+sam: Technician { covers west; knows wiring, plumbing }.
+tom: Technician { covers east; knows wiring, plumbing }.
+tom busy morning.
+
+schedule = snapshot(self, complete: true).
+matches = pattern(?who, ?skill) {
+    job { area ?zone; needs ?skill }.
+    ?who: Technician { covers ?zone; knows ?skill }.
+}.
+busy(slot) = pattern(?who) { ?who busy $slot. }.
+needed = count(self[::job]::needs).
+qualified = atLeast(matches, needed, by: ?who, distinct: ?skill).
+available = qualified - busy(::morning).
+roster = match(schedule, available).
+result = known(subjects(schedule, available)).
+why(roster, who: ::lee).

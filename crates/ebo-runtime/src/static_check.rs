@@ -2,8 +2,12 @@
 //! function signatures, never call a function or read a graph. An unknown
 //! value kind or a graph-dependent check is deferred to the selected view.
 mod literals;
+mod numerical;
+mod paths;
+mod products;
 use crate::types::Type;
 use ebo_modules::{BindingId, KindOfBinding, ModuleId, Problem, Program, Site};
+use ebo_modules::{Target, standard::Native};
 use ebo_syntax::{Kind, Node};
 use std::collections::{HashMap, HashSet};
 
@@ -28,7 +32,7 @@ pub struct HostCall {
 }
 impl HostCall {
     pub fn requirement(&self) -> &'static str {
-        if self.operation == "observe" {
+        if matches!(self.operation.as_str(), "observe" | "resolveCells") {
             "needs a session and an explicit grant for each channel"
         } else if self.backward {
             "needs --model, the forward score axis and a matching --allow-backward grant"
@@ -126,8 +130,7 @@ impl Checker<'_> {
     fn annotation(&self, owner: ModuleId, ann: &Node, params: &Params) -> Node {
         let body = ann.first_child().unwrap();
         if body.kind() == Kind::Call
-            && body.first_token().unwrap().text() == "at"
-            && self.builtin(owner, "at", params)
+            && self.named_call(owner, &body, params, "at")
             && body.children().count() == 3
             && ann.parent().is_some_and(|p| p.kind() != Kind::Output)
         {
@@ -139,10 +142,9 @@ impl Checker<'_> {
 
     fn primitive(&self, owner: ModuleId, body: &Node, params: &Params) -> Option<Sort> {
         let t = body.first_token().unwrap();
-        if body.kind() == Kind::Reference
-            && t.kind() == Kind::Name
-            && self.builtin(owner, t.text(), params)
-            && let Some(Type::Primitive(p)) = Type::primitive(t.text())
+        if !params.contains_key(t.text().split("::").next()?)
+            && let Some(name) = self.program.native(owner, body)
+            && let Some(Type::Primitive(p)) = Type::primitive(&name)
         {
             Some(if p == "Tensor" { "DenseTensor" } else { p })
         } else {
@@ -157,6 +159,13 @@ impl Checker<'_> {
         let t = n.first_token()?;
         let base = t.text().split("::").next()?;
         if args.contains_key(base)
+            || (self.program.module(m).explicit()
+                && (self.captured(n, base)
+                    || self.program.lexical(m, base, n).ok().flatten().is_some()
+                    || matches!(
+                        base,
+                        "self" | "std" | "src" | "project" | "packages" | "host"
+                    )))
             || (t.kind() == Kind::Name && self.program.module(m).locals.contains_key(base))
         {
             return None;
@@ -172,23 +181,29 @@ impl Checker<'_> {
     fn dense_type(&self, m: ModuleId, node: &Node, args: &Params) -> Option<ebo_binary::DType> {
         let head = node.first_child()?;
         let token = head.first_token()?;
-        if node.kind() != Kind::Index
-            || head.kind() != Kind::Reference
-            || token.kind() != Kind::Name
-            || !self.builtin(m, token.text(), args)
-        {
+        if node.kind() != Kind::Index || args.contains_key(token.text().split("::").next()?) {
             return None;
         }
-        token.text().parse().ok()
+        self.program.native(m, &head)?.parse().ok()
     }
 
     fn declared(&self, owner: ModuleId, ann: &Node, params: &Params) -> Sort {
         let body = self.annotation(owner, ann, params);
         if self.dense_type(owner, &body, params).is_some() {
-            return "DenseTensor";
+            return if crate::program::features::optional(&body) {
+                "FeatureCells"
+            } else {
+                "DenseTensor"
+            };
         }
         if let Some(t) = self.primitive(owner, &body, params) {
             return t;
+        }
+        if body.kind() == Kind::Tuple {
+            return "Tuple";
+        }
+        if self.record_fields(owner, &body).is_some() {
+            return "Record";
         }
         if body.kind() == Kind::Structure
             || self
@@ -215,6 +230,16 @@ impl Checker<'_> {
     }
 
     fn resolve(&self, owner: ModuleId, name: &str) -> Option<BindingId> {
+        if self.program.module(owner).explicit() {
+            return match self
+                .program
+                .resolve_name(owner, name, &self.program.module(owner).root)
+                .ok()?
+            {
+                Target::Declaration(id) => Some(id),
+                _ => None,
+            };
+        }
         let mut segments = name.split("::");
         let mut id = *self.program.module(owner).locals.get(segments.next()?)?;
         for part in segments {
@@ -288,8 +313,28 @@ impl Checker<'_> {
             }
             Kind::Pattern => "Pattern",
             Kind::Structure => "Type",
+            Kind::Shape => "Shape",
             Kind::List => "List",
+            Kind::Record => "Record",
+            Kind::Tuple if n.children().any(|n| n.kind() == Kind::Spread) => UNKNOWN,
+            Kind::Tuple => "Tuple",
+            Kind::Block => {
+                if let Some(r) = n.children().find(|x| x.kind() == Kind::ResultExpr) {
+                    let child = self.program.module(m).blocks.get(&n.text_range());
+                    child.map_or(UNKNOWN, |c| self.kind(*c, &r.first_child().unwrap(), args))
+                } else {
+                    "Module"
+                }
+            }
+            Kind::Projection | Kind::Lookup | Kind::Select => self.target_sort(m, n, args),
             Kind::Index if self.dense_type(m, n, args).is_some() => "DenseTensor",
+            Kind::Index
+                if n.first_child().is_some_and(|h| {
+                    matches!(self.kind(m, &h, args), "Module" | "Graph" | "Snapshot")
+                }) =>
+            {
+                "Path"
+            }
             Kind::Reference if t.kind() == Kind::Var => UNKNOWN,
             Kind::Reference => {
                 let name = t.text();
@@ -298,6 +343,12 @@ impl Checker<'_> {
                 }
                 if args.contains_key(name.split("::").next().unwrap()) {
                     return UNKNOWN;
+                }
+                if self.program.module(m).explicit() {
+                    let sort = self.target_sort(m, n, args);
+                    if sort != UNKNOWN || self.captured(n, name) {
+                        return sort;
+                    }
                 }
                 if let Some(id) = self.resolve(m, name) {
                     if self.program.binding(id).kind == KindOfBinding::Function {
@@ -320,6 +371,13 @@ impl Checker<'_> {
                     return "DenseTensor";
                 }
                 match op.kind() {
+                    Kind::At
+                        if n.children().any(|v| {
+                            matches!(self.kind(m, &v, args), "Relationship" | "Pattern")
+                        }) =>
+                    {
+                        "Relationship"
+                    }
                     Kind::Compare | Kind::Implies | Kind::In => "Bool",
                     Kind::Range => "Interval",
                     Kind::Star | Kind::Plus | Kind::Slash | Kind::Caret => {
@@ -363,18 +421,27 @@ impl Checker<'_> {
                 }
             }
             Kind::Call => {
-                if n.first_child().unwrap().kind() != Kind::Reference
-                    || args.contains_key(t.text().split("::").next().unwrap())
-                {
+                let head = n.first_child().unwrap();
+                if args.contains_key(t.text().split("::").next().unwrap()) {
                     return UNKNOWN;
                 }
-                if let Some(id) = self.resolve(m, t.text()) {
-                    if self.program.binding(id).kind == KindOfBinding::Function {
+                let resolved = self.program.native(m, &head);
+                if resolved.is_none() {
+                    if let Some(id) = self.callee(m, &head)
+                        && self.program.binding(id).kind == KindOfBinding::Function
+                    {
                         return self.infer(id);
                     }
                     return UNKNOWN;
                 }
-                match t.text() {
+                match resolved.as_deref().unwrap() {
+                    "modelBundle" => "Bytes",
+                    "moduleRevision" => "String",
+                    "keyedScores" => "Record",
+                    "scoreCards" => "Cards",
+                    "dataset" | "selectGraph" => "Graph",
+                    "exports" => "Namespace",
+                    "syntax" => "Syntax",
                     "observe" => n.children().nth(2).map_or(UNKNOWN, |ty| {
                         if self.dense_type(m, &ty, args).is_some() {
                             "DenseTensor"
@@ -396,6 +463,13 @@ impl Checker<'_> {
                     "toHex" | "toBase64" | "dtype" => "String",
                     "shapeOf" => "List",
                     "byteLength" => "Int",
+                    "gather"
+                        if n.children()
+                            .nth(1)
+                            .is_some_and(|x| self.kind(m, &x, args) == "Quantized") =>
+                    {
+                        "DenseTensor"
+                    }
                     "slice" | "gather" => n
                         .children()
                         .nth(1)
@@ -449,6 +523,11 @@ impl Checker<'_> {
                     "diff" | "diffByKey" | "recheck" => "Interaction",
                     "current" => "Rows",
                     "verifyWatch" => "Bool",
+                    "exists" if n.children().count() == 2 => "Bool",
+                    "edge" | "transitive" | "closure" => "Relationship",
+                    "subjects" | "view" => "Path",
+                    "known" => "List",
+                    "complete" => "Bool",
                     "decode" | "exists" => "Description",
                     "validate" => "Validation",
                     "solve"
@@ -518,6 +597,12 @@ impl Checker<'_> {
                         .children()
                         .nth(1)
                         .map_or(UNKNOWN, |x| self.kind(m, &x, args)),
+                    "featurize" => "FeatureCells",
+                    "refreshFeatures" => n
+                        .children()
+                        .nth(1)
+                        .map_or(UNKNOWN, |v| self.kind(m, &v, args)),
+                    "present" | "fill" | "completeRows" | "resolveCells" => "DenseTensor",
                     "map" | "valueAndGrad" => "List",
                     "uniform" if n.children().count() == 3 => "DenseTensor",
                     "uniform" => "Distribution",
@@ -562,6 +647,23 @@ impl Checker<'_> {
 
     fn inspect(&mut self, owner: ModuleId, root: &Node, args: &Params) {
         for n in root.descendants() {
+            if n.kind() == Kind::Block
+                || n.ancestors()
+                    .skip(1)
+                    .find(|a| matches!(a.kind(), Kind::Block | Kind::Root))
+                    .is_some_and(|scope| scope != self.program.module(owner).root)
+            {
+                continue;
+            }
+            if n.kind() == Kind::Shape {
+                self.inspect_shape(owner, &n, args)
+            }
+            if n.kind() == Kind::Binary && operator(&n).kind() == Kind::At {
+                self.inspect_relation(owner, &n)
+            }
+            if matches!(n.kind(), Kind::Record | Kind::Tuple) {
+                self.inspect_product(owner, &n);
+            }
             if n.kind() == Kind::Output
                 && let Some(ann) = n.first_child()
             {
@@ -585,16 +687,79 @@ impl Checker<'_> {
                     );
                 }
             }
-            if n.kind() != Kind::Call || n.first_child().unwrap().kind() != Kind::Reference {
+            if n.kind() == Kind::Index
+                && crate::program::features::optional(&n)
+                && !n.ancestors().any(|a| a.kind() == Kind::Annotation)
+            {
+                self.diagnostic(
+                    owner,
+                    &n,
+                    "T001",
+                    "optional cells require a tensor annotation".into(),
+                )
+            }
+            if n.kind() != Kind::Call {
                 continue;
             }
-            let name = n.first_token().unwrap().text().to_string();
+            let head = n.first_child().unwrap();
+            let name = head.first_token().unwrap().text().to_string();
             if args.contains_key(name.split("::").next().unwrap()) {
                 continue;
             }
-            let Some(id) = self.resolve(owner, &name) else {
-                if self.builtin(owner, &name, args) {
-                    self.inspect_builtin(owner, &n, &name, args);
+            if let Some(op) = self.program.native(owner, &head) {
+                if matches!(op.as_str(), "transitive" | "closure") {
+                    self.inspect_relation(owner, &n)
+                }
+                if op != "Matrix" {
+                    if n.children().any(|x| x.kind() == Kind::Spread) {
+                        self.report.deferred.push((
+                            site(owner, &n),
+                            format!("check unpacked {op} arguments at runtime"),
+                        ));
+                    } else {
+                        self.inspect_builtin(owner, &n, &op, args);
+                    }
+                }
+                continue;
+            }
+            let actual = if let Ok(
+                target @ (Target::Module(_) | Target::Record(..) | Target::Projection(..)),
+            ) = self.program.resolve_expr(owner, &head)
+            {
+                match self.callable_target(owner, &head, target) {
+                    Some(Target::Declaration(id)) => Some(id),
+                    Some(Target::Field(..)) => {
+                        self.diagnostic(
+                            owner,
+                            &head,
+                            "T001",
+                            "apply must be a callable member".into(),
+                        );
+                        continue;
+                    }
+                    _ => continue,
+                }
+            } else {
+                self.callee(owner, &head)
+            };
+            let Some(id) = actual else {
+                if self.program.module(owner).explicit()
+                    && head.kind() == Kind::Reference
+                    && head.first_token().unwrap().kind() == Kind::Name
+                    && self
+                        .program
+                        .lexical(owner, &name, &head)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                    && !self.captured(&head, &name)
+                {
+                    self.diagnostic(
+                        owner,
+                        &head,
+                        "M003",
+                        format!("unbound callable {name} in explicit mode"),
+                    );
                 }
                 continue;
             };
@@ -608,42 +773,14 @@ impl Checker<'_> {
             {
                 continue;
             }
-            let params = b.parameters();
-            if params.len() != n.children().count() - 1 {
-                self.diagnostic(
-                    owner,
-                    &n,
-                    "P001",
-                    format!(
-                        "{name} expects {} arguments, got {}",
-                        params.len(),
-                        n.children().count() - 1
-                    ),
-                );
-                continue;
-            }
-            let mut earlier = Params::new();
-            for (param, arg) in params.iter().zip(n.children().skip(1)) {
-                if let Some(ann) = param.parent().unwrap().first_child() {
-                    self.compare(
-                        (b.owner, &ann, &earlier),
-                        (owner, &arg, args),
-                        &format!("{name} argument {}", param.text()),
-                        true,
-                    );
-                }
-                earlier.insert(param.text().to_owned(), UNKNOWN);
-            }
+            self.user_call(owner, &n, args, id, &name);
         }
     }
 
     // Validate type syntax without forcing lexical aliases or type constructors.
     fn contract(&mut self, m: ModuleId, ann: &Node, args: &Params) {
         let raw = ann.first_child().unwrap();
-        if raw.kind() == Kind::Call
-            && raw.first_token().unwrap().text() == "at"
-            && self.builtin(m, "at", args)
-        {
+        if raw.kind() == Kind::Call && self.named_call(m, &raw, args, "at") {
             if ann.parent().is_some_and(|p| p.kind() == Kind::Output)
                 || raw.children().count() != 3
                 || raw.children().any(|n| n.kind() == Kind::NamedArgument)
@@ -666,21 +803,40 @@ impl Checker<'_> {
         }
         let ty = self.annotation(m, ann, args);
         if self.dense_type(m, &ty, args).is_some() {
+            if crate::program::features::optional(&ty) && ty.children().count() != 3 {
+                self.diagnostic(
+                    m,
+                    &ty,
+                    "T001",
+                    "optional feature cells require exactly two keyed axes".into(),
+                )
+            }
             for dim in ty.children().skip(1) {
+                if dim.text() == "_" {
+                    continue;
+                }
                 self.require(
                     m,
                     &dim,
                     args,
                     "dimension",
-                    &["Int", "Rational", "Rows", "Set", "Axis", "List"],
+                    &[
+                        "Int",
+                        "Rational",
+                        "Rows",
+                        "Set",
+                        "Axis",
+                        "List",
+                        "Path",
+                        "Module",
+                        "Namespace",
+                        "Record",
+                    ],
                 );
             }
             return;
         }
-        if ty.kind() == Kind::Call
-            && ty.first_token().unwrap().text() == "Matrix"
-            && self.builtin(m, "Matrix", args)
-        {
+        if ty.kind() == Kind::Call && self.named_call(m, &ty, args, "Matrix") {
             if ty.children().count() != 4 {
                 self.diagnostic(m, &ty, "T003", "use Matrix(Rational, rows, columns)".into())
             }
@@ -690,10 +846,19 @@ impl Checker<'_> {
     }
 
     fn inspect_type(&mut self, m: ModuleId, n: &Node, args: &Params) {
+        if let Some(fields) = self.record_fields(m, n) {
+            self.inspect_fields(fields, 0);
+            return;
+        }
         let mut work = vec![n.clone()];
         while let Some(node) = work.pop() {
             match node.kind() {
-                Kind::Group => work.extend(node.children()),
+                Kind::Group | Kind::Tuple => work.extend(node.children()),
+                Kind::Record => {
+                    if let Some(fields) = self.record_fields(m, &node) {
+                        self.inspect_fields(fields, 0)
+                    }
+                }
                 Kind::Binary
                     if matches!(operator(&node).kind(), Kind::Amp | Kind::Pipe | Kind::Arrow) =>
                 {
@@ -717,14 +882,48 @@ impl Checker<'_> {
                     }
                 }
                 Kind::Reference if self.primitive(m, &node, args).is_some() => (),
-                Kind::Reference | Kind::Call | Kind::Lookup => {
+                Kind::Reference | Kind::Call | Kind::Lookup | Kind::Select => {
+                    if self.program.module(m).explicit()
+                        && node.kind() == Kind::Reference
+                        && node.first_token().unwrap().kind() == Kind::Name
+                    {
+                        let text = node.first_token().unwrap().text().to_owned();
+                        if !args.contains_key(&text)
+                            && !self.captured(&node, &text)
+                            && self
+                                .program
+                                .lexical(m, &text, &node)
+                                .ok()
+                                .flatten()
+                                .is_none()
+                            && self.program.module(m).vocabulary("").is_none()
+                        {
+                            self.diagnostic(
+                                m,
+                                &node,
+                                "M003",
+                                format!("unbound type {text} in explicit mode"),
+                            );
+                            continue;
+                        }
+                    }
                     if let Some(i) = self.fixed(m, &node, args) {
                         if let Err(e) = Type::named(i) {
                             self.diagnostic(m, &node, e.code, e.message);
                         }
                     } else {
                         let ty = self.kind(m, &node, args);
-                        if !matches!(ty, UNKNOWN | "Type" | "IRI" | "Term" | "Resource") {
+                        if !matches!(
+                            ty,
+                            UNKNOWN
+                                | "Type"
+                                | "Shape"
+                                | "IRI"
+                                | "Term"
+                                | "Resource"
+                                | "Record"
+                                | "Tuple"
+                        ) {
                             self.diagnostic(m, &node, "T003", format!("expected a type, got {ty}"));
                         }
                     }
@@ -885,8 +1084,21 @@ impl Checker<'_> {
             }
             let label = arg.first_token().unwrap();
             let expected = match (name, label.text()) {
+                ("quantize" | "fakeQuantize", "rounding") => Some("String"),
+                ("quantizedWeight", "offsets" | "biases") => Some("DenseTensor"),
+                ("batchMean", "chunkSize")
+                | ("quantize" | "quantizedWeight" | "fakeQuantize", "groupSize") => Some("Int"),
                 ("snapshot" | "materialize", "incremental") => Some("Bool"),
-                ("snapshot" | "materialize", "complete") => Some("List"),
+                ("snapshot" | "materialize", "complete") => {
+                    self.require(
+                        m,
+                        &arg.first_child().unwrap(),
+                        args,
+                        "complete",
+                        &["List", "Bool"],
+                    );
+                    None
+                }
                 ("derive" | "proveRule" | "discoverRules", "budget")
                 | ("compilePool", "depth" | "budget") => Some("Int"),
                 ("represent", "edits" | "strategy") | ("updateIndex", "base") => Some("String"),
@@ -933,6 +1145,12 @@ impl Checker<'_> {
                 );
             }
         }
+        if matches!(
+            name,
+            "batchMean" | "quantize" | "fakeQuantize" | "quantizedWeight"
+        ) {
+            self.numerical_plan(m, n, name, &pos, args, &seen);
+        }
         if name == "discover" && !seen.contains("edits") {
             self.diagnostic(
                 m,
@@ -948,7 +1166,12 @@ impl Checker<'_> {
             name,
             "framePullback" | "graphPullback" | "trainFrame" | "trainGraph" | "continueTraining"
         );
-        if backward || matches!(name, "observe" | "scoreFrame" | "scoreGraph" | "propose") {
+        if backward
+            || matches!(
+                name,
+                "resolveCells" | "observe" | "scoreFrame" | "scoreGraph" | "propose"
+            )
+        {
             self.report.host_calls.push(HostCall {
                 site: site(m, &n.first_child().unwrap()),
                 operation: name.into(),
@@ -973,9 +1196,10 @@ impl Checker<'_> {
                 self.diagnostic(m, &pos[1], "K001", "expected a three-term head".into());
             }
         }
-        let view: &[Sort] = &["Graph", "Snapshot"];
+        let view: &[Sort] = &["Graph", "Snapshot", "Module"];
         let requirements: &[&[Sort]] = match name {
             "observe" => &[&["String"]],
+            "resolveCells" => &[&["DenseTensor", "FeatureCells"], &["String"]],
             "rule" => &[&["List", "Pattern"], &["List"]],
             "theory" => &[&["List"]],
             "derive" => &[&["Snapshot"], &["Theory", "RulePlan"]],
@@ -1039,12 +1263,22 @@ impl Checker<'_> {
             "normal" => &[&["Stream"], &["List"]],
             "random" => &[&["Int"]],
             "bernoulli" | "shuffle" | "split" => &[&["Stream"]],
-            "axesOf" | "storageSlot" | "withAxes" | "positional" | "reduceSum" | "reorder"
-            | "appendRows" => &[&["DenseTensor"]],
+            "axesOf" => &[&["DenseTensor", "FeatureCells", "List", "KeyedMap"]],
+            "present" | "fill" | "completeRows" | "featureChanges" | "cellEvidence" => {
+                &[&["FeatureCells", "DenseTensor"]]
+            }
+            "featurize" => &[&["Path"], &["Namespace"]],
+            "refreshFeatures" => &[&["FeatureCells", "DenseTensor"], &["Path"], &["Namespace"]],
+            "storageSlot" | "withAxes" | "positional" | "reduceSum" | "reorder" | "appendRows" => {
+                &[&["DenseTensor"]]
+            }
             "uniform" => &[&["List"]],
             "sum" | "mean" => &[&["List", "DenseTensor"]],
             "expectation" => &[&["Distribution"]],
-            "gather" => &[&["List", "DenseTensor", "Bytes"], &["List", "DenseTensor"]],
+            "gather" => &[
+                &["List", "DenseTensor", "Bytes", "Quantized"],
+                &["List", "DenseTensor"],
+            ],
             "sampleToken" | "gelu" | "geluNew" | "silu" | "argmax" | "meanLast" | "softmax"
             | "causalMask" | "rope" | "rsqrt" | "cos" | "sin" | "chunk" | "repeatAxis"
             | "tensorBytes" | "shapeOf" | "dtype" | "reshape" => &[&["DenseTensor"]],
@@ -1062,10 +1296,15 @@ impl Checker<'_> {
             "pullback" => &[&["Matrix"], &["Vector"]],
             "dropRows" => &[&["Matrix"], &["Int", "Rational"]],
             "load" => &[&["String"]],
-            "snapshot" | "materialize" => &[&["Graph"]],
+            "snapshot" | "materialize" | "dataset" | "selectGraph" => &[&["Graph", "Module"]],
             "asserted" | "canonicalize" => &[&["Snapshot"]],
             "remove" | "add" => &[&["Snapshot"], &["Graph"]],
-            "match" | "watch" => &[&["Snapshot"], &["Pattern"]],
+            "match" => &[view, &["Pattern", "Relationship"]],
+            "subjects" => &[view, &["Pattern", "List"]],
+            "view" => &[&["Shape"], &["Path"]],
+            "edge" => &[&["IRI"]],
+            "transitive" | "closure" => &[&["Pattern", "Relationship"]],
+            "watch" => &[&["Snapshot"], &["Pattern"]],
             "atLeast" => &[&["Pattern"], &["Int"]],
             "advance" => &[&["Watch"], &["Snapshot"]],
             "cards" if pos.len() == 2 => &[&["Watch"], &["IRI"]],
@@ -1119,7 +1358,7 @@ impl Checker<'_> {
                     .push((site(m, n), "checkTypes needs the selected graph".into()));
                 &[view]
             }
-            "checkTypes" => &[&["Snapshot"], &["Pattern"]],
+            "checkTypes" => &[view, &["Pattern"]],
             "validate" | "conforms" => &[view, view],
             "equivalent"
                 if pos[2].kind() == Kind::Reference
@@ -1164,11 +1403,12 @@ impl Checker<'_> {
             }
             return;
         }
-        if expected == "Type" && actual == "IRI" {
+        if expected == "Type" && matches!(actual, "IRI" | "Record" | "Tuple") {
             // The annotation supplies a type context for this class or datatype IRI.
             return;
         }
         if actual == UNKNOWN
+            || (expected == "Record" && matches!(actual, "Module" | "Namespace" | "Function"))
             || expected == UNKNOWN
             || (actual == "Term" && expected != "Term")
             || actual == "Resource"

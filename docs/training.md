@@ -26,7 +26,8 @@ trained = fold(initial, 8, update).
 ```
 
 A parameter is a concrete finite Float32 or Float64 scalar or tensor,
-including keyed tensors. Combine parameters into nested nonempty lists.
+including keyed tensors. Combine parameters into nested nonempty lists or
+[named records](../examples/training/records.ebo).
 Only the values placed in this tree are trainable. A gradient must match
 its structure, precision, shapes and key sets. Permuted keys are realigned.
 Neither singleton broadcasting nor an implicit dtype change is legal.
@@ -102,6 +103,27 @@ training, or pass their independently verified revisions. The engine
 cannot infer future batches or mutable host data from a closure.
 Matching the digest detects accidental corruption. Trust in checkpoint
 origins and authorization remain host responsibilities.
+
+## Named parameters and serving
+
+The [Atlas model](../integration/atlas/neural/model.ebo) uses
+`(first: (weights: w1), second: (weights: w2))`. Every tensor and optimizer
+buffer keeps that path. Reorder the fields without changing their names
+and the tree still aligns. Renaming a field changes the contract. Tangents,
+gradients and checkpoints check the same structure. Keys on tensor axes
+remain distinct from parameter field names.
+
+Use `modelBundle(params, contract, provenance: data)` for inference.
+`modelInfo(bytes)` reads inert metadata. `restoreModel(template, contract, bytes)`
+checks the expected parameter names, layout, key order, contract and
+integrity before reconstructing parameters. The caller supplies the code.
+Use `moduleRevision(resource)` in a contract to pin the linked source closure.
+The host must decide which code, data and preprocessing it trusts.
+
+`ebo model export` writes an importable Ebo module to standard output.
+`ebo model inspect` prints JSON. A serving artifact carries neither
+optimizer state nor authority. For continued training use the optimizer
+checkpoint above. [Run the export and public consumer](../integration/atlas/README.md#export-and-use-the-public-api).
 
 ## Verification
 

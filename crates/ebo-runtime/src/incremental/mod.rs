@@ -160,14 +160,14 @@ impl Watch {
     pub fn advance(&self, view: Rc<View>) -> Result<Self> {
         let (facts, reused_delta) = view.watch_delta.from(&self.view, &view)?;
         let mut changes = Changes {
-            completeness_changed: self.view.complete != view.complete,
+            completeness_changed: self.view.changed_coverage(&view),
             ..Default::default()
         };
         let state = match &self.state {
             State::Positive(source) => {
                 let mut next = source.advance(view.clone(), &facts)?;
                 changes = std::mem::take(&mut next.changes);
-                changes.completeness_changed = self.view.complete != view.complete;
+                changes.completeness_changed = self.view.changed_coverage(&view);
                 State::Positive(next)
             }
             State::Policy(policy) => {
@@ -318,12 +318,7 @@ impl Watch {
     /// and negative proofs, including hidden groups and completeness contracts.
     pub fn verified_rows(&self) -> Result<Rows> {
         let v = &self.view;
-        let fresh = View::tracked(
-            v.data.clone(),
-            v.profile,
-            v.name.clone(),
-            v.complete.clone(),
-        )?;
+        let fresh = v.rebuilt(true)?;
         if !Delta::between(v, &fresh)?.is_empty() {
             return Err(err("support graph differs from clean saturation"));
         }

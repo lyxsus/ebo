@@ -2,6 +2,20 @@
 
 **Start with [review.ebo](review.ebo).** A reviewer wrote two papers. One of them covers both subjects of the submitted paper. How many works should the reviewer get credit for? [The Turtle fixture](review.ttl) makes the difference observable.
 
+Try [seven standalone programs](https://lyxsus.github.io/ebo/programs.html) or the
+[three-file checkout](shop/checkout.ebo). It opens a [team prelude](shop/prelude.ebo)
+that re-exports a [shipping function](shop/shipping.ebo). Run
+`ebo run --checked --offline --select result examples/shop/checkout.ebo`.
+The total is 5150 cents. Raising the pen quantity to four reduces it to 5100.
+Look up the imports in the [standard library](https://lyxsus.github.io/ebo/std.html).
+
+For an end-to-end application see [Atlas](../integration/atlas/README.md).
+Train and reload a reviewer ranker, inspect its feature evidence and step
+through seven revisions without network access. The guides to
+[packages](../docs/packages.md), [structures](../docs/structures.md),
+[graph paths](../docs/paths.md) and [keyed tensors](../docs/keyed-features.md)
+give shorter examples.
+
 From the repository root, run the review program, verify two datasets and inspect the syntax.
 
 ```sh
@@ -24,6 +38,60 @@ uv run --locked python -m unittest -v
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.ebo](data.ebo) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
+## Complete programs
+
+Each file contains its own data. Use `ebo run --checked --select result examples/programs/invoice.ebo` for a concise answer. Omit `--select result` for intermediate values and evidence. The last program uses the session host.
+
+- [restock.ebo](programs/restock.ebo) turns stock and reservations into a purchase order, priced in cents.
+- [invoice.ebo](programs/invoice.ebo) bills a bike rental with two equally priced trips and an optional credit.
+- [dispatch.ebo](programs/dispatch.ebo) joins skills and coverage, then removes busy technicians.
+- [outage.ebo](programs/outage.ebo) compares affected services before and after a dependency update.
+- [supplier.ebo](programs/supplier.ebo) filters on a delivery date and ranks offers with a declared freight estimate.
+- [calibrate.ebo](programs/calibrate.ebo) fits a sensor correction in uneven batches, exports parameters and reloads them for prediction.
+- [confirm.ebo](programs/confirm.ebo) requests a quantity and confirms the available order. Start with `ebo session start examples/programs/confirm.ebo result sample first.json` and follow the [session guide](../docs/sessions.md).
+
+### A checkout in three files
+
+Put these files next to one another and run `ebo run --checked --select result checkout.ebo`.
+
+- [shipping.ebo](shop/shipping.ebo) exports the delivery function and keeps the threshold private.
+- [prelude.ebo](shop/prelude.ebo) re-exports delivery and two functions from the [standard library](https://lyxsus.github.io/ebo/std.html).
+- [checkout.ebo](shop/checkout.ebo) opens the prelude and prices a two-line order.
+
+## Packages and lexical scopes
+- [package.ebo](scopes/package.ebo) sets the project root and selects explicit name resolution.
+- [metrics.ebo](scopes/metrics.ebo) keeps the helper that squares a value private.
+- [prelude.ebo](scopes/prelude.ebo) exports a flat API and a nested API from the same declarations.
+- [main.ebo](scopes/main.ebo) computes 14 through both APIs even though the caller defines its own square.
+- [explicit.ebo](scopes/explicit.ebo) imports exactly three declarations to compute the sum of squares.
+- [products.ebo](scopes/products.ebo) projects a record, unpacks named arguments and captures a private scale.
+- [people.ebo](scopes/people.ebo) combines a static dataset with a query API. The two graph-valued bindings add no assertions.
+- [facets.ebo](scopes/facets.ebo) runs the same query inside and outside its defining resource.
+
+## Graph-bound values and binary relationships
+- [people.ebo](paths/people.ebo) keeps each employer paired with its own city through nested projections.
+- [relations.ebo](paths/relations.ebo) defines a reusable relationship library with a recursive shape.
+- [hierarchy.ebo](paths/hierarchy.ebo) applies a relationship three ways and checks a two-step path against an explicit join.
+- [open.ebo](paths/open.ebo) keeps an OWL existence proof separate from a named witness.
+
+## Graph features and keyed tensors
+- [strict.ebo](features/strict.ebo) aligns observed features and an incidence matrix by RDF identity.
+- [optional.ebo](features/optional.ebo) keeps observed zero and proven absence separate.
+- [columns.ebo](features/columns.ebo) defines public columns with a private helper and a keyed reduction.
+- [computed.ebo](features/computed.ebo) applies public functions to each researcher while retaining the driving keys.
+- [resume.ebo](features/resume.ebo) suspends on one unknown cell and keeps a local projection available.
+
+## Feature updates and gradients
+- [gradients.ebo](features/gradients.ebo) sums contributions from repeated category selections into one parameter slot.
+- [edits.ebo](features/edits.ebo) refreshes a local observation and recomputes its global normalization.
+
+## Callable public interfaces
+- [capabilities.ebo](scopes/capabilities.ebo) Check a function, a captured namespace and a projection against the same transform contract.
+
+## Capabilities and numerical evidence
+- [laws.ebo](scopes/laws.ebo) Check a broken codec and a wrong derivative against finite observations.
+- [records.ebo](training/records.ebo) Differentiate a nested parameter record through forward, reverse and higher derivatives.
+
 ## Learning and numerical computing
 - [Resumable evaluation](training/session.ebo) asks for a tensor and a label in two separate requests.
 - [Deterministic relations and keyed tensors](training/keys.ebo) aligns permuted features and keeps a keyed initialization stable when Ada arrives.
@@ -32,6 +100,10 @@ Each example stands alone except for explicit dependencies. Several use the same
 - [Higher-order differentiation](training/higher.ebo) keeps a zero-valued adapter branch whose mixed derivative is nonzero.
 - [Training and checkpointed optimizers](training/fit.ebo) checks held-out loss and byte equality after a four-step restart.
 - [LoRA and quantized training](training/adapters.ebo) compares a checkpointed Int4 adapter with a floating shadow trained through a quantizer.
+- [Packed affine weights](training/affine.ebo) walks through group-64 nibble order, a pullback and a low-rank update.
+- [Chunked training](training/batched.ebo) computes a gradient, Hessian action and one meta-gradient on uneven batches.
+- [Meta-learning controller](training/meta-controller.ebo) differentiates through adaptation on support rows and scores held-out query rows with a [bounded tape](../docs/higher.md#controller-example).
+- [Online learning](training/resident.ebo) trains an adapter on three replies in a [resident evaluator](../docs/sessions.md#resident-execution).
 - [A causal Transformer](training/causal.ebo) trains query and output adapters through a masked attention block.
 
 ## Binary values
@@ -87,7 +159,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 - [Overview](names/overview.ebo) imports [people](names/people.ebo) and passes an algebra as a function argument. Use `link` to inspect it. Use `run` to evaluate `math::norm` and `math::add`.
 - [Templates](names/templates.ebo) uses a computed vocabulary and a dynamic key. [Shadowing](names/shadow.ebo) distinguishes a parameter, the default IRI and a re-export.
 - [Collisions](names/collisions.ebo) preserves source paths for a unique binding and exposes an ambiguity. [Instances](names/instances.ebo) distinguishes sharing a module from creating a fresh dataset.
-- [Cycle A](names/cycle-a.ebo) and [cycle B](names/cycle-b.ebo) distinguish a grounded export, an unresolved forwarding loop and a strict cycle.
+- [Cycle A](names/cycle-a.ebo) and [cycle B](names/cycle-b.ebo) distinguish a grounded export from a strict initialization cycle.
 - [Traversal](names/traversal.ebo) keeps multi-valued properties in a graph pattern. Whether qualification should support paths is open.
 
 ### Queries
@@ -193,4 +265,4 @@ with ordinary Ebo queries.
 
 [GPT-2](transformers/gpt2.ebo) and [Qwen3](transformers/qwen3.ebo) use the
 [native CLI or Python runner](../docs/transformers.md) and local SafeTensors checkpoints. [Greedy decoding](transformers/greedy.ebo) includes a complete Ebo generation loop and needs no checkpoint.
-The KV cache examples cover [GPT-2](transformers/gpt2-cached.ebo) and [Qwen3](transformers/qwen3-cached.ebo). The packed projections use [INT8 GPT-2](transformers/gpt2-int8.ebo) and [INT8 Qwen3](transformers/qwen3-int8.ebo).
+The KV cache examples cover [GPT-2](transformers/gpt2-cached.ebo) and [Qwen3](transformers/qwen3-cached.ebo). The packed projections use [INT8 GPT-2](transformers/gpt2-int8.ebo) and [INT8 Qwen3](transformers/qwen3-int8.ebo). [Four-bit Qwen3](transformers/qwen3-affine.ebo) reads [group-64 affine](../docs/affine.md) embeddings, projections and vocabulary weights from an existing checkpoint. [Adapter feedback](transformers/adapter-feedback.ebo) reuses a frozen prefix to take a final-layer gradient step after receiving a label.

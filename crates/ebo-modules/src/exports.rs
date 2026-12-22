@@ -1,10 +1,10 @@
-use crate::{BindingId, KindOfBinding, ModuleId, Program, Result, string};
+use crate::{BindingId, KindOfBinding, ModuleId, Program, Result, Target, string};
 use ebo_core::Iri;
 use ebo_syntax::{Kind, Node};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// One grounded definition after following positive aliases. Identical static
-/// RDF terms coalesce, while their separate declarations remain inspectable.
+/// One grounded definition after following positive aliases. In the legacy
+/// profile equal static IRIs coalesce. Explicit modules use declaration identity.
 #[derive(Clone, Debug)]
 pub struct Candidate {
     pub binding: BindingId,
@@ -19,12 +19,14 @@ impl Program {
         let mut forward = vec![Vec::new(); self.modules.len()];
         let mut queue = VecDeque::new();
         for (module, m) in self.modules.iter_mut().enumerate() {
-            for (name, &id) in &m.locals {
-                queue.push_back((module, name.clone(), id));
+            for (name, ids) in &m.exports {
+                for &id in ids {
+                    queue.push_back((module, name.clone(), id));
+                }
             }
             let mut keep = Vec::new();
             for node in std::mem::take(&mut m.statements) {
-                if !is_reexport(&node) {
+                if m.explicit() || !is_reexport(&node) {
                     keep.push(node);
                     continue;
                 }
@@ -70,6 +72,7 @@ impl Program {
             }
         }
 
+        self.resolve_openings()?;
         let mut paths = Vec::new();
         for id in 0..self.bindings.len() {
             let binding = self.binding(id);
@@ -83,7 +86,9 @@ impl Program {
                     }
                     self.aliases.insert(id, targets);
                 }
-                KindOfBinding::Value if binding.annotation().is_none() => {
+                KindOfBinding::Value
+                    if binding.annotation().is_none() && !self.module(owner).explicit() =>
+                {
                     let mut body = binding.body().unwrap();
                     while body.kind() == Kind::Group {
                         body = body.first_child().unwrap();
@@ -120,10 +125,12 @@ impl Program {
         }
         // Check the static part of a selector without invoking the call.
         for (owner, module) in self.modules.iter().enumerate() {
+            if module.explicit() {
+                self.check_selectors(owner)?;
+                continue;
+            }
             for reference in module
-                .parse
-                .root()
-                .descendants()
+                .nodes()
                 .filter(|n| matches!(n.kind(), Kind::Reference | Kind::Lookup))
             {
                 let token = reference.first_token().unwrap();
@@ -159,7 +166,7 @@ impl Program {
         Ok(Some(ids))
     }
 
-    fn missing(
+    pub(crate) fn missing(
         &self,
         owner: ModuleId,
         use_site: &Node,
@@ -219,9 +226,21 @@ impl Program {
 
     pub fn candidates(&self, module: ModuleId, name: &str) -> Vec<Candidate> {
         let mut known = BTreeMap::new();
+        let explicit = self.module(module).explicit();
+        let mut identities = Vec::new();
         let mut candidates: Vec<Candidate> = Vec::new();
         for origin in self.module(module).declarations(name) {
-            for id in self.terminals(origin) {
+            for leaf in self.terminals(origin) {
+                let identity = if explicit {
+                    self.declaration_target(leaf)
+                        .unwrap_or(Target::Declaration(leaf))
+                } else {
+                    Target::Declaration(leaf)
+                };
+                let id = match identity {
+                    Target::Declaration(id) | Target::Vocabulary(id) => id,
+                    _ => leaf,
+                };
                 let b = self.binding(id);
                 let m = self.module(b.owner);
                 let iri = b
@@ -239,7 +258,18 @@ impl Program {
                     })
                     .and_then(|n| m.vocabularies.resolve(&n).ok())
                     .map(|v| v.value);
-                let key = (iri.clone(), iri.is_none().then_some(id));
+                let key = if explicit {
+                    let index = identities
+                        .iter()
+                        .position(|existing| existing == &identity)
+                        .unwrap_or_else(|| {
+                            identities.push(identity);
+                            identities.len() - 1
+                        });
+                    (None, Some(index))
+                } else {
+                    (iri.clone(), iri.is_none().then_some(id))
+                };
                 let index = *known.entry(key).or_insert_with(|| {
                     candidates.push(Candidate {
                         binding: id,
@@ -248,7 +278,7 @@ impl Program {
                     });
                     candidates.len() - 1
                 });
-                candidates[index].origins.extend([origin, id]);
+                candidates[index].origins.extend([origin, leaf, id]);
             }
         }
         candidates
@@ -262,14 +292,6 @@ fn is_reexport(node: &Node) -> bool {
         })
 }
 
-fn shadowed(node: &Node, name: &str) -> bool {
-    node.ancestors().any(|scope| match scope.kind() {
-        Kind::Definition => scope
-            .children()
-            .filter(|n| n.kind() == Kind::Parameters)
-            .flat_map(|p| p.children())
-            .any(|n| n.first_token().unwrap().text() == name),
-        Kind::Lambda => scope.first_token().unwrap().text() == name,
-        _ => false,
-    })
+pub(crate) fn shadowed(node: &Node, name: &str) -> bool {
+    super::scope::parameter(node, name).is_some()
 }

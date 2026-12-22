@@ -59,6 +59,9 @@ struct Array {
 }
 impl Array {
     fn read(x: &Value) -> Result<Self> {
+        #[cfg(feature = "decoder-profile")]
+        let _read = crate::decoder_profile::span("read", 0);
+
         let Value::Dense(t) = x else {
             return Err("expected a floating point tensor".into());
         };
@@ -212,17 +215,21 @@ fn offset(mut idx: usize, out: &[usize], input: &[usize]) -> usize {
 #[cfg(target_os = "macos")]
 use crate::neural::device::dense;
 #[cfg(not(target_os = "macos"))]
-fn dense(_: &[f32], _: &[f32], _: &mut [f32], _: usize, _: bool) -> Result<()> {
+fn dense(_: &[f32], _: &[f32], _: &mut [f32], _: usize, _: bool) -> Result<usize> {
     Err("Metal requires macOS".into())
 }
 impl Engine<'_> {
     pub fn enable_dense_metal(&mut self) -> Result<()> {
         dense(&[1.], &[1.], &mut [0.], 1, false)?;
         self.dense_metal = true;
+        self.kernels.enable_metal();
         Ok(())
     }
 }
 fn matmul(a: &Array, b: &Array, metal: bool) -> Result<Array> {
+    #[cfg(feature = "decoder-profile")]
+    let _matmul = crate::decoder_profile::span("matmul", 0);
+
     let [aa @ .., m, k] = a.shape.as_slice() else {
         return Err("matrix product needs rank >= 2".into());
     };
@@ -547,14 +554,7 @@ impl Engine<'_> {
     ) -> ebo_modules::Result<Value> {
         if name == "softmax" && args.positional[0].kind() == ebo_syntax::Kind::Call {
             let (head, inner) = self.arguments(env, &args.positional[0])?;
-            if head.kind() == ebo_syntax::Kind::Reference
-                && head.text() == "causalMask"
-                && !env.locals.contains_key("causalMask")
-                && !self
-                    .program
-                    .module(self.module_of(env.instance))
-                    .locals
-                    .contains_key("causalMask")
+            if self.native_name(env, &head).as_deref() == Some("causalMask")
                 && inner.named.is_empty()
                 && inner.positional.len() == 1
             {
@@ -668,6 +668,9 @@ impl Engine<'_> {
                 named: Default::default(),
             };
             for i in 0..count {
+                if let (Some(trace), Value::Dense(t)) = (&mut self.fold_trace, &acc) {
+                    trace.push(t.clone());
+                }
                 let item = if dataset {
                     let Value::List(values) = &xs[0] else {
                         unreachable!()
@@ -687,6 +690,9 @@ impl Engine<'_> {
 // x @ transpose(w, 0, 1) occurs in every Qwen projection. Decode a single
 // contiguous weight row at a time, retaining the same accumulation order.
 fn project(input: &Value, w: &Tensor, metal: bool) -> Result<Value> {
+    #[cfg(feature = "decoder-profile")]
+    let _project = crate::decoder_profile::span("project", 0);
+
     let x = Array::read(input)?;
     let [n, k] = w.shape() else {
         return Err("expected matrix".into());
@@ -733,16 +739,7 @@ impl Engine<'_> {
         left: &Value,
     ) -> ebo_modules::Result<Option<Value>> {
         let (head, args) = self.arguments(env, site)?;
-        if head.kind() != ebo_syntax::Kind::Reference
-            || head.text() != "transpose"
-            || env.locals.contains_key("transpose")
-            || self
-                .program
-                .module(self.module_of(env.instance))
-                .locals
-                .contains_key("transpose")
-            || !args.named.is_empty()
-        {
+        if self.native_name(env, &head).as_deref() != Some("transpose") || !args.named.is_empty() {
             return Ok(None);
         }
         let [weight, i, j] = args.positional.as_slice() else {
@@ -801,6 +798,9 @@ impl Engine<'_> {
 }
 impl KvCache {
     fn evaluate(&mut self, xs: &[Value], metal: bool, rows: usize) -> Result<Value> {
+        #[cfg(feature = "decoder-profile")]
+        let _kv = crate::decoder_profile::span("kv", 0);
+
         let index = integer(&xs[3])?;
         let q = Array::read(&xs[0])?;
         let k = Array::read(&xs[1])?;
@@ -1010,6 +1010,9 @@ pub fn quantize_rows(weight: &Tensor, transpose: bool) -> Result<(Tensor, Tensor
     ))
 }
 fn int8_linear(mut x: Array, w: &Tensor, s: Array) -> Result<Value> {
+    #[cfg(feature = "decoder-profile")]
+    let _int8 = crate::decoder_profile::span("int8", 0);
+
     let &[out, k] = w.shape() else {
         return Err("expected int8 matrix".into());
     };
@@ -1155,6 +1158,9 @@ impl Engine<'_> {
     }
 }
 fn biased(xs: &[Value], metal: bool) -> Result<Value> {
+    #[cfg(feature = "decoder-profile")]
+    let _bias = crate::decoder_profile::span("bias", 0);
+
     let mut a = matmul(&Array::read(&xs[1])?, &Array::read(&xs[2])?, metal)?;
     let bias = Array::read(&xs[0])?;
     for row in a.data.chunks_mut(bias.data.len()) {

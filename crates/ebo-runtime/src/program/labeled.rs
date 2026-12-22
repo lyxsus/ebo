@@ -15,6 +15,7 @@ pub type Axes = Vec<Option<Rc<Axis>>>;
 #[derive(Clone)]
 pub struct Labeled {
     data: Tensor,
+    pub(super) features: Option<Rc<super::features::Cells>>,
     physical: Axes,
     axes: Axes,
 }
@@ -30,6 +31,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
 
 pub(super) fn axis(v: &Value) -> Result<Rc<Axis>> {
     let keys = match v {
+        Value::Traversal(path) => return path.axis(),
         Value::Axis(a) => {
             a.keys().iter().try_for_each(ordered::stable)?;
             return Ok(a.clone());
@@ -79,11 +81,12 @@ pub(super) fn wrap(t: Tensor, axes: Axes) -> Result<Value> {
     }
     Ok(Value::Labeled(Rc::new(Labeled {
         data: t,
+        features: None,
         physical: axes.clone(),
         axes,
     })))
 }
-fn slot(a: &Axis, k: &Value) -> Result<usize> {
+pub(super) fn slot(a: &Axis, k: &Value) -> Result<usize> {
     let key = k.as_ground().ok_or("expected an RDF axis key")?;
     a.keys()
         .iter()
@@ -113,6 +116,10 @@ pub(super) fn canonical(axis: &Option<Rc<Axis>>) -> Result<Option<Rc<Axis>>> {
 }
 
 impl Labeled {
+    /// Borrow the physical row layout for bounded slicing before permutation.
+    pub(super) fn storage(&self) -> (&Tensor, &Axes) {
+        (&self.data, &self.physical)
+    }
     pub fn axes(&self) -> &Axes {
         &self.axes
     }
@@ -164,6 +171,7 @@ impl Labeled {
         }
         let out = Self {
             data: t,
+            features: None,
             physical: self.physical[1..].to_vec(),
             axes: self.axes[1..].to_vec(),
         };
@@ -197,6 +205,7 @@ impl Labeled {
         keys.permutation(&old.for_keys(keys.keys().to_vec()).map_err(|e| e.message)?)
             .map_err(|e| e.message)?;
         let mut out = self.clone();
+        out.features = None;
         out.physical[0] = Some(Rc::new(next));
         out.axes[0] = canonical(&out.physical[0])?;
         out.data = Tensor::concat(&[&self.data, &rows])?;
@@ -325,6 +334,8 @@ fn apply(name: &str, xs: &[Value]) -> Result<Value> {
             }
             wrap(t.clone(), axes)
         }
+        ("axesOf", [Value::Mapped(a, _)]) => Ok(Value::List(vec![Value::Axis(a.clone())])),
+        ("axesOf", [Value::Cells(x)]) => Ok(x.axis_values()),
         ("axesOf", [Value::Labeled(x)]) => Ok(x.axis_values()),
         ("axesOf", [Value::Dense(t)]) => Ok(Value::List(
             t.shape()

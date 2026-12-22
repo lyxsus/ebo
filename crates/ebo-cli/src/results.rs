@@ -118,6 +118,26 @@ pub(crate) fn watch(w: &ebo_runtime::incremental::Watch) -> Json {
         "reusedFacts":w.view().reused_facts(),"directSupports":w.view().supports().unwrap().len()})
 }
 
+fn path_report(path: &ebo_runtime::program::traversal::Traversal) -> Json {
+    let mut report = json!({
+        "kind":if path.explain{"pathEvidence"}else if path.operation.is_some(){"obligation"}else if path.projection.is_some(){"projection"}else{"path"},
+        "label":path.label,"snapshot":path.view.identity(),"graph":path.view.name.to_string(),"infer":path.view.profile.name(),
+        "min":path.bounds.min,"max":path.bounds.max,"status":path.status(),"complete":path.complete(),
+        "exists":path.exists(),"valid":path.valid(),"operation":path.operation,
+        "keys":path.keys.keys().map(Ground::text).collect::<Vec<_>>(),
+        "values":path.known().iter().map(json_value).collect::<Vec<_>>(),
+        "witness_count":path.witness_count(),
+        "obligations":path.obligations.iter().map(|(k,reasons)|(k.name(),reasons)).collect::<BTreeMap<_,_>>(),
+    });
+    if path.explain {
+        report["coverage"] = path.view.coverage();
+        report["witnesses"] = Json::Array(path.keys.values().map(|p| json!(evidence(p))).collect());
+        report["existence_evidence"] = Json::Array(path.existential.iter().map(trace).collect());
+        report["checks"] = Json::Array(path.checks.iter().map(type_check).collect());
+    }
+    report
+}
+
 pub(crate) fn json_value(value: &Value) -> Json {
     match value {
         Value::Iri(i) => json!(i.as_str()),
@@ -125,6 +145,15 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Vocabulary(i) => json!({"kind":"vocabulary","base":i.as_str()}),
         Value::String(s) => json!(s),
         Value::Stream(s) => json!({"kind":"stream","profile":"ebo-stream/1","id":s.id()}),
+        Value::Mapped(a, values) => {
+            json!({"kind":"keyedMap","axis":tensor::axis(a),"values":values.iter().map(json_value).collect::<Vec<_>>()})
+        }
+        Value::Cells(c) => {
+            let cells=c.entries().take(64).map(|(status,x,reason)|json!({"status":status,"value":x.map(json_value),"reason":reason})).collect::<Vec<_>>();
+            json!({"kind":"cells","axes":json_value(&c.axis_values()),"snapshot":c.snapshot(),
+                "dtype":c.dtype().map(|d|d.to_string()),"shape":c.shape(),"cells":cells,
+                "truncated":c.shape().iter().product::<usize>()>64})
+        }
         Value::Labeled(t) => {
             let mut view = t.positional().expect("validated axes").preview(16);
             view["axes"] = json_value(&t.axis_values());
@@ -192,6 +221,19 @@ pub(crate) fn json_value(value: &Value) -> Json {
         | Value::Rule(_)
         | Value::Calculation { .. } => exact::json_exact(value),
         Value::List(v) => Json::Array(v.iter().map(json_value).collect()),
+        Value::Tuple(v) => {
+            json!({"kind":"tuple","items":v.iter().map(json_value).collect::<Vec<_>>()})
+        }
+        Value::Record(v) => {
+            Json::Object(v.iter().map(|(k, x)| (k.clone(), json_value(x))).collect())
+        }
+        Value::Native(ebo_modules::standard::Native::Declaration(n)) => {
+            json!({"kind":value.kind(),"name":n})
+        }
+        Value::Native(ebo_modules::standard::Native::Namespace(n)) | Value::ResourceRoot(_, n) => {
+            json!({"kind":"namespace","name":n})
+        }
+        Value::Projection(_, keys) => json!({"kind":"projection","members":keys}),
         Value::Function(i, id) => json!({"kind":"function","instance":i,"binding":id}),
         Value::Module(i) => json!({"kind":"module","instance":i}),
         Value::Namespace(v) => json!({"kind":"namespace","sources":v.len()}),
@@ -213,6 +255,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::RulePlan(d) => d.report(),
         Value::VerifiedCode(c) => c.receipt(),
         Value::Syntax(s) => s.report(),
+        Value::ResourceSyntax(s) => s.report(),
         Value::Clause(c) => c.report(),
         Value::Theory(t) => t.report(),
         Value::Derivation(d) => d.report(),
@@ -231,8 +274,16 @@ pub(crate) fn json_value(value: &Value) -> Json {
         }
         Value::Snapshot(v) => {
             json!({"kind":"snapshot","source":v.data.source,"graph":v.name.to_string(),
-            "infer":v.profile.name(),"canonical":v.is_canonical(),"triples":v.facts().len(),"complete":v.complete.iter().map(|i|i.as_str()).collect::<Vec<_>>()})
+            "infer":v.profile.name(),"canonical":v.is_canonical(),"triples":v.facts().len(),"coverage":v.coverage(),"complete":v.complete.iter().map(|i|i.as_str()).collect::<Vec<_>>()})
         }
+        Value::Shape(s) => {
+            json!({"kind":"shape","fields":s.fields().map(|(name,iri,b)|json!({"name":name,"predicate":iri.as_str(),"min":b.min,"max":b.max})).collect::<Vec<_>>()})
+        }
+        Value::Relationship(rel) => {
+            json!({"kind":"relationship","label":rel.label,"axes":rel.axes.each_ref().map(|a|a.as_ref().map(ToString::to_string)),
+            "predicates":rel.predicates.iter().map(|p|p.as_str()).collect::<Vec<_>>()})
+        }
+        Value::Traversal(path) => path_report(path),
         Value::Pattern(plan) => json!({"kind":"pattern","columns":plan.columns}),
         Value::Type(t) => json!({"kind":"type","expression":t.to_string()}),
         Value::Check(c) => type_check(c),
@@ -746,7 +797,8 @@ fn incomplete(value: &Value) -> bool {
         Value::Watch(w) => w.incomplete(),
         Value::Rows(r) => r.rejected.values().any(Reason::incomplete),
         Value::Explanation { rows, key, .. } => rows.reason(key).is_some_and(Reason::incomplete),
-        Value::List(v) => v.iter().any(incomplete),
+        Value::Record(fields) => fields.values().any(incomplete),
+        Value::List(v) | Value::Tuple(v) => v.iter().any(incomplete),
         _ => false,
     }
 }
@@ -757,7 +809,8 @@ fn unproven(v: &Value) -> bool {
         Value::Watch(w) => w.unproven(),
         Value::Rows(r) => !r.unproven().is_empty(),
         Value::Explanation { rows, .. } => !rows.unproven().is_empty(),
-        Value::List(vs) => vs.iter().any(unproven),
+        Value::Record(fields) => fields.values().any(unproven),
+        Value::List(vs) | Value::Tuple(vs) => vs.iter().any(unproven),
         _ => false,
     }
 }
@@ -796,6 +849,17 @@ pub fn emit(
         }
         if let Some(receipts) = receipts {
             for r in receipts {
+                if r["kind"] == "tensorKernels" {
+                    writeln!(text,"  AD and adapter products · CPU {} · Metal {} · packed {} · peak tape cells {} · chunks {}",
+                        r["cpuProducts"],r["metalProducts"],r["packedProducts"],r["peakTapeCells"], r["chunks"]).unwrap();
+                    if let Some(bytes) = r["peakMetalScratchBytes"].as_u64().filter(|n| *n > 0) {
+                        writeln!(text, "    peak temporary Metal buffers · {bytes} bytes").unwrap();
+                    }
+                    if let Some(reason) = r["fallback"].as_str() {
+                        writeln!(text, "    fallback · {reason}").unwrap();
+                    }
+                    continue;
+                }
                 writeln!(
                     text,
                     "  {} · {} · {} · max error {}",

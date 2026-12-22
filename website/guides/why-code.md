@@ -68,6 +68,6 @@ Both answer a request for a name. A vocabulary can construct an identifier. A mo
 
 Silently resolving a collision by import order would make reordering dependencies change meaning. Identical terms can keep multiple origins. Different terms remain candidates until you disambiguate. Registering exports before following references lets a grounded [cycle](playground.html#names/cycle-a.ebo) resolve. An ungrounded cycle still has no value to supply.
 
-## Why does a property lookup need a pattern?
+## Why bind the graph before following a property?
 
-A module export can be unique. An employer relationship can have zero, one or many values depending on the graph, revision and inference rules. Treating `bo::employer` as a scalar would need an implicit graph and a policy for choosing among results. A [traversal pattern](playground.html#names/traversal.ebo) states the question explicitly and keeps the possibility of multiple answers.
+A module export can be unique. An employer relationship can have zero, one or many values depending on the graph, revision and inference rules. Treating `bo::employer` as a scalar would need an implicit graph and a policy for choosing among results. Write `self[::bo]::employer` to follow the property in the defining resource. The result is a [graph path](paths.html) that retains its revision, endpoints and evidence. Use `unique` when you require one value or a [pattern](playground.html#names/traversal.ebo) to match several properties together.

@@ -88,12 +88,85 @@ impl Checker<'_> {
         let ty = self.annotation(owner, ann, parameters);
         let expected = self.declared(owner, ann, parameters);
         let actual = self.kind(caller, expr, args);
+        if ty.kind() == Kind::Tuple
+            && let Some(items) = self.static_tuple(caller, expr)
+        {
+            if items.len() != ty.children().count() {
+                return self.diagnostic(
+                    caller,
+                    expr,
+                    "T001",
+                    format!(
+                        "{name} needs {} tuple entries, got {}",
+                        ty.children().count(),
+                        items.len()
+                    ),
+                );
+            }
+            for (i, (item, (m, v))) in ty.children().zip(items).enumerate() {
+                if let Some(expected) = self.primitive(owner, &item, parameters) {
+                    let actual = self.kind(m, &v, args);
+                    self.compare_kinds(m, &v, actual, expected, &format!("{name}[{i}]"))
+                }
+            }
+            return;
+        }
+        if let Some(required) = self.record_fields(owner, &ty)
+            && let Some(fields) = self.record_fields(caller, expr)
+        {
+            self.compare_fields(required, fields, caller, expr, name, 0);
+            return;
+        }
+        if let Some(contract @ (Type::Product(_) | Type::Arrow(..) | Type::Both(..))) =
+            crate::capability::simple_type(self.program, owner, &ty, &mut 96)
+            && let Ok(receiver) = self.program.resolve_expr(caller, expr)
+            && matches!(
+                receiver,
+                ebo_modules::Target::Module(_)
+                    | ebo_modules::Target::Record(..)
+                    | ebo_modules::Target::Projection(..)
+                    | ebo_modules::Target::Declaration(_)
+            )
+        {
+            self.check_members(caller, expr, receiver, &contract, name);
+            if matches!(contract, Type::Product(_) | Type::Arrow(..)) {
+                return;
+            }
+        }
         let (m, n) = if argument {
             (caller, expr)
         } else {
             (owner, &ty)
         };
         if let Some(dtype) = self.dense_type(owner, &ty, parameters) {
+            if matches!(actual, "Relationship" | "Pattern") && dtype.to_string() != "Bool" {
+                return self.diagnostic(
+                    m,
+                    n,
+                    "T001",
+                    "relationship incidence requires Bool cells".into(),
+                );
+            }
+            if matches!(actual, "Relationship" | "Pattern" | "FeatureCells")
+                && ty.children().count() != 3
+            {
+                return self.diagnostic(
+                    m,
+                    n,
+                    "T001",
+                    "feature and incidence tensors require two keyed axes".into(),
+                );
+            }
+            if crate::program::features::optional(&ty)
+                && matches!(actual, "List" | "Int" | "String" | "Bool")
+            {
+                return self.diagnostic(
+                    m,
+                    n,
+                    "T001",
+                    "optional cells require a graph projection or a keyed feature table".into(),
+                );
+            }
             match crate::program::binary::static_tensor(dtype, &ty, expr) {
                 Some(Ok(_)) => (),
                 Some(Err(message)) => self.diagnostic(m, n, "T001", format!("{name}: {message}")),

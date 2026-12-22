@@ -97,6 +97,21 @@ function fields(values){
   $("fields").replaceChildren();
   for(const [k,v] of Object.entries(values))$("fields").append(element("dt",k),element("dd",v));
 }
+// All presentation values, including labels and graph literals, go to
+// textContent. Fields are matched by their full logical key, never rank.
+function fieldText(v){
+  if(v==null)return "—";
+  if(Array.isArray(v))return v.map(fieldText).join(", ")||"—";
+  if(v.kind==="path"&&Array.isArray(v.keys)){
+    if(!v.complete&&!v.keys.length)return "Unresolved";
+    return fieldText(v.keys)+(v.complete?"":" (partial)");
+  }
+  if(typeof v==="object")return Object.entries(v).map(([k,x])=>fieldText(x)).join(" · ");
+  if(typeof v==="string"&&v.startsWith('"')&&v.endsWith('"')){
+    try{return JSON.parse(v)}catch{return v}
+  }
+  return typeof v==="string"&&/^(https?:|urn:)/.test(v)?display([v]):String(v);
+}
 function draw(){
   const f=frames[cursor],{render,state,handles}=f.display,items=render.items;
   const rows=$("rows"),d=f.changes||{},e=f.event;
@@ -105,6 +120,9 @@ function draw(){
   $("previous").disabled=cursor===0;$("next").disabled=cursor===frames.length-1;
   const revision=data.revisions?.[f.sequence]||f;
   const rejected=revision.rejected||[];
+  const profiles=new Map((revision.details||[]).map(d=>[key(d.key),d.fields]));
+  if(revision.title)$("title").textContent=revision.title;
+  if(revision.caption)$("intro").textContent=revision.caption;
   const present=new Set([...items,...rejected].map(i=>key(i.key)));
   const visible=k=>present.has(k);
   if(!visible(selected))manual=false;
@@ -124,7 +142,13 @@ function draw(){
   $("label").textContent=f.verified?"Verified against fresh render":"View";
   const total=items.reduce((s,i)=>s+i.witnesses,0);
   $("count").textContent=items.length+(items.length===1?" row":" rows")+" · "+total+(total===1?" witness":" witnesses")+" · "+Object.keys(state.pending).length+" pending";
-  $("rank").textContent=render.ranking;
+  if(revision.pairs){
+    const count=revision.pairs.keys.length;
+    $("count").textContent=items.length+" eligible · "+count+" pairs · "+revision.pairs.witness_count+" topic witnesses";
+  }
+  const winners=revision.leaders;
+  $("rank").textContent=!winners?render.ranking:!winners.length?"No eligible candidate":
+    (winners.length>1?"Tied for first · ":"Highest score · ")+winners.map(x=>display([x])).join(" and ");
   const plan=revision.maintenance;
   $("work").textContent=!plan?"":plan.fallback?"Fresh evaluation · "+plan.fallback:
     plan.strategy==="partitioned"?"Groups updated "+plan.evaluated+" · Reused "+plan.reused:"Incremental matches";
@@ -132,6 +156,10 @@ function draw(){
     const work=revision.rankWork;
     $("work").textContent+=($("work").textContent?" · ":"")+"Rows scored "+work.evaluated+" · Reused "+work.reused;
     if(data.device&&!work.evaluated)$("work").textContent+=" · No device call";
+  }
+  if(revision.execution){
+    $("work").textContent=revision.execution.reused?"Scores reused · Evidence checked again":"Scores recomputed";
+    if(revision.directVerified)$("work").textContent+=" · Matches direct evaluation";
   }
   const batch=data.device?.[revision.deviceBatch];
   $("batch").hidden=!batch;
@@ -150,7 +178,13 @@ function draw(){
     b.dataset.row=id;b.title=i.key.join(" / ");
     b.setAttribute("aria-pressed",id===selected);
     const note=i.score==null?i.witnesses+(i.witnesses===1?" witness":" witnesses"):"Score "+i.score;
-    b.replaceChildren(element("span",i.rank),element("b",display(i.key)),element("small",note));
+    const profile=profiles.get(id);
+    const name=element("b",profile?.name??display(i.key));
+    if(profile?.employers){
+      const affiliation=element("small",fieldText(profile.employers));
+      name.append(document.createElement("br"),affiliation);
+    }
+    b.replaceChildren(element("span",i.rank),name,element("small",profile&&i.score!=null?i.score.toFixed(6):note));
     b.onclick=()=>{selected=id;manual=true;draw()};rows.append(b);
   }
   $("rejected").hidden=!rejected.length;
@@ -175,6 +209,16 @@ function draw(){
   $("selected").textContent=inspected?display(inspected.key):"Choose a row";
   $("decision").textContent=blocked?blocked.reason:"";
   const info=inspected?{"Logical key":inspected.key.join(" / ")}:{};
+  const profile=profiles.get(selected);
+  if(profile){
+    $("selected").textContent=profile.name??display(item.key);
+    for(const [label,v] of Object.entries(profile)){
+      if(label==="key"||label==="name"||label.endsWith("Proof"))continue;
+      const title=label[0].toUpperCase()+label.slice(1).replace(/[A-Z]/g,c=>" "+c.toLowerCase());
+      info[title]=fieldText(v);
+    }
+    if(item.score!=null)info["Score"]=item.score;
+  }
   if(item){
     info["View handle"]=handles.find(h=>key(h.key)===selected)?.handle;
     const input=revision.rankerInput;
@@ -206,8 +250,9 @@ function draw(){
   }
   for(const id of proof?.evidence||[])facts.add(display([id]));
   $("facts").replaceChildren(...Array.from(facts,v=>element("span",v)));
-  $("proof").hidden=!proof;$("witness").textContent=pretty(proof||[]);
-  $("event").textContent=pretty({step:cursor+1,revision:render.base,sequence:f.sequence,state,event:e,changes:d,maintenance:plan,rankWork:revision.rankWork,reasonChanged:revision.reasonChanged,inspected});
+  $("proof").hidden=!proof&&!profile;
+  $("witness").textContent=pretty(profile?{eligibility:proof,details:profile,policyRevision:revision.policyRevision}:proof||[]);
+  $("event").textContent=pretty({step:cursor+1,revision:render.base,sequence:f.sequence,state,event:e,changes:d,maintenance:plan,rankWork:revision.rankWork,reasonChanged:revision.reasonChanged,execution:revision.execution,inspected});
 }
 function go(n){cursor=Math.max(0,Math.min(n,frames.length-1));draw()}
 if(frames.length){

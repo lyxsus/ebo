@@ -1,5 +1,7 @@
 # A complete, tiny two-head decoder. All parameters are explicit.
 # Replace these illustrative weights with trained tensors for useful predictions.
+...std::nn::prelude.
+{ concat } = std::prelude.
 embedding = Float32[[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]].
 output = Float32[[0, 2, 0, 0], [0, 0, 2, 0], [0, 0, 0, 2], [2, 0, 0, 0]].
 gain = Float32[1, 1, 1, 1].
@@ -11,7 +13,7 @@ attend(x) = merge(causalAttention(rotate(x), rotate(x), x)).
 feed(x) = silu(x @ embedding) * (x @ embedding).
 finish(x) = x + feed(normalize(x)).
 block(x, i) = finish(x + attend(heads(normalize(x)))).
-forward(ids) = normalize(fold(gather(embedding, ids), 2, block)) @ output.
-step(ids, i) = concat(ids, [argmax(forward(ids)[length(ids) - 1])]).
+pub forward(ids) = normalize(fold(gather(embedding, ids), 2, block)) @ output.
+pub step(ids, i) = concat(ids, [argmax(forward(ids)[length(ids) - 1])]).
 prompt = [0, 1].
 generated = fold(prompt, 6, step).

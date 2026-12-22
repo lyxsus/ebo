@@ -133,7 +133,10 @@ def shortlist(cli: Path, root: Path):
         closed = ", ".join(
             name for name, yes in [("author", authors), ("employer", employers)] if yes
         )
-        lines = [':: = <https://example.org/review/>. lib = import("./library.ebo").', policy]
+        lines = [
+            '...std::rdf::prelude. :: = <https://example.org/review/>. lib = src::"./library.ebo".',
+            policy,
+        ]
         expected = []
         for i, flags in enumerate(product((False, True), repeat=len(optional))):
             opted, typed, first, second, ada, ada_lab, bo_lab, self_author = flags

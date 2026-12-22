@@ -1,5 +1,6 @@
 mod data;
 mod expr;
+mod scopes;
 
 use crate::{
     Diagnostic, Entry,
@@ -52,8 +53,14 @@ pub fn parse(source: &str, entry: Entry) -> Parse {
         green: p.tree.finish(),
         diagnostics: p.diagnostics,
     };
-    if entry != Entry::Expression {
-        check_names(parsed.root(), &mut parsed.diagnostics);
+    for scope in parsed
+        .root()
+        .descendants()
+        .filter(|n| matches!(n.kind(), Root | Block))
+    {
+        check_names(scope, &mut parsed.diagnostics);
+    }
+    if !parsed.diagnostics.is_empty() {
         parsed.diagnostics.sort_by_key(|d| d.range.start());
     }
     parsed
@@ -65,7 +72,7 @@ fn check_names(root: Node, diagnostics: &mut Vec<Diagnostic>) {
     let mut names = HashSet::new();
     for item in root
         .children()
-        .filter(|n| matches!(n.kind(), Namespace | Definition | Import))
+        .filter(|n| matches!(n.kind(), Namespace | Definition | Import | Destructure))
     {
         let mut bind = |name: &str, range: TextRange| {
             if !names.insert(name.to_owned()) {
@@ -82,7 +89,7 @@ fn check_names(root: Node, diagnostics: &mut Vec<Diagnostic>) {
             .filter(|t| t.kind() == Name);
         if let Some(first) = tokens.next() {
             bind(first.text(), first.text_range());
-            if item.kind() == Import {
+            if matches!(item.kind(), Import | Destructure) {
                 for t in tokens {
                     bind(t.text(), t.text_range())
                 }
@@ -265,7 +272,8 @@ impl<'s> Parser<'s> {
         for t in self.significant() {
             match t.kind {
                 LParen | LBrace | LBracket => depth += 1,
-                RParen | RBrace | RBracket => depth = depth.saturating_sub(1),
+                RParen | RBrace | RBracket if depth == 0 => return false,
+                RParen | RBrace | RBracket => depth -= 1,
                 Equal if depth == 0 => return true,
                 Dot if depth == 0 => return false,
                 _ => (),
@@ -304,13 +312,16 @@ impl<'s> Parser<'s> {
         })
     }
     fn statement(&mut self, entry: Entry) -> Result {
+        if entry == Entry::Program && self.starts_declaration() {
+            return self.declaration();
+        }
         match (self.kind(), self.nth(1)) {
             (NamespaceKw, _) | (Scope, Equal) => self.namespace(),
             (Name, Scope) if self.nth(2) == Equal => self.namespace(),
             (GraphKw, Name | Iri | Path | Blank) => self.node(NamedGraph, |p| {
                 p.bump();
                 p.reference(false, true)?;
-                p.graph_body()
+                p.graph_body(false)
             }),
             _ if entry == Entry::Dataset => self.fact(false),
             (ImportKw, LBrace | StringLit) => self.import(),

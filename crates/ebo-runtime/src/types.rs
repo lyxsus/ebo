@@ -58,6 +58,8 @@ pub enum Type {
     Class(Iri),
     Datatype(Iri),
     Record(Rc<[Field]>),
+    Tuple(Rc<[Type]>),
+    Product(Rc<std::collections::BTreeMap<String, Type>>),
     Both(Rc<Type>, Rc<Type>),
     Either(Rc<Type>, Rc<Type>),
     Arrow(Rc<Type>, Rc<Type>),
@@ -71,6 +73,29 @@ impl fmt::Display for Type {
             Self::Both(a, b) => write!(f, "({a} & {b})"),
             Self::Either(a, b) => write!(f, "({a} | {b})"),
             Self::Arrow(a, b) => write!(f, "({a} -> {b})"),
+            Self::Tuple(types) => {
+                f.write_str("(")?;
+                for (i, item) in types.iter().enumerate() {
+                    if i != 0 {
+                        f.write_str(", ")?
+                    }
+                    write!(f, "{item}")?;
+                }
+                if types.len() == 1 {
+                    f.write_str(",")?
+                }
+                f.write_str(")")
+            }
+            Self::Product(fields) => {
+                f.write_str("(")?;
+                for (i, (name, ty)) in fields.iter().enumerate() {
+                    if i != 0 {
+                        f.write_str(", ")?
+                    }
+                    write!(f, "{name}: {ty}")?;
+                }
+                f.write_str(")")
+            }
             Self::Record(fields) => {
                 f.write_str("{ ")?;
                 for (i, field) in fields.iter().enumerate() {
@@ -92,6 +117,15 @@ impl fmt::Display for Type {
 }
 
 impl Type {
+    /// A tuple immediately before an arrow describes an argument bundle.
+    /// Keep a single tuple parameter nested to distinguish it from two inputs.
+    pub(crate) fn arguments(mut types: Vec<Self>) -> Self {
+        if types.len() == 1 && !matches!(types[0], Self::Tuple(_)) {
+            types.pop().unwrap()
+        } else {
+            Self::Tuple(types.into())
+        }
+    }
     pub fn primitive(name: &str) -> Option<Self> {
         Some(Self::Primitive(match name {
             "Int" => "Int",
@@ -116,6 +150,9 @@ impl Type {
             "List" => "List",
             "Bytes" | "Buffer" => "Bytes",
             "Tensor" => "Tensor",
+            "Optimizer" => "Optimizer",
+            "Path" => "Path",
+            "FeatureCells" => "FeatureCells",
             "LookupTable" => "LookupTable",
             "Validation" => "Validation",
             "Type" => "Type",
@@ -152,6 +189,8 @@ impl Type {
                     todo.push((a, d + 1));
                     todo.push((b, d + 1));
                 }
+                Self::Tuple(types) => todo.extend(types.iter().map(|t| (t, d + 1))),
+                Self::Product(fields) => todo.extend(fields.values().map(|ty| (ty, d + 1))),
                 Self::Record(fs) => todo.extend(fs.iter().map(|f| (&f.expected, d + 1))),
                 _ => (),
             }
@@ -168,6 +207,29 @@ impl Type {
         }
         match (self, target) {
             (Arrow(a, b), Arrow(c, d)) => Ok(c.subtype(a)? && b.subtype(d)?),
+            (Tuple(a), Tuple(b)) => {
+                if a.len() != b.len() {
+                    return Ok(false);
+                }
+                for (x, y) in a.iter().zip(b.iter()) {
+                    if !x.subtype(y)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (Tuple(_), _) | (_, Tuple(_)) => Ok(false),
+            (Product(a), Product(b)) => {
+                for (key, required) in b.iter() {
+                    let Some(field) = a.get(key) else {
+                        return Ok(false);
+                    };
+                    if !field.subtype(required)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
             (Record(a), Record(b)) => {
                 for y in b.iter() {
                     let Some(x) = a.iter().find(|f| f.predicate == y.predicate) else {
@@ -247,6 +309,7 @@ impl Type {
                     "Bool" => is(xsd::BOOLEAN.as_str()),
                     "String" => is(xsd::STRING.as_str()),
                     "Tensor" => matches!(kind, "tensor" | "keyed tensor"),
+                    "FeatureCells" => kind == "feature cells",
                     "Validation" => kind == "validation report",
                     _ => name.eq_ignore_ascii_case(kind),
                 }));
@@ -276,6 +339,7 @@ impl Type {
                 };
                 return Ok((status, format!("{} · {}", left.1, right.1)));
             }
+            Self::Tuple(..) | Self::Product(..) => return Ok(asserted(false)),
             Self::Arrow(..) => {
                 return Err(Fault::new(
                     "T003",

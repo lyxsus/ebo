@@ -1,12 +1,14 @@
 # Plans are values. Asking a different question can change what must be read.
+...std::rdf::prelude.
+...std::discovery::prelude.
 :: = <https://example.org/review/>.
-lib = import("../queries/library.ebo").
-policy = import("../queries/shortlist.ebo").
-ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]).
-works = lib::works(q).
-pair = compileQuery(ctx, works, [bo, b1], rounds: 8).
-support = compileQuery(ctx, works, [bo, b1], observe: "witnesses").
-one = remove(
+lib = src::"../queries/library.ebo".
+policy = src::"../queries/shortlist.ebo".
+pub ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]).
+pub works = lib::works(q).
+pub pair = compileQuery(ctx, works, [bo, b1], rounds: 8).
+pub support = compileQuery(ctx, works, [bo, b1], observe: "witnesses").
+pub one = remove(
     ctx,
     graph {
         b1 topic logic.
@@ -17,26 +19,26 @@ before = answer(execute(support, ctx)).
 after = answer(execute(support, one)).
 
 # This finite contract also permits insertion and negative tests.
-vary = graph {
+pub vary = graph {
     b1 { topic graphs, logic }.
     b2 { topic graphs, logic }.
     bo: Fellow { employer lab, west }.
     q author bo.
 }.
-decide = compileQuery(ctx, policy::eligible(q, 2), [bo], varying: vary, observe: "decision").
-short = remove(
+pub decide = compileQuery(ctx, policy::eligible(q, 2), [bo], varying: vary, observe: "decision").
+pub short = remove(
     one,
     graph {
         b1 topic graphs.
     }
 ).
-conflict = add(
+pub conflict = add(
     ctx,
     graph {
         bo employer lab.
     }
 ).
-outside = add(
+pub outside = add(
     ctx,
     graph {
         extra topic logic.

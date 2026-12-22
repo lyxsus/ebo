@@ -9,10 +9,12 @@ use super::super::{
 use super::{Algorithm, Config, take};
 use crate::tensor::Precision;
 use serde_json::{Value as Json, json};
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub(super) enum Params {
     List(Vec<Params>),
+    Record(BTreeMap<String, Params>),
     Leaf(Box<[Array; 3]>),
 }
 
@@ -31,6 +33,21 @@ fn array(value: &Value) -> Result<Array> {
 impl Params {
     pub(super) fn new(value: &Value) -> Result<Self> {
         fn build(value: &Value, budget: &mut usize) -> Result<Params> {
+            if let Value::Record(fields) = value {
+                if fields.is_empty() {
+                    return Err("empty parameter record".into());
+                }
+                return fields
+                    .iter()
+                    .map(|(k, v)| {
+                        Ok((
+                            k.clone(),
+                            build(v, budget).map_err(|e| format!("parameter {k}: {e}"))?,
+                        ))
+                    })
+                    .collect::<Result<_>>()
+                    .map(Params::Record);
+            }
             if let Value::List(items) = value {
                 if items.is_empty() {
                     return Err("empty parameter group".into());
@@ -56,6 +73,11 @@ impl Params {
     }
     pub(super) fn value(&self, index: usize) -> Result<Value> {
         match self {
+            Self::Record(xs) => xs
+                .iter()
+                .map(|(k, x)| Ok((k.clone(), x.value(index)?)))
+                .collect::<Result<_>>()
+                .map(Value::Record),
             Self::Leaf(x) => x[index].value(),
             Self::List(xs) => xs
                 .iter()
@@ -66,6 +88,13 @@ impl Params {
     }
     pub(super) fn descriptor(&self) -> Result<Json> {
         match self {
+            Self::Record(xs) => {
+                let fields = xs
+                    .iter()
+                    .map(|(k, x)| Ok((k.clone(), x.descriptor()?)))
+                    .collect::<Result<BTreeMap<_, _>>>()?;
+                Ok(json!({"record":fields}))
+            }
             Self::List(xs) => xs
                 .iter()
                 .map(Self::descriptor)
@@ -78,6 +107,20 @@ impl Params {
     }
     pub(super) fn update(&self, g: &Value, c: &Config, step: u32) -> Result<Self> {
         match (self, g) {
+            (Self::Record(xs), Value::Record(gs)) if xs.keys().eq(gs.keys()) => xs
+                .iter()
+                .map(|(k, p)| {
+                    Ok((
+                        k.clone(),
+                        p.update(&gs[k], c, step)
+                            .map_err(|e| format!("gradient {k}: {e}"))?,
+                    ))
+                })
+                .collect::<Result<_>>()
+                .map(Self::Record),
+            (Self::Record(_), _) | (_, Value::Record(_)) => {
+                Err("gradient parameter tree mismatch (record keys)".into())
+            }
             (Self::List(xs), Value::List(gs)) if xs.len() == gs.len() => xs
                 .iter()
                 .zip(gs)
@@ -125,11 +168,12 @@ impl Params {
 
     /// The initial tree determines tensor count, dtype, layout and order.
     /// No allocation size is taken from the checkpoint.
-    pub(super) fn encode(&self, out: &mut Vec<u8>) {
+    pub(super) fn encode(&self, out: &mut Vec<u8>, moments: bool) {
         match self {
-            Self::List(xs) => xs.iter().for_each(|x| x.encode(out)),
+            Self::Record(xs) => xs.values().for_each(|x| x.encode(out, moments)),
+            Self::List(xs) => xs.iter().for_each(|x| x.encode(out, moments)),
             Self::Leaf(xs) => {
-                for x in xs.iter() {
+                for x in xs.iter().take(if moments { 3 } else { 1 }) {
                     for &n in x.data.iter() {
                         match x.layout.p {
                             Precision::Float64 => out.extend(n.to_le_bytes()),
@@ -140,8 +184,13 @@ impl Params {
             }
         }
     }
-    pub(super) fn decode(&self, input: &mut &[u8], cfg: &Config) -> Result<Self> {
+    pub(super) fn decode(&self, input: &mut &[u8], cfg: Option<&Config>) -> Result<Self> {
         match self {
+            Self::Record(xs) => xs
+                .iter()
+                .map(|(k, x)| Ok((k.clone(), x.decode(input, cfg)?)))
+                .collect::<Result<_>>()
+                .map(Self::Record),
             Self::List(xs) => xs
                 .iter()
                 .map(|x| x.decode(input, cfg))
@@ -158,6 +207,13 @@ impl Params {
                         });
                     }
                     Array::new(l.clone(), data)
+                };
+                let Some(cfg) = cfg else {
+                    return Ok(Self::Leaf(Box::new([
+                        read()?,
+                        xs[1].clone(),
+                        xs[2].clone(),
+                    ])));
                 };
                 let result = [read()?, read()?, read()?];
                 if result[2]

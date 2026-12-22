@@ -140,6 +140,8 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
         ("parseSource", [Value::String(src)]) => {
             Value::Syntax(Rc::new(crate::syntax_graph::Syntax::parse(src)?))
         }
+        ("syntaxRoot", [Value::ResourceSyntax(tree)]) => Value::Iri(std::sync::Arc::new(tree.id())),
+        ("reflect", [Value::ResourceSyntax(tree)]) => Value::Graph(Rc::new(tree.reflect())),
         ("syntaxRoot", [Value::Syntax(tree)]) => Value::Iri(tree.nodes()[tree.root()].id.clone()),
         ("reflect", [Value::Syntax(tree)]) => Value::Graph(Rc::new(tree.reflect())),
         ("reflect", [Value::Clause(c)]) => Value::Graph(Rc::new(c.reflect())),

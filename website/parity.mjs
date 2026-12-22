@@ -1,4 +1,5 @@
-import { realpathSync } from 'node:fs'
+import { strict as assert } from 'node:assert'
+import { realpathSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { isDeepStrictEqual } from 'node:util'
 import { execute } from './probe.mjs'
@@ -56,8 +57,67 @@ const cases = process.argv.includes('--repeat-blanks')
       ),
     ).flat()
   : examples
+async function compareSession(sample, project) {
+  const dir = mkdtempSync('.wasm/replies-')
+  const path = root + sample.path
+  const replies = {
+    quantity: 12,
+    confirm: true,
+    payroll: 4800,
+    labels: [2, 4, 6, 8, 10],
+    camera: [1.5, 2],
+    human: 4,
+  }
+  const cli = (args) => {
+    const result = spawnSync(bin, ['session', ...args], { encoding: 'utf8' })
+    assert.equal(result.status, 0, sample.path + ': ' + result.stderr)
+    return JSON.parse(result.stdout)
+  }
+  try {
+    let native = cli(['start', path, sample.select, 'example', dir + '/0'])
+    const program = { ...sample, path, files: project }
+    let web = await execute(program)
+    for (let i = 0; ; i++) {
+      assert.ok(web.checkpoint, sample.path + ': ' + (web.error || web.trap))
+      assert.deepEqual(JSON.parse(web.checkpoint), native, sample.path + ' step ' + i)
+      const q = native.pending
+      if (!q) return
+      assert.ok(i < 5 && Object.hasOwn(replies, q.channel), q.channel)
+      const value = replies[q.channel]
+      writeFileSync(dir + '/reply', JSON.stringify({ id: q.id, value }))
+      native = cli([
+        'resume',
+        path,
+        dir + '/' + i,
+        dir + '/reply',
+        dir + '/' + (i + 1),
+        '--permit',
+        q.channel,
+      ])
+      web = await execute({
+        ...program,
+        checkpoint: web.checkpoint,
+        action: 'resume',
+        permit: q.channel,
+        request: q.id,
+        value: JSON.stringify(value),
+      })
+    }
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+}
+const project = {
+  ...files,
+  ...Object.fromEntries(Object.entries(files).map(([k, v]) => [root + k, v])),
+}
 for (const s of cases) {
-  if (/^(gpt2|qwen3)(-cached|-int8)?$/.test(s.host)) {
+  if (s.mode === 'session') {
+    await compareSession(s, project)
+    same++
+    continue
+  }
+  if (/^(gpt2|qwen3)(-cached|-int8|-affine)?$/.test(s.host)) {
     await compareDecoder(bin, root, s)
     same++
     continue
@@ -66,6 +126,7 @@ for (const s of cases) {
     s.mode === 'dataset'
       ? ['export', '--format', 'trig', '--rdf-version', '1.2']
       : ['run', '--json']
+  if (s.mode === 'checked') args.push('--checked')
   if (s.select) args.push('--select', s.select)
   if (s.host === 'rank') args.push('--live-ranker', root + 'ui/ranker.json')
   if (s.host === 'score')
@@ -77,10 +138,6 @@ for (const s of cases) {
     )
   const r = spawnSync(bin, [...args, root + s.path], { encoding: 'utf8', maxBuffer: 8 << 20 })
   if (r.error) throw r.error
-  const project = {
-    ...files,
-    ...Object.fromEntries(Object.entries(files).map(([k, v]) => [root + k, v])),
-  }
   const w = await execute({ ...s, path: root + s.path, files: project })
   if (s.path === 'review.ebo') {
     const streamed = JSON.parse(r.stdout)

@@ -1,0 +1,7 @@
+# Regular delivery is free at 5000 cents. Express always costs 950.
+{ Int, Bool, if } = std::prelude.
+threshold = 5000.
+standard(subtotal) = if(subtotal >= threshold, 0, 450).
+pub delivery(subtotal: Int, express: Bool) = if(express, 950, standard(subtotal)).
+# The sample is local. A caller of delivery has no reason to evaluate it.
+sample = delivery(5000, false).

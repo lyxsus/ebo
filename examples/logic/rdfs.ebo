@@ -1,8 +1,10 @@
 # Positive, named-IRI fragment of Ebo's RDFS closure.
+...std::logic::prelude.
+{ IRI, Clause, Snapshot, Derivation } = std::types.
 rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
 
-inherit = rule(
+pub inherit = rule(
     [[?x, rdf::type, ?a], [?a, rdfs::subClassOf, ?b]],
     [?x, rdf::type, ?b]
 ).
@@ -22,11 +24,11 @@ transitive(p: IRI): Clause = rule(
     [[?x, p, ?y], [?y, p, ?z]],
     [?x, p, ?z]
 ).
-subclass = theory([inherit]).
-rules = [
+pub subclass = theory([inherit]).
+pub rules = [
     inherit, domain, range, lift,
     transitive(rdfs::subPropertyOf),
     transitive(rdfs::subClassOf)
 ].
-closure = theory(rules).
-infer(view: Snapshot): Derivation = derive(view, closure).
+pub closure = theory(rules).
+pub infer(view: Snapshot): Derivation = derive(view, closure).

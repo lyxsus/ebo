@@ -1,0 +1,24 @@
+# Calibrate a thermometer against a reference probe, in degrees Celsius.
+...std::prelude.
+...std::nn.
+...std::math::{square}.
+
+readings = (raw: Float64[18, 19, 20, 21, 22], ref: Float64[17, 19, 21, 23, 25]).
+adjust(p, x) = p::gain * (x - 20) + p::at20.
+error(p, rows) = mean(square(adjust(p, rows::raw) - rows::ref)) / 2.
+loss(p) = batchMean(error, p, readings, chunkSize: 2).
+
+start = (gain: Float64[1], at20: Float64[20]).
+step(state, i) = sgd(state, gradient(loss, state::params)).
+fit = fold(sgd(start, rate: 0.5), 8, step).
+
+contract = (sensor: "north", unit: "C", revision: moduleRevision(self)).
+saved = modelBundle(fit::params, contract, provenance: "five readings").
+metadata = modelInfo(saved).
+loaded = restoreModel(start, contract, saved).
+result = (
+    samples: length(readings::raw),
+    before: loss(start),
+    after: loss(loaded),
+    corrected: toList(adjust(loaded, Float64[20, 21.5]))
+).

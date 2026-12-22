@@ -53,8 +53,13 @@ impl Item {
     fn attaches_to(&self, previous: &Item) -> bool {
         match self.kind() {
             Dot | Comma | Semi | Colon | RParen | RBracket | QuoteClose | Datatype => return true,
-            RBrace => return previous.kind() == LBrace,
-            LBracket if self.parent == Index => return true,
+            RBrace => {
+                return previous.kind() == LBrace
+                    || matches!(self.parent, Projection | ProjectionFields);
+            }
+            Path if self.parent == Select => return true,
+            Scope if matches!(self.parent, Projection | ProjectionItem | Select) => return true,
+            LBracket | Question if self.parent == Index => return true,
             LParen if matches!(self.parent, Call | Parameters | Pattern | Lookup | Import) => {
                 return true;
             }
@@ -68,7 +73,16 @@ impl Item {
             _ => (),
         }
         match previous.kind() {
-            LParen | LBracket | QuoteOpen | Datatype => true,
+            LParen | LBracket | QuoteOpen | Datatype | Ellipsis => true,
+            Scope
+                if matches!(
+                    previous.parent,
+                    Projection | ProjectionItem | Select | Lookup
+                ) =>
+            {
+                true
+            }
+            LBrace if matches!(previous.parent, Projection | ProjectionFields) => true,
             Plus | Minus | Bang => matches!(previous.parent, Literal | Unary),
             _ => false,
         }
@@ -111,7 +125,7 @@ fn items(root: &Node) -> (Vec<Item>, &'static str) {
                 expanded = nonempty
                     && (items[i].expanded
                         || width - start > 88
-                        || (kind == RBrace && matches!(parent, Pattern | GraphBody)));
+                        || (kind == RBrace && matches!(parent, Pattern | GraphBody | Block)));
                 items[i].expanded = expanded;
                 if expanded && let Some(&(outer, _)) = opens.last() {
                     items[outer].expanded = true;
@@ -145,10 +159,13 @@ fn layout(root: &Node) -> String {
         }
         if i != 0 {
             let prev = &items[i - 1];
-            let separator = matches!(
-                (prev.kind(), groups.last()),
-                (Semi, Some((LBrace, true))) | (Comma, Some((LParen | LBracket, true)))
-            );
+            // After a close, `groups.last()` refers to the parent. A trailing
+            // comma belongs to the inner product, even in a multiline parent.
+            let separator = !closing
+                && matches!(
+                    (prev.kind(), groups.last()),
+                    (Semi, Some((LBrace, true))) | (Comma, Some((LParen | LBracket, true)))
+                );
             let line = if kind == Comment {
                 item.breaks > 0 || prev.kind() == Comment
             } else {

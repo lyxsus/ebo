@@ -11,9 +11,30 @@
         <a class="go" href="intro.html">Run your first query <span>→</span></a
         ><a class="more" href="playground.html">Playground ↗</a>
       </div>
-      <p class="quiet"><a href="vision.html">Vision &amp; Research →</a> · <a href="playground.html#skill">Transfer a controller →</a></p>
+      <p class="quiet"><a href="programs.html">Seven complete programs →</a> · <a href="vision.html">Vision &amp; Research →</a></p>
     </div>
     <!--deck-->
+  </section>
+  <section class="shelf-home cafe">
+    <div>
+      <small>From the program library</small>
+      <h2>Restock a café.</h2>
+      <p>Eight bags on the shelf. Twelve needed for the morning. How many can you reserve for customers and still stay within a $90 order?</p>
+      <div class="calls">
+        <a class="go" href="programs.html#restock-the-pantry">Read the program →</a>
+        <a class="more" href="programs.html">All seven programs</a>
+      </div>
+    </div>
+    <div class="ticket" data-orders="<!--orders-->">
+      <div><b>Morning order</b><code>restock.ebo</code></div>
+      <label for="reserved">Bags reserved <output id="bags" for="reserved">3</output></label>
+      <input id="reserved" type="range" min="0" max="8" value="3" step="1">
+      <div class="bill" aria-live="polite">
+        <div><span id="coffee-qty">7 × coffee</span><span id="coffee-cost">$66.50</span></div>
+        <div><span>4 × tea</span><span>$17.00</span></div>
+        <div class="total"><strong id="balance">Within budget</strong><b id="price">$83.50</b></div>
+      </div>
+    </div>
   </section>
   <section class="shelf-home">
     <div class="section-title">

@@ -156,7 +156,7 @@ class Program:
             if op == "ref":
                 return resolve(identifier(node), local)
             if op == "lookup":
-                return resolve(str(parts[0]), local)[evaluate(parts[1], local)]
+                return evaluate(parts[0], local)[evaluate(parts[1], local)]
             args = [evaluate(p, local) for p in parts]
             if op == "negative":
                 return -args[0]

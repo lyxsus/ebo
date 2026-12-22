@@ -98,3 +98,40 @@ kernel void ebo_dense(constant uint *s [[buffer(0)]],
     for (uint t=0;t<k;t++) sum+=x[i*k+t]*w[s[3]?j*k+t:t*n+j];
     y[id]=sum;
 }
+// Weights are packed [out, in/8], parameters [out, in/64, 2].
+// In the pullback we read the same encoded weight, reversing the contraction.
+// No atomics or materialized transpose. Each lane owns one output element.
+kernel void ebo_affine4(constant uint *s [[buffer(0)]],
+    device const float *x [[buffer(1)]], device const uint *words [[buffer(2)]],
+    device const float2 *affine [[buffer(3)]], device float *y [[buffer(4)]],
+    uint id [[thread_position_in_grid]]) {
+    const uint m=s[0], k=s[1], n=s[2];
+    if (id >= m*n) return;
+    const uint i=id/n, j=id%n;
+    const bool reverse=s[3]!=0;
+    float sum=0.0f;
+    if (reverse) {
+        for (uint t=0; t<k; ++t) {
+            const uint q=t*n+j;
+            const uint nibble = (words[q/8] >> ((q%8)*4)) & 15u;
+            const float2 sb = affine[q/64];
+            const float w = float(nibble)*sb.x + sb.y;
+            sum += x[i*k+t]*w;
+        }
+    } else {
+        // The input width is a multiple of 64. Load each pair once per
+        // group and each packed word once, retaining the reduction order.
+        for (uint g=0; g<k; g+=64) {
+            const uint q=j*k+g;
+            const float2 sb = affine[q/64];
+            for (uint t=0; t<64; t+=8) {
+                const uint word=words[(q+t)/8];
+                for (uint u=0; u<8; ++u) {
+                    const float w=float((word >> (4*u)) & 15u)*sb.x+sb.y;
+                    sum += x[i*k+g+t+u]*w;
+                }
+            }
+        }
+    }
+    y[id]=sum;
+}

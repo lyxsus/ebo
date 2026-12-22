@@ -145,6 +145,10 @@ impl DType {
             _ => Err(range()),
         }
     }
+    /// Check a scalar at the target precision without allocating a tensor.
+    pub fn round_scalar(self, value: Scalar) -> Result<Scalar> {
+        self.encode(value).map(|bits| self.decode(bits))
+    }
     pub(crate) fn decode(self, bits: u64) -> Scalar {
         match self.0 {
             Bool | Bit => Scalar::Bool(bits != 0),

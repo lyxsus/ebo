@@ -5,6 +5,7 @@ Read a line by its job. It can state a fact, give a value a name, or ask for a r
 ## A complete example
 
 ```ebo
+{ snapshot, match } = std::rdf.
 :: = <urn:books:>.
 shelf = graph {
     ada: Reader { likes maps, music }.
@@ -26,12 +27,38 @@ match(snapshot(shelf), about(maps)).
 | `org:: = <urn:org:>.` | Bind a second vocabulary. |
 | `::ada`, `org::lab` | Select a literal name. A path such as `a::b::c` is one qualified token. |
 | `ns::(name)` | Evaluate the name before selection. |
-| `lib = import("./library.ebo").` | Bind a module. The host decides which files it can supply. |
+| `...std::prelude.` | Open the common definitions in this scope. |
+| `lib = src::library.` | Bind a source-relative module. A quoted selector chooses an exact file. |
+| `pub { energy } = lib.` | Re-export a declaration. Plain bindings in explicit modules stay private. |
+| `subset = lib::{energy, distance}.` | Keep two names in a namespace without opening them. |
+| `p = (x: 3, y: 4).` | Build a record. Use `p::x` to read x and `f(...p)` to supply named arguments. |
+| `p = self[::ada].` | Bind a subject to a graph. Follow a property with `p::employer`. |
 | `a: Reader, Reviewer.` | Assert two classes. A comma adds another value in the same position. |
 | `a { likes music, maps; age 32 }.` | Give two likes, then begin another property. |
 | `# a comment` | Ignore the rest of the line, outside a string or IRI. |
 
 Whitespace can separate tokens. `a::b::c` and `a ::b ::c` are different. The first is one selection path and the second has three terms. [Why the punctuation matters](why-code.html).
+
+## Import and export names
+
+An import is a binding or a spread. Ordinary bindings are private in explicit modules. `pub` adds a name to the public namespace. See [a complete three-file program](modules.html#price-a-cart-in-three-files) and [the standard library tree](std.html).
+
+| Form | Effect |
+| --- | --- |
+| `{ map, sum } = std::prelude.` | Explicitly bind two names. |
+| `...std::rdf::prelude.` | Open the RDF prelude privately. |
+| `quote = src::shipping::delivery.` | Give a sibling’s public function a local alias. |
+| `{ delivery } = src::"./shipping.ebo".` | Select one name from a literal filename. |
+| `...src::shipping::{delivery}.` | Open a projection. Explicit declarations take priority over a spread. |
+| `pub fee(n) = n * 2.` | Define and export a function. |
+| `pub { quote }.` | Expose an existing local name. |
+| `pub { delivery } = src::shipping.` | Import and re-export the original declaration. |
+| `pub ...src::prelude.` | Open and re-export every public name. |
+| `pub rates = src::shipping::{delivery}.` | Publish a nested API. Call it as `rates::delivery(5000, false)`. |
+| `weights = src::"./model.safetensors".` | Link a binary resource. `weights::"block.0.weight"` selects a single literal key. |
+| `lib = src::<https://example.org/lib.ebo>.` | Name a pinned remote dependency. A bare IRI remains RDF data. |
+
+Use [packages](packages.html) to define the project root and [records and functions](structures.html) to describe public contracts. In a computation block the final expression has no period. A brace block containing declarations alone exposes its public names.
 
 ## Data forms
 
@@ -58,7 +85,7 @@ See [facts and graphs](data.html) for working records and both export formats.
 | `x => x + 1` | An unnamed function, also called a lambda. |
 | `pattern(?a) { ?a likes ?t. }` | Return a column named a. Keep the topic as a witness. |
 | `?x`, `$t` | Bind an unknown, or capture an outer value in a pattern. |
-| `{ email: String?; employer: Company+ }` | A structural type. No suffix means one, `?` at most one, `+` one or more and `*` any number. |
+| `shape { email: String?; employer: Company+ }` | An RDF shape. No suffix means one, `?` at most one, `+` one or more and `*` any number. |
 | `?n in 0..3` | An inclusive range in a solver goal. |
 | `items[0]`, `bank[1, 2]` | Index starting at zero. A list of indices can gather repeated values. |
 | `hex"ff"`, `base64"/w=="` | Two spellings of the same byte. |
@@ -87,6 +114,8 @@ From tightest to loosest, operators in the same row share precedence. Parenthesi
 You cannot chain comparisons. Write both tests explicitly. The following leaves two possible integers.
 
 ```ebo
+{ solve } = std::math.
+{ Int } = std::types.
 solve((?n in Int) & (1 < ?n) & (?n < 4)).
 ```
 

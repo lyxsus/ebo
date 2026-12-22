@@ -15,7 +15,10 @@ pub(super) const LIMIT: usize = 1 << 20;
 // list can expand through gather even with a tiny outer route.
 pub(super) fn fits(value: &Value, remaining: &mut usize) -> bool {
     match value {
-        Value::List(items) if !items.is_empty() => items.iter().all(|v| fits(v, remaining)),
+        Value::List(items) | Value::Tuple(items) if !items.is_empty() => {
+            items.iter().all(|v| fits(v, remaining))
+        }
+        Value::Record(items) if !items.is_empty() => items.values().all(|v| fits(v, remaining)),
         _ if *remaining == 0 => false,
         _ => {
             *remaining -= 1;
@@ -62,7 +65,7 @@ pub(super) fn callable(v: &Value) -> bool {
             | Value::Gradient(_)
             | Value::Jacobian(_)
             | Value::Linear(..)
-    )
+    ) || matches!(v,Value::Native(ebo_modules::standard::Native::Declaration(n)) if super::builtin_signature(n,1).is_some())
 }
 impl Engine<'_> {
     pub(super) fn applied(&mut self, env: &Env, site: &Node, f: &Value, x: Value) -> Result<Value> {
@@ -313,8 +316,15 @@ impl Engine<'_> {
             ("sum" | "mean", [x @ (Value::Dense(_) | Value::Labeled(_))]) => {
                 super::linalg::reduce(x, name == "mean").map_err(|e| error(&e))
             }
+            ("sum" | "mean", [Value::Mapped(_, xs)]) => self.total(env, node, xs, name == "mean"),
             ("sum" | "mean", [Value::List(xs)]) => self.total(env, node, xs, name == "mean"),
-            ("gather", [x @ (Value::Dense(_) | Value::Bytes(_)), route])
+            (
+                "gather",
+                [
+                    x @ (Value::Dense(_) | Value::Bytes(_) | Value::Quantized(_)),
+                    route,
+                ],
+            )
             | ("gather", [x @ Value::List(_), route @ Value::Dense(_)]) => {
                 super::binary::gather(x, route, 0).map_err(|e| self.error(env, node, "B001", e))
             }

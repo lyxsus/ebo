@@ -5,8 +5,9 @@ A correction to a paper can change its explanation before it changes the answer.
 ## Start with a fixed view
 
 ```ebo
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-lib = import("./queries/library.ebo").
+lib = src::"./queries/library.ebo".
 start = snapshot(load("./review.ttl"), infer: subclass, incremental: true).
 before = watch(start, lib::works(q), by: ?r).
 one = remove(start, graph { b1 topic logic. }).

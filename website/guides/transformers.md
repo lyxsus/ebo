@@ -5,7 +5,8 @@ A decoder reads the tokens it has so far and predicts what could come next. Befo
 ## Generate a repeating pattern
 
 ```ebo
-decoder = import("./transformers/greedy.ebo").
+{ fold } = std::prelude.
+decoder = src::"./transformers/greedy.ebo".
 start = [0, 1].
 next = decoder::step(start, 0).
 longer = fold(start, 6, decoder::step).
@@ -33,7 +34,7 @@ Now give the model four numbers. Read the fractions across a row as weights for 
 
 ## Compare two architectures
 
-The browser runs the same Ebo source as the checkpoint examples using tiny, **untrained** inputs. Each teaching checkpoint has one layer, two query heads and a four-token vocabulary. The numbers show how information flows. They cannot produce meaningful prose.
+The browser runs the same Ebo source as the checkpoint examples using tiny, **untrained** inputs. Both baseline checkpoints have one layer, two query heads and a four-token vocabulary. The numbers show how information flows. They cannot produce meaningful prose.
 
 - [GPT-2](playground.html#transformers/gpt2.ebo) adds a vector for each position. Its output projection reuses the input embedding table.
 - [Qwen3](playground.html#transformers/qwen3.ebo) rotates coordinates to represent position. Two query heads share a key and value head in this example. The output projection has its own weights.
@@ -43,6 +44,12 @@ Under **Token scores**, choose position 1. The input so far is `[0]`. Choose pos
 The **Logit** column gives raw scores. The largest wins when decoding greedily. A logit can be negative or greater than one. For comparison, the playground applies `softmax` at temperature 1 to display each ID’s probability. The bars show the distribution you could sample from. Greedy decoding always picks a maximum.
 
 **Try a change.** Open **Project files** and change the last token in the JSON from 2 to 3. Run again. The first two positions keep their scores. Only the third changes. To compare all twelve numbers side by side, expand **Structured result** and read `preview` in groups of four.
+
+## Read packed four-bit weights
+
+[Run the four-bit Qwen3 example](playground.html#transformers/qwen3-affine.ebo). Open **Project files** and select `transformers/qwen3-affine.json`. Each projection contains packed words, scales and offsets. The input width is 64 to fit a complete group. Four query heads share two key/value heads. The model has different illustrative weights from the baseline, so comparing its scores with the baseline would mix two changes.
+
+Change the last ID from 2 to 3. The score for ID 3 moves from about 0.294 to 0.938. See [the packing calculation](affine.html) or [update an adapter with a label](playground.html#transformers/adapter-feedback.ebo). The feedback demo substitutes a two-class scoring head to make the effect of one label visible.
 
 ## Look inside a block
 

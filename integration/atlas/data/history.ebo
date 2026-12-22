@@ -1,0 +1,18 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+h1: Example { openReviews 0; outcome 1 }.
+h2: Example { openReviews 1; outcome 1 }.
+h3: Example { openReviews 1; outcome -1 }.
+h4: Example { openReviews 2; outcome -1 }.
+p1: Paper { author h1; topic graphs, logic }.
+p2: Paper { author h2; topic graphs, logic }.
+p3: Paper { author h3; topic graphs }.
+p4: Paper { author h4; topic logic }.
+pub knowledge = snapshot(self, complete: [rdf::type, author, topic, openReviews, outcome]).
+pub examples = subjects(
+    knowledge,
+    pattern(?example) {
+        ?example: Example.
+    }
+).

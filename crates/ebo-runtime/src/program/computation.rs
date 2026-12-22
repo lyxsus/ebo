@@ -17,6 +17,7 @@ use std::{collections::BTreeMap, rc::Rc};
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "exists" => (2, &[]),
+        "require" => (2, &["message"]),
         "encode" | "decode" => (1, &[]),
         "solve" | "witness" | "least" => (1, &["budget"]),
         "reduce" | "substitute" | "matrix" | "vec" | "prove" | "max" | "singleton" | "signbit"
@@ -233,15 +234,9 @@ impl Engine<'_> {
         Ok(Value::Residual(e))
     }
     pub(super) fn domain_arg(&mut self, env: &Env, n: &Node) -> Result<Value> {
-        let first = n.first_token().unwrap();
-        if n.kind() == Kind::Reference
-            && !self
-                .program
-                .module(self.module_of(env.instance))
-                .locals
-                .contains_key(first.text())
-            && !env.locals.contains_key(first.text())
-            && let Some(d) = Domain::named(first.text())
+        if let Some(d) = self
+            .native_name(env, n)
+            .and_then(|name| Domain::named(&name))
         {
             return Ok(Value::Exact(Atom::Domain(d)));
         }
@@ -354,6 +349,34 @@ impl Engine<'_> {
         }
         Ok(Value::Solution(Rc::new(s)))
     }
+    fn require(&mut self, env: &Env, args: &Args) -> Result<Value> {
+        use crate::capability::{Decision, Status};
+        let guard = &args.positional[0];
+        let message = match args.named.get("message") {
+            None => "precondition failed".to_string(),
+            Some(n) => ebo_modules::string(n).ok_or_else(|| {
+                self.error(
+                    env,
+                    n,
+                    "T001",
+                    "require expects a literal diagnostic message",
+                )
+            })?,
+        };
+        // A guard may observe a value. Never run its continuation or
+        // acquire another observation until the condition is established.
+        let why = Decision::ask("guarded expression");
+        let observation = self.demand(env, guard, super::Demand::Value)?;
+        let decision = match observation {
+            Value::Bool(true) => return self.eval(env, &args.positional[1]),
+            Value::Bool(false) => why.stop(Status::Refuted, message),
+            Value::Residual(_) | Value::Traversal(_) => {
+                why.stop(Status::Unresolved, "require needs an established Boolean")
+            }
+            _ => why.stop(Status::Refuted, "require expects a Boolean condition"),
+        };
+        Err(self.error(env, guard, "T001", decision.reason()))
+    }
     fn conditional(&mut self, env: &Env, n: &Node, args: &[Node]) -> Result<Value> {
         match self.eval(env, &args[0])? {
             Value::Bool(b) => self.eval(env, &args[if b { 1 } else { 2 }]),
@@ -439,6 +462,7 @@ impl Engine<'_> {
         let owner = self.module_of(env.instance);
         let err = |msg: &str| program.error(owner, node, "K001", msg);
         match name {
+            "require" => self.require(env, args),
             "if" => self.conditional(env, node, pos),
             "exists" | "encode" | "decode" => self.exchange(env, node, name, args),
             "reduce" => self.reduce_call(env, node, args),

@@ -3,7 +3,13 @@
 mod docs;
 mod exports;
 mod link;
+pub mod package;
+mod resolve;
+mod resources;
 mod scope;
+pub mod standard;
+pub use resolve::Target;
+pub use resources::{Request, is_structural, requests};
 pub use scope::{Site, Usage};
 
 use ebo_core::{Iri, Vocabularies};
@@ -27,11 +33,24 @@ pub fn content_id(bytes: &[u8]) -> String {
 
 /// The identifier is a canonical host location. Two locations may have the
 /// same bytes. One location cannot change content during a single link.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Profile {
+    /// Keep old files readable. New syntax and package editions opt into explicit resolution.
+    #[default]
+    Auto,
+    Explicit,
+    Legacy,
+}
+
 #[derive(Clone, Debug)]
 pub struct Source {
     pub location: String,
     pub text: String,
     binary: Option<std::sync::Arc<ebo_binary::Archive>>,
+    foreign_rdf: Option<std::sync::Arc<[u8]>>,
+    pub profile: Profile,
+    /// Number of logical components consumed by a host resolving a project path.
+    pub components: Option<usize>,
 }
 
 impl Source {
@@ -40,6 +59,9 @@ impl Source {
             location: location.into(),
             text: text.into(),
             binary: None,
+            profile: Profile::Auto,
+            foreign_rdf: None,
+            components: None,
         }
     }
 
@@ -59,7 +81,24 @@ impl Source {
             location: location.into(),
             text,
             binary: Some(archive.into()),
+            profile: Profile::Auto,
+            foreign_rdf: None,
+            components: None,
         })
+    }
+
+    pub fn rdf(location: impl Into<String>, data: Vec<u8>) -> Self {
+        let mut source = Self::new(location, "");
+        source.foreign_rdf = Some(data.into());
+        source
+    }
+    pub fn rdf_content(&self) -> Option<&[u8]> {
+        self.foreign_rdf.as_deref()
+    }
+
+    pub fn with_profile(mut self, profile: Profile) -> Self {
+        self.profile = profile;
+        self
     }
 
     pub fn archive(&self) -> Option<&ebo_binary::Archive> {
@@ -68,11 +107,13 @@ impl Source {
 
     pub fn digest(&self) -> String {
         self.archive()
-            .map_or_else(|| content_id(self.text.as_bytes()), |a| a.raw().sha256())
+            .map_or_else(|| content_id(self.content()), |a| a.raw().sha256())
     }
     pub fn content(&self) -> &[u8] {
-        self.archive()
-            .map_or_else(|| self.text.as_bytes(), |a| a.raw().as_slice())
+        self.archive().map_or_else(
+            || self.rdf_content().unwrap_or(self.text.as_bytes()),
+            |a| a.raw().as_slice(),
+        )
     }
 
     pub fn site(&self, range: TextRange) -> String {
@@ -125,6 +166,7 @@ pub enum KindOfBinding {
     Vocabulary,
     Module(ModuleId),
     Selective(ModuleId),
+    Member,
     Function,
     Value,
 }
@@ -135,9 +177,16 @@ pub struct Binding {
     pub name: Token,
     pub statement: Node,
     pub kind: KindOfBinding,
+    pub(crate) opened_name: Option<String>,
 }
 
 impl Binding {
+    pub fn key(&self) -> &str {
+        self.opened_name
+            .as_deref()
+            .unwrap_or_else(|| self.name.text())
+    }
+
     pub fn body(&self) -> Option<Node> {
         matches!(self.kind, KindOfBinding::Function | KindOfBinding::Value)
             .then(|| self.statement.last_child().unwrap())
@@ -160,9 +209,20 @@ impl Binding {
 }
 
 pub struct Module {
-    pub source: Source,
+    pub source: std::rc::Rc<Source>,
     pub digest: String,
     pub parse: Parse,
+    pub profile: Profile,
+    /// A block is linked once and instantiated in the captured environment on evaluation.
+    pub parent: Option<ModuleId>,
+    pub root: Node,
+    /// This source was requested only as static RDF or syntax. No declarations linked.
+    pub facet_only: bool,
+    pub blocks: HashMap<TextRange, ModuleId>,
+    pub resources: BTreeMap<String, ModuleId>,
+    pub(crate) literal_resources: BTreeMap<String, ModuleId>,
+    pub opens: BTreeMap<String, BTreeSet<BindingId>>,
+    pub(crate) declarations: Vec<Node>,
     pub vocabularies: Vocabularies,
     pub locals: BTreeMap<String, BindingId>,
     pub imports: HashMap<TextRange, ModuleId>,
@@ -172,6 +232,35 @@ pub struct Module {
 }
 
 impl Module {
+    /// Literal or computed path selection can only reuse a declared edge.
+    /// A logical name and the exact file of that spelling need not coincide.
+    pub fn literal_resource(&self, root: &str, key: &str) -> Option<ModuleId> {
+        self.literal_resources
+            .get(&format!("{root}::{key}"))
+            .copied()
+    }
+    pub fn explicit(&self) -> bool {
+        self.profile == Profile::Explicit
+    }
+    pub fn nodes(&self) -> impl Iterator<Item = Node> + '_ {
+        self.root.descendants().filter(|n| {
+            !self.facet_only
+                && n != &self.root
+                && n.ancestors()
+                    .skip(1)
+                    .find(|a| matches!(a.kind(), Kind::Root | Kind::Block))
+                    .is_some_and(|a| a == self.root)
+        })
+    }
+    pub fn is_resource(&self) -> bool {
+        self.parent.is_none()
+            || !self.statements.iter().any(|n| n.kind() == Kind::ResultExpr)
+            || self
+                .statements
+                .iter()
+                .any(|n| matches!(n.kind(), Kind::Fact | Kind::NamedGraph))
+    }
+
     pub fn exports(&self) -> impl Iterator<Item = &str> {
         self.exports.keys().map(String::as_str)
     }

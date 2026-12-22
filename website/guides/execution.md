@@ -5,8 +5,10 @@ A yes or no about one paper can take less work than listing all its supporting t
 ## Same inputs, different questions
 
 ```ebo
+...std::discovery::prelude.
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-query = import("./queries/library.ebo").
+query = src::"./queries/library.ebo".
 ctx = snapshot(load("./review.ttl"), infer: subclass,
                complete: [author, employer]).
 p = query::works(q).
@@ -25,10 +27,11 @@ Bo still appears. The number of supporting topics falls from 2 to 1. A membershi
 ## See the fallback
 
 ```ebo
-src = import("./compiler/execute.ebo").
-limited = execute(src::decide, src::ctx, limit: 0).
+...std::discovery::prelude.
+plans = src::"./compiler/execute.ebo".
+limited = execute(plans::decide, plans::ctx, limit: 0).
 result = answer(limited).
-checked = verifyExecution(src::decide, src::ctx, limited).
+checked = verifyExecution(plans::decide, plans::ctx, limited).
 ```
 
 Zero optimized reads leave the reference evaluator to decide. It returns `accepted`. Remove `, limit: 0` and compare the execution record. The decision is the same but the way it was obtained has changed.

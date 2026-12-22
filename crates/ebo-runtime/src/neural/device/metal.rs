@@ -1,4 +1,4 @@
-//! Synchronous dispatch of the four bundled kernels. No input program
+//! Synchronous dispatch of bundled kernels. No input program
 //! supplies shader text, buffer offsets or launch dimensions.
 use super::{Job, Raw};
 use objc2::{
@@ -9,7 +9,7 @@ use objc2_foundation::NSString;
 use objc2_metal::{
     MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
     MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState,
-    MTLCreateSystemDefaultDevice, MTLDevice, MTLLibrary, MTLResourceOptions, MTLSize,
+    MTLCreateSystemDefaultDevice, MTLDevice, MTLLibrary, MTLResource, MTLResourceOptions, MTLSize,
 };
 use std::{cell::OnceCell, ptr::NonNull};
 
@@ -25,6 +25,7 @@ struct Context {
     device: Object<dyn MTLDevice>,
     queue: Object<dyn MTLCommandQueue>,
     dense: Pipeline,
+    affine: Pipeline,
     counts: Pipeline,
     forward: Pipeline,
     reverse: Pipeline,
@@ -66,6 +67,7 @@ impl Context {
         };
         Ok(Self {
             dense: kernel("ebo_dense")?,
+            affine: kernel("ebo_affine4")?,
             counts: kernel("ebo_counts")?,
             forward: kernel("ebo_forward")?,
             reverse: kernel("ebo_reverse")?,
@@ -242,7 +244,15 @@ impl Context {
     }
 }
 
-pub(crate) fn dense(x: &[f32], w: &[f32], y: &mut [f32], k: usize, transposed: bool) -> Result<()> {
+/// Return the live allocation of this synchronous dispatch's temporary
+/// Metal buffers. This includes alignment, not pipeline or driver state.
+pub(crate) fn dense(
+    x: &[f32],
+    w: &[f32],
+    y: &mut [f32],
+    k: usize,
+    transposed: bool,
+) -> Result<usize> {
     if k == 0
         || x.is_empty()
         || w.is_empty()
@@ -268,12 +278,22 @@ pub(crate) fn dense(x: &[f32], w: &[f32], y: &mut [f32], k: usize, transposed: b
                 // SAFETY: f32 and u32 have identical alignment and width and all bits are valid.
                 gpu.words(unsafe { std::slice::from_raw_parts(a.as_ptr().cast(), a.len()) })
             };
+
+            #[cfg(feature = "decoder-profile")]
+            let _upload = crate::decoder_profile::span(
+                "upload",
+                std::mem::size_of_val(x) + std::mem::size_of_val(w),
+            );
             let buffers = [
                 gpu.words(&[m as u32, k as u32, n as u32, transposed as u32])?,
                 upload(x)?,
                 upload(w)?,
                 gpu.output(y.len())?,
             ];
+            #[cfg(feature = "decoder-profile")]
+            drop(_upload);
+            #[cfg(feature = "decoder-profile")]
+            let _submit = crate::decoder_profile::span("submit", 0);
             let cb = gpu.queue.commandBuffer().ok_or("missing command buffer")?;
             let encoder = cb.computeCommandEncoder().ok_or("missing encoder")?;
             encoder.setComputePipelineState(&gpu.dense);
@@ -295,6 +315,10 @@ pub(crate) fn dense(x: &[f32], w: &[f32], y: &mut [f32], k: usize, transposed: b
             );
             encoder.endEncoding();
             cb.commit();
+            #[cfg(feature = "decoder-profile")]
+            drop(_submit);
+            #[cfg(feature = "decoder-profile")]
+            let _wait = crate::decoder_profile::span("wait", 0);
             cb.waitUntilCompleted();
             if cb.status() != MTLCommandBufferStatus::Completed {
                 return Err(format!("Metal failed: {:?}", cb.error()));
@@ -307,7 +331,125 @@ pub(crate) fn dense(x: &[f32], w: &[f32], y: &mut [f32], k: usize, transposed: b
                     y.len(),
                 )
             }
-            Ok(())
+            Ok(buffers.iter().map(|b| b.allocatedSize()).sum())
         })
     })
+}
+
+/// Retain the packed model on the same Metal device as the evaluator.
+/// Only activations, a four-word descriptor and results change between calls.
+pub(crate) struct Packed4 {
+    codes: Buffer,
+    params: Buffer,
+    rows: usize,
+    cols: usize,
+}
+impl Packed4 {
+    pub(crate) fn upload(
+        rows: usize,
+        cols: usize,
+        bytes: &[u8],
+        params: &[[f32; 2]],
+    ) -> Result<Self> {
+        let n = rows
+            .checked_mul(cols)
+            .filter(|&v| v != 0 && v <= u32::MAX as usize)
+            .ok_or("invalid Metal Q4 size")?;
+        if !cols.is_multiple_of(64) || bytes.len() != n / 2 || params.len() != n / 64 {
+            return Err("invalid Metal Q4 storage".into());
+        }
+        autoreleasepool(|_| {
+            GPU.with(|slot| {
+                let gpu = slot
+                    .get_or_init(Context::new)
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                // SAFETY: nonempty byte-aligned input, copied synchronously by
+                // Metal. The resulting device allocation is uint-aligned. A
+                // SafeTensors subrange need not have host-side u32 alignment.
+                let codes = unsafe {
+                    gpu.device.newBufferWithBytes_length_options(
+                        NonNull::from(&bytes[0]).cast(),
+                        bytes.len(),
+                        MTLResourceOptions::StorageModeShared,
+                    )
+                }
+                .ok_or("Metal packed weight upload failed")?;
+                Ok(Self {
+                    codes,
+                    params: gpu.floats(params.as_flattened())?,
+                    rows,
+                    cols,
+                })
+            })
+        })
+    }
+
+    pub(crate) fn project(&self, x: &[f32], y: &mut [f32], reverse: bool) -> Result<usize> {
+        let (k, n) = if reverse {
+            (self.rows, self.cols)
+        } else {
+            (self.cols, self.rows)
+        };
+        let m = x.len() / k;
+        if m == 0
+            || x.len() != m * k
+            || m.checked_mul(n) != Some(y.len())
+            || x.len() > u32::MAX as usize
+            || y.len() > u32::MAX as usize
+        {
+            return Err("invalid Metal Q4 projection dimensions".into());
+        }
+        autoreleasepool(|_| {
+            GPU.with(|slot| {
+                let gpu = slot
+                    .get_or_init(Context::new)
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                let shape = gpu.words(&[m as u32, k as u32, n as u32, reverse as u32])?;
+                let input = gpu.floats(x)?;
+                let output = gpu.output(y.len())?;
+                let cb = gpu
+                    .queue
+                    .commandBuffer()
+                    .ok_or("missing Metal Q4 command buffer")?;
+                let enc = cb
+                    .computeCommandEncoder()
+                    .ok_or("missing Metal Q4 encoder")?;
+                enc.setComputePipelineState(&gpu.affine);
+                for (index, b) in [&shape, &input, &self.codes, &self.params, &output]
+                    .into_iter()
+                    .enumerate()
+                {
+                    // SAFETY: ebo_affine4 has these five fixed indices. Matrix
+                    // lengths and u32 addressability were checked before encoding.
+                    unsafe { enc.setBuffer_offset_atIndex(Some(b), 0, index) };
+                }
+                let w = gpu.affine.threadExecutionWidth();
+                let size = |width| MTLSize {
+                    width,
+                    height: 1,
+                    depth: 1,
+                };
+                enc.dispatchThreadgroups_threadsPerThreadgroup(size(y.len().div_ceil(w)), size(w));
+                enc.endEncoding();
+                cb.commit();
+                cb.waitUntilCompleted();
+                if cb.status() != MTLCommandBufferStatus::Completed {
+                    return Err(format!("Metal Q4 projection failed: {:?}", cb.error()));
+                }
+                // SAFETY: every in-range float is written once and all writes
+                // completed before reading this disjoint shared output buffer.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        output.contents().cast::<f32>().as_ptr(),
+                        y.as_mut_ptr(),
+                        y.len(),
+                    )
+                }
+                // The codes and group pairs belong to the resident handle.
+                Ok(shape.allocatedSize() + input.allocatedSize() + output.allocatedSize())
+            })
+        })
+    }
 }

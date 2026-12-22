@@ -21,7 +21,7 @@ export async function createServer(bytes) {
       request.source = source
       request.files = Object.fromEntries(
         Object.entries(files || {})
-          .filter(([k]) => k.endsWith('.ebo'))
+          .filter(([k]) => /\.(ebo|ttl|nt)$/.test(k))
           .map(([k, v]) => [uri(k), v]),
       )
     }

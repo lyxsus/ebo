@@ -62,9 +62,37 @@ impl Parser<'_> {
         self.trivia();
         let start = self.tree.checkpoint();
         self.atom()?;
-        while matches!(self.kind(), LParen | LBracket) {
-            if self.at(LBracket) {
+        loop {
+            let attached_path =
+                self.tokens[self.pos].kind == Path && self.tokens[self.pos].text.starts_with("::");
+            if self.at(Scope) || attached_path {
+                let projection = self.at(Scope) && self.nth(1) == LBrace;
+                self.tree
+                    .start_node_at(start, if projection { Projection } else { Select }.into());
+                let result = if attached_path {
+                    self.bump();
+                    Ok(())
+                } else {
+                    self.bump();
+                    if projection {
+                        self.projection_fields()
+                    } else {
+                        self.selector()
+                    }
+                };
+                self.tree.finish_node();
+                result?;
+                continue;
+            }
+            let optional = self.at(Question) && self.nth(1) == LBracket;
+            if !optional && !matches!(self.kind(), LParen | LBracket) {
+                break;
+            }
+            if optional || self.at(LBracket) {
                 self.tree.start_node_at(start, Index.into());
+                if optional {
+                    self.bump();
+                }
                 self.bump();
                 let result = if self.at(RBracket) {
                     self.fail("expected an index")
@@ -78,7 +106,9 @@ impl Parser<'_> {
             self.tree.start_node_at(start, Call.into());
             self.bump();
             let result = self.comma_list(RParen, |p| {
-                if p.at(Name) && p.nth(1) == Colon {
+                if p.at(Ellipsis) {
+                    p.spread()
+                } else if p.at(Name) && p.nth(1) == Colon {
                     p.node(NamedArgument, |p| {
                         p.bump();
                         p.bump();
@@ -95,13 +125,16 @@ impl Parser<'_> {
     }
     fn atom(&mut self) -> Result {
         match self.kind() {
-            Name | Path if self.nth(1) == Scope => self.node(Lookup, |p| {
-                p.bump();
-                p.bump();
-                p.expect(LParen)?;
-                p.expr(0)?;
-                p.expect(RParen)
-            }),
+            Name if self.nth(1) == LBrace && self.significant().next().unwrap().text == "shape" => {
+                self.structure(true)
+            }
+            Name | Path if self.nth(1) == Scope && self.nth(2) != LBrace => {
+                self.node(Lookup, |p| {
+                    p.bump();
+                    p.bump();
+                    p.selector()
+                })
+            }
             Capture if self.patterns == 0 => self.fail("a $capture belongs inside a pattern"),
             Name | Path | Iri | Blank | Capture | Var | Scope => self.node(Reference, |p| {
                 p.bump();
@@ -113,19 +146,16 @@ impl Parser<'_> {
             }),
             StringLit | Localized | Bool | Number => self.literal(),
             QuoteOpen => self.triple(false),
-            LParen => self.node(Group, |p| {
-                p.bump();
-                p.expr(0)?;
-                p.expect(RParen)
-            }),
+            LParen => self.product(),
             LBracket => self.node(List, |p| {
                 p.bump();
                 p.comma_list(RBracket, |p| p.expr(0))
             }),
-            LBrace => self.structure(),
+            LBrace if self.is_shape() => self.structure(false),
+            LBrace => self.block(),
             GraphKw => self.node(Graph, |p| {
                 p.bump();
-                p.graph_body()
+                p.graph_body(true)
             }),
             ImportKw => self.node(Import, |p| {
                 p.bump();
@@ -143,8 +173,11 @@ impl Parser<'_> {
             _ => self.fail("expected an expression"),
         }
     }
-    fn structure(&mut self) -> Result {
-        self.node(Structure, |p| {
+    fn structure(&mut self, named: bool) -> Result {
+        self.node(if named { Shape } else { Structure }, |p| {
+            if named {
+                p.bump()
+            }
             p.bump();
             loop {
                 p.node(ShapeField, |p| {
@@ -153,6 +186,9 @@ impl Parser<'_> {
                     p.postfix()?;
                     if matches!(p.kind(), Question | Star | Plus) {
                         p.bump()
+                    }
+                    if named && p.eat(Equal) {
+                        p.expr(0)?;
                     }
                     Ok(())
                 })?;

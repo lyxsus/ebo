@@ -1,0 +1,27 @@
+...std::rdf::prelude.
+...std::tensor::prelude.
+:: = <https://example.org/>.
+
+bo: Researcher { salary 5000; age 32 }.
+cy: Researcher { salary 5000; age 32 }.
+paper: Paper { author bo }.
+researchers = subjects(
+    self,
+    pattern(?r) {
+        ?r: Researcher.
+    }
+).
+papers = subjects(
+    self,
+    pattern(?p) {
+        ?p: Paper.
+    }
+).
+features = [age, salary].
+X: Float32[researchers, features] = researchers::{salary, age}.
+inferred: Float32[_, _] = researchers::{age, salary}.
+author = edge(::author).
+A: Bool[papers, researchers] = author.
+row = X[::bo, salary].
+whySalary = cellEvidence(X, ::bo, salary).
+# Two identical profiles retain distinct researcher keys. Only Bo wrote paper.

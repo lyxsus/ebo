@@ -74,3 +74,21 @@ pub fn execute(
     }
     write_stdout(&original)
 }
+pub fn extract(path: &str, analysis: &Analysis, format: Format) -> Result<bool, String> {
+    let data = Dataset::extract_scope(&analysis.parse, None)
+        .map_err(|d| diagnostic(path, analysis, &d))?;
+    let text = data
+        .export(format)
+        .map_err(|e| format!("{path} [D004] {e}"))?;
+    if analysis.parse.root().children().any(|n| {
+        !matches!(
+            n.kind(),
+            ebo_syntax::Kind::Namespace | ebo_syntax::Kind::Fact | ebo_syntax::Kind::NamedGraph
+        )
+    }) {
+        eprintln!(
+            "{path} · extracted static RDF only. Definitions and observations were excluded."
+        );
+    }
+    write_stdout(&text)
+}

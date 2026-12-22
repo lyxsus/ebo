@@ -4,12 +4,17 @@ pub mod ad;
 mod array;
 pub(crate) mod binary;
 mod calls;
+mod capabilities;
 mod cards;
 mod computation;
 mod discovery;
 mod linalg;
+mod scopes;
+mod scoring;
 pub(crate) use calls::builtin_signature;
 mod expr;
+mod facets;
+pub mod features;
 pub mod labeled;
 mod logic;
 mod messages;
@@ -18,9 +23,12 @@ mod neural;
 mod numeric;
 mod ordered;
 pub mod stream;
+pub mod traversal;
 pub use neural::TrainingCheck;
 pub use numeric::{Dual, Unary};
 mod queries;
+#[cfg(test)]
+mod registry_tests;
 pub mod session;
 mod tensor;
 pub mod training;
@@ -59,6 +67,7 @@ pub enum Value {
     RulePlan(Rc<crate::logic::RulePlan>),
     VerifiedCode(Rc<ebo_code::Verified>),
     Syntax(Rc<crate::syntax_graph::Syntax>),
+    ResourceSyntax(Rc<crate::syntax_graph::ResourceSyntax>),
     Clause(Rc<crate::logic::Clause>),
     Theory(Rc<crate::logic::Policy>),
     Derivation(Rc<crate::logic::Derivation>),
@@ -73,6 +82,8 @@ pub enum Value {
     Optimizer(Rc<training::State>),
     Quantized(Rc<weights::Weight>),
     Labeled(Rc<labeled::Labeled>),
+    Cells(Rc<features::Cells>),
+    Mapped(Rc<crate::tensor::Axis>, Rc<Vec<Value>>),
     Integer(i64),
     Axis(Rc<crate::tensor::Axis>),
     Keyed(Rc<crate::tensor::Keyed>),
@@ -118,6 +129,11 @@ pub enum Value {
     },
     Bool(bool),
     List(Vec<Value>),
+    Tuple(Vec<Value>),
+    Record(BTreeMap<String, Value>),
+    Native(ebo_modules::standard::Native),
+    ResourceRoot(Instance, String),
+    Projection(Rc<Value>, std::collections::BTreeSet<String>),
     Module(Instance),
     Namespace(Vec<Value>),
     Single {
@@ -135,6 +151,9 @@ pub enum Value {
     Selection(Rc<crate::interactive::Cards>, Rc<crate::interactive::Key>),
     Interaction(Rc<serde_json::Value>),
     Pattern(Plan),
+    Traversal(Rc<traversal::Traversal>),
+    Shape(Rc<traversal::Shape>),
+    Relationship(Rc<traversal::Relation>),
     Rows(Rc<Rows>),
     Validation(Rc<crate::validation::Report>),
     Type(crate::types::Type),
@@ -153,7 +172,7 @@ impl Value {
             Self::RuleDiscovery(_) => "ruleDiscovery",
             Self::RulePlan(_) => "rulePlan",
             Self::VerifiedCode(_) => "verifiedCode",
-            Self::Syntax(_) => "syntax",
+            Self::Syntax(_) | Self::ResourceSyntax(_) => "syntax",
             Self::Clause(_) => "clause",
             Self::Theory(_) => "theory",
             Self::Derivation(_) => "derivation",
@@ -168,6 +187,8 @@ impl Value {
             Self::Optimizer(_) => "optimizer",
             Self::Quantized(_) => "quantized weight",
             Self::Labeled(_) => "keyed tensor",
+            Self::Cells(_) => "feature cells",
+            Self::Mapped(..) => "keyed map",
             Self::Integer(_) => "integer",
             Self::Axis(_) => "axis",
             Self::Keyed(_) => "keyed vector",
@@ -208,6 +229,15 @@ impl Value {
             Self::Calculation { .. } => "explanation",
             Self::Bool(_) => "boolean",
             Self::List(_) => "list",
+            Self::Tuple(_) => "tuple",
+            Self::Record(_) => "record",
+            Self::Native(ebo_modules::standard::Native::Declaration(n))
+                if ebo_modules::standard::is_type(n) =>
+            {
+                "type"
+            }
+            Self::Native(ebo_modules::standard::Native::Declaration(_)) => "function",
+            Self::ResourceRoot(..) | Self::Projection(..) | Self::Native(_) => "namespace",
             Self::Module(_) => "module",
             Self::Namespace(_) | Self::Single { .. } => "namespace",
             Self::Candidates(_) => "candidates",
@@ -220,6 +250,9 @@ impl Value {
             Self::Selection(..) => "selection",
             Self::Interaction(_) => "interaction report",
             Self::Pattern(_) => "pattern",
+            Self::Traversal(_) => "path",
+            Self::Shape(_) => "shape",
+            Self::Relationship(_) => "relationship",
             Self::Rows(_) => "rows",
             Self::Validation(_) => "validation report",
             Self::Type(_) => "type",
@@ -291,6 +324,7 @@ pub struct Lambda {
 struct Env {
     instance: Instance,
     locals: BTreeMap<String, Value>,
+    slots: Vec<Value>,
 }
 
 // Keep the evidence of a forced binding with its value. A later selection
@@ -335,14 +369,22 @@ pub struct Engine<'p> {
     program: &'p Program,
     read: &'p mut Reader<'p>,
     instances: Vec<ModuleId>,
+    captures: HashMap<Instance, Env>,
+    opened: HashMap<(Instance, ebo_syntax::TextRange), Cached>,
+    datasets: HashMap<Instance, Rc<Data>>,
+    closed_views: HashMap<*const Data, Rc<crate::view::View>>,
+    feature_reads: Vec<Vec<Rc<traversal::Traversal>>>,
     cache: HashMap<(Instance, BindingId), Cached>,
     active: Vec<(Instance, BindingId)>,
     inputs: BTreeMap<String, Value>,
     fusion: bool,
+    score_cache: scoring::Cache,
     dense_plans: BTreeMap<String, usize>,
     dense_metal: bool,
+    kernels: ad::Kernels,
     kv: Option<KvCache>,
-    observations: Option<session::Journal>,
+    fold_trace: Option<Vec<ebo_binary::Tensor>>,
+    observations: Option<session::Journal<'p>>,
     graph_inputs: HashMap<String, String>,
     graph_scope: usize,
     evidence: Evidence,
@@ -351,6 +393,8 @@ pub struct Engine<'p> {
     differentiating: bool,
     tape: Option<ad::Tape>,
     ad_depth: usize,
+    ad_frames: Vec<Instance>,
+    in_batch: bool,
     mapping_remaining: usize,
     scorer: Option<(crate::neural::Model, Option<crate::neural::Grant>)>,
     live_ranker: Option<crate::interactive::LiveRanker>,
@@ -367,13 +411,21 @@ impl<'p> Engine<'p> {
             program,
             read,
             instances: (0..program.modules().len()).collect(),
+            captures: HashMap::new(),
+            opened: HashMap::new(),
+            datasets: HashMap::new(),
+            closed_views: HashMap::new(),
+            feature_reads: vec![],
             cache: HashMap::new(),
             active: Vec::new(),
             inputs: BTreeMap::new(),
             fusion: true,
+            score_cache: Default::default(),
             dense_plans: BTreeMap::new(),
             dense_metal: false,
+            kernels: ad::Kernels::default(),
             kv: None,
+            fold_trace: None,
             observations: None,
             graph_inputs: HashMap::new(),
             graph_scope: 0,
@@ -383,6 +435,8 @@ impl<'p> Engine<'p> {
             differentiating: false,
             tape: None,
             ad_depth: 0,
+            ad_frames: vec![],
+            in_batch: false,
             mapping_remaining: neural::LIMIT,
             scorer: None,
             live_ranker: None,
@@ -446,11 +500,28 @@ impl<'p> Engine<'p> {
         engine
     }
 
+    /// Retain shared handles to dense fold inputs for a diagnostic forward pass.
+    pub fn trace_folds(&mut self) {
+        self.fold_trace = Some(Vec::new());
+    }
+
+    pub fn take_fold_trace(&mut self) -> Vec<ebo_binary::Tensor> {
+        self.fold_trace.take().unwrap_or_default()
+    }
+
     pub fn select(&mut self, path: &str) -> Result<Value> {
         let root = self.program.module(0).parse.root();
         let env = Env::default();
-        let mut value = Value::Module(0);
-        for part in path.split("::") {
+        let mut parts = path.split("::");
+        let first = parts.next().unwrap();
+        let mut value = if self.program.module(0).explicit()
+            && let Some(id) = self.program.lexical(0, first, &root)?
+        {
+            self.force(0, id)?
+        } else {
+            self.member(&env, &root, Value::Module(0), first)?
+        };
+        for part in parts {
             value = self.member(&env, &root, value, part)?;
         }
         Ok(value)
@@ -466,7 +537,8 @@ impl<'p> Engine<'p> {
             fn open(v: &Value) -> bool {
                 match v {
                     Value::Watch(w) => w.incomplete(),
-                    Value::List(items) => items.iter().any(open),
+                    Value::List(items) | Value::Tuple(items) => items.iter().any(open),
+                    Value::Record(fields) => fields.values().any(open),
                     _ => false,
                 }
             }
@@ -526,9 +598,11 @@ impl<'p> Engine<'p> {
             report.observations.push(self.eval(&env, node)?);
         }
         if facts {
-            report
-                .observations
-                .push(self.graph(&env, &entry.parse.root())?);
+            report.observations.push(if entry.explicit() {
+                Value::Graph(self.resource_data(0)?)
+            } else {
+                self.graph(&env, &entry.parse.root())?
+            });
         }
         report.checks = self.evidence.report();
         report.reductions = self.evidence.reductions.values().cloned().collect();

@@ -55,7 +55,10 @@ fn namespace(
 
 pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, String> {
     let int8 = name.ends_with("-int8");
-    let name = name.split('-').next().unwrap_or(name);
+    let name = name
+        .strip_suffix("-int8")
+        .or_else(|| name.strip_suffix("-cached"))
+        .unwrap_or(name);
     let src = files[format!("transformers/{name}.json")]
         .as_str()
         .ok_or("Missing teaching checkpoint")?;
@@ -84,12 +87,28 @@ pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, Strin
         if shape.len() > 4 || xs.len() > 4096 || ebo_binary::elements(&shape)? != xs.len() {
             return Err("Expected a small array with one value for each cell".into());
         }
-        Tensor::from_values(
-            "Float32".parse()?,
-            shape,
-            &xs.into_iter().map(Scalar::Float).collect::<Vec<_>>(),
-        )
-        .map(Value::Dense)
+        let tensor = match v["dtype"].as_str() {
+            Some("U32") => {
+                let words = xs
+                    .iter()
+                    .map(|&x| {
+                        let word = x as u32;
+                        if word as f64 != x {
+                            return Err("Expected an unsigned 32-bit word");
+                        }
+                        Ok(Scalar::Int(word.into()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Tensor::from_values("UInt32".parse()?, shape, &words)
+            }
+            None | Some("F32") => Tensor::from_values(
+                "Float32".parse()?,
+                shape,
+                &xs.into_iter().map(Scalar::Float).collect::<Vec<_>>(),
+            ),
+            _ => return Err("Expected a U32 or F32 teaching tensor".into()),
+        };
+        tensor.map(Value::Dense)
     })?;
     // Convert the same teaching tensors on each request. The editable source
     // checkpoint stays in Float32, including embeddings and normalizations.

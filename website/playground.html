@@ -89,6 +89,7 @@
           <option value="qwen3-cached">Mini Qwen3 · cached</option>
           <option value="gpt2-int8">Mini GPT-2 · Int8</option>
           <option value="qwen3-int8">Mini Qwen3 · Int8</option>
+          <option value="qwen3-affine">Mini Qwen3 · affine Q4</option>
         </select></label
       >
       <p id="host-note" aria-live="polite"></p>
@@ -136,11 +137,14 @@
     <h2 id="settings-help">Playground settings</h2>
     <p>
       <strong>Resumable session</strong> runs the binding you choose until it needs a reply. Try the
-      <a href="playground.html#training/session.ebo">parcel counter</a>. Enter
+      <a href="playground.html#training/session.ebo">parcel counter</a> or
+      <a href="playground.html#programs/confirm.ebo">confirm an order</a>. For the parcel counter, enter
       <code>[1.5, 2]</code> and then <code>4</code>. Each approval supplies one JSON value. Replay
       checks recorded replies against the current project. Click a waiting checkpoint in the history
       tree to branch and try another answer. History stays in memory until you reset, switch
-      examples or reload. The playground uses only what you type and never opens a camera.
+      examples or reload. The playground uses only your typed replies. It never opens a camera. The native
+      <a href="sessions.html#resident-execution">resident host</a> can also keep model handles
+      and optimizer state in memory between replies.
     </p>
     <p>
       Start with the defaults. Each example chooses a mode, a model if needed and sometimes a single
@@ -265,6 +269,9 @@
       format, F8 to visit diagnostics and ⌘ or Ctrl + Enter to run.
     </p>
     <p>
+      Try the <a href="playground.html#transformers/qwen3-affine.ebo">four-bit Qwen3 example</a>
+      for a 64-wide packed projection with its own untrained checkpoint. See
+      <a href="affine.html">four-bit weights</a> for the group layout.
       Open <strong>Project files</strong> to edit an import, a model or a graph. Files live in
       memory. A worker stops after 15 seconds. Remote fetching, persistent stores, external
       processes and Metal need a native host.

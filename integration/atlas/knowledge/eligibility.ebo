@@ -1,0 +1,21 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+
+policy = packages::policy.
+pub pool(p) = pattern(?r: Researcher) {
+    $p optedIn ?r.
+    ?r: Researcher.
+}.
+authorship = pattern(?r, ?work) {
+    ?work: Paper { author ?r }.
+}.
+topics = pattern(?work, ?topic) {
+    ?work topic ?topic.
+}.
+interests(p) = pattern(?topic) {
+    $p topic ?topic.
+}.
+pub evidence(p) = pool(p) & authorship & topics & interests(p).
+pub works(p) = std::rdf::project(evidence(p), ?r, ?work).
+pub qualified(p, n) = atLeast(works(p), n, by: ?r, distinct: ?work).
+pub eligible(p) = (pool(p) & qualified(p, 2)) - policy::conflicts(p).

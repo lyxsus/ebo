@@ -1,0 +1,24 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+pub publications = pattern(?person, ?paper) {
+    ?paper: Paper { author ?person }.
+}.
+pub subjects = publications @ edge(::topic).
+pub colleagues = edge(::employer) @ transpose(edge(::employer)).
+ancestorPath = transitive(edge(::parent)).
+
+pub Address = shape { city: String; country: String }.
+pub Organization = shape {
+    name: String;
+    address: Address?;
+    ancestors: IRI* = ancestorPath
+}.
+pub Paper = shape { author: IRI+; topic: IRI+ }.
+pub Person = shape {
+    name: String;
+    employer: Organization*;
+    openReviews: Int?;
+    papers: Paper* = publications;
+    topics: IRI* = subjects
+}.
+pub Submission = shape { title: String; author: Person+; topic: IRI+; optedIn: Person* }.

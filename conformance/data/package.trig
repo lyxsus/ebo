@@ -1,0 +1,7 @@
+@prefix project: <ebo:project/> .
+
+project:project a project:Package ;
+    project:entry "main.ebo" ;
+    project:edition "2027" ;
+    project:name "geometry" ;
+    project:version "0.1.0" .

@@ -33,7 +33,9 @@ target/debug/ebo tensor roundtrip "$out/model.safetensors" "$out/copy.safetensor
 cmp "$out/model.safetensors" "$out/copy.safetensors"
 target/debug/ebo tensor inline "$out/model.safetensors" states
 cat > "$out/read.ebo" <<'EOF'
-model = import("./model.safetensors").
+{ UInt2, UInt3 } = std::types.
+{ toList } = std::binary.
+model = src::"./model.safetensors".
 states: UInt2[2,4,4] = model::states.
 orders: UInt3[2,4,4,2] = model::orders.
 test = [states[0,0,0],toList(orders[0,0,0]),model::identifiers[0]].

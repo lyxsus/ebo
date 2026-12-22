@@ -1,0 +1,31 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+
+model = src::model.
+features = src::features.
+pub contract(missing: Int) = (
+    architecture: moduleRevision(model),
+    preprocessing: moduleRevision(features),
+    inputs: model::input,
+    outputs: model::output,
+    dtype: "Float64",
+    breadth: "distinct topics of authored papers",
+    workload: "open reviews at decision",
+    missing: (workload: missing),
+    fit: "largest observed training workload",
+    numerical: "CPU Float64, deterministic native order"
+).
+pub Predictor = (apply: Tensor -> Tensor).
+pub bind(parameters: model::Params, missing: Int) = {
+    transform = features::prepare(missing).
+    pub params = parameters.
+    pub preprocessing = transform.
+    pub apply(x: Tensor): Tensor = model::predict(parameters, x).
+    pub rank(rows: Path) = {
+        raw: Float64?[rows, features::columns] = featurize(rows, features::columns).
+        X = transform(raw).
+        result = model::score(parameters, X, contract(missing)).
+        (...result, raw: raw, observed: present(raw), inputs: X, rows: rows)
+    }.
+}.
+pub reload(bytes: Bytes, missing: Int) = bind(restoreModel(model::initialize(), contract(missing), bytes), missing).

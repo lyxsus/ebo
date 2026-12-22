@@ -1,8 +1,8 @@
 //! Explicit local checkpoint host. The model and greedy selection are Ebo expressions.
-use ebo_binary::{Archive, Bytes};
+use ebo_binary::{Archive, Bytes, Tensor};
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
-    program::{Engine, Value},
+    program::{Engine, Value, weights::ModelCache},
     tensor::{Float, Precision},
 };
 use serde_json::{Value as Json, json};
@@ -31,7 +31,33 @@ fn namespace(items: BTreeMap<String, Value>, origin: &str) -> Value {
             .collect(),
     )
 }
-fn weights(root: &Path, config: &Json) -> Result<Value> {
+// The packed arrays have no mode tag of their own. A declared
+// quantization scheme must agree with the decoder that consumes them.
+fn check_affine_config(config: &Json, name: &str) -> Result<()> {
+    fn group(info: &Json, name: &str) -> Result<()> {
+        if info["bits"] != 4
+            || info["group_size"] != 64
+            || info.get("mode").is_some_and(|v| v != "affine")
+        {
+            return Err(format!(
+                "{name} requires affine 4-bit group_size 64 in config.json"
+            ));
+        }
+        Ok(())
+    }
+    for label in ["quantization", "quantization_config"] {
+        if let Some(info) = config.get(label) {
+            group(info, name)?;
+            if let Some(custom) = info.get(name) {
+                group(custom, name)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn weights(root: &Path, config: &Json) -> Result<(Value, ModelCache)> {
+    let mut archives = Vec::new();
     let index = root.join("model.safetensors.index.json");
     let mut files = BTreeSet::new();
     let mut map = None;
@@ -59,17 +85,37 @@ fn weights(root: &Path, config: &Json) -> Result<Value> {
                 return Err(format!("duplicate or misassigned parameter {key}"));
             }
         }
+        archives.push(archive);
     }
     if map.is_some_and(|m| m.len() != tensors.len()) {
         return Err("incomplete checkpoint index".into());
+    }
+    for (key, x) in &tensors {
+        if let Some(name) = key.strip_suffix(".weight")
+            && matches!(x,Value::Dense(t) if t.dtype().to_string()=="UInt32")
+            && tensors.contains_key(&format!("{name}.scales"))
+            && tensors.contains_key(&format!("{name}.biases"))
+        {
+            check_affine_config(config, name)?;
+        }
     }
     if config["tie_word_embeddings"] == true
         && !tensors.contains_key("lm_head.weight")
         && let Some(t) = tensors.get("model.embed_tokens.weight")
     {
         tensors.insert("lm_head.weight".into(), t.clone());
+        for key in ["scales", "biases"] {
+            if let Some(meta) = tensors.get(&format!("model.embed_tokens.{key}")).cloned()
+                && tensors.insert(format!("lm_head.{key}"), meta).is_some()
+            {
+                return Err(format!("ambiguous tied output {key}"));
+            }
+        }
     }
-    Ok(namespace(tensors, "weights"))
+    // Bounded to one decode. The budget covers validated group pairs and
+    // possible Metal buffers, while the input files stay privately mapped.
+    let cache = ModelCache::new(&archives, usize::try_from(4u64 << 30).unwrap_or(usize::MAX));
+    Ok((namespace(tensors, "weights"), cache))
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
     let [program, root, tail @ ..] = args.as_slice() else {
@@ -102,6 +148,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     let mut plans = BTreeMap::<String, usize>::new();
     let mut metal = false;
     let mut cached = false;
+    let mut prefill_chunk = None;
     let mut temp = None;
     let mut k = 0i64;
     let mut p = 1f32;
@@ -128,6 +175,15 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         }
         let value = args.next().ok_or(crate::USAGE)?;
         match flag.as_str() {
+            "--prefill-chunk" => {
+                prefill_chunk = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=65536).contains(n))
+                        .ok_or("expected --prefill-chunk between 1 and 65536")?,
+                );
+            }
             "--device" => {
                 metal = match value.as_str() {
                     "metal" => true,
@@ -170,9 +226,10 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         "argmax(logits[length(tokens) - 1])"
     };
     let rest = options.as_slice();
+    let trace = matches!(rest, [key, _] if key == "--trace");
     let output = match rest {
         [] => None,
-        [key, p] if key == "--logits" => Some(p),
+        [key, p] if trace || key == "--logits" => Some(p),
         _ => return Err(crate::USAGE.into()),
     };
     let mut tokens: Vec<i64> = if let Some(t) = &tokenizer {
@@ -199,6 +256,22 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     {
         return Err("token IDs outside vocabulary or context".into());
     }
+    if prefill_chunk.is_some() && !cached {
+        return Err("--prefill-chunk requires --kv-cache".into());
+    }
+    let width = prefill_chunk.unwrap_or(tokens.len());
+    let prefix_passes = tokens.len().div_ceil(width) - 1;
+    if prefix_passes > 0 && trace {
+        return Err(
+            "--trace requires a single prefill. Use --logits to concatenate chunk results".into(),
+        );
+    }
+    if prefix_passes > 0
+        && output.is_some()
+        && tokens.len().saturating_mul(vocab as usize) > 1 << 26
+    {
+        return Err("chunked --logits exceeds the 67108864 element output limit".into());
+    }
     let mut numbers = BTreeMap::new();
     for (k, v) in config.as_object().ok_or("expected config object")? {
         if let Some(i) = v.as_i64() {
@@ -218,18 +291,29 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         |_, _| Err("generation accepts only explicitly supplied checkpoint inputs".into()),
     )
     .map_err(|e| e.to_string())?;
-    let weights = weights(root, &config)?;
+    let (weights, cache_weights) = weights(root, &config)?;
     let cfg = namespace(numbers, "config");
     let mut cache = ebo_runtime::program::KvCache::default();
     let mut generated = vec![];
     let mut saved = BTreeMap::new();
-    for step in 0..steps {
-        let start = if cached && step > 0 {
+    let mut prompt_logits = Vec::new();
+    for pass in 0..prefix_passes + steps {
+        // A prefill chunk contributes to the same KV history. It does
+        // not generate a token, consume a seed, or test for EOS.
+        let step = pass.saturating_sub(prefix_passes);
+        let start = if step == 0 {
+            pass * width
+        } else if cached {
             tokens.len() - 1
         } else {
             0
         };
-        let current = &tokens[start..];
+        let end = if pass < prefix_passes {
+            start + width
+        } else {
+            tokens.len()
+        };
+        let current = &tokens[start..end];
         let mut inputs = BTreeMap::from([
             ("position".to_string(), Value::Integer(start as i64)),
             ("weights".to_string(), weights.clone()),
@@ -254,11 +338,15 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         let mut deny = |_: &str, _: &str| Err("generation cannot load graphs".to_owned());
         let mut engine = Engine::inference(&model, &mut deny, inputs);
         engine.set_fusion(fusion);
+        engine.use_model_cache(&cache_weights);
         if metal {
             engine.enable_dense_metal()?;
         }
         if cached {
             engine.begin_decode(std::mem::take(&mut cache), current.len())
+        }
+        if trace && step == 0 {
+            engine.trace_folds();
         }
         let mut get = |name| {
             engine
@@ -272,23 +360,66 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         if logits.shape() != [current.len(), vocab as usize] {
             return Err(format!("unexpected logits shape {:?}", logits.shape()));
         }
-        let Value::Integer(id) = get("eboNextId")? else {
-            return Err("expected a token ID".into());
+        let next = if pass < prefix_passes {
+            None
+        } else {
+            let Value::Integer(id) = get("eboNextId")? else {
+                return Err("expected a token ID".into());
+            };
+            if !(0..vocab).contains(&id) {
+                return Err("generated token outside vocabulary".into());
+            }
+            Some(id)
         };
-        if !(0..vocab).contains(&id) {
-            return Err("generated token outside vocabulary".into());
-        }
         if step == 0 && output.is_some() {
-            saved.insert("logits".to_string(), logits);
+            if prefix_passes == 0 {
+                saved.insert("logits".to_string(), logits);
+            } else {
+                prompt_logits.push(logits);
+                if next.is_some() {
+                    let joined = Tensor::concat(&prompt_logits.iter().collect::<Vec<_>>())?;
+                    prompt_logits.clear();
+                    saved.insert("logits".to_string(), joined);
+                }
+            }
+            if trace {
+                let Value::Dense(hidden) = get("hidden")? else {
+                    return Err("trace requires a dense hidden binding".into());
+                };
+                for (i, state) in engine
+                    .take_fold_trace()
+                    .into_iter()
+                    .chain([hidden])
+                    .enumerate()
+                {
+                    saved.insert(format!("state.{i}"), state);
+                }
+            }
         }
         if cached {
             cache = engine.finish_decode()?;
         }
         if explain {
+            let work = engine.differentiation_report();
+            if work["packedProducts"].as_u64().is_some_and(|n| n > 0) {
+                for key in ["packedProducts", "packedUploads"] {
+                    *plans.entry(key.to_owned()).or_default() +=
+                        work[key].as_u64().unwrap_or_default() as usize;
+                }
+                for key in ["created", "reused"] {
+                    plans.insert(
+                        format!("packedHandles.{key}"),
+                        work["handles"][key].as_u64().unwrap_or_default() as usize,
+                    );
+                }
+            }
             for (op, count) in engine.dense_plans() {
                 *plans.entry(op.clone()).or_default() += count
             }
         }
+        let Some(id) = next else {
+            continue;
+        };
         generated.push(id);
         tokens.push(id);
         if config["eos_token_id"] == id
@@ -307,7 +438,10 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     }
     let mut report = json!({"generated":generated,"tokens":tokens,"device":if metal{"metal"}else{"cpu"},"precision":"Float32"});
     if explain {
-        report["plan"] = json!({"fusion":fusion,"operations":plans})
+        report["plan"] = json!({"fusion":fusion,"operations":plans});
+        if let Some(width) = prefill_chunk {
+            report["plan"]["prefill"] = json!({"chunk":width,"passes":prefix_passes+1});
+        }
     }
     if sample {
         report["sampling"] = json!({"temperature":temp,"top_k":k,"top_p":p,"seed":seed});

@@ -14,7 +14,7 @@ function filtered(groups, kind) {
     <button>Clear</button><output role="status"></output></div>
     ${[...groups].map(([name, items]) => `<section data-category><h2>${name}</h2>${items.join('')}</section>`).join('')}</div>`
 }
-export function library(kind, sections) {
+export function library(kind, sections, standard) {
   if (kind === 'examples') return exampleLibrary(sections)
   const groups = new Map()
   const api = builtins()
@@ -23,21 +23,25 @@ export function library(kind, sections) {
     const { detail, info, options, group, guide, demo } = item
     const id = anchor(key)
     const source = demo ? demos[demo]?.source : ''
-    const token = key + (item.type === 'keyword' && key === 'graph' ? '' : '(')
+    const token = key + (item.type === 'keyword' ? '' : '(')
     if (demo && !(key === 'graph' ? /\bgraph\s*\{/.test(source) : source?.includes(token)))
       throw Error('Missing example of ' + key + ' in ' + demo)
     const labels = options.map((t) => t + ':').join(' ')
-    sections.push([id, key, detail + ' ' + labels + ' ' + info])
+    const paths = standard.origins.get(key) || []
+    const aliases = paths.flatMap((path) => standard.qualify(path, key))
+    const names = aliases.join(' ')
+    sections.push([id, key, detail + ' ' + labels + ' ' + info, null, aliases])
     if (!groups.has(group)) groups.set(group, [])
     const code = detail
       .split(' / ')
       .map((t) => `<code>${esc(t)}</code>`)
       .join(' or ')
     groups.get(group)
-      .push(`<section class="entry" id="${id}" data-group="${group}" data-item="${key}"><h3><a href="#${id}">${key}</a></h3>
+      .push(`<section class="entry" id="${id}" data-group="${group}" data-item="${key} ${names}"><h3><a href="#${id}">${key}</a></h3>
       <div class="signature">${code}</div>
       ${labels ? `<div class="named">Labels ${options.map((o) => '<code>' + o + ':</code>').join(' ')}</div>` : ''}
       <p>${esc(info)}</p>
+      ${standard.imports(key)}
       <div class="entry-links">${demo ? `<a href="playground.html#call/${key}">Try ${key} ↗</a>` : ''}<a href="${guide}.html">Guide →</a></div>
     </section>`)
   }

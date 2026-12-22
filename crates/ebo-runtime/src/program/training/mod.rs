@@ -1,4 +1,5 @@
 //! Immutable optimizer states with template-checked binary restart.
+pub mod artifact;
 mod params;
 use super::{Engine, Env, Value, ad, array::Result, calls::Args, session, stream::Stream, tensor};
 use crate::tensor::{Float, Precision};
@@ -36,6 +37,7 @@ pub struct State {
     step: u32,
     seed: Stream,
     pin: String,
+    data_pin: Option<String>,
 }
 
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
@@ -49,7 +51,9 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'stat
             ],
         ),
         "crossEntropy" | "restoreTraining" => (2, &[]),
-        "trainingCheckpoint" => (1, &[]),
+        "trainingCheckpoint" | "modelInfo" | "moduleRevision" => (1, &[]),
+        "modelBundle" => (2, &["provenance"]),
+        "restoreModel" => (3, &[]),
         _ => return None,
     })
 }
@@ -105,8 +109,23 @@ impl State {
         let params = Params::new(parameters)?;
         fn revision(value: &Value) -> Result<Json> {
             match value {
+                Value::Labeled(t) if t.features.is_some() => {
+                    let features = t.features.as_ref().unwrap();
+                    let data = t.positional()?;
+                    Ok(
+                        json!({"features":features.input_revision()?, "dtype":data.dtype().to_string(),
+                        "shape":data.shape(), "bytes":data.bytes().sha256()}),
+                    )
+                }
                 Value::Float(f) => {
                     Ok(json!({"float":format!("{:?}",f.precision()),"bits":f.value().to_bits()}))
+                }
+                Value::Record(fields) => {
+                    let tree = fields
+                        .iter()
+                        .map(|(key, value)| Ok((key.clone(), revision(value)?)))
+                        .collect::<Result<BTreeMap<_, _>>>()?;
+                    Ok(json!({"record":tree}))
                 }
                 Value::List(values) => values
                     .iter()
@@ -117,6 +136,8 @@ impl State {
             }
         }
         let external = |key: &str| opts.get(key).map(revision).transpose();
+        let data = external("data")?;
+        let data_pin = data.as_ref().map(session::digest).transpose()?;
         let pin = session::digest(&(
             PROFILE,
             session::identity(program)?,
@@ -124,13 +145,14 @@ impl State {
             seed.id(),
             params.descriptor()?,
             external("model")?,
-            external("data")?,
+            data,
         ))?;
         Ok(Self {
             config,
             params,
             seed,
             pin,
+            data_pin,
             step: 0,
         })
     }
@@ -160,6 +182,11 @@ impl State {
             ),
             "rng" => Value::Stream(self.seed.split(&Value::Integer(self.step.into()))?),
             "pin" => Value::String(self.pin.clone()),
+            "dataPin" => Value::String(
+                self.data_pin
+                    .clone()
+                    .ok_or("this optimizer has no declared data input")?,
+            ),
             "algorithm" => Value::String(
                 match self.config.kind {
                     Algorithm::Sgd => "sgd",
@@ -177,7 +204,7 @@ impl State {
         let mut bytes = PROFILE.to_vec();
         bytes.extend(self.pin.as_bytes());
         bytes.extend(self.step.to_le_bytes());
-        self.params.encode(&mut bytes);
+        self.params.encode(&mut bytes, true);
         bytes.extend(content_id(&bytes).as_bytes());
         bytes.into()
     }
@@ -199,7 +226,7 @@ impl State {
             return Err("training checkpoint does not match the program, parameters, optimizer, stream, model or data".into());
         }
         let step = u32::from_le_bytes(take(&mut rest)?);
-        let params = self.params.decode(&mut rest, &self.config)?;
+        let params = self.params.decode(&mut rest, Some(&self.config))?;
         if !rest.is_empty() {
             return Err("extra training checkpoint bytes".into());
         }
@@ -239,6 +266,18 @@ impl Engine<'_> {
             Algorithm::Adamw
         };
         let result = match (name, xs.as_slice()) {
+            ("modelBundle", [params, contract]) => {
+                artifact::bundle(params, contract, opts.get("provenance")).map(Value::Bytes)
+            }
+            ("restoreModel", [template, contract, Value::Bytes(bytes)]) => {
+                artifact::restore(template, contract, bytes)
+            }
+            ("modelInfo", [Value::Bytes(bytes)]) => {
+                artifact::inspect(bytes).map(|j| Value::Interaction(j.into()))
+            }
+            ("moduleRevision", [Value::Module(instance)]) => {
+                artifact::revision(self.program, self.module_of(*instance)).map(Value::String)
+            }
             ("crossEntropy", _) => ad::loss(&xs),
             ("trainingCheckpoint", [Value::Optimizer(s)]) => Ok(Value::Bytes(s.checkpoint())),
             ("restoreTraining", [Value::Optimizer(s), Value::Bytes(b)]) => s.restore(b).map(opt),

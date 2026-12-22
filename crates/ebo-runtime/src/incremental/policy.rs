@@ -168,14 +168,22 @@ impl Node {
             Self::AtLeast(input, required, by, distinct) => {
                 eval(input)?.group(*required, by, *distinct)
             }
-            Self::Combine(op, left, right, label) => eval(left)?
-                .combine_with(
+            Self::Combine(op, left, right, label) => {
+                let left = eval(left)?;
+                let right = eval(right)?;
+                let view = &inputs.sources[0].view;
+                left.combine_with(
                     *op,
-                    &eval(right)?,
+                    &right,
                     label,
-                    Some(&inputs.sources[0].view.complete),
+                    Some(if view.paths_closed {
+                        &right.predicates
+                    } else {
+                        &view.complete
+                    }),
                 )
-                .map_err(err)?,
+                .map_err(err)?
+            }
         };
         // Bound the combined work of all partitions, including products and
         // rejected witnesses. A partition must never reset the proof budget.

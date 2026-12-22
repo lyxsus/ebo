@@ -23,9 +23,10 @@ predict(x,p) = lora(x, base, p[0], p[1], 1).
 
 Use a weight W with shape [out, in]. `linear(x, W)` contracts the last
 input axis against the last weight axis. Supply a Float32/Float64 matrix
-for LoRA or a packed weight for QLoRA. The CPU reference unpacks a frozen
-matrix for the product. It keeps the packed representation immutable.
-No speed or peak training memory improvement follows from this path.
+for LoRA or a packed weight for QLoRA. The symmetric
+reference unpacks the frozen matrix. [Group-64 affine weights](affine.md)
+stay packed through CPU and Metal projection and its input derivative.
+Both preserve the original packed bytes.
 
 `lora(x, W, A, B, scale)` adds `scale * ((x @ A) @ B)` to that linear map.
 A has shape [in, rank] and B has shape [rank, out]. The scale is a scalar
@@ -46,7 +47,7 @@ Packed integers cannot be optimizer parameters.
 within a numerical tolerance because merging changes reduction order.
 Packing this merged matrix again introduces a new quantization error.
 
-## Storage
+## Symmetric storage
 
 `quantize(W, Int4)` and `quantize(W, Int8)` use symmetric per-output-row
 scales. For each nonzero row divide its maximum absolute value by 7 or

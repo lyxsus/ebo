@@ -1,0 +1,9 @@
+:: = <ebo:project/>.
+project: Package {
+    name "atlas";
+    version "1.4.0";
+    edition "2027";
+    entry "lib.ebo";
+    dependencies [policy]
+}.
+policy: Dependency { source "./vendor/policy"; version "^1.0" }.

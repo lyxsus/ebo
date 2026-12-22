@@ -1,0 +1,14 @@
+# Atlas uses explicit imports. The project prelude exports only shared names.
+pub ...std::prelude.
+pub ...std::types::{Path, Optimizer, FeatureCells}.
+pub ...std::rdf::{
+    view, edge, atLeast, known, unique, otherwise, subjects, complete, add, remove
+}.
+pub ...std::relations::{transpose, transitive, closure}.
+pub ...std::tensor::{featurize, present, fill, completeRows, cellEvidence, resolveCells, toList}.
+pub ...std::math::{square}.
+pub ...std::ui::{cards, scoreCards, selectCard, recheck, diffByKey}.
+pub ...std::diff::{gradient}.
+pub ...std::nn::{
+    keyedScores, silu, sgd, adamw, trainingCheckpoint, restoreTraining, modelBundle, restoreModel, modelInfo
+}.

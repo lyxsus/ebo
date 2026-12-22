@@ -1,11 +1,13 @@
 # Inspect one policy through four execution paths. No host starts implicitly.
+...std::discovery::prelude.
+...std::prelude.
 :: = <https://example.org/review/>.
-live = import("../ui/live.ebo").
-src = import("./execute.ebo").
-layout = import("./distributed.ebo").
+live = src::"../ui/live.ebo".
+plans = src::"./execute.ebo".
+layout = src::"./distributed.ebo".
 
 # Bo has two papers, with two witnesses for the first one.
-decision = compileQuery(live::s0, live::allowed, [bo], varying: src::vary, observe: "decision").
+decision = compileQuery(live::s0, live::allowed, [bo], varying: plans::vary, observe: "decision").
 indexPlan = represent(decision, edits: "mutable", copies: 4096).
 deployment = place(decision, layout::sites, replicas: 2, failures: 1).
 

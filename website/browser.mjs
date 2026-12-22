@@ -7,7 +7,7 @@ import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 const server = createServer((req, res) => {
   const f = req.url.split('?')[0].slice(1) || 'index.html'
-  if (!/^[\w.-]+$/.test(f)) {
+  if (!/^(?:[\w.-]+|(?:programs|shop)\/[a-z-]+\.ebo)$/.test(f)) {
     res.writeHead(404).end()
     return
   }
@@ -48,6 +48,38 @@ try {
     console.log(await p.locator('#result').innerText(), await p.locator('#meta').innerText())
     assert.equal(await p.locator('#result').innerText(), expected)
   }
+  await p.goto(base)
+  assert.equal(await p.innerText('#price'), '$83.50')
+  await p.locator('#reserved').press('ArrowRight')
+  assert.equal(await p.innerText('#price'), '$93.00')
+  assert.equal(await p.innerText('#balance'), 'Over budget')
+  await p.getByText('Read the program →', { exact: true }).click()
+  await p.waitForURL('**/programs.html#restock-the-pantry')
+  assert.equal(await p.locator('a.source-file').count(), 7)
+  const [download] = await Promise.all([
+    p.waitForEvent('download'),
+    p.locator('a[download][href="programs/invoice.ebo"]').click(),
+  ])
+  assert.equal(readFileSync(await download.path(), 'utf8'), files['programs/invoice.ebo'])
+  const confirm = p.locator('[data-lesson="programs/7"]')
+  await confirm.locator('[data-run]').click()
+  await confirm.locator('#observation').waitFor()
+  assert.equal(await confirm.locator('#observation').inputValue(), '12')
+  await confirm.locator('.go').click()
+  await confirm.locator('code').filter({ hasText: /2475/ }).waitFor()
+  await confirm.locator('.go').click()
+  await confirm.locator('.inline-session strong').waitFor()
+  assert.match(await confirm.locator('.inline-session strong').innerText(), /2475/)
+  await confirm.locator('[data-checkpoint="2"]').click()
+  await confirm.locator('#observation').fill('false')
+  await confirm.locator('.go').click()
+  await confirm.locator('[data-checkpoint="4"]').waitFor()
+  assert.match(await confirm.locator('.inline-session strong').innerText(), /"cents":0/)
+  await p.goto(base + 'playground.html#transformers/qwen3-affine.ebo')
+  await p.waitForSelector('.prediction')
+  assert.equal(await p.inputValue('#file'), 'transformers/qwen3-affine.json')
+  assert.match(await p.innerText('#inspect .prediction'), /ID 3/)
+  console.log('Order preview, exact download, interactive confirmation and affine Q4 passed')
   await checkVisuals(p, base)
   await p.goto(base + 'examples.html')
   await p.click('#find')
@@ -138,9 +170,13 @@ try {
   await result('7')
   await p.selectOption('#example', 'skill')
   await p.waitForSelector('#transfer:not([hidden])')
-  await p.waitForFunction(() => document.querySelector('#transfer output').textContent.includes('24/24'))
+  await p.waitForFunction(() =>
+    document.querySelector('#transfer output').textContent.includes('24/24'),
+  )
   await p.click('[data-new]')
-  await p.waitForFunction(() => document.querySelector('#transfer output').textContent.includes('5/5'))
+  await p.waitForFunction(() =>
+    document.querySelector('#transfer output').textContent.includes('5/5'),
+  )
   await p.click('[data-break]')
   assert.match(await p.innerText('#transfer output'), /Rejected at row 0/)
   await p.click('[data-reset]')
@@ -259,7 +295,7 @@ try {
   await checkEditor(p, p.locator('#source'), setEditor)
   await setEditor(
     p.locator('#source .cm-content'),
-    'lib = import("./queries/library.ebo").\nresult = lib::',
+    'lib = src::"./queries/library.ebo".\nresult = lib::',
   )
   await p.locator('#source .cm-content').press('Control+Space')
   await p
@@ -314,6 +350,15 @@ try {
       'playground',
       'labs',
       'examples',
+      'programs',
+      'std',
+      'modules',
+      'functions',
+      'syntax',
+      'packages',
+      'paths',
+      'keyed-features',
+      'affine',
       'overview',
       'visuals',
     ]) {
@@ -323,6 +368,21 @@ try {
         await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
         name + width,
       )
+      if (name === 'std') {
+        const filter = p.getByRole('searchbox', { name: 'Find an export', exact: true })
+        await filter.fill('std::diff::gradient')
+        const link = p.locator('#std-diff a[href="functions.html#fn-gradient"]')
+        assert(await link.isVisible())
+        assert.equal(await p.locator('.std-group:visible').count(), 1)
+        await link.click()
+        const button = p.locator('#fn-gradient [data-import]')
+        assert.match(await button.getAttribute('data-import'), /^\{ gradient \} = std::diff\.$/)
+        await button.click()
+        await p.waitForFunction(
+          () => document.querySelector('#fn-gradient [data-import]').textContent !== 'Copy import',
+        )
+        assert(['Copied', '{ gradient } = std::diff.'].includes(await button.innerText()))
+      }
       if (name === 'index') {
         await p.click('button:text-is("Researcher")')
         assert.equal(await p.innerText('.finding strong'), '5 triples')

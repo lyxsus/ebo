@@ -1,0 +1,15 @@
+...std::rdf::prelude.
+...std::tensor::prelude.
+:: = <https://example.org/>.
+
+bo { age 32; paper b1, b2 }.
+b1 citations 10.
+b2 citations 10.
+cy { age 45; paper c1 }.
+c1 citations 7.
+researchers = subjects(self, [::bo, ::cy]).
+features = src::columns::{age, publications, citations}.
+X: Float32[researchers, features] = featurize(researchers, features).
+counts = map(features::publications, researchers).
+citationTotal = X[::bo, citations].
+# Both papers count toward Bo's 20 citations.

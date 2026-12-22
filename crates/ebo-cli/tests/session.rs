@@ -172,3 +172,75 @@ fn payload_wire_and_explicit_types_are_checked_before_publication() {
         "contract",
     );
 }
+#[test]
+fn unresolved_feature_cell_can_be_resumed_but_denied_and_malformed_cells_cannot() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let code = fs::read_to_string(example("features/resume.ebo"))
+        .unwrap()
+        .replace("result =", "answer =");
+    let entry = put(dir, "main.ebo", &code);
+    let v = common::report(dir, &entry, &["run", "--json", "--select", "local"]);
+    assert_eq!(v["values"]["local"], 30.0);
+    let a = start(dir);
+    let pending = &a["pending"];
+    assert_eq!(pending["contract"], json!({"dtype":"Float32","shape":[]}));
+    assert_eq!(pending["payload"]["field"], "https://example.org/salary");
+    assert_eq!(pending["payload"]["row"], "https://example.org/bo");
+    assert_eq!(pending["payload"]["status"], "unknown");
+    reply(dir, &a, json!("4500"));
+    failure(resume(dir, "start", "next", "payroll"), "numeric");
+    reply(dir, &a, json!(4500));
+    failure(resume(dir, "start", "next", "other"), "denied");
+    let next = accept(dir, "start", "next", "payroll");
+    assert_eq!(next, state(dir, &["replay", "main.ebo", "next"]));
+    assert_eq!(next["result"]["tensor"]["shape"], json!([1, 2]));
+    assert_eq!(next["receipts"].as_array().unwrap().len(), 1);
+    let bad = code.replace("bo age 30.", r#"bo { age "bad"; salary 3 }."#);
+    put(dir, "main.ebo", &bad);
+    failure(
+        run(dir, &["start", "main.ebo", "answer", "job-2", "bad"]),
+        "invalid",
+    );
+    let denied = code.replace(
+        "subjects(knowledge, [::bo])",
+        "view(shape { age: Int; salary: Int? }, subjects(knowledge, [::bo]), denied: [salary])",
+    );
+    put(dir, "main.ebo", &denied);
+    failure(
+        run(dir, &["start", "main.ebo", "answer", "job-3", "denied"]),
+        "denied",
+    );
+    assert!(!dir.join("denied").exists());
+}
+#[test]
+fn imported_observation_and_type_aliases_preserve_grants_and_checkpoint_dependencies() {
+    let root = tempfile::tempdir().unwrap();
+    let d = root.path();
+    let api = "pub receive = host::observe. pub Pixel = std::types::Float32. pub choose = std::prelude::if.";
+    put(d, "prelude.ebo", api);
+    put(
+        d,
+        "main.ebo",
+        r#"
+        ...project::prelude.
+        selector = choose.
+        ask = receive.
+        image: Pixel[2] = ask("image").
+        answer = selector(true,image[1],ask("other",Pixel)).
+    "#,
+    );
+    let s = start(d);
+    assert_eq!(s["pending"]["channel"], "image");
+    assert_eq!(
+        s["pending"]["contract"],
+        json!({"dtype":"Float32","shape":[2]})
+    );
+    reply(d, &s, json!([3, 9]));
+    failure(resume(d, "start", "out", "other"), "denied");
+    let end = accept(d, "start", "out", "image");
+    assert_eq!(end["result"], 9.0);
+    assert_eq!(end["receipts"].as_array().unwrap().len(), 1);
+    put(d, "prelude.ebo", &api.replace("Float32", "Float64"));
+    failure(run(d, &["replay", "main.ebo", "out"]), "changed");
+}

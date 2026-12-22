@@ -15,22 +15,29 @@ impl Parser<'_> {
             }
         })
     }
-    pub(super) fn graph_body(&mut self) -> Result {
+    pub(super) fn graph_body(&mut self, allow_spread: bool) -> Result {
         self.node(GraphBody, |p| {
             p.expect(LBrace)?;
             while !matches!(p.kind(), RBrace | Eof) {
-                p.fact(false)?;
+                if allow_spread && p.at(Ellipsis) {
+                    p.spread()?
+                } else {
+                    p.fact(false)?
+                }
                 p.expect(Dot)?
             }
             p.expect(RBrace)
         })
     }
-    pub(super) fn fact_or_expr(&mut self, pattern: bool) -> Result {
+    pub(super) fn starts_fact(&self, pattern: bool) -> bool {
         let is_subject = matches!(self.kind(), Name | Path | Iri | Blank)
             || (pattern && matches!(self.kind(), Var | Capture));
         let tail = matches!(self.nth(1), Colon | LBrace | Name | Path | Iri)
             || (pattern && matches!(self.nth(1), Var | Capture));
-        if is_subject && tail {
+        is_subject && tail
+    }
+    pub(super) fn fact_or_expr(&mut self, pattern: bool) -> Result {
+        if self.starts_fact(pattern) {
             self.fact(pattern)
         } else {
             self.expr(0)

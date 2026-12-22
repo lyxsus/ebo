@@ -1,6 +1,7 @@
 # Which results survive a correction?
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-lib = import("./library.ebo").
+lib = src::"./library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 once = remove(ctx, graph { b1 topic logic. }).
 twice = remove(once, graph { b1 topic graphs. }).

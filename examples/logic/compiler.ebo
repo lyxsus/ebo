@@ -1,5 +1,8 @@
 # A scalar compiler. Syntax and analysis are graphs. Code is another graph.
-types = import("./types.ebo").
+...std::logic::prelude.
+{ String, Syntax, Derivation, VerifiedCode } = std::types.
+{ concat, snapshot } = std::prelude.
+types = src::"./types.ebo".
 a:: = <urn:ebo:syntax:>.
 c:: = <urn:ebo:code:>.
 
@@ -28,15 +31,15 @@ emission = [
     wire(a::value, c::immediate),
     result
 ].
-base = theory(concat(types::rules, emission)).
+pub base = theory(concat(types::rules, emission)).
 
 # A fused rule must be proved before it can influence emission.
 loadInt = rule([[?n, a::kind, a::Integer]], [?n, c::op, c::LoadInt]).
-proof = proveRule(base, loadInt).
-plan = extend(base, proof).
-compile(tree: Syntax): Derivation = derive(snapshot(reflect(tree)), plan).
+pub proof = proveRule(base, loadInt).
+pub plan = extend(base, proof).
+pub compile(tree: Syntax): Derivation = derive(snapshot(reflect(tree)), plan).
 
 # Assembly produces inert bytes. Only an independently verified value runs.
-artifact(tree: Syntax): String = assembleCode(tree, compile(tree)).
-build(text: String): String = artifact(parseSource(text)).
-check(text: String): VerifiedCode = verifyCode(text, build(text)).
+pub artifact(tree: Syntax): String = assembleCode(tree, compile(tree)).
+pub build(text: String): String = artifact(parseSource(text)).
+pub check(text: String): VerifiedCode = verifyCode(text, build(text)).

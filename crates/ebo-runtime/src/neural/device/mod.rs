@@ -9,7 +9,7 @@ use super::{Activation, ChoiceScope};
 #[cfg(target_os = "macos")]
 use job::Job;
 #[cfg(target_os = "macos")]
-pub(crate) use metal::dense;
+pub(crate) use metal::{Packed4, dense};
 
 use super::{
     Backward, Dtype, Execution, Frame, Grant, Model, Result, Tolerance, invalid, math::Math,

@@ -14,10 +14,12 @@ import { buildSync } from 'esbuild'
 import { marked } from 'marked'
 import { pages, notes, shelves } from './book.mjs'
 import { builtins } from './builtins.mjs'
+import { standardLibrary } from './standard.mjs'
+import { execute } from './probe.mjs'
 import { codeBlock } from './docs-code.mjs'
 import { files as project, demos } from './catalog.mjs'
 import { visual } from './visuals.mjs'
-import { evaluateScenes } from './visual-build.mjs'
+import { evaluateOrders, evaluateScenes } from './visual-build.mjs'
 import { pictures } from './diagrams.mjs'
 import { scenes } from './visual-programs.mjs'
 import { esc, library } from './library.mjs'
@@ -38,10 +40,15 @@ const slug = (s) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N} _-]/gu, '')
     .replaceAll(' ', '-')
+const standard = standardLibrary(await execute({ mode: 'standard', files: {}, source: '' }))
 const sceneData = await evaluateScenes()
 mkdirSync('dist', { recursive: true })
 for (const f of ['style.css', 'visuals.css', 'mark.svg']) copyFileSync(f, 'dist/' + f)
 out('.nojekyll', '')
+mkdirSync('dist/programs', { recursive: true })
+mkdirSync('dist/shop', { recursive: true })
+for (const [key, source] of Object.entries(project))
+  if (/^(programs|shop)\//.test(key)) out(key, source)
 const index = [],
   lessons = {}
 const cards = new Map()
@@ -72,8 +79,8 @@ for (const name of readdirSync('../docs').filter((f) => f.endsWith('.md'))) {
   notes[key] = 'docs/' + name
   if (!pages().some((p) => p.key === key)) {
     shelves.Project[key] = readNote(key).split('\n')[0].replace(/^# /, '')
-    if (!existsSync('guides/' + name)) standalone.add(key)
   }
+  if (!existsSync('guides/' + name)) standalone.add(key)
 }
 const book = pages()
 const get = (key) => book.find((p) => p.key === key)
@@ -81,6 +88,7 @@ const rel = Object.fromEntries(Object.entries(notes).map(([k, v]) => [v, k + '.h
 rel['labs.md'] = 'labs.html'
 function resolveLinks(html, path) {
   return html.replace(/href="([^"]+)"/g, (m, url) => {
+    if (/^(programs|shop)\/[a-z-]+\.ebo$/.test(url) && project[url]) return m
     if (/^([a-z]+:|#|\/)/i.test(url) || /^[\w-]+\.html(#|$)/.test(url)) return m
     const [p, hash] = url.split('#')
     const dest = relative('.', resolve(dirname(path), p))
@@ -121,8 +129,8 @@ ${hasEditors ? '<script defer src="samples.js"></script>' + (key === 'playground
 <a class="skip" href="#main">Skip to content</a>
 <header><nav aria-label="Main">
 <a class="brand" href="index.html"><img width="32" height="32" src="mark.svg" alt="">Ebo</a>
-${nav('overview', 'Docs', key !== 'index' && !['playground', 'examples', 'visuals', 'functions'].includes(key))}
-${nav('examples', 'Examples', ['examples', 'visuals'].includes(key))}
+${nav('overview', 'Docs', key !== 'index' && !['playground', 'examples', 'visuals', 'functions', 'programs'].includes(key))}
+${nav('examples', 'Examples', ['examples', 'visuals', 'programs'].includes(key))}
 ${nav('functions', 'Functions', key === 'functions')}
 ${nav('playground', 'Playground', key === 'playground')}
 <button id="find" aria-label="Search documentation" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span>Search</span><kbd>/</kbd></button>
@@ -225,7 +233,9 @@ Build the CLI`,
   collect(html)
   html = html
     .replace(/<!--visual:([a-z]+)-->/g, (_, name) => visual(name, sceneData))
-    .replace(/<!--library:(examples|functions)-->/g, (_, kind) => library(kind, sections))
+    .replace(/<!--library:(examples|functions)-->/g, (_, kind) => library(kind, sections, standard))
+    .replace('<!--std-tree-->', () => standard.tree())
+    .replace('<!--std-directory-->', () => standard.directory(sections))
   let technical = ''
   if (notes[key] && !standalone.has(key)) {
     const raw = readNote(key)
@@ -258,14 +268,15 @@ Build the CLI`,
   }
   index.push([key, title, sections, shelf])
   for (const [id, program] of Object.entries(programs)) {
-    if (!cards.has(id)) throw Error('Write the lesson walkthrough in lesson-cards.txt for ' + id)
+    const card = /^(programs|shop)\//.test(program.path) ? demos[program.path].tour : cards.get(id)
+    if (!card) throw Error('Write the lesson walkthrough in lesson-cards.txt for ' + id)
     const before = (html + technical).split('data-lesson="' + id + '"')[0]
     const heading = [...before.matchAll(/<(h[1-6]|summary)\b[^>]*>(.*?)<\/\1>/g)].at(-1)?.[2]
     const topic = heading ? plain(heading.replace(/<a class="permalink".*/s, '')) : page.label
     const link = key + '.html#lesson-' + id.split('/')[1]
     lessons[id] = {
       ...program,
-      tour: { title: topic, ...cards.get(id), link, linkText: page.label },
+      tour: { title: topic, ...card, link, linkText: page.label },
     }
     cards.delete(id)
   }
@@ -306,6 +317,7 @@ out('lessons.js', 'window.lessons=' + JSON.stringify(lessons) + ';')
 out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
 const home = read('home.html')
   .replace('<!--diagram-count-->', String(Object.keys(scenes).length))
+  .replace('<!--orders-->', esc(JSON.stringify(await evaluateOrders())))
   .replace('<!--deck-->', visual('record', sceneData, true))
   .replace(/<!--icon:(\w+)-->/g, (_, name) => {
     const i = scenes[name].initial

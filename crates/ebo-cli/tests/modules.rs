@@ -144,7 +144,15 @@ fn grounded_names_survive_cycles_and_unrelated_strict_initialization() {
             &["run", "--select", key, "--json"],
         )
     };
-    let cycle = "names/cycle-a.ebo";
+    let explicit = "names/cycle-a.ebo";
+    for key in ["Fellow", "Researcher", "b::a::Researcher"] {
+        assert!(success(run(explicit, key)).contains("https://example.org/people/"));
+    }
+    let message = failure(run(explicit, "strict"), "M006");
+    assert!(message.contains("cycle-a.ebo:") && message.contains("cycle-b.ebo:"));
+
+    // Keep the deferred alias diagnostics exercised on the legacy profile.
+    let cycle = "../conformance/data/legacy/cycle-a.ebo";
     let linked = report(dir.path(), &example(cycle), &["link", "--json"]);
     let exports = &linked["modules"][0]["exports"];
     assert_eq!(exports["Researcher"]["status"], "unique");

@@ -1,0 +1,6 @@
+...std::rdf::prelude.
+people = src::people.
+raw = dataset(people).
+localResult = people::find().
+externalResult = match(people, people::researchers).
+# Expect two assertions and one matching researcher, Bo.

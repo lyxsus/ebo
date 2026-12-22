@@ -1,0 +1,49 @@
+yes	...std::prelude. ...std::diff::{gradient, jvp}. { Int } = std::types.
+yes	pub ...src::metrics::{energy, distance}. pub api = src::metrics::{energy, distance}.
+yes	{ x, y } = p. pub { x, y }. pub f(u: T) = (x: x, y: u).
+yes	pub { predict } = src::inference. pub model = project::models::qwen.
+yes	n = src::"../weights.safetensors"::"model.embed.weight". a = n::(k)::next.
+yes	{ attention } = src::"./layers/attention.ebo". physics = src::<https://example.org/physics.ebo>::gravity.
+yes	p = q::{x, y}::{y}::y. v = f(2)::{a}::("a"). w = (n)::x::y.
+yes	...std::types::{Int}. ...std::prelude::{sum, map}. square(x: Int) = x * x. result = sum(map(square, [1, 2, 3])).
+yes	Point = (x: Int, y: Int). p: Point = (x: 3, y: 4). tagged = (...p, label: "offset"). coords = tagged::{x, y}. result = squared(...coords).
+yes	x = (). y = (x,). a = (x). z = (x, y). args = f(...z).
+yes	geometry = { scale = 2. pub Point = (x: Int, y: Int). pub measure(p: Point) = { a = p::x * p::x. b = p::y * p::y. scale * (a + b) }. }. answer = geometry::measure((x: 3, y: 4)).
+yes	a = { x: Int = 2. x }. b = { city: String; tag: Int* }. c = {}.
+yes	people = { :: = <urn:p:>. bo: Person. pub get() = { n = self. dataset(n) }. }.
+yes	merged = graph { ...other. a b c. }. n = 2.5. ...lib. r = 2..4.
+yes	pub ...lib. pub {x}. pub ex:: = <urn:test:>. pub ...ex::{Researcher, Paper}.
+data	pub: Person. pub { pub self }. self pub pub. a ::b ::c.
+no	pub x = 1. { x } = ns.
+no	...ns::{}.
+no	pub {x, x}.
+no	p = (x: 1, x: 2).
+no	x = (1, y: 2).
+no	x = { n = 1. n. }.
+no	x = { pub n = 1. n }.
+no	x = { a = 1. a = 2. a }.
+no	{ x, y }.
+no	pub x.
+no	... .
+no	x = (...).
+no	bad = ns::{x, x}.
+no	x = (...a, 2, z: 1).
+no	pub ...ns::{x,}.
+yes	P = shape { name: String; email: String?; org: Org*; follows: P+; roles: Cardinality(String, 1, 4) }.
+yes	O=shape{parent:O*;children:O*=child;ancestors:O*=transitive(parentEdge)}.
+yes	profile = bo::{name, email, employer::{name, address::{city,country}}}.
+yes	offices = bo::employer::{name, city: address::city}.
+yes	a = view(Person, self[::bo]). b = a::(schema::employer)::name.
+yes	pub ancestor = transitive(edge(::parent)). pub pair = ancestor @ transpose(ancestor).
+yes	x = 2 * 3+4. y = shape { n: Int+ }. p = ().
+no	a = shape { foo: Int** }.
+no	a = shape { foo: Int? = }.
+no	p = bo::{x, child::{a, a}}.
+no	p = bo::{x, x: y::z}.
+no	p = bo::{x: }.
+yes	X: Float32[researchers, features] = researchers::{salary, age}. inferred: Float32[_, _] = researchers::{age, salary}.
+yes	raw: std::types::Float32?[researchers, features] = researchers::{age, salary}. other: Float32 ? [_, _] = raw.
+yes	A: Bool[papers, researchers] = author. X: Float32[researchers, features] = featurize(researchers, features).
+no	bad: Float32??[rows, cols] = xs.
+no	bad: Float32[rows, cols]? = xs.
+yes	Long = (first: (Int, Int) -> Int, second: (Int, Int) -> Int, third: ((Int, Int),) -> Int).

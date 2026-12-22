@@ -11,8 +11,13 @@ a change in representation.
 
 | Try it | What you can check |
 | --- | --- |
+| [Start with a complete program](https://lyxsus.github.io/ebo/programs.html) | Run a café order, a repair dispatch or a supplier comparison and change the inputs. |
+| [Build a checkout in three files](https://lyxsus.github.io/ebo/modules.html#price-a-cart-in-three-files) | Follow a private shipping rule through its public prelude and find each import in the [standard library](https://lyxsus.github.io/ebo/std.html). |
+| [Run Atlas offline](integration/atlas/README.md) | Train a reviewer ranker, inspect evidence across edits, resume a missing input and load the public model in another project. |
 | [Transfer a controller in your browser](https://lyxsus.github.io/ebo/playground.html#skill) | Extract 64 transitions, run new inputs and catch a corrupted route. |
 | [Train a small Transformer](docs/adapters.md) | Compare adapter weights, gradients and optimizer state with PyTorch. |
+| [Use a group-64 checkpoint](docs/affine.md) | Run a packed four-bit Qwen3 decoder or train low-rank factors with bounded [chunked derivatives](docs/higher.md#chunked-means-and-second-derivatives). |
+| [Keep a model live](docs/sessions.md#resident-execution) | Send typed observations on one local stream and restore the same trajectory from a checkpoint. |
 | [Follow a decision](docs/live.md) | Remove a fact and see why an explanation changes before the answer does. |
 | [Check a compiled program](docs/verified-compiler.md) | Independently verify 31 proof steps before executing nine scalar instructions. |
 
@@ -22,6 +27,8 @@ checker have different scopes. [Reproduce the results and inspect their limits](
 [MIT license](LICENSE) · [Contributing and release checks](CONTRIBUTING.md) · [Neural CI](https://github.com/lyxsus/ebo/actions/workflows/neural.yml)
 
 ## Language and runtime
+
+[Packages and preludes](docs/packages.md) · [Records and structural capabilities](docs/structures.md) · [Graph paths and relationships](docs/paths.md) · [Keyed features and uncertainty](docs/keyed-features.md)
 
 [Examples and counterexamples](examples/README.md) · [Data profile](docs/data.md) · [Modules and patterns](docs/modules.md) · [Types and reasoning](docs/reasoning.md) · [Reduction and solving](docs/solving.md) · [Exchange and edits](docs/exchange.md) · [Linear algebra](docs/planning.md) · [Neural messages](docs/neural.md) · [Interactive views](docs/interactive.md) · [Live policy](docs/live.md) · [Executable plans](docs/execution.md) · [Representation discovery](docs/representation.md) · [Distributed execution](docs/distributed.md) · [Accelerator execution](docs/accelerator.md) · [Proofs](docs/proofs.md) · [Rules](docs/logic.md) · [Self-hosted analysis](docs/self-hosting.md) · [Rule discovery](docs/rule-discovery.md) · [Verified compiler](docs/verified-compiler.md) · [Roadmap](ROADMAP.md) · [Architecture](docs/architecture.md) · [Foundations](docs/foundations.md) · [Checked discovery](docs/checked-discovery.md)
 
@@ -61,7 +68,7 @@ semicolons separate properties and a period ends the statement.
 
 [Binary values and native tensors](docs/binary.md) · Typed packed buffers, tensor views and SafeTensors imports
 
-[Transformer inference](docs/transformers.md) · Native CPU inference, local GPT-2 and Qwen3 checkpoints and an independent Python runner
+[Transformer inference](docs/transformers.md) · CPU and Metal inference, local GPT-2 and Qwen3 checkpoints and an independent Python runner
 
 [Executable skill packages](docs/skills.md) · Portable Ebo programs, content-addressed resources and independent replay
 
@@ -118,6 +125,23 @@ a source file so the host can scope local reads.
 
 ## Modules and pattern algebra
 
+Start with an explicit [package](docs/packages.md). In edition `"2027"`,
+bindings are private until exported with `pub`. A prelude is an ordinary
+namespace. Opening a projection brings just the listed declarations into
+scope. The following [program](examples/scopes/explicit.ebo) returns 14.
+
+```ebo
+{ Int } = std::types.
+{ sum, map } = std::prelude.
+square(x: Int) = x * x.
+result = sum(map(square, [1, 2, 3])).
+```
+
+`src::metrics` resolves a sibling and `project::prelude` starts at the
+project root. `packages::policy` selects a dependency alias in `package.ebo`.
+Use `ebo fetch` to acquire and pin it. [Atlas](integration/atlas/README.md)
+includes a vendored package and a `package.lock.ebo` for offline replay.
+
 [Two patterns](examples/queries/witnesses.ebo) ask whether the same reviewer
 covers two topics. Keep `?w` public until after the join to require one shared
 work. Project it away on each side to allow independent choices.
@@ -136,8 +160,8 @@ for `separate`. The [shortlist](examples/queries/shortlist.ebo) imports a
 Use `link` to inspect dependencies, `doc` to print Markdown or
 `run --select Fellow examples/names/cycle-a.ebo` to force one export.
 All three accept `--json`. Network access defaults to off. Read the
-[M3 guide](docs/modules.md) for project roots, pinned imports, named
-graph selection, cycles, evidence and limits.
+[package guide](docs/packages.md) for dependencies and pins, and the
+[M3 guide](docs/modules.md) for cycles, pattern algebra and evidence.
 
 ## Types, inference and validation
 
@@ -527,8 +551,9 @@ The remaining examples illustrate the wider grammar. Use `check` to parse them.
 :: = <https://example.org/review/>.
 ex:: = <https://example.org/>.
 rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
-rules = import("./rules.ebo").
-people = import("https://example.org/people.ebo").
+people:: = <https://example.org/people/>.
+rules = src::rules.
+remote = src::<https://example.org/people.ebo>.
 
 ex::bo: people::Researcher.
 ex::bo employer lab.
@@ -544,7 +569,7 @@ proposed = graph { ex::bo: Reviewer. }.
   constructs a value. Only the program entry admits definitions and imports.
 - A namespace provides IRI spelling. An import names a module dependency.
   Linking, permissions and name resolution are separate from parsing.
-- In a record, braces denote a fresh blank node in object position. An explicit
+- In RDF object position, braces denote a fresh blank node. An explicit
   label shares a blank node within a dataset. A short triple can use a label,
   but an inline blank node needs a record, as in `bo { employer { name "Lab" } }.`
   This makes a missing colon in `bo: Researcher { employer lab }.` a syntax error.
@@ -557,13 +582,20 @@ proposed = graph { ex::bo: Reviewer. }.
 
 ## Names are values
 
+Browse the [standard library](https://lyxsus.github.io/ebo/std.html) to see every namespace and copy imports. The [checkout example](examples/shop/checkout.ebo) uses a [prelude](examples/shop/prelude.ebo) to re-export selected names from a [shipping policy](examples/shop/shipping.ebo).
+
 ```text
 :: = <https://example.org/review/>.
 org:: = <https://example.org/org/>.
-people = import("./people.ebo").
+...std::types::{Float32}.
+...std::math::{vec}.
+...std::tensor::{linearAlgebra}.
+people = src::people.
+personClass = people::Researcher.
 math = linearAlgebra(Float32).
 
-bo: people::Researcher { employer org::lab }.
+bo: <https://example.org/people/Researcher> { employer org::lab }.
+features = vec([3, 4]).
 score = math::norm(features).
 calculate(math, x, y) = math::add(x, y).
 select(ns, key) = ns::(key).
@@ -572,12 +604,12 @@ invert(A) = std::math::linear::inverse(A).
 
 The [namespace examples](examples/names/overview.ebo) separate three ideas.
 
-| Spelling | Meaning in M3 |
+| Spelling | Meaning |
 | --- | --- |
 | `:: = <urn:r:>.` | Bind the default vocabulary. `::bo` explicitly selects the default even if a local definition shadows `bo`. |
 | `org:: = <urn:o:>.` | Concrete vocabulary declaration. In code this abbreviates `org = vocabulary(<urn:o:>).` |
 | `base = <urn:o:>.` | Bind an ordinary IRI value. No implicit conversion or network access. |
-| `people = import("./people.ebo").` | Bind the module value, with exports determined at link time. |
+| `people = src::people.` | Bind a sibling module. Select its public members by name. |
 | `ns::lab` and `ns::(key)` | Look up the literal name lab or evaluate the key first. |
 | `::` | Refer to the default vocabulary value in code. |
 
@@ -600,9 +632,10 @@ data need no default. Re-exporting preserves the original term. Merge identical
 bindings while retaining origins, and report competing values at unique lookup.
 Import order and OWL equivalence cannot resolve an RDF term collision.
 
-The [M3 linker](docs/modules.md#cycles-and-instances) resolves static imports,
-forwarding and cycles. Use an explicit pattern to traverse RDF edges. The
-numerical host modules in the overview remain design examples.
+The [linker](docs/packages.md) resolves static dependencies, forwarding
+and cycles. To traverse RDF edges, bind the graph explicitly. For example,
+`self[::bo]::employer` retains the RDF keys and [path evidence](docs/paths.md).
+[Records](docs/structures.md) and modules use `::` for member selection.
 
 ## Expressions and types
 
@@ -643,10 +676,10 @@ weights = solve((M @ ?w) == target).
 
 | Syntax | Grouping |
 | --- | --- |
-| `f(x)(y)` | Call, left |
+| `f(x)(y)`, `a[i]`, `v::{x, y}` | Calls, indices and selectors, left |
 | `^` | Power, right. `-x^2` means `-(x^2)` |
 | `!`, unary `+`, unary `-` | Prefix |
-| `*`, `/`, `@` | Left, including matrix contraction |
+| `*`, `/`, `@` | Left, including matrix contraction and binary relationship composition |
 | `+`, `-` | Left |
 | `..` | One interval |
 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `<:`, `in` | No comparison chains |
@@ -664,7 +697,8 @@ with A first. Use `implies` for implication and reserve `=>` for lambdas.
 Names use Unicode word characters and cannot begin with a decimal digit.
 The reserved unqualified words are `namespace`, `import`, `as`, `from`, `graph`,
 `pattern`, `in`, `implies`, `true` and `false`. Use a qualified name or an
-absolute IRI for other spellings. `#` starts a line comment outside tokens.
+absolute IRI for other spellings. `pub` and `shape` are contextual.
+`#` starts a line comment outside tokens.
 Strings use double quotes and JSON-style escapes. Language tags attach directly
 as in `"Bo"@en`. For matrix multiplication following a string, separate `@`
 from the string with whitespace. A decimal point requires a digit on each side.

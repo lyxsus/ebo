@@ -1,0 +1,27 @@
+# Online feedback for one frozen four-bit projection. Each reply
+# supplies five target scores. Only the rank-one adapter is updated.
+...std::prelude.
+...std::nn.
+...std::types::{Int4}.
+...std::diff.
+...std::math::{square}.
+...std::random::{random}.
+
+X: Float32[5, 64] = map(i => map(j => (i + 1) / 64, arange(64)), arange(5)).
+W: Float32[1, 64] = [map(i => 1, arange(64))].
+base = quantize(W, Int4, groupSize: 64).
+parameters = loraInit(base, rank: 1, rng: random(7)).
+initial = adamw(parameters, rate: 0.02, model: base).
+predict(p, x) = reshape(lora(x, base, p[0], p[1], 1), [length(x)]).
+loss(p, rows) = mean(square(predict(p, rows::x) - rows::y)).
+update(s, y) = adamw(
+    s,
+    gradient(p => batchMean(loss, p, (x: X, y: y), chunkSize: 2), s::params)
+).
+step(s, i) = update(s, observe("labels", Float32[5], toList(predict(s::params, X)))).
+trained = fold(initial, 3, step).
+answer = [
+    trained::step,
+    toList(predict(trained::params, X)),
+    trainingCheckpoint(trained)
+].

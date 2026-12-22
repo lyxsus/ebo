@@ -20,19 +20,26 @@ pub enum Ranker<'a> {
 // Portable label for the current set of visible facts and observation policy.
 // An exact local request also binds the View instance, including its history.
 fn version(view: &View) -> String {
+    // Allocation labels are private to a load. Number anonymous terms in
+    // declaration order for replay of the same source. This is a portable
+    // *display* fingerprint. It cannot grant cross-load blank-node identity.
+    if view.data.dataset.blank_count() != 0 {
+        let dataset = &view.data.dataset;
+        let slot = dataset.graphs().position(|(n, _)| n == &view.name);
+        return format!(
+            "urn:ebo:cards:{}",
+            hash((dataset.to_ebo(), slot, view.coverage(),))
+        );
+    }
     let mut facts: Vec<_> = view
         .facts()
         .map(|f| f.triple.each_ref().map(Ground::text))
         .collect();
     facts.sort();
+    let coverage = view.coverage_key();
     format!(
         "urn:ebo:cards:{}",
-        hash((
-            view.name.to_string(),
-            view.profile.name(),
-            view.complete.iter().map(|x| x.as_str()).collect::<Vec<_>>(),
-            facts
-        ))
+        hash((view.name.to_string(), view.profile.name(), coverage, facts))
     )
 }
 #[derive(Clone)]
@@ -48,6 +55,7 @@ pub struct Cards {
     batch: Option<usize>,
     watch: Option<Rc<Watch>>,
     feature_watch: Option<Rc<Watch>>,
+    local_scores: Option<Rc<std::collections::BTreeMap<Ground, f64>>>,
 }
 
 /// Host-owned request. Returned frames must match the original header and
@@ -108,6 +116,7 @@ impl Cards {
             batch: None,
             watch,
             feature_watch: None,
+            local_scores: None,
         })
     }
     pub fn scope(&self) -> &str {
@@ -150,16 +159,12 @@ impl Cards {
         if let Some(w) = &self.feature_watch {
             w.verify()?;
         }
-        let v = &self.view;
-        let fresh = View::new(
-            v.data.clone(),
-            v.profile,
-            v.name.clone(),
-            v.complete.clone(),
-        )?;
-        let reference = Self::new(fresh.into(), self.policy.clone(), self.scope.clone())?;
+        let reference = self.fresh()?;
         let fresh = match &self.features {
             Some((plan, keys)) => reference.score_impl(ranker, plan, keys.clone(), None, true),
+            None if self.local_scores.is_some() => {
+                reference.apply_local(self.local_scores.clone().unwrap())?
+            }
             None => reference,
         };
         if self.input != fresh.input {
@@ -167,6 +172,88 @@ impl Cards {
         }
         Ok(fresh.render)
     }
+    fn fresh(&self) -> Result<Self> {
+        let fresh = self.view.rebuilt(false)?;
+        Self::new(fresh.into(), self.policy.clone(), self.scope.clone())
+    }
+
+    /// Additional display fields must cover precisely this policy result in
+    /// this graph instance. A key with a matching spelling is insufficient.
+    pub fn check_details(&self, axis: &Axis) -> Result<()> {
+        if !axis.belongs_to(&self.view)
+            || axis.keys().len() != self.rows.keys.len()
+            || axis
+                .keys()
+                .iter()
+                .any(|k| !self.rows.keys.contains_key(std::slice::from_ref(k)))
+        {
+            return Err(err(
+                "card details require the exact keys and snapshot of the card query",
+            ));
+        }
+        Ok(())
+    }
+    pub fn uses_local_scores(&self) -> bool {
+        self.local_scores.is_some()
+    }
+
+    pub(crate) fn with_scores(
+        &self,
+        axis: &Axis,
+        scores: std::collections::BTreeMap<Ground, f64>,
+    ) -> Result<Self> {
+        if !axis.belongs_to(&self.view) {
+            return Err(err("score axis belongs to a different snapshot"));
+        }
+        self.clone().apply_local(Rc::new(scores))
+    }
+
+    fn apply_local(mut self, scores: Rc<std::collections::BTreeMap<Ground, f64>>) -> Result<Self> {
+        if scores.len() != self.render.items.len()
+            || self.rows.keys.keys().any(|k| !scores.contains_key(&k[0]))
+        {
+            return Err(err("score keys must exactly match eligible card keys"));
+        }
+        let by_iri = scores
+            .iter()
+            .map(|(k, v)| Ok((super::iri(k)?, *v)))
+            .collect::<Result<std::collections::BTreeMap<_, _>>>()?;
+        for item in &mut self.render.items {
+            item.score = Some(
+                *by_iri
+                    .get(&item.key[1])
+                    .ok_or_else(|| err("missing score"))?,
+            );
+        }
+        self.render.items.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.key.cmp(&b.key))
+        });
+        for (i, item) in self.render.items.iter_mut().enumerate() {
+            item.rank = i + 1
+        }
+        self.render.ranking = "Ebo · keyed scores, canonical key order on ties".into();
+        self.input = None;
+        self.batch = None;
+        self.features = None;
+        self.feature_watch = None;
+        self.local_scores = Some(scores);
+        Ok(self)
+    }
+
+    /// This scripted host only previews a local event. It re-evaluates the
+    /// selected policy against the current snapshot and cannot send messages.
+    pub fn local_recheck(&self, key: &Key) -> Result<bool> {
+        Ok(self
+            .fresh()?
+            .render
+            .items
+            .iter()
+            .any(|item| &item.key == key))
+    }
+
     pub fn rows(&self) -> Rc<Rows> {
         self.rows.clone()
     }
@@ -246,6 +333,7 @@ impl Cards {
         }
         scores.header().require(&request.expected)?;
         let mut next = self.clone();
+        next.local_scores = None;
         next.features = Some(request.features.clone());
         next.input = Some(Rc::new(request.input.clone()));
         next.evaluated = request.input.header().dimensions[0];
@@ -354,6 +442,7 @@ impl Cards {
             next.render.ranking = format!("key order · {e}");
             next
         });
+        result.local_scores = None;
         result.features = Some((features.clone(), columns));
         result
     }

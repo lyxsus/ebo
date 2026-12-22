@@ -1,0 +1,15 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+Params = src::model::Params.
+pub Trainer = (
+    initialize: (Params, Rational, List) -> Optimizer,
+    update: (Optimizer, Params) -> Optimizer
+).
+pub descent = {
+    pub initialize(p: Params, rate: Rational, data: List): Optimizer = sgd(p, rate: rate, data: data).
+    pub update(state: Optimizer, grad: Params): Optimizer = sgd(state, grad).
+}.
+pub adaptive = {
+    pub initialize(p: Params, rate: Rational, data: List): Optimizer = adamw(p, rate: rate, data: data).
+    pub update(state: Optimizer, grad: Params): Optimizer = adamw(state, grad).
+}.

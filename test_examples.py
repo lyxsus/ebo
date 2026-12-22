@@ -16,6 +16,7 @@ ROOT = Path(__file__).parent / "examples"
 DATA = {
     "data.ebo",
     "names/defaults.ebo",
+    "scopes/package.ebo",
     "neural/frame.ebo",
     "ui/cards.ebo",
     "ui/hypotheses.ebo",
@@ -78,6 +79,25 @@ class ExampleTests(unittest.TestCase):
                     with self.assertRaises(SyntaxError):
                         parse(text, "dataset")
 
+    def test_language_guides(self):
+        for name in ("packages", "structures", "paths", "keyed-features"):
+            text = (ROOT.parent / "docs" / f"{name}.md").read_text(encoding="utf-8")
+            blocks = re.findall(r"```ebo\n([\s\S]*?)\n```", text)
+            self.assertTrue(blocks, name)
+            for index, source in enumerate(blocks):
+                with self.subTest(guide=name, block=index):
+                    parse(source)
+
+    def test_integration_projects(self):
+        for path in (ROOT.parent / "integration").glob("atlas*/**/*.ebo"):
+            if not path.is_file() or path.name == "trained.ebo":
+                continue
+            with self.subTest(path=path):
+                source = path.read_text(encoding="utf-8")
+                tree = parse(source)
+                if path.name in {"package.ebo", "package.lock.ebo"}:
+                    self.assertEqual(parse(source, "dataset").children, tree.children)
+
     def test_local_dependencies(self):
         for path in ROOT.rglob("*.ebo"):
             if path.parent.name == "invalid":
@@ -88,13 +108,30 @@ class ExampleTests(unittest.TestCase):
                 iri = declaration.children[-1]
                 assert isinstance(iri, Token)
                 self.assertEqual(iri.type, "IRI", path)
-            for node in tree.find_data("import_value"):
-                source = json.loads(str(node.children[0]))
-                if source.startswith("https://"):
-                    self.assertEqual(source, "https://example.invalid/review/policy.ebo")
-                    continue
-                target = (path.parent / source).resolve()
-                self.assertTrue(target.is_relative_to(ROOT.resolve()))
+            self.assertFalse(list(tree.find_data("import_value")), path)
+            root = next((p for p in path.parents if (p / "package.ebo").is_file()), ROOT)
+            targets = []
+            for node in tree.find_data("lookup"):
+                base, key = node.children
+                if isinstance(base, Tree) and base.data == "ref" and literal(base) == "src":
+                    if isinstance(key, Token) and key.type == "IRI":
+                        self.assertEqual(str(key), "<https://example.invalid/review/policy.ebo>")
+                    else:
+                        targets.append(path.parent / json.loads(str(key)))
+            for node in tree.find_data("ref"):
+                name = str(node.children[0])
+                if name.startswith(("src::", "project::")):
+                    base, *parts = name.split("::")
+                    folder = path.parent if base == "src" else root
+                    for part in parts:
+                        folder /= part
+                        if folder.with_suffix(".ebo").is_file():
+                            targets.append(folder.with_suffix(".ebo"))
+                            break
+                    else:
+                        self.fail(f"{path}: unresolved {name}")
+            for target in targets:
+                self.assertTrue(target.resolve().is_relative_to(root.resolve()), path)
                 example(target)
                 self.assertEqual(target.suffix, ".ebo")
             for call in tree.find_data("call"):

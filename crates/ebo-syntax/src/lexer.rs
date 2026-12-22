@@ -135,6 +135,7 @@ fn next(s: &str) -> (Kind, usize) {
         ("<=", Compare),
         (">=", Compare),
         ("<:", Compare),
+        ("...", Ellipsis),
         ("..", Range),
         ("=>", FatArrow),
         ("->", Arrow),

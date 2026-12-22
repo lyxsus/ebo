@@ -11,8 +11,10 @@ The user should be able to keep reading Bo’s explanation after a move. If the 
 ## Recheck a choice after an edit
 
 ```ebo
+...std::rdf::prelude.
+...std::ui::prelude.
 :: = <https://example.org/review/>.
-lib = import("./queries/library.ebo").
+lib = src::"./queries/library.ebo".
 s = snapshot(load("./review.ttl"), infer: subclass).
 rule = atLeast(lib::works(q), 2, by: ?r, distinct: ?w).
 choice = selectCard(cards(s, rule, q), [q, bo]).

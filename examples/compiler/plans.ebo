@@ -1,5 +1,6 @@
 # Run every admissible CPU kernel against the same grounded contraction.
-q = import("../math/contraction.ebo").
+...std::tensor::prelude.
+q = src::"../math/contraction.ebo".
 measured = comparePlans(q::A, q::T, Natural, repeats: 3).
 proofs = comparePlans(q::A, q::T, Provenance).
 fallback = contract(q::A, q::T, Natural, optimize: false).

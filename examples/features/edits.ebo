@@ -1,0 +1,32 @@
+...std::rdf::prelude.
+...std::tensor::prelude.
+...std::nn::{softmax}.
+:: = <https://example.org/>.
+
+start = graph {
+    bo age 2.
+    cy age 3.
+}.
+before = snapshot(start, complete: true, incremental: true).
+after = add(
+    remove(
+        before,
+        graph {
+            bo age 2.
+        }
+    ),
+    graph {
+        bo age 4.
+    }
+).
+features = src::columns::{age}.
+oldKeys = subjects(before, [::bo, ::cy]).
+newKeys = subjects(after, [::bo, ::cy]).
+old: Float32[oldKeys, features] = featurize(oldKeys, features).
+updated = refreshFeatures(old, newKeys, features).
+fresh: Float32[newKeys, features] = featurize(newKeys, features).
+recomputed = featureChanges(updated).
+originalDistribution = softmax(transpose(old)).
+distribution = softmax(transpose(updated)).
+reference = softmax(transpose(fresh)).
+# Only Bo's age changes, but both softmax probabilities must be refreshed.

@@ -10,10 +10,12 @@ function checkpoint(weights) {
   const manifest = {},
     blocks = []
   let start = 0
-  for (const [name, { shape, values }] of Object.entries(weights)) {
+  for (const [name, { shape, values, dtype = 'F32' }] of Object.entries(weights)) {
     const block = Buffer.alloc(4 * values.length)
-    values.forEach((x, i) => block.writeFloatLE(x, i * 4))
-    manifest[name] = { dtype: 'F32', shape, data_offsets: [start, start + block.length] }
+    values.forEach((x, i) =>
+      dtype === 'U32' ? block.writeUInt32LE(x, i * 4) : block.writeFloatLE(x, i * 4),
+    )
+    manifest[name] = { dtype, shape, data_offsets: [start, start + block.length] }
     start += block.length
     blocks.push(block)
   }
@@ -25,9 +27,10 @@ function checkpoint(weights) {
 }
 export async function compareDecoder(bin, root, sample) {
   const int8 = sample.host.endsWith('-int8')
-  const cached = int8 || sample.host.endsWith('-cached')
+  const affine = sample.host === 'qwen3-affine'
+  const cached = int8 || affine || sample.host.endsWith('-cached')
   const { weights, config, tokens } = JSON.parse(
-    files['transformers/' + sample.host.split('-')[0] + '.json'],
+    files['transformers/' + (affine ? sample.host : sample.host.split('-')[0]) + '.json'],
   )
   const dir = mkdtempSync('.wasm/model-')
   try {

@@ -1,0 +1,17 @@
+...std::prelude.
+:: = <https://atlas.example/>.
+...packages::atlas::{train, rank, best}.
+{ research, defaults, reload, rankWith } = packages::atlas.
+trained = reload(src::trained::artifact, defaults::missing).
+kb = research::knowledge.
+q = research::submission.
+# A local policy does not shadow the library's lexical dependency.
+eligible(p) = pattern(?r) {
+    $p optedIn ?r.
+    ?r employer east.
+}.
+ranking = rank(kb, q, trained).
+scores = ranking::scores.
+winner = best(ranking).
+# Choosing another policy is explicit.
+alternate = best(rankWith(kb, q, trained, eligible)).

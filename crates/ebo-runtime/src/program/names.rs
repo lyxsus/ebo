@@ -1,6 +1,6 @@
 use super::{Candidate, Engine, Env, Instance, Value};
 use ebo_core::Iri;
-use ebo_modules::{BindingId, KindOfBinding, Result};
+use ebo_modules::{BindingId, KindOfBinding, Result, Target};
 use ebo_syntax::{Kind, Node};
 use oxrdf::NamedNode;
 use std::{collections::BTreeSet, rc::Rc, sync::Arc};
@@ -18,7 +18,7 @@ impl Engine<'_> {
                 b.owner,
                 &b.statement,
                 "M006",
-                format!("strict initialization cycle for {}", b.name.text()),
+                format!("strict initialization cycle for {}", b.key()),
             );
             for &(_, dep) in &self.active[start..] {
                 problem.notes.push(format!(
@@ -37,13 +37,16 @@ impl Engine<'_> {
         // particular, a constant computed by gradient must not retain
         // an unrelated caller's arena in the cross-call cache. Keep the
         // effect guard (ad_depth) in force throughout initialization.
-        let tape = self.tape.take();
+        let closed = self.program.module(b.owner).parent.is_none();
+        let tape = if closed { self.tape.take() } else { None };
         let result = self.initialize(instance, id);
-        self.tape = tape;
+        if closed {
+            self.tape = tape;
+        }
         self.demand = demand;
         let evidence = std::mem::replace(&mut self.evidence, parent);
         self.active.pop();
-        let value = result?.label(b.name.text());
+        let value = result?.label(b.key());
         self.evidence.include(&evidence, self.strict)?;
         if self.suspended > 0 && matches!(value, Value::Residual(_) | Value::Partial(_)) {
             // A suspended definition may include an unevaluated error or read.
@@ -66,7 +69,7 @@ impl Engine<'_> {
             instance,
             ..Env::default()
         };
-        let name = b.name.text();
+        let name = b.key();
         if let Some(t) = self
             .program
             .module(b.owner)
@@ -99,6 +102,14 @@ impl Engine<'_> {
                 }
                 return Err(problem);
             }
+            if self.program.module(b.owner).explicit() && leaves.len() > 1 {
+                // Resolve before forcing any competing definition. Equality of
+                // the returned values can never settle a namespace collision.
+                self.program.declaration_target(id)?;
+                let leaf = *leaves.first().unwrap();
+                let owner = self.program.binding(leaf).owner;
+                return self.force(if owner == b.owner { instance } else { owner }, leaf);
+            }
             let mut candidates = Vec::new();
             for leaf in leaves {
                 let owner = self.program.binding(leaf).owner;
@@ -117,6 +128,7 @@ impl Engine<'_> {
             )),
             KindOfBinding::Module(dep) => Ok(Value::Module(dep)),
             KindOfBinding::Function => Ok(Value::Function(instance, id)),
+            KindOfBinding::Member => self.opened_member(&env, id),
             KindOfBinding::Selective(_) => unreachable!("selective import has a forwarding edge"),
             KindOfBinding::Value => {
                 let mut value =
@@ -140,7 +152,7 @@ impl Engine<'_> {
             1 => Ok(choices.pop().unwrap().value),
             0 => Err(self.error(env, node, "M003", format!("missing export {name}"))),
             _ => {
-                let mut err = self.error(env, node, "M004", format!("ambiguous export {name}"));
+                let mut err = self.error(env, node, "M004", format!("ambiguous export {name}. Qualify the name or select one declaration explicitly"));
                 for choice in choices {
                     let label = match &choice.value {
                         Value::Iri(i) => i.to_string(),
@@ -162,10 +174,48 @@ impl Engine<'_> {
         name: &str,
     ) -> Result<Vec<Candidate>> {
         let mut out = Vec::new();
+        let mut declarations: Vec<((Option<Instance>, Target), Candidate)> = Vec::new();
         let mut pending = vec![namespace];
         let mut ungrounded = None;
         while let Some(next) = pending.pop() {
             match next {
+                f if name == "apply" && super::neural::callable(f) => {
+                    add(&mut out, f.clone(), "ordinary function".into());
+                }
+                Value::Native(ebo_modules::standard::Native::Namespace(ns)) => {
+                    if let Some(target) = ebo_modules::standard::resolve(ns, name) {
+                        add(
+                            &mut out,
+                            Self::native_value(target),
+                            format!("{ns}::{name}"),
+                        );
+                    }
+                }
+                Value::ResourceRoot(instance, root) => {
+                    let m = self.program.module(self.module_of(*instance));
+                    if let Some(dep) = m.resources.get(&format!("{root}::{name}")) {
+                        add(&mut out, Value::Module(*dep), format!("{root}::{name}"));
+                    }
+                }
+                Value::Projection(source, allowed) => {
+                    if allowed.contains(name) {
+                        pending.push(source);
+                    }
+                }
+                Value::Type(crate::types::Type::Product(fields)) => {
+                    if let Some(ty) = fields.get(name) {
+                        add(
+                            &mut out,
+                            Value::Type(ty.clone()),
+                            format!("type field {name}"),
+                        );
+                    }
+                }
+                Value::Record(values) => {
+                    if let Some(value) = values.get(name) {
+                        add(&mut out, value.clone(), format!("field {name}"));
+                    }
+                }
                 Value::Module(instance) => {
                     let module = self.module_of(*instance);
                     let m = self.program.module(module);
@@ -175,6 +225,60 @@ impl Engine<'_> {
                             Value::Dense(t.clone()),
                             format!("{}::{name}", m.source.location),
                         );
+                        continue;
+                    }
+                    if m.explicit() {
+                        let Some(id) = self.program.public_id(
+                            module,
+                            name,
+                            self.module_of(env.instance),
+                            node,
+                        )?
+                        else {
+                            continue;
+                        };
+                        let via = if self.program.binding(id).owner == module {
+                            *instance
+                        } else {
+                            self.program.binding(id).owner
+                        };
+                        // A legacy caller still merges equal RDF terms, even
+                        // when the defining module has adopted explicit exports.
+                        if !self.program.module(self.module_of(env.instance)).explicit() {
+                            let value = self.force(via, id)?;
+                            for origin in m.declarations(name) {
+                                add(&mut out, value.clone(), self.program.site(origin));
+                            }
+                            continue;
+                        }
+                        // A re-export diamond shares a terminal declaration.
+                        // A new instance has its own local declaration cells.
+                        let target = self.program.declaration_target(id)?;
+                        let local = match &target {
+                            Target::Declaration(i) | Target::Term(i, _) | Target::Vocabulary(i) => {
+                                self.program.binding(*i).owner == module
+                            }
+                            Target::Standard(_) => false,
+                            _ => true,
+                        };
+                        let identity =
+                            ((local && *instance != module).then_some(*instance), target);
+                        let origins = m.declarations(name).map(|i| self.program.site(i));
+                        if let Some((_, prior)) = declarations
+                            .iter_mut()
+                            .find(|(other, _)| other == &identity)
+                        {
+                            prior.origins.extend(origins);
+                        } else {
+                            let value = self.force(via, id)?;
+                            declarations.push((
+                                identity,
+                                Candidate {
+                                    value,
+                                    origins: origins.collect(),
+                                },
+                            ));
+                        }
                         continue;
                     }
                     for id in m.declarations(name) {
@@ -242,6 +346,11 @@ impl Engine<'_> {
                 }
             }
         }
+        for (_, mut declaration) in declarations {
+            declaration.origins.sort();
+            declaration.origins.dedup();
+            out.push(declaration);
+        }
         if out.is_empty()
             && let Some((via, id)) = ungrounded
         {
@@ -258,6 +367,9 @@ impl Engine<'_> {
         namespace: Value,
         name: &str,
     ) -> Result<Value> {
+        if let Value::Traversal(path) = &namespace {
+            return self.path_member(env, node, path, name, None);
+        }
         let choices = self.candidates(env, node, &namespace, name)?;
         let mut result = self.unique(env, node, name, choices);
         if let Err(e) = &mut result
@@ -305,10 +417,9 @@ impl Engine<'_> {
                 .cloned()
                 .map(Value::Vocabulary)
                 .ok_or_else(|| {
-                    self.error(
-                        env,
-                        node,
+                    m.source.error(
                         "R002",
+                        node.text_range(),
                         format!("no default vocabulary declared for {text}"),
                     )
                 })
@@ -321,6 +432,30 @@ impl Engine<'_> {
         let capture = base.starts_with('$');
         let name = base.strip_prefix('$').unwrap_or(base);
         let local = env.locals.get(name).cloned();
+        if rdf && !capture && m.explicit() && parts.peek().is_none() {
+            return self.member(env, node, default()?, name);
+        }
+        if m.explicit()
+            && !capture
+            && !base.is_empty()
+            && local.is_none()
+            && let Some((key, &dep)) = m
+                .resources
+                .iter()
+                .filter(|(key, _)| {
+                    text == key.as_str()
+                        || text
+                            .strip_prefix(key.as_str())
+                            .is_some_and(|s| s.starts_with("::"))
+                })
+                .max_by_key(|(key, _)| key.len())
+        {
+            let mut value = Value::Module(dep);
+            for part in text[key.len()..].split("::").skip(1) {
+                value = self.member(env, node, value, part)?;
+            }
+            return Ok(value);
+        }
         let binding = m.locals.get(name).copied();
         if rdf && !capture && parts.peek().is_none() && (local.is_some() || binding.is_some()) {
             return Err(self.error(env,node,"R002",format!("{name} is a lexical binding. Use ::{name} for an RDF name or ${name} for a capture")));
@@ -331,25 +466,38 @@ impl Engine<'_> {
             v
         } else if let Some(id) = binding {
             self.force(env.instance, id)?
+        } else if m.explicit()
+            && let Some(v) = self.lexical_value(env, node, name)?
+        {
+            v
         } else if !rdf
             && env.instance == 0
             && let Some(input) = self.inputs.get(name)
         {
             input.clone()
         } else if !rdf
+            && !m.explicit()
             && m.vocabulary("").is_none()
             && let Some(unary) = super::Unary::named(text)
         {
             Value::Unary(unary)
-        } else if !rdf && text == "i" && m.vocabulary("").is_none() {
+        } else if !rdf && !m.explicit() && text == "i" && m.vocabulary("").is_none() {
             Value::Exact(crate::exact::Atom::Imaginary(crate::exact::integer(1)))
         } else if !rdf
+            && !m.explicit()
             && !capture
             && parts.peek().is_none()
             && m.vocabulary("").is_none()
             && let Some(d) = crate::exact::Domain::named(name)
         {
             Value::Exact(crate::exact::Atom::Domain(d))
+        } else if !rdf && m.explicit() && m.vocabulary("").is_none() {
+            return Err(self.error(
+                env,
+                node,
+                "M003",
+                format!("unbound name {base} in explicit mode"),
+            ));
         } else if capture {
             return Err(self.error(env, node, "R002", format!("unbound capture {base}")));
         } else if parts.peek().is_some() {
@@ -460,7 +608,13 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Check(a), Value::Check(b)) => Rc::ptr_eq(a, b),
         (Value::Pattern(a), Value::Pattern(b)) => Rc::ptr_eq(&a.op, &b.op),
         (Value::Snapshot(a), Value::Snapshot(b)) => Rc::ptr_eq(a, b),
-        (Value::List(a), Value::List(b)) => {
+        (Value::Native(a), Value::Native(b)) => a == b,
+        (Value::Record(a), Value::Record(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|other| same(v, other)))
+        }
+        (Value::Tuple(a), Value::Tuple(b)) | (Value::List(a), Value::List(b)) => {
             a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y))
         }
         _ => false,

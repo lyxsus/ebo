@@ -38,14 +38,14 @@ assert.equal(diag.code, 'T001')
 assert.equal(diag.range.start.character, bad.indexOf('Int'))
 assert.equal(edit('x: Int = 8.').hints.length, 0)
 assert.deepEqual(ask('analyze').diagnostics, [])
-const partial = 'm = import("./queries/library.ebo").\nresult = m::'
+const partial = 'm = src::"./queries/library.ebo".\nresult = m::'
 edit(partial)
 assert(ask('completion', 1, 12).some((c) => c.label === 'works'))
-const project = { 'helper.ebo': '# Answer from a module\nnumber = 42.' }
-const client = 'h = import("./helper.ebo").\nout = h::number.'
+const project = { 'helper.ebo': '# Answer from a module\npub number = 42.' }
+const client = 'h = src::helper.\nout = h::number.'
 edit(client, 'main.ebo', project)
 assert.match(ask('hover', 1, 10).contents.value, /Answer from a module/)
-project['helper.ebo'] = 'number = false.'
+project['helper.ebo'] = 'pub number = false.'
 edit(client, 'main.ebo', project)
 assert.match(ask('hover', 1, 10).contents.value, /Bool/)
 assert(edit(client, 'main.ebo', {}).diagnostics.some((d) => d.code === 'M001'))
@@ -73,3 +73,21 @@ console.log(
     examples.length +
     ' documents, edits, imports and UTF-16 positions',
 )
+// A project import can be read and edited with the same origins as a run.
+const projectFiles = {
+  'app/package.ebo': files['scopes/package.ebo'],
+  'app/lib.ebo': '# Read the meter\npub reading = 42. hidden = 6.',
+}
+const clientCode = 'source = project::lib.\nresult = source::reading.'
+assert.deepEqual(edit(clientCode, 'app/main.ebo', projectFiles).diagnostics, [])
+assert.match(ask('hover', 1, 19).contents.value, /Read the meter/)
+assert(
+  edit(clientCode.replace('reading', 'hidden'), 'app/main.ebo', projectFiles).diagnostics.length,
+)
+assert(
+  edit(clientCode.replace('project::lib', 'src::"../outside.ebo"'), 'app/main.ebo', {
+    ...projectFiles,
+    'outside.ebo': 'pub reading = 99.',
+  }).diagnostics.length,
+)
+console.log('Project navigation, privacy and root enforcement checked')

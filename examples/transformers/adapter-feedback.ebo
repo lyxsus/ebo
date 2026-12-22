@@ -1,0 +1,30 @@
+# An interactive last-layer Q/V update over a frozen decoder.
+# p = [query A, query B, value A, value B]. Label indices start at 0.
+...std::prelude.
+...std::nn.
+...std::diff.
+
+pub feedback(net, table, ids, p, scale, rate) = {
+    prepared = net::prepare(ids, table).
+    predict(t) = prepared::scores(
+        (
+            enabled: true,
+            q: [t[0], t[1]],
+            v: [t[2], t[3]],
+            scale: scale
+        )
+    ).
+    update(target) = {
+        loss(t) = crossEntropy(predict(t), target).
+        pair = valueAndGrad(loss, p).
+        step = sgd(sgd(p, rate: rate), pair[1]).
+        (
+            loss: pair[0],
+            gradients: pair[1],
+            params: step::params,
+            scores: predict(step::params)
+        )
+    }.
+    # Force the label before opening the derivative scope.
+    update(observe("label", Int, toList(predict(p))))
+}.

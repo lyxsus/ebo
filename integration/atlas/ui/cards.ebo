@@ -1,0 +1,39 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+
+atlas = project::lib.
+pub screen(kb, p, trained, caption) = {
+    ranking = atlas::rank(kb, p, trained).
+    people = view(atlas::Person, ranking::rows).
+    profile(person) = {
+        id = unique(person).
+        (
+            key: id,
+            name: unique(person::name),
+            employers: known(person::employer::{name, city: address::city}),
+            papers: known(person::papers),
+            breadth: ranking::inputs[id, ::breadth],
+            workload: ranking::inputs[id, ::workload],
+            observed: ranking::observed[id, ::workload],
+            workloadSource: if(
+                ranking::observed[id, ::workload],
+                "Observed at this revision",
+                "Missing in the complete snapshot. Used the training maximum."
+            ),
+            workProof: cellEvidence(ranking::inputs, id, ::workload),
+            topicProof: cellEvidence(ranking::inputs, id, ::breadth)
+        )
+    }.
+    panel = scoreCards(cards(kb, atlas::eligible(p), p), ranking::scores).
+    (
+        title: unique(view(atlas::Submission, kb[p])::title),
+        caption: caption,
+        policyRevision: moduleRevision(project::knowledge::eligibility),
+        action: ::invited,
+        cards: panel,
+        details: map(profile, people),
+        pairs: match(kb, atlas::works(p)),
+        leaders: atlas::best(ranking),
+        execution: ranking::execution
+    )
+}.

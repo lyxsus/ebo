@@ -84,6 +84,85 @@ Queries use [heads, tokens, width]. K and V can have fewer heads when the
 query count is divisible by their count. The cache retains FP32 keys and
 values and resets between requests. Full-prefix examples remain independent.
 
+### Four-bit Qwen3 and chunked prefill
+
+The [affine Qwen3 program](../examples/transformers/qwen3-affine.ebo)
+uses the existing UInt32 codes, scales and biases in an MLX
+[group-64 checkpoint](affine.md). Set `QWEN4` to the local directory.
+The executable reads the archive directly and needs no MLX installation.
+
+```sh
+target/release/ebo generate examples/transformers/qwen3-affine.ebo "$QWEN4" \
+  --prompt "The capital of France is Paris. The capital of Germany is" \
+  --steps 2 --kv-cache --prefill-chunk 4 --device cpu --plan
+```
+
+The input, attention projections, feed-forward layers and output matrix
+use the four-bit format. Normalization weights stay floating point.
+The host honors `tie_word_embeddings` by sharing all three output tensors
+when the output weight is absent. Declared quantization metadata must
+agree with affine mode, 4 bits and group size 64. Other architectures
+need their own Ebo forward passes even when they share the storage format.
+
+`--prefill-chunk N` splits the prompt into consecutive blocks of at most
+N tokens and requires `--kv-cache`. Choose a model whose cached attention
+and absolute positions implement causal prefix semantics. One prefill
+pass remains the default. A chunk feeds each layer's cache. Only the
+last chunk samples a token or tests EOS. The same model handles stay
+live across all passes. `--plan` reports the prefill count, packed products,
+new handles, reuses and uploads. The per-decode handle cache reserves up
+to 4 GiB for validated group metadata and possible device copies, with a
+512-entry limit. The archive and KV storage are separate.
+
+Chunk size 4 keeps the 151,936-way vocabulary projection of Qwen3-4B
+within the packed work limit. `--logits FILE` concatenates prompt outputs
+in original order, with up to 67,108,864 elements across chunks. Leave
+it off to discard intermediate logits. `--trace` requires a single prefill
+pass because an arbitrary Ebo fold state may lack a token axis. Input
+chunking bounds working activations. KV storage grows with the context.
+
+### Scoring selected tokens across observations
+
+The same file exports `decoder(w,cfg)` for [resident programs](sessions.md#resident-execution).
+Supply the archive namespace and a record of six numeric config fields
+`num_attention_heads`, `num_key_value_heads`, `head_dim`, `rms_norm_eps`,
+`num_hidden_layers` and `rope_theta`. The host retains authority over
+tokenization and which new observation to supply.
+
+```ebo
+net = src::"./qwen3-affine.ebo"::decoder(src::"./model.safetensors", settings).
+table = net::readout(letterIds).
+first = toList(observe("tokens",Int64[4])).
+scores = net::scores(first,table,(enabled:false)).
+second = toList(observe("next",Int64[5],toList(scores))).
+answer = toList(net::scores(second,table,adapter)).
+```
+
+`readout` gathers only the selected rows of the input embedding. This
+matches a policy that uses those rows as its output matrix. A checkpoint
+with an independent LM head can have different vocabulary logits.
+`scores` runs full causal attention over the supplied prefix and scores
+the final position. It reuses the packed handles and readout. Each
+observation may supply a different context, so the policy recomputes
+hidden states. Append-only `generate --kv-cache` retains the key and value
+tensors. An enabled adapter has the record shape
+`(enabled:true, q:[Aq,Bq], v:[Av,Bv], scale:8)`. It affects query and
+value projections in the last layer. The [executable comparison](../conformance/compare_resident_decoder.py)
+constructs the settings, exact token contracts and both adapter matrices
+per projection, then checks two trajectories against independent scores.
+
+[Online adapter feedback](../examples/transformers/adapter-feedback.ebo)
+uses `net::prepare(ids,table)` to hold the first layers' output across
+a label observation. Calling its `scores` method with new parameters
+reuses those states. A label is the zero-based index into the selected
+readout. Resolve it before tracing the loss. The module differentiates
+cross-entropy with respect to `[Aq,Bq,Av,Bv]`, applies one SGD step and
+returns the gradients, new parameters and new scores. For this architecture
+the label triggers seven forward and four reverse packed products to
+compute the derivatives, then seven more for the new scores. The prefix
+remains fixed. Changing the prompt or any earlier layer needs a fresh
+preparation.
+
 ### Metal matrix products
 
 On macOS put `--device metal` after `--steps N`. Matrix products, projections,
@@ -231,3 +310,57 @@ CPU threads, sequences of lengths 1, 4 and 9 gave the following results.
 
 These are short forward-pass checks. Other lengths, precisions and
 backends can produce different rounding.
+
+## Inspect native hidden states
+
+Use `--trace FILE` instead of `--logits FILE` to record the first forward
+pass. The new SafeTensors file contains logits, each dense fold input in
+execution order and the final `hidden` binding. For the supplied programs,
+`state.0` is the embedding stream, `state.1` is the second block's input
+and the last state follows final normalization. Programs with extra dense
+folds also record their inputs. Tracing retains these tensors until export.
+
+To reproduce the short native check, run this shell function from Ebo
+with the checkpoint directories defined above. Use a fresh output directory.
+
+```sh
+out=$(mktemp -d target/trace.XXXXXX)
+trace_decoder() {
+    for ids in '[42]' '[15496,11,995,0]' '[1,31,31,0,2026,13,8,345,19]'; do
+        target/release/ebo generate "examples/transformers/$1.ebo" "$2" "$ids" --steps 1 \
+            --trace "$out/$1-$ids.safetensors" > "$out/$1-$ids.json" || return 1
+    done
+    target/release/ebo generate "examples/transformers/$1.ebo" "$2" \
+        --prompt "The capital of France is" --steps 2 \
+        --trace "$out/$1-prompt.safetensors" > "$out/$1-prompt.json"
+}
+trace_decoder gpt2 "$GPT"
+trace_decoder qwen3 "$QWEN"
+```
+
+Only the independent reference step needs Python. Keep the filenames above
+so the verifier can recover the expected token IDs from the case name.
+
+```sh
+uv run --locked --group parity python conformance/verify_native_trace.py "$GPT" "$out"/gpt2-*.safetensors
+uv run --locked --group parity python conformance/verify_native_trace.py "$QWEN" "$out"/qwen3-*.safetensors
+```
+
+The verifier checks all recorded FP32 elements with absolute tolerance
+0.002 and relative tolerance 0.0001. It requires exact agreement on each
+position's argmax and every generated ID. Extra decoding steps have only
+their greedy decisions checked. Native accumulation order can differ from
+the eager PyTorch kernels.
+
+Native CPU check on the four cases above with PyTorch 2.15.0 and
+Transformers 5.27.0 in eager FP32 mode, without KV caching. Qwen3's
+embedding gather preserves BF16, so the verifier widens that state to
+FP32 before comparison. All state and logit checks passed.
+
+| Model | States per case | Maximum absolute state error | Maximum absolute logit error | Top-1 matches | Generated IDs matched |
+|---|---:|---:|---:|---:|---:|
+| GPT-2 | 13 | 0.000732422 | 0.000167847 | 19/19 | 5/5 |
+| Qwen3-1.7B | 29 | 0.005859375 | 0.000113488 | 19/19 | 5/5 |
+
+The elementwise limit is 0.002 plus 0.0001 times the absolute reference
+value. Large activations can therefore pass with absolute errors above 0.002.

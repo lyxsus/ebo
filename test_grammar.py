@@ -26,6 +26,17 @@ def corpus():
 
 
 class GrammarTests(unittest.TestCase):
+    def test_scope_cases(self):
+        for row in (HERE / "scope-cases.tsv").read_text(encoding="utf-8").splitlines():
+            mode, source = row.split("\t", 1)
+            for start, accepted in (("program", mode != "no"), ("dataset", mode == "data")):
+                with self.subTest(source=source, start=start):
+                    if accepted:
+                        parse(source, start)
+                    else:
+                        with self.assertRaises(SyntaxError):
+                            parse(source, start)
+
     def test_32_cases_in_four_layouts(self):
         cases = corpus()
         self.assertEqual(len(cases), 32)

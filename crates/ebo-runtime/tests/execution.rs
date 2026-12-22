@@ -174,3 +174,56 @@ fn scopes_are_checked_before_requesting_bits() {
     };
     assert!(QueryPlan::compile(&view, &p, key, options).is_err());
 }
+#[test]
+fn absence_evidence_survives_compilation_and_cannot_move_to_an_open_snapshot() {
+    let source = r#"
+        ...std::prelude.
+        { compileQuery } = std::discovery.
+        :: = <urn:plan:>.
+        data = graph { a p b. }.
+        all = snapshot(data, complete: true).
+        open = snapshot(data).
+        scoped = snapshot(data, complete: [(subject: a, predicate: banned)]).
+        allowed = pattern(?x) { ?x p b. } - pattern(?x) { ?x banned b. }.
+        vary = graph { a banned b. }.
+        policy = compileQuery(all, allowed, [a], varying: vary).
+        partial = compileQuery(scoped, allowed, [a], varying: vary).
+    "#;
+    let program = Program::link(Source::new("policy.ebo", source), |_, _| panic!()).unwrap();
+    let mut read = |_: &str, _: &str| panic!();
+    let mut engine = Engine::new(&program, &mut read);
+    let Value::QueryPlan(plan) = engine.select("policy").unwrap() else {
+        panic!()
+    };
+    let Value::QueryPlan(partial) = engine.select("partial").unwrap() else {
+        panic!()
+    };
+    let Value::Snapshot(all) = engine.select("all").unwrap() else {
+        panic!()
+    };
+    let Value::Snapshot(open) = engine.select("open").unwrap() else {
+        panic!()
+    };
+    let Value::Snapshot(scoped) = engine.select("scoped").unwrap() else {
+        panic!()
+    };
+    assert_ne!(partial.id(), plan.id());
+    assert!(plan.check_scope(&open).is_err());
+    assert!(plan.check_scope(&scoped).is_err());
+    assert!(partial.check_scope(&open).is_err());
+    assert!(matches!(
+        partial.reference(&scoped).unwrap(),
+        Answer::Unknown { .. }
+    ));
+    assert_ne!(
+        ebo_runtime::execution::revision(&scoped),
+        ebo_runtime::execution::revision(&open)
+    );
+    for mask in 0..=1 {
+        let v = plan.counterfactual(&all, mask).unwrap();
+        let r = plan.execute(&v, Access::local()).unwrap();
+        assert_eq!(r.answer(), Some(&Answer::Member(mask == 0)));
+        assert_eq!(r.answer(), Some(&plan.reference(&v).unwrap()));
+        assert!(plan.verify(&v, &r).unwrap());
+    }
+}

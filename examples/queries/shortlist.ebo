@@ -1,6 +1,7 @@
 # Why does a reviewer qualify or fail?
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-lib = import("./library.ebo").
+lib = src::"./library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]).
 
 colleague(p) = pattern(?r) {
@@ -12,7 +13,7 @@ authorOf(p) = pattern(?r) {
     $p author ?r.
 }.
 enough(p, n) = atLeast(lib::works(p), n, by: ?r, distinct: ?w).
-eligible(p, n) = (lib::pool(p) & enough(p, n)) - colleague(p) - authorOf(p).
+pub eligible(p, n) = (lib::pool(p) & enough(p, n)) - colleague(p) - authorOf(p).
 
 rows = match(ctx, eligible(q, 2)).
 why(rows, r: bo).

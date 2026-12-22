@@ -7,6 +7,7 @@ Ada likes maps. A shelf holds an atlas and a songbook. Which book should we sugg
 Press **Run**. Look for the line that begins with `?book`.
 
 ```ebo
+...std::rdf::prelude.
 :: = <https://example.org/books/>.
 shelf = graph {
     ada likes maps.
@@ -26,7 +27,7 @@ Read the program from the middle out. A **graph** holds facts. Read each as a sh
 
 The same `?topic` appears twice. Once Ada’s fact fills it with `maps`, the book has to use `maps` too. The header `pattern(?book)` asks to see just the book.
 
-At the bottom, `snapshot(shelf)` fixes the view of the facts, and `match` finds the answers in that view. At the top, `::` gives the short names a shared [vocabulary](data.html). Nothing is downloaded.
+At the bottom, `snapshot(shelf)` fixes the view of the facts, and `match` finds the answers in that view. The first line opens the [RDF prelude](std.html#std-rdf), which supplies these functions. Then `::` gives the short names a shared [vocabulary](data.html). Nothing is downloaded.
 
 > **Your turn.** Change only the first fact to `ada likes music.` and run again. You should get `songs`. Use **Reset** to undo the experiment.
 
@@ -41,6 +42,7 @@ Now the atlas covers the history of maps **and** music. Toggle Ada’s interests
 Here’s the complete two-interest version. Commas add values. The last line asks the engine to explain one particular book.
 
 ```ebo
+...std::rdf::prelude.
 :: = <https://example.org/books/>.
 shelf = graph {
     ada { likes maps, music }.

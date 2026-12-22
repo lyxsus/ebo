@@ -2,6 +2,9 @@
 // Each worker owns its buffers. The host writes a JSON request, invokes
 // dispatch and reads the response before issuing another request.
 mod web {
+    mod project {
+        include!("project.rs");
+    }
     use super::*;
     use ebo_modules::{Program, Source};
     use ebo_runtime::static_check;
@@ -55,15 +58,19 @@ mod web {
             }
             let key = uri.parse::<Uri>().map_err(|_| "invalid uri")?;
             let mut sources = HashMap::new();
-            let linked = Program::link(Source::new(uri, text), |from, request| {
-                let dest = navigation::resolve(from, request).ok_or("invalid import path")?;
-                let body = args["files"][&dest]
-                    .as_str()
-                    .ok_or_else(|| format!("No project file for {request}"))?;
-                if dest != uri {
-                    sources.insert(dest.clone(), body.to_owned());
+            let files = &args["files"];
+            if let Some((name, body)) = project::manifest(files, uri)
+                && name != uri
+            {
+                sources.insert(name.to_owned(), body.to_owned());
+            }
+            let entry = project::configure(files, Source::new(uri, text))?;
+            let linked = Program::link(entry, |from, request| {
+                let source = project::module(files, from, request)?;
+                if source.location != uri && source.location.ends_with(".ebo") {
+                    sources.insert(source.location.clone(), source.text.clone());
                 }
-                Ok(Source::new(dest, body))
+                Ok(source)
             });
             // On an incomplete line the linker may stop before reading
             // imports. Recover only the dependencies in parsed import nodes.
@@ -75,17 +82,13 @@ mod web {
                         continue;
                     }
                     let parsed = ebo_syntax::parse(&body, Entry::Program);
-                    for path in parsed
-                        .root()
-                        .descendants()
-                        .filter_map(|n| ebo_modules::import_path(&n))
-                    {
-                        if let Some(dest) = navigation::resolve(&name, &path)
-                            && dest != uri
-                            && let Some(contents) = args["files"][&dest].as_str()
+                    for request in ebo_modules::requests(&parsed.root()).unwrap_or_default() {
+                        if let Ok(source) = project::load(files, &name, &request.path)
+                            && source.location != uri
+                            && source.location.ends_with(".ebo")
                         {
-                            sources.insert(dest.clone(), contents.to_owned());
-                            queue.push((dest, contents.to_owned()));
+                            sources.insert(source.location.clone(), source.text.clone());
+                            queue.push((source.location, source.text));
                         }
                     }
                 }

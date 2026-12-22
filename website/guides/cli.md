@@ -32,6 +32,10 @@ Use `link` to diagnose a dependency, `doc` to inspect a module and `typecheck` f
 
 | Flag on run | Use it when |
 | --- | --- |
+| `--offline` | Use local files and cached dependencies. |
+| `--locked` | Reject stale or missing dependency pins. |
+| `--explicit` | Require explicit standard names and public exports. Use `--legacy` for compatibility. |
+| `--reference` | Compare selected plans with their direct evaluation. |
 | `--json` | Another tool needs structured output. |
 | `--select answer` | You only want one binding and its dependencies. Other checks can be skipped. |
 | `--checked` | An unmet required check must prevent release of a result. |
@@ -46,6 +50,18 @@ Run one named calculation and read the value 22, then run the entire file to see
 target/debug/ebo run --select answer examples/math/reduction.ebo
 target/debug/ebo run examples/math/reduction.ebo
 ```
+
+## Run an application offline
+
+Run the [complete programs](programs.html) from the example directory. A selected result is usually shorter than the full trace.
+
+```sh
+target/debug/ebo run --offline --checked --select result examples/programs/invoice.ebo
+target/debug/ebo run --offline --checked examples/programs/dispatch.ebo
+target/debug/ebo run --offline --checked --select result examples/programs/calibrate.ebo
+```
+
+Use [package.ebo](packages.html) for multi-file projects. Run `ebo fetch` to generate a lockfile, review it and use `--locked --offline` for replay. The browser can resolve local project files. External packages require the native CLI.
 
 ## Work with data only
 
@@ -94,6 +110,10 @@ Look for `masked-softmax` in the first report. With fusion disabled, the mask an
 
 | Command family | Purpose and worked example |
 | --- | --- |
+| `extract` | [Read only the static RDF](packages.html) from a mixed source. |
+| `add`, `fetch` | [Declare and pin dependencies](packages.html). |
+| `session` | [Start, resume, replay or serve a program](sessions.html#resident-execution). |
+| `model` | [Inspect or export inference parameters](training.html). |
 | `exchange` | [Inspect an expression or invoke it explicitly](exchange.html). |
 | `store` | [Record revisions and watch a query](exchange.html#journal-and-recovery). |
 | `ui` | [Inspect cards or replay a local interaction](interactive.html). |

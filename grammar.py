@@ -10,6 +10,93 @@ from lark import Lark, Token, Tree, UnexpectedInput
 STARTS = ("program", "dataset", "expression")
 
 
+class ContextualNames:
+    """Disambiguate structural punctuation using tokens, never raw source regexes."""
+
+    always_accept = ()
+
+    def process(self, stream):
+        tokens = list(stream)
+        stack = []
+        for i, token in enumerate(tokens):
+            prev = tokens[i - 1] if i else None
+            nxt, after = (tokens[i + 1 : i + 3] + [None, None])[:2]
+            if (
+                token.type == "NAME"
+                and token == "pub"
+                and (
+                    nxt == "..."
+                    or (
+                        nxt == "{"
+                        and after is not None
+                        and after.type == "NAME"
+                        and i + 3 < len(tokens)
+                        and tokens[i + 3] in (",", "}")
+                    )
+                    or (nxt is not None and nxt.type == "NAME" and after in ("(", ":", "=", "::"))
+                )
+            ):
+                tokens[i] = token.update(type="_PUB")
+            elif (
+                token.type == "NAME"
+                and token == "shape"
+                and nxt == "{"
+                and i + 3 < len(tokens)
+                and tokens[i + 3] == ":"
+                and (prev is None or prev not in (".", "{"))
+            ):
+                tokens[i] = token.update(type="_SHAPEINTRO")
+            elif token == "?" and nxt == "[":
+                tokens[i] = token.update(type="_OPT_CELL")
+            elif token == "::" and nxt == "=":
+                tokens[i] = token.update(type="_VOCAB")
+            elif (
+                token.type == "QUALIFIED"
+                and token.startswith("::")
+                and prev is not None
+                and prev.end_pos == token.start_pos
+                and (
+                    prev in (")", "]", "}")
+                    or (prev.type in ("STRING", "IRI") and i >= 2 and tokens[i - 2] == "::")
+                )
+            ):
+                tokens[i] = token.update(type="SUFFIX")
+            elif (
+                token == "{"
+                and nxt is not None
+                and nxt.type == "NAME"
+                and (
+                    prev is not None
+                    and prev.type == "_PUB"
+                    or (after == "," and prev != "::" and prev != "import")
+                    or (
+                        after == "}"
+                        and i + 3 < len(tokens)
+                        and tokens[i + 3] == "="
+                        and prev != "::"
+                    )
+                )
+            ):
+                tokens[i] = token.update(type="_BIND")
+            if token in ("(", "[", "{"):
+                shape = (
+                    token == "{"
+                    and prev != "::"
+                    and (prev is None or prev.type != "_SHAPEINTRO")
+                    and nxt is not None
+                    and nxt.type in ("NAME", "QUALIFIED", "IRI")
+                    and after == ":"
+                )
+                stack.append((i, shape))
+            elif stack and token in (".", "="):
+                stack[-1] = (stack[-1][0], False)
+            elif stack and token in (")", "]", "}"):
+                start, shape = stack.pop()
+                if shape:
+                    tokens[start] = tokens[start].update(type="_SHAPE")
+        yield from tokens
+
+
 @cache
 def parser() -> Lark:
     return Lark(
@@ -17,6 +104,7 @@ def parser() -> Lark:
         start=list(STARTS),
         parser="lalr",
         lexer="basic",
+        postlex=ContextualNames(),
         strict=True,
         maybe_placeholders=False,
         propagate_positions=True,
@@ -53,14 +141,26 @@ def _definition_name(head: Tree) -> str:
     return _local(head)
 
 
-def _check(root: Tree) -> None:
+def _check_scope(root: Tree) -> None:
+    public = False
     defined = set()
     for statement in root.children:
         if not isinstance(statement, Tree):
             continue
+        if statement.data == "public_decl":
+            public = True
+            statement = statement.children[0]
+            if statement.data == "namespace" and (
+                len(statement.children) != 2 or statement.children[-1].type != "IRI"
+            ):
+                raise _error(statement, "Only named concrete vocabularies may be public")
+        elif statement.data == "block_result" and public:
+            raise _error(statement, "A public namespace cannot also return an expression")
         if statement.data == "namespace":
             # A declaration binds the default slot or a local vocabulary name.
             names = [str(statement.children[0]) if len(statement.children) == 2 else "::"]
+        elif statement.data == "destructure":
+            names = list(map(str, statement.children[0].children))
         elif statement.data == "import_stmt":
             names = [
                 str(t) for t in statement.children if isinstance(t, Token) and t.type == "NAME"
@@ -73,6 +173,33 @@ def _check(root: Tree) -> None:
             if name in defined:
                 raise _error(statement, f"Duplicate definition of {name}")
             defined.add(name)
+
+
+def _check(root: Tree) -> None:
+    _check_scope(root)
+    for block in root.find_data("block"):
+        _check_scope(block)
+    for projection in root.find_data("projection_fields"):
+        keys = [item.children[0] for item in projection.children]
+        if len(set(keys)) != len(keys):
+            raise _error(projection, "Duplicate selector")
+    for labels in root.find_data("labels"):
+        if len(set(labels.children)) != len(labels.children):
+            raise _error(labels, "Duplicate selector")
+    for form in ("record", "tuple_value", "spread_product"):
+        for product in root.find_data(form):
+            names = set()
+            positional = False
+            for child in product.children:
+                if isinstance(child, Tree) and child.data == "named_arg":
+                    label = child.children[0]
+                    if label in names:
+                        raise _error(label, f"Duplicate field {label}")
+                    names.add(label)
+                elif not isinstance(child, Tree) or child.data != "spread":
+                    positional = True
+            if names and positional:
+                raise _error(product, "Cannot mix positional and named fields")
     for pattern in root.find_data("pattern"):
         outputs = set()
         for item in pattern.children:

@@ -68,8 +68,44 @@ kinds! {
     Compare, In, Range, Plus, Minus, Star, Slash, At, Bang, Caret, Question, Datatype,
     Root, Error, Namespace, Import, NamedGraph, GraphBody, Graph, Fact, Fields,
     Field, Anonymous, Collection, Triple, Literal, Reference, Definition, Parameters,
-    Parameter, Annotation, Pattern, Output, Structure, ShapeField, Group, List,
+    Parameter, Annotation, Pattern, Output, Structure, Shape, ShapeField, ProjectionItem, ProjectionFields, Group, List,
     Lookup, Call, Index, ByteLiteral, NamedArgument, Unary, Binary, Lambda,
+    PubKw, Ellipsis, Open, Destructure, Expose, Select, Projection, Spread, Tuple, Record,
+    Block, ResultExpr, ArgumentSlot,
+}
+
+/// An internal reference to a pre-evaluated argument. No lexer production
+/// constructs this kind, so an unpacked value can never capture source names.
+pub fn argument_slot(index: usize) -> Node {
+    let mut builder = rowan::GreenNodeBuilder::new();
+    builder.start_node(Kind::ArgumentSlot.into());
+    builder.token(Kind::Number.into(), &index.to_string());
+    builder.finish_node();
+    Node::new_root(builder.finish())
+}
+
+/// Modifiers belong to the containing scope. A definition's range still starts at
+/// its name, so navigation and source positions stay identical with or without pub.
+pub fn is_public(node: &Node) -> bool {
+    let mut previous = node.prev_sibling_or_token();
+    while let Some(item) = previous {
+        match item.kind() {
+            Kind::Space | Kind::Comment => previous = item.prev_sibling_or_token(),
+            k => return k == Kind::PubKw,
+        }
+    }
+    false
+}
+
+/// Labels of a projection, destructuring declaration or public list, never
+/// names occurring inside its expression.
+pub fn labels(node: &Node) -> impl Iterator<Item = Token> {
+    node.children_with_tokens().filter_map(|e| {
+        if e.kind() == Kind::ProjectionItem {
+            return e.into_node()?.first_token();
+        }
+        e.into_token().filter(|t| t.kind() == Kind::Name)
+    })
 }
 
 /// A single bare, non-reserved name. Binary module keys need not be source text.

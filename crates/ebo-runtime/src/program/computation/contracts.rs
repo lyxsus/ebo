@@ -12,15 +12,9 @@ impl Engine<'_> {
         name: &str,
     ) -> Result<bool> {
         if target.kind() != Kind::Call
-            || target.first_child().is_none_or(|x| {
-                x.kind() != Kind::Reference || x.first_token().unwrap().text() != "Matrix"
-            })
-            || env.locals.contains_key("Matrix")
-            || self
-                .program
-                .module(self.module_of(env.instance))
-                .locals
-                .contains_key("Matrix")
+            || target
+                .first_child()
+                .is_none_or(|x| self.native_name(env, &x).as_deref() != Some("Matrix"))
         {
             return Ok(false);
         }

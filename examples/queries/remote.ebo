@@ -1,6 +1,7 @@
 # Offline example. This URL intentionally has no live module.
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-policy = import("https://example.invalid/review/policy.ebo").
+policy = src::<https://example.invalid/review/policy.ebo>.
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 rows = match(ctx, policy::eligible(q, 2)).
 # Expect parsing without networking. Offline linking needs a pinned local copy.

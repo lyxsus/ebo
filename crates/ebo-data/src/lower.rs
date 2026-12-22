@@ -38,6 +38,54 @@ pub(super) fn lower(parsed: &Parse) -> Result<Dataset> {
 }
 
 impl Dataset {
+    /// Read the static dataset facet of a mixed resource. This entry point
+    /// has no linker, host reader, evaluator or capabilities. The strict data
+    /// entry remains separate and continues to reject all declarations.
+    pub fn extract(source: &str) -> Result<Self> {
+        let parsed = ebo_syntax::parse(source, Entry::Program);
+        Self::extract_scope(&parsed, None)
+    }
+
+    pub fn extract_scope(parsed: &Parse, scope: Option<TextRange>) -> Result<Self> {
+        if let Some(d) = parsed.diagnostics.first() {
+            return Err(d.clone());
+        }
+        let root = parsed.root();
+        if parsed.entry() != Entry::Program {
+            return Err(Diagnostic {
+                code: "D001",
+                range: root.text_range(),
+                message: "resource extraction requires the program entry".into(),
+            });
+        }
+        let body = if let Some(range) = scope {
+            root.descendants()
+                .find(|n| n.kind() == Kind::Block && n.text_range() == range)
+                .ok_or_else(|| Diagnostic {
+                    code: "D001",
+                    range,
+                    message: "expected the lexical resource scope".into(),
+                })?
+        } else {
+            root
+        };
+        let mut loader = Loader::default();
+        let chain = body
+            .ancestors()
+            .filter(|p| matches!(p.kind(), Kind::Root | Kind::Block))
+            .collect::<Vec<_>>();
+        for scope in chain.into_iter().rev() {
+            for declaration in scope.children().filter(|n| n.kind() == Kind::Namespace) {
+                loader.vocabularies.declare(&declaration)?;
+            }
+        }
+        statements(
+            loader,
+            body.children()
+                .filter(|n| matches!(n.kind(), Kind::Fact | Kind::NamedGraph)),
+        )
+    }
+
     /// Reuse the data reader's lexical rules for a ground program constant.
     /// Blank labels have no identity outside their source graph. Patterns
     /// must use a logical variable to bind one.

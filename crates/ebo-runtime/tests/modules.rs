@@ -6,12 +6,13 @@ use ebo_runtime::{
 use std::{path::Path, rc::Rc};
 
 fn read(from: &str, path: &str) -> std::result::Result<Source, String> {
-    let source = Path::new(from)
-        .parent()
-        .unwrap()
-        .join(path)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let dir = Path::new(from).parent().unwrap();
+    let path = if path.starts_with("src::") {
+        ebo_modules::package::locate("", path, None, |name| Ok(dir.join(name).is_file()))?.0
+    } else {
+        path.to_owned()
+    };
+    let source = dir.join(path).canonicalize().map_err(|e| e.to_string())?;
     let text = std::fs::read_to_string(&source).map_err(|e| e.to_string())?;
     Ok(Source::new(source.to_str().unwrap(), text))
 }
@@ -51,6 +52,8 @@ fn names(rows: &Rows) -> Vec<&str> {
 fn a_shared_paper_is_stricter_than_two_independent_papers() {
     let original = example("queries/witnesses.ebo");
     for import in [
+        r#"lib = src::"./library.ebo"."#,
+        r#"{pool} = src::"./library.ebo"."#,
         r#"lib = import("./library.ebo")."#,
         r#"import "./library.ebo" as lib."#,
         r#"import {pool} from "./library.ebo"."#,
@@ -58,7 +61,7 @@ fn a_shared_paper_is_stricter_than_two_independent_papers() {
         let mut source = original.clone();
         source.text = source
             .text
-            .replace(r#"lib = import("./library.ebo")."#, import);
+            .replace(r#"lib = src::"./library.ebo"."#, import);
         if import.contains("{pool}") {
             source.text = source.text.replace("lib::pool", "pool");
         }
@@ -208,7 +211,7 @@ fn a_retraction_can_change_evidence_alone() {
 
 #[test]
 fn alias_loops_and_strict_cycles_are_independently_reported() {
-    let program = Program::link(example("names/cycle-a.ebo"), read).unwrap();
+    let program = Program::link(example("../conformance/data/legacy/cycle-a.ebo"), read).unwrap();
     let mut reader = read;
     let mut engine = Engine::new(&program, &mut reader);
     for (key, code) in [("openAlias", "M005"), ("strict", "M006")] {

@@ -29,11 +29,12 @@ cotangent. Both sides give 119.
 | `stopGradient(x)` | The same numerical value detached from the current trace |
 
 Use a unary function. Capture fixed arguments in a closure or pass a
-nested list of parameters. Leaves can be Float32 or Float64 arrays,
+nested list or [named record](../examples/training/records.ebo) of parameters.
+Leaves can be Float32 or Float64 arrays,
 including keyed axes, or real scalars. Exact scalar arguments start in
 Float64. A numeric literal combined with a tracked operand inherits its
 precision. Floating operands with incompatible dtypes fail. Directions
-and cotangents match the full list structure, dtype, dimensions and
+and cotangents match the full tree structure, field names, dtype, dimensions and
 key sets of the relevant side. Axis keys may arrive in a different order.
 
 ## How the derivative works
@@ -59,11 +60,19 @@ row maximum stabilizes softmax. Normalization requires positive epsilon.
 
 An active comparison, unsupported kernel, singular derivative, nonfinite
 value, distinct paths tied at max, or ReLU at zero fails with a diagnostic.
-Indices and keys are fixed. Integer/packed arrays, decomposition derivatives,
-external observations during differentiation, and general model training on
-an accelerator are outside this interface. CPU traces cap each array at
-1,048,576 cells and the arena at 65,536 nodes and 16,777,216 cells including
-route entries. Budget failures never return a partial gradient.
+Indices and keys are fixed. Integer codes, decomposition derivatives and
+observations made inside differentiation stay outside this interface.
+A [packed projection](affine.md) can carry gradients into earlier layers
+and adapters. Explicit `--device metal` dispatches eligible Float32 dense
+matrix products and packed affine contractions in the primal and their
+derivatives. The tape, Float64 work, elementwise operations, reductions and
+optimizer remain on the host. `--device auto` allows a reported CPU fallback.
+
+Each dense array is capped at 1,048,576 cells and each arena at 65,536
+nodes. The combined outer and chunk traces share a 16,777,216-cell budget
+including route entries. A failure returns no partial gradient. For row
+means, [batchMean](higher.md#chunked-means-and-second-derivatives) frees
+each local tape and replays it only when a second derivative is requested.
 
 ## Independent check
 

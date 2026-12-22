@@ -4,6 +4,19 @@ A reviewer can keep a place on the shortlist while the evidence for that
 place changes. The local inspector lets you follow one key, check the
 supporting RDF, and replay the host's decisions.
 
+## Exercise an Ebo application
+
+[Atlas](../integration/atlas/README.md#inspect-seven-revisions) constructs
+seven frames in Ebo. Follow Bo's key through an evidence-only edit, a
+rerank and a policy change. `ui replay` compares each keyed view with a
+fresh render and a direct evaluation. `ui --html replay` emits a local
+read-only viewer. Use [`ui play`](../integration/atlas/README.md#interact-with-a-local-host)
+for an interactive JSON-lines host. The [script](../integration/atlas/demo.jsonl)
+uses stable keys and intent IDs. Only host-approved IDs can receive a local
+receipt. Reranking preserves focus by key, loss of eligibility blocks a
+pending action and replaying a delivered ID returns the original receipt.
+The ledger lasts for the session. The host has no invitation transport.
+
 ## Follow a key
 
 Run from the Ebo checkout. Open the generated file locally. Omit `--html`

@@ -1,0 +1,29 @@
+# Each U32 stores eight codes. In this row 0 through 15 repeat four times.
+words = UInt32[
+    [
+        1985229328,
+        4275878552,
+        1985229328,
+        4275878552,
+        1985229328,
+        4275878552,
+        1985229328,
+        4275878552
+    ]
+].
+scales = BFloat16[[-0.5]].
+offsets = BFloat16[[2]].
+base = quantizedWeight(words, scales, offsets: offsets, groupSize: 64).
+project(x) = linear(x, base).
+x: Float32[1, 64] = [map(i => 1, arange(0, 64, 1))].
+trainable = loraInit(base, rank: 1, rng: random(29)).
+loss(p) = sum(square(lora(x, base, p[0], p[1], 1))).
+g = gradient(loss, trainable).
+dx = vjp(project, x, Float32[[2]]).
+test = [
+    project(x)[0, 0],
+    dx[0, 0],
+    dx[0, 15],
+    norm(g[0]),
+    norm(g[1]) > 0
+].

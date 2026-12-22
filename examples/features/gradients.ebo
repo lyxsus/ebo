@@ -1,0 +1,23 @@
+...std::rdf::prelude.
+...std::tensor::prelude.
+...std::prelude.
+...std::diff::{gradient}.
+:: = <https://example.org/>.
+
+bo category a.
+cy category a.
+di category b.
+people = subjects(self, [::di, ::cy, ::bo]).
+vocabularyKeys = [::b, ::a, ::other].
+weights: Float64[vocabularyKeys] = [5, 7, 0].
+encoding(p) = categorical(unique(p::category), vocabularyKeys, unknown: ::other).
+columns(w) = {
+    pub score(p) = w[unique(p::category)].
+}.
+loss(w) = {
+    scores: Float64[people, [::score]] = featurize(people, columns(w)::{score}).
+    sum(scores)
+}.
+categories = map(encoding, people).
+gradientByCategory = gradient(loss, weights).
+# In vocabulary order b, a, other the three gradient entries are 1, 2, 0.

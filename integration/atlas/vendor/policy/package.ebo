@@ -1,0 +1,2 @@
+:: = <ebo:project/>.
+project: Package { name "review-policy"; version "1.2.0"; edition "2027"; entry "lib.ebo" }.

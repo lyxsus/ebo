@@ -15,8 +15,10 @@ facts = reflect(tree).
 ## Prove a type
 
 ```ebo
+...std::logic::prelude.
+{ snapshot } = std::rdf.
 a:: = <urn:ebo:syntax:>.
-types = import("./logic/types.ebo").
+types = src::"./logic/types.ebo".
 tree = parseSource("x = 7. x + x == 14.").
 nodes = snapshot(reflect(tree)).
 claim = [syntaxRoot(tree), a::type, a::Bool].

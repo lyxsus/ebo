@@ -31,10 +31,16 @@ jobs:
           sha256sum Cargo.lock uv.lock
       - name: Build CLI and independent checker
         run: cargo build --locked --workspace
-      - name: Check adapter semantics and rejection cases
-        run: cargo test --locked -p ebo-cli --test adapters
-      - name: Compare quantization and adapter updates with PyTorch
-        run: .venv/bin/python -m conformance.compare_adapters target/debug/ebo
+      - name: Check quantization, differentiation, session isolation and rejection cases
+        run: cargo test --locked -p ebo-cli --test adapters --test affine --test batch --test resident --test transformer
+      - name: Compare packed models, adapter updates, meta-gradients and resident replay
+        run: |
+          .venv/bin/python -m conformance.compare_adapters target/debug/ebo
+          .venv/bin/python -m conformance.compare_affine target/debug/ebo
+          .venv/bin/python -m conformance.compare_affine_decoder target/debug/ebo
+          .venv/bin/python -m conformance.compare_batch target/debug/ebo --groups 48 --chunk 8 --restart
+          .venv/bin/python -m conformance.compare_resident target/debug/ebo
+          .venv/bin/python -m conformance.compare_resident_decoder target/debug/ebo
       - name: Compare every causal training step with PyTorch
         run: .venv/bin/python -m conformance.compare_causal_training target/debug/ebo
       - name: Exhaustively check controller packing and replay

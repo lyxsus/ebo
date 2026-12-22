@@ -136,6 +136,7 @@ impl Engine<'_> {
             }
             "count" => {
                 let len = match self.eval(env, &pos[0])? {
+                    Value::Traversal(path) => return Ok(path.count_value()),
                     Value::Fixed(f) => f.values.len(),
                     Value::Exact(Atom::Set(s)) => s.len(),
                     Value::Graph(g) => g.dataset.triple_count(),

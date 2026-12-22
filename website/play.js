@@ -319,6 +319,8 @@ function playground() {
     'qwen3-cached': 'Mini Qwen3 with a fresh cache. Only the final position is shown.',
     'gpt2-int8':
       'Mini GPT-2 with Int8 projections. Compare the final position against the cached Float32 version.',
+    'qwen3-affine':
+      'Packed four-bit projections and embeddings. Edit tokens 0–3 in Project files → qwen3-affine.json.',
     'qwen3-int8':
       'Mini Qwen3 with Int8 projections. Compare the final position against the cached Float32 version.',
   }
@@ -384,6 +386,8 @@ function playground() {
       (text) => {
         project[current.path] = text
         edited()
+        if (current === demos.skill && mode.value === 'skill' && text === current.source)
+          guide.show(current.tour)
         refreshEditor(dep)
       },
       run,
@@ -391,7 +395,7 @@ function playground() {
     )
     compareTransfer = current === demos.skill ? transfer($('#transfer'), source, run) : null
     if (current.call) {
-      const from = current.source.indexOf(current.call + (current.call === 'graph' ? '' : '('))
+      const from = current.source.indexOf(current.call + (['graph', 'src', 'pub'].includes(current.call) ? '' : '('))
       if (from >= 0)
         source.dispatch({
           selection: { anchor: from, head: from + current.call.length },
@@ -401,11 +405,18 @@ function playground() {
     file.replaceChildren()
     const names = Object.keys(project).filter((k) => k !== current.path)
     const direct = new Set()
-    if (/^(gpt2|qwen3)(-cached|-int8)?$/.test(current.host))
+    if (current.host === 'qwen3-affine') direct.add('transformers/qwen3-affine.json')
+    else if (/^(gpt2|qwen3)(-cached|-int8)?$/.test(current.host))
       direct.add('transformers/' + current.host.split('-')[0] + '.json')
     for (const [, name] of current.source.matchAll(/(?:import|load)\s*\(\s*"([^"]+)"/g)) {
       const path = new URL(name, 'https://local.invalid/' + current.path)
       direct.add(path.origin === 'https://local.invalid' ? path.pathname.slice(1) : name)
+    }
+    for (const [, quoted, logical] of current.source.matchAll(
+      /\b(?:src|project)::(?:"([^"]+)"|([a-zA-Z_]\w*))/g,
+    )) {
+      const path = new URL(quoted ?? logical + '.ebo', 'https://local.invalid/' + current.path)
+      if (path.origin === 'https://local.invalid') direct.add(path.pathname.slice(1))
     }
     const priority = (k) =>
       k === current.tour.patch?.path ? 0 : direct.has(k) ? 1 : k === 'review.ttl' ? 2 : 3
@@ -438,7 +449,7 @@ function playground() {
         }
       } catch {}
     }
-    const name = key.slice(5)
+    const name = key === 'call/import' ? 'src' : key.slice(5)
     const call =
       key.startsWith('call/') && Object.hasOwn(window.catalog.builtins, name)
         ? window.catalog.builtins[name]
@@ -524,8 +535,30 @@ function snippet(box) {
   out.className = 'inline-result'
   out.setAttribute('aria-live', 'polite')
   box.append(out)
+  const live = program.mode === 'session'
+  const history = document.createElement('section')
+  history.className = 'inline-session'
+  const phase = document.createElement('div')
+  const details = document.createElement('small')
+  const warnings = document.createElement('aside')
+  const branch = live && sessions(history, (reply) => run(reply), panel, phase, details, warnings)
   const job = runner((r) => {
     button.textContent = '▶ Run'
+    if (live && r.checkpoint) {
+      out.replaceChildren(phase, details, history, warnings)
+      history.inert = false
+      warnings.replaceChildren()
+      warnings.className = ''
+      branch.show(r)
+      return
+    }
+    if (live && history.isConnected && r.error) {
+      phase.textContent = 'Reply refused'
+      warnings.textContent = r.error
+      warnings.className = 'failure'
+      history.inert = false
+      return
+    }
     out.replaceChildren()
     const [title, detail] = render(out, r)
     const status = document.createElement('div')
@@ -535,6 +568,7 @@ function snippet(box) {
   })
   function reset() {
     job.cancel()
+    if (live) branch.reset()
     out.replaceChildren()
     button.textContent = '▶ Run'
   }
@@ -549,15 +583,26 @@ function snippet(box) {
     })
     change.textContent = 'Reset'
   }
-  function run() {
+  function run(reply) {
     open()
     if (button.textContent.includes('Stop')) {
       reset()
       return
     }
     button.textContent = '■ Stop'
-    out.textContent = 'Running…'
-    job.run({ ...program, source: edit.state.doc.toString(), files })
+    if (live && reply?.action) {
+      history.inert = true
+      phase.textContent = 'Running…'
+    } else {
+      if (live) branch.reset()
+      out.textContent = 'Running…'
+    }
+    job.run({
+      ...program,
+      source: edit.state.doc.toString(),
+      files,
+      ...(live ? (reply?.action ? reply : { id: crypto.randomUUID() }) : {}),
+    })
   }
   change.onclick = () => {
     if (!edit) {

@@ -59,7 +59,7 @@ module](../examples/queries/shortlist.ebo) defines the following expressions.
 
 ```text
 enough(p, n) = atLeast(lib::works(p), n, by: ?r, distinct: ?w).
-eligible(p, n) = (lib::pool(p) & enough(p, n)) - colleague(p) - authorOf(p).
+pub eligible(p, n) = (lib::pool(p) & enough(p, n)) - colleague(p) - authorOf(p).
 ```
 
 A shared employer with any author is a blocker. Authorship itself is a
@@ -72,8 +72,10 @@ The ordinary `match` plan also works in a watch. In the same directory as
 the [example](../examples/ui/live.ebo), a single edit can be written as
 
 ```text
+...std::rdf::prelude.
+...std::ui::prelude.
 :: = <https://example.org/review/>.
-policy = import("../queries/shortlist.ebo").
+policy = src::"../queries/shortlist.ebo".
 s = snapshot(load("../review.ttl"), infer: subclass, incremental: true,
              complete: [author, employer]).
 allowed = policy::eligible(q, 2).

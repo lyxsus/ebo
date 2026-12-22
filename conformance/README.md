@@ -64,6 +64,28 @@ suite remains independently runnable with `uv run --locked python -m unittest`.
 Run the [frontend comparison](../README.md#check-the-frontend-against-the-grammar)
 after changing grammar or examples.
 
+## Atlas and explicit modules
+
+```sh
+cargo build --locked -p ebo-cli --bin ebo
+cargo test --locked -p ebo-cli --test atlas --test packages --test scopes --test paths --test features
+cargo test --locked -p ebo-runtime --test facets --test relations
+uv run --locked python -m conformance.compare_atlas target/debug/ebo
+```
+
+[Atlas](../integration/atlas/README.md) is a local locked project.
+[The independent oracle](compare_atlas.py) implements the review policy,
+SiLU derivative and SGD in scalar Python. It compares 69 numerical values
+at absolute tolerance 1e-12 and checks seven sets of keys, witnesses,
+masks, winners and the direct versus optimized timeline. Starting with
+an empty package cache, it also groups the three possible workloads by
+each available reply and verifies the least informative sufficient one
+for three goals. Each reply is replayed. The CLI tests also verify
+authorization, named checkpoint state, export and cold consumption.
+The [shared syntax cases](../scope-cases.tsv) exercise both parsers.
+[The finite closure oracle](../crates/ebo-runtime/tests/relations.rs)
+covers every three-node directed graph and every one-edge update.
+
 ## M21–M23 acceptance
 
 [Numerical solvers](compare_numerical.py) compares rank, minimum-norm fits, solves and factorization invariants with NumPy on generated small matrices in two precisions.
@@ -282,8 +304,9 @@ second export, and tries all four standard formats for both RDF versions.
   comparison requires one blank-node renaming across all graphs.
 - A refused export must return status 1, diagnostic `D004` and empty stdout.
 
-The current ten fixtures contain 229 graph/triple pairs. The 80 export cases
-include 47 matching outputs and 33 expected refusals. Six RDF 1.1 datasets
+The eleven fixtures, including a package manifest, contain 258 graph/triple
+pairs. The 88 export cases include 55 matching outputs and 33 expected
+refusals. Seven RDF 1.1 datasets
 also pass through RDFLib. The [Rust tests](../crates/ebo-data/tests/) check
 nested quotes, blank graph names, cycles, exact literal terms and global
 isomorphism separately.
@@ -440,3 +463,178 @@ uv run --locked --group inference python -m conformance.compare_training target/
 uv run --locked --group inference python -m conformance.compare_adapters target/debug/ebo
 uv run --locked --group inference python -m conformance.compare_causal_training target/debug/ebo
 ```
+
+## Packed weights, chunked differentiation and resident execution
+
+Build the release CLI and run the CPU checks from the Ebo root. These checks
+use generated tensors, temporary projects, and independent reference code.
+The Ebo executable has no Python, PyTorch or MLX runtime dependency.
+
+```sh
+cargo build --locked --release -p ebo-cli
+bin=target/release/ebo
+uv run --locked --group binary --group inference python -m conformance.compare_affine "$bin"
+uv run --locked --group binary --group inference python -m conformance.compare_affine_decoder "$bin"
+uv run --locked --group binary --group inference python -m conformance.compare_resident_decoder "$bin"
+uv run --locked --group binary --group inference python -m conformance.compare_batch "$bin" --sweep
+uv run --locked --group binary --group inference python -m conformance.compare_batch "$bin" --limits
+uv run --locked --group binary --group inference python -m conformance.compare_batch "$bin" --restart
+uv run --locked --group binary --group inference python -m conformance.compare_batch "$bin" --groups 8192 --chunk 64
+uv run --locked --group binary --group inference python -m conformance.compare_resident "$bin"
+```
+
+On macOS append `--device metal` to run the corresponding GPU checks.
+Use `cargo test --locked -p ebo-cli --test affine --test batch --test resident -- --ignored --test-threads=1` for the live device tests. The
+[packed projection](../docs/affine.md), [chunked mean](../docs/higher.md#chunked-means-and-second-derivatives)
+and [observation protocol](../docs/sessions.md#resident-execution)
+are separate contracts. The fixtures exercise them both separately and together.
+
+| Check | Comparison |
+| --- | --- |
+| `compare_affine` | Float32 forward, input and low-rank pullbacks against a PyTorch matrix built from the original 4-bit codes. Three metadata dtypes. An uneven chunked loss checks the gain and both adapters through forward-over-reverse and reverse-over-reverse. |
+| `compare_affine_decoder` | Two synthetic Qwen3 layers, GQA, full versus chunked prefill, cached next tokens and fused PyTorch attention. Also rejects conflicting quantization metadata. |
+| `compare_resident_decoder` | Two token observations and a label. Compare eight selected scores, a last-block query/value adapter update and the new scores. Check that the frozen prefix is reused after feedback and a fresh trajectory requires zero new packed uploads. |
+| `compare_batch` | One nested meta-gradient and a coupled Adam update versus one full PyTorch graph. The controller has 2 states, 8 records, 14 features, width 32, 28 hypotheses and 4 masks per group. The support split holds two out of every three groups. |
+| `compare_resident` | Drive three typed online LoRA updates. Compare CPU checkpoint objects against the cold protocol at all four boundaries, restore each prefix, and verify the final result. Report separate first, warm and cold trajectory times. |
+
+The [controller](../examples/training/meta-controller.ebo) is an ordinary
+Ebo import. `--sweep` covers four learning-rate/decay combinations.
+`--restart` compares five consecutive steps against a fresh process
+continuing a checkpoint saved after step two. It checks the entire
+optimizer checkpoint and the number of chunks actually executed.
+`--limits` checks
+one shared unchunked value-and-gradient and a chunk size of 64. It expects
+the 1,152-group unchunked control to hit the tape guard. A larger fixed
+archive than the per-array guard is exercised with 8,192 groups. The
+script reports high-water resident memory for the Ebo child with `wait4`
+on macOS and Linux. It excludes the Python process. This measurement
+does not determine accelerator memory. The logical trace high-water
+mark counts live AD cells across the nested arenas. A separate metric sums
+Metal's reported allocation sizes for simultaneous temporary matrix buffers
+and retains the largest such sum. The tests require both this peak and the
+trace peak to stay fixed across the three chunked cases in `--limits`.
+
+### Optional local comparisons
+
+Point `PY` at an environment with PyTorch, NumPy, SafeTensors, MLX and
+MLX-LM. `QWEN4` must be an already downloaded local MLX Qwen3-4B-4bit
+snapshot. The full model probe verifies the SafeTensors digest before
+running either decoder. The numerical oracle uses Float32 computation.
+No prompt is sent to an external service.
+
+```sh
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=1
+bin=target/release/ebo
+"$PY" -m conformance.compare_affine "$bin" --mlx
+"$PY" -m conformance.compare_affine_decoder "$bin" --device both --mlx "$QWEN4" \
+    --sha256 e240c0bdc0ebb0681bf0da0f98d9719fd6ebe269a3633f81542c13e81345651d \
+    --prefill-chunk 4 --prompt 'The capital of France is Paris. The capital of Germany is'
+```
+
+The following additional checks require the local TransDisco workspace,
+its environment, verified APM320 run directories and the previously
+pinned model files. Set `Q_ADAPTER` to the matching trained Qwen3 run
+directory and `ARCHIVE_ROOT` to the parent of the four runs. The scripts
+read immutable weights and create disposable test inputs. No evaluation
+uses the original research task outcomes or runs a training experiment.
+
+```sh
+export PYTHONPATH=.. HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=1
+bin=target/release/ebo
+"$PY" -m conformance.compare_affine "$bin" --device metal --archives \
+    "$ARCHIVE_ROOT"/20261221T125052Z-19a4d8 "$ARCHIVE_ROOT"/20261221T125442Z-79adf6 \
+    "$ARCHIVE_ROOT"/20261221T130903Z-89f181 "$ARCHIVE_ROOT"/20261221T131825Z-010b37
+"$PY" -m conformance.compare_batch "$bin" --manual-hvp --sweep
+"$PY" -m conformance.compare_backbones "$bin" --device both
+"$PY" -m conformance.compare_resident_decoder "$bin" --device both --mlx "$QWEN4" --adapter "$Q_ADAPTER"
+"$PY" -m conformance.compare_resident "$bin" --apprentice ../prototypes/apprentice/core_transfer --trials 9
+```
+
+`--manual-hvp` checks the same seeded weights and 576 groups against
+a fixed CPU control that uses Apprentice’s earlier chain rule. It combines
+separately computed chunk gradients and Hessian-vector products. The
+control asserts zero runtime-managed chunks. The script compares
+the two Adam moments, resolved parameters, post-update probabilities and
+argmaxes. Append `--device metal` to compare the accelerated path against
+the original CPU implementation.
+
+To compare against Apprentice's original tiled CPU bridge, use the same
+`compare_affine` archive command with `--device cpu --bridge` in place of
+`--device metal`. The fixed CPU control unpacks nibbles on the host,
+expands balanced dense tiles in Ebo and checks that it performed zero
+packed products. Both paths use the supplied binary. Neither control
+depends on the current Apprentice training or projection implementation.
+
+`compare_backbones` reads original full archives and selects the last
+attention layer with both query and value projections. `compare_affine`
+also uses the archived low-rank factors. These tests use two synthetic
+activation rows per projection. Only Qwen3 has a complete decoder check
+in this suite. Isolated projections cannot establish full-model parity
+for the hybrid architectures.
+
+`compare_resident_decoder` reads a pinned Qwen3-4B snapshot and the
+corresponding last-layer rank-8 query/value adapter. The two prefixes
+are “Choose a letter:” and “Choose another letter:”. The label is index
+1 among A through H. Ebo differentiates cross-entropy and applies one SGD
+step at 1e−5. The MLX reference uses the ordinary model forward for all
+score checks. Its short-sequence attention path does not expose the
+intermediate needed for a pullback on this build. For that gradient the
+reference uses ordinary MLX array operations to compute attention in the
+final block. It checks this expansion against the ordinary model before
+and after updating. The other 35 layers are fixed throughout.
+
+### Observed boundaries on the development Mac
+
+- Across six packing comparisons with MLX 0.32.5 (three floating dtypes
+  on CPU and Metal), all 49,152 words and their group metadata matched
+  under the corresponding explicit tie policy. The eight archived
+  projections on each backend had maximum absolute errors below 1.1e−5
+  for outputs and input derivatives, and below 7.7e−5 for adapter gradients.
+  Against the original tiled CPU bridge on those same inputs, all eight
+  native CPU projections had identical outputs and B gradients. Differences
+  in the input and A gradients reached 1.05e−5 and 6.11e−5 respectively.
+  Comparing native Metal against the same tiled CPU bridge, all eight
+  projections passed. The largest errors for output, input gradient,
+  A gradient and B gradient were below 1.91e−6, 1.05e−5, 6.68e−5 and
+  2.68e−5 respectively.
+- The 36-layer Qwen3 decoder at revision
+  `4dcb3d101c2a062e5c1d4bb173588c54ea6c4d25` produced `[19846,13]`
+  for the longer prompt above. All 12 prefill argmaxes matched the
+  independent full pass. The largest difference over 1,823,232 logits
+  per device was below 1.8e−4.
+- The separate three-observation test selected G, E and E for the base,
+  adapted and updated predictions. Across both devices, all 24 scores
+  per device were within 4.6e−5 of the reference. All 81,920 gradients
+  were within 5.7e−5 and all 81,920 updated parameter values were within
+  3.8e−9. The live tape peaked at 2,950,205 cells. The Metal worker held
+  253 handles and uploaded 252 projection weights on the first trajectory
+  and zero on the second. The embedding readout uses a CPU gather. These
+  are synthetic prompts and a specific adapter. The two checks took
+  15.233 s and 15.714 s for a first Metal trajectory, then 1.815 s and
+  1.600 s for the second. These timings include the three requests through
+  the final response. The two pairs illustrate cache use and do not
+  estimate sustained throughput.
+- At 576 groups the unchunked controller reached 13,747,321 tape cells
+  and 1,132,304 bytes of temporary Metal buffers in the largest dispatch.
+  The unchunked 1,152-group control hit N003. With 64-group chunks the
+  peaks were 1,935,127 cells and 198,416 bytes in the 576, 1,152, 2,304
+  and 8,192 group cases. At 8,192 groups both backends agreed with PyTorch
+  on 16,384 of 16,384 decisions. The fixed inputs still grow. After five
+  steps on 576 groups, the restarted and uninterrupted optimizer bytes
+  agreed on each backend. The restored process executed 45 of 75 chunks.
+  In `--sweep --manual-hvp`, the new controller matched all 1,152 decisions
+  in each of four settings on both backends. The largest probability
+  difference from the original Ebo HVP code was below 9.6e−7.
+- In the four-case sweep, small moment differences
+  close to Adam's epsilon amplified into an update discrepancy up to
+  0.00144 with zero decay. The check validates both moments and the
+  optimizer formula on every entry, compares parameters directly when
+  the reference first moment exceeds 1e−7 in magnitude, and compares
+  probabilities and argmaxes for the full post-update model. With the
+  same Ebo gradient fed to PyTorch Adam, all 513 parameters were within
+  3e−8 on both backends across the four cases. Long training
+  trajectories can still diverge.
+- Warm timings exclude startup and write one final checkpoint. The cold
+  path launches a process for each request and persists intermediate
+  checkpoints. Compare these as end-to-end host workflows. They cannot
+  isolate kernel speed or establish a general speedup.

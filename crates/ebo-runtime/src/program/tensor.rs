@@ -198,12 +198,17 @@ impl Engine<'_> {
         for (i, arg) in args.positional.iter().enumerate() {
             let key = arg.first_token().unwrap();
             let label = key.text();
-            if ((((name == "checkDot" && i == 2) || (name == "linearAlgebra" && i == 0))
-                && matches!(label, "Float32" | "Float64"))
-                || ((name == "lower" && i == 4)
-                    || (name == "weighted" && i == 3)
-                    || (matches!(name, "contract" | "comparePlans") && i == 2))
-                    && matches!(label, "Boolean" | "Natural" | "Provenance"))
+            if ((name == "checkDot" && i == 2) || (name == "linearAlgebra" && i == 0))
+                && let Some(ty) = self.native_name(env, arg)
+                && matches!(ty.as_str(), "Float32" | "Float64")
+            {
+                pos.push(Value::String(ty));
+                continue;
+            }
+            if (((name == "lower" && i == 4)
+                || (name == "weighted" && i == 3)
+                || (matches!(name, "contract" | "comparePlans") && i == 2))
+                && matches!(label, "Boolean" | "Natural" | "Provenance"))
                 && arg.kind() == Kind::Reference
                 && !env.locals.contains_key(label)
                 && !self
@@ -216,6 +221,18 @@ impl Engine<'_> {
             } else {
                 pos.push(self.eval(env, arg)?);
             }
+        }
+        if name == "transpose"
+            && matches!(
+                pos.first(),
+                Some(Value::Relationship(_) | Value::Pattern(_))
+            )
+        {
+            let r = self.relationship(env, node, pos.remove(0))?;
+            return r
+                .transpose()
+                .map(Value::Relationship)
+                .map_err(|e| self.error(env, node, "G002", e));
         }
         if name == "transpose" && super::ad::tracked(&pos) {
             return super::ad::apply(name, &pos).map_err(|e| self.error(env, node, "N003", e));

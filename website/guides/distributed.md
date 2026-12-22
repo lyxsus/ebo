@@ -5,20 +5,21 @@ The review policy allows eight particular facts to vary. Three workers can each 
 ## Preview a placement
 
 ```ebo
+{ place, preview, answer } = std::discovery.
 :: = <https://example.org/review/>.
-src = import("./compiler/execute.ebo").
+plans = src::"./compiler/execute.ebo".
 sites = [[east, 63, 6, 2, 2],
          [west, 255, 6, 5, 1],
          [north, 255, 6, 4, 2]].
-plan = place(src::decide, sites, replicas: 2, failures: 1).
-allOnline = preview(plan, src::ctx).
-oneOffline = preview(plan, src::ctx, offline: [west]).
+plan = place(plans::decide, sites, replicas: 2, failures: 1).
+allOnline = preview(plan, plans::ctx).
+oneOffline = preview(plan, plans::ctx, offline: [west]).
 answerSame = answer(allOnline) == answer(oneOffline).
 ```
 
 Each row names a site, which facts it may hold, its capacity, the cost of a request and the cost per bit. The masks 63 and 255 permit the first six facts and all eight respectively. The plan gets to choose a placement within these limits.
 
-Both previews accept Bo. The modeled cost rises from 19 to 24 when West is unavailable. Try replacing `src::ctx` in the second call with `src::short`. You are now asking about a different graph. Extra copies cannot restore the missing paper.
+Both previews accept Bo. The modeled cost rises from 19 to 24 when West is unavailable. Try replacing `plans::ctx` in the second call with `plans::short`. You are now asking about a different graph. Extra copies cannot restore the missing paper.
 
 ## Keep two questions separate
 

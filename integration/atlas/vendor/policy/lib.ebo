@@ -1,0 +1,10 @@
+:: = <https://atlas.example/>.
+pub authorOf(p) = pattern(?r) {
+    $p author ?r.
+}.
+pub colleagueOfAuthor(p) = pattern(?r) {
+    $p author ?a.
+    ?a employer ?org.
+    ?r employer ?org.
+}.
+pub conflicts(p) = authorOf(p) | colleagueOfAuthor(p).

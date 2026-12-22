@@ -26,8 +26,10 @@ Move between the first two states. The same people qualify. Bo now ties Eli and 
 ## Run one revision
 
 ```ebo program rank
+...std::rdf::prelude.
+...std::ui::prelude.
 :: = <https://example.org/review/>.
-policy = import("./queries/shortlist.ebo").
+policy = src::"./queries/shortlist.ebo".
 view = snapshot(load("./review.ttl"), infer: subclass,
                 incremental: true, complete: [author, employer]).
 eligible = watch(view, policy::eligible(q, 2)).

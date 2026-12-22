@@ -19,7 +19,8 @@ Change `x` to 8. A correctly compiled comparison can return `false`. Replace the
 ## Keep the compiler and checker apart
 
 ```ebo
-compiler = import("./logic/compiler.ebo").
+...std::logic::prelude.
+compiler = src::"./logic/compiler.ebo".
 source = "x = 7. x + x == 14.".
 wire = compiler::build(source).
 checked = verifyCode(source, wire).

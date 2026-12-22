@@ -1,0 +1,9 @@
+# Calculate the delivery charge for a cart. All prices are in cents.
+...src::prelude.
+cart = [
+    (item: "notebook", quantity: 2, cents: 1750),
+    (item: "pen", quantity: 3, cents: 400)
+].
+subtotal = sum(map(line => line::quantity * line::cents, cart)).
+shipping = delivery(subtotal, false).
+result = (subtotal: subtotal, shipping: shipping, total: subtotal + shipping).

@@ -1,0 +1,109 @@
+# Qwen3 with MLX affine Q4 group-64 embeddings, projections and output.
+# The CLI supplies the root bindings at the bottom. A session can instead
+# bind the exported decoder to an immutable local SafeTensors resource.
+...std::prelude.
+...std::nn.
+
+pub decoder(w, cfg) = {
+    heads = cfg::("num_attention_heads").
+    kvHeads = cfg::("num_key_value_heads").
+    dim = cfg::("head_dim").
+    eps = cfg::("rms_norm_eps").
+    layers = cfg::("num_hidden_layers").
+    path(i, name) = cat("model.layers.", i, ".", name).
+    param(i, name) = w::(cat(path(i, name), ".weight")).
+    packed(name) = quantizedWeight(
+        w::(cat(name, ".weight")),
+        w::(cat(name, ".scales")),
+        offsets: w::(cat(name, ".biases")),
+        groupSize: 64
+    ).
+    embedding = packed("model.embed_tokens").
+    dense(x, i, name) = linear(x, packed(path(i, name))).
+    norm(x, weight) = float32(weight) * (x * rsqrt(meanLast(x * x) + eps)).
+    inv = 1 / (cfg::("rope_theta") ^ (float32(arange(0, dim, 2)) / dim)).
+    rotate(parts) = concatLast(-parts[1], parts[0]).
+    expand(x) = repeatAxis(x, heads / kvHeads, 0).
+    attend(q, k, v) = softmax(
+        causalMask((q @ transpose(expand(k), 1, 2)) * rsqrt(float32([dim])))
+    ) @ expand(v).
+    mlp(x, i) = dense(
+        silu(dense(x, i, "mlp.gate_proj")) * dense(x, i, "mlp.up_proj"),
+        i,
+        "mlp.down_proj"
+    ).
+    finish(x, i) = x + mlp(norm(x, param(i, "post_attention_layernorm")), i).
+
+    # p supplies an optional final-layer query/value adapter.
+    sequence(ids, start, cached) = {
+        n = length(ids).
+        freq = reshape(float32(arange(start, start + n, 1)), [n, 1]) * inv.
+        angles = concatLast(freq, freq).
+        c = cos(angles).
+        s = sin(angles).
+        rope(x) = x * c + rotate(chunk(x, 2)) * s.
+        split(x, h) = reshape(x, [n, h, dim]).
+        withAdapter(x, base, pair, scale) = lora(x, base, pair[0], pair[1], scale).
+        qv(x, i, name, key, p) = if(
+            p::enabled,
+            withAdapter(x, packed(path(i, name)), p::(key), p::scale),
+            dense(x, i, name)
+        ).
+        query(x, i, p) = rope(
+            transpose(
+                norm(
+                    split(qv(x, i, "self_attn.q_proj", "q", p), heads),
+                    param(i, "self_attn.q_norm")
+                ),
+                0,
+                1
+            )
+        ).
+        key(x, i) = rope(
+            transpose(
+                norm(
+                    split(dense(x, i, "self_attn.k_proj"), kvHeads),
+                    param(i, "self_attn.k_norm")
+                ),
+                0,
+                1
+            )
+        ).
+        value(x, i, p) = transpose(split(qv(x, i, "self_attn.v_proj", "v", p), kvHeads), 0, 1).
+        context(q, k, v, i) = if(cached, cachedAttention(q, k, v, i), attend(q, k, v)).
+        mergeHeads(x) = reshape(transpose(x, 0, 1), [n, heads * dim]).
+        mix(x, i, p) = dense(
+            mergeHeads(context(query(x, i, p), key(x, i), value(x, i, p), i)),
+            i,
+            "self_attn.o_proj"
+        ).
+        block(x, i, p) = finish(x + mix(norm(x, param(i, "input_layernorm")), i, p), i).
+        frozen(x, i) = block(x, i, (enabled: false)).
+        embedded = gather(embedding, ids).
+        normalize(x) = norm(x, w::("model.norm.weight")).
+
+        # Causal decoding uses every layer and updates each KV cache once.
+        pub hidden = normalize(fold(embedded, layers, frozen)).
+
+        # The immutable prefix is a shared binding across scoring, feedback
+        # and differentiation. The final block can use new factors each time.
+        prefix = fold(embedded, layers - 1, frozen).
+        pub scores(table, p) = {
+            h = normalize(block(prefix, layers - 1, p)).
+            linear(h[n - 1], table)
+        }.
+    }.
+
+    pub prefill(ids, start) = sequence(ids, start, true)::hidden.
+    pub output(x) = linear(x, packed("lm_head")).
+    pub readout(indices) = gather(embedding, indices).
+    pub prepare(ids, table) = {
+        run = sequence(ids, 0, false).
+        pub scores(adapter) = run::scores(table, adapter).
+    }.
+    pub scores(ids, table, adapter) = prepare(ids, table)::scores(adapter).
+}.
+
+model = decoder(weights, config).
+hidden = model::prefill(tokens, position).
+logits = model::output(hidden).

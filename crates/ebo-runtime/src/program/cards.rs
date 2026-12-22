@@ -8,6 +8,7 @@ use serde_json::json;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "cards" | "rankCards" => (3, &[]),
+        "scoreCards" => (2, &[]),
         "selectCard" | "diff" | "diffByKey" | "recheck" => (2, &[]),
         _ => return None,
     })
@@ -45,6 +46,12 @@ impl Engine<'_> {
                     return Ok(Value::Cards(
                         Cards::new(view.clone(), plan.clone(), scope.as_str().into())?.into(),
                     ));
+                }
+                ("scoreCards", [Value::Cards(cards), scores @ Value::Labeled(t)]) => {
+                    let (values, _) = super::scoring::score_rows(scores, None)
+                        .map_err(|e| Fault::new("U001", e))?;
+                    let axis = t.axes()[0].as_ref().ok_or_else(error)?;
+                    return Ok(Value::Cards(cards.with_scores(axis, values)?.into()));
                 }
                 ("rankCards", [Value::Cards(cards), features, Value::List(cols)]) => {
                     let columns = cols

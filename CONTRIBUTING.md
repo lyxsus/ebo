@@ -19,11 +19,23 @@ rustc -Vv
 cargo -V
 cargo test --locked -p ebo-code -p ebo-kernel
 out=$(mktemp -d)
-for dir in first second; do
-  cargo build --release --locked -p ebo-cli -p ebo-code --bin ebo --bin ebo-verify --target-dir "$out/$dir"
-done
+(
+  if [ "$(uname -s)" = Darwin ]; then
+    export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-S"
+  fi
+  for dir in first second; do
+    cargo build --release --locked -p ebo-cli -p ebo-code --bin ebo --bin ebo-verify --target-dir "$out/$dir"
+  done
+)
 python3 scripts/check_release.py "$out/first/release" "$out/second/release"
 ```
+
+The macOS flag omits debug information at link time for these release
+checks. On Apple silicon with Rust 1.97.1 and Apple ld 1267, default
+builds in different directories produced identical scalar proofs but
+different Mach-O UUIDs and signature bytes. Passing `-Wl,-S` kept the
+UUID and signing enabled and made the files match. The subshell limits
+the flag to the release comparison. Debug builds retain their symbols.
 
 Both compilers must emit identical bytes for [the scalar example](examples/logic/scalar.ebo).
 Each verifier must return true and reject a modified integer instruction

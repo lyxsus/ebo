@@ -1,0 +1,470 @@
+//! MLX affine Q4, group size 64. Preserve the raw metadata for export,
+//! including its dtype. Validate once, decode only a group at a time.
+use super::{
+    Array, Encoding, Json, Layout, Precision, Result, Scalar, Tensor, Value, Weight, json, labeled,
+    session,
+};
+use crate::program::neural::LIMIT;
+use std::cell::OnceCell;
+
+/// MLX CPU and Metal differ on some halfway cases. Keep file creation
+/// reproducible by making the tie policy independent of device selection.
+#[derive(Clone, Copy)]
+pub(in crate::program) enum Rounding {
+    NearestEven,
+    NearestAway,
+}
+impl Rounding {
+    pub(in crate::program) fn parse(value: Option<&Value>) -> Result<Self> {
+        match value {
+            None => Ok(Self::NearestEven),
+            Some(Value::String(s)) if s == "nearestEven" => Ok(Self::NearestEven),
+            Some(Value::String(s)) if s == "nearestAway" => Ok(Self::NearestAway),
+            _ => Err("affine rounding expects nearestEven or nearestAway".into()),
+        }
+    }
+    fn round(self, v: f32) -> f32 {
+        match self {
+            Self::NearestEven => v.round_ties_even(),
+            Self::NearestAway => v.round(),
+        }
+    }
+}
+const GROUP: usize = 64;
+const WORDS: usize = GROUP / 8;
+
+pub(super) struct Affine {
+    pub(super) scales: Tensor,
+    pub(super) offsets: Tensor,
+    params: Vec<[f32; 2]>,
+    identity: OnceCell<Json>,
+    #[cfg(target_os = "macos")]
+    gpu: OnceCell<crate::neural::device::Packed4>,
+}
+
+fn floating(t: &Tensor) -> bool {
+    t.dtype().float() && t.dtype().bits() <= 32
+}
+fn scalar(t: &Tensor, i: usize) -> Result<f32> {
+    match t.get(i)? {
+        Scalar::Float(x) if x.is_finite() => Ok(x as f32),
+        _ => Err(format!("requires finite floating values at index {i}")),
+    }
+}
+
+fn logical(n: usize, k: usize, axes: labeled::Axes) -> Result<Layout> {
+    if n == 0 || k == 0 || !k.is_multiple_of(GROUP) || n > LIMIT || k > LIMIT {
+        return Err("affine Int4 expects [out,in] with nonzero axes and in divisible by 64".into());
+    }
+    // This describes an external packed matrix. No Array is constructed
+    // from this layout until the dense element guard is checked separately.
+    let shape = vec![n, k];
+    ebo_binary::elements(&shape)?;
+    Ok(Layout {
+        shape,
+        axes,
+        p: Precision::Float32,
+    })
+}
+
+impl Weight {
+    pub(in crate::program) fn affine(&self) -> bool {
+        matches!(self.encoding, Encoding::Affine(_))
+    }
+
+    pub(in crate::program) fn load_affine(
+        codes: &Tensor,
+        scales: &Value,
+        offsets: &Value,
+        axes: Option<&Value>,
+    ) -> Result<Self> {
+        let (&[n, words], Value::Dense(scales), Value::Dense(offsets)) =
+            (codes.shape(), scales, offsets)
+        else {
+            return Err(
+                "expected packed UInt32 matrix, scales and offsets as frozen tensors".into(),
+            );
+        };
+        if codes.dtype() != "UInt32".parse()? || !words.is_multiple_of(WORDS) {
+            return Err(
+                "affine Int4 requires UInt32[out,in/8] with eight words per group of 64".into(),
+            );
+        }
+        let k = words.checked_mul(8).ok_or("affine column count overflow")?;
+        let axes = match axes {
+            None => vec![None; 2],
+            Some(Value::List(xs)) => {
+                let (dims, axes) = labeled::dimensions(xs)?;
+                if dims != [n, k] {
+                    return Err("affine axes must match the logical [out,in] shape".into());
+                }
+                axes
+            }
+            _ => return Err("expected weight axes".into()),
+        };
+        let layout = logical(n, k, axes)?;
+        if !floating(scales)
+            || scales.dtype() != offsets.dtype()
+            || scales.shape() != [n, k / GROUP]
+            || offsets.shape() != scales.shape()
+        {
+            return Err("affine scales and offsets must share shape [out,in/64] and dtype Float32, Float16 or BFloat16".into());
+        }
+        let mut params = Vec::new();
+        params
+            .try_reserve_exact(scales.len())
+            .map_err(|_| "affine metadata too large")?;
+        for i in 0..scales.len() {
+            let s = scalar(scales, i)?;
+            let b = scalar(offsets, i)?;
+            // Signed scales are valid. In particular MLX often stores a
+            // negative scale. Both endpoints must be safe in compute dtype.
+            if !(15.0 * s + b).is_finite() {
+                return Err(format!("nonfinite affine value in group {i}"));
+            }
+            params.push([s, b]);
+        }
+        Ok(Self {
+            codes: codes.clone(),
+            layout,
+            encoding: Encoding::Affine(Box::new(Affine {
+                scales: scales.clone(),
+                offsets: offsets.clone(),
+                params,
+                identity: OnceCell::new(),
+                #[cfg(target_os = "macos")]
+                gpu: OnceCell::new(),
+            })),
+        })
+    }
+
+    /// Encode the finite input group by anchoring the larger-magnitude
+    /// endpoint, shifting the scale so a code can represent zero.
+    pub(in crate::program) fn pack_affine(value: &Value, rounding: Rounding) -> Result<Self> {
+        let t;
+        let (x, axes) = match value {
+            Value::Dense(x) => (x, vec![None; 2]),
+            Value::Labeled(a) => {
+                t = a.positional()?;
+                (&t, a.axes().clone())
+            }
+            _ => return Err("expected a frozen floating matrix".into()),
+        };
+        let &[n, k] = x.shape() else {
+            return Err("affine quantization needs a matrix".into());
+        };
+        let layout = logical(n, k, axes)?;
+        if !floating(x) {
+            return Err("affine input dtype must be Float32, Float16 or BFloat16".into());
+        }
+        let mut codes = Vec::new();
+        codes
+            .try_reserve_exact(x.len() / 2)
+            .map_err(|_| "affine codes too large")?;
+        let mut scales = Vec::with_capacity(x.len() / GROUP);
+        let mut offsets = Vec::with_capacity(x.len() / GROUP);
+        let mut values = [0f32; GROUP];
+        for base in (0..x.len()).step_by(GROUP) {
+            for (i, v) in values.iter_mut().enumerate() {
+                *v = scalar(x, base + i)?;
+            }
+            let lo = values.iter().copied().fold(f32::INFINITY, f32::min);
+            let hi = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let step = ((hi - lo) / 15.).max(1e-7);
+            if !step.is_finite() {
+                return Err("affine quantization range overflow".into());
+            }
+            let (edge, initial) = if lo.abs() > hi.abs() {
+                (lo, step)
+            } else {
+                (hi, -step)
+            };
+            let zero = rounding.round(edge / initial);
+            let (s, b) = if zero == 0. {
+                (initial, 0.)
+            } else {
+                (edge / zero, edge)
+            };
+            if !s.is_finite() || s == 0. {
+                return Err("affine quantization scale overflow".into());
+            }
+            let nibble = |v: f32| rounding.round((v - b) / s).clamp(0., 15.) as u8;
+            codes.extend(
+                values
+                    .chunks_exact(2)
+                    .map(|pair| nibble(pair[0]) | (nibble(pair[1]) << 4)),
+            );
+            scales.push(Scalar::Float(s.into()));
+            offsets.push(Scalar::Float(b.into()));
+        }
+        let metadata = |values: &[Scalar]| {
+            Tensor::from_values(x.dtype(), vec![n, k / GROUP], values).map(Value::Dense)
+        };
+        let words = Tensor::new("UInt32".parse()?, vec![n, k / 8], codes.into())?;
+        let mut result =
+            Self::load_affine(&words, &metadata(&scales)?, &metadata(&offsets)?, None)?;
+        result.layout = layout;
+        Ok(result)
+    }
+
+    pub(super) fn affine_identity(&self) -> Result<Json> {
+        let Encoding::Affine(a) = &self.encoding else {
+            unreachable!()
+        };
+        if let Some(id) = a.identity.get() {
+            return Ok(id.clone());
+        }
+        let axes = session::wire(&self.axes())?;
+        Ok(a.identity.get_or_init(|| json!({
+            "weight": self.describe(), "axes": axes, "codesSha256":self.codes.bytes().sha256(),
+            "scalesSha256":a.scales.bytes().sha256(), "offsetsSha256":a.offsets.bytes().sha256(),
+        })).clone())
+    }
+    /// Frozen embedding lookup. The route denotes output positions and
+    /// may repeat. Only the demanded affine rows are decoded.
+    pub(in crate::program) fn gather(&self, ids: &[usize]) -> Result<Value> {
+        let (rows, width) = (self.layout.shape[0], self.layout.shape[1]);
+        if self.layout.axes[0].is_some() {
+            return Err("packed gather requires a positional row axis".into());
+        }
+        if ids.iter().any(|&i| i >= rows) {
+            return Err("gather index out of bounds".into());
+        }
+        let layout = Layout::new(
+            vec![ids.len(), width],
+            self.layout.axes.clone(),
+            self.layout.p,
+        )?;
+        let mut values = Vec::with_capacity(layout.len());
+        match &self.encoding {
+            Encoding::Affine(a) => {
+                let raw = self.codes.bytes();
+                for i in ids {
+                    let start = i * width / GROUP;
+                    for index in start..start + width / GROUP {
+                        let packed = &raw.as_slice()[index * GROUP / 2..(index + 1) * GROUP / 2];
+                        values.extend(decode(packed, a.params[index]).map(f64::from));
+                    }
+                }
+            }
+            Encoding::Symmetric(scales) => {
+                for &i in ids {
+                    for j in i * width..(i + 1) * width {
+                        let Scalar::Int(code) = self.codes.get(j)? else {
+                            unreachable!()
+                        };
+                        values.push(code as f64 * scales.data[i]);
+                    }
+                }
+            }
+        }
+        Array::new(layout, values)?.value()
+    }
+
+    pub(super) fn expand_affine(&self) -> Result<Array> {
+        let Encoding::Affine(a) = &self.encoding else {
+            unreachable!()
+        };
+        let out = Layout::new(self.layout.shape.clone(), self.layout.axes.clone(), self.layout.p)
+            .map_err(|_| "dense dequantization exceeds element budget. Use linear or lora on the packed weight")?;
+        let mut values = Vec::with_capacity(out.len());
+        let bytes = self.codes.bytes();
+        for (codes, &params) in bytes.as_slice().chunks_exact(GROUP / 2).zip(&a.params) {
+            values.extend(decode(codes, params).map(f64::from));
+        }
+        Array::new(out, values)
+    }
+
+    pub(in crate::program) fn affine_product(
+        &self,
+        x: &Array,
+        reverse: bool,
+        metal: bool,
+    ) -> Result<(Array, bool, Option<usize>)> {
+        let Encoding::Affine(a) = &self.encoding else {
+            return Err("expected a groupwise affine matrix".into());
+        };
+        let i = usize::from(!reverse);
+        let l = &self.layout;
+        let (k, n) = (l.shape[i], l.shape[1 - i]);
+        if x.layout.p != l.p
+            || x.layout.shape.last() != Some(&k)
+            || x.layout.axes.last() != Some(&l.axes[i])
+        {
+            return Err(format!(
+                "affine projection expects aligned Float32 input with last axis {k}"
+            ));
+        }
+        let mut dims = x.layout.shape.clone();
+        let mut axes = x.layout.axes.clone();
+        *dims.last_mut().unwrap() = n;
+        *axes.last_mut().unwrap() = l.axes[1 - i].clone();
+        let out = Layout::new(dims, axes, l.p)?;
+        if out.len().saturating_mul(k) > 1usize << 31 {
+            return Err("packed matrix product exceeds work budget. Split the input batch".into());
+        }
+        let bytes = self.codes.bytes();
+        let input: Vec<_> = x.data.iter().map(|&v| v as f32).collect();
+        let mut output = vec![0f32; out.len()];
+        let (uploaded, scratch) = if metal && !output.is_empty() {
+            #[cfg(target_os = "macos")]
+            {
+                let fresh = a.gpu.get().is_none();
+                if fresh {
+                    let packed = crate::neural::device::Packed4::upload(
+                        l.shape[0],
+                        l.shape[1],
+                        bytes.as_slice(),
+                        &a.params,
+                    )?;
+                    let _ = a.gpu.set(packed);
+                }
+                let bytes = a.gpu.get().unwrap().project(&input, &mut output, reverse)?;
+                (fresh, Some(bytes))
+            }
+            #[cfg(not(target_os = "macos"))]
+            return Err("Metal requires macOS".into());
+        } else {
+            for (xrow, yrow) in input.chunks_exact(k).zip(output.chunks_exact_mut(n)) {
+                let groups = l.shape[1] / GROUP;
+                for (index, (packed, &params)) in bytes
+                    .as_slice()
+                    .chunks_exact(GROUP / 2)
+                    .zip(&a.params)
+                    .enumerate()
+                {
+                    let row = index / groups;
+                    let start = (index % groups) * GROUP;
+                    let w = decode(packed, params);
+                    if reverse {
+                        for (y, v) in yrow[start..start + GROUP].iter_mut().zip(w) {
+                            *y += xrow[row] * v;
+                        }
+                    } else {
+                        let mut sum = yrow[row];
+                        for (x, v) in xrow[start..start + GROUP].iter().zip(w) {
+                            sum += x * v;
+                        }
+                        yrow[row] = sum;
+                    }
+                }
+            }
+            (false, None)
+        };
+        Ok((
+            Array::new(out, output.into_iter().map(f64::from).collect())?,
+            uploaded,
+            scratch,
+        ))
+    }
+}
+
+#[inline]
+fn decode(packed: &[u8], [s, b]: [f32; 2]) -> [f32; GROUP] {
+    let mut w = [0.; GROUP];
+    for (dst, &code) in w.chunks_exact_mut(2).zip(packed) {
+        dst[0] = f32::from(code & 15) * s + b;
+        dst[1] = f32::from(code >> 4) * s + b;
+    }
+    w
+}
+// Cache only handles whose three arrays are views into this linked
+// program's immutable archives. Never retain observations, trainable
+// parameters or dynamic key identities across independent trajectories.
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+// Cap cross-session retention, including a possible Metal copy. The
+// immutable archive mapping itself belongs to the linked program.
+/// A bounded cache of validated packed weights from immutable archives.
+/// It stores no activation, gradient, observation or authorization.
+#[derive(Clone)]
+pub struct ModelCache(Rc<RefCell<Pool>>);
+struct Pool {
+    archives: Vec<ebo_binary::Bytes>,
+    loaded: VecDeque<(Rc<Weight>, usize)>,
+    reserved: usize,
+    limit: usize,
+    hits: usize,
+    misses: usize,
+}
+impl super::super::Engine<'_> {
+    pub fn use_model_cache(&mut self, pool: &ModelCache) {
+        self.kernels.weights = Some(pool.clone());
+    }
+}
+impl ModelCache {
+    pub(in crate::program) fn for_program(program: &ebo_modules::Program, bytes: usize) -> Self {
+        Self::new(
+            program.modules().iter().filter_map(|m| m.source.archive()),
+            bytes,
+        )
+    }
+    /// Limit the sum of decoded metadata and possible device copies.
+    /// Snapshots already held by the calling host are excluded.
+    pub fn new<'a>(files: impl IntoIterator<Item = &'a ebo_binary::Archive>, limit: usize) -> Self {
+        Self(Rc::new(RefCell::new(Pool {
+            archives: files.into_iter().map(|a| a.raw().clone()).collect(),
+            limit,
+            loaded: VecDeque::new(),
+            reserved: 0,
+            hits: 0,
+            misses: 0,
+        })))
+    }
+    pub(in crate::program) fn report(&self) -> Json {
+        let pool = self.0.borrow();
+        json!({
+            "resident": pool.loaded.len(),
+            "reservedBytes": pool.reserved,
+            "limitBytes": pool.limit,
+            "created": pool.misses,
+            "reused": pool.hits
+        })
+    }
+    pub(in crate::program) fn load(
+        &self,
+        codes: &Tensor,
+        scales: &Value,
+        offsets: &Value,
+        axes: Option<&Value>,
+    ) -> Result<Value> {
+        if let (None, Value::Dense(s), Value::Dense(b)) = (axes, scales, offsets) {
+            let mut pool = self.0.borrow_mut();
+            if [codes, s, b]
+                .iter()
+                .all(|t| pool.archives.iter().any(|file| t.backed_by(file)))
+            {
+                if let Some(q) = pool
+                    .loaded
+                    .iter()
+                    .map(|(q, _)| q)
+                    .find(|q| {
+                        matches!(&q.encoding, Encoding::Affine(a)
+                            if q.codes.same_view(codes)
+                                && a.scales.same_view(s)
+                                && a.offsets.same_view(b))
+                    })
+                    .cloned()
+                {
+                    pool.hits += 1;
+                    return Ok(Value::Quantized(q));
+                }
+                let q = Rc::new(Weight::load_affine(codes, scales, offsets, None)?);
+                pool.misses += 1;
+                // A program can slice the same archive in many ways.
+                // Reserve eight bytes per group for the host pair and
+                // eight bytes plus packed words for a possible Metal copy.
+                let cost = codes.byte_len().saturating_add(s.len().saturating_mul(16));
+                if cost <= pool.limit {
+                    while pool.loaded.len() >= 512 || pool.reserved > pool.limit - cost {
+                        let (_, bytes) = pool.loaded.pop_front().unwrap();
+                        pool.reserved -= bytes;
+                    }
+                    pool.reserved += cost;
+                    pool.loaded.push_back((q.clone(), cost));
+                }
+                return Ok(Value::Quantized(q));
+            }
+        }
+        Weight::load_affine(codes, scales, offsets, axes).map(Weight::value)
+    }
+}

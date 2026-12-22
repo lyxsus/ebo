@@ -3,9 +3,16 @@ program: (statement ".")*
 dataset: ((namespace | named_graph | fact) ".")*
 expression: expr
 
-?statement: namespace | import_stmt | named_graph | fact | definition | expr
+?statement: declaration | expr
+?declaration: namespace | import_stmt | named_graph | fact | definition
+            | spread_scope | destructure | public_decl
+public_decl: _PUB (definition | expose | destructure | spread_scope | namespace)
+spread_scope: "..." expr
+destructure: _BIND labels "}" "=" expr
+expose: _BIND labels "}"
+labels: NAME ("," NAME)*
 // One concrete declaration, plus the 0.1 compatibility spelling.
-namespace: NAME? "::" "=" IRI
+namespace: NAME? _VOCAB "=" IRI
          | "namespace" NAME? STRING
 import_stmt: "import" (STRING "as" NAME | "{" NAME ("," NAME)* "}" "from" STRING)
 named_graph: "graph" (ref | BLANK) graph_body
@@ -71,23 +78,38 @@ definition: (ref | call) [":" expr] "=" expr
       | power
 ?power: postfix "^" unary                    -> power
       | postfix
-?postfix: atom | call | index
-index: postfix "[" expr ("," expr)* "]"
+?postfix: atom | call | index | lookup | projection
+lookup: postfix "::" "(" expr ")" | postfix "::" (STRING | IRI) | postfix SUFFIX
+projection: postfix "::" projection_fields
+projection_fields: "{" projection_item ("," projection_item)* "}"
+projection_item: NAME [":" (NAME | QUALIFIED)] ["::" projection_fields]
+index: postfix _OPT_CELL? "[" expr ("," expr)* "]"
 call: postfix "(" [argument ("," argument)*] ")"
-?argument: NAME ":" expr                     -> named_arg
-         | expr
+?argument: named_arg | spread | expr
+named_arg: NAME ":" expr
+spread: "..." expr
 ?atom: ref | literal | BYTE_LITERAL | NUMBER | VAR | BLANK | CAPTURE | pattern | triple_term
      | "import" "(" expr ")"                 -> import_value
-     | (NAME | QUALIFIED) "::" "(" expr ")" -> lookup
      | "::"                                  -> default_namespace
-     | "(" expr ")"                          -> grouped
-     | "graph" graph_body                    -> graph_value
+     | product_value
+     | "graph" graph_value_body              -> graph_value
      | "[" [expr ("," expr)*] "]"            -> list_expr
-     | structure
+     | structure | named_shape | block
+?product_value: "(" expr ")"                     -> grouped
+              | "(" ")"                          -> tuple_value
+              | "(" expr "," [argument ("," argument)* ","?] ")" -> tuple_value
+              | "(" named_arg ("," argument)* ","? ")" -> record
+              | "(" spread ("," argument)* ","? ")" -> spread_product
+block: "{" (declaration ".")* block_result? "}"
+block_result: expr
+graph_value_body: "{" ((fact | spread) ".")* "}"
+%declare _OPT_CELL _SHAPEINTRO _PUB _BIND _SHAPE SUFFIX _VOCAB
 
 // In an expression, braces construct a structural type. In an RDF object
 // position they construct a blank node. Group a compound field type with ().
-structure: "{" shape_field (";" shape_field)* "}"
+named_shape: _SHAPEINTRO "{" named_shape_field (";" named_shape_field)* "}"
+named_shape_field: ref ":" postfix multiplicity? ["=" expr]
+structure: _SHAPE shape_field (";" shape_field)* "}"
 shape_field: ref ":" postfix multiplicity?
 ?multiplicity: "?"                           -> optional
              | "*"                           -> many

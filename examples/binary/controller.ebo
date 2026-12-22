@@ -1,21 +1,24 @@
 # Same behavior as E183 run 20261221T223200Z-d74849. Bank supplied by the caller.
-states: UInt2[2,4,4] = [
+{ UInt2, UInt3, UInt16 } = std::types.
+{ toList } = std::binary.
+{ concat } = std::prelude.
+pub states: UInt2[2,4,4] = [
     [[0, 1, 0, 0], [2, 3, 1, 0], [0, 1, 2, 0], [2, 3, 3, 0]],
     [[1, 0, 0, 0], [2, 0, 3, 1], [2, 0, 3, 2], [1, 0, 0, 3]]
 ].
-orders: UInt3[2,4,4,2] = [
+pub orders: UInt3[2,4,4,2] = [
     [[[2, 3], [5, 2], [3, 4], [5, 4]], [[0, 0], [1, 6], [0, 4], [2, 6]], [[5, 6], [0, 2], [4, 7], [3, 1]], [[5, 3], [3, 6], [6, 0], [4, 1]]],
     [[[0, 3], [5, 2], [2, 0], [4, 7]], [[1, 7], [7, 3], [2, 2], [7, 1]], [[4, 2], [3, 2], [2, 5], [4, 4]], [[5, 6], [3, 0], [4, 0], [7, 0]]]
 ].
-identifiers: UInt16[8] = [26929, 64329, 42796, 29152, 2171, 7908, 12724, 13514].
-probeSeed = 72829.
-probeCount = 8.
-shape = [4, 4, 4].
+pub identifiers: UInt16[8] = [26929, 64329, 42796, 29152, 2171, 7908, 12724, 13514].
+pub probeSeed = 72829.
+pub probeCount = 8.
+pub shape = [4, 4, 4].
 
-advance(s,e) = [states[0,s[0],e],states[1,s[1],e]].
-order(s,e) = toList(concat(orders[0,s[0],e],orders[1,s[1],e])).
-kernel(s,e) = [advance(s,e),order(s,e)].
+pub advance(s,e) = [states[0,s[0],e],states[1,s[1],e]].
+pub order(s,e) = toList(concat(orders[0,s[0],e],orders[1,s[1],e])).
+pub kernel(s,e) = [advance(s,e),order(s,e)].
 invoke(bank,x,j) = x[bank[j]].
-perform(bank,x,q) = invoke(bank,invoke(bank,invoke(bank,invoke(bank,x,q[0]),q[1]),q[2]),q[3]).
-turn(bank,z,e) = [advance(z[0],e),perform(bank,z[1],order(z[0],e))].
+pub perform(bank,x,q) = invoke(bank,invoke(bank,invoke(bank,invoke(bank,x,q[0]),q[1]),q[2]),q[3]).
+pub turn(bank,z,e) = [advance(z[0],e),perform(bank,z[1],order(z[0],e))].
 test = [shape,toList(identifiers),probeSeed,probeCount,kernel([0,0],0)].

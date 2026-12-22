@@ -1,0 +1,10 @@
+# A customer approves a revised order before it is prepared.
+...std::prelude.
+price = 275.
+stock = 9.
+quantity: Int = observe("quantity").
+requested = require(quantity > 0, quantity, message: "Choose a positive quantity").
+offered = if(requested > stock, stock, requested).
+quote = (items: offered, cents: offered * price).
+confirmed: Bool = observe("confirm", quote).
+result = if(confirmed, quote, (items: 0, cents: 0)).

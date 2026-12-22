@@ -11,12 +11,11 @@ use crate::{
     reason::Regime,
     view::{Data, View},
 };
-use ebo_core::Iri;
 use ebo_data::Dataset;
 use oxrdf::{GraphName, NamedOrBlankNode, Term, Triple};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,7 +64,7 @@ pub struct QueryPlan {
     key: Key,
     observe: Observe,
     name: GraphName,
-    complete: BTreeSet<Iri>,
+    coverage: Json,
     profile: Regime,
     fixed: HashSet<Triple>,
     axes: Vec<Triple>,
@@ -135,7 +134,7 @@ pub fn revision(view: &View) -> String {
         view.profile.name(),
         view.name.to_string(),
         view.is_canonical(),
-        view.complete.iter().map(|i| i.as_str()).collect::<Vec<_>>(),
+        view.coverage_key(),
         sorted(graph.triples()),
     ))
 }
@@ -196,13 +195,9 @@ impl QueryPlan {
                 .map(|(_, t)| t);
             let triples = fixed_inputs.iter().chain(varying).cloned();
             let data = Data::new(format!("compile/{mask}"), Dataset::from_triples(triples));
-            let trial = View::new(
-                data.into(),
-                view.profile,
-                GraphName::DefaultGraph,
-                view.complete.clone(),
-            )
-            .map_err(|e| format!("world {mask}: {e}"))?;
+            let trial = view
+                .trial(data, false)
+                .map_err(|e| format!("world {mask}: {e}"))?;
             let answer = observe(&trial, query, &key, options.observe)
                 .map_err(|e| format!("world {mask}: {e}"))?;
             let label = *labels.entry(answer.clone()).or_insert_with(|| {
@@ -222,6 +217,9 @@ impl QueryPlan {
             "worlds":worlds,"classes":classes,"table":table,"policy":policy,
             "authority":"none","scope":"selected observation only, no provenance or gradient substitution"
         });
+        if view.paths_closed || !view.scoped.is_empty() {
+            report["coverage"] = view.coverage();
+        }
         let id = digest(&report);
         report["id"] = json!(id);
         report["origins"] = json!(origins);
@@ -231,7 +229,7 @@ impl QueryPlan {
             key,
             observe: options.observe,
             name: view.name.clone(),
-            complete: view.complete.clone(),
+            coverage: view.coverage_key(),
             profile: view.profile,
             fixed,
             axes,
@@ -274,7 +272,7 @@ impl QueryPlan {
         if view.name != self.name
             || view.profile != self.profile
             || view.is_canonical()
-            || view.complete != self.complete
+            || view.coverage_key() != self.coverage
         {
             return Err("graph, inference or completeness changed".into());
         }
@@ -328,13 +326,7 @@ impl QueryPlan {
             format!("trial/{world}"),
             Dataset::from_triples(fixed.chain(varying).cloned()),
         );
-        View::new(
-            data.into(),
-            view.profile,
-            self.name.clone(),
-            view.complete.clone(),
-        )
-        .map_err(|e| e.to_string())
+        view.trial(data, false).map_err(|e| e.to_string())
     }
 
     pub fn world(&self, view: &View) -> Result<usize> {

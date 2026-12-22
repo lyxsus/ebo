@@ -91,6 +91,16 @@ impl Tensor {
         }
         Self::new(dtype, shape, data.into())
     }
+    /// O(rank) identity for two views into one immutable archive.
+    pub fn same_view(&self, other: &Self) -> bool {
+        self.dtype == other.dtype
+            && self.bit == other.bit
+            && self.shape == other.shape
+            && self.data.same_region(&other.data)
+    }
+    pub fn backed_by(&self, archive: &Bytes) -> bool {
+        self.data.shares_storage(archive)
+    }
     pub fn dtype(&self) -> DType {
         self.dtype
     }

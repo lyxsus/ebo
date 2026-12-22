@@ -152,3 +152,22 @@ export async function evaluateScenes() {
   console.log(Object.values(data).flat().length + ' visual states evaluated and checked')
   return data
 }
+// Every slider position comes from the same source that visitors download.
+export async function evaluateOrders() {
+  const path = 'programs/restock.ebo'
+  const rows = []
+  for (let reserved = 0; reserved <= 8; reserved++) {
+    const source = files[path].replace('reserved: 3', 'reserved: ' + reserved)
+    const report = await execute({ mode: 'checked', source, path, select: 'result' })
+    const { order, totalCents, withinBudget } = report.json.values.result
+    const coffee = order.find((line) => line.sku === 'coffee')
+    assert.deepEqual(
+      order.map((row) => row.units),
+      [4 + reserved, 0, 4],
+    )
+    assert.equal(totalCents, (4 + reserved) * 950 + 1700)
+    assert.equal(withinBudget, totalCents <= 9000)
+    rows.push({ coffee, totalCents, withinBudget })
+  }
+  return rows
+}

@@ -108,6 +108,10 @@ fn membership_order_and_closed_minima_are_distinct() {
             1
         ])
     );
+    assert_eq!(
+        value(d, src),
+        value(d, &src.replace("complete: [p]", "complete: true"))
+    );
     let pre = src.split("test =").next().unwrap();
     for (tail, reason) in [
         ("minimum(snapshot(left),pat).", "incomplete predicates"),

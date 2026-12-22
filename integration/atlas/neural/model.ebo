@@ -1,0 +1,16 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+
+pub input = [::breadth, ::workload].
+hidden = [::latentA, ::latentB].
+pub output = [::outcome].
+pub Params = (first: (weights: Tensor), second: (weights: Tensor)).
+pub initialize(): Params = {
+    w1: Float64[input, hidden] = [[1, 0], [0, 1]].
+    w2: Float64[hidden, output] = [[0], [0]].
+    (first: (weights: w1), second: (weights: w2))
+}.
+forward(p, X) = silu(X @ p::first::weights) @ p::second::weights.
+pub predict(p: Params, X: Tensor): Tensor = forward(p, X).
+pub loss(p: Params, X: Tensor, Y: Tensor): Float64 = mean(square(predict(p, X) - Y)).
+pub score(p: Params, X, context) = keyedScores(forward, p, X, context: context).

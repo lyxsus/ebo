@@ -1,0 +1,18 @@
+...std::rdf::prelude.
+:: = <https://example.org/>.
+Address = shape { city: String; country: String }.
+Organization = shape { name: String; address: Address? }.
+Person = shape { name: String; email: String?; employer: Organization*; paper: IRI* }.
+
+knowledge = graph {
+    bo { name "Bo"; employer lab, university; paper p1, p2, p3 }.
+    lab { name "Lab"; address { city "Tbilisi"; country "GE" } }.
+    university { name "University"; address { city "Paris"; country "FR" } }.
+}.
+bo = view(Person, knowledge[::bo]).
+cities = bo::employer::address::city.
+profile = bo::{name, email, paper, employer::{name, address::{city, country}}}.
+offices = bo::employer::{name, city: address::city}.
+email = otherwise(bo::email, "No email").
+why(cities).
+# Expect two independent office records, three paper keys and a proven absent email.

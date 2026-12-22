@@ -373,7 +373,8 @@ outputs = toList(weights @ inputs).`,
     initial: 6,
     hint: 'Advance one step. The winning ID joins the input for the next prediction.',
     program: (i) => ({
-      source: `decoder = import("./transformers/greedy.ebo").
+      source: `...std::nn::prelude.
+decoder = src::"./transformers/greedy.ebo".
 prompt = [0, ${Math.floor(i / 6)}].
 prefix = fold(prompt, ${i % 6}, decoder::step).
 last = decoder::forward(prefix)[length(prefix) - 1].

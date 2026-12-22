@@ -47,20 +47,7 @@ impl Engine<'_> {
         while item.kind() == Kind::Group {
             item = item.first_child()?;
         }
-        let t = item.first_token()?;
-        if item.kind() == Kind::Reference
-            && t.kind() == Kind::Name
-            && !env.locals.contains_key(t.text())
-            && !self
-                .program
-                .module(self.module_of(env.instance))
-                .locals
-                .contains_key(t.text())
-        {
-            Type::primitive(t.text())
-        } else {
-            None
-        }
+        Type::primitive(&self.native_name(env, &item)?)
     }
 
     // A declared Type gives an expression a type context, including primitive
@@ -87,6 +74,13 @@ impl Engine<'_> {
     fn lower_type(&mut self, env: &Env, node: &Node) -> Result<Type> {
         match node.kind() {
             Kind::Group => return self.type_expr(env, &node.first_child().unwrap()),
+            Kind::Tuple => {
+                let items = node
+                    .children()
+                    .map(|item| self.type_expr(env, &item))
+                    .collect::<Result<Vec<_>>>()?;
+                return Ok(Type::Tuple(items.into()));
+            }
             Kind::Structure => {
                 let mut fields = Vec::new();
                 let mut seen = HashSet::new();
@@ -119,7 +113,16 @@ impl Engine<'_> {
                     .filter_map(|e| e.into_token())
                     .find(|t| !matches!(t.kind(), Kind::Space | Kind::Comment))
                     .unwrap();
-                let a = self.type_expr(env, &node.first_child().unwrap())?.into();
+                let first = node.first_child().unwrap();
+                let a = self.type_expr(env, &first)?;
+                let a = if op.kind() == Kind::Arrow && first.kind() == Kind::Tuple {
+                    let Type::Tuple(items) = a else {
+                        unreachable!()
+                    };
+                    Type::arguments(items.to_vec()).into()
+                } else {
+                    a.into()
+                };
                 let b = self.type_expr(env, &node.last_child().unwrap())?.into();
                 return match op.kind() {
                     Kind::Amp => Ok(Type::Both(a, b)),
@@ -133,7 +136,12 @@ impl Engine<'_> {
                     return Ok(ty);
                 }
             }
-            Kind::Call | Kind::Lookup => (),
+            Kind::Call
+            | Kind::Lookup
+            | Kind::Select
+            | Kind::Projection
+            | Kind::Record
+            | Kind::Block => (),
             _ => {
                 return Err(self.error(
                     env,
@@ -150,6 +158,39 @@ impl Engine<'_> {
     pub(super) fn as_type(&self, env: &Env, node: &Node, value: Value) -> Result<Type> {
         match value {
             Value::Type(t) => Ok(t),
+            Value::Tuple(items) => {
+                let types = items
+                    .into_iter()
+                    .map(|item| self.as_type(env, node, item))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(Type::Tuple(types.into()))
+            }
+            Value::Record(fields) => {
+                let mut contract = std::collections::BTreeMap::new();
+                for (key, val) in fields {
+                    let field = self.as_type(env, node, val).map_err(|mut e| {
+                        e.notes.push(format!("checking field {key} as a type"));
+                        e
+                    })?;
+                    contract.insert(key, field);
+                }
+                Ok(Type::Product(contract.into()))
+            }
+            Value::Exact(crate::exact::Atom::Domain(d)) => Type::primitive(&d.to_string())
+                .ok_or_else(|| {
+                    self.error(
+                        env,
+                        node,
+                        "T003",
+                        format!("{d} is not a supported value contract"),
+                    )
+                }),
+            Value::Native(ebo_modules::standard::Native::Declaration(ty)) if ty == "Float32" => {
+                Ok(Type::Primitive("Float32"))
+            }
+            Value::Native(ebo_modules::standard::Native::Declaration(ty)) if ty == "Float64" => {
+                Ok(Type::Primitive("Float64"))
+            }
             Value::Iri(i) => Type::named(i).map_err(|f| self.fault(env, node, f)),
             v => Err(self.error(
                 env,
@@ -171,15 +212,9 @@ impl Engine<'_> {
         let mut scope = None;
         let mut target = expr.clone();
         if expr.kind() == Kind::Call
-            && expr.first_child().is_some_and(|h| {
-                h.kind() == Kind::Reference && h.first_token().unwrap().text() == "at"
-            })
-            && !env.locals.contains_key("at")
-            && !self
-                .program
-                .module(self.module_of(env.instance))
-                .locals
-                .contains_key("at")
+            && expr
+                .first_child()
+                .is_some_and(|head| self.native_name(env, &head).as_deref() == Some("at"))
         {
             let args: Vec<_> = expr.children().skip(1).collect();
             if args.len() != 2 || args.iter().any(|n| n.kind() == Kind::NamedArgument) {
@@ -199,28 +234,162 @@ impl Engine<'_> {
             return Ok(());
         }
         let ty = self.type_expr(env, &target)?;
-        if let (Value::Residual(e), Type::Primitive(p)) = (&*value, &ty)
+        self.enforce_value(env, &target, scope.as_deref(), value, &ty, name)
+    }
+
+    fn enforce_value(
+        &mut self,
+        env: &Env,
+        target: &Node,
+        scope: Option<&crate::view::View>,
+        value: &mut Value,
+        ty: &Type,
+        name: &str,
+    ) -> Result<()> {
+        if let Type::Arrow(..) = ty {
+            return self.check_arrow(env, target, value, ty, name);
+        }
+        if let Type::Both(left, right) = ty
+            && structural(ty)
+        {
+            self.enforce_value(env, target, scope, value, left, name)?;
+            return self.enforce_value(env, target, scope, value, right, name);
+        }
+        if let Type::Either(left, right) = ty
+            && structural(ty)
+        {
+            let mut attempt = value.clone();
+            let mark = self.next_check;
+            match self.enforce_value(env, target, scope, &mut attempt, left, name) {
+                Ok(()) => {
+                    *value = attempt;
+                    return Ok(());
+                }
+                Err(e) if matches!(e.code, "T001" | "T002" | "M003") => {
+                    self.evidence.checks.retain(|&i, _| i < mark);
+                    let result = self.enforce_value(env, target, scope, value, right, name);
+                    return match result {
+                        Err(other) if e.code == "T002" && other.code == "T001" => Err(e),
+                        r => r,
+                    };
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if matches!(ty, Type::Primitive("Type"))
+            && matches!(value, Value::Record(_) | Value::Tuple(_))
+        {
+            *value = Value::Type(
+                self.as_type(env, target, value.clone())?
+                    .bounded()
+                    .map_err(|f| self.fault(env, target, f))?,
+            );
+        }
+        if let Type::Tuple(types) = ty {
+            let Value::Tuple(items) = value else {
+                return Err(self.error(
+                    env,
+                    target,
+                    "T001",
+                    format!("{name} needs a tuple, got {}", value.kind()),
+                ));
+            };
+            if types.len() != items.len() {
+                return Err(self.error(
+                    env,
+                    target,
+                    "T001",
+                    format!(
+                        "{name} needs {} tuple entries, got {}",
+                        types.len(),
+                        items.len()
+                    ),
+                ));
+            }
+            for (i, (v, t)) in items.iter_mut().zip(types.iter()).enumerate() {
+                self.enforce_value(env, target, scope, v, t, &format!("{name}[{i}]"))?;
+            }
+            return Ok(());
+        }
+        if let Type::Product(fields) = ty {
+            for (key, field) in fields.iter() {
+                let label = format!("{name}::{key}");
+                if let Value::Record(record) = value {
+                    let item = record.get_mut(key).ok_or_else(|| {
+                        self.error(
+                            env,
+                            target,
+                            "T001",
+                            format!("{name} is missing required field {key}"),
+                        )
+                    })?;
+                    self.enforce_value(env, target, scope, item, field, &label)?;
+                } else if matches!(
+                    value,
+                    Value::Module(_)
+                        | Value::Projection(..)
+                        | Value::Namespace(_)
+                        | Value::Native(ebo_modules::standard::Native::Namespace(_))
+                ) || (key == "apply" && super::neural::callable(value))
+                {
+                    let mut member =
+                        self.member(env, target, value.clone(), key)
+                            .map_err(|mut e| {
+                                e.notes
+                                    .push(format!("checking required public member {label}"));
+                                e
+                            })?;
+                    self.enforce_value(env, target, scope, &mut member, field, &label)?;
+                } else {
+                    return Err(self.error(
+                        env,
+                        target,
+                        "T001",
+                        format!("{name} requires public field {key}, got {}", value.kind()),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        if let (Value::Residual(e), Type::Primitive(p)) = (&*value, ty)
             && let Some(d) = crate::exact::Domain::named(p)
         {
             *value = Value::Residual(
                 crate::exact::Expr::new(
                     crate::exact::Op::Typed(d),
                     vec![e.clone()],
-                    self.site(env, &target),
+                    self.site(env, target),
                 )
-                .map_err(|err| self.math_error(env, &target, err))?,
+                .map_err(|err| self.math_error(env, target, err))?,
             );
             return Ok(());
         }
         let check = ty
             .check(
-                scope.as_deref(),
+                scope,
                 value.as_ground().as_ref(),
-                value.kind(),
+                match (&value, ty) {
+                    (Value::Float(v), Type::Primitive("Float32" | "Float64"))
+                        if v.precision() == crate::tensor::Precision::Float32 =>
+                    {
+                        "Float32"
+                    }
+                    (Value::Float(_), Type::Primitive("Float32" | "Float64")) => "Float64",
+                    (Value::Tracked(v), Type::Primitive("Float32" | "Float64"))
+                        if v.layout().rank() == 0 =>
+                    {
+                        if v.layout().p == crate::tensor::Precision::Float32 {
+                            "Float32"
+                        } else {
+                            "Float64"
+                        }
+                    }
+                    _ => value.kind(),
+                },
                 name,
-                self.site(env, &target),
+                self.site(env, target),
             )
-            .map_err(|f| self.fault(env, &target, f))?;
+            .map_err(|f| self.fault(env, target, f))?;
         if check.status != Status::Established {
             let code = if check.status == Status::Refuted {
                 "T001"
@@ -229,7 +398,7 @@ impl Engine<'_> {
             };
             let mut problem = self.error(
                 env,
-                &target,
+                target,
                 code,
                 format!(
                     "{name} requires {ty}, got {} ({})",
@@ -254,5 +423,12 @@ impl Engine<'_> {
             .insert(self.next_check, std::rc::Rc::new(check));
         self.next_check += 1;
         Ok(())
+    }
+}
+fn structural(ty: &Type) -> bool {
+    match ty {
+        Type::Both(a, b) | Type::Either(a, b) => structural(a) || structural(b),
+        Type::Product(_) | Type::Arrow(..) | Type::Tuple(_) => true,
+        _ => false,
     }
 }

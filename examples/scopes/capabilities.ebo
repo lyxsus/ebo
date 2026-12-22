@@ -1,0 +1,14 @@
+...std::prelude.
+Transform(A: Type, B: Type) = (apply: A -> B).
+Named = (name: String).
+Scale = Transform(Int, Int) & Named.
+scale(k: Int) = {
+    helper(x: Int): Int = k * x.
+    pub name = "scale".
+    pub apply(value: Int): Int = helper(value).
+}.
+double(x: Int): Int = x + x.
+use(f: Transform(Int, Int), x: Int) = f(x).
+twice: Scale = scale(2).
+result = [use(double, 4), use(twice, 4), use(twice::{apply}, 4)].
+# All three applications return 8. The helper and k stay in the defining scope.

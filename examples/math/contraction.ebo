@@ -1,11 +1,13 @@
 # Keep work identity until the last dependent operation.
+...std::tensor::prelude.
+{ match, snapshot, load } = std::rdf.
 :: = <https://example.org/review/>.
 ctx = snapshot(load("../review.ttl"), infer: subclass).
-reviewers = [bo, cy, di, eli].
-papers = [b1, b2, c1, d1, d2, e1, e2].
-topics = [graphs, logic].
-A = transpose(incidence(ctx, author, papers, reviewers)).
-T = incidence(ctx, topic, papers, topics).
+pub reviewers = [bo, cy, di, eli].
+pub papers = [b1, b2, c1, d1, d2, e1, e2].
+pub topics = [graphs, logic].
+pub A = transpose(incidence(ctx, author, papers, reviewers)).
+pub T = incidence(ctx, topic, papers, topics).
 reachable = contract(A, T, Boolean).
 paths = contract(A, T, Natural).
 distinct = asNat(A) @ asNat(anyOver(topics, T)).
@@ -13,7 +15,7 @@ distinct = asNat(A) @ asNat(anyOver(topics, T)).
 # Distinct works are [2,1,2,2]. A two-paper rule must reject Cy.
 
 # Ask the compiler to discover the shared axis from a pattern.
-onTopic = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
+pub onTopic = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
 observed = match(ctx, onTopic).
 lowered = lower(ctx, onTopic, reviewers, topics, Natural).
 explained = lower(ctx, onTopic, reviewers, topics, Provenance).

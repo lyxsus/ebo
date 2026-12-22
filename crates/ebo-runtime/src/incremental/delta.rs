@@ -84,7 +84,7 @@ fn index<'a>(
 
 impl Delta {
     pub fn between(a: &View, b: &View) -> Result<Self> {
-        if a.complete != b.complete {
+        if a.changed_coverage(b) {
             return Err(err("expected the same completeness declarations"));
         }
         Self::facts_between(a, b)

@@ -166,3 +166,20 @@ all('.jump a').forEach((a) =>
   a.addEventListener('click', () => (a.closest('details').open = false)),
 )
 all('.visual').forEach((el) => wireVisual(el, window.sceneData))
+const cafe = $('.ticket[data-orders]')
+if (cafe) {
+  const orders = JSON.parse(cafe.dataset.orders)
+  const money = (cents) => '$' + (cents / 100).toFixed(2)
+  function updateBill() {
+    const reserved = $('#reserved').valueAsNumber
+    const { coffee, totalCents, withinBudget } = orders[reserved]
+    $('#bags').value = reserved
+    $('#coffee-qty').textContent = coffee.units + ' × coffee'
+    $('#coffee-cost').textContent = money(coffee.cents)
+    $('#price').textContent = money(totalCents)
+    $('#balance').textContent = withinBudget ? 'Within budget' : 'Over budget'
+    cafe.classList.toggle('over', !withinBudget)
+  }
+  $('#reserved').addEventListener('input', updateBill)
+  updateBill()
+}

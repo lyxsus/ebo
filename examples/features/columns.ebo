@@ -1,0 +1,8 @@
+...std::rdf::prelude.
+...std::prelude.
+:: = <https://example.org/>.
+
+pub age(p) = p::age.
+pub publications(p) = count(p::paper).
+citationsOn(p) = unique(p::citations).
+pub citations(p) = sum(map(citationsOn, p::paper)).

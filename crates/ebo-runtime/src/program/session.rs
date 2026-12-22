@@ -1,16 +1,19 @@
 //! A demand-driven continuation represented by the entry, linked input pins
 //! and a validated prefix of replies. No closures, handles or grants on wire.
+mod resident;
 use super::{Engine, Env, Reader, Value, binary, calls::Args, neural::LIMIT};
 use crate::tensor::{Float, Precision};
 use ebo_binary::{Bytes, DType, Scalar, Tensor};
 use ebo_modules::{Program, content_id};
-use ebo_syntax::{Kind, Node};
+use ebo_syntax::Node;
+pub use resident::{Accepted, Pause, Resident};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
 
 pub const MAX_BYTES: usize = 64 << 20;
 const PROFILE: &str = "ebo-session/1:cpu-checked";
+const METAL: &str = "ebo-session/1:metal-checked";
 type Checked<T> = Result<T, String>;
 
 pub(super) fn digest(x: &impl Serialize) -> Checked<String> {
@@ -31,7 +34,12 @@ pub(super) fn identity(program: &Program) -> Checked<String> {
             .map(|(span, id)| (u32::from(span.start()), id))
             .collect();
         edges.sort_unstable();
-        pins.push((&m.digest, edges));
+        pins.push((
+            &m.digest,
+            edges,
+            m.explicit(),
+            ebo_modules::standard::REVISION,
+        ));
     }
     digest(&pins)
 }
@@ -85,6 +93,19 @@ pub struct Checkpoint {
 }
 
 impl Checkpoint {
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+    pub fn accepted(&self) -> usize {
+        self.receipts.len()
+    }
+    /// A duplicate is idempotent only with a matching value and live grant.
+    pub fn duplicate(&self, reply: &Reply, permit: &str) -> Checked<bool> {
+        duplicate(&self.receipts, reply, permit)
+    }
     pub fn pending(&self) -> Option<&Request> {
         self.pending.as_ref()
     }
@@ -97,21 +118,23 @@ impl Checkpoint {
         target: &str,
         session: &str,
     ) -> Checked<Self> {
+        Self::initial(identity(program)?, target, session, PROFILE)?.reduce(program, read)
+    }
+    fn initial(program: String, target: &str, session: &str, profile: &str) -> Checked<Self> {
         if session.trim().is_empty() || session.len() > 256 {
             return Err("expected 1–256 byte session identity".into());
         }
-        Self {
-            profile: PROFILE.into(),
+        Ok(Self {
+            profile: profile.into(),
             session: session.into(),
             target: target.into(),
-            program: identity(program)?,
+            program,
             datasets: vec![],
             receipts: vec![],
             pending: None,
             result: None,
             seal: String::new(),
-        }
-        .reduce(program, read)
+        })
     }
 
     fn checksum(&self) -> Checked<String> {
@@ -128,7 +151,7 @@ impl Checkpoint {
     }
     /// Tamper detection for trusted local storage. A digest cannot authenticate a sender.
     pub fn inspect(&self) -> Checked<()> {
-        if self.profile != PROFILE
+        if !matches!(self.profile.as_str(), PROFILE | METAL)
             || self.pending.is_some() == self.result.is_some()
             || self.checksum()? != self.seal
         {
@@ -138,6 +161,9 @@ impl Checkpoint {
     }
     pub fn replay(&self, program: &Program, read: &mut Reader<'_>) -> Checked<()> {
         self.inspect()?;
+        if self.profile != PROFILE {
+            return Err("Metal checkpoint requires a resident Metal evaluator".into());
+        }
         if self.program != identity(program)? {
             return Err("stale checkpoint: source or import changed".into());
         }
@@ -156,13 +182,7 @@ impl Checkpoint {
         permit: &str,
     ) -> Checked<Self> {
         self.replay(program, read)?;
-        if let Some(old) = self.receipts.iter().find(|r| r.request.id == reply.id) {
-            if old.request.channel != permit {
-                return Err("channel denied".into());
-            }
-            if digest(&old.value)? != digest(&reply.value)? {
-                return Err("conflicting duplicate reply".into());
-            }
+        if self.duplicate(&reply, permit)? {
             return Ok(self.clone());
         }
         let request = self
@@ -181,10 +201,22 @@ impl Checkpoint {
         next.reduce(program, read)
     }
 
-    fn reduce(mut self, program: &Program, read: &mut Reader<'_>) -> Checked<Self> {
+    fn reduce(self, program: &Program, read: &mut Reader<'_>) -> Checked<Self> {
         let mut engine = Engine::new(program, read);
+        self.evaluate(&mut engine, None)
+    }
+    fn evaluate<'e>(mut self, engine: &mut Engine<'e>, live: Option<Handler<'e>>) -> Checked<Self> {
+        let bytes = if live.is_some() {
+            serde_json::to_vec(&self.receipts)
+                .map_err(|e| e.to_string())?
+                .len()
+        } else {
+            0
+        };
         engine.observations = Some(Journal {
-            prefix: digest(&(PROFILE, &self.session, &self.target, &self.program))?,
+            prefix: digest(&(&self.profile, &self.session, &self.target, &self.program))?,
+            live,
+            bytes,
             receipts: std::mem::take(&mut self.receipts),
             index: 0,
             pending: None,
@@ -212,14 +244,32 @@ impl Checkpoint {
     }
 }
 
-pub(super) struct Journal {
+fn duplicate(receipts: &[Receipt], reply: &Reply, permit: &str) -> Checked<bool> {
+    let Some(old) = receipts.iter().find(|r| r.request.id == reply.id) else {
+        return Ok(false);
+    };
+    if old.request.channel != permit {
+        return Err("channel denied".into());
+    }
+    if digest(&old.value)? != digest(&reply.value)? {
+        return Err("conflicting duplicate reply".into());
+    }
+    Ok(true)
+}
+
+type DatasetPin = (usize, String, String);
+type Handler<'a> =
+    &'a mut dyn FnMut(&Request, &[Receipt], &[DatasetPin], usize) -> Checked<Accepted>;
+pub(super) struct Journal<'a> {
     prefix: String,
+    live: Option<Handler<'a>>,
+    bytes: usize,
     receipts: Vec<Receipt>,
     index: usize,
     pending: Option<Request>,
     datasets: Vec<(usize, String, String)>,
 }
-impl Journal {
+impl Journal<'_> {
     pub(super) fn record(&mut self, owner: usize, path: String, bytes: &[u8]) -> Checked<()> {
         let pin = (owner, path, content_id(bytes));
         self.prefix = digest(&(&self.prefix, "dataset", &pin))?;
@@ -232,15 +282,24 @@ impl Journal {
         }
         req.ordinal = self.index;
         req.id = digest(&(&self.prefix, "request", &req))?;
-        let Some(receipt) = self.receipts.get(self.index) else {
+        let value = if let Some(receipt) = self.receipts.get(self.index) {
+            if req != receipt.request {
+                return Err("receipt does not match request at this revision".into());
+            }
+            req.contract.decode(&receipt.value)?
+        } else if let Some(live) = &mut self.live {
+            let accepted = live(&req, &self.receipts, &self.datasets, self.bytes)?;
+            if accepted.receipt.request != req {
+                return Err("stale resident request".into());
+            }
+            self.bytes = accepted.bytes;
+            self.receipts.push(accepted.receipt);
+            accepted.value
+        } else {
             self.pending = Some(req);
             return Ok(None);
         };
-        if req != receipt.request {
-            return Err("receipt does not match request at this revision".into());
-        }
-        let value = req.contract.decode(&receipt.value)?;
-        self.prefix = digest(&("receipt", receipt))?;
+        self.prefix = digest(&("receipt", &self.receipts[self.index]))?;
         self.index += 1;
         Ok(Some(value))
     }
@@ -248,6 +307,16 @@ impl Journal {
 
 pub(super) fn wire(v: &Value) -> Checked<Json> {
     Ok(match v {
+        Value::Cells(c) => {
+            let states = c
+                .entries()
+                .map(|(status, v, reason)| {
+                    let value = v.map(wire).transpose()?;
+                    Ok(json!({"status":status,"value":value,"reason":reason}))
+                })
+                .collect::<Checked<Vec<_>>>()?;
+            json!({"axes":wire(&c.axis_values())?,"dtype":c.dtype().map(|d|d.to_string()),"snapshot":c.snapshot(),"cells":states})
+        }
         Value::Labeled(x) => {
             json!({"tensor":wire(&Value::Dense(x.positional()?))?,"axes":wire(&x.axis_values())?})
         }
@@ -269,6 +338,17 @@ pub(super) fn wire(v: &Value) -> Checked<Json> {
             json!({"dtype":t.dtype().to_string(),"shape":t.shape(),"base64":t.bytes().base64()})
         }
         Value::Exact(n) => json!({"exact":n.to_string()}),
+        Value::Record(fields) => {
+            let tree = fields
+                .iter()
+                .map(|(k, v)| Ok((k.clone(), wire(v)?)))
+                .collect::<Checked<std::collections::BTreeMap<_, _>>>()?;
+            json!({"record":tree})
+        }
+        Value::Tuple(xs) => json!({"tuple":xs.iter().map(wire).collect::<Checked<Vec<_>>>()?}),
+        Value::Mapped(axis, values) => {
+            json!({"axis":wire(&Value::Axis(axis.clone()))?,"mapped": values.iter().map(wire).collect::<Checked<Vec<_>>>()?})
+        }
         Value::List(xs) => Json::Array(xs.iter().map(wire).collect::<Checked<_>>()?),
         _ => return Err(format!("{} cannot cross a session boundary", v.kind())),
     })
@@ -379,21 +459,10 @@ impl Engine<'_> {
                 shape: Some(shape),
             }));
         }
-        let Some(name) = ty.first_token() else {
+        let Some(name) = self.native_name(env, ty) else {
             return Ok(None);
         };
-        if ty.kind() != Kind::Reference
-            || name.kind() != Kind::Name
-            || env.locals.contains_key(name.text())
-            || self
-                .program
-                .module(self.module_of(env.instance))
-                .locals
-                .contains_key(name.text())
-        {
-            return Ok(None);
-        }
-        let dtype = match name.text() {
+        let dtype = match name.as_str() {
             "IRI" | "Iri" => "IRI",
             "Bytes" | "Buffer" => "Bytes",
             n @ ("Bool" | "Int" | "String" | "Float32" | "Float64") => n,
@@ -457,6 +526,31 @@ impl Engine<'_> {
             Some(n) => wire(&self.eval(env, n)?).map_err(|e| bad(self, &e))?,
             None => Json::Null,
         };
+        self.typed_request(env, node, channel, contract, payload)
+    }
+
+    pub(super) fn typed_request(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        channel: String,
+        contract: Contract,
+        payload: Json,
+    ) -> ebo_modules::Result<Value> {
+        let bad = |s: &Self, msg: &str| s.error(env, node, "S002", msg);
+        if self.observations.is_none()
+            || self.suspended > 0
+            || self.differentiating
+            || self.ad_depth > 0
+        {
+            return Err(bad(
+                self,
+                "observations require an explicit session outside differentiation and unresolved branches",
+            ));
+        }
+        if channel.trim().is_empty() || channel.len() > 256 {
+            return Err(bad(self, "invalid observation channel"));
+        }
         let req = Request {
             id: String::new(),
             ordinal: 0,

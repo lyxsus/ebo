@@ -34,7 +34,7 @@ directory to see the shortfall. Resuming a different view fails.
 
 ```ebo
 sites = [[east, 63, 6, 2, 2], [west, 255, 6, 5, 1], [north, 255, 6, 4, 2]].
-deployment = place(src::decide, sites, replicas: 2, failures: 1).
+deployment = place(plans::decide, sites, replicas: 2, failures: 1).
 withoutWest = preview(deployment, currentView, offline: [west]).
 ```
 

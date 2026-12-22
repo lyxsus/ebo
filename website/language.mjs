@@ -17,7 +17,7 @@ const ebo = StreamLanguage.define({
     if (stream.match(/^(?:true|false)\b/)) return 'bool'
     if (
       stream.match(
-        /^(?:graph|import|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|reduce)\b/,
+        /^(?:graph|import|pub|self|shape|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|reduce)\b/,
       )
     )
       return 'keyword'
@@ -25,7 +25,7 @@ const ebo = StreamLanguage.define({
     if (stream.match(/^[\p{L}_][\p{L}\d_-]*(?=\s*\()/u)) return 'propertyName'
     if (stream.match(/^[A-Z][\w-]*/)) return 'typeName'
     if (stream.match(/^[\p{L}_][\p{L}\d_-]*/u)) return 'variableName'
-    if (stream.match(/^[=+*/:<>!@|&^-]+/)) return 'operator'
+    if (stream.match(/^(?:\.\.\.|[=+*/:<>!@|&^?-]+)/)) return 'operator'
     stream.next()
     return null
   },

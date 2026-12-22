@@ -2,6 +2,11 @@ import { nextSteps } from './stories.mjs'
 import { readFileSync } from 'node:fs'
 export const groups = {
   start: 'Start here',
+  programs: 'Complete programs',
+  shop: 'Checkout in three files',
+  scopes: 'Packages and namespaces',
+  paths: 'Graph traversal',
+  features: 'Keyed features',
   stories: 'Everyday puzzles',
   data: 'Facts and datasets',
   names: 'Names and modules',
@@ -9,7 +14,7 @@ export const groups = {
   reasoning: 'Inference and validation',
   math: 'Expressions and mathematics',
   ui: 'Interactive views',
-  training: 'Typed observations',
+  training: 'Training and observations',
   neural: 'Neural computation',
   binary: 'Binary tensors',
   transformers: 'Transformer programs',

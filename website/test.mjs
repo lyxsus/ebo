@@ -48,6 +48,14 @@ runInNewContext(read('search.js'), { window: w })
 assert.equal(w.pages.length, html.length - 1)
 for (const [k] of w.pages) assert(html.includes(k + '.html'))
 for (const [query, target] of [
+  ['std::diff', 'std.html#std-diff'],
+  ['std::nn::prelude', 'std.html#std-nn'],
+  ['std::math::linear', 'std.html#std-tensor'],
+  ['std::types::UInt45', 'std.html#std-types'],
+  ['std::nn::linear', 'functions.html#fn-linear'],
+  ['std::diff::prelude::gradient()', 'functions.html#fn-gradient'],
+  ['std::rdf::project', 'functions.html#fn-project'],
+  ['std::math::linear::matmul', 'functions.html#fn-matmul'],
   ['CPU model', 'playground.html#models'],
   ['Scorer + gradients', 'playground.html#models'],
   ['Live ranker', 'playground.html#models'],
@@ -71,6 +79,40 @@ for (const [k, v] of api) {
   if (k !== 'binaryResource') assert(demos[v.demo], k)
 }
 console.log(api.length + ' function and language form entries checked')
+const { scopes, revision } = await execute({ mode: 'standard', source: '', files: {} })
+assert(read('std.html').includes(revision))
+assert.equal(scopes.std.host, undefined)
+assert.equal(scopes['std::math'].linear.scope, 'std::tensor')
+async function checkImports(declarations, expression = '42') {
+  const result = await execute({
+    mode: 'checked',
+    files: {},
+    source: declarations + '\nresult = ' + expression + '.',
+    select: 'result',
+  })
+  assert(result.json, result.error || result.trap)
+  return result.json.values.result
+}
+for (const [scope, exports] of Object.entries(scopes)) {
+  const projection = 'subset = ' + scope + '::{' + Object.keys(exports).join(', ') + '}.'
+  assert.equal(await checkImports(projection), 42, scope)
+}
+const copies = [...read('functions.html').matchAll(/data-import="([^"]+)"/g)].map((m) => m[1])
+assert.equal(copies.length, api.filter(([, entry]) => entry.type === 'function').length)
+assert.equal(await checkImports(copies.join('\n')), 42)
+assert.deepEqual(
+  await checkImports(
+    '...std::rdf::{project}.',
+    'project(pattern(?x, ?y) { ?x <urn:name> ?y. }, ?x)',
+  ),
+  { columns: ['?x'], kind: 'pattern' },
+)
+console.log(
+  Object.keys(scopes).length +
+    ' scopes projected and ' +
+    copies.length +
+    ' copyable imports checked',
+)
 let inline = 0
 for (const page of html) {
   const content = read(page)
@@ -78,6 +120,7 @@ for (const page of html) {
     /data-lesson="([^"]+)" data-program="([^"]+)"/g,
   )) {
     const args = JSON.parse(decodeURIComponent(encoded))
+    assert.doesNotMatch(args.source, /\b(?:import|reexport)\s*\(/, key)
     const { tour, ...lesson } = w.lessons[key]
     assert.equal(JSON.stringify(lesson), JSON.stringify(args), key)
     assert(
@@ -100,6 +143,7 @@ console.log(inline + ' rendered Ebo blocks evaluated in WASM')
 let good = 0,
   bad = 0
 for (const [key, sample] of Object.entries(demos)) {
+  assert.doesNotMatch(sample.source, /\b(?:import|reexport)\s*\(/, key)
   const r = await execute({ ...sample, data: key === 'review' ? files['review.ttl'] : null })
   if (expectedError(key)) {
     assert(r.error, key)
@@ -273,12 +317,99 @@ const { extract, check, replay: transferReplay } = await import('./transfer.mjs'
 const table = extract()
 assert.equal(table.length, 64)
 assert.equal(check(table), -1)
-for (const patch of [{}, {
-  payload: Array.from({ length: 16 }, (_, i) => 100 + i),
-  events: [3, 2, 1, 0, 3],
-}, { state: [3, 2], events: [1, 3, 2] }]) {
+for (const patch of [
+  {},
+  {
+    payload: Array.from({ length: 16 }, (_, i) => 100 + i),
+    events: [3, 2, 1, 0, 3],
+  },
+  { state: [3, 2], events: [1, 3, 2] },
+]) {
   const input = { ...JSON.parse(demos.skill.source), ...patch }
   assert.deepEqual(transferReplay(table, input), (await replay(patch)).json.reference.steps)
 }
 table[0][1][0] ^= 1
 assert.equal(check(table), 0)
+// Single-file programs are downloadable sources, not reconstructed snippets.
+const programs = Object.values(w.lessons).filter((l) => l.path.startsWith('programs/'))
+assert.equal(programs.length, 7)
+for (const example of programs) {
+  assert.equal(example.source, files[example.path])
+  assert.equal(read(example.path), files[example.path])
+  assert(read('programs.html').includes('href="' + example.path + '" download'))
+}
+const shop = demos['shop/checkout.ebo']
+for (const module of ['checkout', 'prelude', 'shipping']) {
+  const path = 'shop/' + module + '.ebo'
+  assert.equal(read(path), files[path])
+  assert(read('modules.html').includes('href="' + path + '" download'))
+}
+assert.equal((await execute(shop)).json.values.result.total, 5150)
+assert.deepEqual(
+  (await execute({ ...shop, source: shop.source.replace('quantity: 3', 'quantity: 4') })).json
+    .values.result,
+  { shipping: 0, subtotal: 5100, total: 5100 },
+)
+const rates = 'shop/shipping.ebo'
+const lower = { ...files, [rates]: files[rates].replace('threshold = 5000', 'threshold = 4700') }
+assert.equal((await execute({ ...shop, files: lower })).json.values.result.total, 4700)
+assert.match(
+  (await execute({ ...shop, source: shop.source + '\nleak = src::shipping::threshold.' })).error,
+  /private binding/,
+)
+async function answer(name, before, after) {
+  const sample = demos['programs/' + name + '.ebo']
+  const source = before ? sample.source.replace(before, after) : sample.source
+  const report = await execute({ ...sample, source })
+  assert(report.json, report.error || report.trap)
+  return report.json.values.result
+}
+assert.equal((await answer('restock')).totalCents, 8350)
+assert.deepEqual(await answer('invoice'), { rides: 2, customer: 'Zoe', dueCents: 1250 })
+assert.deepEqual(await answer('dispatch'), ['urn:repair:lee'])
+assert.deepEqual((await answer('outage')).after, ['urn:build:booking', 'urn:build:http'])
+assert.deepEqual((await answer('supplier', 'freight: 9', 'freight: 10')).best, [
+  'urn:supply:elm',
+  'urn:supply:pine',
+])
+assert.deepEqual((await answer('calibrate')).corrected, [20.99609375, 23.99609375])
+async function conversation(path, replies, edited = false) {
+  const sample = demos[path + '.ebo']
+  const source = edited ? tryEdit(sample, files).source : sample.source
+  const program = { ...sample, source }
+  let response = await execute(program)
+  for (const value of replies) {
+    const { pending } = JSON.parse(response.checkpoint)
+    response = await execute({
+      ...program,
+      action: 'resume',
+      checkpoint: response.checkpoint,
+      request: pending.id,
+      permit: pending.channel,
+      value: JSON.stringify(value),
+    })
+    assert(response.checkpoint, response.error || response.trap)
+  }
+  return JSON.parse(response.checkpoint)
+}
+assert.equal((await conversation('programs/confirm', [12, true], true)).result.record.cents, 1375)
+assert.equal((await conversation('programs/confirm', [12, false])).result.record.items, 0)
+const payroll = await conversation('features/resume', [4800])
+assert.equal(Buffer.from(payroll.result.tensor.base64, 'base64').readFloatLE(4), 4800)
+const targets = [2, 4, 6, 8, 10]
+assert.equal((await conversation('training/resident', [targets, targets, targets])).result[0], 3)
+assert.equal((await conversation('training/resident', [targets], true)).result[0], 1)
+const updated = await conversation('transformers/adapter-feedback', [1], true)
+assert(updated.result[1] > updated.result[0])
+const q4 = demos['transformers/qwen3-affine.ebo']
+const logits = (await execute(q4)).json.values.logits
+assert.deepEqual(logits.shape, [1, 4])
+assert.equal(logits.preview.indexOf(Math.max(...logits.preview)), 3)
+const path = 'transformers/qwen3-affine.json'
+const packed = JSON.parse(files[path])
+packed.weights['model.embed_tokens.weight'].values[0] = 0.5
+assert.match(
+  (await execute({ ...q4, files: { ...files, [path]: JSON.stringify(packed) } })).error,
+  /32-bit word/,
+)
+console.log('Downloads, edited decisions, four new sessions and native Q4 format checked')

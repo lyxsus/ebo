@@ -28,3 +28,80 @@ impl Syntax {
         )
     }
 }
+/// A source facet keeps the entire lossless tree. The scalar compiler's
+/// restricted Syntax contract remains separate from source inspection.
+#[derive(Clone, Debug)]
+pub struct ResourceSyntax {
+    root: ebo_syntax::Node,
+    digest: String,
+}
+impl ResourceSyntax {
+    pub fn new(root: ebo_syntax::Node, digest: String) -> Self {
+        Self { root, digest }
+    }
+    pub fn text(&self) -> String {
+        self.root.to_string()
+    }
+    pub fn id(&self) -> NamedNode {
+        let span = self.root.text_range();
+        NamedNode::new_unchecked(format!(
+            "{NS}source:{}:{}:{}",
+            self.digest,
+            u32::from(span.start()),
+            u32::from(span.end())
+        ))
+    }
+    pub fn report(&self) -> serde_json::Value {
+        let span = self.root.text_range();
+        serde_json::json!({"kind":"syntax","root":self.id().as_str(),"digest":self.digest,
+            "span":[u32::from(span.start()),u32::from(span.end())],"source":self.text(),
+            "nodes":self.root.descendants().count()})
+    }
+    pub fn reflect(&self) -> Data {
+        let mut facts = Vec::new();
+        let root = self.id();
+        let mut work = vec![(root.clone(), self.root.clone())];
+        let mut next = 0;
+        let iri = |name: &str| NamedNode::new_unchecked(format!("{NS}{name}"));
+        while let Some((parent, node)) = work.pop() {
+            facts.push(Triple::new(
+                parent.clone(),
+                iri("kind"),
+                iri(&format!("{:?}", node.kind())),
+            ));
+            for (i, element) in node.children_with_tokens().enumerate() {
+                next += 1;
+                let id = NamedNode::new_unchecked(format!("{}:{next}", root.as_str()));
+                facts.push(Triple::new(parent.clone(), iri("child"), id.clone()));
+                facts.push(Triple::new(
+                    id.clone(),
+                    iri("index"),
+                    oxrdf::Literal::from(i as i64),
+                ));
+                facts.push(Triple::new(
+                    id.clone(),
+                    iri("start"),
+                    oxrdf::Literal::from(u32::from(element.text_range().start()) as i64),
+                ));
+                if let Some(child) = element.as_node() {
+                    work.push((id, child.clone()));
+                } else if let Some(token) = element.as_token() {
+                    facts.push(Triple::new(
+                        id.clone(),
+                        iri("kind"),
+                        iri(&format!("{:?}", token.kind())),
+                    ));
+                    facts.push(Triple::new(
+                        id,
+                        iri("text"),
+                        oxrdf::Literal::new_simple_literal(token.text()),
+                    ));
+                }
+            }
+        }
+        Data::new(
+            root.as_str().to_string(),
+            ebo_data::Dataset::from_triples(facts),
+        )
+    }
+}

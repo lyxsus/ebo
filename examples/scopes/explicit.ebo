@@ -1,0 +1,5 @@
+{ Int } = std::types.
+{ sum, map } = std::prelude.
+
+square(x: Int) = x * x.
+result = sum(map(square, [1, 2, 3])).

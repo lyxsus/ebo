@@ -1,7 +1,7 @@
 //! Semantic requests use only the revisions supplied by the client.
 //! Imports refer to open URIs. No filesystem reads, fetches or evaluation.
 use super::{Session, range};
-use ebo_modules::{Program, Site, Source, import_path};
+use ebo_modules::{Problem, Program, Site, Source, requests};
 use ebo_syntax::TextSize;
 use lsp_server::{ErrorCode, Request, Response};
 use lsp_types::{TextDocumentPositionParams, TextEdit, Uri};
@@ -18,7 +18,10 @@ pub(super) fn resolve(from: &str, path: &str) -> Option<String> {
 }
 
 impl Session {
-    pub(super) fn linked(&self, entry: Source, clients: bool) -> Result<Program, String> {
+    pub(super) fn linked(&self, entry: Source, clients: bool) -> Result<Program, Problem> {
+        let entry = self
+            .configured(entry.clone())
+            .map_err(|e| entry.error("M001", Default::default(), e))?;
         let mut sources = Vec::new();
         if clients {
             // A rename initiated at an import use must also reach sibling
@@ -26,13 +29,14 @@ impl Session {
             let mut links = BTreeMap::<String, BTreeSet<String>>::new();
             for (uri, doc) in &self.open {
                 let here = uri.as_str();
-                for target in doc
-                    .analysis(uri)
-                    .parse
-                    .root()
-                    .descendants()
-                    .filter_map(|n| import_path(&n))
-                    .filter_map(|p| resolve(here, &p))
+                for target in requests(&doc.analysis(uri).parse.root())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|p| {
+                        self.import_buffer(&entry.location, here, &p.path)
+                            .ok()
+                            .map(|s| s.location)
+                    })
                 {
                     links.entry(here.into()).or_default().insert(target.clone());
                     links.entry(target).or_default().insert(here.into());
@@ -47,23 +51,19 @@ impl Session {
             }
             for (uri, doc) in &self.open {
                 if uri.as_str() != entry.location && seen.contains(uri.as_str()) {
-                    sources.push(Source::new(uri.as_str(), doc.analysis(uri).source()));
+                    let source = Source::new(uri.as_str(), doc.analysis(uri).source());
+                    sources.push(
+                        self.configured(source.clone())
+                            .map_err(|e| source.error("M001", Default::default(), e))?,
+                    );
                 }
             }
             sources.sort_unstable_by(|a, b| a.location.cmp(&b.location));
         }
+        let root = entry.location.clone();
         Program::link_with_clients(entry, sources, |from, request| {
-            let location = resolve(from, request).ok_or("invalid import URI")?;
-            let uri = location
-                .parse::<Uri>()
-                .map_err(|_| "invalid document URI")?;
-            let doc = self
-                .open
-                .get(&uri)
-                .ok_or_else(|| format!("open {location} to resolve this dependency"))?;
-            Ok(Source::new(uri.as_str(), doc.analysis(&uri).source()))
+            self.import_buffer(&root, from, request)
         })
-        .map_err(|e| e.to_string())
     }
 
     pub(super) fn navigation(&self, req: Request) -> Response {
@@ -113,7 +113,7 @@ impl Session {
         params: &Value,
     ) -> Result<Value, String> {
         let clients = matches!(method, "textDocument/references" | "textDocument/rename");
-        let program = self.linked(source, clients)?;
+        let program = self.linked(source, clients).map_err(|e| e.to_string())?;
         let usages = program.usages();
         let Some(usage) = usages
             .iter()
@@ -192,11 +192,20 @@ impl Session {
             } else {
                 ""
             };
+            let replacement = qualifier
+                .as_deref()
+                .filter(|s| {
+                    s.is_empty()
+                        || s.starts_with("src::")
+                        || s.starts_with("project::")
+                        || s.starts_with("packages::")
+                })
+                .unwrap_or("eboCursor");
             source
                 .text
-                .replace_range(start..end, &format!("eboCursor{suffix}"));
+                .replace_range(start..end, &format!("{replacement}{suffix}"));
         }
-        let program = self.linked(source, false)?;
+        let program = self.linked(source, false).map_err(|e| e.to_string())?;
         let names =
             program.completions(0, TextSize::try_from(start).unwrap(), qualifier.as_deref());
         Ok(Value::Array(

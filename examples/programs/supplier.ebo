@@ -1,0 +1,30 @@
+# Rank suppliers that can meet Friday's deadline.
+...std::prelude.
+...std::rdf::prelude.
+...std::tensor::prelude.
+...std::nn.
+{ scoreCards } = std::ui.
+:: = <urn:supply:>.
+
+pine { delivers friday; price 24; freight 4 }.
+elm { delivers friday; price 21 }.
+oak { delivers monday; price 18; freight 1 }.
+eligible = pattern(?supplier) { ?supplier delivers friday. }.
+catalog = snapshot(self, complete: true).
+shops = subjects(catalog, eligible).
+costs = [::price, ::freight].
+raw: Float64?[shops, costs] = shops::{price, freight}.
+table = fill(raw, (freight: 9)).
+
+# Higher scores win. Each order needs two units and one shipment.
+coefficients: Float64[costs, [::score]] = [[-2], [-1]].
+estimate(p, x) = x @ p::weights.
+ranking = keyedScores(estimate, (weights: coefficients), table).
+offers = scoreCards(cards(catalog, eligible, ::order), ranking::scores).
+freightEvidence = cellEvidence(table, ::elm, ::freight).
+result = (
+    best: ranking::leaders,
+    elm: -ranking::scores[::elm, ::score],
+    pine: -ranking::scores[::pine, ::score],
+    estimatedFreight: freightEvidence::imputed
+).

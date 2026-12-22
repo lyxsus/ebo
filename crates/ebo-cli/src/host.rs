@@ -12,7 +12,7 @@ use std::{
 use tempfile::NamedTempFile;
 use url::Url;
 
-const MAX_MODULE_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_MODULE_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,12 +21,13 @@ struct Manifest {
     imports: BTreeMap<String, String>,
 }
 
-type Fetch = fn(&Url) -> Result<Vec<u8>, String>;
+pub(super) type Fetch = fn(&Url) -> Result<Vec<u8>, String>;
 
 pub struct Host {
     root: PathBuf,
     manifest: Manifest,
     fetch: Option<Fetch>,
+    project: crate::packages::Project,
 }
 
 impl Host {
@@ -36,6 +37,10 @@ impl Host {
         let mut root = base;
         let mut manifest = Manifest::default();
         for folder in base.ancestors() {
+            if crate::packages::boundary(folder) {
+                root = folder;
+                break;
+            }
             let file = folder.join("ebo.json");
             if file.try_exists().map_err(|e| e.to_string())? {
                 if file.is_symlink() || !file.is_file() {
@@ -63,22 +68,37 @@ impl Host {
                 break;
             }
         }
-        let entry = Source::new(path.to_str().ok_or("source path must be UTF-8")?, text);
+        let project = crate::packages::Project::open(root)?;
+        let entry = Source::new(path.to_str().ok_or("source path must be UTF-8")?, text)
+            .with_profile(project.profile());
         Ok((
             Self {
                 root: root.into(),
                 manifest,
+                project,
                 fetch: network.then_some(download),
             },
             entry,
         ))
     }
 
+    pub fn configure(
+        &mut self,
+        entry: &mut Source,
+        profile: ebo_modules::Profile,
+        locked: bool,
+    ) -> Result<(), String> {
+        self.project.configure(&self.root, entry, profile, locked)
+    }
+    pub fn verify_link(&self, program: &ebo_modules::Program) -> Result<(), String> {
+        self.project.verify_link(&self.root, program)
+    }
     pub fn local_path(&self, from: &str, path: &str) -> Result<PathBuf, String> {
         if path.is_empty()
             || path.contains([':', '\\', '\0'])
             || Path::new(path).is_absolute()
             || from.starts_with("https://")
+            || from.starts_with("ebo-pkg:")
         {
             return Err("only relative local files within the project are allowed".into());
         }
@@ -112,8 +132,8 @@ impl Host {
     }
 
     pub fn import(&self, from: &str, path: &str) -> Result<Source, String> {
-        if !from.starts_with("https://") && !path.contains(':') {
-            return self.local(from, path, true);
+        if let Some(result) = self.project.import(&self.root, from, path) {
+            return result;
         }
         let base = from.starts_with("https://").then_some(from);
         let url = remote(base, path)?;
@@ -121,7 +141,7 @@ impl Host {
             .manifest
             .imports
             .get(url.as_str())
-            .ok_or_else(|| format!("missing SHA-256 pin for {url} in ebo.json"))?;
+            .ok_or_else(|| format!("missing SHA-256 pin for {url} in ebo.json or package.lock.ebo. Run ebo fetch --allow-network"))?;
         let cache = self.cache_dir()?;
         let file = cache.join(format!("{pin}.ebo"));
         let bytes = if file.try_exists().map_err(|e| e.to_string())? {
@@ -157,7 +177,7 @@ impl Host {
     }
 }
 
-fn remote(base: Option<&str>, path: &str) -> Result<Url, String> {
+pub(super) fn remote(base: Option<&str>, path: &str) -> Result<Url, String> {
     let url = match base {
         Some(b) => Url::parse(b).and_then(|u| u.join(path)),
         None => Url::parse(path),
@@ -173,21 +193,21 @@ fn remote(base: Option<&str>, path: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-fn valid_pin(pin: &str) -> bool {
+pub(super) fn valid_pin(pin: &str) -> bool {
     pin.len() == 64
         && pin
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn verify(bytes: &[u8], pin: &str) -> Result<(), String> {
+pub(super) fn verify(bytes: &[u8], pin: &str) -> Result<(), String> {
     if content_id(bytes) != pin {
         return Err(format!("module SHA-256 mismatch (expected {pin})"));
     }
     Ok(())
 }
 
-fn bounded(reader: impl Read) -> Result<Vec<u8>, String> {
+pub(super) fn bounded(reader: impl Read) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     reader
         .take(MAX_MODULE_BYTES + 1)
@@ -199,7 +219,7 @@ fn bounded(reader: impl Read) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn download(url: &Url) -> Result<Vec<u8>, String> {
+pub(super) fn download(url: &Url) -> Result<Vec<u8>, String> {
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(20))
@@ -220,12 +240,25 @@ pub fn selected_with_ranker(
     name: &str,
     ranker: Option<ebo_runtime::interactive::Ranker<'_>>,
 ) -> Result<ebo_runtime::program::Value, String> {
+    selected_options(path, name, ranker, false, false)
+}
+
+pub fn selected_options(
+    path: &str,
+    name: &str,
+    ranker: Option<ebo_runtime::interactive::Ranker<'_>>,
+    locked: bool,
+    reference: bool,
+) -> Result<ebo_runtime::program::Value, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let (host, entry) = Host::open(path, &source, false)?;
+    let (mut host, mut entry) = Host::open(path, &source, false)?;
+    host.configure(&mut entry, ebo_modules::Profile::Auto, locked)?;
     let program = ebo_modules::Program::link(entry, |from, req| host.import(from, req))
         .map_err(|e| e.to_string())?;
+    host.verify_link(&program)?;
     let mut reader = |from: &str, req: &str| host.graph(from, req);
     let mut engine = ebo_runtime::program::Engine::new(&program, &mut reader);
+    engine.set_fusion(!reference);
     if let Some(ranker) = ranker {
         use ebo_runtime::interactive::Ranker;
         engine = match ranker {
@@ -251,6 +284,7 @@ mod tests {
         let mut host = Host {
             root,
             manifest: Manifest::default(),
+            project: Default::default(),
             fetch: Some(|_| panic!("no pin")),
         };
         assert!(

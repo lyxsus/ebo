@@ -20,10 +20,18 @@ ebo-modules.workspace = true
 url = "2"
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 serde = { version = "1", features = ["derive"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+semver = "1.0"
 tempfile = "3"
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
 
 [[bin]]
 name = "ebo"
 path = "src/main.rs"
+
+[features]
+decoder-profile = ["ebo-runtime/decoder-profile"]
+
+[[example]]
+name = "decoder_bench"
+required-features = ["decoder-profile"]

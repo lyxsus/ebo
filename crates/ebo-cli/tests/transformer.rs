@@ -46,6 +46,8 @@ fn projection_broadcast_and_fold() {
         "qwen3-cached",
         "gpt2-int8",
         "qwen3-int8",
+        "qwen3-affine",
+        "adapter-feedback",
     ] {
         let path = example(&format!("transformers/{name}.ebo"));
         success(invoke(t.path(), &path, &["typecheck"]));
@@ -190,6 +192,31 @@ fn local_checkpoint_generation_stops_on_eos_and_checks_index() {
     assert_eq!(report["generated"], got["generated"]);
     assert_eq!(report["sampling"]["seed"], 42);
     failure(sampled("0"), "sampling");
+    let trace = || {
+        Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(d)
+            .args([
+                "generate",
+                "model.ebo",
+                ".",
+                "[0]",
+                "--steps",
+                "3",
+                "--trace",
+                "trace.safetensors",
+            ])
+            .output()
+            .unwrap()
+    };
+    success(trace());
+    let archive = Archive::decode(fs::read(d.join("trace.safetensors")).unwrap().into()).unwrap();
+    let tensors = archive.tensors();
+    assert_eq!(tensors.len(), 4);
+    assert_eq!(tensors["logits"].shape(), &[1, 3]);
+    for key in ["state.0", "state.1", "state.2"] {
+        assert_eq!(tensors[key], tensors["logits"]);
+    }
+    assert!(!trace().status.success());
     failure(generate(d, "[3]"), "vocabulary");
     put(
         d,
@@ -211,4 +238,78 @@ fn fused_paths_preserve_results_and_name_resolution() {
         ),
         json!(true)
     );
+}
+#[test]
+fn prompt_chunks_preserve_absolute_positions_full_logits_and_sampling_state() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    put(
+        d,
+        "config.json",
+        r#"{"vocab_size":3,"max_position_embeddings":100}"#,
+    );
+    let w = Tensor::from_values(
+        "Float32".parse().unwrap(),
+        vec![3, 3],
+        &[1., 0., 0., 0., 1., 0., 0., 0., 1.].map(Scalar::Float),
+    )
+    .unwrap();
+    let raw = Archive::encode(&BTreeMap::from([("w".into(), w)]), BTreeMap::new()).unwrap();
+    fs::write(d.join("model.safetensors"), raw.as_slice()).unwrap();
+    put(
+        d,
+        "test.ebo",
+        r#"
+    n=length(tokens).
+    x=reshape(gather(weights::w,tokens),[1,n,3]).
+    h=reshape(cachedAttention(x,x,x,0),[n,3]).
+    logits=h+reshape(float32(arange(position,position+n,1)),[n,1]).
+    "#,
+    );
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(d)
+            .args([
+                "generate",
+                "test.ebo",
+                ".",
+                "[2,2,1,0,1,2,1]",
+                "--steps",
+                "4",
+                "--temperature",
+                "0.8",
+                "--seed",
+                "23",
+                "--plan",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let reference: Value =
+        serde_json::from_str(&success(run(&["--kv-cache", "--logits", "ref"]))).unwrap();
+    for size in [1, 2, 3, 4, 7, 10] {
+        let file = format!("out{size}");
+        let result: Value = serde_json::from_str(&success(run(&[
+            "--kv-cache",
+            "--prefill-chunk",
+            &size.to_string(),
+            "--logits",
+            &file,
+        ])))
+        .unwrap();
+        assert_eq!(result["tokens"], reference["tokens"]);
+        assert_eq!(
+            fs::read(d.join(file)).unwrap(),
+            fs::read(d.join("ref")).unwrap()
+        );
+        assert_eq!(result["plan"]["prefill"]["passes"], 7usize.div_ceil(size));
+    }
+    failure(run(&["--prefill-chunk", "1"]), "--kv-cache");
+    failure(run(&["--prefill-chunk", "0", "--kv-cache"]), "between");
+    failure(
+        run(&["--prefill-chunk", "2", "--kv-cache", "--trace", "bad"]),
+        "single prefill",
+    );
+    assert!(!d.join("bad").exists());
 }

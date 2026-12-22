@@ -1,10 +1,11 @@
 # How much of the assertion graph must survive between edits?
+...std::discovery::prelude.
 :: = <https://example.org/review/>.
-src = import("./execute.ebo").
-today = represent(src::decide, edits: "snapshot", copies: 4096).
-future = represent(src::decide, edits: "mutable", copies: 4096).
-collision = distinguish(future, src::ctx, src::one).
-early = buildIndex(future, src::ctx).
+plans = src::"./execute.ebo".
+today = represent(plans::decide, edits: "snapshot", copies: 4096).
+future = represent(plans::decide, edits: "mutable", copies: 4096).
+collision = distinguish(future, plans::ctx, plans::one).
+early = buildIndex(future, plans::ctx).
 later = updateIndex(
     early,
     [
@@ -28,8 +29,8 @@ last = updateIndex(
     ]
 ).
 answers = [answer(early), answer(later), answer(last)].
-checked = [verifyIndex(later, src::one), verifyIndex(last, src::short)].
+checked = [verifyIndex(later, plans::one), verifyIndex(last, plans::short)].
 # Force a one-bit predictor. Every mistaken prediction needs an exact correction.
-stump = represent(src::pair, edits: "snapshot", strategy: "predictor").
-patched = buildIndex(stump, src::ctx).
-verified = verifyIndex(patched, src::ctx).
+stump = represent(plans::pair, edits: "snapshot", strategy: "predictor").
+patched = buildIndex(stump, plans::ctx).
+verified = verifyIndex(patched, plans::ctx).

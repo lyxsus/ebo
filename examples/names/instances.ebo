@@ -1,6 +1,7 @@
 # A shared module and a fresh dataset instance have different lifetimes.
-a = import("./people.ebo").
-b = import("./people.ebo").
+...std::prelude.
+a = src::people.
+b = src::people.
 fresh = instantiate(a).
 same = sameInstance(a, b).
 shape = isomorphic(a::directory, fresh::directory).

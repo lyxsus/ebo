@@ -2,6 +2,10 @@
 
 Choose a question and open its program. Each one comes with a walkthrough, a result to look for and a change you can run with one click. The original files come back with **Reset**.
 
+## Start with a complete program
+
+[Run seven small programs](programs.html) that include the data, calculation and final answer in one file. Start with a [café order](programs.html#restock-the-pantry), [trace a dependency](programs.html#trace-a-recalled-library) or [train a thermometer](programs.html#calibrate-a-thermometer). Download any of them to run offline. Ready to split a program into modules? Try [a checkout in three files](modules.html#price-a-cart-in-three-files).
+
 ## Start with an everyday puzzle
 
 - **First program?** [Take four friends to the cinema](playground.html#stories/cinema). Predict what happens when a fifth friend texts. Then [split the cab fare](playground.html#stories/cab) while the tip is still undecided.

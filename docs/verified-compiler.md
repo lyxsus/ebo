@@ -29,7 +29,8 @@ application expands back into the original typing and selection steps.
 These operations can run inside an ordinary Ebo program in the same directory.
 
 ```ebo
-compiler = import("./compiler.ebo").
+...std::logic::prelude.
+compiler = src::compiler.
 text = "twice = x + x. x = 7. twice * 3 == 42.".
 tree = parseSource(text).
 compilation = compiler::compile(tree).

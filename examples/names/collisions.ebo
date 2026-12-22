@@ -1,6 +1,7 @@
 # Preserve origins on identical terms. Keep different IRIs separate.
-a = import("./people.ebo").
-b = import("./shadow.ebo").
+{ candidates, mergeExports, moduleOf } = std::prelude.
+a = src::people.
+b = src::shadow.
 elsewhere:: = <https://example.org/elsewhere/>.
 same = mergeExports([a, b]).
 other = moduleOf("Researcher", elsewhere::Researcher).

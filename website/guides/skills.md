@@ -7,7 +7,7 @@ A skill bundle packages a reference program, an entry program, their resources a
 ## Follow one event
 
 ```ebo
-controller = import("./binary/controller.ebo").
+controller = src::"./binary/controller.ebo".
 start = [0, 0].
 decision = controller::kernel(start, 0).
 nextState = decision[0].

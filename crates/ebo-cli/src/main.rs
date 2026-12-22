@@ -4,9 +4,11 @@ mod data;
 mod exchange;
 mod generate;
 mod host;
+mod model;
 mod modules;
 mod neural;
 mod output;
+mod packages;
 mod plan;
 mod proof;
 mod results;
@@ -24,7 +26,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: ebo session start PROGRAM TARGET SESSION OUT | session inspect IN\n       ebo session resume PROGRAM IN REPLY OUT --permit CHANNEL | session replay PROGRAM IN\n       ebo quantize INPUT.safetensors OUTPUT.safetensors\n       ebo generate PROGRAM CHECKPOINT (JSON_IDS | --prompt TEXT) --steps N [--device cpu|metal] [--kv-cache] [--plan] [--no-fusion] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--logits FILE]\n       ebo <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       ebo fmt [--check] [--start program|dataset|expression] <file|->\n       ebo run [--json] [--checked] [--device cpu|auto|metal] [--select name] [--model MODEL [--allow-backward ROUTE] | --live-ranker MODEL] [--allow-network] <file>\n       ebo tensor export PROGRAM OUTPUT NAME ... | tensor inspect FILE | tensor inline FILE NAME | tensor roundtrip FILE OUTPUT\n       ebo skill pack SPEC OUTPUT | skill inspect FILE | skill verify FILE [--expect SHA256] | skill unpack FILE DIR\n       ebo skill witness SOURCE | skill contract BANK [PROBES] | skill run FILE --expect SHA256 --bank BANK --input INPUT [--plan PLAN]\n       ebo skill discover FILE --expect SHA256 --bank BANK [--uses N] [--bytes N] [--output PLAN]\n       ebo skill verify-plan FILE --expect SHA256 --bank BANK --plan PLAN\n       ebo compile FILE\n       ebo verify SOURCE ARTIFACT|- [--run]\n       ebo typecheck --self-hosted [--json] FILE\n       ebo <link|doc|typecheck> [--json] [--allow-network] <file>\n       ebo roundtrip [--check] [--profile ebo-data/0.2] <file|->\n       ebo export [--profile ebo-data/0.2] [--format ebo|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       ebo exchange compare PIN TRANSCRIPT PROGRAM\n       ebo exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       ebo store init DIR FILE | store head DIR | store show DIR [REVISION]\n       ebo store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       ebo store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--complete IRI ...] [--shapes FILE] [--verify]\n       ebo neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       ebo neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       ebo neural attention POOL\n       ebo neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       ebo neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       ebo cluster <run|resume> FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]\n       ebo cluster audit FILE DEPLOYMENT | cluster worker\n       ebo proof issue SOURCE | ebo proof verify SOURCE CERTIFICATE|-\n       ebo plan audit FILE PLAN VIEW | plan replay FILE PLAN VIEW SCRIPT [--readable MASK] [--allow-reference]\n       ebo ui [--html] replay FILE HISTORY [--model MODEL | --live-ranker MODEL [--device cpu|auto|metal]] [KEY_IRI ...]\n       ebo ui [--html] inspect FILE [GRAPH_IRI ...]\n       ebo ui [--html] trace DATA PROGRAM POLICY SCRIPT [--permit ID ...] [--live-ranker MODEL --features PATTERN]\n       ebo lsp";
+const USAGE: &str = "Usage: ebo session [--locked] [--offline] start PROGRAM TARGET SESSION OUT | session inspect IN\n       ebo session [--locked] [--offline] resume PROGRAM IN REPLY OUT --permit CHANNEL | session replay PROGRAM IN\n       ebo session [--locked] [--offline] serve PROGRAM TARGET [--permit CHANNEL ...] [--capacity N] [--model-cache-mib N] [--device cpu|auto|metal]\n       ebo model <export|inspect> [--locked] [--offline] PROGRAM BINDING\n       ebo quantize INPUT.safetensors OUTPUT.safetensors\n       ebo generate PROGRAM CHECKPOINT (JSON_IDS | --prompt TEXT) --steps N [--device cpu|metal] [--kv-cache [--prefill-chunk N]] [--plan] [--no-fusion] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--logits FILE | --trace FILE]\n       ebo <check|tree|symbols|lint> [--start program|dataset|expression] <file|->\n       ebo fmt [--check] [--start program|dataset|expression] <file|->\n       ebo add ALIAS [--source SOURCE] [--version RANGE] [--revision REF]\n       ebo fetch [--update] [--registry DIR] [--allow-network] [--locked] [--offline] FILE\n       ebo extract [--format ebo|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] FILE\n       ebo run [--reference] [--explicit|--legacy] [--locked] [--offline] [--json] [--checked] [--device cpu|auto|metal] [--select name] [--model MODEL [--allow-backward ROUTE] | --live-ranker MODEL] [--allow-network] <file>\n       ebo tensor export PROGRAM OUTPUT NAME ... | tensor inspect FILE | tensor inline FILE NAME | tensor roundtrip FILE OUTPUT\n       ebo skill pack SPEC OUTPUT | skill inspect FILE | skill verify FILE [--expect SHA256] | skill unpack FILE DIR\n       ebo skill witness SOURCE | skill contract BANK [PROBES] | skill run FILE --expect SHA256 --bank BANK --input INPUT [--plan PLAN]\n       ebo skill discover FILE --expect SHA256 --bank BANK [--uses N] [--bytes N] [--output PLAN]\n       ebo skill verify-plan FILE --expect SHA256 --bank BANK --plan PLAN\n       ebo compile FILE\n       ebo verify SOURCE ARTIFACT|- [--run]\n       ebo typecheck --self-hosted [--json] FILE\n       ebo <link|doc|typecheck> [--explicit|--legacy] [--locked] [--offline] [--json] <file>\n       ebo roundtrip [--check] [--profile ebo-data/0.2] <file|->\n       ebo export [--profile ebo-data/0.2] [--format ebo|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] <file|->\n       ebo exchange compare PIN TRANSCRIPT PROGRAM\n       ebo exchange <inspect|roundtrip|emit name|invoke [integer ...]> <file>\n       ebo store init DIR FILE | store head DIR | store show DIR [REVISION]\n       ebo store apply DIR BASE NAME [--graph IRI] [--remove FILE] [--add FILE]\n       ebo store watch DIR PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--complete IRI ...] [--shapes FILE] [--verify]\n       ebo neural propose MODEL FRAME SUBJECT PREDICATE OBJECT [--json]\n       ebo neural accept DIR MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID\n       ebo neural attention POOL\n       ebo neural pack FRAME [--compact] | neural inspect | neural serve MODEL [--compact] [--allow-backward ROUTE]\n       ebo neural <run|exchange> MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]\n       ebo cluster <run|resume> FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]\n       ebo cluster audit FILE DEPLOYMENT | cluster worker\n       ebo proof issue SOURCE | ebo proof verify SOURCE CERTIFICATE|-\n       ebo plan audit FILE PLAN VIEW | plan replay FILE PLAN VIEW SCRIPT [--readable MASK] [--allow-reference]\n       ebo ui play [--locked] [--offline] FILE HISTORY [--permit ID ...]\n       ebo ui [--html] replay [--locked] [--offline] FILE HISTORY [--model MODEL | --live-ranker MODEL [--device cpu|auto|metal]] [KEY_IRI ...]\n       ebo ui [--html] inspect FILE [GRAPH_IRI ...]\n       ebo ui [--html] trace DATA PROGRAM POLICY SCRIPT [--permit ID ...] [--live-ranker MODEL --features PATTERN]\n       ebo lsp";
 
 fn write_stdout(text: &str) -> Result<bool, String> {
     io::stdout()
@@ -50,6 +52,8 @@ fn run() -> Result<bool, String> {
             return ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string());
         }
         "session" => return session::run(args.collect()),
+        "add" | "fetch" => return packages::command(&command, args.collect()),
+        "model" => return model::run(args.collect()),
         "quantize" => return generate::quantize(args.collect()),
         "generate" => return generate::run(args.collect()),
         "skill" => return skill::run(args.collect()),
@@ -79,7 +83,7 @@ fn run() -> Result<bool, String> {
             return Ok(true);
         }
         "check" | "tree" | "symbols" | "lint" | "fmt" | "run" | "link" | "doc" | "typecheck"
-        | "roundtrip" | "export" => (),
+        | "roundtrip" | "export" | "extract" => (),
         _ => return Err(USAGE.into()),
     }
     let data_only = matches!(command.as_str(), "roundtrip" | "export");
@@ -102,10 +106,22 @@ fn run() -> Result<bool, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--self-hosted" if command == "typecheck" && !self_hosted => self_hosted = true,
+            "--explicit" | "--legacy"
+                if modules && execution.profile == ebo_modules::Profile::Auto =>
+            {
+                execution.profile = if arg == "--explicit" {
+                    ebo_modules::Profile::Explicit
+                } else {
+                    ebo_modules::Profile::Legacy
+                }
+            }
+            "--offline" if modules && !execution.offline => execution.offline = true,
+            "--locked" if modules && !execution.locked => execution.locked = true,
             "--json" if modules && !json => json = true,
             "--device" if command == "run" && execution.device.is_none() => {
                 execution.device = Some(modules::device(&args.next().ok_or(USAGE)?)?);
             }
+            "--reference" if command == "run" && !execution.reference => execution.reference = true,
             "--checked" if command == "run" && !execution.strict => execution.strict = true,
             "--model" | "--live-ranker" if command == "run" && execution.model.is_none() => {
                 execution.live = arg == "--live-ranker";
@@ -127,10 +143,12 @@ fn run() -> Result<bool, String> {
             "--profile" if data_only && profile.is_none() => {
                 profile = Some(args.next().ok_or(USAGE)?)
             }
-            "--format" if command == "export" && format.is_none() => {
+            "--format" if matches!(command.as_str(), "export" | "extract") && format.is_none() => {
                 format = Some(args.next().ok_or(USAGE)?)
             }
-            "--rdf-version" if command == "export" && version.is_none() => {
+            "--rdf-version"
+                if matches!(command.as_str(), "export" | "extract") && version.is_none() =>
+            {
                 version = Some(args.next().ok_or(USAGE)?)
             }
             "--start" if !data_only && !modules => {
@@ -153,7 +171,10 @@ fn run() -> Result<bool, String> {
             ebo_data::DATA_PROFILE
         ));
     }
-    let target = if command == "export" {
+    if network && (execution.offline || execution.locked || command != "run") {
+        return Err("only an unlocked online run may use --allow-network. Use ebo fetch to acquire module bytes".into());
+    }
+    let target = if matches!(command.as_str(), "export" | "extract") {
         Some(data::target(
             format.as_deref().unwrap_or("ebo"),
             version.as_deref(),
@@ -161,9 +182,6 @@ fn run() -> Result<bool, String> {
     } else {
         None
     };
-    if execution.device.is_some() && execution.model.is_none() {
-        return Err("--device requires --model or --live-ranker".into());
-    }
     if execution.backward.is_some() && (execution.model.is_none() || execution.live) {
         return Err("--allow-backward requires --model".into());
     }
@@ -225,6 +243,10 @@ fn run() -> Result<bool, String> {
             if ok
                 && select.is_none()
                 && execution.model.is_none()
+                && !execution.locked
+                && !execution.offline
+                && execution.profile == ebo_modules::Profile::Auto
+                && !packages::in_project(&path)
                 && modules::single_request(analysis) =>
         {
             return run::execute(&path, analysis, json, execution.strict);
@@ -240,6 +262,7 @@ fn run() -> Result<bool, String> {
                 execution,
             );
         }
+        "extract" if ok => return data::extract(&path, analysis, target.unwrap()),
         "roundtrip" | "export" if ok => return data::execute(&path, analysis, target, check),
         "fmt" if ok => {
             let formatted =

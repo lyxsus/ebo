@@ -1,0 +1,227 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+atlas = src::lib.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+research = project::data::research.
+history = project::data::history.
+features = project::neural::features.
+kb = research::knowledge.
+q = research::submission.
+asserted = dataset(research).
+namedScientists = pattern(?person) {
+    ?person: Researcher.
+}.
+assertedScientists = match(asserted, namedScientists).
+inferredScientists = match(kb, namedScientists).
+workPairs = match(kb, atlas::works(q)).
+eligible = atlas::eligible(q).
+shortlist = match(kb, eligible).
+reviewers = subjects(kb, eligible).
+profiles = view(atlas::Person, reviewers)::{name, employer::{name, address::{city}}, papers::{topic}}.
+labels: Float64[history::examples, [::outcome]] = history::examples::{outcome}.
+inputs: Float64[history::examples, features::columns] = featurize(history::examples, features::columns).
+loads: Float64?[_, _] = reviewers::{openReviews}.
+raw: Float64?[reviewers, features::columns] = featurize(reviewers, features::columns).
+observed = present(raw).
+why(shortlist, r: ::bo).
+whyNot(shortlist, r: ::cy).
+whyNot(shortlist, r: ::di).
+training = project::neural::training.
+trainer = training::prepare(history::examples, atlas::defaults).
+trained = atlas::train(history::examples, atlas::defaults).
+stepOne = trainer::update(trainer::initial, 0).
+stepTwo = trainer::update(restoreTraining(trainer::initial, trainingCheckpoint(stepOne)), 1).
+losses = [
+    trainer::evaluate(trainer::initial),
+    trainer::evaluate(stepOne),
+    trainer::evaluate(stepTwo)
+].
+resumedWeights = stepTwo::params.
+weights = trained::params.
+predictor: project::neural::pipeline::Predictor = trained::{apply}.
+prepared = trained::fitted(raw).
+predictions = predictor(prepared).
+pipeline = project::neural::pipeline.
+fitted = trained::fitted.
+artifact = trained::artifact.
+restored = pipeline::reload(artifact, atlas::defaults::missing).
+reloaded = restored::rank(reviewers)::scores.
+ranking = atlas::rank(kb, q, trained).
+winner = atlas::best(ranking).
+ui = project::ui::cards.
+b1Logic = graph {
+    b1 topic logic.
+}.
+proofOnly = remove(kb, b1Logic).
+restoredView = add(proofOnly, b1Logic).
+b2Removed = remove(
+    kb,
+    graph {
+        b2 topic logic.
+    }
+).
+b1Gone = remove(
+    proofOnly,
+    graph {
+        b1 topic graphs.
+    }
+).
+free = add(
+    kb,
+    graph {
+        eli openReviews 0.
+    }
+).
+tie = add(
+    kb,
+    graph {
+        eli openReviews 1.
+    }
+).
+panel(v, title) = ui::screen(v, q, trained, title).
+initialScreen = panel(kb, "Before any edits").
+proofScreen = panel(proofOnly, "Remove b1 logic").
+restoredScreen = panel(restoredView, "Restore b1 logic").
+zeroScreen = panel(free, "Eli has no open reviews").
+tieScreen = panel(tie, "Eli has one open review").
+excludedScreen = panel(b2Removed, "Remove b2 logic").
+sequentialScreen = panel(b1Gone, "Remove both topics from b1").
+timeline = [
+    initialScreen,
+    proofScreen,
+    restoredScreen,
+    zeroScreen,
+    tieScreen,
+    excludedScreen,
+    sequentialScreen
+].
+selected = selectCard(initialScreen::cards, [q, ::bo]).
+stale = recheck(selected, b2Removed).
+# A scoped claim about Bo cannot close Eli's workload or any inverse lookup.
+pending = {
+    partial = snapshot(
+        research,
+        infer: subclass,
+        complete: [
+            rdf::type,
+            ::author,
+            ::employer,
+            ::topic,
+            ::optedIn,
+            (subject: ::bo, predicate: ::openReviews)
+        ]
+    ).
+    people = subjects(partial, eligible).
+    table: Float64?[people, features::columns] = featurize(people, features::columns).
+    pub unresolved = trained::fitted(table).
+    pub local = unresolved[::bo, ::workload].
+    # A second question can need less information. Check both classes of
+    # the proposed zero/nonzero split before asking the host for a bit.
+    cell = cellEvidence(unresolved, ::eli, ::workload).
+    question = (
+        row: cell::row,
+        field: cell::field,
+        snapshot: cell::snapshot,
+        domain: [0, 1, 2]
+    ).
+    ask(goal) = {
+        outcomes = map(goal, possibilities).
+        require(
+            cell::status == "unknown",
+            if(
+                outcomes[1] == outcomes[2],
+                if(
+                    outcomes[0] == outcomes[1],
+                    outcomes[0],
+                    if(observe("workloadIsZero", Bool, question), outcomes[0], outcomes[1])
+                ),
+                goal(decision::leaders)
+            ),
+            message: "The comparison assumes an unknown Eli workload over {0, 1, 2}"
+        )
+    }.
+    empty(ids) = ids == [].
+    tieForFirst(ids) = ids == [::bo, ::eli].
+    pub noLeader = ask(empty).
+    pub strictlyAhead = ask(onlyEli).
+    pub tied = ask(tieForFirst).
+    pub resolved = resolveCells(unresolved, "workload").
+    compared = project::neural::model::score(weights, resolved, pipeline::contract(fitted::missing)).
+    pub decision = (
+        scores: compared::scores,
+        leaders: compared::leaders,
+        observed: present(resolved)
+    ).
+}.
+# Compare all completions in the stated finite domain. A tie is not a strict win.
+two = add(
+    kb,
+    graph {
+        eli openReviews 2.
+    }
+).
+leadersAt(v) = atlas::best(atlas::rank(v, q, trained)).
+possibilities = map(leadersAt, [free, tie, two]).
+onlyEli(ids) = ids == [::eli].
+strictWins = map(onlyEli, possibilities).
+alternatives = {
+    # Changing the optimizer is an explicit structural substitution.
+    adam = training::prepareWith(
+        history::examples,
+        atlas::defaults,
+        project::neural::model,
+        project::neural::optimizers::adaptive
+    ).
+    one = adam::update(adam::initial, 0).
+    pub uninterrupted = fold(adam::initial, 2, adam::update)::params.
+    pub resumed = adam::update(restoreTraining(adam::initial, trainingCheckpoint(one)), 1)::params.
+    pub empty = atlas::best(
+        atlas::rank(
+            remove(
+                kb,
+                graph {
+                    q { optedIn bo, eli }.
+                }
+            ),
+            q,
+            trained
+        )
+    ).
+}.
+# Independent executable controls. These members are evaluated on demand.
+controls = {
+    initial = trainer::initial::params.
+    listState = sgd(
+        [[initial::first::weights], [initial::second::weights]],
+        rate: atlas::defaults::rate,
+        data: [inputs, labels]
+    ).
+    listLoss(p) = mean(square((silu(inputs @ p[0][0]) @ p[1][0]) - labels)).
+    update(s, i) = sgd(s, gradient(listLoss, s::params)).
+    first = update(listState, 0).
+    last = update(first, 1).
+    model = project::neural::model.
+    objective(p) = model::loss(p, inputs, labels).
+    pub numeric = (
+        listWeights: last::params,
+        listGradient: gradient(listLoss, first::params),
+        gradient: gradient(objective, stepOne::params),
+        firstWeights: stepOne::params,
+        firstScores: model::predict(stepOne::params, prepared),
+        packed: std::binary::toBase64(trainingCheckpoint(stepTwo)) == std::binary::toBase64(trainingCheckpoint(trained::state))
+    ).
+    authorTest = add(
+        kb,
+        graph {
+            q optedIn ada.
+            a1: Paper { author ada; topic logic }.
+            a2: Paper { author ada; topic graphs }.
+        }
+    ).
+    pub authorReason = whyNot(match(authorTest, eligible), r: ::ada).
+    pub openConflicts = snapshot(
+        research,
+        infer: subclass,
+        complete: [rdf::type, ::author, ::topic, ::optedIn, ::openReviews]
+    ).
+}.

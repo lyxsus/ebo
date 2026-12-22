@@ -1,14 +1,19 @@
 # Built-in functions
 
-Look up a name, see what it takes and open a working program at the call site. The entries cover runtime functions and three related language forms. Use the filter to search by name, option, task or result.
+Look up a name, see what it takes and open a working program at the call site. See the [standard library tree](std.html) for every namespace and its exports. **Copy import** gives you one selective binding for the function. Use the filter to search by name, option, task or result.
 
 Start with [load](#fn-load), [snapshot](#fn-snapshot), [pattern](#fn-pattern) and [match](#fn-match). See [one complete query](#read-a-call) or [how to read a signature](#read-the-signatures).
 
 <!--library:functions-->
 
+<span id="fn-import"></span>
+
+For legacy `import(path)` calls, see [migrating a module](modules.html#read-an-older-file) or [the current `src` form](#fn-src).
+
 ## Read a call
 
 ```ebo
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
 ctx = snapshot(load("./review.ttl"), infer: subclass).
 features = pattern(?r, ?t) {
@@ -28,7 +33,7 @@ The blue `Snapshot` and `Pattern` labels you may see after pressing **Edit** are
 - Text before `→` shows how to call a function. Text after it describes what comes back. The arrow here is documentation notation.
 - Names like `view` and `data` explain positional inputs. The option names with colons are actual Ebo labels. Some depend on the operation, and `atLeast` requires both of its labels.
 - `…` allows additional arguments. For instance `why(rows, r: bo, w: b1)` selects one key using its column names. The labels for `reduce` name free variables instead.
-- `graph`, `pattern` and `import` are part of the grammar. They’re included here because they often appear beside functions.
+- `graph`, `pattern`, `src::` and `pub` are language forms. The [imports and exports guide](modules.html) also covers older programs.
 - A function may require a particular graph, model or host. See [playground settings](playground.html#settings-help) when a program works only in a specific mode.
 
 ## When a capital letter changes the result
@@ -36,6 +41,7 @@ The blue `Snapshot` and `Pattern` labels you may see after pressing **Edit** are
 [`Float32(n)`](#fn-Float32) converts one number. [`float32(xs)`](#fn-float32) converts a numerical list or a tensor to a Float32 tensor. The capitalized name also appears as a type, as in `Float32[1, 2]`. Try giving both calls the same large integer.
 
 ```ebo
+{ Float32, float32, toList, shapeOf } = std::nn.
 n = 16777217.
 one = Float32(n).
 row = float32([n, 2]).

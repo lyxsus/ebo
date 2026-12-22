@@ -1,0 +1,13 @@
+...std::rdf::prelude.
+...std::tensor::prelude.
+:: = <https://example.org/>.
+
+bo { age 30; salary 0 }.
+cy age 40.
+researchers = subjects(self, [::bo, ::cy]).
+features = [age, salary].
+raw: Float32?[researchers, features] = researchers::{age, salary}.
+mask = present(raw).
+filled = fill(raw, 0).
+subset = completeRows(raw).
+# The filled salaries are equal. Only the first has a source assertion.

@@ -1,14 +1,18 @@
 # Vocabulary declarations are inert. Imports require a separate link step.
 :: = <https://example.org/review/>.
 org:: = <https://example.org/org/>.
-people = import("./people.ebo").
+...std::types::{Float32}.
+...std::math::{vec}.
+...std::tensor::{linearAlgebra}.
+people = src::people.
+personClass = people::Researcher.
 math = linearAlgebra(Float32).
 
-bo: people::Researcher { employer org::lab }.
+bo: <https://example.org/people/Researcher> { employer org::lab }.
 features = vec([3, 4]).
 score = math::norm(features).
 calculate(math, x, y) = math::add(x, y).
 inverseOf(A) = std::math::linear::inverse(A).
 sum = calculate(math, 2, 3).
-# Expect score and sum 5. std is a proposed host module.
+# Expect score and sum 5.
 # The local parameter math shadows the outer binding only inside calculate.

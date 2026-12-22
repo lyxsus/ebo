@@ -1,0 +1,13 @@
+...std::prelude.
+{ checkTraining } = std::nn.
+{ stopGradient } = std::diff.
+Codec = (encode: Int -> Int, decode: Int -> Int).
+constant = {
+    pub encode(x: Int): Int = 0.
+    pub decode(x: Int): Int = 0.
+}.
+roundTrips(codec: Codec, x: Int) = codec::decode(codec::encode(x)) == x.
+checks = [roundTrips(constant, 0), roundTrips(constant, 1)].
+square(x) = x * x.
+seven(x) = stopGradient(x * x) + 7 * (x - stopGradient(x)).
+checked = checkTraining(square, seven, [1.0, 2.0, 3.0]).

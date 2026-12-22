@@ -1,7 +1,10 @@
-//! Dense AD. Only the derivative call owns the arena. Parameter lists
+//! Dense AD. Only the derivative call owns the arena. Parameter lists and records
 //! describe product spaces and keep each leaf's layout and precision.
 pub(super) mod adapter;
+mod batch;
 mod graph;
+mod kernels;
+pub(super) use kernels::Kernels;
 mod loss;
 pub(super) use loss::loss;
 mod ops;
@@ -17,9 +20,11 @@ pub(super) use graph::Tape;
 pub use graph::Var;
 pub(super) use ops::{apply, index};
 use propagate::Mode;
+use std::collections::BTreeMap;
 
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "batchMean" => (3, &["chunkSize"]),
         "gradient" if n == 2 => (2, &[]),
         "jvp" | "vjp" | "hvp" => (3, &[]),
         "jacobian" | "hessian" => (if n == 2 { 2 } else { 1 }, &[]),
@@ -79,6 +84,7 @@ pub(super) fn arithmetic(op: Op, values: &[Value]) -> Result<Value> {
 enum Tree {
     Leaf(usize),
     List(Vec<Tree>),
+    Record(BTreeMap<String, Tree>),
 }
 impl Tree {
     fn read(
@@ -88,36 +94,68 @@ impl Tree {
         input: bool,
         p: Precision,
     ) -> Result<Self> {
+        Self::from_value(v, &mut |leaf| {
+            let x = tape.read(leaf, p)?;
+            let i = vars.len();
+            // Independent formal arguments stay distinct even if their
+            // present values or their enclosing variables coincide.
+            vars.push(if input { x.alias()? } else { x });
+            Ok(i)
+        })
+    }
+    fn from_value(v: &Value, leaf: &mut impl FnMut(&Value) -> Result<usize>) -> Result<Self> {
         match v {
-            Value::List(xs) => Ok(Self::List(
-                xs.iter()
-                    .map(|x| Self::read(tape, x, vars, input, p))
-                    .collect::<Result<_>>()?,
-            )),
-            _ => {
-                let x = tape.read(v, p)?;
-                let leaf = Self::Leaf(vars.len());
-                // Independent formal arguments stay distinct even if their
-                // present values or their enclosing variables coincide.
-                vars.push(if input { x.alias()? } else { x });
-                Ok(leaf)
-            }
+            Value::Record(xs) => xs
+                .iter()
+                .map(|(k, v)| {
+                    Ok((
+                        k.clone(),
+                        Self::from_value(v, leaf).map_err(|e| format!("field {k}: {e}"))?,
+                    ))
+                })
+                .collect::<Result<_>>()
+                .map(Self::Record),
+            Value::List(xs) => xs
+                .iter()
+                .map(|x| Self::from_value(x, leaf))
+                .collect::<Result<_>>()
+                .map(Self::List),
+            _ => leaf(v).map(Self::Leaf),
         }
     }
     fn build(&self, vars: &[Var], tracked: bool) -> Result<Value> {
+        self.build_with(&|i| {
+            if tracked {
+                Ok(Value::Tracked(vars[i].clone()))
+            } else {
+                vars[i].primal()
+            }
+        })
+    }
+    fn build_with(&self, leaf: &impl Fn(usize) -> Result<Value>) -> Result<Value> {
         match self {
-            Self::Leaf(i) if tracked => Ok(Value::Tracked(vars[*i].clone())),
-            Self::Leaf(i) => vars[*i].primal(),
+            Self::Record(xs) => xs
+                .iter()
+                .map(|(k, x)| Ok((k.clone(), x.build_with(leaf)?)))
+                .collect::<Result<_>>()
+                .map(Value::Record),
+            Self::Leaf(i) => leaf(*i),
             Self::List(xs) => xs
                 .iter()
-                .map(|x| x.build(vars, tracked))
+                .map(|x| x.build_with(leaf))
                 .collect::<Result<_>>()
                 .map(Value::List),
         }
     }
     fn seed(&self, seed: &Value, primal: &[Var], out: &mut Vec<Var>) -> Result<()> {
         match (self, seed) {
-            (Self::Leaf(i), v) if !matches!(v, Value::List(_)) => {
+            (Self::Record(fields), Value::Record(xs)) if fields.keys().eq(xs.keys()) => {
+                for (k, t) in fields {
+                    t.seed(&xs[k], primal, out)
+                        .map_err(|e| format!("field {k}: {e}"))?;
+                }
+            }
+            (Self::Leaf(i), v) if !matches!(v, Value::List(_) | Value::Record(_)) => {
                 let x = &primal[*i];
                 let s = x.tape.read(v, x.layout().p)?;
                 if let Value::Float(f) = v
@@ -149,9 +187,15 @@ struct Trace {
 impl Trace {
     /// Each output leaf contains an input tree. One sweep constructs one
     /// row of all its blocks without re-evaluating the user function.
-    fn jacobian(&self, tracked: bool) -> Result<Value> {
+    fn jacobian(&self, tracked: bool, engine: &mut Engine) -> Result<Value> {
         fn tree(t: &Tree, leaves: &[Value]) -> Value {
             match t {
+                Tree::Record(fields) => Value::Record(
+                    fields
+                        .iter()
+                        .map(|(k, t)| (k.clone(), tree(t, leaves)))
+                        .collect(),
+                ),
                 Tree::Leaf(i) => leaves[*i].clone(),
                 Tree::List(list) => Value::List(list.iter().map(|t| tree(t, leaves)).collect()),
             }
@@ -177,6 +221,7 @@ impl Trace {
                     std::slice::from_ref(y),
                     &[seed],
                     Mode::Reverse,
+                    engine,
                 )?;
                 for (block, row) in rows.iter_mut().zip(d) {
                     block.push(row);
@@ -192,9 +237,15 @@ impl Trace {
         }
         Ok(tree(&self.output, &blocks))
     }
-    fn derivative(&self, name: &str, seed: Option<&Value>, tracked: bool) -> Result<Value> {
+    fn derivative(
+        &self,
+        name: &str,
+        seed: Option<&Value>,
+        tracked: bool,
+        engine: &mut Engine,
+    ) -> Result<Value> {
         if name == "jacobian" {
-            return self.jacobian(tracked);
+            return self.jacobian(tracked, engine);
         }
         let (out, mode, sources, targets) = if name == "jvp" {
             (&self.output, Mode::Forward, &self.input, &self.xs)
@@ -212,7 +263,9 @@ impl Trace {
             }
             directions.push(self.ys[0].full(1.)?);
         }
-        let dy = self.tape.propagate(&self.xs, &self.ys, &directions, mode)?;
+        let dy = self
+            .tape
+            .propagate(&self.xs, &self.ys, &directions, mode, engine)?;
         let value = out.build(&dy, tracked)?;
         if name == "valueAndGrad" {
             return Ok(Value::List(vec![
@@ -242,7 +295,9 @@ impl Engine<'_> {
             ));
         }
         let outer = self.tape.clone();
-        let tape = outer.clone().unwrap_or_default();
+        let tape = outer
+            .clone()
+            .unwrap_or_else(|| Tape::new(self.kernels.clone()));
         let mut xs = vec![];
         let input =
             Tree::read(&tape, x, &mut xs, true, Precision::Float64).map_err(|e| fault(self, e))?;
@@ -253,11 +308,13 @@ impl Engine<'_> {
             ));
         }
         let arg = input.build(&xs, true).map_err(|e| fault(self, e))?;
+        let frame_mark = self.ad_frames.len();
         self.tape = Some(tape.clone());
         self.ad_depth += 1;
         let y = self.applied(env, node, f, arg);
         self.ad_depth -= 1;
         self.tape = outer;
+        self.release_frames(frame_mark);
         let mut ys = vec![];
         let output =
             Tree::read(&tape, &y?, &mut ys, false, xs[0].layout().p).map_err(|e| fault(self, e))?;
@@ -269,7 +326,7 @@ impl Engine<'_> {
             tape,
         };
         trace
-            .derivative(name, seed, self.tape.is_some())
+            .derivative(name, seed, self.tape.is_some(), self)
             .map_err(|e| fault(self, e))
     }
     pub(super) fn ad_builtin(
@@ -284,6 +341,16 @@ impl Engine<'_> {
             .iter()
             .map(|x| self.eval(env, x))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if name == "batchMean" {
+            let size = args
+                .named
+                .get("chunkSize")
+                .ok_or_else(|| self.error(env, node, "N003", "batchMean requires chunkSize"))?;
+            let size = self.eval(env, size)?;
+            return self
+                .batch_mean(env, node, &xs, &size)
+                .map_err(|e| self.error(env, node, "N003", e));
+        }
         if matches!(name, "jacobian" | "hessian" | "hvp") {
             let mut f = xs[0].clone();
             if !super::neural::callable(&f) {
@@ -317,4 +384,26 @@ pub(super) fn solve(xs: &[Value], threshold: Option<&Value>) -> Result<Value> {
     Ok(Value::Tracked(
         t.read(&xs[0], p)?.solve(&t.read(&xs[1], p)?, cutoff)?,
     ))
+}
+/// Row-major scalar gather. A repeated parameter occurrence remains a
+/// repeated tape edge, so its pullback adds all corresponding contributions.
+pub(super) fn feature_stack(
+    values: &[Value],
+    shape: Vec<usize>,
+    axes: super::labeled::Axes,
+) -> Result<Value> {
+    let (tape, p) = operands(values)?;
+    let layout = array::Layout::new(shape, axes, p)?;
+    let rows = values
+        .iter()
+        .map(|x| tape.read(x, p))
+        .collect::<Result<Vec<_>>>()?;
+    if rows
+        .iter()
+        .any(|v| v.layout().p != p || v.layout().rank() != 0)
+    {
+        return Err("expected same-precision scalar features".into());
+    }
+    let first = rows.first().ok_or("cannot infer an empty tracked block")?;
+    first.stack(&layout, &rows).map(Value::Tracked)
 }

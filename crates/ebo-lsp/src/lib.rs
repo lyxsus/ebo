@@ -1,5 +1,6 @@
 //! Small, offline language server. Documents come exclusively from the client.
 mod navigation;
+mod resources;
 mod semantics;
 use ebo_analysis::{Analysis, Database};
 use ebo_syntax::{Entry, TextRange};

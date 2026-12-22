@@ -1,4 +1,7 @@
 # The syntax reader emits structural facts only. These rules assign types.
+...std::logic::prelude.
+{ Syntax, Derivation } = std::types.
+{ snapshot } = std::prelude.
 a:: = <urn:ebo:syntax:>.
 
 literal(kind, sort) = rule([[?n, a::kind, kind]], [?n, a::type, sort]).
@@ -26,12 +29,12 @@ propagate(side) = rule(
     [[?n, side, ?v], [?v, a::error, ?why]],
     [?n, a::error, ?why]
 ).
-rules = [
+pub rules = [
     literal(a::Integer, a::Int), literal(a::Boolean, a::Bool),
     reference, numeric(a::Add), numeric(a::Multiply), equality,
     bad(a::Add, a::left), bad(a::Add, a::right),
     bad(a::Multiply, a::left), bad(a::Multiply, a::right),
     propagate(a::target), propagate(a::left), propagate(a::right)
 ].
-policy = theory(rules).
-analyze(tree: Syntax): Derivation = derive(snapshot(reflect(tree)), policy).
+pub policy = theory(rules).
+pub analyze(tree: Syntax): Derivation = derive(snapshot(reflect(tree)), policy).

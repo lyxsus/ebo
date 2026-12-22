@@ -90,13 +90,23 @@ export function sessions(root, send, panel, result, meta, inspect) {
       label.htmlFor = input.id = 'observation'
       input.rows = 2
       const sample =
-        q.channel === 'camera' &&
-        q.contract.dtype === 'Float32' &&
-        JSON.stringify(q.contract.shape) === '[2]'
-          ? '[1.5, 2]'
-          : q.channel === 'human' && q.contract.dtype === 'Int' && !q.contract.shape
-            ? '4'
-            : ''
+        q.channel === 'quantity' && q.contract.dtype === 'Int'
+          ? '12'
+          : q.channel === 'confirm' && q.contract.dtype === 'Bool'
+            ? 'true'
+            : q.channel === 'payroll'
+              ? '4800'
+              : q.channel === 'labels' && JSON.stringify(q.contract.shape) === '[5]'
+                ? '[2, 4, 6, 8, 10]'
+                : q.channel === 'label' && q.contract.dtype === 'Int'
+                  ? '1'
+                  : q.channel === 'camera' &&
+                      q.contract.dtype === 'Float32' &&
+                      JSON.stringify(q.contract.shape) === '[2]'
+                    ? '[1.5, 2]'
+                    : q.channel === 'human' && q.contract.dtype === 'Int' && !q.contract.shape
+                      ? '4'
+                      : ''
       input.value = sample
       input.placeholder = 'Enter a JSON value'
       const help = add('small', '')

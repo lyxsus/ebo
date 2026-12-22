@@ -1,0 +1,58 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+
+Fellow { rdfs::subClassOf Researcher }.
+Professor { rdfs::subClassOf Researcher }.
+
+lab: Organization { name "Atlas Laboratory"; address { city "Tbilisi"; country "Georgia" } }.
+west: Organization { name "West University"; address { city "London"; country "United Kingdom" } }.
+east: Organization { name "East University"; address { city "Berlin"; country "Germany" } }.
+north: Organization { name "North Institute"; address { city "Oslo"; country "Norway" } }.
+
+ada: Researcher { name "Ada"; employer lab }.
+bo: Fellow, Reviewer { name "Bo"; employer west; openReviews 1 }.
+cy: Researcher, Reviewer { name "Cy"; employer east; openReviews 0 }.
+di: Professor, Reviewer { name "Di"; employer lab; openReviews 0 }.
+eli: Researcher, Reviewer { name "Eli"; employer north }.
+
+q: Submission {
+    title "Learning over knowledge graphs";
+    author ada;
+    topic graphs, logic;
+    optedIn bo, cy, di, eli
+}.
+
+b1: Paper { author bo; topic graphs, logic }.
+b2: Paper { author bo; topic logic }.
+c1: Paper { author cy; topic graphs, logic }.
+d1: Paper { author di; topic graphs }.
+d2: Paper { author di; topic logic }.
+e1: Paper { author eli; topic logic }.
+e2: Paper { author eli; topic graphs }.
+
+# A proposed workload has no place in the asserted graph.
+hypothesis = graph {
+    eli openReviews 1.
+}.
+pub closed = [
+    rdf::type,
+    author,
+    employer,
+    topic,
+    optedIn,
+    openReviews,
+    name,
+    address,
+    city,
+    country,
+    title
+].
+pub knowledge = snapshot(
+    self,
+    infer: subclass,
+    complete: closed,
+    incremental: true
+).
+pub submission = ::q.

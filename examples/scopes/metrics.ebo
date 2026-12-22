@@ -1,0 +1,6 @@
+...std::prelude.
+
+square(x) = x * x.
+pub energy(xs) = sum(map(square, xs)).
+pub distance(x, y) = square(x - y).
+pub multiplier = 2.

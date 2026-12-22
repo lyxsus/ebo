@@ -1,0 +1,57 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+
+model = src::model.
+pipeline = src::pipeline.
+features = src::features.
+pub Config = (steps: Int, rate: Rational, missing: Int).
+pub defaults = (steps: 2, rate: 1 / 4, missing: 2).
+optimizers = src::optimizers.
+Params = model::Params.
+pub Architecture = (
+    Params: Type,
+    initialize: () -> Params,
+    predict: (Params, Tensor) -> Tensor,
+    loss: (Params, Tensor, Tensor) -> Float64
+).
+pub prepare(rows, config: Config) = prepareWith(rows, config, model, optimizers::descent).
+pub prepareWith(
+    rows: Path,
+    config: Config,
+    network: Architecture,
+    learner: optimizers::Trainer
+) = {
+    X: Float64[rows, features::columns] = featurize(rows, features::columns).
+    Y: Float64[rows, model::output] = rows::{outcome}.
+    objective(p) = network::loss(p, X, Y).
+    pub initial = learner::initialize(network::initialize(), config::rate, [X, Y]).
+    pub update(state, i) = learner::update(state, gradient(objective, state::params)).
+    pub evaluate(state) = objective(state::params).
+}.
+pub train(rows, config: Config) = {
+    fit = features::fit(rows).
+    require(
+        fit::missing == config::missing,
+        learn(rows, config, fit),
+        message: "Expected workload default differs from fitted training maximum"
+    )
+}.
+learn(rows, config, fit) = {
+    trainer = prepare(rows, config).
+    pub state = fold(trainer::initial, config::steps, trainer::update).
+    pub fitted = fit.
+    predictor = pipeline::bind(state::params, fitted::missing).
+    pub { params, apply, rank, preprocessing } = predictor.
+    pub artifact = modelBundle(
+        params,
+        pipeline::contract(fitted::missing),
+        provenance: (
+            training: state::pin,
+            trainingData: state::dataPin,
+            steps: state::step,
+            examples: count(rows),
+            trainingCode: moduleRevision(src::training),
+            policy: moduleRevision(project::knowledge::eligibility)
+        )
+    ).
+}.

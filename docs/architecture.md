@@ -68,6 +68,23 @@ dataset or a Turtle input. Each distinct triple keeps its event numbers
 or source byte ranges. The graph name and inference profile travel with
 the snapshot evidence.
 
+## Resources and observation boundaries
+
+[Atlas](../integration/atlas/README.md) exercises one linked resource graph
+from editor resolution through inference reload. The implementation uses
+separate checks for what can be read, what follows from a view and which
+effects the host will authorize.
+
+| Question | Implementation |
+| --- | --- |
+| Which declaration does a name select? | [Lexical and public lookup](../crates/ebo-modules/src/resolve.rs) follows identities through projections and re-exports. [Native declarations](../crates/ebo-modules/src/standard.rs) share identities across preludes. |
+| What does a file assert? | [Static extraction](../crates/ebo-data/src/lower.rs) lowers only concrete RDF. [Resource edges](../crates/ebo-modules/src/resources.rs) can stop at a data-only use without following the imported program. |
+| What could be acquired? | [The package resolver](../crates/ebo-cli/src/packages/resolve.rs) selects versions and pins. [Replay](../crates/ebo-cli/src/packages/replay.rs) rechecks manifest edges and bytes. Only explicit acquisition can repopulate the project cache. |
+| Can the value satisfy this call? | [A contextual decision](../crates/ebo-runtime/src/capability.rs) records the inspected signature and remaining obligations. Checking an interface does not run a probe call. |
+| What do these subjects reach? | [Traversal](../crates/ebo-runtime/src/program/traversal/mod.rs) keeps the view, endpoint keys, evidence and access obligations. [Feature materialization](../crates/ebo-runtime/src/program/features/mod.rs) adds an element type, axes and explicit cell states. |
+| Can execution resume? | [A journal](sessions.md) binds an answer to the request and linked revisions. [Training state](training.md) also preserves named parameters, optimizer buffers and numerical settings. |
+| Can a result be reused? | [The score planner](../crates/ebo-runtime/src/program/scoring.rs) checks a bounded row-preserving expression and a fingerprint of its context, then reattaches the numerical output to the new axis. The direct path remains available via `--reference`. |
+
 ## Static linking and execution
 
 [Program::link](../crates/ebo-modules/src/link.rs) takes an entry source
@@ -82,7 +99,7 @@ program and a separate graph reader. It caches forced bindings by module
 instance and declaration ID. Cached values include their transitive checks
 and the first obstacle to checked publication. Repeated selections reuse the
 same graph and present only relevant evidence. An active binding stack identifies strict value
-cycles. A function receives evaluated positional arguments and resolves its
+cycles. A function receives checked arguments in parameter order and resolves its
 body in the defining module. Explicit captures cross into a pattern as ground
 terms. The original syntax tree remains available to the editor.
 
@@ -96,8 +113,8 @@ joins until another condition decides the answer. See the
 [M3 contract](modules.md) for completeness, limits and examples.
 
 `ebo-cli` owns the filesystem and network policy. The [host](../crates/ebo-cli/src/host.rs)
-reads `ebo.json`, confines local dependencies to the root and verifies
-remote content against caller-supplied pins. A detached link can therefore
+reads [the package graph](packages.md) or a legacy `ebo.json`, confines
+file reads to declared roots and verifies pinned dependencies. A detached link can therefore
 serve both `doc` and `link` without evaluating a graph or top-level query.
 
 ## M4 evidence and graph views

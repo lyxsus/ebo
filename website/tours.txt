@@ -161,8 +161,8 @@ Change the concrete identifier in cycle-b. The new value reaches A through the s
 
 ## names/cycle-b Ground one name in a cycle
 Start on the other side of the circular import. Which names in a module have enough information to resolve?
-The definition of `Fellow` supplies an identifier directly. The re-export brings that same identifier back around. In contrast, `openAlias` just refers from one file to the other and neither supplies a starting value.
-With `Fellow` selected there is a single answer. Enter `openAlias` in Binding to explore the missing starting point. Enter `strict` to see a different problem, a value that cannot finish computing.
+The definition of `Fellow` supplies an identifier directly. A re-export points back here from the other module. The explicit definition takes priority over the spread.
+With `Fellow` selected there is a single answer. Enter `strict` in Binding to see a different problem, a value that cannot finish computing.
 Change the identifier supplied here to VisitingFellow. The re-export leaves it unique because it still refers back to this same definition.
 > /people/Fellow> ~~ /people/VisitingFellow> ~~ people/VisitingFellow
 
@@ -269,7 +269,7 @@ The file points at a remote eligibility policy. What should a browser do if it c
 The parser can read an import declaration without accessing the network. Before evaluation the linker must find the requested module in the files supplied by the host. The example URL deliberately has no matching project file.
 Expect a linking error giving the missing address. An empty shortlist would falsely suggest the policy ran and ruled everyone out.
 Replace the address with the bundled shortlist module and declare author and employer complete for its exclusions. The local policy can now return Bo and Eli.
-> "https://example.invalid/review/policy.ebo").\nctx = snapshot(load("../review.ttl"), infer: subclass). ~~ "./shortlist.ebo").\nctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]). ~~ 2 rows
+> <https://example.invalid/review/policy.ebo>.\nctx = snapshot(load("../review.ttl"), infer: subclass). ~~ "./shortlist.ebo".\nctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]). ~~ 2 rows
 
 ## queries/shortlist Pick reviewers without conflicts
 Who opted in, has at least two relevant papers, and is neither an author nor a colleague of one? All three tests affect the answer.
@@ -661,7 +661,7 @@ If a class is a subclass of another class, what exactly lets you move a person f
 Each rule lists required triples and a conclusion. In `inherit`, the shared variable for the class connects the type fact to the subclass edge. Domain, range and property lifting follow the same format. A helper builds two transitivity rules.
 Inspect `subclass` for a theory containing just inheritance and `closure` for the larger set of six rules. This example defines a selected set of rules. It does not automatically apply them to a dataset.
 Supply a graph where a member of A should also be a member of B. The new derivation starts with two statements and gains the inherited type.
-> closure = theory(rules). ~~ closure = theory(rules).\ntrial = infer(snapshot(graph { <urn:bo>: <urn:A>. <urn:A> rdfs::subClassOf <urn:B>. })). ~~ "facts":3
+> closure = theory(rules). ~~ closure = theory(rules).\ntrial = infer(std::rdf::snapshot(graph { <urn:bo>: <urn:A>. <urn:A> rdfs::subClassOf <urn:B>. })). ~~ "facts":3
 
 ## logic/rules Query a proof like a graph
 How can a query return seven distinct facts while one of them has two independent supports? Inspect the proof of a particular conclusion.
@@ -689,7 +689,7 @@ How could you teach a checker that adding two integers produces an integer and t
 The literal rules classify leaves of the syntax tree. References borrow the type of their target. A numeric rule needs both operands to be integers. Other rules detect an offending side and propagate the error toward the root.
 Read `rules` as the assembled list and `policy` as the theory ready to apply. Loading the definitions creates a checker for these operations. No input tree has been supplied yet.
 Analyze `true + 1.` and look for ExpectedInt in the derived graph. The checker represents the problem as a fact that another program can inspect.
-> policy = theory(rules). ~~ policy = theory(rules).\ntrial = snapshot(conclusions(analyze(parseSource("true + 1.")))).\nerrors = match(trial, pattern(?n) { ?n a::error a::ExpectedInt. }). ~~ errors · 1 row
+> policy = theory(rules). ~~ policy = theory(rules).\ntrial = snapshot(conclusions(analyze(parseSource("true + 1.")))).\nerrors = std::rdf::match(trial, pattern(?n) { ?n a::error a::ExpectedInt. }). ~~ errors · 1 row
 
 ## compiler/contract How much must a query read?
 For one fixed reviewer and work, eight yes or no facts can change the answer. Could you find the right result without asking about all of them every time?
@@ -1039,3 +1039,266 @@ Inspect the masked scores, the derivative matrix and then the updated parameters
 With a rate of 0.1 the first parameter falls from two to 1.6.
 Halve the rate. The first parameter now stops at 1.8.
 > rate: 0.1 ~~ rate: 0.05 ~~ 1.8
+## programs/restock Price a café’s purchase order
+What should the café order after setting aside stock for preorders?
+Each line subtracts reservations before comparing free stock with the target. The shop never orders a negative number of units. Keep the calculation in cents.
+Order seven bags of coffee and four boxes of tea. Oat milk is already covered. The total is 8,350 cents, within the 9,000-cent budget.
+Reserve one more bag of coffee. The extra 950 cents pushes the order over budget.
+> onHand: 8, reserved: 3 ~~ onHand: 8, reserved: 4 ~~ "withinBudget":false
+
+## programs/invoice Bill two bike rides
+Two rides have the same duration and rate. Does the invoice charge for both?
+The rental points to two distinct trips. Read each trip through its shape, multiply its hours by its rate and sum over trips. The optional credit applies once to the rental.
+Two charges of 700 cents minus a credit of 150 leave 1,250 cents due.
+Remove the credit from the rental. A complete rental record justifies the fallback of zero.
+> ; credit 150 ~~  ~~ "dueCents":1400
+
+## programs/dispatch Find an available technician
+A repair needs wiring and plumbing in the east district. Who can take it this morning?
+Match technicians in the right district, require every distinct requested skill and subtract the busy roster. The schedule is complete for this example.
+Lee qualifies. Jo lacks a skill, Sam covers the west and Tom is already busy. Clear Binding to see the witnesses for Lee.
+Move Tom’s existing appointment to the afternoon. Both Lee and Tom now qualify.
+> tom busy morning ~~ tom busy afternoon ~~ urn:repair:tom
+
+## programs/outage Trace a recalled dependency
+Which services still ship the recalled parser after the calendar library is updated?
+Reverse each dependency to find clients. Transitive reachability follows indirect dependencies and keeps one answer per client even when two routes reach it.
+Four components depend on the parser. Removing the calendar edge clears invoices too. Booking still depends on the parser through HTTP.
+Change the patch to remove the HTTP edge instead. Invoices stays affected and booking still has a route through calendar.
+> graph { calendar depends parser. } ~~ graph { http depends parser. } ~~ "after":["urn:build:booking","urn:build:calendar","urn:build:invoices"]
+
+## programs/supplier Compare delivered prices
+Which supplier offers the lowest cost for two units delivered on Friday?
+Select the Friday quotes first. A missing freight charge gets an explicit estimate. Negate the total so the highest score is the lowest cost. The row keys identify the suppliers.
+Elm wins at 51 with estimated freight. Pine costs 52. Oak misses the deadline even though its price is lower.
+Raise the default freight to 12. Pine now wins and Elm’s freight is still marked as estimated.
+> (freight: 9) ~~ (freight: 12) ~~ "best":["urn:supply:pine"]
+
+## programs/calibrate Calibrate a thermometer
+A sensor drifts by a different amount at each temperature. Can five reference readings correct the next two?
+Fit a gain and an offset using three batches of sizes two, two and one. Save the coefficients with the sensor contract and reload them before predicting.
+The loss drops from 1.5 to less than 0.00001. The loaded model maps readings of 20 and 21.5 to approximately 21 and 24 degrees.
+Run only one update. The gain is already correct but the offset is still half a degree short.
+> rate: 0.5), 8 ~~ rate: 0.5), 1 ~~ "corrected":[20.5,23.5]
+
+## programs/confirm Confirm a limited order
+A customer asks for twelve items. The shop has only nine. What is the customer agreeing to?
+Supply a positive integer to the quantity request. The next request carries the actual quantity and price, both capped by stock. Reply with the Boolean true or false.
+With 12 requested, the offer contains nine items for 2,475 cents. Accept it, then branch from the confirmation checkpoint and decline. Declining returns zero.
+Reduce the stock to five and restart. The same request for twelve now produces a quote of 1,375 cents.
+> stock = 9 ~~ stock = 5 ~~ quantity
+
+## scopes/explicit Name precisely what you need
+Which three standard definitions does a sum of squares need?
+Destructure Int from the types namespace and two functions from the prelude. Each name now has a visible origin.
+The three squares add up to 14. No other prelude names are required.
+Append four to the input list. Its square increases the result by 16.
+> [1, 2, 3] ~~ [1, 2, 3, 4] ~~ result = 30
+
+## scopes/products Project a point and call a function
+Will a label attached to a coordinate get passed as another argument?
+Project just x and y from the tagged record, then use a spread at the call site. The geometry namespace privately captures its scale.
+The squared distance is 25. The second calculation uses the private scale and returns 50.
+Triple the squared distance instead. The unscaled calculation still returns 25.
+> scale = 2 ~~ scale = 3 ~~ answer = 75
+
+## scopes/metrics Keep a helper private
+Can a client calculate distance without importing the helper that squares a number?
+Only energy, distance and multiplier are public. The caller at the bottom uses distance, which retains access to square.
+The distance function returns the squared gap. The gap from 12 to 8 is four, so the result is 16.
+Move the second point to five. The new gap of seven contributes a square of 49.
+> distance(12, 8) ~~ distance(12, 5) ~~ result = 49
+
+## scopes/prelude Offer a short name and a qualified name
+How can a library publish the same functions through two interfaces?
+The public spread provides two flat names. The metrics projection also provides them behind a shared prefix. Both refer to the original declarations.
+The caller gets 4 from distance and 14 from the qualified energy function.
+Change the energy input without touching the distance calculation.
+> metrics::energy([1, 2, 3]) ~~ metrics::energy([3, 4]) ~~ [4,25]
+
+## scopes/package Read the project manifest
+How does the package choose an entry point without running any program?
+The manifest is an RDF dataset. Its edition requests explicit declarations and its entry points to a file relative to the package root.
+Look for geometry, version 0.1.0, edition 2027 and the entry main.ebo in the exported facts.
+Bump the package version. Only the version triple should change.
+> "0.1.0" ~~ "0.2.0" ~~ "0.2.0"
+
+## scopes/main Follow a project prelude
+Will the caller’s local square function change the library result?
+The project prelude opens a flat and a nested API. Both implementations retain the square function in the metrics module.
+Both answers are 14 even though the local square always returns zero.
+Change the private square in the metrics file into a cube. Both public routes now compute 36.
+> x * x ~~ x * x * x ~~ same = 36 ~~ scopes/metrics.ebo
+
+## scopes/people Separate a hypothesis from a fact
+How many researchers does the directory actually assert?
+Only top-level RDF contributes facts. A public graph and a private graph describe possible updates. The exported function queries its defining resource through self.
+Only Bo matches. The directory still contains two triples.
+Make Ada a researcher in the directory itself. Both people now match the exported query.
+> ada: Reviewer. ~~ ada: Researcher. ~~ 2 rows
+
+## scopes/facets Read one resource three ways
+Can the same file be inspected as data, public names and syntax?
+The caller reads the static graph and invokes a function in the people module. The playground also selects the default graph and inspects the syntax and public API.
+Both queries see one matching person, Bo. The graph-valued suggestions stay outside the two source assertions.
+Change Ada’s class in the defining file. Both calls now return the two researchers.
+> ada: Reviewer. ~~ ada: Researcher. ~~ 2 rows ~~ scopes/people.ebo
+
+## scopes/capabilities Accept a function or a fitted transform
+Can one caller use a regular function and a namespace with a public apply method?
+The contract specifies the argument and return type. The projected transform still captures its private multiplier even when its name is hidden.
+The ordinary function, fitted namespace and projected namespace each return eight.
+Fit a factor of three. Only the two fitted answers change.
+> scale(2) ~~ scale(3) ~~ [8,12,12]
+
+## scopes/laws Check behavior after a type check
+Does a pair of correctly typed functions always recover its input?
+The constant codec has the right members. Trying two inputs exposes a lost value. The second check compares functions with the same forward result but different derivatives.
+Zero round-trips and one fails. Forward agreement alone is insufficient for training.
+Repeat the zero test twice. Both observations pass, even though one would still fail.
+> roundTrips(constant, 1) ~~ roundTrips(constant, 0) ~~ [true,true]
+## paths/people Keep offices paired with cities
+How can two employers and three papers fit in one profile without manufacturing six pairs?
+Follow the employer paths. Project each employer’s own office, and keep the paper list at the person level. Only a proven missing email triggers the default.
+The lab is in Tbilisi and the university is in Paris. Both offices remain distinct and the email reads No email.
+Add an email to Bo’s original record. This time the default stays unused.
+> name "Bo"; employer ~~ name "Bo"; email "bo@example.org"; employer ~~ email = "bo@example.org"
+
+## paths/open Prove a job exists without naming it
+Can a person be employed when no particular employer is listed?
+The OWL restriction establishes an existential. A partial snapshot may still omit an email and the identity of the employer.
+Employed is true. The known employer list is empty, completeness is false and the email default remains unresolved.
+Supply the name of one employer. It appears in the known list. Further employers are still possible.
+> bo: Employed. ~~ bo: Employed { employer lab }. ~~ reported = ["https://example.org/lab"]
+
+## paths/relations Reuse a relationship
+What can you derive from a single relation between organizations?
+Transpose swaps the endpoints. The composition follows two steps and transitive follows one or more. The shape makes these derived paths available as fields.
+The press reaches both the campus and the federation. The original graph contains just two parent facts.
+Replace the second parent with an independent institute. The press still reaches two organizations, with a different final endpoint.
+> campus parent federation. ~~ campus parent institute. ~~ https://example.org/institute
+
+## paths/hierarchy Climb an organization chart
+How many ancestor pairs does a chain of three links produce?
+Compare the direct call, computed selector and derived field. Then inspect the two-step join and the reflexive closure of an isolated node.
+The lab reaches three ancestors. The school reaches two and the university one. The isolated node only reaches itself through closure.
+Connect the federation to a council. Four links in a chain now yield ten distinct pairs.
+> island: Organization. ~~ federation parent council.\n    island: Organization. ~~ 10 rows
+
+## features/strict Keep identical profiles separate
+Do two researchers with equal ages and salaries collapse into one row?
+The row axis uses person identifiers. Fields are aligned by the requested names even when the projection reverses them. The author relation supplies a Boolean matrix.
+Each salary is 5,000. Only the first researcher authored the paper. Inspect whySalary to trace the source.
+Change the first salary and check the selected row by key. Cy’s value stays unchanged.
+> salary 5000 ~~ salary 5160 ~~ row = 5160.0
+
+## features/optional Distinguish zero from missing
+Does an empty salary field carry the same information as an observed zero?
+The optional tensor keeps a bit for every observed cell. Filling missing values affects the numerical table. Complete rows are a separate choice of population.
+Both salaries display zero after filling. The mask identifies Cy’s missing salary. Only Bo remains in the complete subset.
+Try a default of 100. Bo keeps his verified zero while Cy receives the estimate.
+> fill(raw, 0) ~~ fill(raw, 100) ~~ 40.0,100.0
+
+## features/resume Request just one missing cell
+Can the application read an age while it waits for a salary?
+Only age is declared complete. A scalar read works immediately. Asking for the full table pauses the session on the payroll channel.
+Inspect the request for Bo’s salary and allow a reply of 4800. The result contains that number without changing the source graph.
+Ask for income instead. Inspect the field in the next payload before supplying the value.
+> [age, salary]] = researchers::{age, salary} ~~ [age, income]] = researchers::{age, income} ~~ https://example.org/income
+
+## features/columns Define a computed column
+Two different papers each have five citations. How many should a profile show?
+The public citations function maps a private helper over paper identities. Adding the resulting values preserves repeated counts.
+The playground caller returns two papers and ten citations. A distinct set of citation numbers alone would lose one contribution.
+Give the second paper a sixth citation. The paper count stays fixed while the total rises.
+> y citations 5 ~~ y citations 6 ~~ [2,11]
+
+## features/computed Build a table from a module
+Can an imported function become a feature column with its own key?
+Project three public functions from columns. Apply them to each researcher and index the result by the researcher and column identifiers.
+Bo has two papers with ten citations each. The selected total is 20 even though there is only one distinct citation value.
+Increase the first paper’s citation count to 12 and inspect Bo’s updated total.
+> b1 citations 10 ~~ b1 citations 12 ~~ citationTotal = 22.0
+
+## features/gradients Share a category parameter
+Which gradient receives updates from both Bo and Cy?
+Use a fixed category order. The mapping picks one weight per subject and the loss adds every mapped contribution.
+The gradient in order b, a, other is 1, 2, 0. Two subjects used category a.
+Move Di to category a as well. One parameter now receives all three contributions.
+> di category b ~~ di category a ~~ [0.0,3.0,0.0]
+
+## features/edits Refresh a global probability
+Can an edit to Bo change Cy’s probability without changing Cy’s feature?
+Compare a refreshed table with a fresh evaluation. Transpose moves the people onto the last axis for a joint softmax.
+Only Bo’s age changes. His probability rises from about 0.27 to 0.73 while Cy’s falls. Compare distribution with reference.
+Set Bo’s new age to three. With equal inputs the two probabilities are exactly one half.
+> bo age 4 ~~ bo age 3 ~~ [0.5,0.5]
+
+## training/records Differentiate a parameter record
+How do we match a nested weight with its tangent if the field order changes?
+The gradient and directional derivatives follow field names. For a sum of squares the Hessian simply doubles every component of the direction.
+The bias part of the Hessian action is 10,12. The inner weight part is 14,16.
+Change the bias direction to one and two. Its doubled values are two and four.
+> bias: Float64[5, 6] ~~ bias: Float64[1, 2] ~~ "preview":[2.0,4.0]
+
+## training/batched Differentiate across uneven chunks
+How much should one leftover observation count in a mean over five rows?
+The two full chunks contribute two rows each. The last contributes only one. Compare the loss, its gradient and the sensitivity after another update.
+The loss is 0.8. The Hessian action has a bias component of 14 and a weight component of 48.
+Set every target to the initial prediction. Both loss and gradient become zero, while the Hessian action stays the same.
+> 1, 2, 5, 6, 7 ~~ 3, 4, 5, 6, 7 ~~ "bias":0.0,"w":0.0
+
+## training/meta-controller Differentiate through an update
+What changes if we let the controller adapt before measuring it again?
+The tiny caller uses the same example for support and query so you can isolate the inner update. Each state has eight choices and 28 hypotheses.
+The combined loss is about 2.7244. This demonstration checks the computation and cannot measure generalization.
+Turn off the inner step. The loss on these same inputs rises to about 2.8095.
+> innerRate: 0.25 ~~ innerRate: 0 ~~ 2.8095
+
+## training/affine Inspect a four-bit projection
+Can we multiply and differentiate a row without expanding all its codes first?
+Eight packed words hold 64 codes. Every code is multiplied by the same negative scale before adding an offset of two. The low-rank branch starts at zero.
+The output is −112. The derivatives at the first and sixteenth positions are 4 and −11. The last flag confirms a nonzero adapter gradient.
+Increase the offset by one across the entire group. The sum rises by exactly 64 and the first derivative becomes six.
+> offsets = BFloat16[[2]] ~~ offsets = BFloat16[[3]] ~~ [-48.0,6.0,-9.0
+
+## training/resident Train with three replies
+What can change when five predictions share a frozen four-bit projection?
+Start with predictions one through five. For each labels request, allow the same five targets. The browser replays from checkpoints. The native resident host can keep the handle live.
+After three replies the result contains the step number, updated scores and an optimizer checkpoint. Inspect the payload before each reply.
+Ask for just one round of feedback. A single reply will now finish the session.
+> fold(initial, 3, step) ~~ fold(initial, 1, step) ~~ labels
+
+## transformers/qwen3-affine Decode from packed four-bit weights
+Can a Qwen3 block read the packed checkpoint directly?
+Each 64-wide input group uses eight UInt32 words, one scale and one offset. The teaching model has four token IDs, one block and a fresh key/value cache.
+For 0,1,2 the final score for ID 3 is about 0.2945, the largest. These illustrative weights have no learned vocabulary.
+Change the last input ID to 3. The final score for ID 3 rises to about 0.938.
+> "tokens": [0, 1, 2] ~~ "tokens": [0, 1, 3] ~~ 0.93815 ~~ transformers/qwen3-affine.json
+
+## transformers/adapter-feedback Learn from a label
+Which part of an adaptive scorer can change after a person supplies a label?
+The browser caller provides a two-class stand-in for the decoder interface. It calls the actual feedback function with four trainable factors. The native guide uses a full Qwen3 model.
+The first score starts at one. Reply with label 1. Its rival rises to about 0.366 after one step.
+Double the learning rate. With the same label the second score now overtakes the first.
+> p0, 1, 0.5 ~~ p0, 1, 1 ~~ label
+## shop/shipping Quote a delivery
+Does a basket worth exactly 5000 cents qualify for free delivery?
+The private helper uses an inclusive threshold. Only delivery is public. The sample calls that function as a local client.
+The sample costs zero because it sits exactly on the threshold.
+Raise the threshold by a cent. Regular delivery now costs 450 cents.
+> threshold = 5000 ~~ threshold = 5001 ~~ 450
+
+## shop/prelude Publish a checkout API
+How can a caller choose between one short name and a nested API?
+Re-export the delivery function and expose the same declaration under rates. The helper stays private in the shipping file.
+The first quote is 450 cents and the express quote is 950 cents.
+Request regular delivery both ways. Each quote now costs 450 cents.
+> 2500, true ~~ 2500, false ~~ [450,450]
+
+## shop/checkout Price the cart
+Is one more pen enough to qualify for free shipping?
+Open the local prelude and add both line totals. Delivery uses the private threshold from the shipping module.
+The cart costs 4700 cents plus 450 cents for delivery, or 5150 cents in total.
+Add a fourth pen. It costs 400 cents but saves 450 cents on delivery, so the total drops to 5100 cents.
+> quantity: 3 ~~ quantity: 4 ~~ 5100

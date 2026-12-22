@@ -29,10 +29,37 @@ fn query(source: &str, turtle: &str) -> Result<Value, String> {
     )
 }
 
+// Publish the linker's export graph verbatim. Preserve aliases and the separate
+// host root so the reference and completion engine use the same identities.
+fn standard_library() -> Result<Value, String> {
+    use ebo_modules::standard::{Native, REVISION, members};
+    let mut remaining = vec!["std".to_owned(), "host".to_owned()];
+    let mut scopes = serde_json::Map::new();
+    while let Some(scope) = remaining.pop() {
+        if scopes.contains_key(&scope) {
+            continue;
+        }
+        let mut bindings = serde_json::Map::new();
+        for (key, item) in members(&scope).ok_or_else(|| format!("Unknown scope {scope}"))? {
+            let target = match item {
+                Native::Declaration(name) => json!({"name": name}),
+                Native::Namespace(ns) => {
+                    remaining.push(ns.clone());
+                    json!({"scope": ns})
+                }
+            };
+            bindings.insert(key.clone(), target);
+        }
+        scopes.insert(scope, Value::Object(bindings));
+    }
+    Ok(json!({"revision": REVISION, "scopes": scopes}))
+}
+
 fn run(input: &str) -> Result<Value, String> {
     let args: Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
     let source = args["source"].as_str().ok_or("missing program")?;
     match args["mode"].as_str() {
+        Some("standard") => return standard_library(),
         Some("session" | "program" | "checked" | "types") => return program(&args, source),
         Some("skill") => return skill::run(source),
         Some("attention") => {
@@ -110,41 +137,15 @@ fn dataset(source: &str) -> Result<Value, String> {
     }))
 }
 
-fn load(files: &Value, from: &str, path: &str) -> Result<Source, String> {
-    if path.starts_with("https://")
-        && let Some(text) = files[path].as_str()
-    {
-        return Ok(Source::new(path, text));
-    }
-    if path.starts_with('/') || path.contains(':') || path.contains('\\') {
-        return Err(format!(
-            "Only relative project files are available in this browser: {path}"
-        ));
-    }
-    let mut parts: Vec<_> = from.split('/').collect();
-    parts.pop();
-    for part in path.split('/') {
-        match part {
-            "" | "." => (),
-            ".." => {
-                parts.pop().ok_or("Path outside the sample project")?;
-            }
-            other => parts.push(other),
-        }
-    }
-    let key = parts.join("/");
-    let text = files[&key]
-        .as_str()
-        .ok_or_else(|| format!("Missing project file {key}"))?;
-    Ok(Source::new(key, text))
-}
+mod project;
 
 fn program(args: &Value, source: &str) -> Result<Value, String> {
     let files = &args["files"];
     let entry = args["path"].as_str().unwrap_or("scratch.ebo");
-    let program = Program::link(Source::new(entry, source), |from, path| {
-        load(files, from, path)
-    })
+    let program = Program::link(
+        project::configure(files, Source::new(entry, source))?,
+        |from, path| project::module(files, from, path),
+    )
     .map_err(|e| e.to_string())?;
     if args["mode"] == "types" {
         let a = ebo_runtime::static_check::analyze(&program);
@@ -164,7 +165,7 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
             "detail": count(a.deferred.len(), "deferred check")
         }));
     }
-    let mut reader = |from: &str, path: &str| load(files, from, path);
+    let mut reader = |from: &str, path: &str| project::load(files, from, path);
     if args["mode"] == "session" {
         use ebo_runtime::program::session::{Checkpoint, Reply};
         let text = |k: &str| args[k].as_str().ok_or_else(|| format!("Missing {k}"));
@@ -203,12 +204,13 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
     }
     let cached = matches!(
         args["host"].as_str(),
-        Some("gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8")
+        Some("gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8" | "qwen3-affine")
     );
     let mut prompt = None;
     let mut engine = match args["host"].as_str() {
         Some(
-            name @ ("gpt2" | "qwen3" | "gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8"),
+            name @ ("gpt2" | "qwen3" | "gpt2-cached" | "qwen3-cached" | "gpt2-int8" | "qwen3-int8"
+            | "qwen3-affine"),
         ) => {
             let mut inputs = decoder::inputs(files, name)?;
             prompt = inputs.get("tokens").map(results::json_value);

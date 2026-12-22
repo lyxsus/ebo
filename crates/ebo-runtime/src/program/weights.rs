@@ -1,19 +1,27 @@
-//! Symmetric per-output-channel weights. Codes are bit packed using
-//! ebo-binary; axes describe the logical order of those bytes.
+//! Frozen weight handles. The layout is logical, independent of the
+//! storage format. Only explicit decompression needs a full dense layout.
+mod affine;
 use super::{
     Value,
     array::{Array, Layout, Result},
     labeled, session,
 };
 use crate::tensor::Precision;
+use affine::Affine;
+pub use affine::ModelCache;
+pub(super) use affine::Rounding;
 use ebo_binary::{DType, Scalar, Tensor};
 use serde_json::{Value as Json, json};
 use std::rc::Rc;
 
 pub struct Weight {
     codes: Tensor,
-    scales: Array,
+    encoding: Encoding,
     layout: Layout,
+}
+enum Encoding {
+    Symmetric(Array),
+    Affine(Box<Affine>),
 }
 fn range(dtype: DType) -> Result<i128> {
     match dtype.to_string().as_str() {
@@ -82,7 +90,7 @@ impl Weight {
         }
         Ok(Self {
             codes,
-            scales,
+            encoding: Encoding::Symmetric(scales),
             layout,
         })
     }
@@ -102,13 +110,16 @@ impl Weight {
         Self::checked(codes.clone(), scales, layout)
     }
     pub(super) fn unpack(&self) -> Result<Array> {
+        let Encoding::Symmetric(scales) = &self.encoding else {
+            return self.expand_affine();
+        };
         let k = self.layout.shape[1];
         let mut data = Vec::with_capacity(self.codes.len());
         for i in 0..self.codes.len() {
             let Scalar::Int(q) = self.codes.get(i)? else {
                 unreachable!()
             };
-            data.push(q as f64 * self.scales.data[i / k]);
+            data.push(q as f64 * scales.data[i / k]);
         }
         Array::new(self.layout.clone(), data)
     }
@@ -134,7 +145,16 @@ impl Weight {
     pub(super) fn member(&self, name: &str) -> Result<Option<Value>> {
         Ok(Some(match name {
             "codes" => Value::Dense(self.codes.clone()),
-            "scales" => self.scales.value()?,
+            "scales" => match &self.encoding {
+                Encoding::Symmetric(s) => s.value()?,
+                Encoding::Affine(a) => Value::Dense(a.scales.clone()),
+            },
+            "offsets" | "biases" if let Encoding::Affine(a) = &self.encoding => {
+                Value::Dense(a.offsets.clone())
+            }
+            "groupSize" if self.affine() => Value::Integer(64),
+            "storageDtype" => Value::String(self.codes.dtype().to_string()),
+            "dtype" if self.affine() => Value::String("UInt4".into()),
             "axes" => self.axes(),
             "dtype" => Value::String(self.codes.dtype().to_string()),
             "pin" => Value::String(session::digest(&self.wire()?)?),
@@ -142,13 +162,22 @@ impl Weight {
         }))
     }
     pub fn describe(&self) -> Json {
+        if let Encoding::Affine(a) = &self.encoding {
+            return json!({"kind":"quantized","profile":"mlx-affine/1","dtype":"UInt4","storageDtype":"UInt32",
+                "shape":self.layout.shape,"groupSize":64,"packedBytes":self.codes.byte_len(),
+                "scalePrecision":a.scales.dtype().to_string(),"computePrecision":"Float32",
+                "metadataBytes":a.scales.byte_len()+a.offsets.byte_len()});
+        }
         json!({"kind":"quantized","profile":"ebo-symmetric/1","dtype":self.codes.dtype().to_string(),
             "shape":self.layout.shape,"packedBytes":self.codes.bytes().len(),"scalePrecision":format!("{:?}",self.layout.p)})
     }
     pub(super) fn wire(&self) -> Result<Json> {
+        let Encoding::Symmetric(scales) = &self.encoding else {
+            return self.affine_identity();
+        };
         Ok(
             json!({"weight":self.describe(),"codes":self.codes.bytes().base64(),
-            "scales":session::wire(&self.scales.value()?)?,"axes":session::wire(&self.axes())?}),
+            "scales":session::wire(&scales.value()?)?,"axes":session::wire(&self.axes())?}),
         )
     }
 }

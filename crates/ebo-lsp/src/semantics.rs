@@ -190,13 +190,59 @@ impl Session {
         if !file.parse.diagnostics.is_empty() {
             return vec![];
         }
-        let Ok(program) = self.linked(Source::new(uri.as_str(), file.source()), false) else {
-            return vec![];
+        let program = match self.linked(Source::new(uri.as_str(), file.source()), false) {
+            Ok(p) => p,
+            Err(problem) => {
+                let Some(span) = at(file, uri, &problem.site) else {
+                    return vec![];
+                };
+                // An unopened dependency can be described on hover. It is
+                // not a diagnostic against the contents of this buffer.
+                let diagnostic = (problem.code != "M001").then_some(problem.code);
+                return vec![Insight::new(span, problem.to_string(), diagnostic)];
+            }
         };
         let info = static_check::analyze(&program);
         let mut items = Vec::new();
+        if program.module(0).explicit() {
+            let ids = program
+                .bindings()
+                .filter(|(_, b)| b.statement.kind() != Kind::Open)
+                .map(|(id, _)| (program.declaration(id), id))
+                .collect::<std::collections::HashMap<_, _>>();
+            for usage in program
+                .usages()
+                .into_iter()
+                .filter(|u| u.site.module == 0 && !u.declaration)
+            {
+                let [definition] = usage.definitions.as_slice() else {
+                    continue;
+                };
+                let mut detail = if let Some(&id) = ids.get(definition) {
+                    let mut text = program.signature(id);
+                    let doc = program.documentation(id);
+                    if !doc.is_empty() {
+                        write!(text, "\n{doc}").unwrap()
+                    }
+                    text
+                } else if let Some(detail) = program.detail(*definition) {
+                    detail
+                } else {
+                    continue;
+                };
+                if definition.module != 0 {
+                    write!(
+                        detail,
+                        "\n{}",
+                        program.module(definition.module).source.location
+                    )
+                    .unwrap()
+                }
+                items.push(Insight::new(range(file, usage.site.range), detail, None))
+            }
+        }
         for call in &info.host_calls {
-            if call.site.module == 0 {
+            if program.root_module(call.site.module) == 0 {
                 items.push(Insight::new(
                     range(file, call.site.range),
                     format!(
@@ -210,7 +256,7 @@ impl Session {
         }
         for (id, kind) in info.bindings {
             let binding = program.binding(id);
-            if binding.owner == 0 {
+            if program.root_module(binding.owner) == 0 && binding.statement.kind() != Kind::Open {
                 let span = range(file, binding.name.text_range());
                 items.push(Insight::new(
                     span,
@@ -220,7 +266,7 @@ impl Session {
             }
         }
         for (site, diag) in info.diagnostics {
-            if site.module == 0 {
+            if program.root_module(site.module) == 0 {
                 items.push(Insight::new(
                     range(file, site.range),
                     diag.message,
@@ -230,7 +276,7 @@ impl Session {
         }
         if !self.graphs || items.iter().any(|i| i.code.is_some()) {
             for (s, message) in info.deferred {
-                if s.module == 0 {
+                if program.root_module(s.module) == 0 {
                     items.push(Insight::new(
                         range(file, s.range),
                         format!("Deferred · {message}"),
@@ -259,7 +305,8 @@ impl Session {
         match Engine::new(&program, &mut reader).run(None) {
             // Host grants are intentionally absent in this process. A
             // missing scorer is an execution requirement, not a type error.
-            Err(problem) if problem.code == "N004" && !info.host_calls.is_empty() => (),
+            Err(problem)
+                if matches!(problem.code, "N004" | "S002") && !info.host_calls.is_empty() => {}
             Err(problem) => {
                 if let Some(span) = at(file, uri, &problem.site) {
                     let mut hint = Insight::new(span, problem.message, Some(problem.code));
@@ -440,6 +487,60 @@ impl Editor<'_> {
                     ),
                     None,
                 ));
+            }
+            Output::Traversal(path) => {
+                let mut hint = Insight::new(
+                    span,
+                    format!(
+                        "{} · {} endpoints · {} witnesses · {}\n{}",
+                        path.label,
+                        path.keys.len(),
+                        path.witness_count(),
+                        path.status(),
+                        path.view.identity()
+                    ),
+                    None,
+                );
+                let mut remaining = 64;
+                for proofs in path.keys.values().take(8) {
+                    hint = hint.witnesses(self.session, proofs, &mut remaining)
+                }
+                for trace in path.existential.iter().take(8) {
+                    hint = hint.proof(self.session, trace)
+                }
+                self.items.push(hint)
+            }
+            Output::Cells(c) => {
+                let mut counts = std::collections::BTreeMap::new();
+                for (status, _, _) in c.entries() {
+                    *counts.entry(status).or_insert(0) += 1
+                }
+                self.items.push(Insight::new(
+                    span,
+                    format!("Keyed cells {:?} · {counts:?}\n{}", c.shape(), c.snapshot()),
+                    None,
+                ))
+            }
+            Output::Labeled(t) => {
+                let mut detail = format!("{}{:?} · keyed tensor", t.dtype(), t.shape());
+                for (i, axis) in t.axes().iter().enumerate() {
+                    if let Some(axis) = axis {
+                        write!(
+                            detail,
+                            "\nAxis {i} · {} keys at {} · {}",
+                            axis.keys().len(),
+                            axis.snapshot(),
+                            axis.keys()
+                                .iter()
+                                .take(4)
+                                .map(|k| k.text())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                        .unwrap();
+                    }
+                }
+                self.items.push(Insight::new(span, detail, None))
             }
             Output::Dense(t) => {
                 let preview = t.preview(12);

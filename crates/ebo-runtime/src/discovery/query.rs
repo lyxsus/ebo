@@ -61,13 +61,7 @@ pub(crate) fn dependencies(
     if graph.triples().len() > 128 {
         return Err("finite query audit supports at most 128 assertion triples".into());
     }
-    let tracked = View::tracked(
-        data.clone().into(),
-        view.profile,
-        name.clone(),
-        view.complete.clone(),
-    )
-    .map_err(explain)?;
+    let tracked = view.trial(data.clone(), true).map_err(explain)?;
     let rows = tracked.evaluate(plan).map_err(explain)?;
     let proofs = rows
         .keys
@@ -155,13 +149,7 @@ impl Reference {
                 .filter(|t| axes.get(*t).is_none_or(|bit| mask & bit != 0))
                 .cloned();
             let source = Data::new(format!("audit/{mask}"), Dataset::from_triples(triples));
-            let trial = View::new(
-                source.into(),
-                view.profile,
-                name.clone(),
-                view.complete.clone(),
-            )
-            .map_err(explain)?;
+            let trial = view.trial(source, false).map_err(explain)?;
             let result = trial.evaluate(plan).map_err(explain)?;
             witnesses.push(result.keys.get(key).map_or(0, Vec::len));
         }

@@ -1,0 +1,21 @@
+# Make a purchase order for the next service. All prices are in cents.
+...std::prelude.
+Item = (sku: String, onHand: Int, reserved: Int, target: Int, price: Int).
+stock = [
+    (sku: "coffee", onHand: 8, reserved: 3, target: 12, price: 950),
+    (sku: "oat milk", onHand: 9, reserved: 1, target: 6, price: 210),
+    (sku: "tea", onHand: 2, reserved: 2, target: 4, price: 425)
+].
+reorder(item: Item) = {
+    free = item::onHand - item::reserved.
+    units = max(0, item::target - free).
+    (sku: item::sku, units: units, cents: units * item::price)
+}.
+lines = map(reorder, stock).
+total = sum(map(line => line::cents, lines)).
+budget = 9000.
+result = require(
+    budget >= 0,
+    (order: lines, totalCents: total, withinBudget: total <= budget),
+    message: "Budget must be in nonnegative cents"
+).

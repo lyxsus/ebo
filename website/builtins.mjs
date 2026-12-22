@@ -42,11 +42,17 @@ const forms = {
     'data',
     'reasoning/contracts.ebo',
   ],
-  import: [
-    'import(path)',
-    'Link another module by a literal path. Use :: to select an export.',
+  src: [
+    'src::module',
+    'Resolve a sibling relative to this source. Select a public name or bind the namespace.',
     'modules',
-    'names/overview.ebo',
+    'shop/checkout.ebo',
+  ],
+  pub: [
+    'pub name = value.',
+    'Expose a binding to callers. A spread after pub re-exports the names it opens.',
+    'modules',
+    'shop/prelude.ebo',
   ],
   pattern: [
     'pattern(?columns) { conditions }',

@@ -1,0 +1,59 @@
+# The standard library
+
+Every built-in function has at least one import path. Follow a branch below to its exports, or [search by name](#find-an-export). The directory comes from the linker used by this playground.
+
+<!--std-tree-->
+
+## Find an export
+
+Try `gradient`. Both `std::diff` and `std::nn` export it. Each path leads to the same declaration. Select a function to see its signature, copy an import or run its example. Plain labels are types.
+
+<!--std-directory-->
+
+## Bring a name into scope
+
+Use the full path for one call. Give a namespace a shorter name for repeated calls. Use braces to import individual names when the name itself reads well.
+
+```ebo
+{ Int } = std::types.
+{ map, sum } = std::prelude.
+stats = std::math.
+square(x: Int) = x * x.
+total = sum(map(square, [3, 4])).
+result = [total, stats::sqrt(total), std::math::sqrt(total)].
+```
+
+The sum is 25. Both square roots are 5. The two `sqrt` calls resolve to one declaration. `stats` is a local name and the caller can choose a different alias.
+
+## Make a prelude for your team
+
+A prelude is a namespace that collects useful names. `...` opens it. `pub` controls what the next caller can see. Here the team exposes a derivative and a cost function without exporting the cost function’s helper.
+
+```ebo
+tools = {
+    { square } = std::math.
+    pub { gradient } = std::diff.
+    pub cost(x) = square(x - 3).
+}.
+...tools.
+price = cost(5).
+slope = gradient(cost, 5).
+```
+
+The result is 4 for both the price and its slope. Change the input to 2 in both calls. The price becomes 1 and the slope becomes −2. `tools::square` stays private.
+
+Each subject namespace, such as `std::nn`, also has a `prelude` containing its direct declarations. `...std::nn::prelude.` opens those declarations. `...std::nn.` also brings the nested name `prelude` into scope. `std::types` and `std::prelude` have no nested prelude. `std::math::linear` points to `std::tensor`.
+
+## Other roots
+
+| Path | What it selects |
+| --- | --- |
+| `src::metrics` | A sibling of the source that contains the expression |
+| `project::metrics` | A resource relative to the project root |
+| `packages::rules` | A declared package dependency called `rules` |
+| [`host::observe`](#host) | A typed request that still needs a host grant |
+| `self` | The defining resource, even when someone re-exports its function |
+
+`project` also names the RDF projection function. Use `std::rdf::project(p, ?x)` for a pattern `p`, or open `...std::rdf::{project}.` to call `project` directly. The `project` root is reserved, so an explicit local binding named `project` is rejected.
+
+See [imports and exports](modules.html) for a working three-file checkout, [packages](packages.html) for pins and versions, and [the function reference](functions.html) for call signatures.

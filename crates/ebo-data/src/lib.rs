@@ -104,6 +104,32 @@ impl Dataset {
 }
 
 impl Dataset {
+    /// Union of complete datasets. Keep graph names (even empty graphs),
+    /// blank identities and all assertion occurrences.
+    pub fn merge(&self, other: &Self) -> Self {
+        let mut out = self.clone();
+        for (name, graph) in &other.graphs {
+            let target = out.graphs.entry(name.clone()).or_default();
+            for (triple, ranges) in &graph.assertions {
+                target
+                    .assertions
+                    .entry(triple.clone())
+                    .or_default()
+                    .extend_from_slice(ranges);
+            }
+        }
+        out.recount_blanks();
+        out
+    }
+
+    pub fn select(&self, name: &GraphName) -> Option<Self> {
+        let mut out = Self::default();
+        out.graphs
+            .insert(GraphName::DefaultGraph, self.graph(name)?.clone());
+        out.recount_blanks();
+        Some(out)
+    }
+
     /// Retain the identities and source ranges of surviving assertions.
     /// Named graphs require an explicit edit target outside this operation.
     pub fn default_difference(&self, other: &Self) -> Option<Self> {

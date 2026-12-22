@@ -6,6 +6,8 @@ You can start with a record, a question or a calculation. Ebo connects all three
 
 Run [your first query](intro.html). A reader likes two topics. One book covers both. Should it appear twice? You can find out without installing anything or knowing RDF.
 
+Prefer to start with code? [Seven complete programs](programs.html) take a job from inputs to an answer. Try a rental invoice, a repair schedule or a small model you can train in the browser.
+
 ## Choose a route
 
 | I know… | Start here | Then try |
@@ -36,4 +38,4 @@ The same review dataset recurs throughout this route. The independent [data prof
 - **On your machine** the [native tools](install.html) can read your projects, maintain journals, replay certificates and launch explicitly authorized workers.
 - **In the [research chapters](foundations.html)** you’ll meet proposals and small experiments. Each chapter distinguishes implemented behavior from a question still being tested.
 
-For a symbol, try [syntax](syntax.html). For a term, try the [glossary](glossary.html). For the reasoning behind the design, start with [why facts have identities](why-data.html).
+To find an import, browse the [standard library](std.html) or see [how modules export names](modules.html). For a symbol, try [syntax](syntax.html). For a term, try the [glossary](glossary.html). For the reasoning behind the design, start with [why facts have identities](why-data.html).

@@ -1,0 +1,20 @@
+# Settle one bike rental. The rate is for each hour, in cents.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:rental:>.
+
+rental { customer "Zoe"; trip morning, evening; credit 150 }.
+morning { hours 2; rate 350 }.
+evening { hours 2; rate 350 }.
+
+Trip = shape { hours: Int; rate: Int }.
+Rental = shape { customer: String; trip: Cardinality(Trip, 1, 8); credit: Int? }.
+bill = view(Rental, self[::rental]).
+charge(trip) = unique(trip::hours) * unique(trip::rate).
+subtotal = sum(map(charge, bill::trip)).
+credit = otherwise(bill::credit, 0).
+result = (
+    customer: unique(bill::customer),
+    rides: count(bill::trip),
+    dueCents: max(0, subtotal - credit)
+).

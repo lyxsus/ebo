@@ -1,0 +1,20 @@
+...project::prelude.
+:: = <https://atlas.example/>.
+schema = project::knowledge::schema.
+pub breadth(r) = count(r::(schema::subjects)).
+pub workload(r) = r::openReviews.
+pub columns = self::{breadth, workload}.
+# Fit only against complete training rows. Breadth is never imputed.
+pub fit(rows: Path) = {
+    observed: Float64[rows, [::openReviews]] = rows::{openReviews}.
+    learned(rows, observed)
+}.
+learned(rows, checked: Tensor) = {
+    pub missing = max(known(rows::openReviews)).
+    pub loads = checked.
+    pub apply(raw: FeatureCells) = fill(raw, (workload: self::missing)).
+}.
+pub prepare(missing: Int) = {
+    pub defaultWorkload = missing.
+    pub apply(raw: FeatureCells) = fill(raw, (workload: missing)).
+}.

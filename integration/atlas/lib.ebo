@@ -1,0 +1,13 @@
+pub ...project::knowledge::schema::{Person, Paper, Submission}.
+pub ...project::knowledge::eligibility::{eligible, evidence, works}.
+pub ...project::neural::training::{Config, defaults, train}.
+pub ...project::neural::pipeline::{bind, reload}.
+pub research = project::data::research.
+...project::prelude.
+:: = <https://atlas.example/>.
+
+policy = project::knowledge::eligibility.
+pub rankWith(kb, p, model, allowed) = model::rank(subjects(kb, allowed(p))).
+pub rank(kb, p, model) = rankWith(kb, p, model, policy::eligible).
+# Return every maximizer. Presentation order does not break ties.
+pub best(ranking) = ranking::leaders.

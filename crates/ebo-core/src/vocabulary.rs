@@ -16,7 +16,7 @@ fn iri(token: &Token, text: &str) -> Result<Iri> {
 
 /// Concrete IRI vocabularies shared by program and dataset lowering.
 /// Names are resolved locally, without loading modules or dereferencing IRIs.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Vocabularies(pub(crate) BTreeMap<String, Iri>);
 
 impl Vocabularies {

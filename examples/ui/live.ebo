@@ -1,25 +1,27 @@
 # The shortlist and the two model inputs share one snapshot per step.
+...std::rdf::prelude.
+...std::ui::prelude.
 :: = <https://example.org/review/>.
-policy = import("../queries/shortlist.ebo").
-allowed = policy::eligible(q, 2).
+policy = src::"../queries/shortlist.ebo".
+pub allowed = policy::eligible(q, 2).
 features = pattern(?r, ?t) {
     ?w { author ?r; topic ?t }.
 }.
 show(pool, counts) = rankCards(cards(pool, q), counts, [graphs, logic]).
 
-s0 = snapshot(
+pub s0 = snapshot(
     load("../review.ttl"),
     infer: subclass,
     incremental: true,
     complete: [author, employer]
 ).
-s1 = remove(
+pub s1 = remove(
     s0,
     graph {
         b1 topic logic.
     }
 ).
-s2 = remove(
+pub s2 = remove(
     s1,
     graph {
         b1 topic graphs.
@@ -45,8 +47,8 @@ s5 = remove(
 ).
 
 w0 = watch(s0, allowed).
-w1 = advance(w0, s1).
-w2 = advance(w1, s2).
+pub w1 = advance(w0, s1).
+pub w2 = advance(w1, s2).
 w3 = advance(w2, s3).
 w4 = advance(w3, s4).
 w5 = advance(w4, s5).
@@ -60,7 +62,7 @@ f5 = advance(f4, s5).
 
 first = show(w0, f0).
 next = show(w1, f1).
-history = [
+pub history = [
     first,
     next,
     show(w2, f2),

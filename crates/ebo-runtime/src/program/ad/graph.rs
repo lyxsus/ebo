@@ -2,17 +2,28 @@
 //! Derivatives append ordinary nodes so a surrounding derivative can see them.
 use super::super::{
     Value,
-    array::{self, Array, Layout, Product, Result},
+    array::{Array, Layout, Product, Result},
+    weights::Weight,
 };
 use crate::{exact::Op, tensor::Precision};
 use std::{cell::RefCell, rc::Rc};
 
-#[derive(Clone, Default)]
-pub(in crate::program) struct Tape(Rc<RefCell<Arena>>);
-#[derive(Default)]
+#[derive(Clone)]
+pub(in crate::program) struct Tape(Rc<RefCell<Arena>>, super::Kernels);
+impl Default for Tape {
+    fn default() -> Self {
+        Self::new(super::Kernels::default())
+    }
+}
 struct Arena {
+    kernels: super::Kernels,
     cells: usize,
     nodes: Vec<(Array, Rule)>,
+}
+impl Drop for Arena {
+    fn drop(&mut self) {
+        self.kernels.release(self.cells)
+    }
 }
 #[derive(Clone)]
 pub struct Var {
@@ -44,6 +55,10 @@ pub(super) enum Rule {
     Unary(usize, Unary),
     Binary(usize, usize, Op),
     Matmul(usize, usize),
+    Mean(Rc<super::batch::Block>),
+    Partial(Rc<super::batch::Block>),
+    Second(Rc<[usize]>),
+    Affine(usize, Rc<Weight>, bool),
     Stack(Rc<[usize]>),
     Solve(usize, usize, Option<f64>),
 }
@@ -51,7 +66,12 @@ impl Rule {
     pub fn parents(&self) -> Vec<usize> {
         match *self {
             Self::Leaf => vec![],
-            Self::Alias(a) | Self::Unary(a, _) | Self::Route { parent: a, .. } => vec![a],
+            Self::Mean(ref batch) | Self::Partial(ref batch) => batch.inputs.to_vec(),
+            Self::Second(ref ids) => ids.to_vec(),
+            Self::Alias(a)
+            | Self::Affine(a, _, _)
+            | Self::Unary(a, _)
+            | Self::Route { parent: a, .. } => vec![a],
             Self::Stack(ref ids) => ids.to_vec(),
             Self::Binary(a, b, _) | Self::Matmul(a, b) | Self::Solve(a, b, _) => vec![a, b],
         }
@@ -59,6 +79,16 @@ impl Rule {
 }
 
 impl Tape {
+    pub(super) fn new(kernels: super::Kernels) -> Self {
+        Self(
+            Rc::new(RefCell::new(Arena {
+                kernels: kernels.clone(),
+                nodes: vec![],
+                cells: 0,
+            })),
+            kernels,
+        )
+    }
     pub fn get(&self, id: usize) -> Var {
         Var {
             tape: self.clone(),
@@ -68,7 +98,10 @@ impl Tape {
     pub fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
-    fn push(&self, x: Array, rule: Rule) -> Result<Var> {
+    pub(super) fn next(&self) -> usize {
+        self.0.borrow().nodes.len()
+    }
+    pub(super) fn push(&self, x: Array, rule: Rule) -> Result<Var> {
         let mut t = self.0.borrow_mut();
         let extra = match &rule {
             Rule::Route { ids, .. } | Rule::Stack(ids) => ids.len(),
@@ -77,6 +110,7 @@ impl Tape {
         if t.nodes.len() >= 65_536 || t.cells + x.data.len() + extra > 1 << 24 {
             return Err("differentiation tape budget exceeded".into());
         }
+        self.1.reserve(x.data.len() + extra)?;
         t.cells += x.data.len() + extra;
         let id = t.nodes.len();
         t.nodes.push((x, rule));
@@ -292,8 +326,30 @@ impl Var {
         out.axes.pop();
         y.reshape(out)
     }
+    /// Align only the activation. Its route supplies the inverse key
+    /// permutation to the pullback, without copying/reordering the codes.
+    pub(super) fn affine(&self, w: &Rc<Weight>, reverse: bool) -> Result<Self> {
+        let mut l = self.layout();
+        let layout = w.layout();
+        let i = usize::from(!reverse);
+        if l.shape.last() != Some(&layout.shape[i]) || l.p != layout.p {
+            return Err(format!(
+                "affine projection expects Float32 input with last axis {}",
+                layout.shape[i]
+            ));
+        }
+        *l.axes.last_mut().unwrap() = layout.axes[i].clone();
+        let a = self.align(&l)?;
+        let kernels = &self.tape.1;
+        let (y, uploaded, scratch) = w.affine_product(&a.array(), reverse, kernels.metal)?;
+        if uploaded {
+            kernels.upload();
+        }
+        kernels.note(scratch, true);
+        self.tape.push(y, Rule::Affine(a.id, w.clone(), reverse))
+    }
     pub(super) fn matmul(&self, b: &Self, out: Layout) -> Result<Self> {
-        let x = array::multiply(&self.array(), &b.array(), out)?;
+        let x = self.tape.1.matmul(&self.array(), &b.array(), out)?;
         self.tape.push(x, Rule::Matmul(self.id, b.id))
     }
 }

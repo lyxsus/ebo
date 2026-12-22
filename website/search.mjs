@@ -16,7 +16,7 @@ const symbols = {
 }
 const fold = (text) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 export function find(pages, raw) {
-  const spelling = raw.trim().replace(/^([a-zA-Z]\w*)\(\s*\)$/, '$1')
+  const spelling = raw.trim().replace(/^([a-zA-Z]\w*(?:::\w+)*)\(\s*\)$/, '$1')
   const input = fold(spelling)
   if (!input)
     return pages
@@ -28,9 +28,11 @@ export function find(pages, raw) {
   for (const [key, title, sections, shelf] of pages) {
     const page = fold(title)
     let first = true
-    for (const [anchor, heading, s, link] of sections) {
+    for (const [anchor, heading, s, link, aliases] of sections) {
       const h = fold(heading),
         body = fold(s)
+      const exact = aliases?.includes(spelling)
+      const qualified = aliases && q.includes('::') && aliases.map(fold)
       let score = first ? 1 : 0
       for (const w of terms) {
         const rank =
@@ -42,9 +44,11 @@ export function find(pages, raw) {
                 ? 32
                 : page.includes(w)
                   ? 22
-                  : body.includes(w)
-                    ? 6
-                    : 0
+                  : qualified && qualified.some((path) => path.startsWith(w))
+                    ? 30
+                    : body.includes(w)
+                      ? 6
+                      : 0
         if (!rank) {
           score = -1
           break
@@ -58,6 +62,8 @@ export function find(pages, raw) {
         // Float32(n) and float32(xs) have different inputs and results.
         // Keep forgiving matches, but respect an exact spelling first.
         if (heading === spelling) score += 12
+        if (exact) score += 175
+        else if (qualified && qualified.includes(q)) score += 150
         if (h.startsWith(q + '(')) score += 40
         const start = Math.max(0, index - 30)
         const context =

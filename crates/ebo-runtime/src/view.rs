@@ -90,6 +90,53 @@ impl Data {
             })
     }
 
+    /// Dataset union retains the named graph catalogue and per-source evidence.
+    pub fn merge_dataset(&self, other: &Data) -> Self {
+        let mut origins = Origins::new();
+        for data in [self, other] {
+            let source = Rc::from(data.source.as_str());
+            for (name, graph) in data.dataset.graphs() {
+                let target = origins.entry(name.clone()).or_default();
+                for t in graph.triples() {
+                    let all = target.entry(t.clone()).or_default();
+                    for origin in data.origins(name, graph, t, &source) {
+                        if !all.iter().any(|old| {
+                            old.source == origin.source
+                                && old.ranges == origin.ranges
+                                && old.events == origin.events
+                        }) {
+                            all.push(origin)
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            source: format!("({} + {})", self.source, other.source),
+            dataset: self.dataset.merge(&other.dataset),
+            original: None,
+            events: Rc::default(),
+            origins: Rc::new(origins),
+        }
+    }
+
+    pub fn select_graph(&self, name: &GraphName) -> Option<Self> {
+        let dataset = self.dataset.select(name)?;
+        let source = Rc::from(self.source.as_str());
+        let g = self.dataset.graph(name)?;
+        let origins = g
+            .triples()
+            .map(|t| (t.clone(), self.origins(name, g, t, &source)))
+            .collect();
+        Some(Self {
+            source: format!("{} graph {name}", self.source),
+            dataset,
+            original: None,
+            events: Rc::default(),
+            origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
+        })
+    }
+
     /// Set union keeps a shared blank node shared. Independently loaded
     /// blank nodes already carry distinct identities.
     pub fn union(&self, other: &Data) -> Result<Self, String> {
@@ -209,6 +256,11 @@ pub struct View {
     pub profile: Regime,
     pub name: GraphName,
     pub complete: BTreeSet<Iri>,
+    /// Subject-local coverage of direct outgoing edges only. It cannot
+    /// close the inverse image, an arbitrary join or an anti-join.
+    pub scoped: BTreeSet<(Iri, Iri)>,
+    /// An explicit, revision-relative closed path observation.
+    pub paths_closed: bool,
     pub(crate) graph: Graph,
     identity: Rc<str>,
     arena: Rc<Arena>,
@@ -245,7 +297,7 @@ impl View {
     }
 
     pub fn revise(&self, data: Rc<Data>) -> Result<Self, Fault> {
-        let view = Self::build(
+        let mut view = Self::build(
             data,
             self.profile,
             self.name.clone(),
@@ -253,6 +305,8 @@ impl View {
             self.supports().is_some(),
             Some(&self.arena),
         )?;
+        view.paths_closed = self.paths_closed;
+        view.scoped = self.scoped.clone();
         if self.is_canonical() {
             view.canonicalize()
         } else {
@@ -300,6 +354,8 @@ impl View {
             profile,
             name,
             complete,
+            scoped: BTreeSet::new(),
+            paths_closed: false,
             graph,
             identity,
             arena: Rc::new(arena),
@@ -312,6 +368,61 @@ impl View {
         self.identity.clone()
     }
 
+    pub fn coverage(&self) -> serde_json::Value {
+        serde_json::json!({"graph":self.name.to_string(),"profile":self.profile.name(),
+            "canonical": self.is_canonical(), "all": self.paths_closed,
+            "complete":self.complete.iter().map(|p|p.as_str()).collect::<Vec<_>>(),
+            "scoped": self.scoped.iter().map(|(s,p)|[s.as_str(),p.as_str()]).collect::<Vec<_>>()})
+    }
+    /// Existing plan and scorer pins use a list of predicates. Preserve their
+    /// bytes for that case and commit to all additional claims when present.
+    pub(crate) fn coverage_key(&self) -> serde_json::Value {
+        if self.scoped.is_empty() && !self.paths_closed {
+            serde_json::json!(self.complete.iter().map(|p| p.as_str()).collect::<Vec<_>>())
+        } else {
+            self.coverage()
+        }
+    }
+
+    /// A counterfactual changes the selected assertions, never the observation
+    /// contract. The selected source graph is materialized as the trial default.
+    pub(crate) fn trial(&self, data: Data, tracked: bool) -> Result<View, Fault> {
+        let mut view = Self::build(
+            data.into(),
+            self.profile,
+            GraphName::DefaultGraph,
+            self.complete.clone(),
+            tracked,
+            None,
+        )?;
+        view.paths_closed = self.paths_closed;
+        view.scoped = self.scoped.clone();
+        Ok(view)
+    }
+
+    pub(crate) fn changed_coverage(&self, other: &View) -> bool {
+        self.paths_closed != other.paths_closed
+            || self.complete != other.complete
+            || self.scoped != other.scoped
+    }
+
+    pub(crate) fn rebuilt(&self, track: bool) -> Result<View, Fault> {
+        let mut fresh = Self::build(
+            self.data.clone(),
+            self.profile,
+            self.name.clone(),
+            self.complete.clone(),
+            track,
+            None,
+        )?;
+        fresh.paths_closed = self.paths_closed;
+        fresh.scoped = self.scoped.clone();
+        if self.is_canonical() {
+            fresh.canonicalize()
+        } else {
+            Ok(fresh)
+        }
+    }
     pub fn identity(&self) -> &str {
         &self.identity
     }
@@ -378,6 +489,8 @@ impl View {
             profile: self.profile,
             name: self.name.clone(),
             complete: self.complete.clone(),
+            scoped: self.scoped.clone(),
+            paths_closed: self.paths_closed,
             graph,
             arena: self.arena.clone(),
             watch_delta: Default::default(),
@@ -474,8 +587,17 @@ impl View {
             Operation::Combine(op, left, right) => {
                 let l = inner(left)?;
                 let r = inner(right)?;
-                l.combine_with(*op, &r, &right.label, Some(&self.complete))
-                    .map_err(|e| Fault::new("P001", e))?
+                l.combine_with(
+                    *op,
+                    &r,
+                    &right.label,
+                    Some(if self.paths_closed {
+                        &r.predicates
+                    } else {
+                        &self.complete
+                    }),
+                )
+                .map_err(|e| Fault::new("P001", e))?
             }
             Operation::AtLeast {
                 input,

@@ -60,7 +60,7 @@ pub(super) fn indices(v: &Value) -> Checked<Vec<usize>> {
     }
 }
 
-fn scalar(v: &Value) -> Checked<Scalar> {
+pub(super) fn scalar(v: &Value) -> Checked<Scalar> {
     match v {
         Value::Bool(b) => Ok(Scalar::Bool(*b)),
         Value::Integer(n) => Ok(Scalar::Int((*n).into())),
@@ -83,11 +83,14 @@ fn scalar(v: &Value) -> Checked<Scalar> {
 }
 
 pub(super) fn extract(t: &Tensor, i: usize) -> Checked<Value> {
-    Ok(match t.get(i)? {
+    scalar_value(t.dtype(), t.get(i)?)
+}
+pub(super) fn scalar_value(dtype: DType, value: Scalar) -> Checked<Value> {
+    Ok(match value {
         Scalar::Bool(b) => Value::Bool(b),
         Scalar::Int(n) => Value::from_atom(Atom::Num(exact::integer(n))),
         Scalar::Float(v) => {
-            let p = if t.dtype().bits() == 64 {
+            let p = if dtype.bits() == 64 {
                 Precision::Float64
             } else {
                 Precision::Float32
@@ -185,6 +188,7 @@ fn to_list(t: &Tensor) -> Checked<Value> {
 pub(super) fn gather(x: &Value, route: &Value, axis: usize) -> Checked<Value> {
     let ids = indices(route)?;
     match x {
+        Value::Quantized(q) if axis == 0 => q.gather(&ids),
         Value::Dense(t) => {
             let n = t.shape().get(axis).ok_or("gather axis out of bounds")?;
             if t.len() / (*n).max(1) > LIMIT / ids.len().max(1) && !ids.is_empty() {
@@ -223,6 +227,9 @@ pub(super) fn index(x: &Value, key: &Value) -> Checked<Value> {
     if let Value::Tracked(v) = x {
         return super::ad::index(v, key);
     }
+    if let Value::Mapped(axis, values) = x {
+        return Ok(values[super::labeled::slot(axis, key)?].clone());
+    }
     if let Value::Labeled(t) = x {
         return t.index(key);
     }
@@ -241,7 +248,7 @@ pub(super) fn index(x: &Value, key: &Value) -> Checked<Value> {
     }
     let i = integer(key)?;
     match x {
-        Value::List(xs) => xs
+        Value::List(xs) | Value::Tuple(xs) => xs
             .get(i)
             .cloned()
             .ok_or_else(|| format!("list index {i} out of bounds")),
@@ -298,6 +305,15 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         return apply(name, &[Value::Dense(t.positional()?)]);
     }
     match (name, args) {
+        ("shapeOf", [Value::Cells(t)]) => Ok(Value::List(
+            t.shape()
+                .iter()
+                .map(|n| Value::Integer(*n as i64))
+                .collect(),
+        )),
+        ("dtype", [Value::Cells(t)]) => Ok(Value::String(
+            t.dtype().ok_or("untyped feature cells")?.to_string(),
+        )),
         ("base64", [Value::String(s)]) => Bytes::from_base64(s).map(Value::Bytes),
         ("hex", [Value::String(s)]) => Bytes::from_hex(s).map(Value::Bytes),
         ("toHex", [Value::Bytes(b)]) => Ok(Value::String(b.hex())),
@@ -339,26 +355,23 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
 impl Engine<'_> {
     pub(super) fn dtype_head(&self, env: &Env, node: &Node) -> Option<DType> {
         let head = node.first_child()?;
-        if node.kind() != Kind::Index || head.kind() != Kind::Reference {
+        if node.kind() != Kind::Index {
             return None;
         }
-        let token = head.first_token()?;
-        if token.kind() != Kind::Name
-            || env.locals.contains_key(token.text())
-            || self
-                .program
-                .module(self.module_of(env.instance))
-                .locals
-                .contains_key(token.text())
-        {
-            return None;
-        }
-        token.text().parse().ok()
+        self.native_name(env, &head)?.parse().ok()
     }
 
     pub(super) fn index_expr(&mut self, env: &Env, node: &Node) -> Result<Value> {
         let mut args = node.children();
         let head = args.next().unwrap();
+        if super::features::optional(node) {
+            return Err(self.error(
+                env,
+                node,
+                "T001",
+                "optional cells are a tensor contract, not an indexing operation",
+            ));
+        }
         if let Some(dtype) = self.dtype_head(env, node) {
             let elements = args
                 .map(|arg| self.eval(env, &arg))
@@ -368,8 +381,21 @@ impl Engine<'_> {
                 .map_err(|e| self.error(env, node, "B001", e));
         }
         let mut value = self.eval(env, &head)?;
+        if let Value::Cells(c) = &value {
+            let keys = args
+                .map(|k| self.eval(env, &k))
+                .collect::<Result<Vec<_>>>()?;
+            return c.index(&keys).map_err(|e| self.error(env, node, "F001", e));
+        }
         for arg in args {
             let key = self.eval(env, &arg)?;
+            if matches!(value, Value::Snapshot(_) | Value::Module(_))
+                || (matches!(value, Value::Graph(_))
+                    && matches!(key, Value::Iri(_) | Value::Term(_)))
+            {
+                value = self.bind_subject(env, &arg, value, key)?;
+                continue;
+            }
             value = index(&value, &key).map_err(|e| self.error(env, &arg, "B001", e))?;
         }
         Ok(value)
@@ -385,6 +411,10 @@ impl Engine<'_> {
         let Some(dtype) = self.dtype_head(env, target) else {
             return Ok(false);
         };
+        if let Some(checked) = self.feature_contract(env, target, dtype, value)? {
+            *value = checked;
+            return Ok(true);
+        }
         let dims = target
             .children()
             .skip(1)

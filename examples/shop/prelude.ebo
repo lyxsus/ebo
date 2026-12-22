@@ -1,0 +1,5 @@
+# The checkout team can open this one namespace.
+pub { map, sum } = std::prelude.
+pub { delivery } = src::shipping.
+pub rates = src::shipping::{delivery}.
+sample = [delivery(2500, false), rates::delivery(2500, true)].

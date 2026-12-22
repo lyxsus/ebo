@@ -1,0 +1,16 @@
+...std::rdf::prelude.
+...std::relations::{transpose, transitive, closure}.
+:: = <https://example.org/>.
+
+pub parentEdge = edge(::parent).
+pub child = transpose(parentEdge).
+pub grandparent = parentEdge @ parentEdge.
+pub ancestor = transitive(parentEdge).
+pub descendant = transpose(ancestor).
+pub ancestorOrSelf = closure(parentEdge).
+
+pub Organization = shape {
+    parent: Organization*;
+    children: Organization* = child;
+    ancestors: Organization* = ancestor
+}.

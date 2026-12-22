@@ -75,7 +75,30 @@ fn edge(y: &Var, rule: &Rule, index: usize, g: &Var, mode: Mode) -> Result<Var> 
     let get = |id| y.tape.get(id);
     let reverse = matches!(mode, Mode::Reverse);
     match rule {
-        Rule::Leaf => unreachable!(),
+        Rule::Leaf | Rule::Partial(_) => unreachable!(),
+        Rule::Mean(batch) => {
+            let partial = get(batch.start + index);
+            // Every differentiable tensor operation preserves precision.
+            // A leaf in another precision is disconnected, including
+            // when its zero derivative is returned in a product tree.
+            if partial.layout().p != y.layout().p {
+                if partial.array().data.iter().any(|&v| v != 0.) {
+                    return Err("batchMean cross-precision derivative".into());
+                }
+                return if reverse {
+                    partial.full(0.)
+                } else {
+                    y.full(0.)
+                };
+            }
+            let value = partial.mul(g)?;
+            if reverse {
+                Ok(value)
+            } else {
+                value.total(false)
+            }
+        }
+        Rule::Second(_) => Err("batchMean supports derivatives through order two".into()),
         Rule::Alias(_) => Ok(g.clone()),
         Rule::Route {
             parent,
@@ -116,6 +139,7 @@ fn edge(y: &Var, rule: &Rule, index: usize, g: &Var, mode: Mode) -> Result<Var> 
                 a.solve(&g.product(y)?, *cutoff)?.unary(Unary::Neg)
             }
         }
+        Rule::Affine(_, w, adjoint) => g.affine(w, *adjoint ^ reverse),
         Rule::Matmul(a, b) => {
             let (a, b) = (get(*a), get(*b));
             match (reverse, index) {
@@ -137,6 +161,7 @@ impl Tape {
         y: &[Var],
         seeds: &[Var],
         mode: Mode,
+        engine: &mut super::Engine,
     ) -> Result<Vec<Var>> {
         // Later nodes can be seeds or other rows of a Jacobian.
         // Traverse only the graph that could contribute to these roots.
@@ -149,17 +174,41 @@ impl Tape {
         for v in y {
             needed[v.id] = true
         }
+        // Partial leaves of one chunked reduction are contiguous and
+        // share their parents. Scan those parents once per block rather
+        // than constructing a dense parameters-by-parameters edge list.
+        let mut previous = None;
         for i in (0..n).rev() {
             if needed[i] && !input[i] {
-                for p in self.get(i).rule().parents() {
+                let rule = self.get(i).rule();
+                if let Rule::Partial(b) = &rule
+                    && previous.replace(b.start) == Some(b.start)
+                {
+                    continue;
+                }
+                for p in rule.parents() {
                     needed[p] = true
                 }
             }
         }
         let mut active = input.clone();
+        let mut last = None;
         for i in 0..n {
             if needed[i] && !input[i] {
-                active[i] = self.get(i).rule().parents().iter().any(|&j| active[j])
+                let rule = self.get(i).rule();
+                active[i] = if let Rule::Partial(b) = &rule {
+                    if let Some((start, value)) = last
+                        && start == b.start
+                    {
+                        value
+                    } else {
+                        let value = b.inputs.iter().any(|&j| active[j]);
+                        last = Some((b.start, value));
+                        value
+                    }
+                } else {
+                    rule.parents().iter().any(|&j| active[j])
+                }
             }
         }
         let (source, target) = match mode {
@@ -177,6 +226,7 @@ impl Tape {
             seed.layout().check_identity_axes(&v.layout())?;
             accumulate(&mut d[v.id], seed.align(&v.layout())?)?;
         }
+        let mut visited = None;
         for k in 0..n {
             let i = match mode {
                 Mode::Forward => k,
@@ -187,6 +237,31 @@ impl Tape {
             }
             let z = self.get(i);
             let rule = z.rule();
+            if let Rule::Partial(block) = &rule {
+                // All sibling partials are adjacent. Every source seed is
+                // therefore available before the first sibling is visited.
+                if visited.replace(block.start) != Some(block.start) {
+                    let source = |j: usize| match mode {
+                        Mode::Forward => block.inputs[j],
+                        Mode::Reverse => block.start + j,
+                    };
+                    if (0..block.inputs.len())
+                        .any(|j| d.get(source(j)).is_some_and(Option::is_some))
+                    {
+                        let result = block.action(engine, self, mode, &d)?;
+                        for (j, value) in result.into_iter().enumerate() {
+                            let target = match mode {
+                                Mode::Forward => block.start + j,
+                                Mode::Reverse => block.inputs[j],
+                            };
+                            if target < n && needed[target] && active[target] {
+                                accumulate(&mut d[target], value)?;
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             for (index, p) in rule.parents().into_iter().enumerate() {
                 if !active[p] {
                     continue;

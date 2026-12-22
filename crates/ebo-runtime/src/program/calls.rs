@@ -18,6 +18,18 @@ pub(crate) fn builtin_signature(
     positional: usize,
 ) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "keyedScores" => (3, &["context"]),
+        "edge" => (1, &["source", "target"]),
+        "transitive" | "closure" => (1, &["carrier"]),
+        "view" => (2, &["denied", "unavailable"]),
+        "known" | "complete" | "unique" => (1, &[]),
+        "exists" if positional == 1 => (1, &[]),
+        "otherwise" | "subjects" => (2, &[]),
+        "Cardinality" => (3, &[]),
+        "exports" | "syntax" => (1, &[]),
+        "dataset" => (positional.max(1), &[]),
+        "selectGraph" if positional == 2 => (2, &[]),
+        "selectGraph" => (1, &[]),
         "observe" if positional == 1 => (1, &[]),
         "observe" if positional == 3 => (3, &[]),
         "observe" => (2, &[]),
@@ -40,7 +52,8 @@ pub(crate) fn builtin_signature(
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
         _ => {
-            return super::ad::adapter::signature(name)
+            return super::features::signature(name)
+                .or_else(|| super::ad::adapter::signature(name))
                 .or_else(|| super::training::signature(name, positional))
                 .or_else(|| super::ad::signature(name, positional))
                 .or_else(|| super::linalg::signature(name, positional))
@@ -108,6 +121,9 @@ impl Engine<'_> {
         {
             return Err(problem);
         }
+        if entry.explicit() {
+            return Ok(());
+        }
         for root in entry.statements.iter().cloned().chain(
             self.program
                 .bindings()
@@ -160,10 +176,19 @@ impl Engine<'_> {
     }
 
     pub(super) fn call(&mut self, env: &Env, node: &Node) -> Result<Value> {
-        let (head, args) = self.arguments(env, node)?;
+        let mut expanded;
+        let (env, head, args) = if node.children().any(|n| n.kind() == Kind::Spread) {
+            expanded = env.clone();
+            let (head, args) = self.unpack(&mut expanded, node)?;
+            (&expanded, head, args)
+        } else {
+            let (head, args) = self.arguments(env, node)?;
+            (env, head, args)
+        };
         let token = head.first_token().unwrap();
         let name = token.text();
-        if head.kind() == Kind::Reference
+        if !self.program.module(self.module_of(env.instance)).explicit()
+            && head.kind() == Kind::Reference
             && token.kind() == Kind::Name
             && !env.locals.contains_key(name)
             && !self
@@ -172,19 +197,25 @@ impl Engine<'_> {
                 .locals
                 .contains_key(name)
         {
-            self.check_builtin(env, node, name, &args)?;
-            // Native operators own their inputs. Tracing why(solve(...))
-            // must not turn closed domain endpoints into symbolic terms.
-            let saved = self.demand;
-            if saved == super::Demand::Trace && !matches!(name, "if" | "at" | "max" | "signbit") {
-                self.demand = super::Demand::Value;
-            }
-            let value = self.builtin(env, node, name, &args);
-            self.demand = saved;
-            return value;
+            return self.native_call(env, node, name, &args);
         }
         let target = self.eval(env, &head)?;
         self.invoke(env, node, target, &args, None)
+    }
+
+    fn native_call(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        self.check_builtin(env, node, name, args)?;
+        // Native operators own their inputs. Tracing why(solve(...))
+        // must not turn closed domain endpoints into symbolic terms.
+        let saved = self.demand;
+        if saved == super::Demand::Trace
+            && !matches!(name, "if" | "require" | "at" | "max" | "signbit")
+        {
+            self.demand = super::Demand::Value;
+        }
+        let value = self.builtin(env, node, name, args);
+        self.demand = saved;
+        value
     }
 
     // A partial application owns its defining instance and the earlier
@@ -197,7 +228,40 @@ impl Engine<'_> {
         args: &Args,
         ready: Option<Vec<Value>>,
     ) -> Result<Value> {
+        let target = self.call_target(env, node, target)?;
         let (mut frame, id, group) = match target {
+            relation @ (Value::Relationship(_) | Value::Pattern(_)) => {
+                let r = self.relationship(env, node, relation)?;
+                let input = if let Some(mut values) = ready {
+                    if values.len() != 1 {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "G001",
+                            "a relationship accepts one graph-bound argument",
+                        ));
+                    }
+                    values.remove(0)
+                } else {
+                    self.signature(env, node, args, 1, &[])?;
+                    self.eval(env, &args.positional[0])?
+                };
+                return self.apply_relation(env, node, &r, input);
+            }
+            Value::Native(ebo_modules::standard::Native::Declaration(name)) => {
+                if let Some(values) = ready {
+                    let mut frame = env.clone();
+                    frame.slots = values;
+                    let args = Args {
+                        positional: (0..frame.slots.len())
+                            .map(ebo_syntax::argument_slot)
+                            .collect(),
+                        named: BTreeMap::new(),
+                    };
+                    return self.native_call(&frame, node, &name, &args);
+                }
+                return self.native_call(env, node, &name, args);
+            }
             Value::Function(instance, id) => (
                 Env {
                     instance,
@@ -244,8 +308,39 @@ impl Engine<'_> {
             .filter(|n| n.kind() == Kind::Parameters)
             .skip(group);
         let params = groups.next().unwrap();
-        self.signature(env, node, args, params.children().count(), &[])?;
-        for (i, (param, arg)) in params.children().zip(&args.positional).enumerate() {
+        let args_by_name;
+        let ordered = if args.named.is_empty() {
+            self.signature(env, node, args, params.children().count(), &[])?;
+            &args.positional
+        } else {
+            let mut named = args.named.clone();
+            let mut ordered = args.positional.clone();
+            if ordered.len() > params.children().count() {
+                return Err(self.error(env, node, "P001", "too many positional arguments"));
+            }
+            for param in params.children().skip(ordered.len()) {
+                let token = param.first_token().unwrap();
+                ordered.push(named.remove(token.text()).ok_or_else(|| {
+                    self.error(
+                        env,
+                        node,
+                        "P001",
+                        format!("missing argument {}", token.text()),
+                    )
+                })?);
+            }
+            if let Some((name, site)) = named.first_key_value() {
+                return Err(self.error(
+                    env,
+                    site,
+                    "P001",
+                    format!("unknown or duplicate argument {name}"),
+                ));
+            }
+            args_by_name = ordered;
+            &args_by_name
+        };
+        for (i, (param, arg)) in params.children().zip(ordered).enumerate() {
             let token = param.first_token().unwrap();
             let annotation = param.first_child();
             let mut value = match &ready {
@@ -313,6 +408,28 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if matches!(
+            name,
+            "view"
+                | "edge"
+                | "subjects"
+                | "transitive"
+                | "closure"
+                | "known"
+                | "complete"
+                | "unique"
+                | "otherwise"
+                | "Cardinality"
+        ) || (name == "exists" && args.positional.len() == 1)
+        {
+            return self.traversal_builtin(env, node, name, args);
+        }
+        if name == "keyedScores" {
+            return self.keyed_scores(env, node, args);
+        }
+        if super::features::signature(name).is_some() {
+            return self.feature_builtin(env, node, name, args);
+        }
         if super::ad::adapter::signature(name).is_some() {
             return self.adapter_builtin(env, node, name, args);
         }
@@ -333,6 +450,9 @@ impl Engine<'_> {
         }
         if super::labeled::signature(name).is_some() {
             return self.labeled_builtin(env, node, name, args);
+        }
+        if matches!(name, "dataset" | "exports" | "syntax" | "selectGraph") {
+            return self.facet(env, node, name, args);
         }
         if name == "observe" {
             return self.observe(env, node, args);
@@ -380,11 +500,7 @@ impl Engine<'_> {
             .map(|v| self.eval(env, v))
             .collect::<Result<Vec<_>>>()?;
         match (name, values.as_slice()) {
-            ("instantiate", [Value::Module(instance)]) => {
-                let id = self.instances.len();
-                self.instances.push(self.module_of(*instance));
-                Ok(Value::Module(id))
-            }
+            ("instantiate", [Value::Module(instance)]) => Ok(self.instantiate_resource(*instance)),
             ("sameInstance", [Value::Module(a), Value::Module(b)]) => Ok(Value::Bool(a == b)),
             ("isomorphic", [Value::Graph(a), Value::Graph(b)]) => {
                 Ok(Value::Bool(a.dataset.is_isomorphic_to(&b.dataset)))
@@ -446,6 +562,9 @@ impl Engine<'_> {
                     matches!(
                         v,
                         Value::Module(_)
+                            | Value::Projection(..)
+                            | Value::Native(ebo_modules::standard::Native::Namespace(_))
+                            | Value::Record(_)
                             | Value::Vocabulary(_)
                             | Value::Namespace(_)
                             | Value::Single { .. }
@@ -466,5 +585,75 @@ impl Engine<'_> {
             }
             _ => Err(self.error(env, node, "M007", format!("invalid arguments to {name}"))),
         }
+    }
+}
+impl Engine<'_> {
+    /// Evaluate each spread once. Other arguments keep their syntax for lazy
+    /// built-ins, graph selectors and type constructors.
+    fn unpack(&mut self, env: &mut Env, node: &Node) -> Result<(Node, Args)> {
+        let mut children = node.children();
+        let head = children.next().unwrap();
+        let dataset = self.native_name(env, &head).as_deref() == Some("dataset");
+        let mut args = Args {
+            positional: Vec::new(),
+            named: BTreeMap::new(),
+        };
+        for item in children {
+            let mut values = Vec::new();
+            match item.kind() {
+                Kind::Spread => {
+                    let source = self.eval(env, &item.first_child().unwrap())?;
+                    let mut slot = |value| {
+                        let n = ebo_syntax::argument_slot(env.slots.len());
+                        env.slots.push(value);
+                        n
+                    };
+                    match source {
+                        data @ (Value::Graph(_) | Value::Module(_)) if dataset => {
+                            values.push((None, slot(data)))
+                        }
+                        Value::Tuple(vs) => values.extend(vs.into_iter().map(|v| (None, slot(v)))),
+                        Value::Record(fields) => {
+                            values.extend(fields.into_iter().map(|(k, v)| (Some(k), slot(v))))
+                        }
+                        other => {
+                            return Err(self.error(
+                                env,
+                                &item,
+                                "R003",
+                                format!("cannot unpack {} as arguments", other.kind()),
+                            ));
+                        }
+                    }
+                }
+                Kind::NamedArgument => values.push((
+                    Some(item.first_token().unwrap().text().to_owned()),
+                    item.first_child().unwrap(),
+                )),
+                _ => values.push((None, item.clone())),
+            }
+            for (label, value) in values {
+                if let Some(label) = label {
+                    if args.named.insert(label.clone(), value).is_some() {
+                        return Err(self.error(
+                            env,
+                            &item,
+                            "R003",
+                            format!("duplicate argument {label}"),
+                        ));
+                    }
+                } else if args.named.is_empty() {
+                    args.positional.push(value);
+                } else {
+                    return Err(self.error(
+                        env,
+                        &item,
+                        "R003",
+                        "positional arguments must precede labels",
+                    ));
+                }
+            }
+        }
+        Ok((head, args))
     }
 }

@@ -1,5 +1,7 @@
 # Three immutable revisions for the same graph. Each update needs fresh keys.
-batch = import("./device.ebo").
+...std::nn::prelude.
+{ keys, keyed, values } = std::tensor.
+batch = src::"./device.ebo".
 train(previous) = continueTraining(
     previous,
     keyed(keys(updatedScores(previous)), [2, 1, 1, 1]),

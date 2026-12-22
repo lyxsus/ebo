@@ -1,15 +1,16 @@
 # Maintain projected answers, private assignments and distinct works per reviewer.
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-lib = import("./library.ebo").
+lib = src::"./library.ebo".
 works = lib::works(q).
-ctx = snapshot(load("../review.ttl"), infer: subclass, incremental: true).
-once = remove(ctx, graph { b1 topic logic. }).
-twice = remove(once, graph { b1 topic graphs. }).
-before = watch(ctx, works, by: ?r).
-middle = advance(before, once).
-after = advance(middle, twice).
+pub ctx = snapshot(load("../review.ttl"), infer: subclass, incremental: true).
+pub once = remove(ctx, graph { b1 topic logic. }).
+pub twice = remove(once, graph { b1 topic graphs. }).
+pub before = watch(ctx, works, by: ?r).
+pub middle = advance(before, once).
+pub after = advance(middle, twice).
 restored = advance(after, add(twice, graph { b1 { topic logic, graphs }. })).
-history = [before, middle, after, restored].
+pub history = [before, middle, after, restored].
 verified = [verifyWatch(before), verifyWatch(middle), verifyWatch(after), verifyWatch(restored)].
 why(current(middle), r: bo, w: b1).
 # Expect 7, 7, 6, 7 keys and 9, 8, 7, 9 witnesses.

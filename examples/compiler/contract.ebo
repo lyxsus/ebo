@@ -1,6 +1,8 @@
 # Same resolved pattern as a live watch. Hold irrelevant facts fixed.
+...std::rdf::prelude.
+...std::discovery::prelude.
 :: = <https://example.org/review/>.
-lib = import("../queries/library.ebo").
+lib = src::"../queries/library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 works = lib::works(q).
 observed = discoverQuery(ctx, works, [bo, b1], rounds: [1, 2, 8]).

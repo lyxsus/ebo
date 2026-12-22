@@ -1,4 +1,5 @@
 //! Offline host for typed observations. Checkpoints are immutable files.
+mod serve;
 use crate::{host::Host, write_stdout};
 use ebo_modules::Program;
 use ebo_runtime::program::session::{Checkpoint, MAX_BYTES, Reply};
@@ -25,11 +26,13 @@ fn checkpoint(path: &str) -> Result<Checkpoint, String> {
     state.inspect()?;
     Ok(state)
 }
-fn link(path: &str) -> Result<(Host, Program), String> {
+fn link(path: &str, locked: bool) -> Result<(Host, Program), String> {
     let text = String::from_utf8(read(path)?).map_err(|e| e.to_string())?;
-    let (host, entry) = Host::open(path, &text, false)?;
+    let (mut host, mut entry) = Host::open(path, &text, false)?;
+    host.configure(&mut entry, ebo_modules::Profile::Auto, locked)?;
     let program = Program::link(entry, |from, request| host.import(from, request))
         .map_err(|e| e.to_string())?;
+    host.verify_link(&program)?;
     Ok((host, program))
 }
 
@@ -54,21 +57,33 @@ fn emit(state: &Checkpoint, output: Option<&str>) -> Result<bool, String> {
 }
 
 pub fn run(args: Vec<String>) -> Result<bool, String> {
-    match args.as_slice() {
+    let mut args = args.as_slice();
+    let mut locked = false;
+    while let [flag, rest @ ..] = args {
+        if !matches!(flag.as_str(), "--offline" | "--locked") {
+            break;
+        }
+        locked |= flag == "--locked";
+        args = rest;
+    }
+    match args {
+        [cmd, path, target, flags @ ..] if cmd == "serve" => {
+            serve::run(path, target, flags, locked)
+        }
         [cmd, input] if cmd == "inspect" => emit(&checkpoint(input)?, None),
         [cmd, path, input] if cmd == "replay" => {
-            let (host, p) = link(path)?;
+            let (host, p) = link(path, locked)?;
             let state = checkpoint(input)?;
             state.replay(&p, &mut |from, key| host.graph(from, key))?;
             emit(&state, None)
         }
         [cmd, path, target, id, out] if cmd == "start" => {
-            let (host, p) = link(path)?;
+            let (host, p) = link(path, locked)?;
             let state = Checkpoint::start(&p, &mut |from, key| host.graph(from, key), target, id)?;
             emit(&state, Some(out))
         }
         [cmd, path, input, reply, out, flag, channel] if cmd == "resume" && flag == "--permit" => {
-            let (host, p) = link(path)?;
+            let (host, p) = link(path, locked)?;
             let state = checkpoint(input)?;
             let reply: Reply = serde_json::from_slice(&read(reply)?).map_err(|e| e.to_string())?;
             let next = state.resume(&p, &mut |from, key| host.graph(from, key), reply, channel)?;

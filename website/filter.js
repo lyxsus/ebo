@@ -35,3 +35,23 @@ function filterList(list) {
   update()
 }
 document.querySelectorAll('[data-filter]').forEach(filterList)
+for (const button of document.querySelectorAll('[data-import]')) {
+  let timer
+  button.addEventListener('click', async () => {
+    clearTimeout(timer)
+    try {
+      await navigator.clipboard.writeText(button.dataset.import)
+      button.textContent = 'Copied'
+      timer = setTimeout(() => {
+        button.textContent = 'Copy import'
+      }, 2000)
+    } catch {
+      // On insecure origins readers can still select the exact declaration.
+      button.textContent = button.dataset.import
+      const range = document.createRange()
+      range.selectNodeContents(button)
+      window.getSelection().removeAllRanges()
+      window.getSelection().addRange(range)
+    }
+  })
+}

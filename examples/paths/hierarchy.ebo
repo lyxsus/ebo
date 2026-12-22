@@ -1,0 +1,26 @@
+...std::rdf::prelude.
+...src::relations.
+:: = <https://example.org/>.
+knowledge = graph {
+    lab parent school.
+    school parent university.
+    university parent federation.
+    island: Organization.
+}.
+
+lab = view(Organization, knowledge[::lab]).
+viaCall = ancestor(lab).
+viaSelector = lab::(ancestor).
+viaShape = lab::ancestors.
+allPairs = match(knowledge, ancestor).
+isolated = ancestorOrSelf(knowledge[::island]).
+twoSteps = grandparent(lab).
+twoJoins = match(
+    knowledge,
+    pattern(?end) {
+        ::lab parent ?mid.
+        ?mid parent ?end.
+    }
+).
+why(viaShape).
+# Expect six ancestor pairs, three endpoints from the lab and a zero-step path on island.

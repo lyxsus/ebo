@@ -69,8 +69,10 @@ fn all_three_module_cases_match_transitive_reachability() {
 
 #[test]
 fn alias_cycles_can_coexist_with_grounded_and_strict_exports() {
-    let a = include_str!("../../../examples/names/cycle-a.ebo").replace("./cycle-b.ebo", "1");
-    let b = include_str!("../../../examples/names/cycle-b.ebo").replace("./cycle-a.ebo", "0");
+    let a =
+        include_str!("../../../conformance/data/legacy/cycle-a.ebo").replace("./cycle-b.ebo", "1");
+    let b =
+        include_str!("../../../conformance/data/legacy/cycle-b.ebo").replace("./cycle-a.ebo", "0");
     let p = link(&[&a, &b]).unwrap();
     assert_eq!(p.modules().len(), 2);
     assert_eq!(
@@ -128,4 +130,81 @@ fn source_identity_is_independent_of_content_and_cannot_drift() {
     .unwrap();
     assert_eq!(err.code, "M001");
     assert!(err.message.contains("content changed"));
+}
+#[test]
+fn inherited_visibility_is_independent_of_diamond_order_and_editor_buffers() {
+    // Module 3 has no edition or public modifiers. A legacy import sees
+    // implicit exports only when no explicit consumer shares that instance.
+    for imports in [
+        r#"a = import("1"). b = import("2")."#,
+        r#"b = import("2"). a = import("1")."#,
+    ] {
+        let entry = format!("{imports} result = b::api::hidden.");
+        let files = [
+            entry.as_str(),
+            r#"lib = import("3")."#,
+            r#"pub api = import("3")."#,
+            "hidden = 23.",
+        ];
+        let error = link(&files).err().unwrap();
+        assert_eq!(error.code, "M003");
+        assert!(error.message.contains("hidden"));
+        let err = Program::link_with_clients(
+            Source::new("0", &entry),
+            [Source::new("3", files[3])],
+            |_, path| Ok(Source::new(path, files[path.parse::<usize>().unwrap()])),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(err.code, "M003");
+
+        let p = Program::link(Source::new("0", &entry), |_, path| {
+            let s = Source::new(path, files[path.parse::<usize>().unwrap()]);
+            Ok(if path == "3" {
+                s.with_profile(ebo_modules::Profile::Legacy)
+            } else {
+                s
+            })
+        })
+        .unwrap();
+        assert_eq!(p.modules().len(), 4);
+    }
+
+    // The explicit route reaches 2 after its edge to 3 has been read.
+    let graph = link(&[
+        r#"a = import("1"). b = import("4")."#,
+        r#"m = import("2")."#,
+        r#"m = import("3")."#,
+        r#"m = import("2"). helper = 9."#,
+        r#"m = import("5")."#,
+        r#"pub api = import("2")."#,
+    ])
+    .unwrap();
+    for name in ["2", "3"] {
+        let m = graph
+            .modules()
+            .iter()
+            .find(|m| m.source.location == name)
+            .unwrap();
+        assert!(m.explicit());
+        assert_eq!(m.exports().count(), 0);
+    }
+}
+#[test]
+fn references_choose_the_nearest_parameter_or_block_declaration() {
+    let source = "f(read) = { before = read. nested = { read = 7. read }. after = read. nested }.";
+    let graph = link(&[source]).unwrap();
+    let refs = graph.usages();
+    let names: Vec<_> = source.match_indices("read").map(|(i, _)| i).collect();
+    for (index, binding) in [(1, 0), (3, 2), (4, 0)] {
+        let usage = refs
+            .iter()
+            .find(|r| usize::from(r.site.range.start()) == names[index])
+            .unwrap();
+        assert_eq!(usage.definitions.len(), 1, "{usage:?}");
+        assert_eq!(
+            usize::from(usage.definitions[0].range.start()),
+            names[binding]
+        );
+    }
 }

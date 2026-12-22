@@ -40,8 +40,9 @@ Turning off inference instead removes **both** of Bo’s papers. The facts about
 The library below packages the first query as `works(q)`. Read the definition of `enough` first. It requires two **distinct** paper identifiers for each reviewer.
 
 ```ebo
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-lib = import("./queries/library.ebo").
+lib = src::"./queries/library.ebo".
 s = snapshot(load("./review.ttl"),
     infer: subclass, complete: [author, employer]).
 enough = atLeast(lib::works(q), 2, by: ?r, distinct: ?w).

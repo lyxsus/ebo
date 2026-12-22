@@ -40,6 +40,14 @@ impl PartialEq for Bytes {
 impl Eq for Bytes {}
 
 impl Bytes {
+    /// Is this view backed by the very same frozen allocation? This is
+    /// process-local cache identity, never a substitute for a content pin.
+    pub fn shares_storage(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.storage, &other.storage)
+    }
+    pub fn same_region(&self, other: &Self) -> bool {
+        self.range == other.range && self.shares_storage(other)
+    }
     pub fn len(&self) -> usize {
         self.range.len()
     }

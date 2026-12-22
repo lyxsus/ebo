@@ -251,9 +251,16 @@ impl Engine<'_> {
                 }
             }
             "match" | "checkTypes" => {
-                let (Value::Snapshot(view), Value::Pattern(pattern)) =
-                    (self.eval(env, &pos[0])?, self.eval(env, &pos[1])?)
-                else {
+                let view = self.view_arg(env, &pos[0])?;
+                let input = self.eval(env, &pos[1])?;
+                if let Value::Relationship(rel) = &input {
+                    let rows = rel
+                        .evaluate(&view, None)
+                        .map_err(|e| self.error(env, node, "G002", e))?;
+                    self.check_output(env, node, &rows)?;
+                    return Ok(Value::Rows(Rc::new(rows)));
+                }
+                let Value::Pattern(pattern) = input else {
                     return Err(self.error(
                         env,
                         node,
@@ -283,10 +290,19 @@ impl Engine<'_> {
             "why" | "whyNot" => self.explain(env, node, args, name == "whyNot"),
             "map" => {
                 let f = self.eval(env, &pos[0])?;
-                let Value::List(values) = self.eval(env, &pos[1])? else {
-                    return Err(self.error(env, node, "P001", "map requires a list"));
-                };
-                self.mapped(env, node, &f, values).map(Value::List)
+                match self.eval(env, &pos[1])? {
+                    Value::Traversal(path) => self.map_subjects(env, node, &f, &path),
+                    Value::List(values) => self.mapped(env, node, &f, values).map(Value::List),
+                    Value::Mapped(axis, values) => self
+                        .mapped(env, node, &f, (*values).clone())
+                        .map(|v| Value::Mapped(axis, v.into())),
+                    _ => Err(self.error(
+                        env,
+                        node,
+                        "P001",
+                        "map requires a list or graph-bound subjects",
+                    )),
+                }
             }
             "intersectAll" => {
                 let Value::List(values) = self.eval(env, &pos[0])? else {
@@ -329,6 +345,14 @@ impl Engine<'_> {
     pub(super) fn view_arg(&mut self, env: &Env, node: &Node) -> Result<Rc<View>> {
         match self.eval(env, node)? {
             Value::Snapshot(v) => Ok(v),
+            Value::Module(id) => View::new(
+                self.resource_data(id)?,
+                Regime::None,
+                GraphName::DefaultGraph,
+                BTreeSet::new(),
+            )
+            .map(Rc::new)
+            .map_err(|f| self.fault(env, node, f)),
             Value::Graph(d) => View::new(d, Regime::None, GraphName::DefaultGraph, BTreeSet::new())
                 .map(Rc::new)
                 .map_err(|f| self.fault(env, node, f)),
@@ -367,20 +391,54 @@ impl Engine<'_> {
             graph = GraphName::NamedNode(i.as_ref().clone());
         }
         let mut complete = BTreeSet::new();
+        let mut closed = false;
+        let mut scoped = BTreeSet::new();
         if let Some(n) = args.named.get("complete") {
-            let Value::List(values) = self.eval(env, n)? else {
-                return Err(self.error(env, n, "P001", "complete expects a list of predicates"));
+            let values = match self.eval(env, n)? {
+                Value::Bool(b) => {
+                    closed = b;
+                    vec![]
+                }
+                Value::List(values) => values,
+                _ => {
+                    return Err(self.error(
+                        env,
+                        n,
+                        "P001",
+                        "complete expects a Boolean or a list of predicates",
+                    ));
+                }
             };
             for v in values {
-                let Value::Iri(i) = v else {
-                    return Err(self.error(env, n, "P001", "expected a predicate IRI"));
-                };
-                complete.insert(i);
+                match v {
+                    Value::Iri(i) => {
+                        complete.insert(i);
+                    }
+                    Value::Record(mut fields) if fields.len() == 2 => {
+                        let (Some(Value::Iri(s)), Some(Value::Iri(p))) =
+                            (fields.remove("subject"), fields.remove("predicate"))
+                        else {
+                            return Err(self.error(
+                                env,
+                                n,
+                                "P001",
+                                "coverage requires exactly (subject: IRI, predicate: IRI)",
+                            ));
+                        };
+                        scoped.insert((s, p));
+                    }
+                    _ => {
+                        return Err(self.error(
+                            env,
+                            n,
+                            "P001",
+                            "expected a predicate IRI or (subject: IRI, predicate: IRI)",
+                        ));
+                    }
+                }
             }
         }
-        let Value::Graph(data) = self.eval(env, &args.positional[0])? else {
-            return Err(self.error(env, node, "P001", "snapshot requires a graph"));
-        };
+        let data = self.data_arg(env, &args.positional[0])?;
         let incremental = match args.named.get("incremental") {
             None => false,
             Some(n) => match self.eval(env, n)? {
@@ -393,7 +451,11 @@ impl Engine<'_> {
         } else {
             View::new(data, profile, graph, complete)
         }
-        .map(|v| Value::Snapshot(Rc::new(v)))
+        .map(|mut v| {
+            v.paths_closed = closed;
+            v.scoped = scoped;
+            Value::Snapshot(Rc::new(v))
+        })
         .map_err(|e| self.fault(env, node, e))
     }
 
@@ -483,6 +545,13 @@ impl Engine<'_> {
 
     fn explain(&mut self, env: &Env, node: &Node, args: &Args, negative: bool) -> Result<Value> {
         let (subject, reductions) = self.explained(env, &args.positional[0])?;
+        if let Value::Traversal(mut path) = subject {
+            if !args.named.is_empty() {
+                return Err(self.error(env, node, "G001", "why(path) takes no key arguments"));
+            }
+            Rc::make_mut(&mut path).explain = true;
+            return Ok(Value::Traversal(path));
+        }
         let columns = match &subject {
             Value::Watch(w) => w.columns(),
             Value::Rows(rows) => &rows.columns,

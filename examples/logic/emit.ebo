@@ -1,5 +1,7 @@
 # Inspect compiler output with an ordinary query.
-compiler = import("./compiler.ebo").
+...std::logic::prelude.
+{ snapshot, match } = std::prelude.
+compiler = src::"./compiler.ebo".
 c:: = <urn:ebo:code:>.
 a:: = <urn:ebo:syntax:>.
 

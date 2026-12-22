@@ -1,6 +1,7 @@
 # Can one paper cover both topics?
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-lib = import("./library.ebo").
+lib = src::"./library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 onTopic(t) = pattern(?r, ?w) {
     ?w { author ?r; topic $t }.

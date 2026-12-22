@@ -182,14 +182,15 @@ fn literal_inline_and_external_e183_agree_with_every_original_transition() {
         assert_eq!(info["tensors"][name]["bytes"], bytes);
     }
     let tail = &source[source.find("probeSeed =").unwrap()..];
+    let imports = "{ UInt2, UInt3, UInt16 } = std::types. { toList } = std::binary. { concat } = std::prelude. ";
     let external = format!(
-        r#"m=import("./model.safetensors"). states: UInt2[2,4,4]=m::states. orders: UInt3[2,4,4,2]=m::orders. identifiers=m::identifiers. {tail}"#
+        r#"{imports}m=src::"./model.safetensors". states: UInt2[2,4,4]=m::states. orders: UInt3[2,4,4,2]=m::orders. identifiers=m::identifiers. {tail}"#
     );
     assert_eq!(evaluate(&external), expected);
     let inline = ["states", "orders", "identifiers"]
         .map(|n| success(cli(d, &["tensor", "inline", "model.safetensors", n])))
         .join("");
-    assert_eq!(evaluate(&(inline + tail)), expected);
+    assert_eq!(evaluate(&format!("{imports}{inline}{tail}")), expected);
     success(cli(
         d,
         &[
@@ -220,10 +221,17 @@ fn dynamic_tensor_names_are_data_and_cannot_inject_source() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let t = Tensor::new("UInt8".parse().unwrap(), vec![1], vec![42].into()).unwrap();
-    let tensors = ["layer.0.weight", "x = 2. injected", "graph", "normal"]
-        .into_iter()
-        .map(|k| (k.to_string(), t.clone()))
-        .collect();
+    let tensors = [
+        "layer.0.weight",
+        "x = 2. injected",
+        "graph",
+        "normal",
+        "https://example.org/key",
+        "layer::mix",
+    ]
+    .into_iter()
+    .map(|k| (k.to_string(), t.clone()))
+    .collect();
     fs::write(
         d.join("m.safetensors"),
         Archive::encode(&tensors, BTreeMap::new())
@@ -237,6 +245,33 @@ fn dynamic_tensor_names_are_data_and_cannot_inject_source() {
             r#"m = import("m.safetensors"). test = [m::("layer.0.weight")[0],m::("graph")[0],m::normal[0]]."#
         ),
         json!([42, 42, 42])
+    );
+    let explicit = put(
+        d,
+        "typed.ebo",
+        r#"
+        m = src::"./m.safetensors".
+        key = "layer.0.weight".
+        test = [m::"layer.0.weight"[0], m::(key)[0], src::m::"layer.0.weight"[0],
+                m::<https://example.org/key>[0], m::normal[0], m::"x = 2. injected"[0], m::"layer::mix"[0]].
+    "#,
+    );
+    success(invoke(d, &explicit, &["fetch", "--offline"]));
+    assert_eq!(
+        report(
+            d,
+            &explicit,
+            &[
+                "run",
+                "--checked",
+                "--locked",
+                "--offline",
+                "--json",
+                "--select",
+                "test"
+            ]
+        )["values"]["test"],
+        json!([42, 42, 42, 42, 42, 42, 42])
     );
     let p = put(
         d,

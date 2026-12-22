@@ -1,0 +1,47 @@
+:: = <ebo:lock/>.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+pe46da4cdc289bbd6c033a3331d0b72b1c9cc2f67c89f3ea86222d8c6c05c3cd0: Package { name "review-policy"; version "1.2.0"; edition "2027"; entry "lib.ebo"; source "local:vendor/policy"; revision ""; manifest "c7045b619a3b7af0c39c9e1428d307e4cd5712be32bdcf674d5db6a9ffb9c00c" }.
+project: Package { name "atlas"; version "1.4.0"; edition "2027"; entry "main.ebo"; source "workspace"; revision ""; manifest "4e8ebb3113d3c588c2225bc3d926dad2f07920de2634c0d47749a0342de006f6" }.
+binding0: Binding { owner project; alias "policy"; requirement "^1.0"; target pe46da4cdc289bbd6c033a3331d0b72b1c9cc2f67c89f3ea86222d8c6c05c3cd0 }.
+resource0: Resource { location "pe46da4cdc289bbd6c033a3331d0b72b1c9cc2f67c89f3ea86222d8c6c05c3cd0/lib.ebo"; sha256 "f23c1640ef102f538c40cd1bc7c07a3bf7a43e32a5120cc0070cc166eaf8628d" }.
+link0: Link { origin "project/data/history.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link1: Link { origin "project/data/research.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link2: Link { origin "project/knowledge/eligibility.ebo"; request "packages::policy"; destination "pe46da4cdc289bbd6c033a3331d0b72b1c9cc2f67c89f3ea86222d8c6c05c3cd0/lib.ebo"; components "0" }.
+link3: Link { origin "project/knowledge/eligibility.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link4: Link { origin "project/knowledge/schema.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link5: Link { origin "project/lib.ebo"; request "project::data::research"; destination "project/data/research.ebo"; components "2" }.
+link6: Link { origin "project/lib.ebo"; request "project::knowledge::eligibility"; destination "project/knowledge/eligibility.ebo"; components "2" }.
+link7: Link { origin "project/lib.ebo"; request "project::knowledge::schema"; destination "project/knowledge/schema.ebo"; components "2" }.
+link8: Link { origin "project/lib.ebo"; request "project::neural::pipeline"; destination "project/neural/pipeline.ebo"; components "2" }.
+link9: Link { origin "project/lib.ebo"; request "project::neural::training"; destination "project/neural/training.ebo"; components "2" }.
+link10: Link { origin "project/lib.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link11: Link { origin "project/main.ebo"; request "project::data::history"; destination "project/data/history.ebo"; components "2" }.
+link12: Link { origin "project/main.ebo"; request "project::data::research"; destination "project/data/research.ebo"; components "2" }.
+link13: Link { origin "project/main.ebo"; request "project::neural::features"; destination "project/neural/features.ebo"; components "2" }.
+link14: Link { origin "project/main.ebo"; request "project::neural::model"; destination "project/neural/model.ebo"; components "2" }.
+link15: Link { origin "project/main.ebo"; request "project::neural::model::score"; destination "project/neural/model.ebo"; components "2" }.
+link16: Link { origin "project/main.ebo"; request "project::neural::optimizers::adaptive"; destination "project/neural/optimizers.ebo"; components "2" }.
+link17: Link { origin "project/main.ebo"; request "project::neural::pipeline"; destination "project/neural/pipeline.ebo"; components "2" }.
+link18: Link { origin "project/main.ebo"; request "project::neural::pipeline::Predictor"; destination "project/neural/pipeline.ebo"; components "2" }.
+link19: Link { origin "project/main.ebo"; request "project::neural::training"; destination "project/neural/training.ebo"; components "2" }.
+link20: Link { origin "project/main.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link21: Link { origin "project/main.ebo"; request "project::ui::cards"; destination "project/ui/cards.ebo"; components "2" }.
+link22: Link { origin "project/main.ebo"; request "src::lib"; destination "project/lib.ebo"; components "1" }.
+link23: Link { origin "project/neural/features.ebo"; request "project::knowledge::schema"; destination "project/knowledge/schema.ebo"; components "2" }.
+link24: Link { origin "project/neural/features.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link25: Link { origin "project/neural/model.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link26: Link { origin "project/neural/optimizers.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link27: Link { origin "project/neural/optimizers.ebo"; request "src::model"; destination "project/neural/model.ebo"; components "1" }.
+link28: Link { origin "project/neural/pipeline.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link29: Link { origin "project/neural/pipeline.ebo"; request "src::features"; destination "project/neural/features.ebo"; components "1" }.
+link30: Link { origin "project/neural/pipeline.ebo"; request "src::model"; destination "project/neural/model.ebo"; components "1" }.
+link31: Link { origin "project/neural/training.ebo"; request "project::knowledge::eligibility"; destination "project/knowledge/eligibility.ebo"; components "2" }.
+link32: Link { origin "project/neural/training.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.
+link33: Link { origin "project/neural/training.ebo"; request "src::features"; destination "project/neural/features.ebo"; components "1" }.
+link34: Link { origin "project/neural/training.ebo"; request "src::model"; destination "project/neural/model.ebo"; components "1" }.
+link35: Link { origin "project/neural/training.ebo"; request "src::optimizers"; destination "project/neural/optimizers.ebo"; components "1" }.
+link36: Link { origin "project/neural/training.ebo"; request "src::pipeline"; destination "project/neural/pipeline.ebo"; components "1" }.
+link37: Link { origin "project/neural/training.ebo"; request "src::training"; destination "project/neural/training.ebo"; components "1" }.
+link38: Link { origin "project/ui/cards.ebo"; request "project::knowledge::eligibility"; destination "project/knowledge/eligibility.ebo"; components "2" }.
+link39: Link { origin "project/ui/cards.ebo"; request "project::lib"; destination "project/lib.ebo"; components "1" }.
+link40: Link { origin "project/ui/cards.ebo"; request "project::prelude"; destination "project/prelude.ebo"; components "1" }.

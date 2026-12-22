@@ -1,4 +1,9 @@
-# Modules and patterns in M3
+# Modules and patterns
+
+New modules explicitly choose public names and standard library imports.
+Read [packages and preludes](packages.md) for dependencies, [structural
+contracts](structures.md) for module interfaces and [graph paths](paths.md)
+for the meaning of selection on a graph-bound subject.
 
 [Start here](../README.md) · [Example index](../examples/README.md) · [Tests](../conformance/README.md#m3-acceptance)
 
@@ -24,8 +29,9 @@ target/debug/ebo run --select middle examples/queries/what-if.ebo
 ## Link a module
 
 ```text
+...std::rdf::prelude.
 :: = <https://example.org/review/>.
-lib = import("./library.ebo").
+lib = src::library.
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 rows = match(ctx, lib::works(q)).
 why(rows, r: bo, w: b1).
@@ -52,12 +58,13 @@ target/debug/ebo run examples/names/templates.ebo
 target/debug/ebo run --select same::Researcher examples/names/collisions.ebo
 ```
 
-An import takes a literal path. `import "./library.ebo" as lib.` and
-`import {pool, works} from "./library.ebo".` use the same linker as the
-value form. A module exports its top-level value, function, prefix and import
-bindings. The default vocabulary stays local. A bare RDF name expands against
-that default. If a lexical binding has the same spelling, use `::name` for the
-RDF term or `$name` inside a pattern for a captured value.
+`lib = src::library.` finds a sibling resource. Use `lib = src::"./library.ebo".`
+for an exact filename. `{ pool, works } = lib.` binds two names privately.
+`pub { pool, works } = lib.` forwards them. `pub ...lib::{pool, works}.`
+opens and forwards a projection. `pub api = lib::{pool, works}.` keeps
+those names under `api`. In each case, functions still see private helpers
+in their original file. The default vocabulary stays local. Use `::name`
+to select a shadowed RDF term or `$name` to capture a value in a pattern.
 
 | Expression | Lookup |
 | --- | --- |
@@ -84,17 +91,16 @@ target/debug/ebo run --select Fellow examples/names/cycle-a.ebo
 target/debug/ebo run --select Researcher examples/names/cycle-a.ebo
 ```
 
-The linker registers names before following dependencies. A top-level
-`reexport(b).` forwards every exported name of the direct import `b`.
-`reexport(b, "Fellow").` restricts forwarding to one name. Each new
-(module, name, declaration) combination propagates once. A cycle with no
-source cannot invent a declaration. Forwarding affects the export table.
-Use qualified names or a selective import for lexical access inside a file.
+The linker registers names before following dependencies. `pub ...b.`
+opens and forwards every public member. `pub { Fellow } = b.` binds and
+forwards one declaration. An explicit binding takes priority over a spread.
+A cycle with no source cannot invent a declaration.
 
 In [cycle A](../examples/names/cycle-a.ebo) and
 [cycle B](../examples/names/cycle-b.ebo), `Fellow` has a single grounded
-origin and `Researcher` forwards a concrete term. Selecting `openAlias`
-reports M005 with the ungrounded alias trace. Selecting `strict` reports
+origin and `Researcher` forwards a concrete term. Two modules that each
+selectively re-export the other’s undefined alias fail linking with M005.
+Selecting `strict` reports
 M006 with the forced initialization chain. The linker leaves strict expressions
 deferred. A dynamic computation does not participate in positive propagation.
 
@@ -113,13 +119,13 @@ Source labels and printed blank identifiers are local to their scope.
 ## Where sources come from
 
 The CLI resolves imports and loads relative to the declaring source. The
-nearest ancestor `ebo.json` up to the repository boundary defines the trusted
+nearest `package.ebo` defines a package. In legacy projects the nearest ancestor `ebo.json` up to the repository boundary defines the trusted
 project root. Without one the entry file's directory is the root. An empty
 manifest `{}` suffices to share local fixtures across directories. Absolute
 local paths and symlinks escaping the canonical root fail. Use trusted local
 projects. This file policy is not an OS sandbox.
 
-An HTTPS module must have a pin in the project's `imports` map, keyed by
+In a legacy `ebo.json` project an HTTPS module must have a pin in the project's `imports` map, keyed by
 canonical URL. Use the lowercase SHA-256 digest of the exact UTF-8 source
 bytes. The following example pins an empty source file.
 
@@ -136,8 +142,9 @@ bytes. The following example pins an empty source file.
 - By default a pinned URL reads only `.ebo/cache/<digest>.ebo` under
   the project root. The CLI verifies cached bytes on every read. A bad digest
   fails even if networking was authorized.
-- `link --allow-network`, `doc --allow-network` and `run --allow-network`
-  allow fetching a missing pinned module. The CLI accepts HTTPS status 200,
+- Only an unlocked `run --allow-network` can fetch a missing legacy pin.
+  For package locks use `fetch --allow-network`. Linking, documentation,
+  checking and editor requests remain offline. The CLI accepts HTTPS status 200,
   disables redirects and checks the bytes before caching. Every transitive
   remote dependency needs its own pin. Relative paths from HTTPS sources
   resolve as URLs. Remote sources cannot load local graphs.
@@ -158,8 +165,7 @@ slots, including variables omitted from the signature. Each occurrence in a
 join can choose its own private bindings, including two uses of a cached plan.
 A repeated variable inside one body must agree at every occurrence.
 Names captured through `$p` are resolved in the defining environment.
-Functions take a single positional parameter list and can return patterns,
-namespaces or ordinary values.
+Functions can return patterns, namespaces and ordinary values. A returned function keeps its defining environment.
 
 | Operation | Result and evidence |
 | --- | --- |

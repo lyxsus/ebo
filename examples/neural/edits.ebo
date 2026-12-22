@@ -1,6 +1,8 @@
 # Projected answers can stay the same while a model feature changes.
-live = import("../queries/live.ebo").
-math = import("../math/contraction.ebo").
+...std::tensor::prelude.
+...std::prelude.
+live = src::"../queries/live.ebo".
+math = src::"../math/contraction.ebo".
 
 features(g) = lower(g, math::onTopic, math::reviewers, math::topics, Natural).
 watches = [live::before, live::middle, live::after].

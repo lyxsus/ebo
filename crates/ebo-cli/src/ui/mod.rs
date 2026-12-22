@@ -1,5 +1,7 @@
 //! Local terminal adapters. Source programs cannot dispatch effects.
+mod frames;
 mod inspect;
+mod play;
 mod trace;
 use crate::{USAGE, host, results, write_stdout};
 use ebo_runtime::{
@@ -19,9 +21,27 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         ["--html", rest @ ..] => (true, rest),
         all => (false, all),
     };
+    let mut locked = false;
     let out = match words {
         ["inspect", file, graphs @ ..] => inspect::read(file, graphs)?,
-        ["replay", file, export, key @ ..] => replay(file, export, key, html)?,
+        [op @ ("replay" | "play"), arguments @ ..] => {
+            let mut rest = arguments;
+            // Neither UI operation can turn on network access.
+            while let [option @ ("--locked" | "--offline"), tail @ ..] = rest {
+                locked |= *option == "--locked";
+                rest = tail;
+            }
+            let [file, export, key @ ..] = rest else {
+                return Err(USAGE.into());
+            };
+            if *op == "play" && !html {
+                return play::run(file, export, locked, key);
+            }
+            if *op == "play" {
+                return Err(USAGE.into());
+            }
+            replay(file, export, key, html, locked)?
+        }
         ["trace", data, program, binding, script, opts @ ..] => {
             trace::run(data, program, binding, script, opts, html)?
         }
@@ -39,7 +59,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     write_stdout(&format!("{out}\n"))
 }
 
-fn replay(file: &str, export: &str, key: &[&str], html: bool) -> Result<Json> {
+fn replay(file: &str, export: &str, key: &[&str], html: bool, locked: bool) -> Result<Json> {
     let (fixed, live);
     let mut runner = None;
     let (ranker, key) = match key {
@@ -64,42 +84,23 @@ fn replay(file: &str, export: &str, key: &[&str], html: bool) -> Result<Json> {
     if key.iter().any(|v| v.starts_with("--")) {
         return Err(USAGE.into());
     }
-    let Value::List(list) = host::selected_with_ranker(file, export, ranker)? else {
-        return Err("expected a list of watches or card sets".into());
-    };
-    if list.is_empty() {
-        return Err("empty replay".into());
-    }
+    let list = frames::load(file, export, locked, ranker, html)?;
     if let Some(r) = &runner {
         r.check().map_err(explain)?;
     }
     let mut screen = Screen::default();
     let mut frames = Vec::new();
-    for entry in list {
-        let mut info = match &entry {
-            Value::Watch(w) => details(&w.current(), None, Some(w), None, html),
-            Value::Cards(c) => details(&c.rows(), Some(c.scope()), c.watch(), Some(c), html),
-            _ => return Err("expected a watch or card set".into()),
-        };
-        let (frame, fresh) = match entry {
-            Value::Watch(w) => {
-                let base = w.view().identity();
-                let expected = w.verified_rows().map_err(explain)?;
-                (
-                    Render::from_rows(base, &[], &w.current()).map_err(explain)?,
-                    Render::from_rows(base, &[], &expected).map_err(explain)?,
-                )
-            }
-            Value::Cards(c) => (c.render().clone(), c.rebuild_with(ranker).map_err(explain)?),
-            _ => return Err("history items must be watches or card sets".into()),
-        };
-        let changes = screen.update(frame).map_err(explain)?;
+    for frames::Frame {
+        render, mut info, ..
+    } in list
+    {
+        let changes = screen.update(render.clone()).map_err(explain)?;
         if frames.is_empty() && !key.is_empty() {
             let k: Vec<_> = key.iter().map(|s| s.to_string()).collect();
             screen.select(k.clone()).map_err(explain)?;
             screen.focus(k).map_err(explain)?;
         }
-        if screen.render() != Some(&fresh) {
+        if screen.render() != Some(&render) {
             return Err("display differs from a fresh render".into());
         }
         info["display"] = screen.describe();

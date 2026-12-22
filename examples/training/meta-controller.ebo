@@ -1,0 +1,40 @@
+# A differentiable support/query step for a 14 -> hidden -> 1 controller.
+# Each row holds two states, eight records and four masks over 28 hypotheses.
+...std::prelude.
+...std::nn.
+...std::diff.
+
+axes = [0, 1, 2, 3].
+pub score(p, x) = linear(tanh(linear(x, p[0]) + p[1]), p[2]) + p[3].
+likelihood(mass) = -mean(log(relu(mass - 0.000000001) + 0.000000001)).
+
+loss(inputs, rows) = {
+    n = length(rows::x) * 2.
+    z = score(inputs::p, reshape(rows::x, [n * 8, 14])).
+    probabilities = softmax(reshape(z, [n, 8]) @ transpose(inputs::h, 0, 1)).
+    mass = meanLast(reshape(probabilities, [n, 1, 28]) * reshape(rows::y, [n, 4, 28])) * 28.
+    likelihood(mass)
+}.
+
+# Only the four parameter leaves are active. The hypothesis table is shared
+# across all chunks. The direct branch provides a small-batch reference.
+pub step(state, support, query, hypotheses, plan) = {
+    objective(q, rows) = {
+        inputs = (p: q, h: hypotheses).
+        if(
+            plan::direct,
+            loss(inputs, rows),
+            batchMean(loss, inputs, rows, chunkSize: plan::chunkSize)
+        )
+    }.
+    train(q) = objective(q, support).
+    meta(q) = {
+        vg = valueAndGrad(train, q).
+        adapted = map(i => q[i] - plan::innerRate * vg[1][i], axes).
+        (2 * vg[0] + objective(adapted, query)) / 3
+    }.
+    p = state::params.
+    pair = valueAndGrad(meta, p).
+    coupled = map(i => pair[1][i] + plan::decay * p[i], axes).
+    (loss: pair[0], gradients: pair[1], state: adamw(state, coupled))
+}.

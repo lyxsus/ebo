@@ -35,6 +35,10 @@ pub(super) fn device(name: &str) -> Result<Device, String> {
 #[derive(Default)]
 pub struct Execution {
     pub strict: bool,
+    pub reference: bool,
+    pub profile: ebo_modules::Profile,
+    pub locked: bool,
+    pub offline: bool,
     pub device: Option<Device>,
     pub model: Option<String>,
     pub live: bool,
@@ -49,7 +53,8 @@ pub fn execute(
     network: bool,
     execution: Execution,
 ) -> Result<bool, String> {
-    let (host, entry) = Host::open(path, analysis.source(), network)?;
+    let (mut host, mut entry) = Host::open(path, analysis.source(), network)?;
+    host.configure(&mut entry, execution.profile, execution.locked)?;
     let program = match Program::link(entry, |from, req| host.import(from, req)) {
         Ok(program) => program,
         Err(e) => {
@@ -57,6 +62,7 @@ pub fn execute(
             return Ok(false);
         }
     };
+    host.verify_link(&program)?;
     if command == "typecheck" {
         return typecheck(&program, json);
     }
@@ -70,7 +76,31 @@ pub fn execute(
     }
     let mut reader = |from: &str, req: &str| host.graph(from, req);
     let mut engine = Engine::new(&program, &mut reader);
-    let device = execution.device.map(Runner::new);
+    engine.set_fusion(!execution.reference);
+    let tensor_device = execution.device.filter(|_| execution.model.is_none());
+    let mut fallback = None;
+    if let Some(requested) = tensor_device {
+        if select.is_none()
+            && ebo_runtime::static_check::analyze(&program)
+                .host_calls
+                .iter()
+                .any(|call| !matches!(call.operation.as_str(), "observe" | "resolveCells"))
+        {
+            return Err("--device requires --model or --live-ranker for neural host calls".into());
+        }
+        if requested != Device::Cpu
+            && let Err(error) = engine.enable_dense_metal()
+        {
+            if requested == Device::Metal {
+                return Err(error);
+            }
+            fallback = Some(error);
+        }
+    }
+    let device = execution
+        .device
+        .filter(|_| execution.model.is_some())
+        .map(Runner::new);
     if let Some(runner) = &device {
         engine = engine
             .with_device(runner.clone())
@@ -96,7 +126,14 @@ pub fn execute(
         engine.run(select)
     } {
         Ok(report) => {
-            let receipts = device.as_ref().map(Runner::take_receipts);
+            let receipts = device.as_ref().map(Runner::take_receipts).or_else(|| {
+                tensor_device.map(|requested| {
+                    let mut work = engine.differentiation_report();
+                    work["requested"] = json!(requested);
+                    work["fallback"] = json!(fallback);
+                    vec![work]
+                })
+            });
             if let Some(runner) = &device {
                 runner.check().map_err(|e| e.to_string())?;
             }
@@ -171,7 +208,7 @@ fn category(program: &Program, id: BindingId) -> &'static str {
     match program.binding(id).kind {
         KindOfBinding::Vocabulary => "vocabulary",
         KindOfBinding::Module(_) => "module",
-        KindOfBinding::Selective(_) => "import",
+        KindOfBinding::Selective(_) | KindOfBinding::Member => "import",
         KindOfBinding::Function => "function",
         KindOfBinding::Value if program.alias_targets(id).is_some() => "alias",
         KindOfBinding::Value => "value",
@@ -179,12 +216,14 @@ fn category(program: &Program, id: BindingId) -> &'static str {
 }
 
 fn summary(program: &Program) -> Vec<Value> {
-    program.modules().iter().enumerate().map(|(i,module)| {
+    program.modules().iter().enumerate().filter(|(_,m)|m.parent.is_none()).map(|(i,module)| {
         let mut exports=serde_json::Map::new();
         for name in module.exports() {
             let choices=program.candidates(i,name);
             let status=match choices.as_slice() {
                 [] => "ungrounded",
+                [_] if module.explicit() => "unique",
+                _ if module.explicit() => "ambiguous",
                 [only] if only.iri.is_some() => "unique",
                 many if many.iter().all(|c|c.iri.is_some()) => "ambiguous",
                 _ => "deferred",
@@ -207,7 +246,12 @@ fn summary(program: &Program) -> Vec<Value> {
 
 fn describe(program: &Program, docs: bool) -> String {
     let mut text = String::new();
-    for (i, module) in program.modules().iter().enumerate() {
+    for (i, module) in program
+        .modules()
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.parent.is_none())
+    {
         if docs {
             writeln!(text, "## Module \x60{}\x60\n", module.source.location).unwrap();
         } else {
