@@ -41,3 +41,14 @@ A plan is a value you can inspect. It records which facts may vary, permitted ob
 ## Ask for something else
 
 A rejection message can distinguish insufficient work from a conflict of interest. Compiling a membership bit alone can discard this information. Use the decision observation when a user needs the reason. For a different kind of plan, [execute a weighted mean](playground.html#neural/merge.ebo) and inspect what has to stay fixed.
+
+## Ordered streams and explicit replies
+
+```sh
+cd integration/general
+ebo stream events.ebo price 3 --replies rates.json < events.jsonl
+```
+
+[The example](https://github.com/lyxsus/ebo/tree/main/integration/general) prices incoming orders using a named rate. A handler returns `(tag: "Ask", key: ..., state: ...)` or `(tag: "Done", value: ...)`. The host answers from the supplied JSON object and calls `resume(state, reply)`. Missing replies stop the batch. No network access is granted. Keep the source, inputs and replies fixed to replay.
+
+A standalone module runs with 1–16 workers. Each worker links the same source once. A batch holds at most one input per worker. Rows are limited to 1 MiB and 64 transitions. Output is ordered. Earlier batches remain visible if a later batch fails. The host waits for active calls before returning.

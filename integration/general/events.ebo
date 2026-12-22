@@ -1,0 +1,2 @@
+pub price(order) = (tag: "Ask", key: order::sku, state: order::units).
+pub resume(units, rate) = (tag: "Done", value: units * rate).

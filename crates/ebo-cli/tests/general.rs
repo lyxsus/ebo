@@ -41,3 +41,36 @@ fn ledger() {
     assert_eq!(run(&["apply", p, "balance", "[[]]"], true), "0");
     run(&["apply", p, "balance", "[null]"], false);
 }
+#[test]
+fn ordered_stream() {
+    for n in ["1", "3"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../integration/general"
+            ))
+            .args([
+                "stream",
+                "events.ebo",
+                "price",
+                n,
+                "--replies",
+                "rates.json",
+            ])
+            .stdin(
+                std::fs::File::open(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../integration/general/events.jsonl"
+                ))
+                .unwrap(),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"250\n225\n375\n");
+    }
+}
