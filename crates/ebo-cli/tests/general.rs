@@ -848,3 +848,20 @@ fn mailboxes() {
     assert_eq!(one, exec("3"));
     assert!(one.contains("[28,17,42]"));
 }
+
+#[test]
+fn native_scalar() {
+    let dir = tempfile::tempdir().unwrap();
+    for (file, expected) in [
+        ("integration/general/native.ebo", "14"),
+        ("examples/logic/scalar.ebo", "true"),
+    ] {
+        let path = dir.path().join(expected);
+        let result = run(&["native", file, path.to_str().unwrap()], true);
+        assert!(result.contains("verified"));
+        assert_eq!(
+            Command::new(&path).output().unwrap().stdout,
+            format!("{expected}\n").as_bytes()
+        );
+    }
+}

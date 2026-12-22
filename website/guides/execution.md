@@ -357,3 +357,7 @@ After committing stock.db at revision 1, run `ebo db patch stock.db 1 - integrat
 ## Scheduling keyed actors
 
 Run `ebo actors integration/general/supply.ebo quote 3 integration/general/mail.json`. The scheduler partitions a finite batch by actor key. Each desk computes charges from the same RDF order graph. Replies [28,17,42] follow input order even when the desks run concurrently. Each message supplies a destination and body. The handler receives the prior state and body and returns a record with state and value. Reuse the final states with a new messages array. Unknown recipients or failed handlers abort the batch without publishing partial results. Use 1–16 workers and at most 65,536 messages. Keep source files fixed during loading. This scheduler has no network delivery or implicit side effects.
+
+## Native scalar executables
+
+Run `ebo native integration/general/native.ebo ./cost` with a trusted local rustc, then run `./cost`. The scalar example fixes the two counts from the supply join and prints 14. Rebuild if those inputs change. The compiler checks its register proof against source, lowers demanded registers to Rust and tests the resulting executable against the exact interpreter before creating a new output file. Existing paths are never overwritten. This backend covers closed scalar loads, copies, equality, sums and products with checked signed 128-bit intermediates. Graph queries and dynamic inputs stay in the runtime.

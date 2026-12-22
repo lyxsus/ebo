@@ -175,3 +175,35 @@ pub fn verify(source: &str, wire: &[u8]) -> Result<Verified> {
     let order = vm::schedule(&artifact.instructions)?;
     Ok(Verified { artifact, order })
 }
+
+impl Verified {
+    /// Only numeric register IDs, typed literals and fixed tokens reach rustc.
+    pub fn native_source(&self) -> String {
+        let mut text = String::from("fn main(){\n");
+        let mut needed = vec![false; self.artifact.instructions.len()];
+        needed[self.artifact.result as usize] = true;
+        for &i in self.order.iter().rev() {
+            if needed[i] {
+                for &j in self.artifact.instructions[i].op.operands() {
+                    needed[j as usize] = true;
+                }
+            }
+        }
+        for &i in &self.order {
+            if !needed[i] {
+                continue;
+            }
+            let rhs = match self.artifact.instructions[i].op {
+                Op::LoadInt(x) => format!("std::hint::black_box({x}i128)"),
+                Op::LoadBool(x) => x.to_string(),
+                Op::Move(j) => format!("r{j}"),
+                Op::Sum([a, b]) => format!("r{a}+r{b}"),
+                Op::Product([a, b]) => format!("r{a}*r{b}"),
+                Op::Equal([a, b]) => format!("r{a}==r{b}"),
+            };
+            text.push_str(&format!("let r{i}={rhs};\n"));
+        }
+        text.push_str(&format!("println!(\"{{}}\",r{});}}", self.artifact.result));
+        text
+    }
+}

@@ -1,0 +1,4 @@
+# Closed scalar cost after projecting the supply example.
+matched = 2.
+missing = 1.
+matched * 2 + missing * 10.
