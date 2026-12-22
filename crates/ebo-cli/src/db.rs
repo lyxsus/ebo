@@ -30,7 +30,8 @@ pub fn parse(text: &str) -> R<Dataset> {
     Dataset::parse(text).map_err(|e| e.message.into())
 }
 pub fn head(file: &str) -> R<u64> {
-    let tx = Database::open(file)?.begin_read()?;
+    let db = Database::open(file)?;
+    let tx = db.begin_read()?;
     let table = tx.open_table(SOURCES)?;
     Ok(table.last()?.ok_or("empty database")?.0.value())
 }

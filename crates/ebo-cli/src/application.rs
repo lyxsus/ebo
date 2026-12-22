@@ -381,6 +381,8 @@ struct Principal {
     name: String,
     token: String,
     routes: Vec<String>,
+    #[serde(default)]
+    database: Option<String>,
 }
 
 fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
@@ -401,6 +403,8 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
             return Err("invalid or duplicate route".into());
         }
     }
+    let root = std::fs::canonicalize(token).map_err(err)?;
+    let root = root.parent().ok_or("invalid policy location")?;
     let token = std::fs::read_to_string(token).map_err(err)?;
     let token = token.trim();
     let mut auth = BTreeMap::new();
@@ -410,13 +414,33 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
         vec![Principal {
             name: String::new(),
             token: token.to_owned(),
+            database: None,
             routes: table.keys().cloned().collect(),
         }]
     };
     if users.is_empty() {
         return Err("empty access policy".into());
     }
+    let mut databases = BTreeMap::new();
     for user in users {
+        let db = if let Some(name) = user.database {
+            if std::path::Path::new(&name)
+                .file_name()
+                .and_then(|s| s.to_str())
+                != Some(&name)
+            {
+                return Err("expected sibling database".into());
+            }
+            let path = root.join(&name).canonicalize().map_err(err)?;
+            if path.parent() != Some(root) {
+                return Err("database outside policy root".into());
+            }
+            path.to_str().ok_or("invalid database name")?.to_owned()
+        } else {
+            file.to_string()
+        };
+        db::head(&db).map_err(err)?;
+        databases.insert(user.name.clone(), db);
         if (token.starts_with("ebo-access-v1\n") && user.name.is_empty())
             || user.token.len() < 32
             || !user.token.bytes().all(|b| b.is_ascii_graphic())
@@ -431,7 +455,7 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
             return Err("invalid principal, credential or route".into());
         }
     }
-    db::snapshot(file, "head").map_err(err)?;
+
     let server = Server::http(("127.0.0.1", port)).map_err(err)?;
     let addr = server.server_addr().to_string();
     eprintln!("http://{addr}");
@@ -443,6 +467,10 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
     let gate = Arc::new(Gate { table, addr, auth });
     thread::spawn(move || {
         for req in server.incoming_requests() {
+            // Bound the application threads even if peers stall body reads.
+            while Arc::strong_count(&gate) > 64 {
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
             let (gate, jobs) = (gate.clone(), jobs.clone());
             let work = move || gate.answer(req, &jobs);
             if let Err(error) = thread::Builder::new().spawn(work) {
@@ -451,6 +479,7 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
         }
     });
     for job in queue {
+        let file = &databases[&job.principal];
         let result = match &job.write {
             None => invoke(&p, file, "head", &job.handler, json!({}), false, None).map_err(|_| 500),
             Some((id, rev, input)) => invoke(
@@ -475,6 +504,7 @@ fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
 
 type Reply = std::result::Result<Json, u16>;
 struct Job {
+    principal: String,
     handler: String,
     /// Idempotency key, expected revision and input. Reads have none.
     write: Option<(String, u64, Json)>,
@@ -552,6 +582,7 @@ impl Gate {
         };
         let (reply, result) = mpsc::channel();
         jobs.send(Job {
+            principal: name.clone(),
             handler,
             write,
             reply,

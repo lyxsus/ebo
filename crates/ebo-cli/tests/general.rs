@@ -634,13 +634,33 @@ fn warehouse_http() {
     assert_eq!(post("reserve", 1, "a", "nope"), unknown);
     assert_eq!(post("reserve", 1, "a", "kit2").0, 409);
     drop(_child);
-    let roles = serde_json::json!([{"name":"reader","token":"x".repeat(32),"routes":["GET /stock"]},{"name":"writer","token":"y".repeat(32),"routes":["POST /reserve"]}]);
+    let other = d.path().join("other.db");
+    run(
+        &[
+            "db",
+            "commit",
+            other.to_str().unwrap(),
+            "0",
+            "integration/general/warehouse.ebo",
+        ],
+        true,
+    );
+    let roles = serde_json::json!([{"database":"other.db","name":"reader","token":"x".repeat(32),"routes":["GET /stock"]},{"name":"writer","token":"y".repeat(32),"routes":["POST /reserve"]}]);
     std::fs::write(&token, format!("ebo-access-v1\n{roles}")).unwrap();
     let (_server, url) = serve(db, "integration/general/orders.ebo", &token);
     let req = agent
         .post(&format!("{url}/reserve"))
         .set("Authorization", &auth);
     assert!(matches!(req.call(), Err(ureq::Error::Status(403, _))));
+    assert_eq!(
+        agent
+            .get(&format!("{url}/stock"))
+            .set("Authorization", &auth)
+            .call()
+            .unwrap()
+            .header("ETag"),
+        Some("\"1\"")
+    );
     assert!(
         agent
             .get(&format!("{url}/stock"))
@@ -891,4 +911,38 @@ fn persistent_compute() {
     assert_eq!(rows[1]["value"], serde_json::json!([2, 1]));
     assert_eq!(rows[2]["blocks"], 0);
     assert_eq!(rows[2]["contractions"], 2);
+}
+
+#[test]
+fn shipment_outbox() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("db");
+    let db = path.to_str().unwrap();
+    run(
+        &["db", "commit", db, "0", "integration/general/warehouse.ebo"],
+        true,
+    );
+    let step = |op: &str, f: &str| {
+        run(
+            &[
+                "dataset",
+                op,
+                db,
+                "head",
+                "integration/general/orders.ebo",
+                f,
+                r#"{"unit":"kit2"}"#,
+            ],
+            true,
+        )
+    };
+    assert!(step("write", "acknowledge").contains("no pending"));
+    step("write", "reserve");
+    step("write", "fulfill");
+    let queued = step("read", "pending");
+    assert!(queued.contains("kit2"));
+    assert_eq!(queued, step("read", "pending"));
+    assert!(step("write", "acknowledge").contains("acknowledged"));
+    assert!(step("read", "pending").contains("[]"));
+    assert!(step("write", "acknowledge").contains("no pending"));
 }

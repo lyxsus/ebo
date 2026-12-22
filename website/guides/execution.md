@@ -365,3 +365,9 @@ Run `ebo native integration/general/native.ebo ./cost` with a trusted local rust
 ## Reusing accelerator sessions
 
 Run `ebo compute integration/general/dispatch.ebo totals - xla-cpu < integration/general/products.jsonl`. A dash accepts one argument array per line and flushes one response per call. The process retains the linked program, compiled blocks and selected Metal or XLA worker across calls. Replace the target with `metal`, `cuda` or `tpu` on a host with that backend. Ebo checks every product against CPU and resets per-call counters. Device failure stops the stream. Input lines are limited to 1 MiB. EOF releases the session.
+
+## Separating tenant storage and recovering shipment work
+
+In an access-policy entry, set `"database":"north.db"` to pin the principal to an existing database beside the policy file. The host resolves paths at startup and rejects directory components and links escaping that directory. An omitted database uses the command-line database. For isolation give each tenant its own database and keep policy files and database directories under administrator control. The program and decision thread remain shared. Application request threads are capped at 64. Place this loopback service behind an ingress that enforces deadlines, TLS and request limits.
+
+The orders example records shipped units and exposes unacknowledged items through `GET /pending`. Allow a trusted consumer that route and `POST /ack`. Deduplicate by tenant and unit, process the item, then post `{"unit":"kit2"}` with the pending ETag and a new retry key. After an interrupted response, repeat the same request. After a stale revision, read pending again. An acknowledged unit stays shipped. This example assumes one lifetime shipment per unit. It provides retryable work without contacting a carrier.

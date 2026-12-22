@@ -18,11 +18,11 @@ pub stock(data, request) = {
 # Explicit SKU and unit catalog. Request strings never become executable syntax.
 catalog = [
     (name: "kit1", item: pattern(?s) { kit1 status ?s. }, exists: pattern(?k) { kit1 sku ?k. },
-           hold: graph { kit1 status reserved. }, ship: graph { kit1 status shipped. }),
+           hold: graph { kit1 status reserved. }, ship: graph { kit1 status shipped. }, ack: graph { kit1 delivery accepted. }, done: pattern(?x) { kit1 delivery ?x. }),
     (name: "kit2", item: pattern(?s) { kit2 status ?s. }, exists: pattern(?k) { kit2 sku ?k. },
-           hold: graph { kit2 status reserved. }, ship: graph { kit2 status shipped. }),
+           hold: graph { kit2 status reserved. }, ship: graph { kit2 status shipped. }, ack: graph { kit2 delivery accepted. }, done: pattern(?x) { kit2 delivery ?x. }),
     (name: "cable1", item: pattern(?s) { cable1 status ?s. }, exists: pattern(?k) { cable1 sku ?k. },
-           hold: graph { cable1 status reserved. }, ship: graph { cable1 status shipped. })
+           hold: graph { cable1 status reserved. }, ship: graph { cable1 status shipped. }, ack: graph { cable1 delivery accepted. }, done: pattern(?x) { cable1 delivery ?x. })
 ].
 # An unknown name matches no entry. Selecting it as a field would be an error.
 lookup(request) = [u for u in catalog if u::name == request::unit].
@@ -51,7 +51,19 @@ finishUnit(data, unit, ship) = {
 pub release(data, request) = finish(data, request, false).
 pub fulfill(data, request) = finish(data, request, true).
 pub shipments(data, request) = countRows(data, sent).
+# One shipment per unit. A consumer retries with the same unit until acknowledged.
+pendingUnit(data, unit) = {
+    rows = rowRecords(match(snapshot(data), unit::item)).
+    if(length(rows) == 1, if(rows[0]::fields::s == ::shipped, countRows(data, unit::done) == 0, false), false)
+}.
+pub pending(data, request) = [u::name for u in catalog if pendingUnit(data, u)].
+pub acknowledge(data, request) = {
+    found = lookup(request).
+    if(length(found) == 1, if(pendingUnit(data, found[0]), change("acknowledged", graph {}, found[0]::ack), deny("no pending shipment")), deny("unknown unit"))
+}.
 pub routes() = [
+    (method: "GET", path: "/pending", handler: "pending"),
+    (method: "POST", path: "/ack", handler: "acknowledge"),
     (method: "GET", path: "/shipments", handler: "shipments"),
     (method: "GET", path: "/stock", handler: "stock"),
     (method: "POST", path: "/reserve", handler: "reserve"),

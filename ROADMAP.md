@@ -48,18 +48,18 @@ The [execution guide](website/guides/execution.md) has a runnable command for ea
 
 ## General applications and execution
 
-These are the implemented slices of the M55–M60 proposal. See [functions](website/guides/functions.md) and [execution](website/guides/execution.md) for commands.
+These are the tested capabilities of the M55–M60 proposal. See [functions](website/guides/functions.md) and [execution](website/guides/execution.md) for commands.
 
 | Milestone | Available | Still open |
 | --- | --- | --- |
-| M55 | [Mutual tail calls](integration/general/algorithms.ebo) that reuse one frame, plus [grouping and stable sorting](integration/general/stdlib/groups.ebo) written in Ebo | At most 100,000 jumps, between single-group functions of one module with omitted or matching primitive returns. `ebo std` installs grouping and paired statistics. Stable sorting takes integer or text keys. XML excludes DTDs |
-| M56 | [Ebo decisions on a pinned dataset](integration/general/reservations.ebo), where the host commits a checked delta or reports a refusal | Use slice and decide for indexed ground partitions. Rechecking older bases and committing patches can still require full snapshots |
-| M57 | Ordered evaluation of a revision range on 1 to 16 workers with `ebo dataset watch` | Parallel watch uses a fixed range of standalone evaluations. Serial follow links once and folds live revisions with JSON checkpoints |
-| M58 | Compiled expression blocks reused across revisions with `ebo dataset replay`, each result checked against the ordinary evaluator | A dataset session retains compiled blocks across requests with optional reference comparison. No cross-process cache or native codegen |
-| M59 | [Contractions inside ordinary functions](integration/general/dispatch.ebo) sent to a chosen device with `ebo compute` and checked against the CPU relation | Natural and Boolean products of binary matrices, up to 2²² cells per matrix and 2²⁷ products. Provenance stays on CPU, XLA uses one worker per compute invocation and a call with no eligible contraction fails |
-| M60 | [Local warehouse service](integration/general/orders.ebo) with declared routes, revision checks and request receipts stored in the same transaction | Loopback only, serial decisions and principal-scoped routes on one database. Both approvals and refusals have receipts. Shipment remains an RDF record |
+| M55 | [Mutual tail calls](integration/general/algorithms.ebo) that reuse one frame, plus [grouping and stable sorting](integration/general/stdlib/groups.ebo) written in Ebo | At most 100,000 jumps, between single-group functions of one module with omitted or matching primitive returns. `ebo std` installs grouping and paired statistics. [Joins and numerical helpers](integration/general/supply.ebo) operate on lists. Stable sorting takes integer or text keys. XML excludes DTDs |
+| M56 | [Ebo decisions on a pinned dataset](integration/general/reservations.ebo), where the host commits a checked delta or reports a refusal | Use slice and decide for indexed ground partitions. Disjoint patches use prefix revisions. Touched historical prefixes can need full snapshots |
+| M57 | Ordered evaluation of a revision range on 1 to 16 workers with `ebo dataset watch` | Parallel watch uses a fixed range of standalone evaluations. Serial follow folds live revisions. Keyed actors schedule finite batches on up to 16 workers |
+| M58 | Compiled expression blocks reused across revisions with `ebo dataset replay`, each result checked against the ordinary evaluator | A dataset session retains compiled blocks across requests with optional reference comparison. [Native output](integration/general/native.ebo) supports verified closed scalar programs within checked i128 |
+| M59 | [Contractions inside ordinary functions](integration/general/dispatch.ebo) sent to a chosen device with `ebo compute` and checked against the CPU relation | Natural and Boolean products of binary matrices, up to 2²² cells per matrix and 2²⁷ products. Provenance stays on CPU, streamed calls share one XLA worker and a call with no eligible contraction fails |
+| M60 | [Local warehouse service](integration/general/orders.ebo) with declared routes, revision checks and request receipts stored in the same transaction | Loopback only, serial decisions and principal-scoped routes with configurable tenant databases. RDF shipment outbox with explicit acknowledgment |
 
-Remaining work includes full standard library coverage, large-scale incremental database plans, general actor scheduling, native code generation, cross-invocation XLA reuse, CUDA and TPU hardware qualification and production service operations. Use `ebo --help` for the dataset and compute command forms.
+Qualification still needs physical CUDA and TPU runs, deployment-specific service hardening and large-scale workload measurements. The library covers the documented functions. Actor scheduling is local and finite, native output covers the scalar proof format and accelerator workers last until the input stream closes. Use `ebo --help` for command forms.
 
 ## Checks behind these entries
 
