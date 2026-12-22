@@ -361,3 +361,7 @@ Run `ebo actors integration/general/supply.ebo quote 3 integration/general/mail.
 ## Native scalar executables
 
 Run `ebo native integration/general/native.ebo ./cost` with a trusted local rustc, then run `./cost`. The scalar example fixes the two counts from the supply join and prints 14. Rebuild if those inputs change. The compiler checks its register proof against source, lowers demanded registers to Rust and tests the resulting executable against the exact interpreter before creating a new output file. Existing paths are never overwritten. This backend covers closed scalar loads, copies, equality, sums and products with checked signed 128-bit intermediates. Graph queries and dynamic inputs stay in the runtime.
+
+## Reusing accelerator sessions
+
+Run `ebo compute integration/general/dispatch.ebo totals - xla-cpu < integration/general/products.jsonl`. A dash accepts one argument array per line and flushes one response per call. The process retains the linked program, compiled blocks and selected Metal or XLA worker across calls. Replace the target with `metal`, `cuda` or `tpu` on a host with that backend. Ebo checks every product against CPU and resets per-call counters. Device failure stops the stream. Input lines are limited to 1 MiB. EOF releases the session.

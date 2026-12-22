@@ -316,11 +316,6 @@ pub fn compute(args: Vec<String>) -> Result<bool> {
         return Err("compute FILE FUNCTION JSON_ARGS DEVICE".into());
     };
     let p = link(file)?;
-    let args: Vec<serde_json::Value> = serde_json::from_str(input).map_err(err)?;
-    let args = args
-        .into_iter()
-        .map(crate::app::decode)
-        .collect::<Result<Vec<_>>>()?;
     let mut vm = ebo_runtime::program::vm::Prepared::new(&p);
     let target = device.clone();
     let count = Rc::new(Cell::new(0usize));
@@ -419,13 +414,45 @@ pub fn compute(args: Vec<String>) -> Result<bool> {
         )
         .map_err(|e| e.message)
     }));
-    let (value, blocks) = vm.call(f, args).map_err(err)?;
-    if count.get() == 0 {
-        return Err("no eligible contractions ran".into());
+    let mut evaluate = |input: &str| -> Result<()> {
+        count.set(0);
+        tiles.set(0);
+        let args: Vec<serde_json::Value> = serde_json::from_str(input).map_err(err)?;
+        let args = args
+            .into_iter()
+            .map(crate::app::decode)
+            .collect::<Result<Vec<_>>>()?;
+        let (value, blocks) = vm.call(f, args).map_err(err)?;
+        if count.get() == 0 {
+            return Err("no eligible contractions ran".into());
+        }
+        println!(
+            "{}",
+            json!({"value":crate::app::encode(value)?,"device":device,"tiles":tiles.get(),"contractions":count.get(),"blocks":blocks})
+        );
+        std::io::stdout().flush().map_err(err)
+    };
+    if input == "-" {
+        use std::io::{BufRead, Read};
+        let mut reader = std::io::stdin().lock();
+        loop {
+            let mut line = Vec::new();
+            if reader
+                .by_ref()
+                .take(1_048_577)
+                .read_until(b'\n', &mut line)
+                .map_err(err)?
+                == 0
+            {
+                break;
+            }
+            if line.len() > 1_048_576 {
+                return Err("compute request over 1 MiB".into());
+            }
+            evaluate(std::str::from_utf8(&line).map_err(err)?)?;
+        }
+    } else {
+        evaluate(input)?
     }
-    println!(
-        "{}",
-        json!({"value":crate::app::encode(value)?,"device":device,"tiles":tiles.get(),"contractions":count.get(),"blocks":blocks})
-    );
     Ok(true)
 }

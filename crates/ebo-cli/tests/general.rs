@@ -865,3 +865,30 @@ fn native_scalar() {
         );
     }
 }
+
+#[test]
+fn persistent_compute() {
+    let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args([
+            "compute",
+            "integration/general/dispatch.ebo",
+            "totals",
+            "-",
+            "cpu",
+        ])
+        .stdin(std::fs::File::open("../../integration/general/products.jsonl").unwrap())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let rows: Vec<serde_json::Value> = std::str::from_utf8(&out.stdout)
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["value"], rows[2]["value"]);
+    assert_eq!(rows[1]["value"], serde_json::json!([2, 1]));
+    assert_eq!(rows[2]["blocks"], 0);
+    assert_eq!(rows[2]["contractions"], 2);
+}
