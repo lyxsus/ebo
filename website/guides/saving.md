@@ -19,7 +19,7 @@ status = match(snapshot(record), pattern(?status) {
 }).
 ```
 
-Look for **47 triples** in `record`. Two are the membership and the card. The rest describe the rule and the proof. `|` joins two graphs, and [reflect](functions.html#fn-reflect) turns a rule or a proof into triples you can query. The last query finds one proof, marked `Proved`.
+Look for **49 triples** in `record`. Two are the membership and the card. The rest describe the rule and the proof. `|` joins two graphs, and [reflect](functions.html#fn-reflect) turns a rule or a proof into triples you can query. The last query finds one proof, marked `Proved`.
 
 `conclusions` includes the starting facts. `evidenceFor` explains one fact, so a graph with several derived facts needs one call for each.
 
@@ -39,7 +39,15 @@ target/debug/ebo db show library/library.db head > library/saved.ebo
 target/debug/ebo export --format trig library/saved.ebo > library/saved.trig
 ```
 
-Revision 1 is what you were told. Revision 2 adds two cards, the rule and two proofs, **71 triples** in all. Both revisions stay in the database, so you can still see which facts came first.
+Revision 1 is what you were told. Revision 2 adds two cards, the rule and two proofs, **75 triples** in all. Both revisions stay in the database, so you can still see which facts came first.
+
+## Save one result directly
+
+`ebo save` does the same in one step for a derivation, a proof or a `why` answer. It writes a new TriG file with your source facts, the new facts in one named graph and every proof in another.
+
+```sh
+target/debug/ebo save examples/logic/rules.ebo run library/review.trig
+```
 
 ## Choose a format
 
@@ -50,7 +58,7 @@ Revision 1 is what you were told. Revision 2 adds two cards, the rule and two pr
 | Empty named graphs | Yes | No | No |
 | Quoted triples and claims about them | Yes | Yes | Yes |
 
-`ebo export` stops with `D004` when a format would lose part of the data. This example needs Ebo or TriG because of `pending`. To read the file back in Ebo, keep `saved.ebo`. `load` doesn’t read TriG. `ebo sparql import` does, but drops empty named graphs.
+`ebo export` stops with `D004` when a format would lose part of the data. This example needs Ebo or TriG because of `pending`. `load` reads Ebo and TriG files. Loading TriG drops empty named graphs, so keep `saved.ebo` if you need those.
 
 Every format forgets repeated statements, comments and source positions. [Compare the round trips](data.html#try-the-two-round-trips) if you need those.
 
@@ -74,6 +82,6 @@ The first command reads the proofs and lists Ada with West and Bo with East. The
 - `derive` accepts only triples made of three IRIs. A name in quotes, a number, a blank node or a quoted triple in the graph it reads stops it with `K001`. Keep those in a named graph, as `survey` does here.
 - `|` joins default graphs. The conclusions and proofs therefore share the default graph with your facts. Use the earlier revision to tell them apart.
 - A proof records its rule by position. Save the theory beside it, as `cards.ebo` does, and keep the order of the rules.
-- Facts inferred by a [snapshot profile](reasoning.html#choose-how-far-to-infer) are explained by `why`, whose answer can’t yet be saved as a graph. Write the rule out, as above, when you need to save the reason.
+- Facts inferred by a [snapshot profile](reasoning.html#choose-how-far-to-infer) are explained by `why`. Turn its answer into a graph with `reflect(why(rows))`, or write it to a file with `ebo save`.
 
 To send a colleague a small certificate for one query, use [proof replay](proofs.html#pass-a-certificate-between-processes).
