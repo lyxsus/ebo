@@ -797,3 +797,35 @@ fn supply() {
         "14"
     );
 }
+
+#[test]
+fn partition_restore() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("db");
+    let db = path.to_str().unwrap();
+    run(
+        &["db", "commit", db, "0", "integration/general/stock.ebo"],
+        true,
+    );
+    let other = "integration/general/other.ebo";
+    run(&["db", "patch", db, "1", "-", other], true);
+    let slice = |ok| {
+        run(
+            &[
+                "dataset",
+                "slice",
+                db,
+                "1",
+                "s",
+                "<urn:stock:other>",
+                "integration/general/reservations.ebo",
+                "occupied",
+                "{}",
+            ],
+            ok,
+        )
+    };
+    assert!(slice(false).contains("stale"));
+    run(&["db", "patch", db, "2", other, "-"], true);
+    assert!(slice(true).contains(r#""matched":0"#));
+}

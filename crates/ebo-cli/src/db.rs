@@ -7,6 +7,25 @@ use std::{collections::BTreeSet, fs};
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 const SOURCES: TableDefinition<u64, &str> = TableDefinition::new("ebo.source.1");
 const QUADS: TableDefinition<&str, ()> = TableDefinition::new("ebo.quad.1");
+const DIRTY: TableDefinition<&str, u64> = TableDefinition::new("ebo.prefix.revision.1");
+
+// Empty key is the last revision without continuous edit tracking.
+fn mark<'a>(
+    tx: &redb::WriteTransaction,
+    base: u64,
+    changes: impl Iterator<Item = &'a String>,
+) -> R<()> {
+    let mut stamps = tx.open_table(DIRTY)?;
+    if stamps.get("head")?.map(|v| v.value()) != Some(base) {
+        stamps.insert("", base)?;
+    }
+    for key in changes {
+        let end = key[2..].find('\0').ok_or("missing term")? + 3;
+        stamps.insert(&key[..end], base + 1)?;
+    }
+    stamps.insert("head", base + 1)?;
+    Ok(())
+}
 pub fn parse(text: &str) -> R<Dataset> {
     Dataset::parse(text).map_err(|e| e.message.into())
 }
@@ -146,6 +165,7 @@ pub fn apply_once(
             return Ok(receipt);
         }
     }
+    mark(&tx, base, minus.iter().chain(&plus))?;
     let mut added = 0;
     {
         let mut history = tx.open_table(SOURCES)?;
@@ -209,6 +229,7 @@ pub fn commit(file: &str, base: u64, source: String) -> R<()> {
             index.insert(k.as_str(), ())?;
         }
     }
+    mark(&tx, base, removed.iter().chain(&wanted))?;
     tx.commit()?;
     println!(
         "{}",
@@ -301,7 +322,7 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
 /// A slice always contains one complete index prefix at the observed head.
 /// A historical precondition can move forward only if that exact set is unchanged.
 pub fn slice(file: &str, base: &str, axis: &str, term: &str) -> R<(u64, Dataset)> {
-    let (revision, data) = {
+    let (revision, data, clean) = {
         let db = Database::open(file)?;
         let tx = db.begin_read()?;
         let rev = tx
@@ -338,12 +359,28 @@ pub fn slice(file: &str, base: &str, axis: &str, term: &str) -> R<(u64, Dataset)
             };
             rows.push(triple.in_graph(graph));
         }
-        (rev, Dataset::from_quads([], rows))
+        let mut clean = false;
+        if let Ok(old) = base.parse::<u64>()
+            && old > 0
+            && old < rev
+        {
+            match tx.open_table(DIRTY) {
+                Ok(t) => {
+                    let get = |key: &str| -> R<Option<u64>> { Ok(t.get(key)?.map(|x| x.value())) };
+                    clean = get("head")? == Some(rev)
+                        && get("")?.is_some_and(|v| v <= old)
+                        && get(&prefix)?.unwrap_or(0) <= old;
+                }
+                Err(redb::TableError::TableDoesNotExist(_)) => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        (rev, Dataset::from_quads([], rows), clean)
     };
     if data.blank_count() != 0 {
         return Err("use the full dataset for blank-node scope".into());
     }
-    if base != "head" && base.parse::<u64>()? != revision {
+    if !clean && base != "head" && base.parse::<u64>()? != revision {
         let prior = parse(&snapshot(file, base)?.1)?;
         let prefix = format!("{axis}\0{term}\0");
         let selected = |d: &Dataset| -> R<BTreeSet<String>> {

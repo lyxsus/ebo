@@ -349,3 +349,7 @@ Use this policy with `integration/general/orders.ebo`. The audit principal can c
 ## Joining query results
 
 Run `ebo apply integration/general/supply.ebo report '[]'`. Two orders match the same kit. The cable has no supplier. The result is 14 at two units per match and ten per missing order. The installed `relations` module preserves occurrences in `pairs` and `without`, while `common` and `delta` use distinct membership. These are nested scans for small complete lists. The `numerics` module supplies length-checked dot products, matrix-vector products and descending-coefficient polynomial evaluation.
+
+## Reusing a partition after edits
+
+After committing stock.db at revision 1, run `ebo db patch stock.db 1 - integration/general/other.ebo`. A slice for `<urn:stock:unit>` at base 1 can now prove freshness from the last touched revision of its subject prefix. Each patch updates stamps for all four permutations in the write transaction. A touched prefix, an old database without stamps or an interrupted tracking history falls back to exact snapshot comparison. This permits remove-and-restore histories. Stamp storage scales with distinct terms ever touched.
