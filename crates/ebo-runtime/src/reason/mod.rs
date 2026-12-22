@@ -243,9 +243,5 @@ impl Arena {
 }
 
 pub(crate) fn fact_id(graph: &Graph, row: &Triple) -> Option<usize> {
-    match graph.index.support(row)? {
-        Support::Asserted(ids) => Some(ids[0]),
-        Support::Derived(id) => Some(*id),
-        _ => unreachable!("streaming class paths do not occur in materialized views"),
-    }
+    Some(graph.index.fact(graph.index.edge(row)?))
 }

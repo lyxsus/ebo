@@ -60,7 +60,7 @@ fn why_explains_every_row_that_agrees_with_the_given_keys() {
     let Value::Explanation { rows, key, .. } = value(&r, "one") else {
         panic!("a complete key selects one row")
     };
-    assert_eq!(rows.keys[key].len(), 2);
+    assert_eq!(rows.keys.get(key).unwrap().len(), 2);
     for (src, part) in [
         ("bad=whyNot(rows,a:bo).", "missing key w"),
         ("bad=why(rows,z:bo).", "z"),
@@ -242,13 +242,14 @@ const FAMILY: &str = "
     old = pattern(?a,?c) { ?a grandparent ?c. }.";
 
 fn lineage_of(v: &Value) -> serde_json::Value {
-    use ebo_runtime::{algebra::Step, logic, reason::Basis};
+    use ebo_runtime::{logic, reason::Basis};
     let Value::Explanation { rows, key, .. } = v else {
         panic!()
     };
-    let Step::Body { derivations, .. } = rows.keys[key][0][0].as_ref() else {
-        panic!()
-    };
+    let derivations = rows.keys.get(key).unwrap()[0][0]
+        .body()
+        .unwrap()
+        .derivations();
     let steps = derivations[0].steps();
     let Basis::Asserted(a) = &steps[0].1.basis else {
         panic!()

@@ -1,6 +1,8 @@
 //! Positive joins use a reverse index over complete assignments, including
 //! private slots. Repeated uses of the same fact contribute one assignment.
 use super::*;
+use crate::algebra::{Matches, Shape};
+use ebo_core::Port;
 
 #[derive(Default, Clone)]
 pub(super) struct Index {
@@ -16,6 +18,8 @@ pub(super) struct Positive {
     pub query: Rc<Query>,
     pub index: Rc<Index>,
     pub changes: Changes,
+    /// The bodies of the query in this view, once a proof is needed.
+    shapes: std::cell::OnceCell<Vec<Rc<Shape>>>,
 }
 
 impl Positive {
@@ -27,6 +31,7 @@ impl Positive {
             query,
             index: Rc::default(),
             changes: Changes::default(),
+            shapes: Default::default(),
         };
         watch.search(None)?;
         watch.changes.added = std::mem::take(&mut watch.changes.evidence);
@@ -149,6 +154,7 @@ impl Positive {
             query: self.query.clone(),
             index: self.index.clone(),
             changes: Changes::default(),
+            shapes: Default::default(),
         };
         for row in &delta.deleted {
             // Clone the reverse index only on the first affected assignment.
@@ -207,35 +213,51 @@ impl Positive {
         }
         predicates
     }
-    pub fn body(&self, id: usize, assignment: &Key) -> Rc<Step> {
+    pub fn body(&self, id: usize, assignment: &Key) -> Step {
         let graph = &self.view.graph;
         let body = &self.query.bodies[id];
-        let derivations: Vec<_> = self.query.atoms[body.atoms.clone()]
+        let facts = self.query.atoms[body.atoms.clone()]
             .iter()
             .map(|atom| {
                 let row = atom
                     .ground(assignment)
                     .map(|t| graph.terms.lookup(&t).unwrap());
-                self.view.trace(vec![fact_id(graph, &row).unwrap()])
+                fact_id(graph, &row).unwrap() as u32
             })
             .collect();
-        Rc::new(Step::Body {
-            site: body.site.clone(),
-            snapshot: self.view.scope(),
-            terms: body
-                .slots
-                .iter()
-                .map(|(k, &s)| (k.clone(), assignment[s].clone()))
-                .collect(),
-            paths: derivations.iter().map(|t| t.assertions()).collect(),
-            derivations,
-            checks: vec![],
-            unproven: vec![],
-        })
+        Step::Body {
+            matches: Rc::new(Matches::new(self.shape(id), facts)),
+            row: 0,
+        }
+    }
+
+    fn shape(&self, id: usize) -> Rc<Shape> {
+        let shapes = self.shapes.get_or_init(|| {
+            let bodies = self.query.bodies.iter().map(|body| {
+                let atoms = &self.query.atoms[body.atoms.clone()];
+                let holds = |port: &Port, slot| matches!(port, Port::Slot(s) if *s == slot);
+                let variables = body.slots.iter().map(|(name, &slot)| {
+                    let place = atoms.iter().enumerate().find_map(|(i, atom)| {
+                        if holds(&atom.subject, slot) {
+                            Some((i, 0))
+                        } else {
+                            holds(&atom.object, slot).then_some((i, 2))
+                        }
+                    });
+                    let (atom, position) = place.expect("range-restricted pattern");
+                    (name.clone(), atom, position)
+                });
+                self.view
+                    .shape(&body.site, atoms.len(), variables.collect())
+            });
+            bodies.collect()
+        });
+        shapes[id].clone()
     }
     pub fn rows(&self, selected: Option<&Key>) -> Rows {
         let mut rows = Rows::new(self.plan.columns.clone());
         rows.predicates = self.predicates();
+        let mut found = BTreeMap::new();
         let mut insert = |key: &Key, witnesses: &BTreeSet<Rc<Key>>| {
             let proofs = witnesses
                 .iter()
@@ -245,7 +267,7 @@ impl Positive {
                         .collect()
                 })
                 .collect();
-            rows.keys.insert(key.clone(), proofs);
+            found.insert(key.clone(), proofs);
         };
         if let Some(key) = selected {
             if let Some(witnesses) = self.index.keys.get(key) {
@@ -256,6 +278,7 @@ impl Positive {
                 insert(key, witnesses);
             }
         }
+        rows.keys = found.into();
         rows
     }
 }

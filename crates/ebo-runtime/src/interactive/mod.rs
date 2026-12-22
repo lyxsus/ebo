@@ -80,7 +80,7 @@ impl Render {
                     key,
                     rank: i + 1,
                     witnesses: p.len(),
-                    proof_revision: digest(p),
+                    proof_revision: digest(p.iter()),
                     score: None,
                 })
             })

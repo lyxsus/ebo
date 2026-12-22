@@ -14,7 +14,7 @@ pub use shape::Shape;
 use super::{Engine, Env, Value};
 use crate::{
     Ground,
-    algebra::{MAX_PROOF_STEPS, Proof},
+    algebra::{MAX_PROOF_STEPS, Proof, listed},
     reason::Trace,
     types::{Check, Status},
     view::View,
@@ -334,9 +334,9 @@ impl Engine<'_> {
         let mut counts = BTreeMap::<&Ground, usize>::new();
         let mut budget = MAX_PROOF_STEPS;
         for (pair, proofs) in &rows.keys {
-            *counts.entry(&pair[0]).or_default() += 1;
+            *counts.entry(pair.at(0)).or_default() += 1;
             let entry = result.keys.entry(pair[1].clone()).or_default();
-            relation::product(&prior.keys[&pair[0]], proofs, entry, &mut budget)
+            relation::product(listed(&prior.keys[&pair[0]]), proofs, entry, &mut budget)
                 .map_err(|e| self.error(env, node, "G002", e))?;
         }
         for subject in prior.keys.keys() {

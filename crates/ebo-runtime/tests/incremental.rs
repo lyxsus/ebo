@@ -97,9 +97,7 @@ fn distinct_blank_scopes_equal_values_independent_origins_and_last_proof() {
         .unwrap();
     assert_eq!(next.changes().evidence.len(), 1);
     let rows = next.rows();
-    let Step::Body { paths, .. } = rows.keys.values().next().unwrap()[0][0].as_ref() else {
-        panic!()
-    };
+    let paths = rows.keys.steps()[0].body().unwrap().paths();
     assert_eq!(paths[0][0].origins.len(), 2);
     let b = edit(&next, true, "_:x p b.");
     let c = edit(&b, true, "_:x p b.");
@@ -281,11 +279,8 @@ fn a_single_group_changes_while_its_key_survives_and_other_proofs_rebind() {
     };
     assert_eq!(groups.len(), 1);
     assert_eq!(groups.keys().next().unwrap().text(), "urn:r:b2");
-    rows.visit_bodies(|step| {
-        let Step::Body { snapshot, .. } = step else {
-            panic!()
-        };
-        assert_eq!(snapshot.as_ref(), two.view().identity());
+    rows.visit_bodies(|body| {
+        assert_eq!(body.snapshot().as_ref(), two.view().identity());
     });
     let zero = edit(&two, false, "b2 topic logic.");
     assert!(zero.changes().reason_changed.contains(&bo));
@@ -359,10 +354,8 @@ fn alternative_type_support_and_duplicate_origins_reach_grouped_explanations() {
     assert!(dup.changes().evidence.contains(&bo));
     let current = dup.rows();
     let mut seen = false;
-    current.visit_bodies(|s| {
-        if let Step::Body { paths, .. } = s {
-            seen |= paths.iter().flatten().any(|a| a.origins.len() == 2);
-        }
+    current.visit_bodies(|body| {
+        seen |= body.paths().iter().flatten().any(|a| a.origins.len() == 2);
     });
     assert!(seen);
     let gone = edit(&dup, false, "bo: Researcher.");
@@ -427,10 +420,10 @@ fn repeated_group_proofs_share_storage_and_bound_the_expanded_observation() {
     .unwrap();
     let rows = w.current();
     let mut answers = rows.keys.values();
-    let first = &answers.next().unwrap()[0][0];
-    let second = &answers.next().unwrap()[0][0];
-    assert!(matches!(first.as_ref(), Step::Group { .. }));
-    assert!(Rc::ptr_eq(first, second));
+    let first = &answers.next().unwrap().get(0)[0];
+    let second = &answers.next().unwrap().get(0)[0];
+    assert!(matches!(first, Step::Group(_)));
+    assert_eq!(first.id(), second.id());
     assert!(Rc::ptr_eq(&rows, &w.current()));
     w.verify().unwrap();
     let papers = (0..1024)
@@ -458,11 +451,12 @@ fn one_named_explanation_resolves_only_that_key_before_materialization() {
     assert_eq!(rows.keys.len(), 1);
     let all = review().rows();
     assert_eq!(all.keys.len(), 2);
-    assert_eq!(rows.keys[&key].len(), all.keys[&key].len());
+    let proofs = rows.keys.get(&key).unwrap();
+    assert_eq!(proofs.len(), all.keys.get(&key).unwrap().len());
     assert!(
-        rows.keys[&key][0]
+        proofs[0]
             .iter()
-            .any(|s| matches!(s.as_ref(),Step::Group {groups,..} if groups.len()==2))
+            .any(|s| matches!(s, Step::Group(g) if g.groups.len() == 2))
     );
 }
 

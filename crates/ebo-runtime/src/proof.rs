@@ -62,7 +62,7 @@ pub struct Question {
     digest: String,
 }
 
-fn id(i: usize) -> Result<u32, String> {
+fn id(i: impl TryInto<u32>) -> Result<u32, String> {
     i.try_into()
         .map_err(|_| "proof identifier out of range".into())
 }
@@ -259,7 +259,7 @@ impl Question {
                 .terms
                 .iter()
                 .map(|term| match term {
-                    Term::Constant(i) => Ok(graph.terms.name(*i as usize).as_str().to_string()),
+                    Term::Constant(i) => Ok(graph.terms.name(*i).as_str().to_string()),
                     _ => Err("non-ground binding"),
                 })
                 .collect::<Result<Vec<_>, _>>()?;

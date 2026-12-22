@@ -6,12 +6,38 @@ use oxrdf::{
 use oxttl::TurtleParser;
 use std::{
     collections::{HashMap, hash_map::Entry},
+    hash::{BuildHasherDefault, Hasher},
+    rc::Rc,
     sync::Arc,
 };
 
-// Integer term identities never leave this snapshot.
-pub(crate) type Id = usize;
+// Integer term identities never leave this snapshot. Four bytes per term
+// keep an indexed fact within one 16-byte entry.
+pub(crate) type Id = u32;
 pub(crate) type Triple = [Id; 3];
+
+/// Mix small dense numbers. They come from this process, never from input,
+/// so the maps below need no protection against chosen keys.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Mixer(u64);
+impl Hasher for Mixer {
+    fn finish(&self) -> u64 {
+        // The table takes its bucket from the low bits.
+        self.0.rotate_left(26)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u32(b.into());
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(n)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u32(n as u32);
+    }
+}
+pub(crate) type Map<K, V> = HashMap<K, V, BuildHasherDefault<Mixer>>;
 
 #[derive(Default)]
 pub(crate) struct Terms {
@@ -27,7 +53,7 @@ impl Terms {
         if let Some(&id) = self.ids.get(&value) {
             return id;
         }
-        let id = self.names.len();
+        let id = Id::try_from(self.names.len()).expect("fewer than 2^32 terms");
         self.names.push(value.clone());
         self.ids.insert(value, id);
         id
@@ -39,10 +65,30 @@ impl Terms {
         self.ids.get(term).copied()
     }
     pub fn value(&self, id: Id) -> &Ground {
-        &self.names[id]
+        &self.names[id as usize]
+    }
+    /// The distinct terms among `cells` in order. Each cell is replaced by
+    /// the position of its term, so numbers compare like the terms.
+    pub fn dictionary(&self, cells: &mut [Id]) -> Rc<[Ground]> {
+        let mut seen = vec![false; self.names.len()];
+        let mut used = Vec::new();
+        for &mut cell in &mut *cells {
+            if !std::mem::replace(&mut seen[cell as usize], true) {
+                used.push(cell);
+            }
+        }
+        used.sort_unstable_by(|&a, &b| self.value(a).cmp(self.value(b)));
+        let mut place = vec![0; self.names.len()];
+        for (i, &id) in used.iter().enumerate() {
+            place[id as usize] = i as Id;
+        }
+        cells
+            .iter_mut()
+            .for_each(|cell| *cell = place[*cell as usize]);
+        used.iter().map(|&id| self.value(id).clone()).collect()
     }
     pub fn name(&self, id: Id) -> &Iri {
-        let Ground::Iri(iri) = &self.names[id] else {
+        let Ground::Iri(iri) = &self.names[id as usize] else {
             unreachable!("M1 graphs only contain IRIs")
         };
         iri
@@ -59,45 +105,76 @@ pub(crate) enum Support {
     FromSubject { edge: usize },
 }
 
+/// One indexed row. Buckets hold copies, so a join reads them in sequence.
+#[derive(Clone, Copy)]
+pub(crate) struct Edge {
+    pub row: Triple,
+    pub entry: u32,
+}
+
 #[derive(Default)]
 pub(crate) struct Index {
-    supports: HashMap<Triple, Support>,
-    predicate: HashMap<Id, Vec<Triple>>,
-    outgoing: HashMap<(Id, Id), Vec<Triple>>,
-    incoming: HashMap<(Id, Id), Vec<Triple>>,
+    edges: Vec<Edge>,
+    supports: Vec<Support>,
+    ids: Map<Triple, u32>,
+    predicate: Map<Id, Vec<Edge>>,
+    outgoing: Map<(Id, Id), Vec<Edge>>,
+    incoming: Map<(Id, Id), Vec<Edge>>,
 }
 
 impl Index {
     pub fn insert(&mut self, row: Triple, support: Support) {
-        match self.supports.entry(row) {
-            Entry::Occupied(mut entry) => {
+        match self.ids.entry(row) {
+            Entry::Occupied(entry) => {
                 // All assertions are admitted before any derivation.
                 if let (Support::Asserted(old), Support::Asserted(more)) =
-                    (entry.get_mut(), support)
+                    (&mut self.supports[*entry.get() as usize], support)
                 {
                     old.extend(more);
                 }
             }
             Entry::Vacant(entry) => {
-                entry.insert(support);
+                let id = u32::try_from(self.edges.len()).expect("fewer than 2^32 facts");
+                entry.insert(id);
+                let edge = Edge { row, entry: id };
+                self.edges.push(edge);
+                self.supports.push(support);
                 let [s, p, o] = row;
-                self.predicate.entry(p).or_default().push(row);
-                self.outgoing.entry((s, p)).or_default().push(row);
-                self.incoming.entry((p, o)).or_default().push(row);
+                self.predicate.entry(p).or_default().push(edge);
+                self.outgoing.entry((s, p)).or_default().push(edge);
+                self.incoming.entry((p, o)).or_default().push(edge);
             }
         }
     }
 
-    pub fn support(&self, row: &Triple) -> Option<&Support> {
-        self.supports.get(row)
+    pub fn edge(&self, row: &Triple) -> Option<&Edge> {
+        self.ids.get(row).map(|&id| &self.edges[id as usize])
     }
 
-    pub fn bucket(&self, s: Option<Id>, p: Id, o: Option<Id>) -> &[Triple] {
+    pub fn support(&self, row: &Triple) -> Option<&Support> {
+        self.edge(row).map(|edge| self.source(edge))
+    }
+
+    pub fn source(&self, edge: &Edge) -> &Support {
+        &self.supports[edge.entry as usize]
+    }
+
+    /// The fact number of a row in a materialized view.
+    pub fn fact(&self, edge: &Edge) -> usize {
+        self.number(edge.entry) as usize
+    }
+
+    pub fn number(&self, entry: u32) -> u32 {
+        match &self.supports[entry as usize] {
+            Support::Asserted(ids) => ids[0] as u32,
+            Support::Derived(id) => *id as u32,
+            _ => unreachable!("streaming class paths do not occur in materialized views"),
+        }
+    }
+
+    pub fn bucket(&self, s: Option<Id>, p: Id, o: Option<Id>) -> &[Edge] {
         match (s, o) {
-            (Some(a), Some(b)) => self
-                .supports
-                .get_key_value(&[a, p, b])
-                .map(|(row, _)| std::slice::from_ref(row)),
+            (Some(a), Some(b)) => self.edge(&[a, p, b]).map(std::slice::from_ref),
             (Some(a), None) => self.outgoing.get(&(a, p)).map(Vec::as_slice),
             (None, Some(b)) => self.incoming.get(&(p, b)).map(Vec::as_slice),
             (None, None) => self.predicate.get(&p).map(Vec::as_slice),

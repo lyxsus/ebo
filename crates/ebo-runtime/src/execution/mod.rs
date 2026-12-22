@@ -88,7 +88,9 @@ fn observe(view: &View, query: &Plan, key: &Key, kind: Observe) -> Result<Answer
     }
     Ok(match kind {
         Observe::Member => Answer::Member(reason.is_none()),
-        Observe::Witnesses => Answer::Witnesses(rows.keys.get(key).map_or(0, Vec::len)),
+        Observe::Witnesses => {
+            Answer::Witnesses(rows.keys.get(key).map_or(0, crate::algebra::Proofs::len))
+        }
         Observe::Decision => Answer::Decision(match reason {
             None => "accepted".into(),
             Some(Reason::Missing) => "missing".into(),

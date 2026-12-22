@@ -43,7 +43,7 @@ fn oracle(mut a: u16, reflexive: bool) -> u16 {
 fn observe(rel: &Relation, v: &View) -> u16 {
     let nodes = (0..3).map(iri).collect::<Vec<_>>();
     let mut mask = 0;
-    for (pair, proofs) in rel.evaluate(v, None).unwrap().keys {
+    for (pair, proofs) in &rel.evaluate(v, None).unwrap().keys {
         assert!(!proofs.is_empty());
         let (i, j) = (
             nodes.iter().position(|x| x == &pair[0]).unwrap(),

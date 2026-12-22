@@ -119,7 +119,13 @@ pub(super) fn window(v: &Value, start: usize, n: usize) -> Result<Vec<Value>> {
     let term = |k: &Ground| Value::from_atom(Atom::Term(k.clone()));
     Ok(match v {
         Value::List(xs) => xs[start..start + n].to_vec(),
-        Value::Rows(r) => r.keys.keys().skip(start).take(n).map(|k| item(k)).collect(),
+        Value::Rows(r) => r
+            .keys
+            .keys()
+            .skip(start)
+            .take(n)
+            .map(|k| item(&k.to_vec()))
+            .collect(),
         Value::Fixed(f) => f.values.iter().skip(start).take(n).map(term).collect(),
         Value::Exact(Atom::Set(s)) => s.iter().skip(start).take(n).map(term).collect(),
         Value::Axis(a) => a.keys()[start..start + n].iter().map(term).collect(),
@@ -201,7 +207,8 @@ fn minimum(args: &[Value]) -> Result<Value> {
             if r.columns != rows.columns
                 || r.keys
                     .keys()
-                    .any(|k| !rows.keys.contains_key(k) || !seen.insert(k))
+                    .map(|k| k.to_vec())
+                    .any(|k| !rows.keys.contains_key(&k) || !seen.insert(k))
             {
                 return Err("shard schema, keys or disjointness failed".into());
             }

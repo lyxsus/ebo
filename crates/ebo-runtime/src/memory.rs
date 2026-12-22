@@ -120,8 +120,15 @@ fn stop() -> ! {
 /// The message for M009 if the live heap is over the limit.
 #[inline]
 pub(crate) fn exceeded() -> Option<String> {
+    lacks(0)
+}
+
+/// The same, once `more` bytes are allocated. Ask before a large step, so
+/// that it fails at its source position and not in the allocator.
+pub(crate) fn lacks(more: usize) -> Option<String> {
     let limit = LIMIT.load(Relaxed);
-    (LIVE.load(Relaxed) > limit).then(|| {
+    let live = LIVE.load(Relaxed);
+    (live.saturating_add_unsigned(more) > limit).then(|| {
         format!(
             "memory limit of {} MiB reached. Keep fewer values alive, or set a larger limit with --memory-limit SIZE or {VARIABLE}",
             limit >> 20

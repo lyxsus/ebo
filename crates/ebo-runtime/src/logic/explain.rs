@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     Ground,
-    algebra::{Assertion, Proof, Rows, Selection, Step},
+    algebra::{Assertion, Rows, Selection, Step, listed},
     reason::{Basis, Trace},
     types::Check,
     view::Data,
@@ -42,7 +42,7 @@ pub(crate) struct Explainer<'g> {
     graph: &'g mut Graph,
     facts: HashMap<Key, BlankNode>,
     theories: HashMap<*const Policy, (BlankNode, Vec<BlankNode>)>,
-    steps: HashMap<*const Step, BlankNode>,
+    steps: HashMap<(*const (), u32), BlankNode>,
     /// Datasets that supplied a fact, in order of first use.
     pub sources: Vec<Rc<Data>>,
     /// Facts that only a rule or a snapshot profile established.
@@ -67,8 +67,8 @@ impl<'g> Explainer<'g> {
         let mut count = 0;
         for (key, proofs) in rows.matching(selection) {
             count += 1;
-            let root = self.row(rows, key, "Proved")?;
-            self.witnesses(&root, proofs)?;
+            let root = self.row(rows, &key.to_vec(), "Proved")?;
+            self.witnesses(&root, proofs.iter())?;
         }
         if count == 0
             && let Some(key) = selection.iter().cloned().collect::<Option<Vec<_>>>()
@@ -95,7 +95,11 @@ impl<'g> Explainer<'g> {
         Ok(())
     }
 
-    fn witnesses(&mut self, owner: &BlankNode, proofs: &[Proof]) -> Result<()> {
+    fn witnesses<'p>(
+        &mut self,
+        owner: &BlankNode,
+        proofs: impl Iterator<Item = &'p [Step]>,
+    ) -> Result<()> {
         for proof in proofs {
             let node = self.graph.node("Witness");
             self.graph.push(owner, "witness", node.clone());
@@ -107,53 +111,44 @@ impl<'g> Explainer<'g> {
         Ok(())
     }
 
-    fn step(&mut self, step: &Rc<Step>) -> Result<BlankNode> {
-        let id = Rc::as_ptr(step);
+    fn step(&mut self, step: &Step) -> Result<BlankNode> {
+        let id = step.id();
         if let Some(node) = self.steps.get(&id) {
             return Ok(node.clone());
         }
-        let node = match step.as_ref() {
-            Step::Body {
-                snapshot,
-                terms,
-                derivations,
-                checks,
-                ..
-            } => {
+        let node = match step {
+            Step::Body { matches, row } => {
+                let body = matches.at(*row);
                 let node = self.graph.node("Match");
-                self.graph.push(&node, "snapshot", literal(snapshot));
-                for (name, value) in terms {
+                self.graph.push(&node, "snapshot", literal(body.snapshot()));
+                for (name, value) in body.terms() {
                     self.binding(&node, name, value)?;
                 }
-                for (i, root) in self.traces(derivations)?.into_iter().enumerate() {
+                for (i, root) in self.traces(&body.derivations())?.into_iter().enumerate() {
                     self.graph.indexed(&node, "premise", i, root);
                 }
-                for check in checks {
+                for check in body.checks() {
                     self.check(&node, check)?;
                 }
                 node
             }
-            Step::Group {
-                column,
-                required,
-                groups,
-            } => {
+            Step::Group(count) => {
                 let node = self.graph.node("Count");
-                self.graph.push(&node, "column", literal(column));
+                self.graph.push(&node, "column", literal(&count.column));
                 self.graph
-                    .push(&node, "required", Literal::from(*required as i64));
-                for (value, proofs) in groups {
+                    .push(&node, "required", Literal::from(count.required as i64));
+                for (value, proofs) in &count.groups {
                     let group = BlankNode::default();
                     self.graph.push(&node, "group", group.clone());
                     self.graph.push(&group, "value", term(value)?);
-                    self.witnesses(&group, proofs)?;
+                    self.witnesses(&group, listed(proofs))?;
                 }
                 node
             }
-            Step::Absent { pattern, complete } => {
+            Step::Absent(absent) => {
                 let node = self.graph.node("Absence");
-                self.graph.push(&node, "pattern", literal(pattern));
-                for predicate in complete {
+                self.graph.push(&node, "pattern", literal(&absent.pattern));
+                for predicate in &absent.complete {
                     self.graph.push(&node, "complete", (**predicate).clone());
                 }
                 node

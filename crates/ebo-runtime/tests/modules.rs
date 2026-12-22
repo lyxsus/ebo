@@ -40,7 +40,7 @@ fn names(rows: &Rows) -> Vec<&str> {
     rows.keys
         .keys()
         .map(|key| {
-            key[0]
+            key.at(0)
                 .text()
                 .strip_prefix("https://example.org/review/")
                 .unwrap()
@@ -101,9 +101,9 @@ fn shortlist_counts_distinct_works_and_explains_exclusions() {
     };
     assert!(result.reason(bo).is_none());
     assert_eq!(
-        result.keys[bo][0]
+        result.keys.get(bo).unwrap()[0]
             .iter()
-            .filter(|step| matches!(step.as_ref(), Step::Absent { .. }))
+            .filter(|step| matches!(step, Step::Absent(_)))
             .count(),
         2
     );
@@ -124,9 +124,12 @@ fn shortlist_counts_distinct_works_and_explains_exclusions() {
         panic!()
     };
     assert_eq!(pattern, "colleague");
-    let Step::Body { terms, .. } = witnesses[0][0].as_ref() else {
-        panic!()
-    };
+    let terms: std::collections::BTreeMap<_, _> = witnesses[0][0]
+        .body()
+        .unwrap()
+        .terms()
+        .into_iter()
+        .collect();
     assert!(terms["?org"].text().ends_with("/lab"));
     assert!(terms["?a"].text().ends_with("/ada"));
 }
@@ -166,16 +169,17 @@ fn private_witnesses_are_fresh_even_when_the_plan_is_reused() {
     let Value::Explanation { key, .. } = &report.observations[1] else {
         panic!()
     };
-    let pairs: std::collections::BTreeSet<Vec<_>> = b.keys[key]
+    let pairs: std::collections::BTreeSet<Vec<_>> = b
+        .keys
+        .get(key)
+        .unwrap()
         .iter()
         .map(|proof| {
             proof
                 .iter()
                 .map(|step| {
-                    let Step::Body { terms, .. } = step.as_ref() else {
-                        panic!()
-                    };
-                    terms["?t"].text()
+                    let terms = step.body().unwrap().terms();
+                    terms.iter().find(|(n, _)| *n == "?t").unwrap().1.text()
                 })
                 .collect()
         })
@@ -438,7 +442,7 @@ fn dataset_constants_named_views_and_graph_scoped_blank_nodes() {
         let Value::Explanation { rows, key, .. } = v else {
             panic!()
         };
-        assert_eq!(rows.keys[key].len(), 1);
+        assert_eq!(rows.keys.get(key).unwrap().len(), 1);
     }
 }
 #[test]

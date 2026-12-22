@@ -372,15 +372,13 @@ impl Traversal {
             head.clone(),
             values.iter().map(super::observe::scalar).collect(),
         );
-        let proof = Rc::new(Step::Body {
-            site: "RDF list".into(),
-            snapshot: view.scope(),
-            terms: Default::default(),
-            paths: traces.iter().map(|t| t.assertions()).collect(),
-            derivations: traces,
-            checks: vec![],
-            unproven: vec![],
-        });
+        let proof = Step::given(
+            "RDF list".into(),
+            view.scope(),
+            BTreeMap::new(),
+            traces,
+            vec![],
+        );
         for alternative in self.keys.get_mut(head).unwrap() {
             alternative.push(proof.clone())
         }

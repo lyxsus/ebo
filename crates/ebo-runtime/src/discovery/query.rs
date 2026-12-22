@@ -2,7 +2,7 @@
 //! subset lattice of assertions, never a set of inferred conclusions.
 use super::{Result, protocol::batches};
 use crate::{
-    algebra::{Key, Operation, Operator, Plan, Step},
+    algebra::{Key, Operation, Operator, Plan, Proofs},
     exact::integer,
     reason::{Basis, Regime},
     view::{Data, View},
@@ -68,11 +68,13 @@ pub(crate) fn dependencies(
         .get(key)
         .ok_or("select a present key on the maximal graph")?;
     let mut pending = vec![];
-    for step in proofs.iter().flatten() {
-        let Step::Body { derivations, .. } = step.as_ref() else {
-            return Err("unsupported proof observation".into());
-        };
-        pending.extend(derivations.iter().flat_map(|p| p.roots().iter().copied()));
+    for step in proofs.steps() {
+        let body = step.body().ok_or("unsupported proof observation")?;
+        pending.extend(
+            body.derivations()
+                .iter()
+                .flat_map(|p| p.roots().iter().copied()),
+        );
     }
     // Follow *all* direct firings, including alternative subclass
     // paths and cycles. A single display proof would miss alternatives.
@@ -151,7 +153,7 @@ impl Reference {
             let source = Data::new(format!("audit/{mask}"), Dataset::from_triples(triples));
             let trial = view.trial(source, false).map_err(explain)?;
             let result = trial.evaluate(plan).map_err(explain)?;
-            witnesses.push(result.keys.get(key).map_or(0, Vec::len));
+            witnesses.push(result.keys.get(key).map_or(0, Proofs::len));
         }
         if witnesses.last() != Some(&proof_count) {
             return Err("maximal view changed during audit".into());
@@ -303,7 +305,7 @@ pub fn query(view: &View, plan: &Plan, key: Key, options: QueryOptions) -> Resul
     // on all public keys preserves membership but squares witness counts.
     let joined = plan.clone().combine(Operator::Join, plan.clone())?;
     let second = view.evaluate(&joined).map_err(explain)?;
-    let joint = second.keys.get(&key).map_or(0, Vec::len);
+    let joint = second.keys.get(&key).map_or(0, Proofs::len);
     let original = r.witnesses[max];
     if original.checked_mul(original) != Some(joint) {
         return Err("unexpected self-join multiplicity".into());

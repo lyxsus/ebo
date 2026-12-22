@@ -1,13 +1,15 @@
 //! A graph view is built once per snapshot and shared by all pattern leaves.
 use crate::{
     Condition, Graph, Ground,
-    algebra::{Assertion, Obligation, Operation, Origin, Plan, Rows, Step},
-    algebra::{MAX_PROOF_STEPS, PROOF_LIMIT},
-    join::visit_while,
-    reason::{Arena, Fact, Fault, Regime, Trace, fact_id},
+    algebra::{
+        Assertion, Checked, MAX_PROOF_STEPS, Match, Matches, Obligation, Operation, Origin,
+        PROOF_LIMIT, Plan, Rows, Shape, Step, Table,
+    },
+    join::{Found, Halt, matches},
+    reason::{Arena, Fact, Fault, Regime, Trace},
     types::{Contract, Status},
 };
-use ebo_core::{Iri, Pattern};
+use ebo_core::{Iri, Pattern, Port};
 use ebo_data::Dataset;
 use oxrdf::{
     BlankNode, GraphName, NamedOrBlankNode, Term, Triple,
@@ -722,7 +724,7 @@ impl View {
             Some(self.graph.index.bucket(s, p, o))
         };
         bucket().unwrap_or_default().iter().map(|row| {
-            let id = fact_id(&self.graph, row).unwrap();
+            let id = self.graph.index.fact(row);
             (id, self.fact(id))
         })
     }
@@ -732,7 +734,7 @@ impl View {
         // therefore keys this one evaluation only. Each use still has its
         // own witness position and may choose any compatible assignment.
         let rows = self.evaluate_inner(plan, 0, &mut HashMap::new())?;
-        Ok(Rc::unwrap_or_clone(rows))
+        Ok(Rc::unwrap_or_clone(rows).trimmed())
     }
 
     fn evaluate_inner(
@@ -778,6 +780,9 @@ impl View {
                 distinct,
             } => inner(input)?.group(*required, by, *distinct),
         };
+        if let Some(message) = crate::memory::exceeded() {
+            return Err(Fault::new("M009", message));
+        }
         let rows = Rc::new(rows);
         if depth > 0 && Rc::strong_count(&plan.op) > 1 {
             memo.insert(id, rows.clone());
@@ -797,86 +802,104 @@ impl View {
         }
         let graph = &self.graph;
         let conditions = Condition::compile(pattern, &graph.terms);
-
-        let mut count = 0;
-        let mut failure = None;
-        visit_while(graph, pattern, &conditions, None, |env| {
-            count += 1;
-            if count > MAX_PROOF_STEPS {
-                return false;
-            }
-            if let Some(message) = crate::memory::exceeded() {
-                failure = Some(Fault::new("M009", message));
-                return false;
-            }
-            let value = |slot: usize| graph.terms.value(env[slot].unwrap()).clone();
-            let key: Vec<_> = pattern
-                .columns()
-                .iter()
-                .map(|c| value(c.slot.value))
-                .collect();
-            let mut unproven = Vec::new();
-            let mut checks = Vec::new();
-            for hint in contracts {
-                let subject = value(hint.slot);
-                let variable = &pattern.variables()[hint.slot];
-                let check = match hint.ty.check(
-                    Some(self),
-                    Some(&subject),
-                    "RDF term",
-                    variable,
-                    hint.site.clone(),
-                ) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        failure = Some(e);
-                        return false;
-                    }
-                };
-                if check.status != Status::Established {
-                    unproven.push(Obligation {
-                        variable: variable.clone(),
-                        value: subject,
-                        class: check.expected.clone(),
-                        site: check.site.clone(),
-                        status: check.status,
-                        reason: check.reason.clone(),
-                    })
+        let columns: Vec<_> = pattern.columns().iter().map(|c| c.slot.value).collect();
+        let shape = self.pattern_shape(site, pattern);
+        let slots = pattern.variables().len();
+        let found = matches(graph, &conditions, slots, &columns, MAX_PROOF_STEPS);
+        let Found {
+            rows: count,
+            mut cells,
+            facts,
+        } = found.map_err(|halt| match halt {
+            Halt::Rows => Fault::new("P001", PROOF_LIMIT),
+            Halt::Memory(message) => Fault::new("M009", message),
+        })?;
+        let mut matches = Matches::new(shape, facts);
+        if !contracts.is_empty() {
+            for row in 0..count {
+                let checked = self.checked(contracts, matches.at(row as u32))?;
+                matches.check(checked);
+                if let Some(message) = crate::memory::exceeded() {
+                    return Err(Fault::new("M009", message));
                 }
-                checks.push(check);
             }
-            let terms = pattern
-                .variables()
-                .iter()
-                .enumerate()
-                .map(|(i, name)| (name.clone(), value(i)))
-                .collect();
-            let derivations: Vec<_> = conditions
-                .iter()
-                .map(|c| self.trace(vec![fact_id(graph, &c.ground(env)).unwrap()]))
-                .collect();
-            let paths = derivations.iter().map(Trace::assertions).collect();
-            rows.keys
-                .entry(key)
-                .or_default()
-                .push(vec![Rc::new(Step::Body {
-                    site: site.into(),
-                    snapshot: self.identity.clone(),
-                    terms,
-                    paths,
-                    derivations,
-                    checks,
-                    unproven,
-                })]);
-            true
+        }
+        let matches = Rc::new(matches);
+        // A sort entry, a step and the ends of both lists, plus the key.
+        let size = count * (32 + size_of::<Step>() + 4 * columns.len());
+        if let Some(message) = crate::memory::lacks(size) {
+            return Err(Fault::new("M009", message));
+        }
+        let terms = graph.terms.dictionary(&mut cells);
+        rows.keys = Table::matched(terms, columns.len(), &cells, count, |row| Step::Body {
+            matches: matches.clone(),
+            row,
         });
-        if let Some(e) = failure {
-            return Err(e);
+        Ok(rows)
+    }
+
+    /// How a fact number per atom binds the variables of a pattern.
+    fn pattern_shape(&self, site: &str, pattern: &Pattern) -> Rc<Shape> {
+        let holds = |port: &Port, slot| matches!(port, Port::Slot(s) if *s == slot);
+        let variables = pattern.variables().iter().enumerate();
+        let variables = variables.map(|(slot, name)| {
+            let mut atoms = pattern.atoms().iter().enumerate();
+            let place = atoms.find_map(|(i, atom)| {
+                if holds(&atom.subject.value, slot) {
+                    Some((i, 0))
+                } else {
+                    holds(&atom.object.value, slot).then_some((i, 2))
+                }
+            });
+            let (atom, position) = place.expect("range-restricted pattern");
+            (name.clone(), atom, position)
+        });
+        self.shape(site, pattern.atoms().len(), variables.collect())
+    }
+
+    pub(crate) fn shape(
+        &self,
+        site: &str,
+        atoms: usize,
+        variables: Vec<(String, usize, usize)>,
+    ) -> Rc<Shape> {
+        let (snapshot, arena) = (self.identity.clone(), self.arena.clone());
+        Shape::new(site.into(), snapshot, arena, atoms, variables)
+    }
+
+    /// Single facts as matches, with a name for each position of interest.
+    pub(crate) fn facts_as(&self, site: &str, names: &[(&str, usize)], facts: Vec<u32>) -> Matches {
+        let variables = names.iter().map(|&(name, at)| (name.into(), 0, at));
+        Matches::new(self.shape(site, 1, variables.collect()), facts)
+    }
+
+    /// Test the promises a signature makes about one match.
+    fn checked(&self, contracts: &[Contract], found: Match) -> Result<Checked, Fault> {
+        let terms = found.terms();
+        let mut checks = Vec::with_capacity(contracts.len());
+        let mut unproven = Vec::new();
+        for hint in contracts {
+            // Variables are numbered in name order.
+            let (variable, subject) = terms[hint.slot];
+            let check = hint.ty.check(
+                Some(self),
+                Some(subject),
+                "RDF term",
+                variable,
+                hint.site.clone(),
+            )?;
+            if check.status != Status::Established {
+                unproven.push(Obligation {
+                    variable: variable.into(),
+                    value: subject.clone(),
+                    class: check.expected.clone(),
+                    site: check.site.clone(),
+                    status: check.status,
+                    reason: check.reason.clone(),
+                })
+            }
+            checks.push(check);
         }
-        if count > MAX_PROOF_STEPS {
-            Err(Fault::new("P001", PROOF_LIMIT))
-        } else {
-            Ok(rows)
-        }
+        Ok((checks, unproven))
     }
 }

@@ -4,7 +4,7 @@ use super::{Session, navigation::resolve, range};
 use ebo_analysis::Analysis;
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
-    algebra::{Proof, Reason, Step},
+    algebra::{Group, Reason, Step, listed},
     exact::{Family, Reduction},
     logic,
     program::{Engine, Value as Output},
@@ -55,23 +55,29 @@ impl Insight {
 
     /// Link a bounded sample of the explanation. A large group should
     /// never turn an editor hover into an expansion of every witness.
-    fn witnesses(mut self, session: &Session, proofs: &[Proof], remaining: &mut usize) -> Self {
-        for step in proofs.iter().flatten() {
+    fn witnesses<'p>(
+        mut self,
+        session: &Session,
+        proofs: impl Iterator<Item = &'p [Step]>,
+        remaining: &mut usize,
+    ) -> Self {
+        for step in proofs.flatten() {
             if *remaining == 0 {
                 break;
             }
             *remaining -= 1;
-            match step.as_ref() {
-                Step::Body { derivations, .. } => {
-                    for t in derivations.iter().take(8) {
+            match step {
+                Step::Body { matches, row } => {
+                    for t in matches.at(*row).derivations().iter().take(8) {
                         self = self.proof(session, t);
                     }
                 }
-                Step::Group {
-                    column,
-                    required,
-                    groups,
-                } => {
+                Step::Group(group) => {
+                    let Group {
+                        column,
+                        required,
+                        groups,
+                    } = group.as_ref();
                     write!(
                         self.text,
                         "\n{} distinct {column} · required {required}",
@@ -83,12 +89,15 @@ impl Insight {
                             break;
                         }
                         write!(self.text, "\n{column} = {}", term.text()).unwrap();
-                        self = self.witnesses(session, nested, remaining);
+                        self = self.witnesses(session, listed(nested), remaining);
                     }
                 }
-                Step::Absent { pattern, .. } => {
-                    write!(self.text, "\nNo match for {pattern} on complete inputs").unwrap()
-                }
+                Step::Absent(absent) => write!(
+                    self.text,
+                    "\nNo match for {} on complete inputs",
+                    absent.pattern
+                )
+                .unwrap(),
             }
         }
         self
@@ -519,7 +528,7 @@ impl Editor<'_> {
                 );
                 let mut remaining = 64;
                 for proofs in path.keys.values().take(8) {
-                    hint = hint.witnesses(self.session, proofs, &mut remaining)
+                    hint = hint.witnesses(self.session, listed(proofs), &mut remaining)
                 }
                 for trace in path.existential.iter().take(8) {
                     hint = hint.proof(self.session, trace)
@@ -923,16 +932,8 @@ impl Editor<'_> {
                 let mut shown = std::collections::HashSet::new();
                 let mut established = 0usize;
                 let mut issues = 0usize;
-                r.visit_bodies(|step| {
-                    let Step::Body {
-                        checks,
-                        derivations,
-                        ..
-                    } = step
-                    else {
-                        return;
-                    };
-                    for c in checks {
+                r.visit_checked(|body| {
+                    for c in body.checks() {
                         let positive = c.status == Status::Established;
                         if (positive && established >= 32)
                             || (!positive && issues >= 128)
@@ -951,7 +952,7 @@ impl Editor<'_> {
                             self.check(c, span, &[]);
                         } else {
                             issues += 1;
-                            self.check(c, span, derivations);
+                            self.check(c, span, &body.derivations());
                         }
                     }
                 });
@@ -987,7 +988,7 @@ impl Editor<'_> {
                 if let Some(proofs) = rows.keys.get(key) {
                     let hint = Insight::new(span, "Supporting assertions", None).witnesses(
                         self.session,
-                        proofs,
+                        proofs.iter(),
                         &mut budget,
                     );
                     self.items.push(hint);
@@ -996,12 +997,12 @@ impl Editor<'_> {
                         Insight::new(span, ebo_runtime::interactive::reason(reason), None);
                     match reason {
                         Reason::Excluded { witnesses, .. } => {
-                            hint = hint.witnesses(self.session, witnesses, &mut budget)
+                            hint = hint.witnesses(self.session, listed(witnesses), &mut budget)
                         }
                         Reason::Count { groups, column, .. } => {
                             for (term, proofs) in groups.iter().take(8) {
                                 write!(hint.text, "\n{column} = {}", term.text()).unwrap();
-                                hint = hint.witnesses(self.session, proofs, &mut budget);
+                                hint = hint.witnesses(self.session, listed(proofs), &mut budget);
                             }
                         }
                         Reason::Incomplete { missing, .. } => {
@@ -1028,7 +1029,7 @@ impl Editor<'_> {
                         .collect::<Vec<_>>()
                         .join(", ");
                     let hint = Insight::new(span, format!("Supporting assertions · {row}"), None)
-                        .witnesses(self.session, proofs, &mut budget);
+                        .witnesses(self.session, proofs.iter(), &mut budget);
                     self.items.push(hint);
                 }
             }

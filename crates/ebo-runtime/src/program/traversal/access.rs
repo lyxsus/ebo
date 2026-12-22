@@ -1,5 +1,6 @@
 use super::super::calls::Args;
 use super::{Bounds, Engine, Env, Ground, Relation, Traversal, Value};
+use crate::algebra::Step;
 use ebo_core::Iri;
 use ebo_modules::Result;
 use ebo_syntax::{Kind, Node};
@@ -257,23 +258,24 @@ impl Engine<'_> {
                                 .for_class(&data, &class)
                                 .map_err(|e| self.error(env, node, "G003", e))?;
                         }
-                        for (i, f) in data.edges(
-                            None,
-                            oxrdf::vocab::rdf::TYPE.as_str(),
-                            Some(&Ground::Iri(class)),
-                        ) {
-                            let subject = f.triple[0].clone();
-                            let trace = data.trace(vec![i]);
-                            let step = crate::algebra::Step::Body {
-                                site: self.site(env, node),
-                                snapshot: data.scope(),
-                                terms: [("?subject".into(), subject.clone())].into(),
-                                paths: vec![trace.assertions()],
-                                derivations: vec![trace],
-                                checks: vec![],
-                                unproven: vec![],
+                        let edges: Vec<_> = data
+                            .edges(
+                                None,
+                                oxrdf::vocab::rdf::TYPE.as_str(),
+                                Some(&Ground::Iri(class)),
+                            )
+                            .collect();
+                        let matches = Rc::new(data.facts_as(
+                            &self.site(env, node),
+                            &[("?subject", 0)],
+                            edges.iter().map(|&(i, _)| i as u32).collect(),
+                        ));
+                        for (row, (_, fact)) in (0..).zip(edges) {
+                            let step = Step::Body {
+                                matches: matches.clone(),
+                                row,
                             };
-                            keys.insert(subject, vec![vec![Rc::new(step)]]);
+                            keys.insert(fact.triple[0].clone(), vec![vec![step]]);
                         }
                     }
                     Value::List(items) => {
@@ -303,11 +305,7 @@ impl Engine<'_> {
                         if !rows.unproven().is_empty() {
                             return Err(self.error(env, node, "T002", "unproven subject contract"));
                         }
-                        keys.extend(
-                            rows.keys
-                                .into_iter()
-                                .map(|(k, v)| (k.into_iter().next().unwrap(), v)),
-                        );
+                        keys.extend(rows.keys.iter().map(|(k, v)| (k[0].clone(), v.to_vec())));
                     }
                     _ => {
                         return Err(self.error(

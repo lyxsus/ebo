@@ -8,7 +8,7 @@ use crate::write_stdout;
 use ebo_modules::Program;
 use ebo_runtime::{
     Ground,
-    algebra::{Assertion, Proof, Reason, Step},
+    algebra::{Absent, Assertion, Group, Proof, Reason, Step, listed},
     logic,
     program::{CHECKS_PER_SITE, Omitted, Report, Value},
     reason::{Basis, Trace},
@@ -20,14 +20,14 @@ use std::{
     fmt::Write,
 };
 
-fn key(row: &[Ground]) -> Vec<&str> {
-    row.iter().map(Ground::text).collect()
+fn key<'a>(row: impl IntoIterator<Item = &'a Ground>) -> Vec<&'a str> {
+    row.into_iter().map(Ground::text).collect()
 }
 
 fn grouped(items: &BTreeMap<Ground, Vec<Proof>>) -> Vec<Json> {
     items
         .iter()
-        .map(|(term, proofs)| json!({"value":term.text(),"witnesses":evidence(proofs)}))
+        .map(|(term, proofs)| json!({"value":term.text(),"witnesses":evidence(listed(proofs))}))
         .collect()
 }
 
@@ -57,24 +57,24 @@ fn obligation(o: &ebo_runtime::algebra::Obligation) -> Json {
     json!({"column":o.variable,"value":o.value.text(),"class":o.class,"status":o.status.name(),"reason":o.reason,"site":o.site})
 }
 
-pub(crate) fn evidence(proofs: &[Proof]) -> Vec<Vec<Json>> {
-    proofs.iter().map(|proof| proof.iter().map(|step| match step.as_ref() {
-        Step::Body{site,snapshot,terms,paths,derivations,checks,unproven} => json!({
-            "kind":"body","site":site,"snapshot":snapshot.as_ref(),
-            "bindings":terms.iter().map(|(var,v)|(var,v.text())).collect::<BTreeMap<_,_>>(),
-            "derivations":derivations.iter().map(trace).collect::<Vec<_>>(),
+pub(crate) fn evidence<'a>(proofs: impl IntoIterator<Item = &'a [Step]>) -> Vec<Vec<Json>> {
+    proofs.into_iter().map(|proof| proof.iter().map(|step| match step {
+        Step::Body{matches,row} => { let body = matches.at(*row); let paths = body.paths(); json!({
+            "kind":"body","site":body.site(),"snapshot":body.snapshot().as_ref(),
+            "bindings":body.terms().into_iter().map(|(var,v)|(var,v.text())).collect::<BTreeMap<_,_>>(),
+            "derivations":body.derivations().iter().map(trace).collect::<Vec<_>>(),
             "paths":paths.iter().map(|path|path.iter().map(|a|key(&a.triple)).collect::<Vec<_>>()).collect::<Vec<_>>(),
             "origins":paths.iter().map(|path|path.iter().map(|a|json!({
                 "events":a.events,
                 "ranges":a.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()
             })).collect::<Vec<_>>()).collect::<Vec<_>>(),
-            "checks":checks.iter().map(type_check).collect::<Vec<_>>(),
-            "unproven":unproven.iter().map(obligation).collect::<Vec<_>>()
-        }),
-        Step::Group{column,required,groups} => json!({"kind":"atLeast","column":column,
-            "required":required,"count":groups.len(),"groups":grouped(groups)}),
-        Step::Absent{pattern,complete} => json!({"kind":"absent","pattern":pattern,
-            "complete":complete.iter().map(|p|p.as_str()).collect::<Vec<_>>()})
+            "checks":body.checks().iter().map(type_check).collect::<Vec<_>>(),
+            "unproven":body.unproven().iter().map(obligation).collect::<Vec<_>>()
+        }) },
+        Step::Group(g) => json!({"kind":"atLeast","column":g.column,
+            "required":g.required,"count":g.groups.len(),"groups":grouped(&g.groups)}),
+        Step::Absent(a) => json!({"kind":"absent","pattern":a.pattern,
+            "complete":a.complete.iter().map(|p|p.as_str()).collect::<Vec<_>>()})
     }).collect()).collect()
 }
 
@@ -88,7 +88,7 @@ pub(crate) fn reason(r: &Reason) -> Json {
         } => json!({"kind":"insufficient_count",
             "column":column,"required":required,"count":groups.len(),"groups":grouped(groups)}),
         Reason::Excluded { pattern, witnesses } => {
-            json!({"kind":"excluded","pattern":pattern,"witnesses":evidence(witnesses)})
+            json!({"kind":"excluded","pattern":pattern,"witnesses":evidence(listed(witnesses))})
         }
         Reason::Incomplete { pattern, missing } => json!({"kind":"incomplete","pattern":pattern,
             "missing":missing.iter().map(|i|i.as_str()).collect::<Vec<_>>()}),
@@ -116,7 +116,7 @@ pub(crate) fn watch(w: &ebo_runtime::incremental::Watch) -> Json {
         .collect();
     json!({"kind":"watch","columns":w.columns(),"maintenance":maintenance(w),
         "rejected":rejected, "incomplete":w.incomplete(), "unproven":w.unproven(),
-        "reasonChanged":keys(&delta.reason_changed),"keys":w.keys().map(|k|key(k)).collect::<Vec<_>>(),
+        "reasonChanged":keys(&delta.reason_changed),"keys":w.keys().map(key).collect::<Vec<_>>(),
         "witnesses":w.witness_count(),"counts":w.counts().iter().map(|(k,n)|json!({"by":key(k),"count":n})).collect::<Vec<_>>(),
         "added":keys(&delta.added),"removed":keys(&delta.removed),"evidenceChanged":keys(&delta.evidence),
         "insertedWitnesses":delta.inserted_witnesses,"deletedWitnesses":delta.deleted_witnesses,
@@ -136,7 +136,12 @@ fn path_report(path: &ebo_runtime::program::traversal::Traversal) -> Json {
     });
     if path.explain {
         report["coverage"] = path.view.coverage();
-        report["witnesses"] = Json::Array(path.keys.values().map(|p| json!(evidence(p))).collect());
+        report["witnesses"] = Json::Array(
+            path.keys
+                .values()
+                .map(|p| json!(evidence(listed(p))))
+                .collect(),
+        );
         report["existence_evidence"] = Json::Array(path.existential.iter().map(trace).collect());
         report["checks"] = Json::Array(path.checks.iter().map(type_check).collect());
     }
@@ -318,7 +323,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         }),
         Value::Rows(rows) => json!({
             "kind":"rows","columns":rows.columns,
-            "keys":rows.keys.keys().map(|k|key(k)).collect::<Vec<_>>(),
+            "keys":rows.keys.keys().map(key).collect::<Vec<_>>(),
             "witness_count":rows.witness_count(),
             "unproven":rows.unproven().into_iter().map(obligation).collect::<Vec<_>>(),
             "rejected":rows.rejected.iter().map(|(k,r)|json!({"key":key(k),"reason":reason(r)})).collect::<Vec<_>>()
@@ -330,13 +335,13 @@ pub(crate) fn json_value(value: &Value) -> Json {
         } => json!({
             "kind":if *negative {"whyNot"} else {"why"},"columns":rows.columns,"selected":key(k),
             "present":rows.keys.contains_key(k),
-            "witnesses":rows.keys.get(k).map_or_else(Vec::new, |v|evidence(v)),
+            "witnesses":rows.keys.get(k).map_or_else(Vec::new, |v|evidence(v.iter())),
             "reason":rows.reason(k).map(reason)
         }),
         Value::Explanations { rows, selection } => json!({
             "kind":"why","columns":rows.columns,
             "selected":selection.iter().map(|t|t.as_ref().map(Ground::text)).collect::<Vec<_>>(),
-            "rows":rows.matching(selection).map(|(k,v)|json!({"key":key(k),"witnesses":evidence(v)})).collect::<Vec<_>>()
+            "rows":rows.matching(selection).map(|(k,v)|json!({"key":key(k),"witnesses":evidence(v.iter())})).collect::<Vec<_>>()
         }),
     }
 }
@@ -464,7 +469,7 @@ impl Render<'_> {
         self.short(g.text())
     }
 
-    fn bindings(&self, columns: &[String], k: &[Ground]) -> String {
+    fn bindings<'g>(&self, columns: &[String], k: impl IntoIterator<Item = &'g Ground>) -> String {
         columns
             .iter()
             .zip(k)
@@ -541,21 +546,25 @@ impl Render<'_> {
         }
     }
 
-    fn proofs(&self, text: &mut String, proofs: &[Proof], indent: &str) {
-        for (index, proof) in proofs.iter().enumerate() {
-            if proofs.len() > 1 {
+    fn proofs<'p>(
+        &self,
+        text: &mut String,
+        proofs: impl ExactSizeIterator<Item = &'p [Step]>,
+        indent: &str,
+    ) {
+        let count = proofs.len();
+        for (index, proof) in proofs.enumerate() {
+            if count > 1 {
                 writeln!(text, "{indent}witness {}", index + 1).unwrap();
             }
             for step in proof {
-                match step.as_ref() {
-                    Step::Body {
-                        terms,
-                        derivations,
-                        checks,
-                        ..
-                    } => {
-                        let terms = terms
-                            .iter()
+                match step {
+                    Step::Body { matches, row } => {
+                        let body = matches.at(*row);
+                        let (derivations, checks) = (body.derivations(), body.checks());
+                        let terms = body
+                            .terms()
+                            .into_iter()
                             .map(|(name, v)| format!("{name} = {}", self.term(v)))
                             .collect::<Vec<_>>()
                             .join(", ");
@@ -572,11 +581,12 @@ impl Render<'_> {
                             self.decision(text, check, &nested);
                         }
                     }
-                    Step::Group {
-                        column,
-                        required,
-                        groups,
-                    } => {
+                    Step::Group(group) => {
+                        let Group {
+                            column,
+                            required,
+                            groups,
+                        } = group.as_ref();
                         writeln!(
                             text,
                             "{indent}  {} distinct {column}, need {required}",
@@ -585,10 +595,11 @@ impl Render<'_> {
                         .unwrap();
                         for (v, w) in groups {
                             writeln!(text, "{indent}    {column} = {}", self.term(v)).unwrap();
-                            self.proofs(text, w, &format!("{indent}      "));
+                            self.proofs(text, listed(w), &format!("{indent}      "));
                         }
                     }
-                    Step::Absent { pattern, complete } => {
+                    Step::Absent(absent) => {
+                        let Absent { pattern, complete } = absent.as_ref();
                         let predicates = complete
                             .iter()
                             .map(|i| i.as_str())
@@ -835,7 +846,7 @@ impl Render<'_> {
                 let op = if *negative { "whyNot" } else { "why" };
                 writeln!(text, "{op}({})", self.bindings(&rows.columns, key)).unwrap();
                 match rows.reason(key) {
-                    None => self.proofs(text, &rows.keys[key], "  "),
+                    None => self.proofs(text, rows.keys.get(key).unwrap().iter(), "  "),
                     Some(Reason::Missing) => writeln!(text, "  missing positive evidence").unwrap(),
                     Some(Reason::Count {
                         column,
@@ -860,7 +871,7 @@ impl Render<'_> {
                     }
                     Some(Reason::Excluded { pattern, witnesses }) => {
                         writeln!(text, "  excluded by {pattern}").unwrap();
-                        self.proofs(text, witnesses, "  ");
+                        self.proofs(text, listed(witnesses), "  ");
                     }
                     Some(Reason::Incomplete { pattern, missing }) => {
                         writeln!(
@@ -893,7 +904,7 @@ impl Render<'_> {
                 .unwrap();
                 for (key, proofs) in rows.matching(selection) {
                     writeln!(text, "  {}", self.bindings(&rows.columns, key)).unwrap();
-                    self.proofs(text, proofs, "    ");
+                    self.proofs(text, proofs.iter(), "    ");
                 }
             }
             Value::PoolPlan(p) => self.discovery(text, name, p.report()),

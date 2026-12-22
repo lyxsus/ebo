@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 use tempfile::tempdir;
 
 const LOOP: &str = "...std::prelude.\nadd(a: Int, i: Int) = a + i.\nr = iterate(0, 4096, add).\n";
-/// A 200 x 200 product, about 60 MB of proofs.
+/// An 800 x 800 product, about 45 MB of rows and proofs.
 const PAIRS: &str = "...std::prelude.\n...std::collections.\n...std::rdf::prelude.\nm = match(g, pattern(?a, ?b) { ?a knows bo. ?b knows bo. }).\n";
 
 fn limited(args: &[&str], variable: Option<&str>) -> Output {
@@ -18,7 +18,7 @@ fn limited(args: &[&str], variable: Option<&str>) -> Output {
     cmd.output().unwrap()
 }
 fn pairs() -> String {
-    let facts: String = (0..200).map(|i| format!("p{i} knows bo. ")).collect();
+    let facts: String = (0..800).map(|i| format!("p{i} knows bo. ")).collect();
     format!("{PAIRS}g = snapshot(graph {{ {facts} }}).\n")
 }
 

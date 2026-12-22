@@ -6,13 +6,15 @@ use super::{
 };
 use crate::{
     Ground,
-    graph::{Graph, Id, Support, Triple},
+    graph::{Edge, Graph, Id, Map, Support, Triple},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 const MAX_DERIVED: usize = 1 << 18;
 const MAX_VISITS: usize = 1 << 24;
-const UNSET: usize = usize::MAX;
+const UNSET: Id = Id::MAX;
+/// No premise chosen yet.
+const OPEN: usize = usize::MAX;
 type Bindings = [Id; 6];
 
 fn resolve(slot: Slot, b: &Bindings) -> Option<Id> {
@@ -38,20 +40,20 @@ fn unify(pattern: Atom, row: Triple, mut b: Bindings) -> Option<Bindings> {
 // additional indexes exist only during OWL saturation.
 #[derive(Default)]
 struct Agenda {
-    rows: Vec<Triple>,
-    subjects: HashMap<Id, Vec<Triple>>,
-    objects: HashMap<Id, Vec<Triple>>,
+    rows: Vec<Edge>,
+    subjects: Map<Id, Vec<Edge>>,
+    objects: Map<Id, Vec<Edge>>,
 }
 impl Agenda {
-    fn push(&mut self, t: Triple, owl: bool) {
-        self.rows.push(t);
+    fn push(&mut self, edge: Edge, owl: bool) {
+        self.rows.push(edge);
         if owl {
-            self.subjects.entry(t[0]).or_default().push(t);
-            self.objects.entry(t[2]).or_default().push(t);
+            self.subjects.entry(edge.row[0]).or_default().push(edge);
+            self.objects.entry(edge.row[2]).or_default().push(edge);
         }
     }
 
-    fn candidates<'a>(&'a self, graph: &'a Graph, pattern: Atom, b: &Bindings) -> &'a [Triple] {
+    fn candidates<'a>(&'a self, graph: &'a Graph, pattern: Atom, b: &Bindings) -> &'a [Edge] {
         let [s, p, o] = pattern.map(|a| resolve(a, b));
         if let Some(p) = p {
             return graph.index.bucket(s, p, o);
@@ -98,9 +100,9 @@ fn budget() -> Fault {
 impl Join<'_> {
     // The longest rule in the table has four premises.
     fn extend(&mut self, b: Bindings, mut used: [usize; 4]) -> Result<(), Fault> {
-        let mut best: Option<(usize, &[Triple])> = None;
+        let mut best: Option<(usize, &[Edge])> = None;
         for (i, &atom) in self.rule.body.iter().enumerate() {
-            if used[i] != UNSET {
+            if used[i] != OPEN {
                 continue;
             }
             let bucket = self.agenda.candidates(self.graph, atom, &b);
@@ -112,13 +114,13 @@ impl Join<'_> {
             }
         }
         if let Some((i, bucket)) = best {
-            for &t in bucket {
+            for edge in bucket {
                 self.pending.remaining =
                     self.pending.remaining.checked_sub(1).ok_or_else(budget)?;
-                let Some(next) = unify(self.rule.body[i], t, b) else {
+                let Some(next) = unify(self.rule.body[i], edge.row, b) else {
                     continue;
                 };
-                let id = fact_id(self.graph, &t).unwrap();
+                let id = self.graph.index.fact(edge);
                 if (id > self.latest && !self.stable.get(id).copied().unwrap_or(false))
                     || (id == self.latest && i < self.anchor)
                 {
@@ -178,10 +180,8 @@ pub(super) fn run(
     let owl = profile == Regime::OwlRl;
     let mut agenda = Agenda::default();
     for f in &arena.facts {
-        agenda.push(
-            f.triple.each_ref().map(|t| graph.terms.lookup(t).unwrap()),
-            owl,
-        )
+        let row = f.triple.each_ref().map(|t| graph.terms.lookup(t).unwrap());
+        agenda.push(*graph.index.edge(&row).unwrap(), owl)
     }
     let mut pending = Pending {
         seen: HashSet::new(),
@@ -196,13 +196,13 @@ pub(super) fn run(
             latest += 1;
             continue;
         }
-        let t = agenda.rows[latest];
+        let t = agenda.rows[latest].row;
         for rule in &rules {
             for (anchor, &atom) in rule.body.iter().enumerate() {
                 let Some(b) = unify(atom, t, [UNSET; 6]) else {
                     continue;
                 };
-                let mut used = [UNSET; 4];
+                let mut used = [OPEN; 4];
                 used[anchor] = latest;
                 Join {
                     graph,
@@ -227,7 +227,7 @@ pub(super) fn run(
                 triple: row.map(|id| graph.terms.value(id).clone()),
                 basis,
             });
-            agenda.push(row, owl);
+            agenda.push(*graph.index.edge(&row).unwrap(), owl);
         }
         if let Some(firings) = &mut pending.supports {
             for (row, rule, premises) in firings.drain(..) {

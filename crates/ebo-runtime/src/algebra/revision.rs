@@ -1,5 +1,5 @@
 //! Canonical proof comparison shared by watches and interactive views.
-use super::{Proof, Reason, Step};
+use super::{Reason, Step, listed};
 use crate::{Ground, reason::Basis};
 use ebo_modules::content_id;
 use serde::Serialize;
@@ -10,22 +10,20 @@ pub(crate) fn hash(v: impl Serialize) -> String {
 }
 // Snapshot labels and arena indexes may change without changing any evidence.
 // Use asserted occurrences and grounded rule dependencies for the proof revision.
-pub(crate) fn digest(proofs: &[Proof]) -> String {
+pub(crate) fn digest<'a>(proofs: impl IntoIterator<Item = &'a [Step]>) -> String {
     let mut witnesses = Vec::new();
     for proof in proofs {
         let mut steps = Vec::new();
         for step in proof {
-            steps.push(match step.as_ref() {
-                Step::Body {
-                    site,
-                    terms,
-                    paths,
-                    derivations,
-                    checks,
-                    unproven,
-                    ..
-                } => {
-                    let bindings: Vec<_> = terms.iter().map(|(k, v)| (k, v.text())).collect();
+            steps.push(match step {
+                Step::Body { matches, row } => {
+                    let body = matches.at(*row);
+                    let (paths, derivations) = (body.paths(), body.derivations());
+                    let bindings: Vec<_> = body
+                        .terms()
+                        .into_iter()
+                        .map(|(k, v)| (k, v.text()))
+                        .collect();
                     let assertions: Vec<_> = paths
                         .iter()
                         .map(|path| {
@@ -79,27 +77,36 @@ pub(crate) fn digest(proofs: &[Proof]) -> String {
                             rules
                         })
                         .collect();
-                    let checks: Vec<_> = checks
+                    let checks: Vec<_> = body
+                        .checks()
                         .iter()
                         .map(|c| (&c.site, &c.expected, c.status.name(), &c.reason))
                         .collect();
-                    json!([site, bindings, assertions, rules, checks, unproven.len()])
+                    json!([
+                        body.site(),
+                        bindings,
+                        assertions,
+                        rules,
+                        checks,
+                        body.unproven().len()
+                    ])
                 }
-                Step::Group {
-                    column,
-                    required,
-                    groups,
-                } => json!([
-                    column,
-                    required,
-                    groups
+                Step::Group(group) => json!([
+                    group.column,
+                    group.required,
+                    group
+                        .groups
                         .iter()
-                        .map(|(k, p)| (k.text(), digest(p)))
+                        .map(|(k, p)| (k.text(), digest(listed(p))))
                         .collect::<Vec<_>>()
                 ]),
-                Step::Absent { pattern, complete } => json!([
-                    pattern,
-                    complete.iter().map(|s| s.as_str()).collect::<Vec<_>>()
+                Step::Absent(absent) => json!([
+                    absent.pattern,
+                    absent
+                        .complete
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
                 ]),
             });
         }
@@ -122,10 +129,12 @@ pub(crate) fn refusal(r: &Reason) -> String {
             required,
             groups
                 .iter()
-                .map(|(k, p)| (k.text(), digest(p)))
+                .map(|(k, p)| (k.text(), digest(listed(p))))
                 .collect::<Vec<_>>(),
         )),
-        Reason::Excluded { pattern, witnesses } => hash(("excluded", pattern, digest(witnesses))),
+        Reason::Excluded { pattern, witnesses } => {
+            hash(("excluded", pattern, digest(listed(witnesses))))
+        }
         Reason::Incomplete { pattern, missing } => hash((
             "incomplete",
             pattern,

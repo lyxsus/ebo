@@ -43,11 +43,18 @@ impl Paths {
     pub(crate) fn all_classes(graph: &mut Graph) {
         let mut up: HashMap<Id, Vec<(Id, usize)>> = HashMap::new();
         for edge in graph.index.bucket(None, graph.subclass, None) {
-            if let Some(Support::Asserted(origins)) = graph.index.support(edge) {
-                up.entry(edge[0]).or_default().push((edge[2], origins[0]));
+            if let Support::Asserted(origins) = graph.index.source(edge) {
+                up.entry(edge.row[0])
+                    .or_default()
+                    .push((edge.row[2], origins[0]));
             }
         }
-        let mut seeds = graph.index.bucket(None, graph.rdf_type, None).to_vec();
+        let mut seeds: Vec<_> = graph
+            .index
+            .bucket(None, graph.rdf_type, None)
+            .iter()
+            .map(|edge| edge.row)
+            .collect();
         // BFS in forward lexical order gives the same canonical shortest
         // path as the fixed-target traversal, including on diamonds.
         seeds.sort_unstable_by_key(|row| graph.terms.value(row[2]));
@@ -77,15 +84,15 @@ impl Paths {
             let level = distance[&parent];
             for row in graph.index.bucket(None, graph.rdf_type, Some(parent)) {
                 // Never seed another target with an inherited membership.
-                if let Some(Support::Asserted(origins)) = graph.index.support(row) {
+                if let Support::Asserted(origins) = graph.index.source(row) {
                     let choice = (level, graph.terms.value(parent), origins[0]);
-                    let best = starts.entry(row[0]).or_insert(choice);
+                    let best = starts.entry(row.row[0]).or_insert(choice);
                     *best = choice.min(*best);
                 }
             }
             for edge in graph.index.bucket(None, graph.subclass, Some(parent)) {
-                let child = edge[0];
-                let Some(Support::Asserted(origins)) = graph.index.support(edge) else {
+                let child = edge.row[0];
+                let Support::Asserted(origins) = graph.index.source(edge) else {
                     continue;
                 };
                 if let Some(&known) = distance.get(&child) {

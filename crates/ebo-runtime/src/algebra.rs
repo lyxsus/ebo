@@ -1,18 +1,29 @@
 //! Finite set-valued pattern operations. A key and its complete witnesses
 //! are deliberately separate. No private variable can join across a boundary.
 pub(crate) mod revision;
+mod step;
+mod table;
 use crate::{
     Ground,
-    types::{Check, Contract, Status, Type},
+    types::{Contract, Status, Type},
 };
 use ebo_core::{Iri, Pattern};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     rc::Rc,
 };
+pub use step::{Absent, Group, Match, Matches, Step};
+pub(crate) use step::{Checked, Shape};
+pub use table::{Proofs, Row, Table};
+use table::{align, number};
 
 pub type Key = Vec<Ground>;
-pub type Proof<S = Step> = Vec<Rc<S>>;
+pub type Proof<S = Step> = Vec<S>;
+
+/// Read stored proofs like those of a table.
+pub fn listed<S>(proofs: &[Proof<S>]) -> impl ExactSizeIterator<Item = &[S]> {
+    proofs.iter().map(Vec::as_slice)
+}
 
 /// This finite evaluator materializes assignments. Fail before expanding
 /// an oversized product, never return a silently truncated proof or key set.
@@ -22,9 +33,6 @@ pub(crate) const PROOF_LIMIT: &str =
 fn charge(remaining: &mut usize, count: usize) -> Result<(), String> {
     *remaining = remaining.checked_sub(count).ok_or(PROOF_LIMIT)?;
     Ok(())
-}
-pub(crate) fn steps<S>(proofs: &[Proof<S>]) -> usize {
-    proofs.iter().map(Vec::len).sum()
 }
 pub(crate) type Groups<S = Step> = BTreeMap<Ground, Vec<Proof<S>>>;
 
@@ -65,46 +73,11 @@ pub struct Assertion {
     pub ranges: Vec<ebo_syntax::TextRange>,
 }
 
-#[derive(Debug, Clone)]
-pub enum Step {
-    Body {
-        site: String,
-        snapshot: Rc<str>,
-        terms: BTreeMap<String, Ground>,
-        paths: Vec<Vec<Rc<Assertion>>>,
-        derivations: Vec<crate::reason::Trace>,
-        checks: Vec<Check>,
-        unproven: Vec<Obligation>,
-    },
-    Group {
-        column: String,
-        required: usize,
-        groups: Groups,
-    },
-    Absent {
-        pattern: String,
-        complete: Vec<Iri>,
-    },
-}
-
 /// Algebra can either carry snapshot-local traces or portable references
 /// to indexed assignments. Grouping and absence obey the same rules for both.
-pub(crate) trait Evidence: Sized {
+pub(crate) trait Evidence: Clone {
     fn group(column: String, required: usize, groups: Groups<Self>) -> Self;
     fn absent(pattern: String, complete: Vec<Iri>) -> Self;
-}
-
-impl Evidence for Step {
-    fn group(column: String, required: usize, groups: Groups<Self>) -> Self {
-        Self::Group {
-            column,
-            required,
-            groups,
-        }
-    }
-    fn absent(pattern: String, complete: Vec<Iri>) -> Self {
-        Self::Absent { pattern, complete }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,7 +287,7 @@ impl Plan {
 #[derive(Clone, Debug)]
 pub struct Rows<S = Step> {
     pub columns: Vec<String>,
-    pub keys: BTreeMap<Key, Vec<Proof<S>>>,
+    pub keys: Table<S>,
     pub rejected: BTreeMap<Key, Reason<S>>,
     pub(crate) predicates: BTreeSet<Iri>,
     pub(crate) fallback: Reason<S>,
@@ -323,8 +296,8 @@ pub struct Rows<S = Step> {
 impl<S> Rows<S> {
     pub(crate) fn new(columns: Vec<String>) -> Self {
         Self {
+            keys: Table::new(Rc::default(), columns.len()),
             columns,
-            keys: BTreeMap::new(),
             rejected: BTreeMap::new(),
             predicates: BTreeSet::new(),
             fallback: Reason::Missing,
@@ -332,7 +305,7 @@ impl<S> Rows<S> {
     }
 
     pub fn witness_count(&self) -> usize {
-        self.keys.values().map(Vec::len).sum()
+        self.keys.proofs()
     }
 }
 
@@ -341,31 +314,45 @@ impl Rows {
     /// Grouping and projection hide columns, never their obligations.
     pub fn unproven(&self) -> BTreeSet<&Obligation> {
         let mut out = BTreeSet::new();
-        self.visit_bodies(|step| {
-            if let Step::Body { unproven, .. } = step {
-                out.extend(unproven);
-            }
-        });
+        self.visit_checked(|body| out.extend(body.unproven()));
         out
     }
 
-    /// Visit the supporting body steps once, including witnesses under a
-    /// grouping. Keeps a check alongside the atoms that produced its value.
-    pub fn visit_bodies<'a>(&'a self, mut visit: impl FnMut(&'a Step)) {
-        let mut seen = std::collections::HashSet::new();
-        let mut todo: Vec<_> = self.keys.values().rev().collect();
-        while let Some(proofs) = todo.pop() {
-            for step in proofs.iter().flatten() {
-                if !seen.insert(Rc::as_ptr(step)) {
-                    continue;
-                }
-                match step.as_ref() {
-                    Step::Body { .. } => visit(step.as_ref()),
-                    Step::Group { groups, .. } => todo.extend(groups.values()),
-                    Step::Absent { .. } => (),
+    /// Visit the supporting matches once, including witnesses under a grouping.
+    pub fn visit_bodies<'a>(&'a self, visit: impl FnMut(Match<'a>)) {
+        self.visit(|_| true, visit);
+    }
+
+    /// Visit just the matches with type checks. A check stays alongside the
+    /// atoms that produced its value.
+    pub fn visit_checked<'a>(&'a self, visit: impl FnMut(Match<'a>)) {
+        self.visit(Matches::has_checks, visit);
+    }
+
+    fn visit<'a>(&'a self, wanted: fn(&Matches) -> bool, mut visit: impl FnMut(Match<'a>)) {
+        fn walk<'a>(
+            steps: &'a [Step],
+            wanted: fn(&Matches) -> bool,
+            seen: &mut HashSet<(*const (), u32)>,
+            visit: &mut impl FnMut(Match<'a>),
+        ) {
+            for step in steps {
+                match step {
+                    Step::Body { matches, row } if wanted(matches) => {
+                        if seen.insert(step.id()) {
+                            visit(matches.at(*row));
+                        }
+                    }
+                    Step::Group(group) if seen.insert(step.id()) => {
+                        for steps in group.groups.values().flatten() {
+                            walk(steps, wanted, seen, visit);
+                        }
+                    }
+                    _ => (),
                 }
             }
         }
+        walk(self.keys.steps(), wanted, &mut HashSet::new(), &mut visit);
     }
 
     /// For already materialized finite key sets, difference compares the
@@ -378,8 +365,8 @@ impl Rows {
 /// One term per column. An open column matches every value.
 pub type Selection = [Option<Ground>];
 
-fn matches(key: &Key, selection: &Selection) -> bool {
-    key.iter()
+fn matches<'a>(key: impl IntoIterator<Item = &'a Ground>, selection: &Selection) -> bool {
+    key.into_iter()
         .zip(selection)
         .all(|(term, want)| want.as_ref().is_none_or(|w| w == term))
 }
@@ -389,10 +376,10 @@ impl<S: Clone> Rows<S> {
     pub fn matching<'a>(
         &'a self,
         selection: &'a Selection,
-    ) -> impl Iterator<Item = (&'a Key, &'a Vec<Proof<S>>)> {
+    ) -> impl Iterator<Item = (Row<'a>, Proofs<'a, S>)> {
         self.keys
             .iter()
-            .filter(move |(key, _)| matches(key, selection))
+            .filter(move |(key, _)| matches(key.iter(), selection))
     }
 
     /// Whether an unresolved exclusion could still add a matching row.
@@ -413,12 +400,15 @@ impl<S: Clone> Rows<S> {
     pub(crate) fn hide(&self, slots: &[usize]) -> Self {
         let mut out = Self::new(select(&self.columns, slots));
         out.predicates = self.predicates.clone();
-        for (key, proofs) in &self.keys {
-            out.keys
-                .entry(select(key, slots))
-                .or_default()
-                .extend(proofs.iter().cloned());
+        let mut cells = Vec::with_capacity(self.keys.len() * slots.len());
+        let mut sources = Vec::with_capacity(self.keys.len());
+        for i in 0..self.keys.len() {
+            let row = self.keys.cells(i);
+            cells.extend(slots.iter().map(|&slot| row[slot]));
+            sources.push((&self.keys, number(i)));
         }
+        let terms = self.keys.terms().clone();
+        out.keys = Table::gathered(terms, slots.len(), &cells, &sources);
         for (key, reason) in &self.rejected {
             let projected = select(key, slots);
             if !out.keys.contains_key(&projected) {
@@ -442,22 +432,25 @@ impl<S: Clone> Rows<S> {
         let mut out = Self::new(select(&self.columns, by));
         out.predicates = self.predicates.clone();
         let column = self.columns[distinct].clone();
-        let mut groups = BTreeMap::<Key, Groups<S>>::new();
-        for (key, proofs) in &self.keys {
-            groups
-                .entry(select(key, by))
-                .or_default()
-                .entry(key[distinct].clone())
-                .or_default()
-                .extend(proofs.iter().cloned());
-        }
-        for (key, groups) in groups {
+        out.keys = Table::new(self.keys.terms().clone(), by.len());
+        let cells: Vec<_> = (0..self.keys.len())
+            .flat_map(|i| by.iter().map(move |&slot| self.keys.cells(i)[slot]))
+            .collect();
+        let row = |i: u32| &cells[i as usize * by.len()..][..by.len()];
+        let order = table::sorted(&cells, by.len(), self.keys.len());
+        for members in order.chunk_by(|&a, &b| row(a) == row(b)) {
+            let mut groups = Groups::<S>::new();
+            for &i in members {
+                groups
+                    .entry(self.keys.key(i as usize)[distinct].clone())
+                    .or_default()
+                    .extend(self.keys.value(i as usize).to_vec());
+            }
             if groups.len() >= required {
-                out.keys.insert(
-                    key,
-                    vec![vec![Rc::new(S::group(column.clone(), required, groups))]],
-                );
+                out.keys.open(row(members[0]).iter().copied());
+                out.keys.prove([S::group(column.clone(), required, groups)]);
             } else {
+                let key = select(&self.keys.key(members[0] as usize).to_vec(), by);
                 out.reject(
                     key,
                     Reason::Count {
@@ -495,23 +488,28 @@ impl<S: Clone> Rows<S> {
         let mut remaining = MAX_PROOF_STEPS;
         let mut out = Self::new(schema(op, &self.columns, &other.columns)?);
         out.predicates = self.predicates.union(&other.predicates).cloned().collect();
+        let (terms, ours, theirs) = align(self.keys.terms(), other.keys.terms());
         if op == Operator::Union {
-            for ps in self.keys.values().chain(other.keys.values()) {
-                charge(&mut remaining, steps(ps))?;
-            }
-            out.keys = self.keys.clone();
-            out.rejected = self.rejected.clone();
+            charge(&mut remaining, self.keys.steps().len())?;
+            charge(&mut remaining, other.keys.steps().len())?;
             let order = indices(&other.columns, &self.columns)?;
-            for (key, proofs) in &other.keys {
-                out.keys
-                    .entry(select(key, &order))
-                    .or_default()
-                    .extend(proofs.iter().cloned());
+            let mut cells = Vec::with_capacity((self.keys.len() + other.keys.len()) * order.len());
+            let mut sources = Vec::with_capacity(self.keys.len() + other.keys.len());
+            for i in 0..self.keys.len() {
+                cells.extend(self.keys.cells(i).iter().map(|&c| ours[c as usize]));
+                sources.push((&self.keys, number(i)));
             }
+            for i in 0..other.keys.len() {
+                let row = other.keys.cells(i);
+                cells.extend(order.iter().map(|&slot| theirs[row[slot] as usize]));
+                sources.push((&other.keys, number(i)));
+            }
+            out.keys = Table::gathered(terms, order.len(), &cells, &sources);
+            out.rejected = self.rejected.clone();
             for (key, reason) in &other.rejected {
                 out.reject(select(key, &order), reason.clone());
             }
-            out.rejected.retain(|key, _| !out.keys.contains_key(key));
+            out.settle();
             return Ok(out);
         }
         let shared: Vec<_> = other
@@ -525,13 +523,31 @@ impl<S: Clone> Rows<S> {
         let extra: Vec<_> = (0..other.columns.len())
             .filter(|i| !right.contains(i))
             .collect();
-        let mut index = HashMap::<Key, Vec<_>>::new();
-        for (key, proofs) in &other.keys {
-            index
-                .entry(select(key, &right))
-                .or_default()
-                .push((key, proofs));
+        // The rows of `other` by their shared cells, each group in key order.
+        let mut index = HashMap::<Box<[u32]>, Vec<u32>>::new();
+        let mut common = Vec::with_capacity(shared.len());
+        for i in 0..other.keys.len() {
+            let row = other.keys.cells(i);
+            common.clear();
+            common.extend(right.iter().map(|&slot| theirs[row[slot] as usize]));
+            match index.get_mut(common.as_slice()) {
+                Some(rows) => rows.push(number(i)),
+                None => {
+                    index.insert(common.as_slice().into(), vec![number(i)]);
+                }
+            }
         }
+        // Rejected keys are not in the tables, so look their terms up.
+        let numbered = |key: &[Ground]| {
+            key.iter()
+                .map(|term| terms.binary_search(term).ok().map(number))
+                .collect::<Option<Vec<_>>>()
+        };
+        let partners = |key: &[Ground]| {
+            index
+                .get(numbered(key)?.as_slice())
+                .map(|rows| rows.as_slice())
+        };
 
         let mut open = HashMap::<Key, Vec<_>>::new();
         for (key, reason) in &other.rejected {
@@ -541,61 +557,68 @@ impl<S: Clone> Rows<S> {
                     .push((key, reason));
             }
         }
+        out.keys = Table::new(terms.clone(), out.columns.len());
         if op == Operator::Minus {
             let missing: Vec<_> = complete
                 .map(|closed| other.predicates.difference(closed).cloned().collect())
                 .unwrap_or_default();
-            let absent = complete.map(|_| {
-                Rc::new(S::absent(
-                    label.into(),
-                    other.predicates.iter().cloned().collect(),
-                ))
-            });
-            // A positive conflict is decisive even if an earlier exclusion
-            // was undecidable. Never publish a key on the basis of a gap.
-            let candidates = self.keys.keys().chain(self.rejected.keys());
-            for key in candidates {
-                let previous = self.rejected.get(key);
-                let common = select(key, &left);
-                let reason = if let Some(known) = previous.filter(|r| !r.incomplete()) {
-                    known.clone()
-                } else if let Some(conflicts) = index.get(&common) {
-                    for (_, ps) in conflicts {
-                        charge(&mut remaining, steps(ps))?;
-                    }
-                    let witnesses = conflicts
-                        .iter()
-                        .flat_map(|(_, ps)| ps.iter().cloned())
-                        .collect();
-                    Reason::Excluded {
-                        pattern: label.into(),
-                        witnesses,
-                    }
-                } else if let Some(unresolved) = previous {
-                    unresolved.clone()
-                } else if !missing.is_empty() {
-                    Reason::Incomplete {
+            let absent = complete
+                .map(|_| S::absent(label.into(), other.predicates.iter().cloned().collect()));
+            let mut excluded = |rows: &[u32]| {
+                let proofs = rows.iter().map(|&i| other.keys.value(i as usize));
+                for proofs in proofs.clone() {
+                    charge(&mut remaining, proofs.steps().len())?;
+                }
+                Ok::<_, String>(Reason::Excluded {
+                    pattern: label.into(),
+                    witnesses: proofs.flat_map(Proofs::to_vec).collect(),
+                })
+            };
+            let gap = |common: &Key| {
+                if !missing.is_empty() {
+                    return Some(Reason::Incomplete {
                         pattern: label.into(),
                         missing: missing.clone(),
-                    }
-                } else if let Some(unknown) = open.get(&common) {
-                    unknown[0].1.clone()
+                    });
+                }
+                open.get(common).map(|unknown| unknown[0].1.clone())
+            };
+            let mut kept = 0;
+            for i in 0..self.keys.len() {
+                let row = self.keys.cells(i);
+                common.clear();
+                common.extend(left.iter().map(|&slot| ours[row[slot] as usize]));
+                let reason = if let Some(conflicts) = index.get(common.as_slice()) {
+                    Some(excluded(conflicts)?)
+                } else if missing.is_empty() && open.is_empty() {
+                    None
                 } else {
-                    charge(&mut remaining, steps(&self.keys[key]))?;
-                    if absent.is_some() {
-                        charge(&mut remaining, self.keys[key].len())?;
-                    }
-                    let mut evidence = self.keys[key].clone();
-                    if let Some(step) = &absent {
-                        for proof in &mut evidence {
-                            proof.push(step.clone());
-                        }
-                    }
-                    out.keys.insert(key.clone(), evidence);
+                    gap(&select(&self.keys.key(i).to_vec(), &left))
+                };
+                if let Some(reason) = reason {
+                    out.reject(self.keys.key(i).to_vec(), reason);
                     continue;
+                }
+                let proofs = self.keys.value(i);
+                kept += proofs.steps().len();
+                if absent.is_some() {
+                    kept += proofs.len();
+                }
+                out.keys.open(row.iter().map(|&c| ours[c as usize]));
+                for proof in proofs.iter() {
+                    out.keys.prove(proof.iter().chain(absent.as_ref()).cloned());
+                }
+            }
+            // A positive conflict is decisive even if an earlier exclusion
+            // was undecidable. Never publish a key on the basis of a gap.
+            for (key, previous) in &self.rejected {
+                let reason = match partners(&select(key, &left)) {
+                    Some(conflicts) if previous.incomplete() => excluded(conflicts)?,
+                    _ => previous.clone(),
                 };
                 out.reject(key.clone(), reason);
             }
+            charge(&mut remaining, kept)?;
             return Ok(out);
         }
 
@@ -606,57 +629,73 @@ impl<S: Clone> Rows<S> {
         };
         // Join the lower bounds for definite membership. Join every
         // compatible unresolved alternative for the remaining possibilities.
-        for key in self.keys.keys().chain(self.rejected.keys()) {
-            let common = select(key, &left);
-            let matches = index.get(&common);
-            let possible = open.get(&common);
-            if let Some(reason) = self.rejected.get(key) {
-                if let Some(partners) = matches {
-                    for (partner, _) in partners {
-                        out.reject(extend(key, partner), reason.clone());
+        // Extending keys in order by partners in order gives keys in order.
+        for i in 0..self.keys.len() {
+            let row = self.keys.cells(i);
+            common.clear();
+            common.extend(left.iter().map(|&slot| ours[row[slot] as usize]));
+            let matches = index.get(common.as_slice());
+            let mut possible = false;
+            if !open.is_empty() {
+                let key = self.keys.key(i).to_vec();
+                if let Some(partners) = open.get(&select(&key, &left)) {
+                    possible = true;
+                    for (partner, reason) in partners {
+                        out.reject(extend(&key, partner), (*reason).clone());
                     }
-                } else if extra.is_empty() && possible.is_none() {
-                    let cause = if reason.incomplete() {
-                        other.reason(&common).unwrap()
-                    } else {
-                        reason
-                    };
-                    out.reject(key.clone(), cause.clone());
-                }
-                if reason.incomplete()
-                    && let Some(partners) = possible
-                {
-                    for (partner, _) in partners {
-                        out.reject(extend(key, partner), reason.clone());
-                    }
-                }
-                continue;
-            }
-            if let Some(partners) = possible {
-                for (partner, reason) in partners {
-                    out.reject(extend(key, partner), (*reason).clone());
                 }
             }
             if let Some(partners) = matches {
-                for (partner, right_proofs) in partners {
-                    let left_proofs = &self.keys[key];
+                let proofs = self.keys.value(i);
+                for &partner in partners {
+                    let others = other.keys.value(partner as usize);
                     charge(
                         &mut remaining,
-                        steps(left_proofs).saturating_mul(right_proofs.len()),
+                        proofs.steps().len().saturating_mul(others.len()),
                     )?;
                     charge(
                         &mut remaining,
-                        steps(right_proofs).saturating_mul(left_proofs.len()),
+                        others.steps().len().saturating_mul(proofs.len()),
                     )?;
-                    let evidence = out.keys.entry(extend(key, partner)).or_default();
-                    for l in left_proofs {
-                        for r in right_proofs.iter() {
-                            evidence.push(l.iter().chain(r).cloned().collect());
+                    let fresh = other.keys.cells(partner as usize);
+                    let kept = row.iter().map(|&c| ours[c as usize]);
+                    out.keys
+                        .open(kept.chain(extra.iter().map(|&slot| theirs[fresh[slot] as usize])));
+                    for l in proofs.iter() {
+                        for r in others.iter() {
+                            out.keys.prove(l.iter().chain(r).cloned());
                         }
                     }
                 }
+            } else if extra.is_empty() && !possible {
+                let key = self.keys.key(i).to_vec();
+                let reason = other.reason(&select(&key, &left)).unwrap().clone();
+                out.reject(key, reason);
+            }
+        }
+        for (key, reason) in &self.rejected {
+            let common = select(key, &left);
+            let matches = partners(&common);
+            let possible = open.get(&common);
+            if let Some(partners) = matches {
+                for &partner in partners {
+                    let partner = other.keys.key(partner as usize).to_vec();
+                    out.reject(extend(key, &partner), reason.clone());
+                }
             } else if extra.is_empty() && possible.is_none() {
-                out.reject(key.clone(), other.reason(&common).unwrap().clone());
+                let cause = if reason.incomplete() {
+                    other.reason(&common).unwrap()
+                } else {
+                    reason
+                };
+                out.reject(key.clone(), cause.clone());
+            }
+            if reason.incomplete()
+                && let Some(partners) = possible
+            {
+                for (partner, _) in partners {
+                    out.reject(extend(key, partner), reason.clone());
+                }
             }
         }
         // When the right input is the candidate pool, keep left-hand
@@ -665,13 +704,24 @@ impl<S: Clone> Rows<S> {
             let order = indices(&other.columns, &self.columns)?;
             let all = indices(&other.columns, &out.columns)?;
             for partner in other.keys.keys() {
-                let k = select(partner, &order);
-                if let Some(reason) = self.reason(&k) {
-                    out.reject(select(partner, &all), reason.clone());
+                let partner = partner.to_vec();
+                if let Some(reason) = self.reason(&select(&partner, &order)) {
+                    out.reject(select(&partner, &all), reason.clone());
                 }
             }
         }
-        out.rejected.retain(|key, _| !out.keys.contains_key(key));
+        out.settle();
         Ok(out)
+    }
+
+    /// A proof decides a key whatever another branch left open.
+    fn settle(&mut self) {
+        let keys = &self.keys;
+        self.rejected.retain(|key, _| !keys.contains_key(key));
+    }
+
+    pub(crate) fn trimmed(mut self) -> Self {
+        self.keys = self.keys.trimmed();
+        self
     }
 }

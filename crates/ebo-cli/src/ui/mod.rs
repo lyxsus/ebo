@@ -126,7 +126,7 @@ fn details(
     cards: Option<&Cards>,
     html: bool,
 ) -> Json {
-    let logical = |key: &ebo_runtime::algebra::Key| {
+    let logical = |key: &[ebo_runtime::Ground]| {
         prefix
             .into_iter()
             .chain(key.iter().map(|g| g.text()))
@@ -136,7 +136,7 @@ fn details(
     let proofs = if html {
         rows.keys
             .iter()
-            .map(|(key, proof)| json!({"key":logical(key),"witnesses":results::evidence(proof)}))
+            .map(|(key, proof)| json!({"key":logical(&key.to_vec()),"witnesses":results::evidence(proof.iter())}))
             .collect::<Vec<_>>()
     } else {
         vec![]
@@ -150,7 +150,7 @@ fn details(
         w.changes()
             .reason_changed
             .iter()
-            .map(logical)
+            .map(|key| logical(key))
             .collect::<Vec<_>>()
     });
     let features = cards
