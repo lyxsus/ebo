@@ -123,3 +123,44 @@ fn handlers() {
     std::fs::write(path, r#"{"Clock:today":false}"#).unwrap();
     assert!(stream("now", "today", "--replies", path, false).contains("reply type"));
 }
+
+fn matrix(target: &str) {
+    let result = run(
+        &[
+            "accelerate",
+            "integration/platform/m47.ebo",
+            "work",
+            "--device",
+            target,
+        ],
+        true,
+    );
+    let data: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(data["counts"], serde_json::json!([[1, 2], [1, 0]]));
+    assert_eq!(data["shared"][1], "urn:tasks:t2");
+    assert_eq!(data["checkedCells"], 4)
+}
+#[test]
+fn keyed_join() {
+    matrix("cpu");
+    matrix("auto");
+    assert!(
+        run(
+            &[
+                "accelerate",
+                "integration/platform/m47.ebo",
+                "wrong",
+                "--device",
+                "cpu"
+            ],
+            false
+        )
+        .contains("axis")
+    );
+}
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs Metal"]
+fn metal_join() {
+    matrix("metal")
+}

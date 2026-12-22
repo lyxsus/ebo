@@ -420,3 +420,36 @@ impl Relation {
         }
     }
 }
+
+/// A sum of at most 2^20 products of zeros and ones is exact in binary32.
+pub fn metal_counts(a: &[u32], b: &[u32], k: usize) -> std::result::Result<Vec<u32>, String> {
+    if k == 0
+        || a.is_empty()
+        || b.is_empty()
+        || !a.len().is_multiple_of(k)
+        || !b.len().is_multiple_of(k)
+        || a.len() > LIMIT
+        || b.len() > LIMIT
+        || (a.len() / k).saturating_mul(b.len() / k) > LIMIT
+        || a.iter().chain(b).any(|&v| v > 1)
+    {
+        return Err("invalid binary matrix".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let cast = |x: &[u32]| x.iter().map(|&v| v as f32).collect::<Vec<_>>();
+        let mut out = vec![0.; (a.len() / k) * (b.len() / k)];
+        crate::neural::device::dense(&cast(a), &cast(b), &mut out, k, false)?;
+        out.into_iter()
+            .map(|v| {
+                if v.is_finite() && v >= 0. && v <= k as f32 && v.fract() == 0. {
+                    Ok(v as u32)
+                } else {
+                    Err("invalid Metal count".into())
+                }
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err("Metal requires macOS".into())
+}

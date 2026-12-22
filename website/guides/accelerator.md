@@ -50,3 +50,22 @@ result = toList(gradient(loss, Float64[0.5, -1, 2])).
 ```
 
 Replace `checkpoint(layer, x)` with `layer(x)` and compare the gradient. The first entry is about 1.07209 either way. A checkpoint keeps the boundary value and recomputes internal activations during differentiation. Use a pure module-level function on one tensor. Nested derivatives and batches use the ordinary inner tape. Records and multiple active inputs need an ordinary call. This operation does not save a training session to disk.
+
+## Contract two RDF relations on a device
+
+In [the task example](https://github.com/lyxsus/ebo/blob/main/integration/platform/m47.ebo), `work()` returns a pair of incidence matrices sharing the task axis. The first records ownership, the second tags. The result counts distinct intermediate tasks for each person and tag. Ada has two review tasks and one urgent task. Bo has one urgent task.
+
+```sh
+ebo accelerate integration/platform/m47.ebo work --device auto
+ebo accelerate integration/platform/m47.ebo work --device metal
+ebo accelerate integration/platform/m47.ebo work --device xla-cpu --stablehlo tasks.mlir
+ebo accelerate integration/platform/m47.ebo work --device cuda
+ebo accelerate integration/platform/m47.ebo work --device tpu
+ebo run --select proof integration/platform/m47.ebo
+```
+
+The Metal path uses the native Rust backend. XLA targets require a Python environment with JAX and the matching device backend. Set `EBO_PYTHON` to its Python executable. The isolated bridge receives dimensions and binary matrices. JAX compiles an int32 dot product and the bridge checks output placement. The optional StableHLO file must be new. A CPU lowering verifies the operation on CPU only.
+
+Both input relations must be nonempty in shape with entries zero or one. Each matrix is limited to 2²⁰ cells and the contraction to 2²⁴ products. This keeps integer sums exact on the float32 Metal path. Ebo checks axis identities and compares every result cell with the exact CPU planner. Request `proof` separately for RDF witnesses.
+
+Explicit targets fail when unavailable. Auto tries Metal on macOS for at least 2²⁰ products and combined input density of 25% or more, with CPU fallback. This is an initial heuristic. Compare requested, planned and actual devices. Dispatch time includes buffer preparation and any XLA subprocess startup and compilation. The verification run adds CPU work. No persistent residency is assumed.
