@@ -44,7 +44,7 @@ pub(super) fn integer(v: &Value) -> Checked<usize> {
     usize::try_from(tensor::natural(v).map_err(|_| "expected a nonnegative integer")?)
         .map_err(|_| "index too large".into())
 }
-fn indices(v: &Value) -> Checked<Vec<usize>> {
+pub(super) fn indices(v: &Value) -> Checked<Vec<usize>> {
     match v {
         Value::List(v) if v.len() <= LIMIT => v.iter().map(integer).collect(),
         Value::Dense(t) if t.shape().len() == 1 && t.dtype().integer() && t.len() <= LIMIT => (0
@@ -82,7 +82,7 @@ fn scalar(v: &Value) -> Checked<Scalar> {
     }
 }
 
-fn extract(t: &Tensor, i: usize) -> Checked<Value> {
+pub(super) fn extract(t: &Tensor, i: usize) -> Checked<Value> {
     Ok(match t.get(i)? {
         Scalar::Bool(b) => Value::Bool(b),
         Scalar::Int(n) => Value::from_atom(Atom::Num(exact::integer(n))),
@@ -121,7 +121,7 @@ fn infer(v: &Value, flat: &mut Vec<Scalar>, depth: usize) -> Checked<Vec<usize>>
     }
 }
 
-fn tensor(dtype: DType, shape: Option<Vec<usize>>, v: &Value) -> Checked<Tensor> {
+pub(super) fn tensor(dtype: DType, shape: Option<Vec<usize>>, v: &Value) -> Checked<Tensor> {
     if let Value::Bytes(b) = v {
         let shape = shape.ok_or("binary construction requires explicit dimensions")?;
         return Tensor::new(dtype, shape, b.clone());
@@ -220,6 +220,19 @@ pub(super) fn gather(x: &Value, route: &Value, axis: usize) -> Checked<Value> {
 }
 
 pub(super) fn index(x: &Value, key: &Value) -> Checked<Value> {
+    if let Value::Labeled(t) = x {
+        return t.index(key);
+    }
+    if matches!(
+        x,
+        Value::Rows(_)
+            | Value::Graph(_)
+            | Value::Axis(_)
+            | Value::Fixed(_)
+            | Value::Exact(Atom::Set(_))
+    ) {
+        return super::ordered::nth(x, integer(key)?);
+    }
     if matches!(key, Value::List(_) | Value::Dense(_)) {
         return gather(x, key, 0);
     }
@@ -273,6 +286,14 @@ pub(super) fn concat(parts: &[Value]) -> Checked<Value> {
 }
 
 fn apply(name: &str, args: &[Value]) -> Checked<Value> {
+    if let [Value::Labeled(t)] = args
+        && matches!(
+            name,
+            "shapeOf" | "dtype" | "toList" | "byteLength" | "tensorBytes"
+        )
+    {
+        return apply(name, &[Value::Dense(t.positional()?)]);
+    }
     match (name, args) {
         ("base64", [Value::String(s)]) => Bytes::from_base64(s).map(Value::Bytes),
         ("hex", [Value::String(s)]) => Bytes::from_hex(s).map(Value::Bytes),
@@ -361,20 +382,22 @@ impl Engine<'_> {
         let Some(dtype) = self.dtype_head(env, target) else {
             return Ok(false);
         };
-        let shape = target
+        let dims = target
             .children()
             .skip(1)
-            .map(|dim| {
-                let n = self.eval(env, &dim)?;
-                integer(&n).map_err(|e| self.error(env, &dim, "T001", e))
-            })
+            .map(|dim| self.eval(env, &dim))
             .collect::<Result<Vec<_>>>()?;
-        let t = tensor(dtype, Some(shape), value)
+        let (shape, axes) =
+            super::labeled::dimensions(&dims).map_err(|e| self.error(env, target, "T001", e))?;
+        let bytes = ebo_binary::elements(&shape)
+            .and_then(|n| dtype.byte_len(n))
+            .map_err(|e| self.error(env, target, "T001", e))?;
+        let checked = super::labeled::contract(value, dtype, shape.clone(), axes)
             .map_err(|e| self.error(env, target, "T001", format!("{name}: {e}")))?;
         let check = Check {
             site: self.site(env, target),
             variable: name.into(),
-            value: format!("{}{:?} ({} bytes)", t.dtype(), t.shape(), t.byte_len()),
+            value: format!("{dtype}{shape:?} ({bytes} bytes)"),
             expected: target.text().to_string(),
             snapshot: None,
             status: Status::Established,
@@ -383,7 +406,7 @@ impl Engine<'_> {
         };
         self.evidence.checks.insert(self.next_check, check.into());
         self.next_check += 1;
-        *value = Value::Dense(t);
+        *value = checked;
         Ok(true)
     }
 
@@ -450,7 +473,10 @@ pub(crate) fn static_tensor(dtype: DType, annotation: &Node, n: &Node) -> Option
     Some((|| {
         let shape = dims
             .into_iter()
-            .map(|v| integer(&v?))
+            .map(|v| match v? {
+                Value::List(xs) => Ok(xs.len()),
+                v => integer(&v),
+            })
             .collect::<Checked<Vec<_>>>()?;
         tensor(dtype, Some(shape), &value?)
     })())

@@ -198,6 +198,12 @@ impl Engine<'_> {
                         add(&mut out, value.as_ref().clone(), origin.clone());
                     }
                 }
+                Value::Stream(stream) => {
+                    let child = stream
+                        .split(&Value::String(name.into()))
+                        .map_err(|e| self.error(env, node, "O002", e))?;
+                    add(&mut out, Value::Stream(child), stream.id());
+                }
                 Value::Vocabulary(base) => {
                     let iri = NamedNode::new(format!("{}{name}", base.as_str())).map_err(|e| {
                         self.error(env, node, "R002", format!("invalid vocabulary IRI ({e})"))
@@ -379,6 +385,12 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
         (Value::LookupTable(a), Value::LookupTable(b)) => Rc::ptr_eq(a, b),
         (Value::Dense(a), Value::Dense(b)) => a == b,
+        (Value::Stream(a), Value::Stream(b)) => a == b,
+        (Value::Labeled(a), Value::Labeled(b)) => {
+            a.axes() == b.axes()
+                && a.positional()
+                    .is_ok_and(|v| b.positional().is_ok_and(|w| v == w))
+        }
         (Value::String(a), Value::String(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Exact(a), Value::Exact(b)) => a == b,

@@ -232,7 +232,8 @@ impl Engine<'_> {
                         Value::Residual(_) | Value::Exact(_) | Value::Fixed(_)
                     )
                     || (op.kind() == Kind::Minus
-                        && (matches!(left, Value::Dense(_)) || matches!(right, Value::Dense(_))))
+                        && (matches!(left, Value::Dense(_) | Value::Labeled(_))
+                            || matches!(right, Value::Dense(_) | Value::Labeled(_))))
                     || super::numeric::floating(&left)
                     || super::numeric::floating(&right)
                     || (matches!(left, Value::Integer(_)) && matches!(right, Value::Integer(_)))
@@ -261,7 +262,14 @@ impl Engine<'_> {
                     {
                         return self.finite_equality(env, node, &left, &right, op.text() == "==");
                     }
-                    return Ok(Value::Bool(same(&left, &right) == (op.text() == "==")));
+                    let equal = match (&left, &right) {
+                        (Value::Graph(a), Value::Graph(b)) => super::ordered::graph_eq(a, b),
+                        (Value::Rows(a), Value::Rows(b)) => {
+                            a.columns == b.columns && a.keys.keys().eq(b.keys.keys())
+                        }
+                        _ => same(&left, &right),
+                    };
+                    return Ok(Value::Bool(equal == (op.text() == "==")));
                 }
                 let operator = match op.kind() {
                     Kind::Amp => Operator::Join,

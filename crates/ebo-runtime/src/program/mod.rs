@@ -7,11 +7,14 @@ mod computation;
 mod discovery;
 pub(crate) use calls::builtin_signature;
 mod expr;
+pub mod labeled;
 mod logic;
 mod messages;
 mod names;
 mod neural;
 mod numeric;
+mod ordered;
+pub mod stream;
 pub use neural::TrainingCheck;
 pub use numeric::{Dual, Unary};
 mod queries;
@@ -61,6 +64,8 @@ pub enum Value {
     String(String),
     Bytes(ebo_binary::Bytes),
     Dense(ebo_binary::Tensor),
+    Stream(stream::Stream),
+    Labeled(Rc<labeled::Labeled>),
     Integer(i64),
     Axis(Rc<crate::tensor::Axis>),
     Keyed(Rc<crate::tensor::Keyed>),
@@ -150,6 +155,8 @@ impl Value {
             Self::String(_) => "string",
             Self::Bytes(_) => "bytes",
             Self::Dense(_) => "tensor",
+            Self::Stream(_) => "random stream",
+            Self::Labeled(_) => "keyed tensor",
             Self::Integer(_) => "integer",
             Self::Axis(_) => "axis",
             Self::Keyed(_) => "keyed vector",

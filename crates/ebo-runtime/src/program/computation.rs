@@ -168,6 +168,10 @@ impl Engine<'_> {
     }
 
     pub(super) fn math_op(&self, env: &Env, n: &Node, op: Op, values: &[Value]) -> Result<Value> {
+        if values.iter().any(|v| matches!(v, Value::Labeled(_))) {
+            return super::labeled::arithmetic(&op, values)
+                .map_err(|e| self.error(env, n, "O003", e));
+        }
         if matches!(
             op,
             Op::Dot | Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Neg | Op::Pos
@@ -555,7 +559,18 @@ impl Engine<'_> {
                     .iter()
                     .map(|x| self.eval(env, x))
                     .collect::<Result<Vec<_>>>()?;
-                if name == "at" && matches!(values.first(), Some(Value::Dense(_) | Value::Bytes(_)))
+                if name == "at"
+                    && matches!(
+                        values.first(),
+                        Some(
+                            Value::Dense(_)
+                                | Value::Labeled(_)
+                                | Value::Bytes(_)
+                                | Value::Rows(_)
+                                | Value::Graph(_)
+                                | Value::Axis(_)
+                        )
+                    )
                 {
                     return super::binary::index(&values[0], &values[1])
                         .map_err(|e| self.error(env, node, "B001", e));

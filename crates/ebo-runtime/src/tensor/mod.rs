@@ -102,7 +102,7 @@ impl Axis {
     pub fn keys(&self) -> &[Ground] {
         &self.keys
     }
-    fn permutation(&self, target: &Self) -> Result<Vec<usize>> {
+    pub(crate) fn permutation(&self, target: &Self) -> Result<Vec<usize>> {
         if self.snapshot != target.snapshot || self.scope != target.scope {
             return Err(err("axis snapshot mismatch"));
         }

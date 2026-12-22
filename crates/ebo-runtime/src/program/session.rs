@@ -248,6 +248,13 @@ impl Journal {
 
 fn wire(v: &Value) -> Checked<Json> {
     Ok(match v {
+        Value::Labeled(x) => {
+            json!({"tensor":wire(&Value::Dense(x.positional()?))?,"axes":wire(&x.axis_values())?})
+        }
+        Value::Axis(a) => {
+            json!({"space":a.space(),"snapshot":a.snapshot(),"keys":a.keys().iter().map(|k|k.text()).collect::<Vec<_>>()})
+        }
+        Value::Stream(s) => json!({"stream":s.id()}),
         Value::Integer(n) => json!(n),
         Value::Bool(b) => json!(b),
         Value::String(s) => json!(s),

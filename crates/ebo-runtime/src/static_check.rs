@@ -496,7 +496,14 @@ impl Checker<'_> {
                     "checkTypes" if n.children().count() == 3 => "Rows",
                     "checkTypes" => "Check",
                     "map" | "scatterAdd" => "List",
+                    "uniform" if n.children().count() == 3 => "DenseTensor",
                     "uniform" => "Distribution",
+                    "normal" | "bernoulli" | "withAxes" | "positional" | "reorder"
+                    | "appendRows" => "DenseTensor",
+                    "random" | "split" => "Stream",
+                    "axesOf" | "shuffle" | "ordered" | "take" | "orderCapabilities" => "List",
+                    "storageSlot" | "position" => "Int",
+                    "reduceSum" => "Float",
                     "gradient" => "Function",
                     "checkTraining" => "TrainingCheck",
                     "exp" | "log" => "Float",
@@ -619,7 +626,13 @@ impl Checker<'_> {
         let ty = self.annotation(m, ann, args);
         if self.dense_type(m, &ty, args).is_some() {
             for dim in ty.children().skip(1) {
-                self.require(m, &dim, args, "dimension", &["Int", "Rational"]);
+                self.require(
+                    m,
+                    &dim,
+                    args,
+                    "dimension",
+                    &["Int", "Rational", "Rows", "Set", "Axis", "List"],
+                );
             }
             return;
         }
@@ -978,6 +991,12 @@ impl Checker<'_> {
             "propose" => &[&["Frame"], &["IRI"], &["IRI"], &["IRI"]],
             "align" => &[&["Keyed", "Tensor"], &["Axis"]],
             "checkDot" => &[&["Keyed"], &["Keyed"]],
+            "uniform" if pos.len() == 2 => &[&["Stream"], &["List"]],
+            "normal" => &[&["Stream"], &["List"]],
+            "random" => &[&["Int"]],
+            "bernoulli" | "shuffle" | "split" => &[&["Stream"]],
+            "axesOf" | "storageSlot" | "withAxes" | "positional" | "reduceSum" | "reorder"
+            | "appendRows" => &[&["DenseTensor"]],
             "uniform" | "sum" | "mean" => &[&["List"]],
             "expectation" => &[&["Distribution"]],
             "gather" => &[&["List", "DenseTensor", "Bytes"], &["List", "DenseTensor"]],
@@ -1024,8 +1043,11 @@ impl Checker<'_> {
             "verifyIndex" => &[&["Index"], &["List", "Snapshot"]],
             "updateIndex" => &[&["Index"], &["List"]],
             "packIndex" => &[&["Representation"], &["List"]],
-            "size" | "enumerate" | "indexRevision" => &[&["Index"]],
-            "contains" => &[&["Index"], &["IRI"]],
+            "indexRevision" => &[&["Index"]],
+            "size" | "enumerate" | "contains" | "take" | "first" | "ordered" | "position" => {
+                &[&["Index", "Rows", "Graph", "List", "Set", "Axis"]]
+            }
+            "minimum" => &[&["Snapshot"], &["Pattern"]],
             "executeWeights" => &[&["PoolPlan"], &["List"]],
             "verifyWeights" => &[&["PoolPlan"], &["List"], &["PoolRun"]],
             "compileQuery" | "discoverQuery" => &[&["Snapshot"], &["Pattern"], &["List"]],

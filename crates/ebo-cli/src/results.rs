@@ -124,6 +124,12 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Term(t) => json!(t.text()),
         Value::Vocabulary(i) => json!({"kind":"vocabulary","base":i.as_str()}),
         Value::String(s) => json!(s),
+        Value::Stream(s) => json!({"kind":"stream","profile":"ebo-stream/1","id":s.id()}),
+        Value::Labeled(t) => {
+            let mut view = t.positional().expect("validated axes").preview(16);
+            view["axes"] = json_value(&t.axis_values());
+            view
+        }
         Value::Dense(t) => t.preview(16),
         Value::Bytes(b) => b.preview(32),
         Value::Bool(b) => json!(b),

@@ -26,6 +26,7 @@ Each example stands alone except for explicit dependencies. Several use the same
 
 ## Learning and numerical computing
 - [Resumable evaluation](training/session.ebo) asks for a tensor and a label in two separate requests.
+- [Deterministic relations and keyed tensors](training/keys.ebo) aligns permuted features and keeps a keyed initialization stable when Ada arrives.
 
 ## Binary values
 

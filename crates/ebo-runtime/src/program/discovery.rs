@@ -373,6 +373,11 @@ impl Engine<'_> {
             .map(|(k, n)| Ok((k.clone(), self.eval(env, n)?)))
             .collect::<ebo_modules::Result<Options>>()?;
         (|| {
+            if matches!(name, "enumerate" | "size" | "contains")
+                && !matches!(pos.first(), Some(Value::Index(_)))
+            {
+                return super::ordered::apply(name, &pos);
+            }
             if index::signature(name).is_some()
                 || matches!(
                     (name, pos.first()),

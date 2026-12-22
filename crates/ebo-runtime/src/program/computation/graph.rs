@@ -138,6 +138,8 @@ impl Engine<'_> {
                 let len = match self.eval(env, &pos[0])? {
                     Value::Fixed(f) => f.values.len(),
                     Value::Exact(Atom::Set(s)) => s.len(),
+                    Value::Graph(g) => g.dataset.triple_count(),
+                    Value::Axis(a) => a.keys().len(),
                     Value::Rows(rows) => rows.keys.len(),
                     Value::List(v) => v.len(),
                     _ => return Err(self.error(env, node, "K001", "expected a set, rows or list")),

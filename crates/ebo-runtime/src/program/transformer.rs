@@ -574,6 +574,10 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if name == "matmul" && xs.iter().any(|x| matches!(x, Value::Labeled(_))) {
+            return super::labeled::arithmetic(&Op::Dot, &xs)
+                .map_err(|e| self.error(env, node, "O003", e));
+        }
         if name == "addmm"
             && self.fusion
             && let [Value::Dense(b), Value::Dense(x), Value::Dense(w)] = xs.as_slice()

@@ -40,7 +40,10 @@ pub(crate) fn builtin_signature(
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
         _ => {
-            return super::transformer::signature(name, positional)
+            return super::ordered::signature(name, positional)
+                .or_else(|| super::stream::signature(name, positional))
+                .or_else(|| super::labeled::signature(name))
+                .or_else(|| super::transformer::signature(name, positional))
                 .or_else(|| super::binary::signature(name, positional))
                 .or_else(|| super::logic::signature(name))
                 .or_else(|| super::discovery::signature(name))
@@ -306,6 +309,15 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if super::ordered::signature(name, args.positional.len()).is_some() {
+            return self.ordered_builtin(env, node, name, args);
+        }
+        if super::stream::signature(name, args.positional.len()).is_some() {
+            return self.stream_builtin(env, node, name, args);
+        }
+        if super::labeled::signature(name).is_some() {
+            return self.labeled_builtin(env, node, name, args);
+        }
         if name == "observe" {
             return self.observe(env, node, args);
         }

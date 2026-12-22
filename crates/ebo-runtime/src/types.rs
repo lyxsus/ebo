@@ -246,6 +246,7 @@ impl Type {
                     "Rational" => kind == "rational" || is(xsd::INTEGER.as_str()),
                     "Bool" => is(xsd::BOOLEAN.as_str()),
                     "String" => is(xsd::STRING.as_str()),
+                    "Tensor" => matches!(kind, "tensor" | "keyed tensor"),
                     "Validation" => kind == "validation report",
                     _ => name.eq_ignore_ascii_case(kind),
                 }));

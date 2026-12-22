@@ -1,6 +1,6 @@
 # Ebo implementation roadmap
 
-**M1 through M24 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
+**M1 through M25 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
 
 From the checkout, use `cargo run --locked -- run examples/review.ebo` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -40,6 +40,7 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 | M22 · Executable skill packages | [Guide](docs/skills.md) · Portable Ebo programs, content-addressed resources and independent replay | Finite gather controllers with caller-supplied banks |
 | M23 · Representation discovery for finite tables | [Guide](docs/packing.md) · Checked field projections, packed records and composed gathers | Complete finite domains and a fixed gather bank |
 | M24 · Resumable evaluation | [Guide](docs/sessions.md) · Typed observations, immutable checkpoints and replay | Offline, checked CPU evaluation with deterministic recomputation |
+| M25 · Deterministic relations and keyed tensors | [Guide](docs/order.md) · Canonical enumeration, stable keys, reproducible streams and numerical reductions | Finite orderable inputs and CPU reference kernels |
 
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
@@ -72,6 +73,7 @@ Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offlin
 | [M22](#m22--executable-skill-packages) | M3, M21 | Portable Ebo programs, content-addressed resources and independent replay |
 | [M23](#m23--representation-discovery-for-finite-tables) | M13, M21–M22 | Checked field projections, packed records and composed gathers |
 | [M24](#m24--resumable-evaluation) | M4, M6, M21 | Typed observations, immutable checkpoints and replay |
+| [M25](#m25--deterministic-relations-and-keyed-tensors) | M6, M7, M21, M24 | Canonical enumeration, stable keys, reproducible streams and numerical reductions |
 
 M2 and M3 can progress independently once M1 fixes term identity. The query path through M4 and M6 can reach a deterministic UI without a solver or model. The numerical path through M5 and M7 can use small explicit matrices before storage is ready.
 
@@ -361,6 +363,10 @@ Infer widths and essential input axes from a total function. Compare groupings b
 ## M24 · Resumable evaluation
 
 Replay the same selected binding with a typed receipt prefix. Reject stale inputs, malformed replies, duplicate conflicts and attempts to use a receipt as authority. See the [guide](docs/sessions.md) and [worked example](examples/training/session.ebo).
+
+## M25 · Deterministic relations and keyed tensors
+
+Keep occurrence order, logical keys and physical slots separate. Check closed minima with partition evidence, alternative reduction policies and all pairs of three-key permutations. See the [guide](docs/order.md) and [worked example](examples/training/keys.ebo).
 
 ## Decisions to revisit
 

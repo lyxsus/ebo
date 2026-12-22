@@ -49,6 +49,7 @@ semicolons separate properties and a period ends the statement.
 ## Numerical computing and training
 
 - [M24 · Resumable evaluation](docs/sessions.md) · Typed observations, immutable checkpoints and replay
+- [M25 · Deterministic relations and keyed tensors](docs/order.md) · Canonical enumeration, stable keys, reproducible streams and numerical reductions
 
 ## Try Ebo
 
