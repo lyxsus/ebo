@@ -79,3 +79,11 @@ Revision 1 shows Ada with 7 and Bo with 13. Repeat the identical request to repl
 ## Call Ebo from C
 
 Build `cargo build --locked -p ebo-cli --lib` and link against `ebo_ffi` with `include/ebo.h`. The complete host in `integration/general/embed.c` doubles 21. Pass a standalone program, entry name and JSON argument array as UTF-8 strings. Version one returns an owned JSON object with one key, `ok` or `error`. Call `ebo_free_v1` exactly once per result. Use trusted programs in process. This entry point supplies no module loader or live capabilities.
+
+## Query a materialized result
+
+Run `ebo test integration/platform/m45.ebo`. The first task has two tags. Projecting away the tag gives one task with two witnesses. Removing one tag changes evidence. Removing the last tag removes a task from the answer.
+
+`std::collections::materializeCounts(w, ::openTasks)` emits a separate default graph from the watch’s current group index. Group by one IRI. Only represented groups produce triples. The count is revision-relative and carries no claim about unobserved tasks. The operator refuses unresolved watch obligations.
+
+`std::collections::watchChanges(w)` exposes the revision, evaluation strategy, added and removed keys, proof changes, reason changes and witness totals for the last transition. Use `current(w)` and `why` to inspect a surviving key. The watch maintains the index. Emitting a graph walks the represented groups.

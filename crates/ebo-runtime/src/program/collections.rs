@@ -13,6 +13,58 @@ fn key(v: &Value) -> Result<Ground> {
 pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
     use Value::{Graph, List, Record, String as Text};
     match (op, args) {
+        ("materializeCounts", [Value::Watch(w), Value::Iri(predicate)]) => {
+            if w.incomplete() || w.unproven() {
+                return Err("unresolved watch obligations".into());
+            }
+            let mut facts = Vec::new();
+            for (key, count) in w.counts() {
+                let [Ground::Iri(id)] = key.as_slice() else {
+                    return Err("group by one IRI column".into());
+                };
+                facts.push(oxrdf::Triple::new(
+                    id.as_ref().clone(),
+                    predicate.as_ref().clone(),
+                    oxrdf::Literal::from(*count as i64),
+                ));
+            }
+            Ok(Graph(Rc::new(crate::view::Data::new(
+                format!("counts@{}", w.view().identity()),
+                ebo_data::Dataset::from_triples(facts),
+            ))))
+        }
+        ("watchChanges", [Value::Watch(w)]) => {
+            let changes = w.changes();
+            let keys = |xs: &std::collections::BTreeSet<crate::algebra::Key>| -> Result<Value> {
+                let mut items = vec![];
+                for key in xs {
+                    let mut row = vec![];
+                    for k in key {
+                        stable(k)?;
+                        row.push(Value::from_atom(Atom::Term(k.clone())))
+                    }
+                    items.push(List(row))
+                }
+                Ok(List(items))
+            };
+            Ok(record([
+                ("revision", Text(w.view().identity().into())),
+                ("added", keys(&changes.added)?),
+                ("removed", keys(&changes.removed)?),
+                ("evidence", keys(&changes.evidence)?),
+                ("reasons", keys(&changes.reason_changed)?),
+                (
+                    "insertedWitnesses",
+                    Value::Integer(changes.inserted_witnesses as i64),
+                ),
+                (
+                    "deletedWitnesses",
+                    Value::Integer(changes.deleted_witnesses as i64),
+                ),
+                ("strategy", Text(w.strategy().into())),
+                ("incomplete", Value::Bool(w.incomplete() || w.unproven())),
+            ]))
+        }
         ("rowRecords", [Value::Rows(rows)]) => {
             let mut out = vec![];
             for (xs, proofs) in &rows.keys {

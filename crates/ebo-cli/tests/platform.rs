@@ -45,3 +45,8 @@ fn inference() {
     let log = run(&["apply", file, "choose", r#"[1,"no",true]"#], false);
     assert!(log.contains("Int"), "{log}");
 }
+
+#[test]
+fn materialization() {
+    assert!(run(&["test", "integration/platform/m45.ebo"], true).contains("5/5"));
+}

@@ -1330,3 +1330,10 @@ Match the graph and group distinct person and department pairs.
 Three memberships contribute to two teams.
 Add a fourth employee and see the total increase.
 > cy department design. ~~ cy department design. di department design. ~~ 4
+
+## scopes/active Track open work
+Does removing one tag remove the underlying task?
+Group by the owner and keep distinct tasks.
+Two tasks remain after the first edit.
+Remove the other tag too to keep one task.
+> t1 tag urgent. ~~ t1 { tag urgent, review }. ~~ 1

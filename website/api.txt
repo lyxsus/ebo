@@ -23,6 +23,8 @@ fileName(path) → String | Read the final component of a slash-separated path w
 extension(path) → String | Read a filename extension or the empty string without accessing files. | scopes/logs
 # Graphs and patterns | patterns
 rowRecords(rows) → List | Expose each answer as fields and a witness count in key order. | scopes/directory
+materializeCounts(watch, predicate) → Graph | Emit a derived graph of distinct answer counts grouped by one IRI. | scopes/active
+watchChanges(watch) → Record | Inspect revision, membership changes and witness deltas separately. | scopes/active
 uniqueKeys(items) → List | Deduplicate scalar RDF keys in canonical order. | scopes/directory
 groupByKey(items, field) → List | Group records by a scalar field and retain input order within groups. | scopes/directory
 indexByKey(items, field) → List | Emit sorted key and value pairs and reject duplicates. | scopes/directory

@@ -58,6 +58,8 @@ const TABLE: &[(&str, &[&str])] = &[
             "minimum",
             "orderCapabilities",
             "rowRecords",
+            "materializeCounts",
+            "watchChanges",
             "groupByKey",
             "indexByKey",
             "uniqueKeys",

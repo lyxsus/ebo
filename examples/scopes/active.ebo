@@ -1,0 +1,19 @@
+...std::prelude.
+...std::rdf::prelude.
+...std::collections.
+:: = <urn:tasks:>.
+tasks = graph {
+    t1 { owner ada; tag urgent, review }.
+    t2 { owner bo; tag urgent }.
+}.
+query = pattern(?person, ?task) { ?task owner ?person. ?task tag ?kind. }.
+start = snapshot(tasks, incremental: true).
+one = remove(start, graph { t1 tag urgent. }).
+two = remove(one, graph { t1 tag review. }).
+a = watch(start, query, by: ?person).
+b = advance(a, one).
+c = advance(b, two).
+pub counts(w) = materializeCounts(w, ::openTasks).
+summary = counts(b).
+delta = watchChanges(b).
+result = length(rowRecords(current(b))).
