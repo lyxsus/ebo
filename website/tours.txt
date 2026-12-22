@@ -1302,3 +1302,10 @@ Open the local prelude and add both line totals. Delivery uses the private thres
 The cart costs 4700 cents plus 450 cents for delivery, or 5150 cents in total.
 Add a fourth pen. It costs 400 cents but saves 450 cents on delivery, so the total drops to 5100 cents.
 > quantity: 3 ~~ quantity: 4 ~~ 5100
+
+## training/checkpoint Replay a layer
+Can a derivative release the intermediate activations of a hidden layer?
+Compare a two-layer network with the same network using checkpoint. Nested derivatives use the ordinary tape.
+The gradient rows match. The two Hessian actions match too.
+Set all inputs to zero. All entries in the Hessian action become zero.
+> 0.5, -1, 2 ~~ 0, 0, 0 ~~ [0.0,0.0,0.0]

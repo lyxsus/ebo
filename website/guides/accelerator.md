@@ -35,3 +35,18 @@ A **pullback** takes a sensitivity at each output and works backwards. Here the 
 The examples here use the browser CPU. The [native example](playground.html#neural/device.ebo) can also run on a supported Mac using Metal. Choose `--device auto` to allow CPU fallback, or `--device metal` to require Metal. Inspect the [device receipt](#device-selection-and-receipts) for what actually ran and the independent CPU comparison.
 
 Forward scoring needs a model. Returning gradients also needs permission for the named route. A frame cannot grant itself that permission. The [settings guide](playground.html#models) explains which permissions the playground supplies.
+
+## Trade computation for activation memory
+
+```ebo
+...std::prelude.
+{ checkpoint, gradient } = std::diff.
+{ tanh, square } = std::math.
+{ toList } = std::tensor.
+layer(x) = tanh(square(x) + x).
+block(x) = checkpoint(layer, x).
+loss(x) = sum(block(block(x))).
+result = toList(gradient(loss, Float64[0.5, -1, 2])).
+```
+
+Replace `checkpoint(layer, x)` with `layer(x)` and compare the gradient. The first entry is about 1.07209 either way. A checkpoint keeps the boundary value and recomputes internal activations during differentiation. Use a pure module-level function on one tensor. Nested derivatives and batches use the ordinary inner tape. Records and multiple active inputs need an ordinary call. This operation does not save a training session to disk.

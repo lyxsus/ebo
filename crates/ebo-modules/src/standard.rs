@@ -46,6 +46,7 @@ const TABLE: &[(&str, &[&str])] = &[
         "diff",
         &[
             "batchMean",
+            "checkpoint",
             "causalSoftmax",
             "erf",
             "gradient",
@@ -197,6 +198,7 @@ const TABLE: &[(&str, &[&str])] = &[
             "arange",
             "argmax",
             "batchMean",
+            "checkpoint",
             "keyedScores",
             "modelBundle",
             "modelInfo",

@@ -24,6 +24,7 @@ use std::collections::BTreeMap;
 
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "checkpoint" => (2, &[]),
         "batchMean" => (3, &["chunkSize"]),
         "gradient" if n == 2 => (2, &[]),
         "jvp" | "vjp" | "hvp" => (3, &[]),
@@ -341,6 +342,49 @@ impl Engine<'_> {
             .iter()
             .map(|x| self.eval(env, x))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if name == "checkpoint" {
+            let Value::Function(instance, id) = xs[0] else {
+                return Err(self.error(
+                    env,
+                    node,
+                    "N003",
+                    "checkpoint expects a module-level function",
+                ));
+            };
+            if self
+                .program
+                .module(self.module_of(instance))
+                .parent
+                .is_some()
+            {
+                return Err(self.error(
+                    env,
+                    node,
+                    "N003",
+                    "checkpoint cannot capture a local frame",
+                ));
+            }
+            // Preserve higher derivatives on the ordinary outer tape.
+            if self.ad_depth != 1 || self.in_batch || !matches!(xs[1], Value::Tracked(_)) {
+                return self.applied(env, node, &xs[0], xs[1].clone());
+            }
+            let Value::Tracked(x) = &xs[1] else {
+                unreachable!()
+            };
+            let fault = |this: &Self, e: String| this.error(env, node, "N003", e);
+            let raw = x.array().value().map_err(|e| fault(self, e))?;
+            let saved = self.tape.take();
+            let mark = self.ad_frames.len();
+            let result = self.applied(env, node, &xs[0], raw);
+            self.release_frames(mark);
+            self.tape = saved;
+            let y = array::Array::read(&result?, x.layout().p).map_err(|e| fault(self, e))?;
+            return x
+                .tape
+                .push(y, graph::Rule::Replay(x.id, instance, id, node.clone()))
+                .map(Value::Tracked)
+                .map_err(|e| fault(self, e));
+        }
         if name == "batchMean" {
             let size = args
                 .named

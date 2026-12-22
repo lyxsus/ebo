@@ -186,3 +186,13 @@ The Python check compares two precisions against PyTorch CPU on repeated
 gathers, softmax, activations, matrix products, and solves. It checks full
 Jacobians, Hessians, directional products and two learning-rate derivatives
 through a three-step fold.
+
+## M35 · Activation replay
+
+Run `ebo run --device cpu --json --select answer examples/training/checkpoint.ebo`.
+A checkpoint wraps one pure module-level unary tensor function. During
+first-order differentiation only its input and output cross the boundary.
+The derivative replays that layer on a temporary tape and frees it after
+the forward or reverse action. Inspect peakTapeCells for the actual graph.
+Nested differentiation and batchMean use the normal inner trace for
+correct higher derivatives. Avoid captures and external observations.

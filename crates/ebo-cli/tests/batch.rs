@@ -251,3 +251,32 @@ fn an_imported_loss_preserves_lexical_helpers_and_detached_parameters() {
         json!([[10., 0.], [0., 0.], [0., 0.]])
     );
 }
+
+#[test]
+fn activation_replay_reduces_peak_and_preserves_gradient() {
+    let tmp = tempfile::tempdir().unwrap();
+    let code = r#"
+...std::prelude.
+...std::nn.
+{square}=std::math.
+layer(x)=tanh(square(x)+x).
+step(x,i)=checkpoint(layer,x).
+loss(x)=sum(fold(x,12,step)).
+x=Float64[0.5,-1,2].
+test=toList(gradient(loss,x)).
+"#;
+    let saved = run(tmp.path(), code, "cpu");
+    let direct = run(
+        tmp.path(),
+        &code.replace("checkpoint(layer,x)", "layer(x)"),
+        "cpu",
+    );
+    assert_eq!(saved["values"], direct["values"]);
+    let peak = |r: &Value| r["device"][0]["peakTapeCells"].as_u64().unwrap();
+    assert!(
+        peak(&saved) < peak(&direct),
+        "{} {}",
+        peak(&saved),
+        peak(&direct)
+    );
+}

@@ -115,3 +115,43 @@ The [native checkpoint instructions](#generate-text-with-local-weights) use loca
 | Can I repeat a draw? | Keep [temperature, top-k, top-p and seed](#sampling) together with the model, input and numerical settings. |
 
 The playground uses the CPU in your browser. Measuring it tells you little about a full checkpoint or a Metal run. See [how Ebo represents bytes](binary.html) and [why numerical policy matters](why-models.html).
+
+## Load affine weights and shards
+
+One UInt32 word stores eight four-bit codes. A group of 32 uses four words. A group of 64 uses eight. Every group has its own scale and offset. Select the group size from the checkpoint configuration. Mixing the two layouts changes which numbers share a scale.
+
+```ebo
+...std::prelude.
+...std::nn.
+{ Int4 } = std::types.
+w: Float32[1, 32] = [map(i => 2, arange(32))].
+q = quantize(w, Int4, groupSize: 32).
+x: Float32[32] = map(i => 1, arange(32)).
+result = [shapeOf(q::codes), toList(linear(x, q))].
+```
+
+Expect four words and a score of 64. Change all three widths and the group size to 64. The score doubles.
+
+For an existing local checkpoint, put the standalone program beside the index file. The native CLI checks the weight map and retains separate, file-backed snapshots. Allow temporary disk space for the shards. Package locks and remote fetching do not expand shard indexes.
+
+```text
+{ quantizedWeight } = std::nn.
+w = src::"./model.safetensors.index.json".
+q = quantizedWeight(w::"proj.weight", w::"proj.scales",
+    offsets: w::"proj.biases", groupSize: 32).
+```
+
+## Reuse a common prefix
+
+Run `ebo branch integration/investigation/branch.ebo integration/investigation/tree.json` from the repository. Both children reuse the two tokens of their parent. Compare their answers with the two fresh runs at the end. The children share attention history until they append new keys. Their recurrent state travels in `carry` and `nextState`. A new invocation starts empty.
+
+## Attend to a suffix
+
+```ebo
+...std::nn.
+q = Float32[[[0], [0]]].
+k = Float32[[[1], [2], [3], [4]]].
+answer = toList(causalAttention(q, k, k)).
+```
+
+Two queries aligned to the end of four keys see three and four values respectively. Their means are 2 and 2.5. For larger numerical arrays use `ebo --tensor-cells 4194304 run FILE`. The default is 1,048,576 cells, with an opt-in maximum of 16,777,216. Tape and matrix work limits still apply.

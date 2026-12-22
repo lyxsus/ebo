@@ -1,0 +1,15 @@
+...std::prelude.
+...std::nn.
+{ square } = std::math.
+{ hvp } = std::diff.
+layer(x) = tanh(square(x) + x).
+block(x) = checkpoint(layer, x).
+loss(x) = sum(block(block(x))).
+direct(x) = sum(layer(layer(x))).
+x = Float64[0.5, -1, 2].
+answer = [
+    toList(gradient(loss, x)),
+    toList(gradient(direct, x)),
+    toList(hvp(loss, x, x)),
+    toList(hvp(direct, x, x))
+].

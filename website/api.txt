@@ -292,6 +292,7 @@ zerosLike(A) → tensor | Fill a matching array with zeroes. | factors
 onesLike(A) → tensor | Fill a matching array with ones. | factors
 
 # Higher derivatives | higher
+checkpoint(f, x) → Tensor | Recompute a pure module-level tensor function during the first derivative to release its intermediate activations. Nested derivatives use the ordinary tape. | training/checkpoint
 batchMean(loss, parameters, rows) → scalar | Average a row-separable loss using chunkSize: rows at a time. A short final chunk contributes in proportion to its size. | training/batched
 
 # Differentiation | autodiff

@@ -52,8 +52,13 @@ impl Checker<'_> {
             return;
         }
         let group = labels.contains("groupSize");
-        if number("groupSize").is_some_and(|v| v != 64) {
-            self.diagnostic(m, n, "N005", "affine Int4 requires groupSize: 64".into());
+        if number("groupSize").is_some_and(|v| !matches!(v, 32 | 64)) {
+            self.diagnostic(
+                m,
+                n,
+                "N005",
+                "affine Int4 requires groupSize: 32 or 64".into(),
+            );
         }
         if name == "quantizedWeight" {
             let (offsets, biases) = (labels.contains("offsets"), labels.contains("biases"));
@@ -62,14 +67,14 @@ impl Checker<'_> {
                     m,
                     n,
                     "N005",
-                    "affine reconstruction requires groupSize: 64 and one offsets or biases tensor"
+                    "affine reconstruction requires groupSize: 32 or 64 and one offsets or biases tensor"
                         .into(),
                 );
             }
             return;
         }
         if labels.contains("rounding") && !group {
-            self.diagnostic(m, n, "N005", "rounding requires groupSize: 64".into());
+            self.diagnostic(m, n, "N005", "rounding requires groupSize: 32 or 64".into());
         }
         let ty = ungroup(pos[1].clone());
         let token = ty.first_token().unwrap();

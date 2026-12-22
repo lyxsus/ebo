@@ -75,7 +75,7 @@ fn edge(y: &Var, rule: &Rule, index: usize, g: &Var, mode: Mode) -> Result<Var> 
     let get = |id| y.tape.get(id);
     let reverse = matches!(mode, Mode::Reverse);
     match rule {
-        Rule::Leaf | Rule::Partial(_) => unreachable!(),
+        Rule::Leaf | Rule::Replay(..) | Rule::Partial(_) => unreachable!(),
         Rule::Mean(batch) => {
             let partial = get(batch.start + index);
             // Every differentiable tensor operation preserves precision.
@@ -271,7 +271,29 @@ impl Tape {
                     Mode::Reverse => (i, p),
                 };
                 if let Some(g) = d[from].as_ref() {
-                    let pushed = edge(&z, &rule, index, g, mode)?;
+                    let pushed = if let Rule::Replay(parent, instance, id, site) = &rule {
+                        use super::{Env, Value};
+                        let name = match mode {
+                            Mode::Forward => "jvp",
+                            Mode::Reverse => "vjp",
+                        };
+                        let arg = self.get(*parent).array().value()?;
+                        let seed = g.array().value()?;
+                        let old = engine.tape.take();
+                        let replay = engine.differentiate_array(
+                            &Env::default(),
+                            site,
+                            name,
+                            &Value::Function(*instance, *id),
+                            &arg,
+                            Some(&seed),
+                        );
+                        engine.tape = old;
+                        let result = replay.map_err(|e| e.to_string())?;
+                        self.read(&result, g.layout().p)?
+                    } else {
+                        edge(&z, &rule, index, g, mode)?
+                    };
                     accumulate(&mut d[to], pushed)?
                 }
             }

@@ -46,6 +46,7 @@ pub(super) enum Unary {
 #[derive(Clone)]
 pub(super) enum Rule {
     Leaf,
+    Replay(usize, usize, usize, ebo_syntax::Node),
     Alias(usize),
     Route {
         parent: usize,
@@ -68,7 +69,8 @@ impl Rule {
             Self::Leaf => vec![],
             Self::Mean(ref batch) | Self::Partial(ref batch) => batch.inputs.to_vec(),
             Self::Second(ref ids) => ids.to_vec(),
-            Self::Alias(a)
+            Self::Replay(a, ..)
+            | Self::Alias(a)
             | Self::Affine(a, _, _)
             | Self::Unary(a, _)
             | Self::Route { parent: a, .. } => vec![a],
