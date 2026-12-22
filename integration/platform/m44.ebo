@@ -22,3 +22,10 @@ pub test_recursive() = {
     one::value::tag == "Zero"
 }.
 pub forged() = checkRefinement(::positive, n => n > 0, (law: ::positive, value: -1)).
+
+pub status(people, active) = map(person => if(active,
+    (id: person, label: "active"),
+    (label: "inactive", id: person)), people).
+pub roster() = status([::ada, ::bo], true).
+pub inconsistent(flag) = if(flag, (id: ::ada, label: "ok"), (id: ::ada, count: 1)).
+pub test_roster() = roster()[0]::id == ::ada.

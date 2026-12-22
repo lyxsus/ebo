@@ -41,7 +41,7 @@ fn directory() {
 #[test]
 fn inference() {
     let file = "integration/platform/m44.ebo";
-    assert!(run(&["test", file], true).contains("6/6"));
+    assert!(run(&["test", file], true).contains("7/7"));
     let log = run(&["apply", file, "choose", r#"[1,"no",true]"#], false);
     assert!(log.contains("Int"), "{log}");
 }
@@ -426,4 +426,13 @@ fn resource_trace() {
             false,
         );
     }
+}
+
+#[test]
+fn rdf_records() {
+    let file = "integration/platform/m44.ebo";
+    let ty = run(&["infer", file, "roster"], true);
+    assert!(ty.contains("List((id: IRI, label: String))"), "{ty}");
+    run(&["infer", file, "inconsistent"], false);
+    assert!(run(&["apply", file, "test_roster", "[]"], true).contains("true"));
 }

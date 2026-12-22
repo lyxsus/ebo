@@ -144,11 +144,62 @@ impl Types {
                 Ok(self.make("fn", vec![x, y]))
             }
             Kind::Reference if s.contains_key(token.text()) => Ok(s[token.text()]),
+            Kind::Reference
+                if token
+                    .text()
+                    .strip_prefix("::")
+                    .is_some_and(ebo_syntax::is_name)
+                    && p.module(m).vocabulary("").is_some() =>
+            {
+                Ok(self.make("IRI", vec![]))
+            }
             Kind::Reference => match p.resolve_expr(m, n).map_err(|e| e.to_string())? {
                 Target::Declaration(id) => self.binding(p, id, d + 1),
                 Target::Term(..) => Ok(self.make("IRI", vec![])),
                 _ => Err(format!("unresolved type of {n}")),
             },
+            Kind::Record => {
+                let mut fields = BTreeMap::new();
+                for field in &children {
+                    if field.kind() != Kind::NamedArgument {
+                        return Err("record spread requires a known shape".into());
+                    }
+                    let key = field.first_token().unwrap().text().to_string();
+                    let value = sub(&field.first_child().ok_or("missing field value")?)?;
+                    if fields.insert(key, value).is_some() {
+                        return Err("duplicate record label".into());
+                    }
+                }
+                let labels = fields.keys().cloned().collect::<Vec<_>>().join(",");
+                Ok(self.make(&format!("record:{labels}"), fields.into_values().collect()))
+            }
+            Kind::Call
+                if !s.contains_key(children[0].first_token().unwrap().text())
+                    && matches!(p.native(m, &children[0]).as_deref(), Some("if" | "map")) =>
+            {
+                let args = children[1..]
+                    .iter()
+                    .map(&mut sub)
+                    .collect::<Result<Vec<_>>>()?;
+                match (p.native(m, &children[0]).as_deref(), args.as_slice()) {
+                    (Some("if"), [condition, yes, no]) => {
+                        let boolean = self.make("Bool", vec![]);
+                        self.unify(*condition, boolean)?;
+                        self.unify(*yes, *no)?;
+                        Ok(*yes)
+                    }
+                    (Some("map"), [mapper, items]) => {
+                        let a = self.var();
+                        let b = self.var();
+                        let function = self.make("fn", vec![a, b]);
+                        let list = self.make("List", vec![a]);
+                        self.unify(*mapper, function)?;
+                        self.unify(*items, list)?;
+                        Ok(self.make("List", vec![b]))
+                    }
+                    _ => Err("incorrect argument count".into()),
+                }
+            }
             Kind::List | Kind::Tuple | Kind::Call => {
                 let items = children.iter().map(&mut sub).collect::<Result<Vec<_>>>()?;
                 if n.kind() == Kind::Tuple {
@@ -190,6 +241,13 @@ impl Types {
         Ok(if name == "fn" {
             let result = args.pop().unwrap();
             format!("({}) -> {result}", args.join(", "))
+        } else if let Some(labels) = name.strip_prefix("record:") {
+            let fields = labels
+                .split(',')
+                .zip(args)
+                .map(|(key, value)| format!("{key}: {value}"))
+                .collect::<Vec<_>>();
+            format!("({})", fields.join(", "))
         } else if args.is_empty() {
             name.clone()
         } else {
