@@ -445,3 +445,59 @@ fn post() {
     assert!(result.contains("received"));
     worker.join().unwrap();
 }
+
+#[test]
+fn resident_branch() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("journal");
+    let fork = d.path().join("fork");
+    let f = path.to_str().unwrap();
+    let b = fork.to_str().unwrap();
+    let p = "integration/platform/monitor.ebo";
+    run(&["process", "start", p, f, "\"catalog\""], true);
+    run(&["process", "reply", p, f, "0", "catalog", "true"], false);
+    run(
+        &[
+            "process", "fulfill", p, f, "0", "--grant", "Create", "catalog", b,
+        ],
+        false,
+    );
+    run(
+        &[
+            "process",
+            "fulfill",
+            p,
+            f,
+            "0",
+            "--grant",
+            "Dataset",
+            "catalog",
+            "integration/platform/m49.ebo",
+        ],
+        true,
+    );
+    run(&["process", "branch", p, f, "1", b], true);
+    run(&["process", "branch", p, f, "0", b], false);
+    run(&["process", "cancel", p, f, "1"], true);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args(["process", "resident", p, b])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{\"kind\":\"step\",\"base\":0}\n{\"kind\":\"step\",\"base\":1}\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    let log = String::from_utf8(result.stdout).unwrap();
+    assert!(log.contains("stale process revision") && log.contains("Done"));
+    assert!(run(&["process", "inspect", p, b], true).contains("\"assertions\":5"));
+    assert!(run(&["process", "inspect", p, f], true).contains("Cancelled"));
+}

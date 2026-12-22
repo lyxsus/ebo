@@ -439,7 +439,7 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 
 - M51 — Chain observations and replay without grants. Read a catalog through typed providers. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m51.ebo).
 
-- M52 — Resume a loan review. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m52.ebo).
+- M52 — Branch journals and retain a live continuation. Resume a loan review. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m52.ebo).
 
 - M53 — Discover an adaptive RDF observation plan. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m53.ebo).
 

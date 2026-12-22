@@ -1,0 +1,4 @@
+...std::prelude.
+pub start(key) = (tag: "Ask", type: "Observation", kind: "Dataset", key: key, state: 0).
+pub resume(previous, snapshot) = (tag: "Yield", state: (graphs: snapshot::graphs, assertions: previous + snapshot::quads)).
+pub advance(totals) = (tag: "Done", value: totals).

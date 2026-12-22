@@ -187,6 +187,21 @@ The approved result contains batch 42 and two loans. Try `cancel` with the curre
 
 Programs expose `start(input)`, `advance(state)` and `resume(state, answer)`. Use portable JSON values and Bool, Int or String requests. Scheduling is cooperative with up to 4096 slots per invocation. A single step has an 8 MiB checkpoint limit. There is no rollback of external actions.
 
+### Branch journals and retain a live continuation
+
+```sh
+p=integration/platform/monitor.ebo
+ebo process start "$p" monitor.log '"catalog"'
+ebo process fulfill "$p" monitor.log 0 --grant Dataset catalog integration/platform/m49.ebo
+ebo process branch "$p" monitor.log 1 alternative.log
+ebo process cancel "$p" monitor.log 1
+printf '{"kind":"step","base":1}\n' | ebo process resident "$p" alternative.log
+```
+
+The original is cancelled. The branch finishes with five assertions in three graphs. An Observation request can be fulfilled only at its current revision with a matching read grant. Its logged value and digest support replay without the original file. Grants and target paths are never copied into the event. Protect the journal because observations can contain sensitive data.
+
+Branch verifies the original log and copies an inclusive prefix to a fresh destination. Resident holds the writer lock, links and verifies once, then prints its initial state and consumes JSONL step, inspect, reply or cancel events with a base revision. Each accepted transition is committed before the response. Stale events report an error without advancing. Closing stdin releases the lock. Read failures leave the request pending and a retry can repeat the read.
+
 ## Discover an adaptive RDF observation plan
 
 `ebo discover integration/platform/m53.ebo cpu --edits < integration/platform/m53.jsonl` evaluates all 256 possible input assignments against an Ebo graph pattern. Each question IRI denotes a specific source fact. Alternatives on a shared topic preserve the paper identity. There are seven positive assignments.
