@@ -46,3 +46,5 @@ pub update(done, event) = {
         (tag: "Ok", value: concat(done, [event::id]))), reject("unfinished prerequisite")), reject("owner required"))
 }.
 pub test_cards() = length(cards()) == 3.
+# The authenticated host provides the actor, even on a retried delivery.
+pub test_owner_required() = update([], (actor: "bo", id: "R1"))::tag == "Err".

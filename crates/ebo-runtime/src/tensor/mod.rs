@@ -430,7 +430,7 @@ impl DeviceSession {
     pub fn writes(&self) -> usize {
         #[cfg(target_os = "macos")]
         {
-            return self.inputs.writes;
+            self.inputs.writes
         }
         #[cfg(not(target_os = "macos"))]
         {

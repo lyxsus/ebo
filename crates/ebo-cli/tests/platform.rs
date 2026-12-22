@@ -306,3 +306,103 @@ fn web_plan() {
     );
     assert!(run(&["compare", file, "work", "cpu", "3"], true).contains("medianNs"));
 }
+
+#[test]
+fn publish_board() {
+    let d = tempfile::tempdir().unwrap();
+    let args = ["publish", "integration/board", d.path().to_str().unwrap()];
+    run(&args, true);
+    run(&args, false);
+    let p = d.path().join("board/1.0.0");
+    assert!(!p.join("tests").exists());
+    assert!(
+        run(
+            &["apply", p.join("main.ebo").to_str().unwrap(), "cards", "[]"],
+            true
+        )
+        .contains("R1")
+    );
+}
+
+#[test]
+#[ignore = "opens a loopback socket"]
+fn authenticated_board() {
+    use std::io::{BufRead, BufReader};
+    let temp = tempfile::tempdir().unwrap();
+    let users = temp.path().join("users");
+    let ada = "a".repeat(32);
+    let bo = "b".repeat(32);
+    std::fs::write(&users, serde_json::json!({&ada:"ada",&bo:"bo"}).to_string()).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args(["serve", "integration/board/main.ebo"])
+        .arg(temp.path().join("journal"))
+        .args(["0", "--users"])
+        .arg(users)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let addr = BufReader::new(child.stderr.take().unwrap())
+        .lines()
+        .next()
+        .unwrap()
+        .unwrap();
+    struct Server(std::process::Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _server = Server(child);
+    let send = |key: &str, base: usize, event: serde_json::Value| {
+        let body = serde_json::json!({"id":"close","base":base,"event":event});
+        match ureq::post(&addr)
+            .set("Authorization", &format!("Bearer {key}"))
+            .set("Content-Type", "application/json")
+            .send_string(&body.to_string())
+        {
+            Ok(r) => r.status(),
+            Err(ureq::Error::Status(s, _)) => s,
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let review = serde_json::json!({"id":"R1"});
+    assert_eq!(send("wrong", 0, review.clone()), 401);
+    assert_eq!(
+        send(&bo, 0, serde_json::json!({"id":"R1","actor":"ada"})),
+        409
+    );
+    assert_eq!(send(&bo, 0, review.clone()), 409);
+    assert_eq!(send(&ada, 0, review.clone()), 200);
+    assert_eq!(send(&ada, 0, review), 200);
+    let ship = serde_json::json!({"id":"S1"});
+    assert_eq!(send(&bo, 0, ship.clone()), 409);
+    assert_eq!(send(&bo, 1, ship), 200);
+    let result = ureq::get(&format!("{addr}/?from=1"))
+        .set("Authorization", &format!("Bearer {ada}"))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Vec<serde_json::Value>>(&result)
+            .unwrap()
+            .len(),
+        2
+    );
+    drop(_server);
+    let journal = temp.path().join("journal");
+    assert!(
+        run(
+            &[
+                "state",
+                "integration/board/main.ebo",
+                journal.to_str().unwrap(),
+                r#"{"id":"edit","base":2,"event":{"actor":"ada","id":"D1"}}"#
+            ],
+            false
+        )
+        .contains("authenticated journal")
+    );
+}

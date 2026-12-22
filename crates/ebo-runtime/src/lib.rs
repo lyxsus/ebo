@@ -200,3 +200,5 @@ fn inferred_parameter(
         && arg.text() == name.as_str())
     .then_some(name)
 }
+
+pub mod artifact;

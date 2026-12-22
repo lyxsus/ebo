@@ -1,6 +1,6 @@
 use crate::app::{Result, link};
-use ebo_modules::{Program, content_id};
-use std::{fmt::Write, fs, path::Path};
+
+use std::{fs, path::Path};
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -46,23 +46,7 @@ pub fn tests(root: &Path) -> Result<bool> {
     Ok(passed)
 }
 
-pub(super) fn docs(p: &Program) -> Result<String> {
-    let mut out = String::from(":: = <urn:ebo:api:>.\n");
-    let entry = p.module(0);
-    for name in entry.exports() {
-        let choices = p.candidates(0, name);
-        let [candidate] = choices.as_slice() else {
-            return Err(format!("expected one declaration for {name}"));
-        };
-        let id = candidate.binding;
-        let origin = &p.module(p.binding(id).owner).digest;
-        let iri = content_id(format!("{}:{origin}:{name}", entry.digest).as_bytes());
-        let lit = oxrdf::Literal::new_simple_literal;
-        writeln!(out,"<urn:ebo:export:{iri}>: Declaration {{ name {}; signature {}; sourceDigest {}; documentation {} }}.",lit(name.to_owned()),lit(p.signature(id)),lit(origin.clone()),lit(p.documentation(id))).unwrap();
-    }
-    ebo_data::Dataset::parse(&out).map_err(|_| "generated interface is not RDF")?;
-    Ok(out)
-}
+pub use ebo_runtime::artifact::docs;
 pub fn doc(args: Vec<String>) -> Result<bool> {
     let [file, flag] = args.as_slice() else {
         return Err("expected doc FILE --rdf".into());
@@ -83,4 +67,54 @@ pub fn release(args: Vec<String>) -> Result<bool> {
     }
     let file = root.join("main.ebo");
     crate::bundle::build(path(&file)?, dest, true)
+}
+
+pub fn publish(args: Vec<String>) -> Result<bool> {
+    let [root, registry] = args.as_slice() else {
+        return Err("publish DIR REGISTRY".into());
+    };
+    let manifest = fs::read_to_string(Path::new(root).join("package.ebo")).map_err(err)?;
+    let m = ebo_modules::package::Manifest::parse(&manifest)?;
+    if !m
+        .name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        || m.name.is_empty()
+        || m.entry.as_deref().unwrap_or("main.ebo") != "main.ebo"
+        || !m.dependencies.is_empty()
+    {
+        return Err("expected self-contained named package with main.ebo".into());
+    }
+    let folder = Path::new(registry).join(m.name);
+    if folder.is_symlink() {
+        return Err("registry symlink".into());
+    }
+    fs::create_dir_all(&folder).map_err(err)?;
+    let dest = folder.join(m.version.to_string());
+    if dest.try_exists().map_err(err)? {
+        return Err("version already published".into());
+    }
+    let scratch = tempfile::tempdir().map_err(err)?;
+    let artifact = scratch.path().join("release");
+    release(vec![root.clone(), path(&artifact)?.into()])?;
+    let checked: ebo_runtime::artifact::Release =
+        serde_json::from_slice(&fs::read(artifact).map_err(err)?).map_err(err)?;
+    let stage = tempfile::tempdir_in(&folder).map_err(err)?;
+    for (name, unit) in checked.bundle.units {
+        if !Path::new(&name)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+            || !name.ends_with(".ebo")
+        {
+            return Err("invalid source path".into());
+        }
+        let file = stage.path().join(name);
+        fs::create_dir_all(file.parent().unwrap()).map_err(err)?;
+        fs::write(file, unit.source).map_err(err)?;
+    }
+    fs::write(stage.path().join("package.ebo"), manifest).map_err(err)?;
+    link(path(&stage.path().join("main.ebo"))?)?;
+    fs::rename(stage.path(), &dest).map_err(err)?;
+    println!("Published {} {}", dest.display(), checked.sha256);
+    Ok(true)
 }

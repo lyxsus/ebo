@@ -1,0 +1,2 @@
+{ workload } = packages::board.
+pub afterReview = workload(["R1"]).

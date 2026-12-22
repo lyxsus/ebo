@@ -146,6 +146,11 @@ impl Session {
             | "textDocument/prepareRename"
             | "textDocument/rename"
             | "textDocument/completion" => return self.navigation(req),
+            "textDocument/foldingRange" => req
+                .params
+                .pointer("/textDocument/uri")
+                .cloned()
+                .map_or_else(|| from_value(Value::Null), from_value),
             "textDocument/documentSymbol" => {
                 from_value::<DocumentSymbolParams>(req.params).map(|p| p.text_document.uri)
             }
@@ -165,6 +170,20 @@ impl Session {
             return Response::new_ok(req.id, Value::Null);
         };
         let file = doc.analysis(&uri);
+        if req.method == "textDocument/foldingRange" {
+            let mut spans = std::collections::BTreeSet::new();
+            for n in file.parse.root().descendants().skip(1) {
+                let r = range(file, n.text_range());
+                if r.end.line > r.start.line + 1 {
+                    spans.insert((r.start.line, r.end.line - 1));
+                }
+            }
+            let folds: Vec<_> = spans
+                .into_iter()
+                .map(|(a, b)| json!({"startLine":a,"endLine":b}))
+                .collect();
+            return Response::new_ok(req.id, folds);
+        }
         if req.method == "textDocument/formatting" {
             if !file.parse.diagnostics.is_empty() {
                 return Response::new_ok(req.id, Value::Null);
@@ -218,7 +237,7 @@ fn serve(connection: &Connection) -> Result<()> {
     let params = connection.initialize(json!({
         "positionEncoding":"utf-16",
         "textDocumentSync":{"openClose":true, "change":TextDocumentSyncKind::FULL},
-        "documentSymbolProvider":true,
+        "documentSymbolProvider":true,"foldingRangeProvider":true,
         "documentFormattingProvider":true,
         "hoverProvider":true,
         "inlayHintProvider":true,

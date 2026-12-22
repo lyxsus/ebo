@@ -191,10 +191,39 @@ pub fn run(args: Vec<String>, serve: bool, multi: bool) -> Result<bool> {
     let [path, dir, rest @ ..] = args.as_slice() else {
         return Err("expected state FILE DIR [JSON] or serve FILE DIR PORT".into());
     };
-    if rest.len() > 1 || (serve && rest.is_empty()) {
+    let users = match rest {
+        [_, flag, file] if serve && flag == "--users" => {
+            let table: std::collections::BTreeMap<String, String> =
+                serde_json::from_slice(&fs::read(file).map_err(err)?)
+                    .map_err(|_| "invalid users file")?;
+            if table.is_empty()
+                || table.iter().any(|(k, v)| {
+                    k.len() < 32 || !k.bytes().all(|b| b.is_ascii_graphic()) || v.trim().is_empty()
+                })
+            {
+                return Err("expected long bearer tokens mapped to actors".into());
+            }
+            Some(table)
+        }
+        _ => None,
+    };
+    if users.is_none() && (rest.len() > 1 || (serve && rest.is_empty())) {
         return Err("invalid argument count".into());
     }
     let mut s = Store::open(path, dir.into(), multi)?;
+    let auth_marker = s.dir.join("authenticated");
+    if auth_marker.try_exists().map_err(err)? {
+        if users.is_none() && (serve || !rest.is_empty()) {
+            return Err("authenticated journal requires --users for serving or edits".into());
+        }
+    } else if users.is_some() {
+        if s.history.len() > 1 {
+            return Err("start authenticated serving with a fresh journal".into());
+        }
+        File::create_new(auth_marker)
+            .and_then(|f| f.sync_all())
+            .map_err(err)?;
+    }
     if !serve {
         println!("{}", s.execute(rest.first().map(String::as_str))?);
         return Ok(true);
@@ -210,24 +239,65 @@ pub fn run(args: Vec<String>, serve: bool, multi: bool) -> Result<bool> {
                 .find(|h| h.field.equiv(key))
                 .map(|h| h.value.as_str())
         };
-        let result =
-            if r.url() != "/" || header("Host") != Some(&addr) || header("Origin").is_some() {
-                Err("local client required".into())
-            } else if *r.method() == Method::Get {
-                s.execute(None)
-            } else if *r.method() == Method::Post
-                && header("Content-Type") == Some("application/json")
-            {
-                let mut data = String::new();
-                match r.as_reader().take(1048577).read_to_string(&mut data) {
-                    Ok(n) if n <= 1048576 => s.execute(Some(&data)),
-                    _ => Err("invalid or oversized body".into()),
+        let actor = users.as_ref().and_then(|table| {
+            header("Authorization")?
+                .strip_prefix("Bearer ")
+                .and_then(|key| table.get(key))
+        });
+        let since = r
+            .url()
+            .strip_prefix("/?from=")
+            .and_then(|x| x.parse::<usize>().ok());
+        let result = if users.is_some() && actor.is_none() {
+            Err("unauthorized".into())
+        } else if (r.url() != "/" && !(since.is_some() && *r.method() == Method::Get))
+            || header("Host") != Some(&addr)
+            || header("Origin").is_some()
+        {
+            Err("local client required".into())
+        } else if *r.method() == Method::Get {
+            if let Some(i) = since {
+                if i > s.history.len() {
+                    Err("unknown revision".into())
+                } else {
+                    Ok(json!(
+                        (i..s.history.len())
+                            .take(128)
+                            .map(|n| s.receipt(n))
+                            .collect::<Vec<_>>()
+                    ))
                 }
             } else {
-                Err("expected GET or JSON POST".into())
-            };
+                s.execute(None)
+            }
+        } else if *r.method() == Method::Post && header("Content-Type") == Some("application/json")
+        {
+            let mut data = String::new();
+            match r.as_reader().take(1048577).read_to_string(&mut data) {
+                Ok(n) if n <= 1048576 => (|| -> Result<Value> {
+                    if let Some(actor) = actor {
+                        let mut req: Request = serde_json::from_str(&data).map_err(err)?;
+                        if req.id.is_empty() {
+                            return Err("empty request id".into());
+                        }
+                        req.id = json!([actor, req.id]).to_string();
+                        let event = req.event.as_object_mut().ok_or("expected event object")?;
+                        if event.contains_key("actor") {
+                            return Err("actor supplied by server".into());
+                        }
+                        event.insert("actor".into(), json!(actor));
+                        data = serde_json::to_string(&req).map_err(err)?;
+                    }
+                    s.execute(Some(&data))
+                })(),
+                _ => Err("invalid or oversized body".into()),
+            }
+        } else {
+            Err("expected GET or JSON POST".into())
+        };
         let (status, body) = match result {
             Ok(v) => (200, v),
+            Err(e) if e == "unauthorized" => (401, json!({"error":e})),
             Err(e) => (409, json!({"error":e})),
         };
         if let Err(e) = r.respond(

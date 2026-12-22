@@ -124,3 +124,30 @@ ebo subscribe journal 0
 ```
 
 Repeat the first command to replay its receipt. Change the request ID while keeping base zero to trigger a stale revision. The local host trusts the supplied actor string. Use this example with trusted callers only.
+
+## Distribute a board and sync edits
+
+Build the standalone runner on the host and for WASI Preview 1. Both read a checked release on stdin. The WASI example uses Node 24 and needs the Rust target installed.
+
+```sh
+out=$(mktemp -d)
+ebo release integration/board "$out/board.json"
+cargo build --locked -p ebo-runtime --bin ebo-runner
+cargo build --locked -p ebo-runtime --bin ebo-runner --target wasm32-wasip1
+target/debug/ebo-runner cards '[]' < "$out/board.json" > "$out/native"
+node integration/board/wasi.mjs target/wasm32-wasip1/debug/ebo-runner.wasm cards '[]' < "$out/board.json" > "$out/wasi"
+diff "$out/native" "$out/wasi"
+ebo publish integration/board "$out/registry"
+ebo fetch --registry "$out/registry" --locked --offline integration/board-consumer/main.ebo
+ebo run --locked --offline --select afterReview integration/board-consumer/main.ebo
+```
+
+The separate consumer imports `workload` from `packages::board`. After R1 closes, Ada has two points left and Bo has five.
+
+Both runners link embedded sources, recompute the digest and RDF interface of a release and evaluate offline. Source bundles also work. A digest alone does not authenticate a publisher. Local publication installs the manifest and reachable Ebo modules under `board/1.0.0` for `ebo fetch --registry`. It requires a self-contained project with main.ebo, passing tests and a fresh version.
+
+Run `ebo serve integration/board/main.ebo "$out/journal" 8080 --users "$out/users.json"` with a private JSON object mapping independently generated random bearer tokens of at least 32 characters to board logins. Keep this file outside the published tree. All users can read the board. Supply `Authorization: Bearer TOKEN` on every request. Use a fresh journal for authenticated serving and restrict filesystem access. Reopening an authenticated journal for serving or edits requires the users file. The loopback server trusts the local operator.
+
+POST `{"id":"close","base":0,"event":{"id":"R1"}}` as Ada with JSON content type. The server adds the actor and scopes retries to that actor. Bo can then submit S1 at base 1 with his own close ID. A client-supplied actor fails. GET `/?from=1` returns up to 128 receipts starting at revision 1. Continue at the last revision plus one. The client can preserve selection by task ID while refreshing after a conflict.
+
+Editors can request `textDocument/foldingRange` for multiline syntax in open Ebo files.

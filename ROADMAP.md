@@ -26,7 +26,7 @@ See [runnable applications](integration/general/README.md). These entries descri
 | M45 |[Active tasks](examples/scopes/active.ebo), graph-valued counts and inspectable membership and witness changes, keyed incremental offline calls and resident Metal input updates | Whole-call dependency keys, complete snapshots and full contraction dispatch |
 | M46 |[Feed](integration/platform/m46.ebo), typed GET, clock and process replies with explicit grants and offline fixtures, dynamic effect contracts, ordered replay, checked handle consumption and process-isolated apply deadlines | Static linear resource proofs and interruption inside a live stream handler remain open |
 | M47 |[Keyed contraction](integration/platform/m47.ebo), native Metal, optional JAX XLA CPU, CUDA and TPU dispatch with StableHLO export, tuple bytecode, persistent Metal sessions, checked WebGPU pages and cross-device timing | VM delegates unsupported operations. TPU and CUDA need hardware validation |
-| M48 | [Launch board](integration/board/README.md), project test discovery, RDF interface generation and checked portable releases | Native/WASM release targets, registry publication, broader IDE tooling and authenticated multiuser sync |
+| M48 |[Launch board](integration/board/README.md), project test discovery, RDF interface generation and checked portable releases, native and WASI runners, local registry publication, editor folding and authenticated loopback sync | Hosted registries, remote identity services and standalone AOT compilation remain outside this profile |
 
 ## Where we are
 

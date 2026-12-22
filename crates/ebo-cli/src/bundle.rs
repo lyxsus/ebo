@@ -1,51 +1,9 @@
-//! Offline, relocatable Ebo sources. Bundle resolution has no host file reader.
 use crate::app::{Result, call};
-use ebo_modules::{Profile, Program, Source};
-use serde::{Deserialize, Serialize};
+use ebo_modules::{Program, Source};
+use ebo_runtime::artifact::{Bundle, Release, Unit, load};
 use std::{collections::BTreeMap, fs, path::Path};
-
-#[derive(Serialize, Deserialize)]
-struct Unit {
-    source: String,
-    profile: String,
-    components: Option<usize>,
-}
-#[derive(Serialize, Deserialize)]
-struct Bundle {
-    format: String,
-    entry: String,
-    units: BTreeMap<String, Unit>,
-    edges: BTreeMap<String, BTreeMap<String, String>>,
-}
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
-}
-impl Bundle {
-    fn source(&self, key: &str) -> Result<Source> {
-        let u = self.units.get(key).ok_or("missing bundled source")?;
-        let mut s = Source::new(key, u.source.clone()).with_profile(match u.profile.as_str() {
-            "Auto" => Profile::Auto,
-            "Explicit" => Profile::Explicit,
-            "Legacy" => Profile::Legacy,
-            _ => return Err("unknown edition".into()),
-        });
-        s.components = u.components;
-        Ok(s)
-    }
-    fn link(&self) -> Result<Program> {
-        if self.format != "ebo-source/1" {
-            return Err("unsupported bundle".into());
-        }
-        Program::link(self.source(&self.entry)?, |from, path| {
-            let k = self
-                .edges
-                .get(from)
-                .and_then(|m| m.get(path))
-                .ok_or("unbundled dependency")?;
-            self.source(k)
-        })
-        .map_err(err)
-    }
 }
 pub(super) fn build(path: &str, out: &str, release: bool) -> Result<bool> {
     let (host, entry) =
@@ -124,40 +82,10 @@ pub fn run(args: Vec<String>, build_mode: bool) -> Result<bool> {
     match args.as_slice() {
         [path, out] if build_mode => build(path, out, false),
         [path, f, json] if !build_mode => {
-            let artifact: Artifact =
-                serde_json::from_reader(fs::File::open(path).map_err(err)?).map_err(err)?;
-            let b = match artifact {
-                Artifact::Source(b) => b,
-                Artifact::Release(r) => {
-                    if ebo_modules::content_id(&serde_json::to_vec(&r.bundle).map_err(err)?)
-                        != r.sha256
-                        || crate::project::docs(&r.bundle.link()?)? != r.api
-                    {
-                        return Err("release integrity mismatch".into());
-                    }
-                    r.bundle
-                }
-            };
-            println!(
-                "{}",
-                call(&b.link()?, f, serde_json::from_str(json).map_err(err)?)?
-            );
+            let p = load(fs::File::open(path).map_err(err)?)?;
+            println!("{}", call(&p, f, serde_json::from_str(json).map_err(err)?)?);
             Ok(true)
         }
         _ => Err("expected build FILE OUTPUT or invoke BUNDLE FUNCTION JSON_ARRAY".into()),
     }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Release {
-    bundle: Bundle,
-    sha256: String,
-    api: String,
-}
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Artifact {
-    Release(Release),
-    Source(Bundle),
 }
