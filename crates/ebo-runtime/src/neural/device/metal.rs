@@ -337,10 +337,11 @@ pub(crate) fn dense(
 }
 
 /// Retain the packed model on the same Metal device as the evaluator.
-/// Only activations, a four-word descriptor and results change between calls.
+/// Only activations, a five-word descriptor and results change between calls.
 pub(crate) struct Packed4 {
     codes: Buffer,
     params: Buffer,
+    group: usize,
     rows: usize,
     cols: usize,
 }
@@ -355,7 +356,12 @@ impl Packed4 {
             .checked_mul(cols)
             .filter(|&v| v != 0 && v <= u32::MAX as usize)
             .ok_or("invalid Metal Q4 size")?;
-        if !cols.is_multiple_of(64) || bytes.len() != n / 2 || params.len() != n / 64 {
+        let group = n.checked_div(params.len()).ok_or("empty affine metadata")?;
+        if !matches!(group, 32 | 64)
+            || !cols.is_multiple_of(group)
+            || bytes.len() != n / 2
+            || params.len() != n / group
+        {
             return Err("invalid Metal Q4 storage".into());
         }
         autoreleasepool(|_| {
@@ -378,6 +384,7 @@ impl Packed4 {
                 Ok(Self {
                     codes,
                     params: gpu.floats(params.as_flattened())?,
+                    group,
                     rows,
                     cols,
                 })
@@ -406,7 +413,13 @@ impl Packed4 {
                     .get_or_init(Context::new)
                     .as_ref()
                     .map_err(Clone::clone)?;
-                let shape = gpu.words(&[m as u32, k as u32, n as u32, reverse as u32])?;
+                let shape = gpu.words(&[
+                    m as u32,
+                    k as u32,
+                    n as u32,
+                    reverse as u32,
+                    self.group as u32,
+                ])?;
                 let input = gpu.floats(x)?;
                 let output = gpu.output(y.len())?;
                 let cb = gpu

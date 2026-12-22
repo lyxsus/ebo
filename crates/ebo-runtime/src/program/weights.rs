@@ -152,7 +152,10 @@ impl Weight {
             "offsets" | "biases" if let Encoding::Affine(a) = &self.encoding => {
                 Value::Dense(a.offsets.clone())
             }
-            "groupSize" if self.affine() => Value::Integer(64),
+            "groupSize" => match &self.encoding {
+                Encoding::Affine(a) => Value::Integer(a.group as i64),
+                _ => return Ok(None),
+            },
             "storageDtype" => Value::String(self.codes.dtype().to_string()),
             "dtype" if self.affine() => Value::String("UInt4".into()),
             "axes" => self.axes(),
@@ -164,7 +167,7 @@ impl Weight {
     pub fn describe(&self) -> Json {
         if let Encoding::Affine(a) = &self.encoding {
             return json!({"kind":"quantized","profile":"mlx-affine/1","dtype":"UInt4","storageDtype":"UInt32",
-                "shape":self.layout.shape,"groupSize":64,"packedBytes":self.codes.byte_len(),
+                "shape":self.layout.shape,"groupSize":a.group,"packedBytes":self.codes.byte_len(),
                 "scalePrecision":a.scales.dtype().to_string(),"computePrecision":"Float32",
                 "metadataBytes":a.scales.byte_len()+a.offsets.byte_len()});
         }

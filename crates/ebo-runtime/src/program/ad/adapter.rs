@@ -150,20 +150,21 @@ fn apply(
     kernels: &super::Kernels,
 ) -> Result<Value> {
     let group = opts.get("groupSize").map(binary::integer).transpose()?;
-    if group.is_some_and(|g| g != 64) {
-        return Err("affine Int4 requires groupSize: 64".into());
+    if group.is_some_and(|g| !matches!(g, 32 | 64)) {
+        return Err("affine Int4 requires groupSize: 32 or 64".into());
     }
     if opts.contains_key("rounding") && group.is_none() {
-        return Err("rounding requires groupSize: 64".into());
+        return Err("rounding requires groupSize: 32 or 64".into());
     }
     let pack = |x: &Value, d: &Value| {
-        if group.is_some() {
+        if let Some(size) = group {
             if !matches!(dtype(d)?.to_string().as_str(), "Int4" | "UInt4") {
                 return Err("groupSize requires four-bit Int4 or UInt4".into());
             }
             Weight::pack_affine(
                 x,
                 super::super::weights::Rounding::parse(opts.get("rounding"))?,
+                size,
             )
         } else {
             Weight::pack(Array::read(x, Precision::Float64)?, dtype(d)?)
@@ -184,14 +185,14 @@ fn apply(
                 (None, None, None) => {
                     Weight::restore(codes, scales, opts.get("axes")).map(Weight::value)
                 }
-                (Some(_), Some(b), None) | (Some(_), None, Some(b)) => match &kernels.weights {
-                    Some(pool) => pool.load(codes, scales, b, opts.get("axes")),
+                (Some(size), Some(b), None) | (Some(size), None, Some(b)) => match &kernels.weights {
+                    Some(pool) => pool.load(codes, scales, b, opts.get("axes"),size),
                     None => {
-                        Weight::load_affine(codes, scales, b, opts.get("axes")).map(Weight::value)
+                        Weight::load_affine(codes, scales, b, opts.get("axes"),size).map(Weight::value)
                     }
                 },
                 _ => Err(
-                    "affine reconstruction requires groupSize: 64 and one offsets or biases tensor"
+                    "affine reconstruction requires groupSize: 32 or 64 and one offsets or biases tensor"
                         .into(),
                 ),
             }

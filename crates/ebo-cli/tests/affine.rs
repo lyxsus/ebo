@@ -268,7 +268,7 @@ fn typecheck_affine_contracts_before_evaluation() {
             "...std::nn. x=quantize(1,Int4,groupSize:64).",
             "unbound type Int4",
         ),
-        ("x=quantize(1,Int4,groupSize:32).", "64"),
+        ("x=quantize(1,Int4,groupSize:16).", "64"),
         ("x=quantizedWeight(1,2,groupSize:64).", "offsets"),
         (
             "x=fakeQuantize(1,Int4,rounding:\"nearestEven\").",
@@ -281,4 +281,20 @@ fn typecheck_affine_contracts_before_evaluation() {
         let text = String::from_utf8(out.stdout).unwrap();
         assert!(text.contains(reason), "{src}: {text}");
     }
+}
+
+#[test]
+fn two_groups_have_independent_offsets_and_reverse_products() {
+    let d = tempfile::tempdir().unwrap();
+    let src = BASE
+        .replace("groupSize:64", "groupSize:32")
+        .replace("[[-0.5]]", "[[1,2]]")
+        .replace("[[2]]", "[[0,1]]");
+    let src = format!(
+        "{src}\ndx=vjp(f,x,Float32[1]). test=[q::groupSize,f(x)[0],dx[0],dx[31],dx[32],dx[63],gather(q,[0])[0,32]]."
+    );
+    assert_eq!(
+        case(d.path(), &src, "cpu")["values"]["test"],
+        json!([32, 752., 0., 15., 1., 31., 1.])
+    );
 }

@@ -37,24 +37,24 @@ and [transposed packed multiplication](https://ml-explore.github.io/mlx/build/ht
 | Field | Physical type | Shape for a logical matrix W[out,in] |
 | --- | --- | --- |
 | `q::codes` | UInt32 | [out, in / 8] |
-| `q::scales` | Float32, Float16 or BFloat16 | [out, in / 64] |
-| `q::offsets` | Same as scales | [out, in / 64] |
+| `q::scales` | Float32, Float16 or BFloat16 | [out, in / groupSize] |
+| `q::offsets` | Same as scales | [out, in / groupSize] |
 | `q::axes` | Positional extents or key lists | [out, in] |
 
-Both extents are positive. The input width must be a multiple of 64.
+Both extents are positive. The input width must be a multiple of the group size (32 or 64).
 In each little-endian word the first code occupies the low four bits.
-For output row `r` and column `j`, the group index is `floor(j/64)`
+For output row `r` and column `j`, the group index is `floor(j/groupSize)`
 and the code is `(words[r,floor(j/8)] >> (4*(j%8))) & 15`.
 Ebo computes `W[r,j] = code * scale + offset` in Float32. Negative and
 zero scales are legal. Metadata and reconstructed endpoints must be
 finite. `q::dtype` is `"UInt4"`, `q::storageDtype` is `"UInt32"` and
-`q::groupSize` is 64. Use `axes:` to restore keyed layouts.
+`q::groupSize` is 32 or 64. Use `axes:` to restore keyed layouts.
 `q::pin` covers the layout, axes and identities of all three raw tensors.
 Use `model:q` on the [optimizer](training.md) to reject training restores
 against a different frozen model.
 
 `linear(x,q)` contracts the last Float32 input axis with the input of W.
-The CPU loop decodes 64 weights at a time. The Metal kernel reads the
+The CPU loop decodes one group of weights at a time. The Metal kernel reads the
 packed words and group parameters directly. Both implement the reverse
 contraction without allocating the unpacked transpose. Input gradients,
 JVPs, Hessian actions and gradients of the two low-rank factors flow
@@ -141,7 +141,7 @@ its stored bytes directly.
 
 Omitting `groupSize` keeps the [symmetric per-row profile](adapters.md).
 The `ebo quantize` file conversion command still writes the separate
-INT8 decoder format. The affine path covers group-64 four-bit matrices.
+INT8 decoder format. The affine path covers group-32 and group-64 four-bit matrices.
 It has no assumptions about tokenizer vocabulary, RoPE, a model's hybrid
 layers, or the availability of a complete decoder for that architecture.
 

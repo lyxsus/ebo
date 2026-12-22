@@ -313,10 +313,10 @@ moduleRevision(module) → String | Identify a source module and its resolved im
 modelBundle(parameters, contract) → Bytes | Export inference parameters under an explicit contract. Add provenance: to describe how they were obtained. | programs/calibrate
 modelInfo(bytes) → report | Inspect a model bundle’s layout, contract and provenance before loading. | programs/calibrate
 restoreModel(template, contract, bytes) → parameters | Load inference weights only if the layout and contract agree. Use restoreTraining to resume an optimizer. | programs/calibrate
-quantize(weights, dtype) → weight | Pack signed four-bit or eight-bit rows. With groupSize: 64 use four-bit affine groups and a scale and offset per group. Rounding defaults to nearestEven. | training/adapters
+quantize(weights, dtype) → weight | Pack signed four-bit or eight-bit rows. With groupSize: 32 or 64 use four-bit affine groups and a scale and offset per group. Rounding defaults to nearestEven. | training/adapters
 linear(x, weight) → tensor | Project input features through a weight matrix. | training/adapters
 fakeQuantize(weights, dtype) → tensor | Simulate rounding with an explicit backward rule. | training/adapters
-quantizedWeight(codes, scales) → weight | Load row-scaled codes or pass UInt32 words with groupSize: 64 and offsets: for a packed affine projection. biases: is an alias for offsets:. | training/affine
+quantizedWeight(codes, scales) → weight | Load row-scaled codes or pass UInt32 words with groupSize: 32 or 64 and offsets: for a packed affine projection. biases: is an alias for offsets:. | training/affine
 freeze(x) → value | Stop gradient propagation through this value. | training/adapters
 dequantize(weight) → tensor | Materialize a dense floating matrix from scaled codes and any group offsets. Use linear directly for large matrices. | trainstep
 loraInit(base) → pair | Initialize adapter factors for a base weight using a rank and random stream. | training/adapters

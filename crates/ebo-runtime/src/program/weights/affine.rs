@@ -1,4 +1,4 @@
-//! MLX affine Q4, group size 64. Preserve the raw metadata for export,
+//! MLX affine Q4, group size 32 or 64. Preserve the raw metadata for export,
 //! including its dtype. Validate once, decode only a group at a time.
 use super::{
     Array, Encoding, Json, Layout, Precision, Result, Scalar, Tensor, Value, Weight, json, labeled,
@@ -30,10 +30,9 @@ impl Rounding {
         }
     }
 }
-const GROUP: usize = 64;
-const WORDS: usize = GROUP / 8;
 
 pub(super) struct Affine {
+    pub(super) group: usize,
     pub(super) scales: Tensor,
     pub(super) offsets: Tensor,
     params: Vec<[f32; 2]>,
@@ -52,9 +51,9 @@ fn scalar(t: &Tensor, i: usize) -> Result<f32> {
     }
 }
 
-fn logical(n: usize, k: usize, axes: labeled::Axes) -> Result<Layout> {
-    if n == 0 || k == 0 || !k.is_multiple_of(GROUP) || n > LIMIT || k > LIMIT {
-        return Err("affine Int4 expects [out,in] with nonzero axes and in divisible by 64".into());
+fn logical(group: usize, n: usize, k: usize, axes: labeled::Axes) -> Result<Layout> {
+    if n == 0 || k == 0 || !k.is_multiple_of(group) || n > LIMIT || k > LIMIT {
+        return Err("affine Int4 expects [out,in] with nonzero axes and in divisible by 32 or 64 according to groupSize".into());
     }
     // This describes an external packed matrix. No Array is constructed
     // from this layout until the dense element guard is checked separately.
@@ -77,6 +76,7 @@ impl Weight {
         scales: &Value,
         offsets: &Value,
         axes: Option<&Value>,
+        group: usize,
     ) -> Result<Self> {
         let (&[n, words], Value::Dense(scales), Value::Dense(offsets)) =
             (codes.shape(), scales, offsets)
@@ -85,9 +85,9 @@ impl Weight {
                 "expected packed UInt32 matrix, scales and offsets as frozen tensors".into(),
             );
         };
-        if codes.dtype() != "UInt32".parse()? || !words.is_multiple_of(WORDS) {
+        if codes.dtype() != "UInt32".parse()? || !words.is_multiple_of(group / 8) {
             return Err(
-                "affine Int4 requires UInt32[out,in/8] with eight words per group of 64".into(),
+                "affine Int4 requires UInt32[out,in/8] with four or eight words per group of 32 or 64".into(),
             );
         }
         let k = words.checked_mul(8).ok_or("affine column count overflow")?;
@@ -102,13 +102,13 @@ impl Weight {
             }
             _ => return Err("expected weight axes".into()),
         };
-        let layout = logical(n, k, axes)?;
+        let layout = logical(group, n, k, axes)?;
         if !floating(scales)
             || scales.dtype() != offsets.dtype()
-            || scales.shape() != [n, k / GROUP]
+            || scales.shape() != [n, k / group]
             || offsets.shape() != scales.shape()
         {
-            return Err("affine scales and offsets must share shape [out,in/64] and dtype Float32, Float16 or BFloat16".into());
+            return Err("affine scales and offsets must share shape [out,in/groupSize] (32 or 64) and dtype Float32, Float16 or BFloat16".into());
         }
         let mut params = Vec::new();
         params
@@ -128,6 +128,7 @@ impl Weight {
             codes: codes.clone(),
             layout,
             encoding: Encoding::Affine(Box::new(Affine {
+                group,
                 scales: scales.clone(),
                 offsets: offsets.clone(),
                 params,
@@ -140,7 +141,11 @@ impl Weight {
 
     /// Encode the finite input group by anchoring the larger-magnitude
     /// endpoint, shifting the scale so a code can represent zero.
-    pub(in crate::program) fn pack_affine(value: &Value, rounding: Rounding) -> Result<Self> {
+    pub(in crate::program) fn pack_affine(
+        value: &Value,
+        rounding: Rounding,
+        group: usize,
+    ) -> Result<Self> {
         let t;
         let (x, axes) = match value {
             Value::Dense(x) => (x, vec![None; 2]),
@@ -153,7 +158,7 @@ impl Weight {
         let &[n, k] = x.shape() else {
             return Err("affine quantization needs a matrix".into());
         };
-        let layout = logical(n, k, axes)?;
+        let layout = logical(group, n, k, axes)?;
         if !floating(x) {
             return Err("affine input dtype must be Float32, Float16 or BFloat16".into());
         }
@@ -161,10 +166,10 @@ impl Weight {
         codes
             .try_reserve_exact(x.len() / 2)
             .map_err(|_| "affine codes too large")?;
-        let mut scales = Vec::with_capacity(x.len() / GROUP);
-        let mut offsets = Vec::with_capacity(x.len() / GROUP);
-        let mut values = [0f32; GROUP];
-        for base in (0..x.len()).step_by(GROUP) {
+        let mut scales = Vec::with_capacity(x.len() / group);
+        let mut offsets = Vec::with_capacity(x.len() / group);
+        let mut values = vec![0f32; group];
+        for base in (0..x.len()).step_by(group) {
             for (i, v) in values.iter_mut().enumerate() {
                 *v = scalar(x, base + i)?;
             }
@@ -198,11 +203,16 @@ impl Weight {
             offsets.push(Scalar::Float(b.into()));
         }
         let metadata = |values: &[Scalar]| {
-            Tensor::from_values(x.dtype(), vec![n, k / GROUP], values).map(Value::Dense)
+            Tensor::from_values(x.dtype(), vec![n, k / group], values).map(Value::Dense)
         };
         let words = Tensor::new("UInt32".parse()?, vec![n, k / 8], codes.into())?;
-        let mut result =
-            Self::load_affine(&words, &metadata(&scales)?, &metadata(&offsets)?, None)?;
+        let mut result = Self::load_affine(
+            &words,
+            &metadata(&scales)?,
+            &metadata(&offsets)?,
+            None,
+            group,
+        )?;
         result.layout = layout;
         Ok(result)
     }
@@ -240,9 +250,10 @@ impl Weight {
             Encoding::Affine(a) => {
                 let raw = self.codes.bytes();
                 for i in ids {
-                    let start = i * width / GROUP;
-                    for index in start..start + width / GROUP {
-                        let packed = &raw.as_slice()[index * GROUP / 2..(index + 1) * GROUP / 2];
+                    let group = a.group;
+                    let start = i * width / group;
+                    for index in start..start + width / group {
+                        let packed = &raw.as_slice()[index * group / 2..(index + 1) * group / 2];
                         values.extend(decode(packed, a.params[index]).map(f64::from));
                     }
                 }
@@ -269,7 +280,8 @@ impl Weight {
             .map_err(|_| "dense dequantization exceeds element budget. Use linear or lora on the packed weight")?;
         let mut values = Vec::with_capacity(out.len());
         let bytes = self.codes.bytes();
-        for (codes, &params) in bytes.as_slice().chunks_exact(GROUP / 2).zip(&a.params) {
+        let group = a.group;
+        for (codes, &params) in bytes.as_slice().chunks_exact(group / 2).zip(&a.params) {
             values.extend(decode(codes, params).map(f64::from));
         }
         Array::new(out, values)
@@ -326,23 +338,24 @@ impl Weight {
             return Err("Metal requires macOS".into());
         } else {
             for (xrow, yrow) in input.chunks_exact(k).zip(output.chunks_exact_mut(n)) {
-                let groups = l.shape[1] / GROUP;
+                let group = a.group;
+                let groups = l.shape[1] / group;
                 for (index, (packed, &params)) in bytes
                     .as_slice()
-                    .chunks_exact(GROUP / 2)
+                    .chunks_exact(group / 2)
                     .zip(&a.params)
                     .enumerate()
                 {
                     let row = index / groups;
-                    let start = (index % groups) * GROUP;
+                    let start = (index % groups) * group;
                     let w = decode(packed, params);
                     if reverse {
-                        for (y, v) in yrow[start..start + GROUP].iter_mut().zip(w) {
+                        for (y, v) in yrow[start..start + group].iter_mut().zip(w) {
                             *y += xrow[row] * v;
                         }
                     } else {
                         let mut sum = yrow[row];
-                        for (x, v) in xrow[start..start + GROUP].iter().zip(w) {
+                        for (x, v) in xrow[start..start + group].iter().zip(w) {
                             sum += x * v;
                         }
                         yrow[row] = sum;
@@ -360,13 +373,10 @@ impl Weight {
 }
 
 #[inline]
-fn decode(packed: &[u8], [s, b]: [f32; 2]) -> [f32; GROUP] {
-    let mut w = [0.; GROUP];
-    for (dst, &code) in w.chunks_exact_mut(2).zip(packed) {
-        dst[0] = f32::from(code & 15) * s + b;
-        dst[1] = f32::from(code >> 4) * s + b;
-    }
-    w
+fn decode(packed: &[u8], [s, b]: [f32; 2]) -> impl Iterator<Item = f32> + '_ {
+    packed
+        .iter()
+        .flat_map(move |&c| [f32::from(c & 15) * s + b, f32::from(c >> 4) * s + b])
 }
 // Cache only handles whose three arrays are views into this linked
 // program's immutable archives. Never retain observations, trainable
@@ -426,6 +436,7 @@ impl ModelCache {
         scales: &Value,
         offsets: &Value,
         axes: Option<&Value>,
+        group: usize,
     ) -> Result<Value> {
         if let (None, Value::Dense(s), Value::Dense(b)) = (axes, scales, offsets) {
             let mut pool = self.0.borrow_mut();
@@ -439,7 +450,7 @@ impl ModelCache {
                     .map(|(q, _)| q)
                     .find(|q| {
                         matches!(&q.encoding, Encoding::Affine(a)
-                            if q.codes.same_view(codes)
+                            if group==a.group && q.codes.same_view(codes)
                                 && a.scales.same_view(s)
                                 && a.offsets.same_view(b))
                     })
@@ -448,7 +459,7 @@ impl ModelCache {
                     pool.hits += 1;
                     return Ok(Value::Quantized(q));
                 }
-                let q = Rc::new(Weight::load_affine(codes, scales, offsets, None)?);
+                let q = Rc::new(Weight::load_affine(codes, scales, offsets, None, group)?);
                 pool.misses += 1;
                 // A program can slice the same archive in many ways.
                 // Reserve eight bytes per group for the host pair and
@@ -465,6 +476,6 @@ impl ModelCache {
                 return Ok(Value::Quantized(q));
             }
         }
-        Weight::load_affine(codes, scales, offsets, axes).map(Weight::value)
+        Weight::load_affine(codes, scales, offsets, axes, group).map(Weight::value)
     }
 }

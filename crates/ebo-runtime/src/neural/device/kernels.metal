@@ -114,17 +114,17 @@ kernel void ebo_affine4(constant uint *s [[buffer(0)]],
         for (uint t=0; t<k; ++t) {
             const uint q=t*n+j;
             const uint nibble = (words[q/8] >> ((q%8)*4)) & 15u;
-            const float2 sb = affine[q/64];
+            const float2 sb = affine[q/s[4]];
             const float w = float(nibble)*sb.x + sb.y;
             sum += x[i*k+t]*w;
         }
     } else {
-        // The input width is a multiple of 64. Load each pair once per
+        // The input width is a multiple of the group size. Load each pair once per
         // group and each packed word once, retaining the reduction order.
-        for (uint g=0; g<k; g+=64) {
+        for (uint g=0; g<k; g+=s[4]) {
             const uint q=j*k+g;
-            const float2 sb = affine[q/64];
-            for (uint t=0; t<64; t+=8) {
+            const float2 sb = affine[q/s[4]];
+            for (uint t=0; t<s[4]; t+=8) {
                 const uint word=words[(q+t)/8];
                 for (uint u=0; u<8; ++u) {
                     const float w=float((word >> (4*u)) & 15u)*sb.x+sb.y;
