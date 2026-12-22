@@ -18,6 +18,7 @@ class ContextualNames:
     def process(self, stream):
         tokens = list(stream)
         stack = []
+        generators = set()
         for i, token in enumerate(tokens):
             prev = tokens[i - 1] if i else None
             nxt, after = (tokens[i + 1 : i + 3] + [None, None])[:2]
@@ -78,6 +79,13 @@ class ContextualNames:
                 )
             ):
                 tokens[i] = token.update(type="_BIND")
+            if stack and token.type == "NAME" and tokens[stack[-1][0]] == "[":
+                start = stack[-1][0]
+                if token == "for" and after == "in" and prev != "[":
+                    tokens[i] = token.update(type="_FOR")
+                    generators.add(start)
+                elif token == "if" and start in generators and prev != "in" and prev != "for":
+                    tokens[i] = token.update(type="_GUARD")
             if token in ("(", "[", "{"):
                 shape = (
                     token == "{"

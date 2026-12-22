@@ -15,7 +15,7 @@ fn run(args: &[&str], ok: bool) -> String {
 }
 #[test]
 fn directory() {
-    assert!(run(&["test", "integration/platform/m43.ebo"], true).contains("4/4"));
+    assert!(run(&["test", "integration/platform/m43.ebo"], true).contains("7/7"));
     for (expr, msg) in [
         (
             r#"indexByKey([(k: 1, v: 1),(k: 1, v: 2)], "k")"#,

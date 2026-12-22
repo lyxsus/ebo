@@ -149,7 +149,32 @@ impl Parser<'_> {
             LParen => self.product(),
             LBracket => self.node(List, |p| {
                 p.bump();
-                p.comma_list(RBracket, |p| p.expr(0))
+                if p.eat(RBracket) {
+                    return Ok(());
+                }
+                p.expr(0)?;
+                if p.significant().next().is_some_and(|t| t.text == "for") {
+                    let mut names = Names::default();
+                    while p.significant().next().is_some_and(|t| t.text == "for") {
+                        p.node(Generator, |p| {
+                            p.bump();
+                            p.bind(&mut names, Name, "generator")?;
+                            p.expect(In)?;
+                            p.expr(0)
+                        })?;
+                    }
+                    if p.significant().next().is_some_and(|t| t.text == "if") {
+                        p.node(Guard, |p| {
+                            p.bump();
+                            p.expr(0)
+                        })?
+                    }
+                } else {
+                    while p.eat(Comma) {
+                        p.expr(0)?
+                    }
+                }
+                p.expect(RBracket)
             }),
             LBrace if self.is_shape() => self.structure(false),
             LBrace => self.block(),

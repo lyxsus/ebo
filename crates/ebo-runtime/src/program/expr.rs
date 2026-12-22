@@ -80,6 +80,9 @@ impl Engine<'_> {
                     )
                 }),
             },
+            Kind::List if node.children().any(|n| n.kind() == Kind::Generator) => {
+                self.comprehension(env, node)
+            }
             Kind::List => node
                 .children()
                 .map(|v| self.eval(env, &v))
@@ -354,5 +357,74 @@ impl Engine<'_> {
                 .map_err(|e| self.error(env, &spread, "D004", e))?;
         }
         Ok(self.own_graph(env, data))
+    }
+}
+
+impl Engine<'_> {
+    fn comprehension(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        let body = node.first_child().unwrap();
+        let clauses = node.children().skip(1).collect::<Vec<_>>();
+        if clauses.len() > 32 {
+            return Err(self.error(env, node, "P001", "too many generators"));
+        }
+        let mut out = vec![];
+        let mut budget = 65536;
+        self.generate(env, &body, &clauses, &mut out, &mut budget)?;
+        Ok(Value::List(out))
+    }
+    fn generate(
+        &mut self,
+        env: &Env,
+        body: &Node,
+        clauses: &[Node],
+        out: &mut Vec<Value>,
+        budget: &mut usize,
+    ) -> Result<()> {
+        let Some((clause, rest)) = clauses.split_first() else {
+            out.push(self.eval(env, body)?);
+            return Ok(());
+        };
+        let value = self.eval(env, &clause.first_child().unwrap())?;
+        if clause.kind() == Kind::Guard {
+            return match value {
+                Value::Bool(true) => self.generate(env, body, rest, out, budget),
+                Value::Bool(false) => Ok(()),
+                _ => Err(self.error(env, clause, "P001", "expected Boolean guard")),
+            };
+        }
+        let name = clause
+            .children_with_tokens()
+            .filter_map(|n| n.into_token())
+            .filter(|t| t.kind() == Kind::Name)
+            .nth(1)
+            .unwrap()
+            .text()
+            .to_owned();
+        let items = match value {
+            Value::List(xs) => xs,
+            Value::Rows(_) => match super::collections::run("rowRecords", &[value])
+                .map_err(|e| self.error(env, clause, "P001", e))?
+            {
+                Value::List(xs) => xs,
+                _ => unreachable!(),
+            },
+            Value::Map(m) => m
+                .values()
+                .map(|(k, v)| {
+                    Value::Record([("key".into(), k.clone()), ("value".into(), v.clone())].into())
+                })
+                .collect(),
+            _ => super::ordered::window(&value, 0, usize::MAX)
+                .map_err(|e| self.error(env, clause, "P001", e))?,
+        };
+        *budget = budget
+            .checked_sub(items.len())
+            .ok_or_else(|| self.error(env, clause, "P001", "generator budget exceeded"))?;
+        let mut inner = env.clone();
+        for item in items {
+            inner.locals.insert(name.clone(), item);
+            self.generate(&inner, body, rest, out, budget)?
+        }
+        Ok(())
     }
 }

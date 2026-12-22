@@ -93,6 +93,7 @@ spread: "..." expr
      | "::"                                  -> default_namespace
      | product_value
      | "graph" graph_value_body              -> graph_value
+     | "[" expr (_FOR NAME "in" expr)+ [_GUARD expr] "]" -> comprehension
      | "[" [expr ("," expr)*] "]"            -> list_expr
      | structure | named_shape | block
 ?product_value: "(" expr ")"                     -> grouped
@@ -103,7 +104,7 @@ spread: "..." expr
 block: "{" (declaration ".")* block_result? "}"
 block_result: expr
 graph_value_body: "{" ((fact | spread) ".")* "}"
-%declare _OPT_CELL _SHAPEINTRO _PUB _BIND _SHAPE SUFFIX _VOCAB
+%declare _FOR _GUARD _OPT_CELL _SHAPEINTRO _PUB _BIND _SHAPE SUFFIX _VOCAB
 
 // In an expression, braces construct a structural type. In an RDF object
 // position they construct a blank node. Group a compound field type with ().

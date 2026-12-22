@@ -106,7 +106,7 @@ fn ensure_keys(v: &Value) -> Result<()> {
 
 // Graphs keep their source occurrence order in storage. The heap holds only
 // the requested prefix. Existing tree indexes need no intermediate sort.
-fn window(v: &Value, start: usize, n: usize) -> Result<Vec<Value>> {
+pub(super) fn window(v: &Value, start: usize, n: usize) -> Result<Vec<Value>> {
     let total = count(v)?;
     let n = n.min(total.saturating_sub(start));
     if n > LIMIT {

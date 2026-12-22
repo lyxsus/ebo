@@ -46,7 +46,7 @@ fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
         Kind::Group => compile(p, module, node.first_child().unwrap(), code),
         Kind::Literal | Kind::Reference => code.push(Code::Load(node)),
         Kind::Lambda => code.push(Code::Closure(node)),
-        Kind::List => {
+        Kind::List if !node.children().any(|n| n.kind() == Kind::Generator) => {
             for item in node.children() {
                 compile(p, module, item, code)
             }

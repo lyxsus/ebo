@@ -10,3 +10,11 @@ sizes = map(g => length(g::items), groupByKey(members, "team")).
 result = sum(sizes).
 change = graphDelta(source, graph { ada department design. }).
 restored = applyDelta(applyDelta(source, change), reverseDelta(change)).
+
+rates = mapPut(emptyMap(), ::ops, 5).
+revised = mapPut(rates, ::ops, 7).
+removed = mapDelete(revised, ::ops).
+pairs = mapEntries(rates).
+cost = sum([mapLookup(rates, m::team)::value for m in members if m::team == ::ops]).
+patch = compactDelta(source, graph { ada department design. }).
+resumed = applyDelta(source, patch).

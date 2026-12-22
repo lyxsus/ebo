@@ -22,6 +22,12 @@ lcm(a, b) → Int | Least common multiple of signed integers. | scopes/logs
 fileName(path) → String | Read the final component of a slash-separated path without accessing files. | scopes/logs
 extension(path) → String | Read a filename extension or the empty string without accessing files. | scopes/logs
 # Graphs and patterns | patterns
+emptyMap() → Map | Start a persistent RDF-keyed map. | scopes/directory
+mapPut(map, key, value) → Map | Replace one key in a new version. | scopes/directory
+mapDelete(map, key) → Map | Drop a key and retain the original map. | scopes/directory
+mapLookup(map, key) → Record | Look up one key as Some or None. | scopes/directory
+mapEntries(map) → List | Return all entries in RDF key order. | scopes/directory
+compactDelta(before, after) → Record | Keep changed default graph triples and membership digests. | scopes/directory
 rowRecords(rows) → List | Expose each answer as fields and a witness count in key order. | scopes/directory
 materializeCounts(watch, predicate) → Graph | Emit a derived graph of distinct answer counts grouped by one IRI. | scopes/active
 watchChanges(watch) → Record | Inspect revision, membership changes and witness deltas separately. | scopes/active

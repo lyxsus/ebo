@@ -224,6 +224,11 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Tuple(v) => {
             json!({"kind":"tuple","items":v.iter().map(json_value).collect::<Vec<_>>()})
         }
+        Value::Map(m) => Json::Array(
+            m.values()
+                .map(|(k, v)| json!({"key":json_value(k),"value":json_value(v)}))
+                .collect(),
+        ),
         Value::Record(v) => {
             Json::Object(v.iter().map(|(k, x)| (k.clone(), json_value(x))).collect())
         }

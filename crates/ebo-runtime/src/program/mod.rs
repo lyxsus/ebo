@@ -146,6 +146,7 @@ pub enum Value {
     Bool(bool),
     List(Vec<Value>),
     Tuple(Vec<Value>),
+    Map(Rc<BTreeMap<Ground, (Value, Value)>>),
     Record(BTreeMap<String, Value>),
     Native(ebo_modules::standard::Native),
     ResourceRoot(Instance, String),
@@ -246,6 +247,7 @@ impl Value {
             Self::Bool(_) => "boolean",
             Self::List(_) => "list",
             Self::Tuple(_) => "tuple",
+            Self::Map(_) => "map",
             Self::Record(_) => "record",
             Self::Native(ebo_modules::standard::Native::Declaration(n))
                 if ebo_modules::standard::is_type(n) =>

@@ -10,9 +10,44 @@ fn key(v: &Value) -> Result<Ground> {
     stable(&k)?;
     Ok(k)
 }
+fn digest(data: &crate::view::Data) -> Result<String> {
+    if data.dataset.named_graphs().len() != 0 {
+        return Err("select a default graph".into());
+    }
+    let mut triples = data
+        .dataset
+        .default_graph()
+        .triples()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    triples.sort();
+    Ok(ebo_modules::content_id(
+        &serde_json::to_vec(&triples).map_err(|e| e.to_string())?,
+    ))
+}
 pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
     use Value::{Graph, List, Record, String as Text};
     match (op, args) {
+        ("emptyMap", []) => Ok(Value::Map(Rc::default())),
+        ("mapPut", [Value::Map(m), k, v]) => {
+            let mut copy = m.clone();
+            Rc::make_mut(&mut copy).insert(key(k)?, (k.clone(), v.clone()));
+            Ok(Value::Map(copy))
+        }
+        ("mapDelete", [Value::Map(m), k]) => {
+            let mut copy = m.clone();
+            Rc::make_mut(&mut copy).remove(&key(k)?);
+            Ok(Value::Map(copy))
+        }
+        ("mapLookup", [Value::Map(m), k]) => Ok(match m.get(&key(k)?) {
+            Some((_, v)) => record([("tag", Text("Some".into())), ("value", v.clone())]),
+            None => record([("tag", Text("None".into()))]),
+        }),
+        ("mapEntries", [Value::Map(m)]) => Ok(List(
+            m.values()
+                .map(|(k, v)| record([("key", k.clone()), ("value", v.clone())]))
+                .collect(),
+        )),
         ("materializeCounts", [Value::Watch(w), Value::Iri(predicate)]) => {
             if w.incomplete() || w.unproven() {
                 return Err("unresolved watch obligations".into());
@@ -117,6 +152,54 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                     })
                     .collect(),
             ))
+        }
+        ("compactDelta", [Graph(a), Graph(b)]) => {
+            let changes = |left: &crate::view::Data, right: &crate::view::Data| {
+                let keep = left
+                    .dataset
+                    .default_graph()
+                    .triples()
+                    .filter(|t| !right.dataset.default_graph().contains(t))
+                    .cloned();
+                Graph(Rc::new(crate::view::Data::new(
+                    left.source.clone(),
+                    ebo_data::Dataset::from_triples(keep),
+                )))
+            };
+            Ok(record([
+                ("base", Text(digest(a)?)),
+                ("target", Text(digest(b)?)),
+                ("inserted", changes(b, a)),
+                ("removed", changes(a, b)),
+            ]))
+        }
+        ("applyDelta", [Graph(g), Record(d)]) if d.contains_key("base") => {
+            let (Some(Text(base)), Some(Text(target)), Some(Graph(add)), Some(Graph(remove))) = (
+                d.get("base"),
+                d.get("target"),
+                d.get("inserted"),
+                d.get("removed"),
+            ) else {
+                return Err("invalid compact patch".into());
+            };
+            if &digest(g)? != base {
+                return Err("stale graph base".into());
+            }
+            let next = g
+                .difference(remove)?
+                .add(&oxrdf::GraphName::DefaultGraph, add)?;
+            if &digest(&next)? != target {
+                return Err("graph target mismatch".into());
+            }
+            Ok(Graph(Rc::new(next)))
+        }
+        ("reverseDelta", [Record(d)]) if d.contains_key("base") => {
+            let mut reverse = BTreeMap::new();
+            for (a, b) in [("base", "target"), ("inserted", "removed")] {
+                reverse.insert(a.into(), d.get(b).ok_or("missing patch field")?.clone());
+                reverse.insert(b.into(), d.get(a).ok_or("missing patch field")?.clone());
+            }
+            Ok(Record(reverse))
         }
         ("graphDelta", [Graph(a), Graph(b)]) => Ok(record([
             ("before", args[0].clone()),

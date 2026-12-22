@@ -552,6 +552,11 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Iri(a), Value::Iri(b)) | (Value::Vocabulary(a), Value::Vocabulary(b)) => a == b,
         (Value::Term(a), Value::Term(b)) => a == b,
         (Value::Term(a), v) | (v, Value::Term(a)) => v.as_ground().as_ref() == Some(a),
+        (Value::Map(a), Value::Map(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, (_, v))| b.get(k).is_some_and(|(_, other)| same(v, other)))
+        }
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
         (Value::LookupTable(a), Value::LookupTable(b)) => Rc::ptr_eq(a, b),
         (Value::Dense(a), Value::Dense(b)) => a == b,

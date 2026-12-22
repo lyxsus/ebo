@@ -82,7 +82,7 @@ export function builtins() {
         const args = form.match(/\((.*?)\)/)[1]
         return sig.arities.includes('…')
           ? '…'
-          : args.split(', ').filter((a) => !a.startsWith('…')).length
+          : args.split(', ').filter((a) => a.length && !a.startsWith('…')).length
       })
     if (arities.sort().join() !== sig.arities.sort().join())
       throw Error('Check arities ' + name + '. Expected ' + sig.arities.join(' or ') + '.')

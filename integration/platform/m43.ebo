@@ -17,3 +17,14 @@ pub test_patch() = {
     delta = graphDelta(directory, changed).
     isomorphic(applyDelta(applyDelta(directory, delta), reverseDelta(delta)), directory)
 }.
+
+pub test_product() = sum([x * y for x in [2,3] for y in [1,2] if x > y]) == 11.
+pub test_map() = {
+    a = mapPut(emptyMap(), ::ada, 4).
+    b = mapPut(a, ::ada, 10).
+    mapLookup(a, ::ada)::value + mapLookup(b, ::ada)::value == 14
+}.
+pub test_compact() = {
+    delta = compactDelta(directory, graph {}).
+    isomorphic(applyDelta(applyDelta(directory, delta), reverseDelta(delta)), directory)
+}.

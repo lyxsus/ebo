@@ -4,6 +4,10 @@ use serde_json::Value as Json;
 type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "emptyMap" => (0, &[]),
+        "mapEntries" => (1, &[]),
+        "compactDelta" | "mapDelete" | "mapLookup" => (2, &[]),
+        "mapPut" => (3, &[]),
         "watchChanges" | "rowRecords" | "uniqueKeys" | "reverseDelta" => (1, &[]),
         "materializeCounts" | "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta" => (2, &[]),
         "trim" | "upper" | "lowercase" | "words" | "lines" | "parseInt" | "codepoints" | "utf8"
@@ -66,6 +70,9 @@ fn row(xs: &[Value]) -> Result<Vec<&str>> {
 pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
     use Value::{Integer as I, List as L, String as S};
     Ok(match (op, xs) {
+        ("compactDelta" | "emptyMap" | "mapEntries" | "mapDelete" | "mapLookup" | "mapPut", _) => {
+            return super::collections::run(op, xs);
+        }
         (
             "watchChanges" | "rowRecords" | "uniqueKeys" | "materializeCounts" | "groupByKey"
             | "indexByKey" | "graphDelta" | "applyDelta" | "reverseDelta",

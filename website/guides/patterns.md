@@ -69,3 +69,11 @@ Open [the directory](playground.html#scopes/directory.ebo). The pattern returns 
 `groupByKey` retains input order within each group. `indexByKey` requires a unique scalar key. A person in two teams breaks the person index, even though both memberships are valid. `uniqueKeys` follows RDF term order and rejects unstable blank node keys.
 
 `graphDelta` stores both default graph snapshots plus inserted and removed membership. `applyDelta` checks base membership, then selects the destination. Use `reverseDelta` to return. This is an in-memory snapshot operation. It does not confer write access or compare source revisions.
+
+## Comprehensions and persistent maps
+
+`[x * y for x in [2,3] for y in [1,2] if x > y]` yields `[2,3,6]`. Each generator can depend on earlier bindings. A list retains duplicates, a query yields one record per answer with fields and witness count, and a map yields key/value records. Generators share a 65,536-item limit per comprehension.
+
+In the directory, updating a rate with `mapPut` leaves the original map available. Values share a sorted tree until a write copies it. `mapLookup` returns a tagged Some or None. Keys must have stable scalar identity.
+
+Use `compactDelta` to retain changed triples and two membership digests instead of snapshots. Applying it checks both digests. The patch preserves membership within the same blank node scope. Keep source snapshots when exact assertion origins matter.
