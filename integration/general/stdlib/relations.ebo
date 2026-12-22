@@ -1,0 +1,18 @@
+...std::prelude.
+...src::collections.
+
+# Preserve input occurrences and both witnesses.
+pub pairs(left, right, lk, rk) = {
+    extend(acc, l) = {
+        k = lk(l).
+        matches = filter(right, r => rk(r) == k).
+        concat(acc, map(r => (lhs: l, rhs: r), matches))
+    }.
+    reduceRows(left, [], extend)
+}.
+pub without(left, right, lk, rk) = filter(left, l => any(right, r => lk(l) == rk(r)) == false).
+pub common(xs, ys) = distinct(filter(xs, x => contains(ys, x))).
+pub delta(before, after) = {
+    id(x) = x.
+    (added: without(distinct(after), before, id, id), removed: without(distinct(before), after, id, id))
+}.

@@ -214,8 +214,16 @@ fn install_std(path: &Path) -> Result<bool> {
             include_str!("../../../integration/general/stdlib/groups.ebo"),
         ),
         (
+            "relations.ebo",
+            include_str!("../../../integration/general/stdlib/relations.ebo"),
+        ),
+        (
+            "numerics.ebo",
+            include_str!("../../../integration/general/stdlib/numerics.ebo"),
+        ),
+        (
             "prelude.ebo",
-            "pub ...std::prelude.\npub collections = src::collections.\npub groups = src::groups.\npub stats = src::stats.\npub result = src::result.\n",
+            "pub ...std::prelude.\npub collections = src::collections.\npub groups = src::groups.\npub relations = src::relations.\npub numerics = src::numerics.\npub stats = src::stats.\npub result = src::result.\n",
         ),
     ] {
         fs::write(path.join(name), src).map_err(err)?;

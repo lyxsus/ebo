@@ -1,0 +1,8 @@
+...std::prelude.
+...src::collections.
+pub dot(xs, ys) = {
+    step(s, i) = s + xs[i] * ys[i].
+    require(length(xs) == length(ys), fold(0, length(xs), step), message: "unequal vector lengths")
+}.
+pub matvec(rows, x) = map(row => dot(row, x), rows).
+pub polynomial(coefficients, x) = { step(v, c) = v * x + c. reduceRows(coefficients, 0, step) }.

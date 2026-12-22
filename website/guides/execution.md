@@ -345,3 +345,7 @@ ebo-access-v1
 ```
 
 Use this policy with `integration/general/orders.ebo`. The audit principal can count shipped units while the desk principal can reserve stock. Both see the same underlying database. A stable principal name scopes retry keys across token rotation. Switching from single-token mode changes this scope. Drain pending requests before switching. The server recomputes the proposal against the original revision before matching a saved decision. A changed proposal conflicts. Shipments describe RDF state only. No carrier receives messages.
+
+## Joining query results
+
+Run `ebo apply integration/general/supply.ebo report '[]'`. Two orders match the same kit. The cable has no supplier. The result is 14 at two units per match and ten per missing order. The installed `relations` module preserves occurrences in `pairs` and `without`, while `common` and `delta` use distinct membership. These are nested scans for small complete lists. The `numerics` module supplies length-checked dot products, matrix-vector products and descending-coefficient polynomial evaluation.

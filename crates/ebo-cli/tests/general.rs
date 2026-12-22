@@ -786,3 +786,14 @@ fn tiled_shared_axis() {
     assert_eq!(j["tiles"], 4);
     assert_eq!(j["value"], serde_json::json!({"items":[3,1],"kinds":[2,1]}));
 }
+
+#[test]
+fn supply() {
+    assert_eq!(
+        run(
+            &["apply", "integration/general/supply.ebo", "report", "[]"],
+            true
+        ),
+        "14"
+    );
+}
