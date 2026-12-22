@@ -17,6 +17,7 @@ pub use numeric::{Dual, Unary};
 mod queries;
 mod tensor;
 mod transformer;
+pub use transformer::KvCache;
 mod typing;
 
 use crate::{
@@ -316,6 +317,7 @@ pub struct Engine<'p> {
     cache: HashMap<(Instance, BindingId), Cached>,
     active: Vec<(Instance, BindingId)>,
     inputs: BTreeMap<String, Value>,
+    kv: Option<KvCache>,
     graph_inputs: HashMap<String, String>,
     graph_scope: usize,
     evidence: Evidence,
@@ -341,6 +343,7 @@ impl<'p> Engine<'p> {
             cache: HashMap::new(),
             active: Vec::new(),
             inputs: BTreeMap::new(),
+            kv: None,
             graph_inputs: HashMap::new(),
             graph_scope: 0,
             evidence: Evidence::default(),

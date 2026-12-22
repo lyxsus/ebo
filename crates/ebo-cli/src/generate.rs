@@ -97,6 +97,13 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         .ok()
         .filter(|n| (1..=4096).contains(n))
         .ok_or("expected 1 to 4096 generation steps")?;
+    let cached = rest.iter().any(|s| s == "--kv-cache");
+    let options: Vec<_> = rest
+        .iter()
+        .filter(|s| *s != "--kv-cache")
+        .cloned()
+        .collect();
+    let rest = options.as_slice();
     let output = match rest {
         [] => None,
         [key, p] if key == "--logits" => Some(p),
@@ -150,19 +157,30 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     .map_err(|e| e.to_string())?;
     let weights = weights(root, &config)?;
     let cfg = namespace(numbers, "config");
+    let mut cache = ebo_runtime::program::KvCache::default();
     let mut generated = vec![];
     let mut saved = BTreeMap::new();
     for step in 0..steps {
+        let start = if cached && step > 0 {
+            tokens.len() - 1
+        } else {
+            0
+        };
+        let current = &tokens[start..];
         let inputs = BTreeMap::from([
+            ("position".to_string(), Value::Integer(start as i64)),
             ("weights".to_string(), weights.clone()),
             ("config".to_string(), cfg.clone()),
             (
                 "tokens".to_string(),
-                Value::List(tokens.iter().copied().map(Value::Integer).collect()),
+                Value::List(current.iter().copied().map(Value::Integer).collect()),
             ),
         ]);
         let mut deny = |_: &str, _: &str| Err("generation cannot load graphs".to_owned());
         let mut engine = Engine::inference(&model, &mut deny, inputs);
+        if cached {
+            engine.begin_decode(std::mem::take(&mut cache), current.len())
+        }
         let mut get = |name| {
             engine
                 .run_checked(Some(name))
@@ -172,7 +190,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         let Value::Dense(logits) = get("logits")? else {
             return Err("expected dense logits".into());
         };
-        if logits.shape() != [tokens.len(), vocab as usize] {
+        if logits.shape() != [current.len(), vocab as usize] {
             return Err(format!("unexpected logits shape {:?}", logits.shape()));
         }
         let Value::Integer(id) = get("eboNextId")? else {
@@ -183,6 +201,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         }
         if step == 0 && output.is_some() {
             saved.insert("logits".to_string(), logits);
+        }
+        if cached {
+            cache = engine.finish_decode()?;
         }
         generated.push(id);
         tokens.push(id);

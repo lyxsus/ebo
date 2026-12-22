@@ -74,6 +74,16 @@ ordinary Ebo modules, including direct SafeTensors imports.
   and allow temporary disk space for immutable checkpoint snapshots.
   There is no KV cache or accelerator backend for these dense operators.
 
+### Incremental generation
+
+Use `ebo generate examples/transformers/gpt2-cached.ebo "$GPT" --prompt "Hello" --steps 4 --kv-cache`
+or `qwen3-cached.ebo` with its own checkpoint. After prefill, only the newest
+token is evaluated. The host supplies absolute `position` and a fresh request
+cache. Call `cachedAttention(q,k,v,i)` once per layer in zero-based order.
+Queries use [heads, tokens, width]. K and V can have fewer heads when the
+query count is divisible by their count. The cache retains FP32 keys and
+values and resets between requests. Full-prefix examples remain independent.
+
 ## Python reference runner
 
 The [Python tensor runner](../tensor_run.py) parses the same model source

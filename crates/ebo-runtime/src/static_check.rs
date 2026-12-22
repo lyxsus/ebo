@@ -379,9 +379,9 @@ impl Checker<'_> {
                     "cat" => "String",
                     "arange" | "chunk" => "List",
                     "matmul" | "gelu" | "geluNew" | "silu" | "layerNorm" | "rmsNorm"
-                    | "causalAttention" | "rope" | "causalMask" | "softmax" | "float32"
-                    | "addmm" | "concatLast" | "repeatAxis" | "meanLast" | "sin" | "cos"
-                    | "rsqrt" | "tensor" | "binaryResource" | "reshape" => "DenseTensor",
+                    | "cachedAttention" | "causalAttention" | "rope" | "causalMask" | "softmax"
+                    | "float32" | "addmm" | "concatLast" | "repeatAxis" | "meanLast" | "sin"
+                    | "cos" | "rsqrt" | "tensor" | "binaryResource" | "reshape" => "DenseTensor",
                     "base64" | "hex" | "tensorBytes" => "Bytes",
                     "toHex" | "toBase64" | "dtype" => "String",
                     "shapeOf" => "List",
@@ -974,7 +974,7 @@ impl Checker<'_> {
             | "rope" | "rsqrt" | "cos" | "sin" | "chunk" | "repeatAxis" | "tensorBytes"
             | "shapeOf" | "dtype" | "reshape" => &[&["DenseTensor"]],
             "matmul" | "concatLast" | "rmsNorm" => &[&["DenseTensor"], &["DenseTensor"]],
-            "layerNorm" | "addmm" | "causalAttention" => {
+            "layerNorm" | "addmm" | "cachedAttention" | "causalAttention" => {
                 &[&["DenseTensor"], &["DenseTensor"], &["DenseTensor"]]
             }
             "byteLength" | "slice" | "toList" => &[&["DenseTensor", "Bytes"]],

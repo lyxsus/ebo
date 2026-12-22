@@ -20,7 +20,7 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'stat
         "arange" | "repeatAxis" | "addmm" | "rmsNorm" | "fold" | "rope" | "causalAttention" => {
             (3, &[])
         }
-        "layerNorm" => (4, &[]),
+        "cachedAttention" | "layerNorm" => (4, &[]),
         "cat" => (n.max(1), &[]),
         _ => return None,
     })
@@ -523,6 +523,14 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if name == "cachedAttention" {
+            return self
+                .kv
+                .as_mut()
+                .ok_or_else(|| "cachedAttention requires --kv-cache".to_string())
+                .and_then(|cache| cache.evaluate(&xs))
+                .map_err(|e| self.error(env, node, "B002", e));
+        }
         if name == "fold" {
             let f = xs.pop().unwrap();
             let count = integer(&xs[1]).map_err(|e| self.error(env, node, "B002", e))?;
@@ -630,5 +638,163 @@ impl Engine<'_> {
         result
             .map(Some)
             .map_err(|e| self.error(env, site, "B002", e))
+    }
+}
+
+/// One request, contiguous layers. Store compact KV heads, even for GQA.
+#[derive(Default)]
+pub struct KvCache {
+    layers: Vec<(Array, Array)>,
+    cursor: usize,
+    position: usize,
+    count: usize,
+}
+impl Engine<'_> {
+    pub fn begin_decode(&mut self, mut cache: KvCache, count: usize) {
+        cache.count = count;
+        cache.cursor = 0;
+        self.kv = Some(cache)
+    }
+    pub fn finish_decode(&mut self) -> Result<KvCache> {
+        let mut cache = self.kv.take().ok_or("missing session")?;
+        if cache.cursor == 0 || cache.cursor != cache.layers.len() {
+            return Err("expected cachedAttention once per layer".into());
+        }
+        cache.position += cache.count;
+        Ok(cache)
+    }
+}
+impl KvCache {
+    fn evaluate(&mut self, xs: &[Value]) -> Result<Value> {
+        let index = integer(&xs[3])?;
+        let q = Array::read(&xs[0])?;
+        let k = Array::read(&xs[1])?;
+        let v = Array::read(&xs[2])?;
+        let &[h, n, d] = q.shape.as_slice() else {
+            return Err("expected rank three query".into());
+        };
+        let &[heads, m, width] = k.shape.as_slice() else {
+            return Err("expected rank three key".into());
+        };
+        if index != self.cursor
+            || n != self.count
+            || m != n
+            || width != d
+            || !h.is_multiple_of(heads)
+            || k.shape != v.shape
+        {
+            return Err("invalid cache layer, sequence or head shape".into());
+        }
+        let start = self.position;
+        if start == 0 {
+            self.layers.push((k, v))
+        } else {
+            let (keys, values) = self
+                .layers
+                .get_mut(index)
+                .ok_or("unexpected new cache layer")?;
+            for (a, b) in [(keys, k), (values, v)] {
+                if a.shape != [heads, start, d] {
+                    return Err("stale cache shape".into());
+                }
+                let total = size(&[heads, start + n, d])?;
+                a.data.resize(total, 0.);
+                for head in (0..heads).rev() {
+                    let offset = head * (start + n) * d;
+                    a.data
+                        .copy_within(head * start * d..(head + 1) * start * d, offset);
+                    a.data[offset + start * d..offset + (start + n) * d]
+                        .copy_from_slice(&b.data[head * n * d..(head + 1) * n * d]);
+                }
+                a.shape[1] += n;
+            }
+        }
+        self.cursor += 1;
+        let (k, v) = &self.layers[index];
+        let mut out = vec![0.; q.data.len()];
+        let scale = (d as f32).sqrt().recip();
+        let mut scores = Array {
+            shape: vec![n, start + n],
+            data: vec![0.; size(&[n, start + n])?],
+        };
+        for head in 0..h {
+            let base = head / (h / heads) * (start + n) * d;
+            for (i, row) in scores.data.chunks_mut(start + n).enumerate() {
+                let x = (head * n + i) * d;
+                for (j, s) in row.iter_mut().enumerate() {
+                    let y = base + j * d;
+                    *s = if j > start + i {
+                        f32::NEG_INFINITY
+                    } else {
+                        q.data[x..x + d]
+                            .iter()
+                            .zip(&k.data[y..y + d])
+                            .fold(0., |a, (b, c)| a + b * c)
+                            * scale
+                    };
+                }
+            }
+            scores.softmax()?;
+            for (i, row) in scores.data.chunks(start + n).enumerate() {
+                let x = (head * n + i) * d;
+                for (j, p) in row.iter().enumerate() {
+                    let y = base + j * d;
+                    for (z, w) in out[x..x + d].iter_mut().zip(&v.data[y..y + d]) {
+                        *z += p * w
+                    }
+                }
+            }
+        }
+        Array {
+            shape: q.shape,
+            data: out,
+        }
+        .output()
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    fn block(h: usize, n: usize, data: Vec<f32>) -> Value {
+        Array {
+            shape: vec![h, n, 1],
+            data,
+        }
+        .output()
+        .unwrap()
+    }
+    #[test]
+    fn incremental_grouped_attention_preserves_head_and_token_order() {
+        let mut cache = KvCache {
+            count: 2,
+            ..Default::default()
+        };
+        for (step, vals, expected) in [
+            (
+                0,
+                vec![1., 3., 4., 8.],
+                vec![1., 2., 1., 2., 4., 6., 4., 6.],
+            ),
+            (1, vec![5., 12.], vec![3., 3., 8., 8.]),
+            (2, vec![7., 16.], vec![4., 4., 10., 10.]),
+        ] {
+            let n = vals.len() / 2;
+            cache.count = n;
+            cache.cursor = 0;
+            let xs = [
+                block(4, n, vec![0.; 4 * n]),
+                block(2, n, vec![0.; 2 * n]),
+                block(2, n, vals),
+                Value::Integer(0),
+            ];
+            let result = cache.evaluate(&xs).unwrap();
+            let actual = Array::read(&result).unwrap();
+            for (a, b) in actual.data.iter().zip(expected) {
+                assert!((a - b).abs() < 1e-5, "step {step}")
+            }
+            assert!(cache.evaluate(&xs).is_err());
+            cache.position += n;
+        }
     }
 }
