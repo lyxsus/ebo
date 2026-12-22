@@ -1,0 +1,9 @@
+...std::prelude.
+...std::json.
+pub fetch(key: String) = (tag: "Get", key: key, state: "feed").
+pub now(key: String) = (tag: "Clock", key: key, state: "time").
+pub check(key: String) = (tag: "Process", key: key, state: "status").
+pub resume(stage, reply) = {
+    item = if(stage == "feed", parseJson(reply), reply).
+    (tag: "Done", value: item)
+}.

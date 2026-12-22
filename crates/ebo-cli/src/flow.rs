@@ -15,6 +15,7 @@ use std::{
 };
 struct Policy {
     replies: Value,
+    handlers: Value,
     files: BTreeMap<String, String>,
     marker: Option<String>,
     deadline: Option<Instant>,
@@ -90,6 +91,23 @@ fn handle(p: &Program, name: &str, input: Value, policy: &Policy) -> Result<Valu
                     .map(Value::take)
                     .ok_or("missing result".into());
             }
+            Some(tag @ ("Clock" | "Get" | "Process")) => {
+                let key = action["key"].as_str().ok_or("expected observation key")?;
+                let answer = if let Some(reply) = policy.replies.get(format!("{tag}:{key}")) {
+                    reply.clone()
+                } else {
+                    policy.acquire(tag, key)?
+                };
+                if !matches!(
+                    (tag, &answer),
+                    ("Get", Value::String(_)) | ("Process", Value::Bool(_))
+                ) && !(tag == "Clock" && answer.as_i64().is_some_and(|n| n >= 0))
+                {
+                    return Err("invalid handler reply type".into());
+                }
+                policy.check()?;
+                action = call(p, "resume", vec![action["state"].take(), answer])?;
+            }
             Some("Ask") => {
                 let key = action["key"].as_str().ok_or("expected a reply key")?;
                 let answer = policy
@@ -98,7 +116,7 @@ fn handle(p: &Program, name: &str, input: Value, policy: &Policy) -> Result<Valu
                     .ok_or_else(|| format!("blocked observation {key}"))?;
                 action = call(p, "resume", vec![action["state"].take(), answer.clone()])?;
             }
-            _ => return Err("expected Ask or Done".into()),
+            _ => return Err("unknown stream action".into()),
         }
     }
     Err("transition limit exceeded".into())
@@ -115,6 +133,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         .ok_or("expected 1..16 workers")?;
     let mut policy = Policy {
         replies: Value::Null,
+        handlers: Value::Null,
         files: BTreeMap::new(),
         marker: None,
         deadline: None,
@@ -125,6 +144,17 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             return Err("missing stream option value".into());
         };
         match flag.as_str() {
+            "--handlers" => {
+                if !policy.handlers.is_null() {
+                    return Err("duplicate handler file".into());
+                }
+                policy.handlers =
+                    serde_json::from_reader(fs::File::open(arg).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                if !policy.handlers.is_object() {
+                    return Err("expected handler grants".into());
+                }
+            }
             "--replies" => {
                 policy.replies =
                     serde_json::from_reader(fs::File::open(arg).map_err(|e| e.to_string())?)
@@ -223,4 +253,89 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             }
         }
     })
+}
+impl Policy {
+    fn acquire(&self, tag: &str, key: &str) -> Result<Value> {
+        let grant = self
+            .handlers
+            .get(tag)
+            .and_then(|m| m.get(key))
+            .ok_or_else(|| format!("no {tag} grant for {key}"))?;
+        let timeout = self.deadline.map_or(Duration::from_secs(10), |t| {
+            t.saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(10))
+        });
+        if timeout.is_zero() {
+            return Err("deadline expired".into());
+        }
+        match tag {
+            "Clock" if grant == true => Ok(Value::from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?
+                    .as_secs(),
+            )),
+            "Get" => {
+                let url = url::Url::parse(grant.as_str().ok_or("expected URL grant")?)
+                    .map_err(|e| e.to_string())?;
+                if !matches!(url.scheme(), "https" | "http")
+                    || url.password().is_some()
+                    || !url.username().is_empty()
+                {
+                    return Err("expected HTTP(S) URL without credentials".into());
+                }
+                let r = ureq::AgentBuilder::new()
+                    .redirects(0)
+                    .timeout(timeout)
+                    .build()
+                    .get(url.as_str())
+                    .call()
+                    .map_err(|_| "GET failed")?;
+                if !(200..300).contains(&r.status()) {
+                    return Err("non-success HTTP response".into());
+                }
+                let mut body = String::new();
+                r.into_reader()
+                    .take(1048577)
+                    .read_to_string(&mut body)
+                    .map_err(|e| e.to_string())?;
+                if body.len() > 1048576 {
+                    return Err("response exceeds 1 MiB".into());
+                }
+                Ok(body.into())
+            }
+            "Process" => {
+                use std::process::{Command, Stdio};
+                let argv: Vec<String> =
+                    serde_json::from_value(grant.clone()).map_err(|e| e.to_string())?;
+                let exe = argv
+                    .first()
+                    .filter(|p| std::path::Path::new(p).is_absolute())
+                    .ok_or("expected absolute executable path")?;
+                let start = Instant::now();
+                let mut child = Command::new(exe)
+                    .args(&argv[1..])
+                    .env_clear()
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(status)) => return Ok(status.success().into()),
+                        Ok(None) if start.elapsed() < timeout && self.check().is_ok() => {
+                            thread::sleep(Duration::from_millis(5))
+                        }
+                        _ => {
+                            let _ = child.kill();
+                            child.wait().map_err(|e| e.to_string())?;
+                            return Err("process interrupted".into());
+                        }
+                    }
+                }
+            }
+            _ => Err("invalid observation grant".into()),
+        }
+    }
 }

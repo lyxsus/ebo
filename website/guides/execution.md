@@ -64,3 +64,16 @@ printf '"orders"\n' | ebo stream read.ebo scan 1 --read orders=events.jsonl --ti
 The [reader](https://github.com/lyxsus/ebo/blob/main/integration/general/read.ebo) requests a key. The caller chooses its file. Each task may hold one reader and must close it before Done. ReadLine consumes the current handle and returns `(handle, line, eof)` with a fresh generation. Reusing a stale handle fails. Cancellation drops live readers. Inspecting a program grants no access. The effect report walks linked calls and literal action tags, reports unresolved callees and uses * for computed keys. It is advisory.
 
 Use `--cancel-file PATH` to stop at a transition when a marker appears. Failure cancels sibling tasks. Deadlines are cooperative between transitions and batches. They cannot interrupt a blocked stdin read or a native call already running.
+
+## Read a JSON-LD feed with a named grant
+
+Run the offline fixture from the checkout root.
+
+```sh
+printf '"tasks"\n' | target/debug/ebo stream integration/platform/m46.ebo fetch 2 --replies integration/platform/replies.json
+target/debug/ebo effects integration/platform/m46.ebo fetch
+```
+
+The program receives a UTF-8 response and parses the task document. It leaves JSON-LD expansion to the consumer. A keyed reply supplies the same observation for each use of a key. To use live handlers instead, pass `--handlers grants.json`. A host could grant `{"Get":{"tasks":"http://127.0.0.1:8080/tasks"},"Clock":{"today":true},"Process":{"lint":["/usr/bin/true"]}}`.
+
+The host fixes URLs and process arguments. HTTP GET accepts a successful response up to 1 MiB and refuses redirects. Clock returns Unix seconds. Process returns success with cleared environment and disconnected standard streams. Grant only trusted, bounded executables. They inherit the working directory and OS permissions. Cancellation targets the direct child only. GET and Process timeouts are capped at ten seconds. Keyed replies override grants. A missing grant fails closed. For offline tests omit grants entirely.

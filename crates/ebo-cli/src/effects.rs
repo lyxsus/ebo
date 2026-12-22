@@ -31,7 +31,10 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                         .and_then(|v| string(&v))
                 };
                 if let Some(tag) = field("tag")
-                    && matches!(tag.as_str(), "Ask" | "Open" | "ReadLine" | "Close")
+                    && matches!(
+                        tag.as_str(),
+                        "Ask" | "Clock" | "Get" | "Process" | "Open" | "ReadLine" | "Close"
+                    )
                 {
                     effects.insert(format!(
                         "{tag}:{}",

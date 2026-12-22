@@ -50,3 +50,76 @@ fn inference() {
 fn materialization() {
     assert!(run(&["test", "integration/platform/m45.ebo"], true).contains("5/5"));
 }
+
+fn stream(entry: &str, key: &str, opt: &str, path: &str, success: bool) -> String {
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args([
+            "stream",
+            "integration/platform/m46.ebo",
+            entry,
+            "2",
+            opt,
+            path,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{key:?}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.success(), success, "{log}");
+    log.trim().to_string()
+}
+#[test]
+fn handlers() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("grants.json");
+    let path = file.to_str().unwrap();
+    let url = format!("http://{}/tasks", server.server_addr());
+    std::fs::write(path,serde_json::json!({"Get":{"tasks":url},"Clock":{"today":true},"Process":{"lint":["/usr/bin/true"]}}).to_string()).unwrap();
+    let responder = std::thread::spawn(move || {
+        let req = server
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        assert_eq!(req.url(), "/tasks");
+        req.respond(tiny_http::Response::from_string(
+            r#"[{"@id":"urn:task:1","urn:title":"Review"}]"#,
+        ))
+        .unwrap()
+    });
+    let actual = stream("fetch", "tasks", "--handlers", path, true);
+    responder.join().unwrap();
+    assert_eq!(
+        actual,
+        stream(
+            "fetch",
+            "tasks",
+            "--replies",
+            "integration/platform/replies.json",
+            true
+        )
+    );
+    assert!(stream("fetch", "other", "--handlers", path, false).contains("grant"));
+    assert!(
+        stream("now", "today", "--handlers", path, true)
+            .parse::<u64>()
+            .unwrap()
+            > 0
+    );
+    #[cfg(unix)]
+    if std::path::Path::new("/usr/bin/true").exists() {
+        assert_eq!(stream("check", "lint", "--handlers", path, true), "true");
+    }
+    std::fs::write(path, r#"{"Clock:today":false}"#).unwrap();
+    assert!(stream("now", "today", "--replies", path, false).contains("reply type"));
+}
