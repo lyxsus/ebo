@@ -1,5 +1,5 @@
 use ebo_modules::Program;
-use ebo_runtime::program::Value;
+
 use serde_json::Value as Json;
 use std::fs;
 pub type Result<T> = std::result::Result<T, String>;
@@ -11,34 +11,7 @@ pub fn link(path: &str) -> Result<Program> {
     )?;
     Program::link(source, |f, p| host.import(f, p)).map_err(|e| e.to_string())
 }
-pub fn decode(j: Json) -> Result<Value> {
-    Ok(match j {
-        Json::Bool(b) => Value::Bool(b),
-        Json::String(s) => Value::String(s),
-        Json::Number(n) => Value::Integer(n.as_i64().ok_or("expected signed integer")?),
-        Json::Array(a) => Value::List(a.into_iter().map(decode).collect::<Result<_>>()?),
-        Json::Object(o) => Value::Record(
-            o.into_iter()
-                .map(|(k, v)| Ok((k, decode(v)?)))
-                .collect::<Result<_>>()?,
-        ),
-        Json::Null => return Err("use a tagged alternative for null".into()),
-    })
-}
-pub fn encode(v: Value) -> Result<Json> {
-    Ok(match v {
-        Value::Bool(b) => b.into(),
-        Value::Integer(i) => i.into(),
-        Value::String(s) => s.into(),
-        Value::List(a) => Json::Array(a.into_iter().map(encode).collect::<Result<_>>()?),
-        Value::Record(o) => Json::Object(
-            o.into_iter()
-                .map(|(k, v)| Ok((k, encode(v)?)))
-                .collect::<Result<_>>()?,
-        ),
-        _ => return Err("nonportable application result".into()),
-    })
-}
+pub use ebo_runtime::program::{decode, encode};
 pub fn call(p: &Program, f: &str, args: Vec<Json>) -> Result<Json> {
     encode(
         ebo_runtime::program::offline_call(

@@ -1316,3 +1316,10 @@ Declare a record of alternative types. Build a checked value and supply both han
 The success handler doubles 21 to 42.
 Pass 7 and check that the result changes to 14.
 > "Success", 21 ~~ "Success", 7 ~~ 14
+
+## scopes/logs Read prices from CSV
+How much does one of each drink cost in cents?
+Read the two CSV rows and turn their second fields into integers.
+The sum of the two integer prices is 350 cents.
+Change the coffee price to 275 to get 400 cents.
+> coffee,225 ~~ coffee,275 ~~ 400

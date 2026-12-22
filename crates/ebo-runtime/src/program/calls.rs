@@ -58,6 +58,7 @@ pub(crate) fn builtin_signature(
                 .or_else(|| super::ad::signature(name, positional))
                 .or_else(|| super::linalg::signature(name, positional))
                 .or_else(|| super::ordered::signature(name, positional))
+                .or_else(|| super::portable::signature(name))
                 .or_else(|| super::stream::signature(name, positional))
                 .or_else(|| super::labeled::signature(name))
                 .or_else(|| super::transformer::signature(name, positional))
@@ -556,6 +557,14 @@ impl Engine<'_> {
         }
         if super::tensor::signature(name).is_some() {
             return self.tensor(env, node, name, args);
+        }
+        if super::portable::signature(name).is_some() {
+            let xs = args
+                .positional
+                .iter()
+                .map(|n| self.eval(env, n))
+                .collect::<Result<Vec<_>>>()?;
+            return super::portable::apply(name, &xs).map_err(|e| self.error(env, node, "K001", e));
         }
         if super::computation::signature(name).is_some() {
             return self.computation(env, node, name, args);

@@ -1,0 +1,148 @@
+use super::Value;
+use num_integer::Integer;
+use serde_json::Value as Json;
+type Result<T> = std::result::Result<T, String>;
+pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
+    Some(match name {
+        "trim" | "upper" | "lowercase" | "words" | "lines" | "parseInt" | "codepoints" | "utf8"
+        | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "parseCsv" | "toCsv" | "fileName"
+        | "extension" => (1, &[]),
+        "splitText" | "joinText" | "matchesRegex" | "gcd" | "lcm" => (2, &[]),
+        "replaceText" => (3, &[]),
+        _ => return None,
+    })
+}
+pub fn decode(j: Json) -> Result<Value> {
+    Ok(match j {
+        Json::Bool(b) => Value::Bool(b),
+        Json::String(s) => Value::String(s),
+        Json::Number(n) => Value::Integer(n.as_i64().ok_or("expected signed integer")?),
+        Json::Array(a) => Value::List(a.into_iter().map(decode).collect::<Result<_>>()?),
+        Json::Object(o) => Value::Record(
+            o.into_iter()
+                .map(|(k, v)| Ok((k, decode(v)?)))
+                .collect::<Result<_>>()?,
+        ),
+        Json::Null => return Err("use a tagged alternative for null".into()),
+    })
+}
+pub fn encode(v: Value) -> Result<Json> {
+    Ok(match v {
+        Value::Bool(b) => b.into(),
+        Value::Integer(i) => i.into(),
+        Value::String(s) => s.into(),
+        Value::List(a) => Json::Array(a.into_iter().map(encode).collect::<Result<_>>()?),
+        Value::Record(o) => Json::Object(
+            o.into_iter()
+                .map(|(k, v)| Ok((k, encode(v)?)))
+                .collect::<Result<_>>()?,
+        ),
+        _ => return Err("nonportable application result".into()),
+    })
+}
+fn strings<'a>(items: impl Iterator<Item = &'a str>) -> Result<Value> {
+    let values = items
+        .take(65537)
+        .map(|s| Value::String(s.into()))
+        .collect::<Vec<_>>();
+    if values.len() > 65536 {
+        return Err("list too long".into());
+    }
+    Ok(Value::List(values))
+}
+fn row(xs: &[Value]) -> Result<Vec<&str>> {
+    xs.iter()
+        .map(|v| {
+            if let Value::String(t) = v {
+                Ok(t.as_str())
+            } else {
+                Err("expected string".into())
+            }
+        })
+        .collect()
+}
+pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
+    use Value::{Integer as I, List as L, String as S};
+    Ok(match (op, xs) {
+        ("trim", [S(x)]) => S(x.trim().into()),
+        ("upper", [S(x)]) => S(x.to_uppercase()),
+        ("lowercase", [S(x)]) => S(x.to_lowercase()),
+        ("words", [S(x)]) => strings(x.split_whitespace())?,
+        ("lines", [S(x)]) => strings(x.lines())?,
+        ("splitText", [S(x), S(y)]) if !y.is_empty() => strings(x.split(y))?,
+        ("joinText", [L(xs), S(sep)]) => {
+            let items = row(xs)?;
+            if sep.len().saturating_mul(items.len().saturating_sub(1)) > 16 << 20 {
+                return Err("separator expansion exceeds 16 MiB".into());
+            }
+            S(items.join(sep))
+        }
+        ("replaceText", [S(x), S(before), S(after)]) => {
+            if x.matches(before).count().saturating_mul(after.len()) > 16 << 20 {
+                return Err("replacement exceeds 16 MiB".into());
+            }
+            S(x.replace(before, after))
+        }
+        ("parseInt", [S(x)]) => I(x.parse().map_err(|_| "invalid signed integer")?),
+        ("codepoints", [S(x)]) if x.chars().count() <= 65536 => {
+            L(x.chars().map(|c| I(c as i64)).collect())
+        }
+        ("utf8", [S(x)]) => Value::Bytes(x.as_bytes().to_vec().into()),
+        ("fromUtf8", [Value::Bytes(b)]) => S(std::str::from_utf8(b.as_slice())
+            .map_err(|e| e.to_string())?
+            .into()),
+        ("sha256", [Value::Bytes(b)]) => S(b.sha256()),
+        ("matchesRegex", [S(x), S(p)]) => {
+            Value::Bool(regex::Regex::new(p).map_err(|e| e.to_string())?.is_match(x))
+        }
+        ("parseJson", [S(x)]) => decode(serde_json::from_str(x).map_err(|e| e.to_string())?)?,
+        ("toJson", [v]) => S(encode(v.clone())?.to_string()),
+        ("parseCsv", [S(x)]) => {
+            let mut rows = vec![];
+            for r in csv::ReaderBuilder::new()
+                .has_headers(false)
+                .from_reader(x.as_bytes())
+                .records()
+            {
+                if rows.len() == 65536 {
+                    return Err("too many rows".into());
+                }
+                rows.push(strings(r.map_err(|e| e.to_string())?.iter())?);
+            }
+            L(rows)
+        }
+        ("toCsv", [L(rows)]) => {
+            let mut w = csv::Writer::from_writer(vec![]);
+            for r in rows {
+                let L(items) = r else {
+                    return Err("expected list row".into());
+                };
+                w.write_record(row(items)?).map_err(|e| e.to_string())?;
+            }
+            S(
+                String::from_utf8(w.into_inner().map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        ("gcd" | "lcm", [I(a), I(b)]) => {
+            let x = a.unsigned_abs() as u128;
+            let y = b.unsigned_abs() as u128;
+            I(
+                i64::try_from(if op == "gcd" { x.gcd(&y) } else { x.lcm(&y) })
+                    .map_err(|_| "result exceeds Int64")?,
+            )
+        }
+        ("fileName" | "extension", [S(x)]) => {
+            let f = x.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+            S(if op == "fileName" {
+                f
+            } else {
+                f.rsplit_once('.')
+                    .filter(|(stem, _)| !stem.is_empty())
+                    .map_or("", |(_, ext)| ext)
+            }
+            .into())
+        }
+        _ => return Err(format!("invalid arguments for {op}")),
+    })
+}

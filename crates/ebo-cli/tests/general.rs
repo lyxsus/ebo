@@ -179,3 +179,28 @@ fn closed_variants_and_generics() {
     .unwrap();
     run(&["typecheck", p], false);
 }
+#[test]
+fn installed_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("stdlib");
+    run(&["std", dir.to_str().unwrap()], true);
+    run(&["std", dir.to_str().unwrap()], false);
+    let file = tmp.path().join("app.ebo");
+    std::fs::write(
+        &file,
+        "...src::\"./stdlib/prelude.ebo\". pub test_stats() = stats::variance([1,3]) == 1.",
+    )
+    .unwrap();
+    run(&["test", file.to_str().unwrap()], true);
+    run(&["test", "integration/general/formats.ebo"], true);
+    run(
+        &[
+            "run",
+            "--checked",
+            "--select",
+            "result",
+            "examples/scopes/logs.ebo",
+        ],
+        true,
+    );
+}

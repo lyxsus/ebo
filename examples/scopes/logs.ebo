@@ -1,0 +1,26 @@
+...std::prelude.
+...std::text.
+...std::csv.
+rows = parseCsv("tea,125\ncoffee,225").
+prices = map(row => parseInt(row[1]), rows).
+result = sum(prices).
+
+# Normalize product names, then archive and verify the input.
+labels = map(row => upper(trim(row[0])), rows).
+heading = joinText(labels, " / ").
+names = splitText(heading, " / ").
+slug = replaceText(lowercase(heading), " / ", "-").
+safeName = std::regex::matchesRegex(slug, "^[a-z-]+$").
+path = std::path::fileName("orders/items.csv").
+format = std::path::extension(path).
+archive = toCsv(rows).
+physicalLines = lines(archive).
+encoded = std::encoding::utf8(archive).
+digest = std::encoding::sha256(encoded).
+restored = std::encoding::fromUtf8(encoded).
+summary = std::json::toJson((name: slug, cents: result)).
+invoice = std::json::parseJson(summary).
+tokens = words(heading).
+initialCodes = codepoints(labels[0]).
+commonUnit = std::math::gcd(prices[0], prices[1]).
+commonTotal = std::math::lcm(prices[0], prices[1]).

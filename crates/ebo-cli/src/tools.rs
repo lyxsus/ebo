@@ -27,6 +27,7 @@ fn create(path: &str) -> Result<bool> {
     )
     .map_err(err)?;
     fs::write(d.join("package.ebo"),format!(":: = <ebo:project/>.\nproject: Package {{ name \"{name}\"; version \"0.1.0\"; edition \"2027\"; entry \"main.ebo\" }}.\n")).map_err(err)?;
+    install_std(&d.join("stdlib"))?;
     println!("Created {}", d.display());
     Ok(true)
 }
@@ -120,6 +121,7 @@ fn repl() -> Result<bool> {
 }
 pub fn run(command: &str, args: Vec<String>) -> Result<bool> {
     match (command, args.as_slice()) {
+        ("std", [path]) => install_std(Path::new(path)),
         ("new", [path]) => create(path),
         ("test", []) => suite("main.ebo"),
         ("test", [path]) => suite(path),
@@ -149,4 +151,29 @@ pub fn run(command: &str, args: Vec<String>) -> Result<bool> {
             "expected new DIR | test [FILE] | repl | bench FILE FUNCTION JSON_ARRAY COUNT".into(),
         ),
     }
+}
+
+fn install_std(path: &Path) -> Result<bool> {
+    fs::create_dir(path).map_err(err)?;
+    for (name, src) in [
+        (
+            "collections.ebo",
+            include_str!("../../../integration/general/stdlib/collections.ebo"),
+        ),
+        (
+            "result.ebo",
+            include_str!("../../../integration/general/result.ebo"),
+        ),
+        (
+            "stats.ebo",
+            include_str!("../../../integration/general/stdlib/stats.ebo"),
+        ),
+        (
+            "prelude.ebo",
+            "pub ...std::prelude.\npub collections = src::collections.\npub stats = src::stats.\npub result = src::result.\n",
+        ),
+    ] {
+        fs::write(path.join(name), src).map_err(err)?;
+    }
+    Ok(true)
 }

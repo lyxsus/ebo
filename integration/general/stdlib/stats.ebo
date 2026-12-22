@@ -1,0 +1,7 @@
+...std::prelude.
+pub average(xs) = sum(xs) / length(xs).
+pub variance(xs) = {
+    m = average(xs).
+    square(x) = (x - m) * (x - m).
+    average(map(square, xs))
+}.

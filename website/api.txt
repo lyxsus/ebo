@@ -1,3 +1,26 @@
+# Text and portable data | std
+trim(text) → String | Remove leading and trailing Unicode whitespace. | scopes/logs
+upper(text) → String | Apply Unicode uppercase conversion. | scopes/logs
+lowercase(text) → String | Apply Unicode lowercase conversion. | scopes/logs
+words(text) → List | Split at Unicode whitespace. | scopes/logs
+lines(text) → List | Split LF and CRLF lines. | scopes/logs
+splitText(text, separator) → List | Split at a nonempty literal separator. | scopes/logs
+joinText(items, separator) → String | Join a list of strings. | scopes/logs
+replaceText(text, before, after) → String | Replace literal occurrences. | scopes/logs
+parseInt(text) → Int | Parse a signed base-ten integer. | scopes/logs
+codepoints(text) → List | Read Unicode scalar values as integers. | scopes/logs
+utf8(text) → Bytes | Encode Unicode text into UTF-8 bytes. | scopes/logs
+fromUtf8(bytes) → String | Decode UTF-8 and reject malformed inputs. | scopes/logs
+sha256(bytes) → String | Return the hexadecimal SHA-256 digest. | scopes/logs
+matchesRegex(text, pattern) → Bool | Check whether a Rust regular expression matches any substring. | scopes/logs
+parseJson(text) → Value | Decode portable JSON values. Fractions and null require explicit application handling. | scopes/logs
+toJson(value) → String | Encode integer, boolean, string, record and list values. | scopes/logs
+parseCsv(text) → List | Read equal-width rows as strings including the first row. | scopes/logs
+toCsv(rows) → String | Write quoted CSV rows with LF terminators. | scopes/logs
+gcd(a, b) → Int | Greatest common divisor of signed integers. | scopes/logs
+lcm(a, b) → Int | Least common multiple of signed integers. | scopes/logs
+fileName(path) → String | Read the final component of a slash-separated path without accessing files. | scopes/logs
+extension(path) → String | Read a filename extension or the empty string without accessing files. | scopes/logs
 # Graphs and patterns | patterns
 load(path) → Graph | Read a graph or dataset from a project file. A relative path starts in the calling module’s directory. Loading a file enables no inference. | review
 snapshot(data) → Snapshot | Choose a fixed view of a graph. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch. | review

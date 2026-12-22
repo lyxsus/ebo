@@ -12,6 +12,26 @@ pub enum Native {
 }
 
 const TABLE: &[(&str, &[&str])] = &[
+    ("path", &["fileName", "extension"]),
+    ("csv", &["parseCsv", "toCsv"]),
+    ("json", &["parseJson", "toJson"]),
+    ("regex", &["matchesRegex"]),
+    ("encoding", &["utf8", "fromUtf8", "sha256"]),
+    (
+        "text",
+        &[
+            "trim",
+            "upper",
+            "lowercase",
+            "words",
+            "lines",
+            "splitText",
+            "joinText",
+            "replaceText",
+            "parseInt",
+            "codepoints",
+        ],
+    ),
     (
         "binary",
         &[
@@ -139,6 +159,8 @@ const TABLE: &[(&str, &[&str])] = &[
     (
         "math",
         &[
+            "gcd",
+            "lcm",
             "GF",
             "at",
             "cholesky",

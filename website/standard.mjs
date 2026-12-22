@@ -3,6 +3,12 @@ import { builtins } from './builtins.mjs'
 
 // Only the descriptions live here. The interpreter supplies names and origins.
 const topics = {
+  csv: "Quoted delimited rows",
+  encoding: "UTF-8 encoding and SHA-256 digests",
+  json: "Portable records and lists",
+  path: "Slash-separated file names and extensions",
+  text: "Unicode text operations and integer parsing",
+  regex: "Regular expression search",
   prelude: 'Common types, collections, queries and control flow',
   types: 'Named types and integer widths',
   binary: 'Read, reshape and encode bytes and tensors',
