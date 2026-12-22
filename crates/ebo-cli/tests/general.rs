@@ -86,3 +86,22 @@ fn register_profile() {
     assert!(run(&["profile", p, "clamp", "[[-1]]"], true).contains("reference"));
     run(&["profile", p, "quote", "[[9223372036854775807,2]]"], false);
 }
+#[test]
+fn inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = [
+        "state",
+        "integration/general/inventory.ebo",
+        dir.path().to_str().unwrap(),
+    ];
+    let submit = |s: &str, ok| run(&[base[0], base[1], base[2], s], ok);
+    let a = r#"{"id":"a","base":0,"event":3}"#;
+    let first = submit(a, true);
+    assert!(first.contains("\"available\":7"));
+    submit(r#"{"id":"b","base":0,"event":2}"#, false);
+    submit(r#"{"id":"a","base":1,"event":2}"#, false);
+    submit(r#"{"id":"b","base":1,"event":8}"#, false);
+    assert_eq!(run(&base, true), first);
+    assert!(submit(r#"{"id":"b","base":1,"event":5}"#, true).contains("\"reorder\":true"));
+    assert_eq!(submit(a, true), first);
+}

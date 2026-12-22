@@ -49,3 +49,17 @@ A model reply belongs to particular keys and a revision. Using a score from the 
 ## Try a larger change
 
 [Compare three execution routes](playground.html#compiler/pipeline.ebo) for Bo on the first three snapshots. Each must report two acceptances and then a shortfall. The ranking model has no vote in that decision.
+
+## Local transactional inventory
+
+[Inventory](https://github.com/lyxsus/ebo/blob/main/integration/general/inventory.ebo) exports `initial()`, `update(state, event)` and `view(state)`. Run these commands from the checkout using a fresh state directory.
+
+```sh
+ebo state integration/general/inventory.ebo inventory-data '{"id":"a","base":0,"event":3}'
+ebo state integration/general/inventory.ebo inventory-data
+ebo serve integration/general/inventory.ebo inventory-data 8080
+```
+
+The first order leaves seven units. A retry with the same ID and payload returns the original receipt. A stale base or reused ID with changed input fails. Negative inventory is rejected before publishing the new state. Read `GET /` or use `POST /` with `Content-Type: application/json` and the same JSON envelope. Only local clients are supported. No authentication is provided. Run on a trusted machine.
+
+One process holds the store lock. Each committed revision is a complete JSON snapshot including its input and derived view. A temporary file is synced before atomic publication. Restart reads the revision history, which must match the module digests. Retain all revisions. This design targets small applications with a single writer.

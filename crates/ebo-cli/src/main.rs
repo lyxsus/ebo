@@ -19,6 +19,7 @@ mod results;
 mod run;
 mod session;
 mod skill;
+mod state;
 mod store;
 mod ui;
 use ebo_analysis::{Analysis, Database};
@@ -66,6 +67,7 @@ fn run() -> Result<bool, String> {
     match command.as_str() {
         "stream" => return flow::run(args.collect()),
         "profile" => return profile::run(args.collect()),
+        "state" | "serve" => return state::run(args.collect(), command == "serve"),
         "apply" => return app::apply(args.collect()),
         "lsp" if args.next().is_none() => {
             return ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string());
