@@ -1,8 +1,8 @@
 //! Shared storage for lists, tuples, records and local names. Copying a value
 //! copies one pointer. The first change to a shared one copies its elements.
-use super::Value;
+use super::{Instance, Value};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     ops::{Deref, DerefMut},
     rc::Rc,
@@ -10,27 +10,39 @@ use std::{
 
 /// The elements of a list or tuple.
 #[derive(Clone, Default)]
-pub struct Items(Rc<Vec<Value>>);
+pub struct Items(Rc<Shared>);
+
+#[derive(Clone, Default)]
+struct Shared {
+    items: Vec<Value>,
+    // Known to hold no function or module. Unset again by any change.
+    plain: Cell<bool>,
+}
 
 impl Deref for Items {
     type Target = Vec<Value>;
     fn deref(&self) -> &Vec<Value> {
-        &self.0
+        &self.0.items
     }
 }
 impl DerefMut for Items {
     fn deref_mut(&mut self) -> &mut Vec<Value> {
-        Rc::make_mut(&mut self.0)
+        let shared = Rc::make_mut(&mut self.0);
+        shared.plain.set(false);
+        &mut shared.items
     }
 }
 impl From<Vec<Value>> for Items {
     fn from(items: Vec<Value>) -> Self {
-        Self(Rc::new(items))
+        Self(Rc::new(Shared {
+            items,
+            plain: Cell::new(false),
+        }))
     }
 }
 impl From<Items> for Vec<Value> {
     fn from(items: Items) -> Self {
-        Rc::unwrap_or_clone(items.0)
+        Rc::unwrap_or_clone(items.0).items
     }
 }
 impl FromIterator<Value> for Items {
@@ -49,7 +61,7 @@ impl<'a> IntoIterator for &'a Items {
     type Item = &'a Value;
     type IntoIter = std::slice::Iter<'a, Value>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
+        self.0.items.iter()
     }
 }
 
@@ -85,9 +97,25 @@ pub struct Fields(Rc<Body>);
 struct Body {
     names: Names,
     values: Vec<Value>,
+    plain: Cell<bool>,
+}
+
+impl Body {
+    fn new(names: Names, values: Vec<Value>) -> Self {
+        Self {
+            names,
+            values,
+            plain: Cell::new(false),
+        }
+    }
 }
 
 impl Fields {
+    fn change(&mut self) -> &mut Body {
+        let body = Rc::make_mut(&mut self.0);
+        body.plain.set(false);
+        body
+    }
     fn find(&self, name: &str) -> std::result::Result<usize, usize> {
         self.0.names.binary_search_by(|n| n.as_str().cmp(name))
     }
@@ -105,11 +133,11 @@ impl Fields {
     }
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         let i = self.find(name).ok()?;
-        Some(&mut Rc::make_mut(&mut self.0).values[i])
+        Some(&mut self.change().values[i])
     }
     pub fn insert(&mut self, name: String, value: Value) -> Option<Value> {
         let at = self.find(&name);
-        let body = Rc::make_mut(&mut self.0);
+        let body = self.change();
         match at {
             Ok(i) => Some(std::mem::replace(&mut body.values[i], value)),
             Err(i) => {
@@ -121,7 +149,7 @@ impl Fields {
     }
     pub fn remove(&mut self, name: &str) -> Option<Value> {
         let i = self.find(name).ok()?;
-        let body = Rc::make_mut(&mut self.0);
+        let body = self.change();
         Rc::make_mut(&mut body.names).remove(i);
         Some(body.values.remove(i))
     }
@@ -142,18 +170,12 @@ impl Fields {
     ) -> std::iter::Zip<std::slice::Iter<'_, String>, std::slice::Iter<'_, Value>> {
         self.keys().zip(self.values())
     }
-    /// The same names with other values, given in name order.
-    pub(crate) fn with(&self, values: Vec<Value>) -> Self {
-        assert_eq!(values.len(), self.len());
-        let names = self.0.names.clone();
-        Self(Rc::new(Body { names, values }))
-    }
 }
 impl From<BTreeMap<String, Value>> for Fields {
     fn from(fields: BTreeMap<String, Value>) -> Self {
         let (names, values): (Vec<_>, _) = fields.into_iter().unzip();
         let names = shared(names);
-        Self(Rc::new(Body { names, values }))
+        Self(Rc::new(Body::new(names, values)))
     }
 }
 impl From<Fields> for BTreeMap<String, Value> {
@@ -172,7 +194,7 @@ impl FromIterator<(String, Value)> for Fields {
         if all.is_sorted_by(|a, b| a.0 < b.0) {
             let (names, values): (Vec<_>, _) = all.into_iter().unzip();
             let names = shared(names);
-            return Self(Rc::new(Body { names, values }));
+            return Self(Rc::new(Body::new(names, values)));
         }
         // The last value of a repeated name wins, as in an ordinary map.
         all.reverse();
@@ -225,5 +247,90 @@ impl Locals {
     }
     pub fn values(&self) -> impl Iterator<Item = &Value> {
         self.0.iter().map(|(_, v)| v)
+    }
+}
+
+/// Block instances that a value can still reach. `None` when it holds
+/// something this walk does not know, so the caller must keep everything.
+pub(super) type Reach = Option<()>;
+
+fn all<'a>(
+    values: impl IntoIterator<Item = &'a Value>,
+    plain: &Cell<bool>,
+    out: &mut Vec<Instance>,
+) -> Reach {
+    if plain.get() {
+        return Some(());
+    }
+    let before = out.len();
+    for v in values {
+        v.reach(out)?;
+    }
+    plain.set(out.len() == before);
+    Some(())
+}
+
+impl super::Env {
+    pub(super) fn reach(&self, out: &mut Vec<Instance>) -> Reach {
+        out.push(self.instance);
+        for v in self.locals.values().chain(&self.slots) {
+            v.reach(out)?;
+        }
+        Some(())
+    }
+}
+
+impl Value {
+    pub(super) fn reach(&self, out: &mut Vec<Instance>) -> Reach {
+        match self {
+            Self::Function(i, _) | Self::Module(i) | Self::ResourceRoot(i, _) => out.push(*i),
+            Self::Partial(p) => p.frame.reach(out)?,
+            Self::Lambda(l) => l.frame.reach(out)?,
+            Self::List(xs) | Self::Tuple(xs) => all(xs, &xs.0.plain, out)?,
+            Self::Record(r) => all(r.values(), &r.0.plain, out)?,
+            Self::Map(m) => {
+                for (_, v) in m.values() {
+                    v.reach(out)?;
+                }
+            }
+            Self::Gradient(v) | Self::Jacobian(v) | Self::Projection(v, _) => v.reach(out)?,
+            Self::Single { value, .. } => value.reach(out)?,
+            Self::Calculation { subject, .. } => subject.reach(out)?,
+            Self::Mapped(_, vs) | Self::Distribution(vs) => {
+                for v in vs.iter() {
+                    v.reach(out)?;
+                }
+            }
+            Self::Namespace(vs) => {
+                for v in vs {
+                    v.reach(out)?;
+                }
+            }
+            Self::Iri(_)
+            | Self::Term(_)
+            | Self::Vocabulary(_)
+            | Self::String(_)
+            | Self::Bytes(_)
+            | Self::Dense(_)
+            | Self::Stream(_)
+            | Self::Integer(_)
+            | Self::Axis(_)
+            | Self::Keyed(_)
+            | Self::Tensor(_)
+            | Self::Float(_)
+            | Self::Unary(_)
+            | Self::Exact(_)
+            | Self::Residual(_)
+            | Self::Bool(_)
+            | Self::Native(_)
+            | Self::Graph(_)
+            | Self::Snapshot(_)
+            | Self::Pattern(_)
+            | Self::Rows(_)
+            | Self::Type(_)
+            | Self::Check(_) => (),
+            _ => return None,
+        }
+        Some(())
     }
 }

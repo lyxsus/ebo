@@ -407,6 +407,9 @@ pub struct Engine<'p> {
     read: &'p mut Reader<'p>,
     instances: Vec<ModuleId>,
     captures: HashMap<Instance, Env>,
+    // Bindings forced since the outermost open block, in order.
+    forced: Vec<(Instance, BindingId)>,
+    open_blocks: usize,
     schemas: Vec<Rc<traversal::Schema>>,
     opened: HashMap<(Instance, ebo_syntax::TextRange), Cached>,
     datasets: HashMap<Instance, Rc<Data>>,
@@ -453,6 +456,8 @@ impl<'p> Engine<'p> {
             vm: None,
             instances: (0..program.modules().len()).collect(),
             captures: HashMap::new(),
+            forced: vec![],
+            open_blocks: 0,
             schemas: Vec::new(),
             opened: HashMap::new(),
             datasets: HashMap::new(),

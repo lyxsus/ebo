@@ -53,6 +53,9 @@ impl Engine<'_> {
             // It must not replace an ordinary later demand for the binding.
             return Ok(value);
         }
+        if self.open_blocks > 0 {
+            self.forced.push(key);
+        }
         self.cache.insert(
             key,
             super::Cached {
