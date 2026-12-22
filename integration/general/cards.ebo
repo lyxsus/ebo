@@ -1,0 +1,26 @@
+...std::prelude.
+...std::collections.
+...std::rdf::prelude.
+...std::logic::prelude.
+
+:: = <urn:library:>.
+card = rule([[?person, joined, ?branch]], [?person, has, libraryCard]).
+pub policy = theory([card]).
+holders = pattern(?person) {
+    ?person has libraryCard.
+}.
+
+# Join the facts, the rule and one proof per card into a single graph.
+record(run) = {
+    facts = conclusions(run).
+    people = rowRecords(match(snapshot(facts), holders)).
+    addProof(all, i) = all | reflect(evidenceFor(run, [people[i]::fields::person, has, libraryCard])).
+    pub all = iterate(facts | reflect(policy), count(people), addProof).
+}.
+
+pub save(data, request) = (
+    commit: true,
+    value: "saved",
+    delete: graph {},
+    insert: record(derive(snapshot(data), policy))::all
+).

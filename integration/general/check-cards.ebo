@@ -1,0 +1,39 @@
+...std::prelude.
+...std::collections.
+...std::rdf::prelude.
+...std::logic::prelude.
+{ policy } = src::"./cards.ebo".
+:: = <urn:library:>.
+meta:: = <urn:ebo:logic:>.
+saved = load("./saved.ebo").
+
+# Which membership does each saved proof rest on?
+reasons = match(
+    snapshot(saved),
+    pattern(?person, ?branch) {
+        ?proof { meta::kind meta::Evidence; meta::root ?fact }.
+        ?fact { meta::subject ?person; meta::support ?use }.
+        ?use meta::input ?slot.
+        ?slot meta::value ?given.
+        ?given { meta::predicate joined; meta::object ?branch }.
+    }
+).
+
+# Derive again from the original facts. The saved proofs are not trusted.
+source = snapshot(load("./members.ebo")).
+again = derive(source, policy).
+recheck(row) = {
+    goal = [row::fields::person, has, libraryCard].
+    pub ok = verifyEvidence(source, policy, goal, evidenceFor(again, goal)).
+}::ok.
+checks = map(
+    recheck,
+    rowRecords(
+        match(
+            snapshot(saved),
+            pattern(?person) {
+                ?person has libraryCard.
+            }
+        )
+    )
+).
