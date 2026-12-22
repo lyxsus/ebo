@@ -1,0 +1,10 @@
+# The host supplies the standard Qwen decoder and the local search index.
+# Weight a matching term inversely to the number of windows containing it.
+width = length(frequency).
+indexRows = reshape(float32(matchesByTerm), [windows, width]).
+importance = reshape(1.0 / (float32(frequency) + 16), [width, 1]).
+acquire = argmax(reshape(indexRows @ importance, [windows])).
+
+# Score only the available passage labels and the abstention token.
+table = model::readout(actionIds).
+choice = argmax(linear(hidden[length(tokens) - 1], table)).

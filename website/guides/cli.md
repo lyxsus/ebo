@@ -128,3 +128,15 @@ Look for `masked-softmax` in the first report. With fusion disabled, the mask an
 | `lsp` | [Connect the language server to an editor](install.html#connect-an-editor). |
 
 Run the binary without arguments to see the usage and flags supported by that build. If a command fails, keep the first diagnostic with its filename and position when [tracing the problem](errors.html).
+
+## Read a local document and tokenize a question
+
+Use the native CLI with a trusted local tokenizer directory. The document command prints the source SHA-256 and an array of extracted pages. Text, Markdown, HTML and JSON produce one page. PDFs need a text layer. HTML extraction selects headings through h3, paragraphs, list items and table cells. JSON flattens keys and values.
+
+```sh
+target/release/ebo document chapter.pdf
+target/release/ebo tokenize "$MODEL" "Which clause applies?"
+target/release/ebo tokenize "$MODEL" "Which clause applies?" --chat
+```
+
+Raw encoding uses tokenizer.json without adding special tokens. The chat option renders the string template from tokenizer_config.json with one user message, generation enabled and thinking disabled. Both return the rendered text and token IDs. See [running a local investigation](transformers.html) for scoring.

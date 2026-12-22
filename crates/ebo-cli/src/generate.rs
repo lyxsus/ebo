@@ -272,19 +272,6 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     {
         return Err("chunked --logits exceeds the 67108864 element output limit".into());
     }
-    let mut numbers = BTreeMap::new();
-    for (k, v) in config.as_object().ok_or("expected config object")? {
-        if let Some(i) = v.as_i64() {
-            numbers.insert(k.clone(), Value::Integer(i));
-        } else if let Some(x) = v.as_f64() {
-            numbers.insert(
-                k.clone(),
-                Value::Float(
-                    Float::new(Precision::Float32, x).map_err(|_| "invalid config float")?,
-                ),
-            );
-        }
-    }
     let source = fs::read_to_string(program).map_err(|e| e.to_string())?;
     let model = Program::link(
         Source::new(program, format!("{source}\neboNextId = {selection}.")),
@@ -292,7 +279,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     )
     .map_err(|e| e.to_string())?;
     let (weights, cache_weights) = weights(root, &config)?;
-    let cfg = namespace(numbers, "config");
+    let cfg = numeric_config(&config)?;
     let mut cache = ebo_runtime::program::KvCache::default();
     let mut generated = vec![];
     let mut saved = BTreeMap::new();
@@ -496,4 +483,22 @@ pub fn quantize(args: Vec<String>) -> Result<bool> {
         json!({"quantized":count,"bytes":bytes.as_slice().len()})
     );
     Ok(true)
+}
+
+pub mod investigate;
+fn numeric_config(config: &Json) -> Result<Value> {
+    let mut numbers = BTreeMap::new();
+    for (k, v) in config.as_object().ok_or("expected config object")? {
+        if let Some(i) = v.as_i64() {
+            numbers.insert(k.clone(), Value::Integer(i));
+        } else if let Some(x) = v.as_f64() {
+            numbers.insert(
+                k.clone(),
+                Value::Float(
+                    Float::new(Precision::Float32, x).map_err(|_| "invalid config float")?,
+                ),
+            );
+        }
+    }
+    Ok(namespace(numbers, "config"))
 }

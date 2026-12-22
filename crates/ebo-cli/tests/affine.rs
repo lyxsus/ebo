@@ -236,6 +236,13 @@ fn packed_device_keeps_raw_codes_for_primal_and_adjoint() {
     assert_eq!(gpu["device"][0]["cpuProducts"], 0);
     assert!(gpu["device"][0]["metalProducts"].as_u64().unwrap() > 3);
     assert!(gpu["device"][0]["peakMetalScratchBytes"].as_u64().unwrap() >= 4 * (64 + 1 + 4));
+    let small = src
+        .replace("groupSize:64", "groupSize:32")
+        .replace("[[-0.5]]", "[[1,2]]")
+        .replace("[[2]]", "[[0,1]]");
+    let gpu = case(tmp.path(), &small, "metal");
+    assert_eq!(case(tmp.path(), &small, "cpu")["values"], gpu["values"]);
+    assert!(gpu["device"][0]["metalProducts"].as_u64().unwrap() > 3);
 }
 #[test]
 fn halfway_policy_controls_code_ties_and_signed_group_edges() {

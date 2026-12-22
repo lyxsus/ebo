@@ -155,3 +155,16 @@ answer = toList(causalAttention(q, k, k)).
 ```
 
 Two queries aligned to the end of four keys see three and four values respectively. Their means are 2 and 2.5. For larger numerical arrays use `ebo --tensor-cells 4194304 run FILE`. The default is 1,048,576 cells, with an opt-in maximum of 16,777,216. Tape and matrix work limits still apply.
+
+## Run an Apprentice document investigation
+
+Build the native CLI with `cargo build --release --locked -p ebo-cli`. Set `MODEL` to a local tied-embedding Qwen3-4B affine Q4 group-64 checkpoint directory and `PDF` to a searchable source PDF.
+
+```sh
+target/release/ebo investigate integration/investigation/apprentice.ebo "$MODEL" "$PDF" \
+  "What minimum porch area qualifies for the main entrance option?" --metal
+```
+
+Omit `--metal` for CPU execution. The Rust host extracts text and presents a window-by-term index to Ebo. The policy opens up to three windows from distinct pages and includes preceding context (the optional `lead` cites the previous page). The Ebo decoder consumes the resulting chat prompt in chunks of 32 tokens sharing one KV cache. Rather than generating prose, it scores the available letter tokens and X for abstention.
+
+Inspect `opened` even when the model selects an answer. `evidence` gives the exact text, one-based page and half-open UTF-8 byte range in the extracted page. An unrelated provision can use the same terms. A selected passage needs independent review. See [the native commands](cli.html) to inspect extraction and tokenization separately.

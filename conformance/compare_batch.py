@@ -265,8 +265,20 @@ def compare(
         a, m, v, new = [
             torch.tensor(t[i], dtype=torch.float32) for t in (grad, first, second, updated)
         ]
-        torch.testing.assert_close(a, param.grad, atol=2e-8, rtol=1e-4)
-        torch.testing.assert_close(m, opt.state[param]["exp_avg"], atol=2e-9, rtol=1e-4)
+        if param is model[-1].bias:
+            # Every pair has two members. Adding b to each score shifts
+            # every logit by 2b, so both derivatives are exactly zero in
+            # real arithmetic. Check each reduction against that oracle.
+            assert (h.sum(1) == 2).all()
+            rounding = torch.finfo(a.dtype).eps / 2
+            for derivative in (a, param.grad):
+                torch.testing.assert_close(
+                    derivative, torch.zeros_like(a), atol=rounding, rtol=0
+                )
+            torch.testing.assert_close(m, 0.1 * (a + decay * leaves[i]), atol=2e-9, rtol=1e-4)
+        else:
+            torch.testing.assert_close(a, param.grad, atol=2e-8, rtol=1e-4)
+            torch.testing.assert_close(m, opt.state[param]["exp_avg"], atol=2e-9, rtol=1e-4)
         torch.testing.assert_close(v, opt.state[param]["exp_avg_sq"], atol=1e-11, rtol=1e-4)
         expected = leaves[i] - 0.01 * (m / 0.1) / ((v / 0.001).sqrt() + 1e-8)
         torch.testing.assert_close(new, expected, atol=1e-7, rtol=1e-6)
