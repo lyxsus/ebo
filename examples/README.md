@@ -182,4 +182,4 @@ with ordinary Ebo queries.
 ### Transformer inference
 
 [GPT-2](transformers/gpt2.ebo) and [Qwen3](transformers/qwen3.ebo) use the
-[Python tensor runner](../docs/transformers.md) and local SafeTensors checkpoints.
+[native CLI or Python runner](../docs/transformers.md) and local SafeTensors checkpoints. [Greedy decoding](transformers/greedy.ebo) includes a complete Ebo generation loop and needs no checkpoint.

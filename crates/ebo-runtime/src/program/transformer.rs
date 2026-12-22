@@ -1,0 +1,634 @@
+//! CPU dense operations. Inputs may have compact storage. Computation and
+//! intermediate tensors use FP32, independently of keyed relation algebras.
+use super::{Engine, Env, Value, binary::integer, calls::Args};
+use crate::{
+    exact::Op,
+    tensor::{Float, Precision},
+};
+use ebo_binary::{Scalar, Tensor, elements};
+use ebo_syntax::Node;
+use num_traits::ToPrimitive;
+type Result<T> = std::result::Result<T, String>;
+
+pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
+    Some(match name {
+        "softmax" | "causalMask" | "gelu" | "geluNew" | "silu" | "meanLast" | "rsqrt" | "sqrt"
+        | "sin" | "cos" | "float32" | "length" | "argmax" => (1, &[]),
+        "matmul" | "chunk" | "concatLast" => (2, &[]),
+        "transpose" if n == 3 => (3, &[]),
+        "arange" if n == 1 => (1, &[]),
+        "arange" | "repeatAxis" | "addmm" | "rmsNorm" | "fold" | "rope" | "causalAttention" => {
+            (3, &[])
+        }
+        "layerNorm" => (4, &[]),
+        "cat" => (n.max(1), &[]),
+        _ => return None,
+    })
+}
+
+pub(super) fn real(x: f64) -> Result<Value> {
+    Float::new(Precision::Float32, x)
+        .map(Value::Float)
+        .map_err(|_| "invalid float".into())
+}
+const MAX: usize = 1 << 29;
+fn size(shape: &[usize]) -> Result<usize> {
+    let count = elements(shape)?;
+    if count == 0 || count > MAX || shape.len() > 128 {
+        return Err("expected nonempty dense axes within FP32 budget".into());
+    }
+    Ok(count)
+}
+pub(super) fn scalar(x: &Value) -> Result<f32> {
+    let n = match x {
+        Value::Float(a) => a.value() as f32,
+        _ => super::tensor::number(x)
+            .ok()
+            .and_then(|r| r.to_f32())
+            .ok_or("expected real number")?,
+    };
+    if n.is_finite() {
+        Ok(n)
+    } else {
+        Err("nonfinite scalar".into())
+    }
+}
+struct Array {
+    shape: Vec<usize>,
+    data: Vec<f32>,
+}
+impl Array {
+    fn read(x: &Value) -> Result<Self> {
+        let Value::Dense(t) = x else {
+            return Err("expected a floating point tensor".into());
+        };
+        size(t.shape())?;
+        let data = match t.dtype().to_string().as_str() {
+            "Float32" => t
+                .bytes()
+                .as_slice()
+                .chunks_exact(4)
+                .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
+                .collect(),
+            "BFloat16" => t
+                .bytes()
+                .as_slice()
+                .chunks_exact(2)
+                .map(|s| f32::from_le_bytes([0, 0, s[0], s[1]]))
+                .collect(),
+            "Float16" | "Float64" => (0..t.len())
+                .map(|i| match t.get(i).unwrap() {
+                    Scalar::Float(v) => v as f32,
+                    _ => unreachable!(),
+                })
+                .collect(),
+            _ => {
+                return Err(
+                    "expected floating point tensor, use float32 for explicit conversion".into(),
+                );
+            }
+        };
+        Ok(Self {
+            shape: t.shape().to_vec(),
+            data,
+        })
+    }
+    fn output(self) -> Result<Value> {
+        if self.data.iter().any(|x| !x.is_finite()) {
+            return Err("nonfinite dense result".into());
+        }
+        self.encode()
+    }
+    fn encode(self) -> Result<Value> {
+        let bytes: Vec<_> = self.data.into_iter().flat_map(f32::to_le_bytes).collect();
+        Tensor::new("Float32".parse()?, self.shape, bytes.into()).map(Value::Dense)
+    }
+    fn last(&self) -> Result<usize> {
+        self.shape
+            .last()
+            .copied()
+            .ok_or_else(|| "expected a feature axis".into())
+    }
+    fn input(x: &Value) -> Result<Self> {
+        if matches!(x, Value::Dense(_)) {
+            Self::read(x)
+        } else {
+            Ok(Self {
+                shape: vec![],
+                data: vec![scalar(x)?],
+            })
+        }
+    }
+    fn transpose(mut self, i: usize, j: usize) -> Result<Self> {
+        let (i, j) = (i.min(j), i.max(j));
+        if j >= self.shape.len() {
+            return Err("transpose axis outside rank".into());
+        }
+        if i == j {
+            return Ok(self);
+        }
+        let a = self.shape[i];
+        let b = self.shape[j];
+        let inner = elements(&self.shape[j + 1..])?;
+        let middle = elements(&self.shape[i + 1..j])?;
+        let mut out = vec![0.; self.data.len()];
+        for (src, dst) in self
+            .data
+            .chunks_exact(a * middle * b * inner)
+            .zip(out.chunks_exact_mut(a * middle * b * inner))
+        {
+            for m in 0..middle {
+                for tile in (0..b).step_by(32) {
+                    for x in 0..a {
+                        for y in tile..(tile + 32).min(b) {
+                            let from = ((x * middle + m) * b + y) * inner;
+                            let to = ((y * middle + m) * a + x) * inner;
+                            dst[to..to + inner].copy_from_slice(&src[from..from + inner]);
+                        }
+                    }
+                }
+            }
+        }
+        self.shape.swap(i, j);
+        self.data = out;
+        Ok(self)
+    }
+    fn mask(&mut self) -> Result<()> {
+        let n = self.last()?;
+        if self.shape.len() < 2 || self.shape[self.shape.len() - 2] != n {
+            return Err("causal mask expects square score matrices".into());
+        }
+        for (i, row) in self.data.chunks_exact_mut(n).enumerate() {
+            row[i % n + 1..].fill(f32::NEG_INFINITY)
+        }
+        Ok(())
+    }
+    fn softmax(&mut self) -> Result<()> {
+        let n = self.last()?;
+        for row in self.data.chunks_exact_mut(n) {
+            let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let mut total = 0.;
+            for x in row.iter_mut() {
+                *x = (*x - max).exp();
+                total += *x
+            }
+            for x in row {
+                *x /= total
+            }
+        }
+        Ok(())
+    }
+}
+
+fn broadcast(a: &[usize], b: &[usize]) -> Result<Vec<usize>> {
+    let rank = a.len().max(b.len());
+    let mut out = vec![1; rank];
+    for shape in [a, b] {
+        for (slot, &d) in out.iter_mut().rev().zip(shape.iter().rev()) {
+            if *slot != 1 && d != 1 && *slot != d {
+                return Err(format!("cannot broadcast {a:?} and {b:?}"));
+            }
+            *slot = (*slot).max(d)
+        }
+    }
+    size(&out)?;
+    Ok(out)
+}
+fn offset(mut idx: usize, out: &[usize], input: &[usize]) -> usize {
+    if out.ends_with(input) {
+        return idx % input.iter().product::<usize>();
+    }
+    let mut base = 0;
+    let mut stride = 1;
+    for (&d, &n) in input.iter().rev().zip(out.iter().rev()) {
+        if d != 1 {
+            base += idx % n * stride
+        }
+        stride *= d;
+        idx /= n;
+    }
+    base
+}
+fn matmul(a: &Array, b: &Array) -> Result<Array> {
+    let [aa @ .., m, k] = a.shape.as_slice() else {
+        return Err("matrix product needs rank >= 2".into());
+    };
+    let [bb @ .., l, n] = b.shape.as_slice() else {
+        return Err("matrix product needs rank >= 2".into());
+    };
+    if k != l {
+        return Err(format!("inner dimensions differ: {k} and {l}"));
+    }
+    let mut shape = broadcast(aa, bb)?;
+    shape.extend([m, n]);
+    let mut data = vec![0.; size(&shape)?];
+    let batches = &shape[..shape.len() - 2];
+    for (batch, z) in data.chunks_exact_mut(m * n).enumerate() {
+        let i = offset(batch, batches, aa) * m * k;
+        let j = offset(batch, batches, bb) * k * n;
+        let left = &a.data[i..i + m * k];
+        let right = &b.data[j..j + k * n];
+        for (coeffs, row) in left.chunks_exact(*k).zip(z.chunks_exact_mut(*n)) {
+            for (&c, weights) in coeffs.iter().zip(right.chunks_exact(*n)) {
+                for (slot, w) in row.iter_mut().zip(weights) {
+                    *slot += c * w
+                }
+            }
+        }
+    }
+    Ok(Array { shape, data })
+}
+
+pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {
+    if let [v] = args {
+        let mut a = Array::read(v)?;
+        match op {
+            Op::Neg => a.data.iter_mut().for_each(|x| *x = -*x),
+            Op::Pos => (),
+            _ => return Err("unsupported dense unary operator".into()),
+        }
+        return a.output();
+    }
+    let [x, y] = args else {
+        return Err("expected two dense operands".into());
+    };
+    let a = Array::input(x)?;
+    let b = Array::input(y)?;
+    if *op == Op::Dot {
+        return matmul(&a, &b)?.output();
+    }
+    let shape = broadcast(&a.shape, &b.shape)?;
+    let mut data = Vec::with_capacity(size(&shape)?);
+    for i in 0..size(&shape)? {
+        let x = a.data[offset(i, &shape, &a.shape)];
+        let y = b.data[offset(i, &shape, &b.shape)];
+        data.push(match op {
+            Op::Add => x + y,
+            Op::Sub => x - y,
+            Op::Mul => x * y,
+            Op::Div => x / y,
+            Op::Pow => x.powf(y),
+            _ => return Err("unsupported dense operator".into()),
+        })
+    }
+    Array { shape, data }.output()
+}
+
+fn norm(mut a: Array, w: Array, b: Option<Array>, eps: f32) -> Result<Value> {
+    let n = a.last()?;
+    if w.shape != [n] || b.as_ref().is_some_and(|t| t.shape != [n]) || eps <= 0. {
+        return Err("normalization requires matching feature vectors and positive epsilon".into());
+    }
+    for row in a.data.chunks_exact_mut(n) {
+        let mean = if b.is_some() {
+            row.iter().sum::<f32>() / n as f32
+        } else {
+            0.
+        };
+        let scale = (row.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n as f32 + eps)
+            .sqrt()
+            .recip();
+        for (i, x) in row.iter_mut().enumerate() {
+            *x = (*x - mean) * scale * w.data[i] + b.as_ref().map_or(0., |v| v.data[i])
+        }
+    }
+    a.output()
+}
+
+fn attention(q: Array, k: Array, v: Array) -> Result<Value> {
+    if q.shape.len() < 3 || q.shape != k.shape || k.shape != v.shape {
+        return Err("expected matching [..., heads, tokens, features] tensors".into());
+    }
+    let rank = q.shape.len();
+    let scale = (q.last()? as f32).sqrt().recip();
+    let mut scores = matmul(&q, &k.transpose(rank - 2, rank - 1)?)?;
+    for x in &mut scores.data {
+        *x *= scale
+    }
+    scores.mask()?;
+    scores.softmax()?;
+    matmul(&scores, &v)?.output()
+}
+
+fn rotary(mut x: Array, base: f32, start: usize) -> Result<Value> {
+    let d = x.last()?;
+    if x.shape.len() < 2 || d % 2 != 0 || base <= 0. {
+        return Err("RoPE requires even head width, a sequence axis and positive base".into());
+    }
+    let n = x.shape[x.shape.len() - 2];
+    start.checked_add(n).ok_or("position overflow")?;
+    for (i, row) in x.data.chunks_exact_mut(d).enumerate() {
+        for j in 0..d / 2 {
+            let theta = (start + i % n) as f32 / base.powf((2 * j) as f32 / d as f32);
+            let (s, c) = theta.sin_cos();
+            let (a, b) = (row[j], row[j + d / 2]);
+            row[j] = a * c - b * s;
+            row[j + d / 2] = b * c + a * s;
+        }
+    }
+    x.output()
+}
+
+fn apply(name: &str, xs: &[Value]) -> Result<Value> {
+    match (name, xs) {
+        ("matmul", [_, _]) => arithmetic(&Op::Dot, xs),
+        ("addmm", [bias, x, w]) => arithmetic(
+            &Op::Add,
+            &[
+                matmul(&Array::read(x)?, &Array::read(w)?)?.output()?,
+                bias.clone(),
+            ],
+        ),
+        ("layerNorm", [x, w, b, e]) => norm(
+            Array::read(x)?,
+            Array::read(w)?,
+            Some(Array::read(b)?),
+            scalar(e)?,
+        ),
+        ("rmsNorm", [x, w, e]) => norm(Array::read(x)?, Array::read(w)?, None, scalar(e)?),
+        ("causalAttention", [q, k, v]) => {
+            attention(Array::read(q)?, Array::read(k)?, Array::read(v)?)
+        }
+        ("rope", [x, base, start]) => rotary(Array::read(x)?, scalar(base)?, integer(start)?),
+        ("transpose", [x, i, j]) => Array::read(x)?
+            .transpose(integer(i)?, integer(j)?)?
+            .output(),
+        ("length", [Value::List(v)]) => Ok(Value::Integer(v.len() as i64)),
+        ("length", [Value::Dense(t)]) => Ok(Value::Integer(
+            *t.shape().first().ok_or("scalar has no length")? as i64,
+        )),
+        ("cat", values) => {
+            let mut text = String::new();
+            for x in values {
+                match x {
+                    Value::String(s) => text.push_str(s),
+                    Value::Integer(i) => text.push_str(&i.to_string()),
+                    _ => return Err("cat expects strings and integers".into()),
+                }
+            }
+            Ok(Value::String(text))
+        }
+        ("arange", args) => {
+            let (start, end, step) = match args {
+                [a, b, c] => (integer(a)?, integer(b)?, integer(c)?),
+                [n] => (0, integer(n)?, 1),
+                _ => unreachable!(),
+            };
+            if step == 0 || end < start || (end - start).div_ceil(step) > super::neural::LIMIT {
+                return Err("invalid or oversized range".into());
+            }
+            Ok(Value::List(
+                (start..end)
+                    .step_by(step)
+                    .map(|i| Value::Integer(i as i64))
+                    .collect(),
+            ))
+        }
+        ("float32", [Value::List(v)]) => Array {
+            shape: vec![v.len()],
+            data: v.iter().map(scalar).collect::<Result<_>>()?,
+        }
+        .output(),
+        ("float32", [Value::Dense(t)]) if t.dtype().integer() => {
+            size(t.shape())?;
+            let data = (0..t.len())
+                .map(|i| match t.get(i).unwrap() {
+                    Scalar::Int(n) => n as f32,
+                    _ => unreachable!(),
+                })
+                .collect();
+            Array {
+                shape: t.shape().to_vec(),
+                data,
+            }
+            .output()
+        }
+        ("sqrt", [v]) if !matches!(v, Value::Dense(_)) => {
+            Float::new(Precision::Float32, scalar(v)?.sqrt() as f64)
+                .map(Value::Float)
+                .map_err(|_| "invalid square root".into())
+        }
+        ("repeatAxis", [Value::Dense(t), count, axis]) => {
+            let a = integer(axis)?;
+            let k = integer(count)?;
+            let n = *t.shape().get(a).ok_or("repeat axis outside rank")?;
+            if k == 0 || n > super::neural::LIMIT / k || t.len() > MAX / k {
+                return Err("invalid or oversized axis repeat".into());
+            }
+            t.gather(a, &(0..n * k).map(|i| i / k).collect::<Vec<_>>())
+                .map(Value::Dense)
+        }
+        ("chunk", [Value::Dense(t), count]) => {
+            let k = integer(count)?;
+            let n = *t.shape().last().ok_or("chunk needs a feature axis")?;
+            if k == 0 || k > 65536 || n == 0 || !n.is_multiple_of(k) {
+                return Err("chunk needs an evenly divisible feature axis".into());
+            }
+            let w = n / k;
+            (0..k)
+                .map(|i| {
+                    t.slice(t.shape().len() - 1, i * w..(i + 1) * w)
+                        .map(Value::Dense)
+                })
+                .collect::<Result<Vec<_>>>()
+                .map(Value::List)
+        }
+        ("concatLast", [a, b]) => {
+            let mut x = Array::read(a)?;
+            let y = Array::read(b)?;
+            let n = x.last()?;
+            let m = y.last()?;
+            if x.shape[..x.shape.len() - 1] != y.shape[..y.shape.len() - 1] {
+                return Err("incompatible leading dimensions".into());
+            }
+            *x.shape.last_mut().unwrap() = n + m;
+            let mut data = Vec::with_capacity(size(&x.shape)?);
+            for (a, b) in x.data.chunks_exact(n).zip(y.data.chunks_exact(m)) {
+                data.extend(a);
+                data.extend(b)
+            }
+            Array {
+                shape: x.shape,
+                data,
+            }
+            .output()
+        }
+        (_, [v]) => {
+            let mut a = Array::read(v)?;
+            match name {
+                "float32" => (),
+                "argmax" => {
+                    if a.shape.len() != 1 || a.data.iter().any(|v| !v.is_finite()) {
+                        return Err("argmax expects a finite vector".into());
+                    }
+                    let mut best = 0;
+                    for i in 1..a.data.len() {
+                        if a.data[i] > a.data[best] {
+                            best = i
+                        }
+                    }
+                    return Ok(Value::Integer(best as i64));
+                }
+                "meanLast" => {
+                    let n = a.last()?;
+                    a.data = a
+                        .data
+                        .chunks_exact(n)
+                        .map(|r| r.iter().sum::<f32>() / n as f32)
+                        .collect();
+                    *a.shape.last_mut().unwrap() = 1
+                }
+                "softmax" => a.softmax()?,
+                "causalMask" => {
+                    a.mask()?;
+                    // A finite sentinel can leak attention when an allowed
+                    // score equals the minimum representable number.
+                    return a.encode();
+                }
+                _ => {
+                    for x in &mut a.data {
+                        let v = *x;
+                        *x = match name {
+                            "gelu" => {
+                                0.5 * v * (1. + libm::erff(v * std::f32::consts::FRAC_1_SQRT_2))
+                            }
+                            "geluNew" => {
+                                0.5 * v * (1. + (0.7978846 * (v + 0.044715 * v * v * v)).tanh())
+                            }
+                            "silu" => v / (1. + (-v).exp()),
+                            "sin" => v.sin(),
+                            "cos" => v.cos(),
+                            "sqrt" => v.sqrt(),
+                            "rsqrt" => v.sqrt().recip(),
+                            _ => return Err(format!("invalid arguments for {name}")),
+                        }
+                    }
+                }
+            }
+            a.output()
+        }
+        _ => Err(format!("invalid arguments for {name}")),
+    }
+}
+impl Engine<'_> {
+    pub(super) fn transformer(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        name: &str,
+        args: &Args,
+    ) -> ebo_modules::Result<Value> {
+        let mut xs = args
+            .positional
+            .iter()
+            .map(|n| self.eval(env, n))
+            .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if name == "fold" {
+            let f = xs.pop().unwrap();
+            let count = integer(&xs[1]).map_err(|e| self.error(env, node, "B002", e))?;
+            if count > 4096 || !matches!(f, Value::Function(..) | Value::Partial(_)) {
+                return Err(self.error(
+                    env,
+                    node,
+                    "B002",
+                    "fold needs a binary function and at most 4096 steps",
+                ));
+            }
+            let mut acc = xs.remove(0);
+            let site = Args {
+                positional: args.positional[..2].to_vec(),
+                named: Default::default(),
+            };
+            for i in 0..count {
+                acc = self.invoke(
+                    env,
+                    node,
+                    f.clone(),
+                    &site,
+                    Some(vec![acc, Value::Integer(i as i64)]),
+                )?
+            }
+            return Ok(acc);
+        }
+        apply(name, &xs).map_err(|e| self.error(env, node, "B002", e))
+    }
+}
+
+// x @ transpose(w, 0, 1) occurs in every Qwen projection. Decode a single
+// contiguous weight row at a time, retaining the same accumulation order.
+fn project(input: &Value, w: &Tensor) -> Result<Value> {
+    let x = Array::read(input)?;
+    let [n, k] = w.shape() else {
+        return Err("expected matrix".into());
+    };
+    size(w.shape())?;
+    let mut shape = x.shape.clone();
+    if shape.len() < 2 || x.last()? != *k {
+        return Err("incompatible projection dimensions".into());
+    }
+    *shape.last_mut().unwrap() = *n;
+    let mut data = vec![0.; size(&shape)?];
+    let bytes = w.bytes();
+    let mut scratch = vec![0f32; *k];
+    let width = w.dtype().bits() / 8;
+    for (col, raw) in bytes.as_slice().chunks_exact(width * k).enumerate() {
+        if width == 4 {
+            for (v, r) in scratch.iter_mut().zip(raw.chunks_exact(4)) {
+                *v = f32::from_le_bytes(r.try_into().unwrap())
+            }
+        } else {
+            for (v, r) in scratch.iter_mut().zip(raw.chunks_exact(2)) {
+                *v = f32::from_le_bytes([0, 0, r[0], r[1]])
+            }
+        }
+        for (row, z) in x.data.chunks_exact(*k).zip(data.chunks_exact_mut(*n)) {
+            z[col] = row
+                .iter()
+                .zip(&scratch)
+                .fold(0.0, |acc, (a, b)| acc + a * b)
+        }
+    }
+    Array { data, shape }.output()
+}
+impl Engine<'_> {
+    pub(super) fn project_transposed(
+        &mut self,
+        env: &Env,
+        site: &Node,
+        left: &Value,
+    ) -> ebo_modules::Result<Option<Value>> {
+        let (head, args) = self.arguments(env, site)?;
+        if head.kind() != ebo_syntax::Kind::Reference
+            || head.text() != "transpose"
+            || env.locals.contains_key("transpose")
+            || self
+                .program
+                .module(self.module_of(env.instance))
+                .locals
+                .contains_key("transpose")
+            || !args.named.is_empty()
+        {
+            return Ok(None);
+        }
+        let [weight, i, j] = args.positional.as_slice() else {
+            return Ok(None);
+        };
+        if i.text() != "0" || j.text() != "1" {
+            return Ok(None);
+        }
+        let w = self.eval(env, weight)?;
+        let result = match &w {
+            Value::Dense(t)
+                if t.shape().len() == 2
+                    && matches!(t.dtype().to_string().as_str(), "Float32" | "BFloat16") =>
+            {
+                project(left, t)
+            }
+            _ => apply("transpose", &[w, Value::Integer(0), Value::Integer(1)])
+                .and_then(|w| arithmetic(&Op::Dot, &[left.clone(), w])),
+        };
+        result
+            .map(Some)
+            .map_err(|e| self.error(env, site, "B002", e))
+    }
+}

@@ -2,12 +2,82 @@
 
 The [GPT-2](../examples/transformers/gpt2.ebo) and
 [Qwen3](../examples/transformers/qwen3.ebo) programs define the forward pass
-from token IDs to vocabulary logits. Both use the same [tensor runner](../tensor_run.py).
-It parses the source with Ebo's Python grammar and evaluates a subset of
-expressions using PyTorch CPU operators. The native CLI can parse these
-programs with `ebo check`. Use the Python runner for execution.
+from token IDs to vocabulary logits. Run either program directly through
+the native Rust CLI. Python is optional for independent comparisons.
 
-## Generate text
+## A decoder in one Ebo file
+
+[Greedy decoding](../examples/transformers/greedy.ebo) contains the
+embeddings, two attention heads, residual blocks, output projection and
+autoregressive loop. Its illustrative weights predict a repeating sequence.
+
+```sh
+cargo build --release --locked
+target/release/ebo run --checked --select generated examples/transformers/greedy.ebo
+```
+
+The output is `[0,1,2,3,0,1,2,3]`. Try changing the initial two token IDs
+or the step count in the final fold. No model download is needed.
+
+## Generate text with local weights
+
+Point GPT and QWEN at local snapshot directories. The commands read only
+the requested program, config.json, tokenizer.json and SafeTensors weights.
+For a sharded checkpoint the host resolves the local weight map in
+model.safetensors.index.json. No Python, model server or network is required.
+
+```sh
+target/release/ebo generate examples/transformers/gpt2.ebo "$GPT" --prompt "The capital of France is" --steps 3
+target/release/ebo generate examples/transformers/qwen3.ebo "$QWEN" --prompt "The capital of France is" --steps 2
+target/release/ebo generate examples/transformers/gpt2.ebo "$GPT" '[464,3139,286,4881,318]' --steps 1 --logits target/prompt.safetensors
+```
+
+JSON input bypasses the tokenizer. The result always includes the full ID
+sequence and the suffix. Text mode also decodes the full sequence, skipping
+special tokens. The optional logits file must be new and contains the
+first forward pass, shaped `[prompt length, vocabulary size]`.
+
+The native checkpoint host binds the numeric config fields, weights namespace
+and token list. It evaluates the program's `logits` and the Ebo expression
+`argmax(logits[length(tokens) - 1])`, appends that ID and repeats up to
+the requested number of steps or EOS. Ties select the first index. The
+context limit comes from max_position_embeddings or n_positions. This host
+accepts a single program with no additional imports. The runtime's
+1,048,576-element gather limit also applies to embedding lookups, which
+limits Qwen3-1.7B to 512 positions per pass. Use `ebo run` for
+ordinary Ebo modules, including direct SafeTensors imports.
+
+### Dense CPU operations
+
+* `@` and `matmul(a,b)` contract the inner dimensions of rank-two or
+  higher matrices, broadcasting leading axes. `addmm(bias,x,w)` adds a
+  broadcast bias. A product with `transpose(w,0,1)` can read FP32 or BF16
+  weight rows directly without materializing the transposed weight matrix.
+* `+`, `-`, `*`, `/` and `^` broadcast trailing axes. The inference host
+  accepts fractional decimal exponents for real scalar powers. Ordinary
+  exact scalar programs retain the integer-exponent rule.
+* `layerNorm(x,scale,bias,epsilon)` uses population variance.
+  `rmsNorm(x,scale,epsilon)` uses the mean square. Both normalize the last
+  axis. `gelu` uses erf, `geluNew` uses the tanh approximation and `silu`
+  computes the sigmoid gate.
+* `rope(x,base,offset)` rotates matching pairs across the two halves of
+  each head. `causalAttention(q,k,v)` accepts matching
+  `[...,heads,tokens,features]` inputs. It scales by the inverse square
+  root of head width, masks future keys and applies stable row softmax.
+  For grouped-query attention the Qwen3 example spells out the same steps
+  with `repeatAxis` for the smaller key and value head sets.
+* Dense operations compute in FP32. Numeric inputs can use Float16,
+  BFloat16, Float32 or Float64. Explicit `float32` converts integer
+  vectors and tensors. Empty feature axes and nonfinite arithmetic outputs fail. The causal mask
+  uses negative infinity above the diagonal before softmax.
+  The reference path recomputes the full prefix. Use short sequences
+  and allow temporary disk space for immutable checkpoint snapshots.
+  There is no KV cache or accelerator backend for these dense operators.
+
+## Python reference runner
+
+The [Python tensor runner](../tensor_run.py) parses the same model source
+with Ebo's Python grammar and executes it using PyTorch CPU operators.
 
 From the Ebo checkout with Python 3.12 and uv, set GPT and QWEN to local
 snapshot directories. Each needs config.json, tokenizer.json and either
@@ -54,6 +124,27 @@ Check the configuration before adapting another checkpoint. The host does
 not infer architectural variants or enforce their context limits.
 
 ## Reproduce the comparisons
+
+To compare the native binary directly with an eager Transformers model,
+use the local snapshot directories above. These commands check every
+prompt logit, each position's top ID and the greedy continuation.
+
+```sh
+cargo test --locked -p ebo-cli --test transformer
+uv run --locked --group parity python -m conformance.compare_native_decoder target/release/ebo examples/transformers/gpt2.ebo "$GPT" --steps 3
+uv run --locked --group parity python -m conformance.compare_native_decoder target/release/ebo examples/transformers/qwen3.ebo "$QWEN" --steps 2
+```
+
+For the five-token prompt `The capital of France is` on the snapshots
+above, the native CLI and eager FP32 reference agreed on the highest
+logit at all five positions for each checkpoint and every continuation ID.
+The largest absolute differences across all prompt logits were 0.000168
+for GPT-2 (251,285 logits) and 0.000052 for Qwen3-1.7B (759,680 logits).
+GPT-2 continued with IDs `[262,3139,286]` and Qwen3 with `[12095,13]`.
+These are short CPU checks. The comparison uses absolute tolerance 0.002
+and relative tolerance 0.0001.
+
+### Python runner checks
 
 ```sh
 uv run --locked --group parity python -m conformance.check_transformers

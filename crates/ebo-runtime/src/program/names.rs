@@ -304,6 +304,11 @@ impl Engine<'_> {
         } else if let Some(id) = binding {
             self.force(env.instance, id)?
         } else if !rdf
+            && env.instance == 0
+            && let Some(input) = self.inputs.get(name)
+        {
+            input.clone()
+        } else if !rdf
             && m.vocabulary("").is_none()
             && let Some(unary) = super::Unary::named(text)
         {

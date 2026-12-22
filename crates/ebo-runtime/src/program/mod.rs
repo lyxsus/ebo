@@ -16,6 +16,7 @@ pub use neural::TrainingCheck;
 pub use numeric::{Dual, Unary};
 mod queries;
 mod tensor;
+mod transformer;
 mod typing;
 
 use crate::{
@@ -314,6 +315,7 @@ pub struct Engine<'p> {
     instances: Vec<ModuleId>,
     cache: HashMap<(Instance, BindingId), Cached>,
     active: Vec<(Instance, BindingId)>,
+    inputs: BTreeMap<String, Value>,
     graph_inputs: HashMap<String, String>,
     graph_scope: usize,
     evidence: Evidence,
@@ -338,6 +340,7 @@ impl<'p> Engine<'p> {
             instances: (0..program.modules().len()).collect(),
             cache: HashMap::new(),
             active: Vec::new(),
+            inputs: BTreeMap::new(),
             graph_inputs: HashMap::new(),
             graph_scope: 0,
             evidence: Evidence::default(),
@@ -395,6 +398,18 @@ impl<'p> Engine<'p> {
 
     /// Force just one root export. Other exports and all top-level queries
     /// stay dormant. This also permits inspecting a grounded part of a cycle.
+    /// A fresh evaluation with explicit numeric model inputs. No implicit
+    /// filesystem or graph access. Inputs never replace lexical bindings.
+    pub fn inference(
+        program: &'p Program,
+        read: &'p mut Reader<'p>,
+        inputs: BTreeMap<String, Value>,
+    ) -> Self {
+        let mut engine = Self::new(program, read);
+        engine.inputs = inputs;
+        engine
+    }
+
     pub fn select(&mut self, path: &str) -> Result<Value> {
         let root = self.program.module(0).parse.root();
         let env = Env::default();

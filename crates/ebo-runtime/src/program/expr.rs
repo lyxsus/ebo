@@ -186,6 +186,13 @@ impl Engine<'_> {
                     }
                     _ => (),
                 }
+                if op.kind() == Kind::At
+                    && matches!(left, Value::Dense(_))
+                    && rhs.kind() == Kind::Call
+                    && let Some(value) = self.project_transposed(env, &rhs, &left)?
+                {
+                    return Ok(value);
+                }
                 let right = if op.kind() == Kind::In {
                     self.domain_arg(env, &rhs)?
                 } else if gate && matches!(left, Value::Residual(_)) {
@@ -224,6 +231,8 @@ impl Engine<'_> {
                         right,
                         Value::Residual(_) | Value::Exact(_) | Value::Fixed(_)
                     )
+                    || (op.kind() == Kind::Minus
+                        && (matches!(left, Value::Dense(_)) || matches!(right, Value::Dense(_))))
                     || super::numeric::floating(&left)
                     || super::numeric::floating(&right)
                     || (matches!(left, Value::Integer(_)) && matches!(right, Value::Integer(_)))

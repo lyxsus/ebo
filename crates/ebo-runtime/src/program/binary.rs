@@ -40,7 +40,7 @@ pub(super) fn literal(text: &str) -> Checked<Bytes> {
         Bytes::from_base64(&s)
     }
 }
-fn integer(v: &Value) -> Checked<usize> {
+pub(super) fn integer(v: &Value) -> Checked<usize> {
     usize::try_from(tensor::natural(v).map_err(|_| "expected a nonnegative integer")?)
         .map_err(|_| "index too large".into())
 }

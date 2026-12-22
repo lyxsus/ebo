@@ -168,6 +168,26 @@ impl Engine<'_> {
     }
 
     pub(super) fn math_op(&self, env: &Env, n: &Node, op: Op, values: &[Value]) -> Result<Value> {
+        if matches!(
+            op,
+            Op::Dot | Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Neg | Op::Pos
+        ) && values.iter().any(|v| matches!(v, Value::Dense(_)))
+        {
+            return super::transformer::arithmetic(&op, values)
+                .map_err(|e| self.error(env, n, "B002", e));
+        }
+        // The explicit floating inference profile accepts fractional powers.
+        if !self.inputs.is_empty()
+            && op == Op::Pow
+            && let [x, Value::Exact(Atom::Decimal(power, _))] = values
+            && !power.is_integer()
+        {
+            return super::transformer::scalar(x)
+                .and_then(|base| {
+                    super::transformer::real((base as f64).powf(power.to_f64().unwrap_or(f64::NAN)))
+                })
+                .map_err(|e| self.error(env, n, "B002", e));
+        }
         if values.iter().any(super::numeric::floating) {
             return super::numeric::arithmetic(&op, values).map_err(|e| self.fault(env, n, e));
         }

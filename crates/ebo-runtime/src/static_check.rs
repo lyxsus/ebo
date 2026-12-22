@@ -311,6 +311,12 @@ impl Checker<'_> {
             }
             Kind::Binary => {
                 let op = operator(n);
+                if matches!(op.kind(), Kind::At | Kind::Minus)
+                    && n.children()
+                        .any(|v| self.kind(m, &v, args) == "DenseTensor")
+                {
+                    return "DenseTensor";
+                }
                 match op.kind() {
                     Kind::Compare | Kind::Implies | Kind::In => "Bool",
                     Kind::Range => "Interval",
@@ -319,6 +325,9 @@ impl Checker<'_> {
                             .children()
                             .map(|p| self.kind(m, &p, args))
                             .collect::<Vec<_>>();
+                        if kinds.contains(&"DenseTensor") {
+                            return "DenseTensor";
+                        }
                         if kinds.iter().all(|k| *k == "Int")
                             && matches!(op.kind(), Kind::Star | Kind::Plus)
                         {
@@ -366,7 +375,13 @@ impl Checker<'_> {
                 match t.text() {
                     "snapshot" | "materialize" | "remove" | "add" | "canonicalize" => "Snapshot",
                     "encode" => "Graph",
-                    "tensor" | "binaryResource" | "reshape" => "DenseTensor",
+                    "argmax" | "length" => "Int",
+                    "cat" => "String",
+                    "arange" | "chunk" => "List",
+                    "matmul" | "gelu" | "geluNew" | "silu" | "layerNorm" | "rmsNorm"
+                    | "causalAttention" | "rope" | "causalMask" | "softmax" | "float32"
+                    | "addmm" | "concatLast" | "repeatAxis" | "meanLast" | "sin" | "cos"
+                    | "rsqrt" | "tensor" | "binaryResource" | "reshape" => "DenseTensor",
                     "base64" | "hex" | "tensorBytes" => "Bytes",
                     "toHex" | "toBase64" | "dtype" => "String",
                     "shapeOf" => "List",
@@ -503,7 +518,13 @@ impl Checker<'_> {
             }
             if n.kind() == Kind::Binary && operator(&n).kind() == Kind::Plus {
                 for child in n.children() {
-                    self.require(owner, &child, args, "+", &["Int", "Rational", "Float"]);
+                    self.require(
+                        owner,
+                        &child,
+                        args,
+                        "+",
+                        &["Int", "Rational", "Float", "Decimal", "DenseTensor"],
+                    );
                 }
             }
             if n.kind() != Kind::Call || n.first_child().unwrap().kind() != Kind::Reference {
@@ -949,7 +970,13 @@ impl Checker<'_> {
             "uniform" | "sum" | "mean" => &[&["List"]],
             "expectation" => &[&["Distribution"]],
             "gather" => &[&["List", "DenseTensor", "Bytes"], &["List", "DenseTensor"]],
-            "tensorBytes" | "shapeOf" | "dtype" | "reshape" => &[&["DenseTensor"]],
+            "gelu" | "geluNew" | "silu" | "argmax" | "meanLast" | "softmax" | "causalMask"
+            | "rope" | "rsqrt" | "cos" | "sin" | "chunk" | "repeatAxis" | "tensorBytes"
+            | "shapeOf" | "dtype" | "reshape" => &[&["DenseTensor"]],
+            "matmul" | "concatLast" | "rmsNorm" => &[&["DenseTensor"], &["DenseTensor"]],
+            "layerNorm" | "addmm" | "causalAttention" => {
+                &[&["DenseTensor"], &["DenseTensor"], &["DenseTensor"]]
+            }
             "byteLength" | "slice" | "toList" => &[&["DenseTensor", "Bytes"]],
             "base64" | "hex" | "tensor" => &[&["String"]],
             "toHex" | "toBase64" => &[&["Bytes"]],

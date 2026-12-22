@@ -37,7 +37,8 @@ pub(crate) fn builtin_signature(
         "concat" => (positional, &[]),
         "why" | "whyNot" => (1, &[]),
         _ => {
-            return super::binary::signature(name, positional)
+            return super::transformer::signature(name, positional)
+                .or_else(|| super::binary::signature(name, positional))
                 .or_else(|| super::logic::signature(name))
                 .or_else(|| super::discovery::signature(name))
                 .or_else(|| super::cards::signature(name))
@@ -49,7 +50,7 @@ pub(crate) fn builtin_signature(
 }
 
 impl Engine<'_> {
-    fn arguments(&self, env: &Env, node: &Node) -> Result<(Node, Args)> {
+    pub(super) fn arguments(&self, env: &Env, node: &Node) -> Result<(Node, Args)> {
         let mut children = node.children();
         let head = children.next().unwrap();
         let mut args = Args {
@@ -302,6 +303,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if super::transformer::signature(name, args.positional.len()).is_some() {
+            return self.transformer(env, node, name, args);
+        }
         if super::binary::signature(name, args.positional.len()).is_some() {
             return self.binary_builtin(env, node, name, args);
         }

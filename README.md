@@ -40,7 +40,7 @@ semicolons separate properties and a period ends the statement.
 
 [Binary values and native tensors](docs/binary.md) · Typed packed buffers, tensor views and SafeTensors imports
 
-[Transformer inference](docs/transformers.md) · GPT-2 and Qwen3 programs with local checkpoints and a Python tensor backend
+[Transformer inference](docs/transformers.md) · Native CPU inference, local GPT-2 and Qwen3 checkpoints and an independent Python runner
 
 [Executable skill packages](docs/skills.md) · Portable Ebo programs, content-addressed resources and independent replay
 
