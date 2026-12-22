@@ -12,7 +12,7 @@ SWEEP=1 node browser.mjs
 python3 -m http.server 8080 --directory dist
 ```
 
-The release build compiles the local language crates in an isolated Cargo workspace. It reuses the CLI result renderer, bundles CodeMirror and the WASI shim, copies licensed fonts and renders the guides. Build inputs include docs, the repository README, example index, labs, Ebo and Turtle samples and CPU fixtures. The public site needs only static files.
+The release build compiles the local language crates in an isolated Cargo workspace. It reuses the CLI result renderer, bundles CodeMirror and the WASI shim, copies licensed fonts and renders the guides. Build inputs include docs, example index, labs, Ebo and Turtle samples and CPU fixtures. The public site needs only static files.
 
 ## Browsing Playground examples
 

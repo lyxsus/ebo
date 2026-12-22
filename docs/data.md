@@ -163,5 +163,5 @@ require exponential search. The fast path used for regenerated Ebo avoids it.
 The CLI uses exit status 0 on success, 1 for invalid data, refused exports
 and formatting differences, and 2 for usage, I/O and internal verification
 errors. Standard RDF formats are export targets here. The separate
-[M1 evaluator](../README.md#what-runs-in-m1) still reads a local Turtle
+[M1 evaluator](language.md#local-query-scope) still reads a local Turtle
 graph with IRI terms.

@@ -87,7 +87,7 @@ export const shelves = {
   },
 }
 export const notes = {
-  overview: 'README.md',
+  overview: 'docs/language.md',
   examples: 'examples/README.md',
 }
 // For every chapter, the primary next turn is a deliberate choice. End
