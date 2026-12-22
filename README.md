@@ -84,6 +84,51 @@ semicolons separate properties and a period ends the statement.
 - [M29 · Training and checkpointed optimizers](docs/training.md) · Train parameter trees with stable categorical loss, SGD or AdamW and deterministic restart.
 - [M30 · LoRA and quantized training](docs/adapters.md) · Train low-rank adapters over frozen dense or packed weights and train floating shadows with explicit surrogate gradients.
 
+## Native applications
+
+Current limits for each entry are listed [with the implementation status](ROADMAP.md#native-applications).
+
+- [M31 · Affine four-bit weights](docs/affine.md) · Run and differentiate packed weights in groups of 32 or 64 on CPU and Metal.
+- [M32 · Sharded models](docs/affine.md#m32--local-sharded-models) · Link local SafeTensors shards as one verified namespace.
+- [M33 · Branching investigation](integration/investigation/README.md) · Fork KV and recurrent state across a tree and compare with recomputation.
+- [M34 · Larger activations](integration/investigation/README.md#m34--larger-activations) · Opt into larger arrays and rectangular causal attention.
+- [M35 · Activation replay](docs/higher.md#m35--activation-replay) · Recompute a layer during differentiation instead of keeping its tape.
+- [M36 · Local evidence selection](integration/investigation/README.md#m36--local-evidence-selection) · Read local documents, tokenize chat prompts and score passages.
+- [M37 · Checked calls and closed alternatives](website/guides/syntax.md#closed-alternatives) · Validate variants, scalar type arguments and direct tail calls.
+- [M38 · Source libraries and data formats](website/guides/std.md#a-source-library-for-small-collections) · Use text, regex, path, CSV and JSON functions with embedded Ebo modules.
+- [M39 · Ordered streams and scoped readers](website/guides/execution.md#ordered-streams-and-explicit-replies) · Process JSON lines on bounded workers and inspect effects.
+- [M40 · Register plans and bytecode](website/guides/architecture.md#execute-expression-bytecode) · Trace and profile expressions against the evaluator.
+- [M41 · Durable local state](website/guides/live.md#local-transactional-inventory) · Commit transactions, subscribe to revisions, serve on loopback and call Ebo from C.
+- [M42 · Developer tools](website/guides/cli.md#from-an-empty-directory-to-tested-code) · Scaffold, test, debug, benchmark and bundle a program.
+- [M43 · Records, maps and patches](website/guides/patterns.md#comprehensions-and-persistent-maps) · Group answers, update persistent maps and reverse graph changes.
+- [M44 · Type inference and refinements](website/guides/functions.md#inspect-polymorphic-functions-and-validate-recursive-data) · Infer types for pure functions and check recursive data.
+- [M45 · Maintained results](website/guides/live.md#maintain-keyed-computations) · Turn watched counts into RDF and recompute only the keys that changed.
+- [M46 · Granted observations and replay](website/guides/execution.md#replay-a-feed-without-credentials) · Grant HTTP, clock and process requests, then replay them offline.
+- [M47 · Keyed contraction on devices](website/guides/accelerator.md#contract-two-rdf-relations-on-a-device) · Compare Metal, XLA and WebGPU counts with an exact CPU plan.
+- [M48 · Releases and local publication](integration/board/README.md) · Test, package and publish an RDF project and run it natively or on WASI.
+
+## RDF resources and finite discovery
+
+Current limits for each entry are listed [with the implementation status](ROADMAP.md#rdf-resources-and-finite-discovery).
+
+- [M49 · Versioned RDF database](website/guides/execution.md#versioned-rdf-database) · Commit, patch, query and restore quad snapshots.
+- [M50 · SPARQL on a pinned revision](website/guides/execution.md#query-a-pinned-rdf-snapshot) · Translate patterns, import RDF, update by revision and serve on loopback.
+- [M51 · Typed providers](website/guides/execution.md#read-a-catalog-through-typed-providers) · Read files, datasets, streams and web pages through grants and replay the receipts.
+- [M52 · Durable processes](website/guides/execution.md#resume-a-loan-review) · Schedule, branch and resume journaled programs with typed replies.
+- [M53 · Observation plans](website/guides/execution.md#discover-an-adaptive-rdf-observation-plan) · Find the cheapest questions for a finite Boolean decision.
+- [M54 · Finite controllers](website/guides/execution.md#synthesize-a-finite-rdf-controller) · Synthesize a controller from complete tables or reset probes.
+
+## General applications and execution
+
+Current limits for each entry are listed [with the implementation status](ROADMAP.md#general-applications-and-execution).
+
+- [M55 · Mutual tail calls and list algorithms](website/guides/functions.md#compute-shortest-paths) · Reuse frames between functions and group or sort small lists in Ebo.
+- [M56 · Decisions on a dataset](website/guides/execution.md#commit-an-ebo-decision-against-an-rdf-revision) · Let an Ebo function propose a delta that the host checks and commits.
+- [M57 · Revision history in parallel](website/guides/execution.md#watch-a-bounded-rdf-history-in-parallel) · Evaluate a fixed range of revisions with ordered output.
+- [M58 · Reused bytecode](website/guides/execution.md#reuse-bytecode-across-snapshots) · Keep compiled blocks across revisions and check every result.
+- [M59 · Device contractions in functions](website/guides/execution.md#compose-accelerated-joins-inside-a-function) · Send eligible matrix products to a device and check each result on CPU.
+- [M60 · Local warehouse service](website/guides/execution.md#serve-a-local-inventory-application) · Serve Ebo handlers on loopback with revision checks and durable receipts.
+
 ## Try Ebo
 
 Use stable Rust from the repository root. The binary is called `ebo`.
