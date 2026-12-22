@@ -20,3 +20,41 @@ fn forks_match_independent_attention_and_recurrence() {
     assert_eq!(v[1]["answer"], serde_json::json!([11, 2.0]));
     assert_eq!(v[2]["answer"], serde_json::json!([14, 3.0]));
 }
+#[test]
+fn rectangular_suffix_and_explicit_budget() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integration/investigation");
+    let cli = || Command::new(env!("CARGO_BIN_EXE_ebo"));
+    let output = cli()
+        .current_dir(dir)
+        .args(["run", "--json", "--select", "answer", "window.ebo"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(v["values"]["answer"], serde_json::json!([[[2.], [2.5]]]));
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("big.ebo");
+    std::fs::write(
+        &path,
+        "x=repeatAxis(Float32[2],1048577,0). answer=mean(square(x)).",
+    )
+    .unwrap();
+    for (args, ok) in [(vec![], false), (vec!["--tensor-cells", "1048577"], true)] {
+        let r = cli()
+            .args(args)
+            .args(["run", "--select", "answer"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(
+            r.status.success(),
+            ok,
+            "{}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+    }
+}

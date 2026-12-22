@@ -321,16 +321,25 @@ fn norm(mut a: Array, w: Array, b: Option<Array>, eps: f32) -> Result<Value> {
 }
 
 fn attention(q: Array, k: Array, v: Array, metal: bool) -> Result<Value> {
-    if q.shape.len() < 3 || q.shape != k.shape || k.shape != v.shape {
+    let rank = q.shape.len();
+    if rank < 3
+        || k.shape.len() != rank
+        || q.shape[..rank - 2] != k.shape[..rank - 2]
+        || q.shape[rank - 1] != k.shape[rank - 1]
+        || q.shape[rank - 2] > k.shape[rank - 2]
+        || k.shape != v.shape
+    {
         return Err("expected matching [..., heads, tokens, features] tensors".into());
     }
-    let rank = q.shape.len();
     let scale = (q.last()? as f32).sqrt().recip();
     let mut scores = matmul(&q, &k.transpose(rank - 2, rank - 1)?, metal)?;
     for x in &mut scores.data {
         *x *= scale
     }
-    scores.mask()?;
+    let (rows, cols) = (q.shape[rank - 2], scores.shape[rank - 1]);
+    for (i, row) in scores.data.chunks_exact_mut(cols).enumerate() {
+        row[cols - rows + i % rows + 1..].fill(f32::NEG_INFINITY);
+    }
     scores.softmax()?;
     matmul(&scores, &v, metal)?.output()
 }
@@ -447,7 +456,7 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
             let a = integer(axis)?;
             let k = integer(count)?;
             let n = *t.shape().get(a).ok_or("repeat axis outside rank")?;
-            if k == 0 || n > super::neural::LIMIT / k || t.len() > MAX / k {
+            if k == 0 || n > super::tensor_cells() / k || t.len() > MAX / k {
                 return Err("invalid or oversized axis repeat".into());
             }
             t.gather(a, &(0..n * k).map(|i| i / k).collect::<Vec<_>>())

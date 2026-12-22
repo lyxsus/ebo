@@ -3,7 +3,6 @@
 use super::{
     Value,
     labeled::{self, Axes},
-    neural::LIMIT,
     tensor,
 };
 use crate::{
@@ -32,7 +31,9 @@ impl Layout {
         {
             return Err("invalid tensor axes or rank".into());
         }
-        if elements(&shape)? > LIMIT || shape.iter().any(|&d| d > LIMIT) {
+        if elements(&shape)? > super::tensor_cells()
+            || shape.iter().any(|&d| d > super::tensor_cells())
+        {
             return Err("numerical element budget exceeded".into());
         }
         Ok(Self { shape, axes, p })

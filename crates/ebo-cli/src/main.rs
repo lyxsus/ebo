@@ -47,7 +47,19 @@ fn diagnostic(path: &str, analysis: &Analysis, d: &Diagnostic) -> String {
 
 fn run() -> Result<bool, String> {
     let mut args = env::args().skip(1);
-    let command = args.next().ok_or(USAGE)?;
+    let mut command = args.next().ok_or(USAGE)?;
+    if command == "--tensor-cells" {
+        let n = args
+            .next()
+            .ok_or(USAGE)?
+            .parse()
+            .map_err(|_| "invalid tensor budget")?;
+        command = args.next().ok_or(USAGE)?;
+        if command != "run" && command != "branch" {
+            return Err("--tensor-cells supports run and branch".into());
+        }
+        ebo_runtime::program::set_tensor_cells(n)?;
+    }
     match command.as_str() {
         "lsp" if args.next().is_none() => {
             return ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string());

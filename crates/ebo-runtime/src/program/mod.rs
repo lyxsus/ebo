@@ -2,6 +2,18 @@
 //! lexical environments and graph revisions. Only the entry has observations.
 pub mod ad;
 mod array;
+thread_local! {static CELLS:std::cell::Cell<usize>=const{std::cell::Cell::new(1<<20)};}
+/// Configure dense numerical storage on this evaluator thread only.
+pub fn set_tensor_cells(n: usize) -> std::result::Result<(), String> {
+    if !(1..=16_777_216).contains(&n) {
+        return Err("tensor cell budget must be 1..16777216".into());
+    }
+    CELLS.set(n);
+    Ok(())
+}
+fn tensor_cells() -> usize {
+    CELLS.get()
+}
 pub(crate) mod binary;
 mod calls;
 mod capabilities;

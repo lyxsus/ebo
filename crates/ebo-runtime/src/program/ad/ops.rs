@@ -4,7 +4,6 @@ use super::{
         Value,
         array::{Array, Layout, Result},
         binary, labeled,
-        neural::LIMIT,
     },
     graph::{Unary, Var},
     operands, tracked,
@@ -297,7 +296,7 @@ pub(in crate::program) fn apply(name: &str, xs: &[Value]) -> Result<Value> {
             let axis = binary::integer(&xs[2])?;
             let n = *l.shape.get(axis).ok_or("axis out of bounds")?;
             let k = binary::integer(&xs[1])?;
-            if k == 0 || n > LIMIT / k {
+            if k == 0 || n > super::super::tensor_cells() / k {
                 return Err("invalid repeat count".into());
             }
             x.gather(axis, &(0..n * k).map(|i| i / k).collect::<Vec<_>>(), false)?

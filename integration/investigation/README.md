@@ -14,3 +14,14 @@ takes ownership. Every path must preserve the same attention layer ordering.
 No cache crosses invocations, weight changes or authority boundaries.
 The host accepts up to 4096 steps and 4096 tokens per step. Memory depends
 on the live frontier and prefix lengths. Schedule depth first when feasible.
+
+## M34 · Larger activations
+
+`ebo run --select answer integration/investigation/window.ebo` applies two
+suffix queries to four keys. The first sees three values, the last four.
+Keys and values share a shape, and queries end at the last key position.
+
+Use `ebo --tensor-cells 4194304 run FILE` to opt into larger numerical
+arrays. The same prefix works with branch. The default is 1048576 and
+the maximum is 16777216 per numerical array. The aggregate AD tape,
+matrix work, sequence and serialization budgets remain separate.

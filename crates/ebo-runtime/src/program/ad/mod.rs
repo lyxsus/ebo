@@ -203,7 +203,7 @@ impl Trace {
         let m: usize = self.ys.iter().map(|x| x.layout().len()).sum();
         let n: usize = self.xs.iter().map(|x| x.layout().len()).sum();
         if m > 1024
-            || m.saturating_mul(n) > super::neural::LIMIT
+            || m.saturating_mul(n) > super::tensor_cells()
             || self.ys.len().saturating_mul(self.xs.len()) > 4096
         {
             return Err("Jacobian materialization budget exceeded. Use jvp, vjp or hvp".into());

@@ -98,7 +98,7 @@ impl Rows {
             } => {
                 let mut shape = data.shape().to_vec();
                 shape[0] = r.len();
-                if ebo_binary::elements(&shape)? > super::super::neural::LIMIT {
+                if ebo_binary::elements(&shape)? > super::super::tensor_cells() {
                     return Err(
                         "batchMean chunk exceeds the tensor budget. Reduce chunkSize".into(),
                     );
