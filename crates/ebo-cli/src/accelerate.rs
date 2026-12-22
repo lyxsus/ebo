@@ -1,8 +1,9 @@
 //! The external XLA process receives numeric buffers only, never RDF terms.
 use crate::app::{Result, link};
+use crate::contract::{Session, dense};
 use ebo_runtime::{
     program::{Value, offline_call},
-    tensor::{Algebra, Permission, Relation},
+    tensor::{Algebra, Permission},
 };
 use serde_json::json;
 use std::{
@@ -15,14 +16,6 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn dense(r: &Relation) -> Vec<u32> {
-    let (m, n) = r.dimensions();
-    let mut out = vec![0; m * n];
-    for (&(i, j), &v) in r.entries() {
-        out[i * n + j] = v as u32
-    }
-    out
-}
 #[derive(serde::Deserialize)]
 struct Output {
     values: Vec<u32>,
@@ -311,125 +304,34 @@ impl Worker {
     }
 }
 pub fn compute(args: Vec<String>) -> Result<bool> {
-    use std::{cell::Cell, rc::Rc};
     let [file, f, input, device] = args.as_slice() else {
         return Err("compute FILE FUNCTION JSON_ARGS DEVICE".into());
     };
     let p = link(file)?;
-    let mut vm = ebo_runtime::program::vm::Prepared::new(&p);
-    let target = device.clone();
-    let count = Rc::new(Cell::new(0usize));
-    let runs = count.clone();
-    let mut session = ebo_runtime::tensor::DeviceSession::default();
-    let mut worker = None;
-    let tiles = Rc::new(Cell::new(0usize));
-    let launches = tiles.clone();
-    vm.install_contract(Box::new(move |a, b, expected| {
-        let (m, k) = a.dimensions();
-        let n = b.dimensions().1;
-        if a.columns() != Some(b.rows())
-            || b.columns().is_none()
-            || [m, k, n].contains(&0)
-            || m.saturating_mul(k).saturating_mul(n) > 1 << 27
-            || [m * k, k * n, m * n].iter().any(|&v| v > 1 << 22)
-            || a.entries()
-                .values()
-                .chain(b.entries().values())
-                .any(|&x| x != 1)
-        {
-            return Err("expected aligned binary matrices within device budget".into());
-        }
-        let left = dense(a);
-        let right = dense(b);
-        let mut data = vec![0; m * n];
-        for i in (0..m).step_by(256) {
-            let rows = (m - i).min(256);
-            for j in (0..n).step_by(256) {
-                let cols = (n - j).min(256);
-                for h in (0..k).step_by(256) {
-                    let depth = (k - h).min(256);
-                    let block = |v: &[u32],
-                                 stride: usize,
-                                 x: usize,
-                                 y: usize,
-                                 height: usize,
-                                 width: usize|
-                     -> Vec<u32> {
-                        (x..x + height)
-                            .flat_map(|r| v[r * stride + y..r * stride + y + width].iter().copied())
-                            .collect()
-                    };
-                    let l = block(&left, k, i, h, rows, depth);
-                    let r = block(&right, n, h, j, depth, cols);
-                    let partial = match target.as_str() {
-                        "metal" => session.metal_counts(&l, &r, depth)?,
-                        "cuda" | "tpu" | "xla-cpu" => {
-                            if worker.is_none() {
-                                worker = Some(Worker::start(&target)?)
-                            }
-                            worker
-                                .as_mut()
-                                .unwrap()
-                                .product([rows, depth, cols], &l, &r)?
-                        }
-                        _ => checked_counts(&target, &l, &r, depth)?,
-                    };
-                    if partial.len() != rows * cols {
-                        return Err("invalid tile".into());
+    let mut session = if device == "metal" {
+        Session::metal(&p, || {})
+    } else {
+        let target = device.clone();
+        let mut worker = None;
+        Session::new(&p, device, move |shape, left, right| {
+            match target.as_str() {
+                "cuda" | "tpu" | "xla-cpu" => {
+                    if worker.is_none() {
+                        worker = Some(Worker::start(&target)?);
                     }
-                    launches.set(launches.get() + 1);
-                    for (index, v) in partial.into_iter().enumerate() {
-                        if v > depth as u32 {
-                            return Err("invalid partial count".into());
-                        }
-                        data[(i + index / cols) * n + j + index % cols] += v;
-                    }
+                    worker.as_mut().unwrap().product(shape, left, right)
                 }
+                _ => checked_counts(&target, left, right, shape[1]),
             }
-        }
-        if data.len() != m * n {
-            return Err("invalid device result shape".into());
-        }
-        runs.set(runs.get() + 1);
-        let alg = expected.algebra();
-        let cells = data
-            .into_iter()
-            .enumerate()
-            .filter(|(_, v)| *v != 0)
-            .map(|(i, v)| {
-                (
-                    (i / n, i % n),
-                    if alg == Algebra::Boolean {
-                        1
-                    } else {
-                        u64::from(v)
-                    },
-                )
-            });
-        Relation::new(
-            expected.rows().clone(),
-            expected.columns().cloned(),
-            alg,
-            cells,
-        )
-        .map_err(|e| e.message)
-    }));
+        })
+    };
     let mut evaluate = |input: &str| -> Result<()> {
-        count.set(0);
-        tiles.set(0);
         let args: Vec<serde_json::Value> = serde_json::from_str(input).map_err(err)?;
         let args = args
             .into_iter()
             .map(crate::app::decode)
             .collect::<Result<Vec<_>>>()?;
-        let (value, blocks) = vm.call(f, args).map_err(err)?;
-        if count.get() == 0 {
-            return Err("no eligible contractions ran".into());
-        }
-        println!(
-            "{}",
-            json!({"value":crate::app::encode(value)?,"device":device,"tiles":tiles.get(),"contractions":count.get(),"blocks":blocks})
-        );
+        println!("{}", session.call(f, args)?);
         std::io::stdout().flush().map_err(err)
     };
     if input == "-" {

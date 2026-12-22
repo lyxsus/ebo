@@ -20,12 +20,12 @@ impl Server {
         Self::mode(connections, false)
     }
     fn mode(connections: usize, asynchronous: bool) -> Self {
+        Self::flags(connections, if asynchronous { &["--async"] } else { &[] })
+    }
+
+    fn flags(connections: usize, flags: &[&str]) -> Self {
         let mut child = Command::new(BIN)
-            .args(if asynchronous {
-                vec!["--async"]
-            } else {
-                vec![]
-            })
+            .args(flags)
             .arg("0")
             .arg(connections.to_string())
             .stdout(Stdio::piped())
@@ -246,5 +246,78 @@ fn recycle_bounded_slots_with_delayed_readers() {
     for reader in readers {
         assert_eq!(read_to_close(reader), HELLO)
     }
+    server.finished();
+}
+
+#[test]
+fn compute_routes_require_explicit_async_grant() {
+    let out = Command::new(BIN)
+        .args(["--metal", "0", "1"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("usage: ebo-http"));
+    for asynchronous in [false, true] {
+        let server = Server::mode(1, asynchronous);
+        assert!(
+            server
+                .response(b"GET /depot/a HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .starts_with(b"HTTP/1.1 404 ")
+        );
+        server.finished();
+    }
+    let server = Server::flags(2, &["--async", "--metal"]);
+    let rejected = server.response(b"GET /depot/bad HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    assert!(rejected.starts_with(b"HTTP/1.1 400 "));
+    assert!(rejected.ends_with(br#"{"error":"unknown depot"}"#));
+    assert_eq!(
+        server.response(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+        HEALTH
+    );
+    server.finished();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires real Metal hardware and loopback TCP"]
+fn metal_http_binary_matches_direct_rdf() {
+    let server = Server::flags(3, &["--async", "--metal"]);
+    let mut a_length = 0;
+    for depot in ["a", "b"] {
+        let mut stream = server.connect();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        stream
+            .write_all(format!("GET /depot/{depot} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+            .unwrap();
+        let wire = String::from_utf8(read_to_close(stream)).unwrap();
+        let (header, body) = wire.split_once("\r\n\r\n").unwrap();
+        assert!(
+            header.starts_with("HTTP/1.1 200 OK\r\nContent-Type: application/json"),
+            "{wire}"
+        );
+        if depot == "a" {
+            a_length = body.len();
+        }
+        let input = serde_json::json!([depot]).to_string();
+        let result = Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .args(["apply", "integration/http/depot.ebo", "reference", &input])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        let reference: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        eprintln!("{body}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(body).unwrap(),
+            serde_json::json!({"checked":true,"contractions":2,"device":"metal","result":reference,"tiles":2})
+        );
+    }
+    let head = server.response(b"HEAD /depot/a HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    let header = std::str::from_utf8(&head).unwrap();
+    assert!(header.starts_with("HTTP/1.1 200 "));
+    assert!(header.contains(&format!("Content-Length: {a_length}\r\n")));
+    assert!(header.ends_with("\r\n\r\n"));
     server.finished();
 }

@@ -17,7 +17,7 @@ reject(status) = response(status, "", concat(status, "\n")).
 bad() = reject("400 Bad Request").
 tooLarge() = reject("431 Request Header Fields Too Large").
 
-encode(reply, head) = {
+encodeAs(reply, head, mime) = {
     body = utf8(reply::body).
     size = std::json::toJson(byteLength(body)).
     headers = utf8(
@@ -25,7 +25,9 @@ encode(reply, head) = {
             "HTTP/1.1 ",
             reply::status,
             crlf,
-            "Content-Type: text/plain; charset=utf-8",
+            "Content-Type: ",
+            mime,
+            "; charset=utf-8",
             crlf,
             "Content-Length: ",
             size,
@@ -37,6 +39,14 @@ encode(reply, head) = {
     ).
     (op: "write_close", value: if(head, headers, concat(headers, body)))
 }.
+
+encode(reply, head) = encodeAs(reply, head, "text/plain").
+pub jsonReply(status, value, head) = encodeAs(
+    response(status, "", std::json::toJson(value)),
+    head,
+    "application/json"
+).
+pub defaultReply(path, head) = encode(route(path), head).
 
 route(path) = if(
     path == "/",
@@ -54,7 +64,7 @@ dispatch(line) = {
         matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+ /[A-Za-z0-9/._~-]* HTTP/1[.]1$"),
         if(
             matchesRegex(parts[0], "^(GET|HEAD)$"),
-            route(parts[1]),
+            (op: "route", path: parts[1], head: parts[0] == "HEAD"),
             response("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "405 Method Not Allowed\n")
         ),
         bad()
@@ -152,7 +162,7 @@ advance(buffer, event, chunk) = if(
 ).
 
 # Suppress the entity on HEAD even if the rest of the message is malformed.
-pub step(buffer, event, chunk) = {
+pub receive(buffer, event, chunk) = {
     next = advance(buffer, event, chunk).
     prefix = toHex(utf8("HEAD ")).
     if(
@@ -163,6 +173,11 @@ pub step(buffer, event, chunk) = {
         ),
         next
     )
+}.
+
+pub step(buffer, event, chunk) = {
+    action = receive(buffer, event, chunk).
+    if(action::op == "route", defaultReply(action::path, action::head), action)
 }.
 
 pub test_fragments() = {

@@ -1,0 +1,50 @@
+# Each needs edge represents one requested item on an order.
+...std::prelude.
+...std::tensor::prelude.
+...std::rdf::prelude.
+:: = <urn:warehouse:>.
+
+orders = graph {
+    o1 { depot a; needs kit, cable }.
+    o2 { depot a; needs kit }.
+    o3 { depot b; needs cable }.
+}.
+
+# Only known keys select an IRI. Never evaluate a path as Ebo or mint a new IRI.
+pub valid(key: String) = if(key == "a", true, key == "b").
+site(key) = require(valid(key), if(key == "a", ::a, ::b), message: "unknown depot").
+
+# Select one row before dispatch. Both contractions join on the order ID.
+pub answer(key: String) = {
+    selected = site(key).
+    data = snapshot(orders).
+    ids = [::o1, ::o2, ::o3].
+    fromSite = transpose(incidence(data, ::depot, ids, [selected])).
+    lines = incidence(data, ::needs, ids, [::kit, ::cable]).
+    quantity = contract(fromSite, lines, Natural).
+    presentKinds = contract(fromSite, lines, Boolean).
+    (
+        depot: key,
+        items: rowSums(quantity)[0],
+        kinds: rowSums(asNat(presentKinds))[0]
+    )
+}.
+
+# Independent RDF join. Projecting away the order counts distinct products.
+pub reference(key: String) = {
+    selected = site(key).
+    data = snapshot(orders).
+    rows = pattern(?order, ?item) {
+        ?order depot $selected.
+        ?order needs ?item.
+    }.
+    items = length(std::collections::rowRecords(match(data, rows))).
+    kinds = length(std::collections::rowRecords(match(data, project(rows, ?item)))).
+    (depot: key, items: items, kinds: kinds)
+}.
+
+pub test_two_kits() = answer("a") == (depot: "a", items: 3, kinds: 2).
+pub test_one_cable() = answer("b") == (depot: "b", items: 1, kinds: 1).
+pub test_agreement() = [answer("a"), answer("b")] == [reference("a"), reference("b")].
+pub test_invalid() = valid("c") == false.
+pub test_json() = std::json::parseJson(std::json::toJson(answer("a"))) == reference("a").

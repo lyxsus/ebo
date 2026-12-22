@@ -8,7 +8,7 @@ Start with the [Quickstart](quickstart.html) for file I/O and an authenticated r
 cargo run --locked -p ebo-cli --bin ebo-http -- --async 8080 32
 ```
 
-Put `--async` before the port. This accepts 32 connections in total, with at most 16 active at once. Omit the flag to serve one at a time. See [concurrent connections](http-server.html#serve-connections-concurrently) for the limits.
+Put `--async` before the port. This accepts 32 connections in total, with at most 16 active at once. Omit the flag to serve one at a time. See [concurrent connections](http-server.html#serve-connections-concurrently) for the limits. On a Metal-capable Mac, [serve RDF counts with Metal](http-server.html#serve-rdf-counts-with-metal) by adding `--metal` after `--async`.
 
 ## Read a source file
 

@@ -8,8 +8,8 @@ reply, or a close action. Ebo frames requests, validates headers, routes
 paths and writes the status line, headers and UTF-8 body. Content-Length
 counts encoded bytes, including the trailing newline when present.
 
-The [ebo-http executable](../crates/ebo-cli/src/bin/ebo-http.rs) embeds this
-one source at build time. It evaluates the actions offline and supplies TCP
+By default the [ebo-http executable](../crates/ebo-cli/src/bin/ebo-http.rs) runs this
+embedded source. It evaluates the actions offline and supplies TCP
 accept, read, write and close. It grants no source imports, file access or
 outbound connections to the program. This route does not use tiny_http.
 Rebuild after editing the Ebo source.
@@ -51,13 +51,65 @@ cargo test --locked -p ebo-cli --test http_transport stalled_peer_cannot_block_l
 
 Both modes use the same Ebo `start` and `step` functions. Each client keeps its own buffer and write offset. The reactor polls nonblocking sockets on one thread, reading at most 4,096 bytes or writing at most 1,024 bytes per client per turn. It pauses for one millisecond between passes. A blocked socket yields to the next client. CPU-heavy Ebo evaluation still occupies the thread.
 
+## Serve RDF counts with Metal
+
+On a Metal-capable Mac, add `--metal` to the async server to run a
+[warehouse example](../integration/http/README.md). Stop any previous server on port 8080 first. The server accepts three connections in total. Depot A has two orders. One requests a kit and a cable,
+the other a kit. Counting orders per product and counting distinct products
+answer different questions.
+
+```sh
+cargo run --locked -p ebo-cli --bin ebo-http -- --async --metal 8080 3
+```
+
+Wait for the address, then use a second terminal.
+
+```sh
+curl --noproxy '*' -i http://127.0.0.1:8080/depot/a
+curl --noproxy '*' -i http://127.0.0.1:8080/depot/b
+curl --noproxy '*' -i http://127.0.0.1:8080/health
+```
+
+The first response contains this JSON.
+
+```json
+{"checked":true,"contractions":2,"device":"metal","result":{"depot":"a","items":3,"kinds":2},"tiles":2}
+```
+
+Ebo checks the depot key and builds keyed matrices from RDF on the CPU.
+Two Metal contractions join on order identity. Natural counts give two
+kits and one cable. Boolean membership counts each product once. Ebo sums
+the rows on the CPU and verifies the answer with a separate RDF pattern
+before encoding JSON. Depot B has one cable and returns one for both counts.
+Only the embedded modules are available to this application.
+
+One worker retains the device session. A busy worker or device failure
+returns 503. An unknown key such as `/depot/c` returns 400 before submission.
+The 15-second deadline includes cold startup. A 504 discards the reply.
+The worker remains occupied until the job finishes. A disagreement with the
+independent RDF query returns 500. This route requires real Metal and has no CPU fallback. The CPU reference checks each GPU contraction.
+
+Compare both paths and run the real socket checks on a Mac with Metal.
+
+```sh
+cargo run --locked -p ebo-cli --bin ebo -- apply integration/http/depot.ebo reference '["a"]'
+cargo run --locked -p ebo-cli --bin ebo -- compute integration/http/depot.ebo answer '["a"]' metal
+cargo test --locked -p ebo-cli --bin ebo-http --test http_transport metal -- --ignored --nocapture --test-threads=1
+```
+
+A test-only gate pauses the worker after the first real Metal tile. The
+test waits for `/health` to return 200 before releasing the second contraction.
+This shows that the reactor can serve another client while a job is pending.
+It does not establish simultaneous execution of GPU kernels. The shipping
+binary has no gate.
+
 ## Limits
 
 This prototype serves one exchange per connection on IPv4
 loopback only. It has no TLS or authentication. Any local client can
 consume the connection budget. Keep it out of production.
 
-* GET and HEAD support `/` and `/health`. Other supported path spellings
+* In the default application GET and HEAD support `/` and `/health`. Other supported path spellings
   return 404. Other well-framed methods return 405 with an Allow header.
   Paths accept ASCII letters, digits, slash, dot, underscore, tilde and
   hyphen. Query strings, escapes and absolute URLs are outside this subset.

@@ -34,9 +34,16 @@ fn retry(e: &io::Error) -> bool {
 }
 
 impl Peer {
-    fn turn(&mut self, program: &Program) -> io::Result<bool> {
+    fn turn(&mut self, program: &Program, worker: Option<&jobs::Worker>) -> io::Result<bool> {
         match &self.action {
             Action::Close => return Ok(false),
+            Action::Compute(_, _) => return Err(io::Error::other("unsubmitted action")),
+            Action::Pending(pending) => {
+                if let Some(action) = pending.poll(program)? {
+                    self.action = action;
+                    self.deadline = Instant::now() + WRITE_TIME;
+                }
+            }
             Action::WriteAndClose(data) => {
                 if Instant::now() >= self.deadline {
                     return Ok(false);
@@ -65,7 +72,7 @@ impl Peer {
                 let Action::Read(state) = std::mem::replace(&mut self.action, Action::Close) else {
                     unreachable!()
                 };
-                self.action = evaluate(
+                let next = evaluate(
                     program,
                     "step",
                     vec![
@@ -74,7 +81,12 @@ impl Peer {
                         Value::Bytes(buf[..n].to_vec().into()),
                     ],
                 )?;
+                self.action = match next {
+                    Action::Compute(input, state) => jobs::start(program, worker, input, state)?,
+                    other => other,
+                };
                 match self.action {
+                    Action::Pending(_) => (),
                     Action::WriteAndClose(_) => self.deadline = Instant::now() + WRITE_TIME,
                     Action::Read(_) if event == "bytes" => (),
                     _ => return Ok(false),
@@ -85,7 +97,12 @@ impl Peer {
     }
 }
 
-pub(super) fn run(program: &Program, listener: TcpListener, mut left: usize) -> io::Result<()> {
+pub(super) fn run(
+    program: &Program,
+    listener: TcpListener,
+    mut left: usize,
+    worker: Option<&jobs::Worker>,
+) -> io::Result<()> {
     let mut peers = Vec::with_capacity(ACTIVE);
     let mut idle = Instant::now() + IDLE_TIME;
     while left > 0 || !peers.is_empty() {
@@ -107,7 +124,7 @@ pub(super) fn run(program: &Program, listener: TcpListener, mut left: usize) -> 
                 Err(e) => return Err(e),
             }
         }
-        peers.retain_mut(|peer| match peer.turn(program) {
+        peers.retain_mut(|peer| match peer.turn(program, worker) {
             Ok(keep) => keep,
             Err(e) => {
                 eprintln!("connection closed: {e}");

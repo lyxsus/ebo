@@ -7,6 +7,7 @@ mod binary;
 mod branch;
 mod bundle;
 mod cluster;
+mod contract;
 mod data;
 mod db;
 mod discover;

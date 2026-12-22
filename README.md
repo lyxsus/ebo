@@ -143,6 +143,14 @@ cargo run --locked -p ebo-cli --bin ebo-http -- --async 8080 32
 
 Here 32 is the total number of connections the server will accept before exiting.
 
+On a Metal-capable Mac, [serve RDF counts with Metal](https://lyxsus.github.io/ebo/http-server.html#serve-rdf-counts-with-metal). Stop the previous server first, then run this command.
+
+```sh
+cargo run --locked -p ebo-cli --bin ebo-http -- --async --metal 8080 4
+```
+
+In another terminal, run `curl --noproxy '*' http://127.0.0.1:8080/depot/a`. Ebo validates the depot on the CPU, runs two GPU contractions and checks the result against an independent RDF query before returning **3 items of 2 kinds**. The [depot walkthrough](integration/http/README.md) covers all four requests. One compute job can run at a time, with no CPU fallback.
+
 Use stable Rust from the repository root. The binary is called `ebo`.
 For an existing checkout, see [moving to Ebo](docs/migration.md) before
 opening an older journal or sending packets to an older peer.

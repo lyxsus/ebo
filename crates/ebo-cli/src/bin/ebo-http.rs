@@ -1,4 +1,8 @@
 //! A bounded byte transport for the embedded Ebo connection machine.
+#[path = "../contract.rs"]
+mod contract;
+#[path = "ebo-http/jobs.rs"]
+mod jobs;
 #[path = "ebo-http/reactor.rs"]
 mod reactor;
 use ebo_binary::Bytes;
@@ -9,7 +13,7 @@ use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 const PROGRAM: &str = include_str!("../../../../integration/http/server.ebo");
-const USAGE: &str = "usage: ebo-http [--async] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)";
+const USAGE: &str = "usage: ebo-http [--async [--metal]] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)";
 const READ_TIME: Duration = Duration::from_secs(3);
 const IDLE_TIME: Duration = Duration::from_secs(30);
 const WRITE_TIME: Duration = Duration::from_secs(1);
@@ -17,6 +21,8 @@ const WRITE_TIME: Duration = Duration::from_secs(1);
 enum Action {
     Read(Value),
     WriteAndClose(Bytes),
+    Compute(String, Value),
+    Pending(jobs::Pending),
     Close,
 }
 
@@ -29,6 +35,14 @@ fn evaluate(program: &Program, entry: &str, args: Vec<Value>) -> io::Result<Acti
             ("read", Some(state)) => return Ok(Action::Read(state)),
             ("write_close", Some(Value::Bytes(bytes))) if bytes.len() <= 8192 => {
                 return Ok(Action::WriteAndClose(bytes));
+            }
+            ("compute", Some(Value::String(input))) if input.len() <= 64 => {
+                return Ok(Action::Compute(
+                    input,
+                    record
+                        .remove("state")
+                        .ok_or_else(|| io::Error::other("missing continuation"))?,
+                ));
             }
             ("close", _) => return Ok(Action::Close),
             _ => {}
@@ -128,6 +142,7 @@ fn main() -> io::Result<()> {
     let usage = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
     let mut args = std::env::args().skip(1).peekable();
     let asynchronous = args.next_if(|a| a == "--async").is_some();
+    let metal = asynchronous && args.next_if(|a| a == "--metal").is_some();
     let port = args
         .next()
         .and_then(|s| s.parse::<u16>().ok())
@@ -141,16 +156,25 @@ fn main() -> io::Result<()> {
     if !(1..=64).contains(&count) || args.next().is_some() {
         return Err(usage());
     }
-    let program = Program::link(Source::new("server.ebo", PROGRAM), |_, _| {
-        Err("external resources disabled".into())
-    })
-    .map_err(|e| io::Error::other(e.to_string()))?;
+    let program = if metal {
+        jobs::app()?
+    } else {
+        Program::link(Source::new("server.ebo", PROGRAM), |_, _| {
+            Err("external resources disabled".into())
+        })
+        .map_err(|e| io::Error::other(e.to_string()))?
+    };
+    let worker = if metal {
+        Some(jobs::Worker::metal(|| {})?)
+    } else {
+        None
+    };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     listener.set_nonblocking(true)?;
     println!("{}", listener.local_addr()?);
     io::stdout().flush()?;
     if asynchronous {
-        return reactor::run(&program, listener, count);
+        return reactor::run(&program, listener, count, worker.as_ref());
     }
     for _ in 0..count {
         let stream = accept(&listener)?;
