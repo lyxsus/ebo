@@ -1,0 +1,18 @@
+...std::prelude.
+optimizer = src::"./optimizer.ebo".
+:: = <urn:ebo:resolved:>.
+program = graph {
+    main result product.
+    product { index 1; op "mul"; left arg; right arg }.
+    arg { index 0; op "literal"; number 4 }.
+}.
+source = optimizer::rebuild(program).
+answer = optimizer::runGraph(program).
+
+openProduct = graph {
+    main result product.
+    product { index 1; op "mul"; left arg; right arg }.
+    arg { index 0; op "input"; number 0 }.
+}.
+square = optimizer::functionFromGraph(openProduct, 1).
+samples = [square([3]), square([4]), square([5])].

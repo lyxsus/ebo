@@ -1,0 +1,168 @@
+# Read a resolved RDF graph. Recover evaluation order from explicit indices.
+# A row preserves source occurrence, both operand ports and lexical targets.
+...std::prelude.
+...std::json.
+...std::logic::prelude.
+...std::rdf::prelude.
+...std::collections.
+{ transitive } = std::relations.
+compiler = src::"./compiler.ebo".
+:: = <urn:ebo:resolved:>.
+
+Node = shape { index: Int; op: String; left: Node?; right: Node?; number: Int? }.
+pub sharedProducts = pattern(?product, ?parameter, ?argument) {
+    ?product { ::op "mul"; ::left ?l; ::right ?r }.
+    ?l { ::op "parameter"; ::binder ?parameter; ::left ?argument }.
+    ?r { ::op "parameter"; ::binder ?parameter; ::left ?argument }.
+}.
+pub dependencies = transitive(edge(::dependsOn)).
+resultPort = pattern(?node) { ?owner ::result ?node. }.
+ports = pattern(?node) { ?node ::op ?operation. }.
+projectNode(data, key) = {
+    n = view(Node, data[key]).
+    op = unique(n::op).
+    leaf = if(op == "literal", true, op == "input").
+    (index: unique(n::index), op: op,
+     number: if(leaf, unique(n::number), 0),
+     left: if(leaf, 0, unique(n::left::index)),
+     right: if(op == "add", unique(n::right::index),
+               if(op == "mul", unique(n::right::index), 0)))
+}.
+
+# Emit scalar definitions without substituting text or copying shared terms.
+reg(i) = concat("v", toJson(i)).
+emit(n) = if(n::op == "literal", toJson(n::number),
+    if(n::op == "add", concat(reg(n::left), " + ", reg(n::right)),
+    if(n::op == "mul", concat(reg(n::left), " * ", reg(n::right)),
+    reg(n::left)))).
+
+stepFor(n, steps) = {
+    x = steps[n::left]::value.
+    y = steps[n::right]::value.
+    sum = if(y == 0, (law: "addZero", value: x),
+        (law: "sum", value: x + y)).
+    product = if(y == 1, (law: "mulOne", value: x),
+        (law: "product", value: x * y)).
+    if(n::op == "literal", (law: "literal", value: n::number),
+        if(n::op == "add", sum, if(n::op == "mul", product,
+        (law: n::op, value: x))))
+}.
+
+ordered(input) = {
+    g = snapshot(input).
+    matches = rowRecords(match(g, ports)).
+    roots = rowRecords(match(g, resultPort)).
+    root = require(length(roots) == 1, roots[0]::fields::node, message: "Expected one output").
+    output = unique(view(Node, input[root])::index).
+    raw = map(row => projectNode(input, row::fields::node), matches).
+    order = stableIndices(map(n => n::index, raw)).
+    finalIndex = require(output == length(raw) - 1, output, message: "Expected root last").
+    require(finalIndex >= 0, map(i => raw[i], order), message: "Empty graph")
+}.
+
+pub optimize(input) = {
+    nodes = ordered(input).
+    step(acc, i) = {
+        n = require(nodes[i]::index == i, nodes[i], message: "Noncontiguous node index").
+        line = concat(reg(i), " = ", emit(n), ". ").
+        (code: concat(acc::code, line), proof: concat(acc::proof, [stepFor(n, acc::proof)]))
+    }.
+    last = length(nodes) - 1.
+    state = fold((code: "", proof: []), length(nodes), step).
+    original = concat(state::code, reg(last), ".").
+    optimized = concat(toJson(state::proof[last]::value), ".").
+    toJson((steps: state::proof, original: original, optimized: optimized,
+        before: compiler::build(original), after: compiler::build(optimized)))
+}.
+
+# One traversal interpreted in two algebras. For a coordinate degree bound
+# addition takes max and multiplication adds. For a point use integer arithmetic.
+interpret(nodes, degrees, point, axis) = {
+    visit(values, i) = {
+        n = nodes[i].
+        x = values[n::left].
+        y = values[n::right].
+        literal = if(degrees, 0, n::number).
+        argument = if(degrees, if(n::number == axis, 1, 0), point[n::number]).
+        plus = if(degrees, max(x, y), x + y).
+        times = if(degrees, x + y, x * y).
+        v = if(n::op == "input", argument, if(n::op == "literal", literal,
+            if(n::op == "add", plus, if(n::op == "mul", times, x)))).
+        concat(values, [v])
+    }.
+    fold([], length(nodes), visit)[length(nodes) - 1]
+}.
+
+extendGrid(grid, bound) = {
+    width = require(bound <= 32, bound + 1, message: "Degree budget exceeded").
+    next(points, k) = concat(points, map(xs => concat(xs, [k]), grid)).
+    require(length(grid) * width <= 256, fold([], width, next), message: "Grid budget exceeded")
+}.
+
+pub proveOpen(lhs, rhs, arity) = {
+    a = ordered(lhs).
+    b = ordered(rhs).
+    bounds(ds, i) = concat(ds, [max(interpret(a, true, [], i), interpret(b, true, [], i))]).
+    degrees = fold([], arity, bounds).
+    extendByAxis(grid, i) = extendGrid(grid, degrees[i]).
+    points = fold([[]], arity, extendByAxis).
+    sample(pt) = (point: pt, lhs: interpret(a, false, pt, 0), rhs: interpret(b, false, pt, 0)).
+    toJson((degrees: degrees, evaluations: map(sample, points)))
+}.
+
+# Rebuild a closed scalar DAG from its semantic ports. Indices order nodes
+# independently of triple order. No text from the graph becomes an identifier.
+oneOf(options, op) = {
+    step(found, i) = if(found, true, options[i] == op).
+    fold(false, length(options), step)
+}.
+validNode(data, key) = {
+    n = view(Node, data[key]).
+    op = unique(n::op).
+    i = unique(n::index).
+    left = if(count(n::left) == 1, if(count(n::left::op) == 1, unique(n::left::index) < i, false), false).
+    right = if(count(n::right) == 1, if(count(n::right::op) == 1, unique(n::right::index) < i, false), false).
+    noEdges = if(count(n::left) == 0, count(n::right) == 0, false).
+    number = if(noEdges, unique(n::number) >= 0, false).
+    binary = if(left, right, false).
+    alias = if(left, count(n::right) == 0, false).
+    other = if(oneOf(["add", "mul"], op), binary,
+        if(oneOf(["inline", "parameter", "reference"], op), alias, false)).
+    if(op == "input", if(number, unique(n::number) == i, false),
+        if(op == "literal", number, if(count(n::number) == 0, other, false)))
+}.
+checkedNodes(input, arity) = {
+    g = snapshot(input).
+    keys = rowRecords(match(g, ports)).
+    root = rowRecords(match(g, resultPort)).
+    output = require(length(root) == 1, root[0]::fields::node, message: "Expected one result").
+    check(ok, i) = if(ok, validNode(input, keys[i]::fields::node), false).
+    size = require(length(keys) <= 48, length(keys), message: "Node budget exceeded").
+    valid = if(count(view(Node, input[output])::op) == 1, fold(true, size, check), false).
+    nodes = require(valid, ordered(input), message: "Invalid executable graph").
+    aligned(ok, i) = {
+        node = nodes[i].
+        if(ok, if(node::index == i, (node::op == "input") == (i < arity), false), false)
+    }.
+    require(if(size >= arity, fold(true, size, aligned), false), nodes, message: "Invalid ordered inputs or indices")
+}.
+
+# Capture the validated graph as data. Only the point changes between calls.
+pub functionFromGraph(input, arity) = {
+    nodes = checkedNodes(input, arity).
+    evaluate(point) = require(length(point) == arity, interpret(nodes, false, point, 0),
+        message: "Wrong input dimension").
+    require(if(arity >= 1, if(arity <= 8, length(nodes) >= arity, false), false),
+        evaluate, message: "Expected one to eight inputs")
+}.
+
+pub rebuild(input) = {
+    nodes = checkedNodes(input, 0).
+    size = length(nodes).
+    statement(code, i) = {
+        n = nodes[i].
+        concat(code, reg(i), " = ", emit(n), ". ")
+    }.
+    concat(fold("", size, statement), reg(size - 1), ".")
+}.
+pub runGraph(input) = executeCode(compiler::check(rebuild(input))).

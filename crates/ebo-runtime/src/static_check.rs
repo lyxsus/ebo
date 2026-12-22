@@ -295,6 +295,7 @@ impl Checker<'_> {
     fn expression(&mut self, m: ModuleId, n: &Node, args: &Params) -> Sort {
         let t = n.first_token().unwrap();
         match n.kind() {
+            Kind::Quotation => "Syntax",
             Kind::Group => self.kind(m, &n.first_child().unwrap(), args),
             Kind::Literal if n.first_child().is_none() => match t.kind() {
                 Kind::Number if !t.text().contains(['.', 'e', 'E']) => "Int",
@@ -504,7 +505,8 @@ impl Checker<'_> {
                     "assembleCode" => "String",
                     "verifyCode" => "VerifiedCode",
                     "executeCode" => UNKNOWN,
-                    "parseSource" => "Syntax",
+                    "parseSource" | "parseExpression" => "Syntax",
+                    "syntaxText" => "String",
                     "syntaxRoot" => "IRI",
                     "rule" => "Clause",
                     "theory" => "Theory",
@@ -1252,7 +1254,8 @@ impl Checker<'_> {
             "assembleCode" => &[&["Syntax"], &["Derivation"]],
             "verifyCode" => &[&["String"], &["String"]],
             "executeCode" => &[&["VerifiedCode"]],
-            "parseSource" => &[&["String"]],
+            "parseSource" | "parseExpression" => &[&["String"]],
+            "syntaxText" => &[&["Syntax"]],
             "syntaxRoot" => &[&["Syntax"]],
             "reflect" => &[&["Clause", "Theory", "Evidence", "Syntax", "RuleProof"]],
             "evidenceFor" => &[&["Derivation"], &["List"]],

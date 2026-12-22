@@ -1,0 +1,5 @@
+square(x) = x * x.
+
+a = 4.
+b = square(a).
+c = b + 0.

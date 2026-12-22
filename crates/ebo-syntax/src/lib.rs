@@ -71,7 +71,7 @@ kinds! {
     Parameter, Annotation, Pattern, Output, Structure, Shape, TargetShape, ShapeField, ProjectionItem, ProjectionFields, Group, List, Generator, Guard,
     Lookup, Call, Index, ByteLiteral, NamedArgument, Unary, Binary, Lambda,
     PubKw, Ellipsis, Open, Destructure, Expose, Select, Projection, Spread, Tuple, Record,
-    Block, ResultExpr, ArgumentSlot,
+    Block, ResultExpr, ArgumentSlot, ExpressionOpen, ExpressionClose, Quotation, QuotedText,
 }
 
 /// An internal reference to a pre-evaluated argument. No lexer production

@@ -147,6 +147,14 @@ class GrammarTests(unittest.TestCase):
         self.assertEqual(len(list(tree.find_data("output"))), 1)
         self.assertEqual(len(list(tree.find_data("pattern_fact"))), 1)
 
+    def test_expression_quotation(self):
+        for text in ("<<2+3>>", "<<f(2)>>", "<< <urn:x> >>", "<< <<x>> >>", "<< (2+3)*4 >>"):
+            parse(text, "expression")
+        parse("claim { reifies <<(a p b)>> }.", "dataset")
+        for text in ("<<>>", "<<x + >>", "<<x"):
+            with self.assertRaises(SyntaxError):
+                parse(text, "expression")
+
     def test_expressions(self):
         for source, root in (
             ("square(?x) == 9", "compare"),

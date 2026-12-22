@@ -88,7 +88,8 @@ call: postfix "(" [argument ("," argument)*] ")"
 ?argument: named_arg | spread | expr
 named_arg: NAME ":" expr
 spread: "..." expr
-?atom: ref | literal | BYTE_LITERAL | NUMBER | VAR | BLANK | CAPTURE | pattern | triple_term
+?atom: _START_EXPR expr _END_EXPR -> quotation
+     | ref | literal | BYTE_LITERAL | NUMBER | VAR | BLANK | CAPTURE | pattern | triple_term
      | "import" "(" expr ")"                 -> import_value
      | "::"                                  -> default_namespace
      | product_value
@@ -141,3 +142,6 @@ LOCALIZED.3: STRING /@[A-Za-z]+(?:-[A-Za-z0-9]+)*(?:--(?:ltr|rtl))?/
 NUMBER: /[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/
 %ignore /[ \t\f\r\n]+/
 %ignore /#[^\r\n]*/
+
+_END_EXPR.3: ">>"
+_START_EXPR.3: /<<(?!\()/

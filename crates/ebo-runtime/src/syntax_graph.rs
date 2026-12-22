@@ -36,6 +36,20 @@ pub struct ResourceSyntax {
     digest: String,
 }
 impl ResourceSyntax {
+    pub fn expression(text: &str) -> Result<Self, String> {
+        if text.len() > MAX_BYTES {
+            return Err("quotation exceeds 64 KiB".into());
+        }
+        let parsed = ebo_syntax::parse(text, ebo_syntax::Entry::Expression);
+        if let Some(e) = parsed.diagnostics.first() {
+            return Err(e.message.clone());
+        }
+        Ok(Self::new(
+            parsed.root(),
+            ebo_modules::content_id(text.as_bytes()),
+        ))
+    }
+
     pub fn new(root: ebo_syntax::Node, digest: String) -> Self {
         Self { root, digest }
     }

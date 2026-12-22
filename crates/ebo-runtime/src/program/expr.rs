@@ -35,6 +35,12 @@ impl Engine<'_> {
     pub(super) fn expression(&mut self, env: &Env, node: &Node) -> Result<Value> {
         let first = node.first_token().unwrap();
         match node.kind() {
+            Kind::Quotation => {
+                let text = first.next_token().unwrap();
+                let tree = crate::syntax_graph::ResourceSyntax::expression(text.text())
+                    .map_err(|e| self.error(env, node, "K001", e))?;
+                Ok(Value::ResourceSyntax(Rc::new(tree)))
+            }
             Kind::ArgumentSlot => Ok(env.slots[first.text().parse::<usize>().unwrap()].clone()),
             Kind::Reference if first.kind() == Kind::Var => Ok(Value::Residual(
                 crate::exact::Expr::variable(first.text(), self.site(env, node)),

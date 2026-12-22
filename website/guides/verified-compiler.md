@@ -34,3 +34,38 @@ The [compiler module](playground.html#logic/compiler.ebo) selects operations and
 ## Know the boundary
 
 This compiler covers a typed scalar fragment with a fixed translation policy. It does not compile graph queries, neural programs or arbitrary processes to this instruction set. Those parts have [their own execution paths](architecture.html). A good proof always names precisely what was checked.
+
+## Inspect a program as RDF
+
+Open [quotation](playground.html#logic/quotation.ebo). The expression inside
+`<< (2 + 3) * 4 >>` stays inert until the example reconstructs it from RDF,
+checks its syntax graph and executes the verified scalar code. Change 4 to 5
+and the answer changes from 20 to 25.
+
+[Rebuild a product](playground.html#logic/rebuild.ebo) uses one input node on
+both operand ports. With a value of 4 the result is 16. The
+[optimizer](playground.html#logic/optimizer.ebo) also produces certificates
+for open integer polynomials. The native command `ebo-reflect` independently
+checks those certificates against both source functions.
+
+## Replay an open function proof
+
+In the product example, select `samples`. Ebo reconstructs a function from
+the second graph and applies it to 3, 4 and 5. You should see `[9,16,25]`.
+Those three examples show how to call the function. To prove an identity,
+the checker must determine how many points suffice from the actual operations.
+
+From the Ebo repository root, compare the shifted square with its expansion.
+
+```sh
+cargo build --locked -p ebo-cli --bin ebo-reflect
+f=integration/reflection/open.ebo
+target/debug/ebo-reflect "$f" shifted --prove expanded > target/open.json
+target/debug/ebo-reflect "$f" shifted --prove expanded --replay target/open.json
+```
+
+Both polynomials have degree at most two. Their difference vanishes at
+0, 1 and 2, so it vanishes for every integer. Replace `expanded` with
+`coincidence` in the first proof command and omit the output redirection.
+The checker reports 9 versus 7 at input 2. The proof concerns mathematical
+integers. It makes no promise about overflow on a particular machine.

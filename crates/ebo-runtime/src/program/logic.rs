@@ -9,7 +9,8 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
     Some(match name {
         "rule" | "evidenceFor" | "assembleCode" | "verifyCode" => (2, &[]),
         "executeCode" => (1, &[]),
-        "parseSource" | "syntaxRoot" | "theory" | "reflect" | "conclusions" => (1, &[]),
+        "parseExpression" | "syntaxText" | "parseSource" | "syntaxRoot" | "theory" | "reflect"
+        | "conclusions" => (1, &[]),
         "derive" | "proveRule" => (2, &["budget"]),
         "discoverRules" => (4, &["budget"]),
         "extend" => (2, &[]),
@@ -137,6 +138,10 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
                 crate::exact::Number::from_integer(n),
             )),
         },
+        ("parseExpression", [Value::String(text)]) => Value::ResourceSyntax(Rc::new(
+            crate::syntax_graph::ResourceSyntax::expression(text)?,
+        )),
+        ("syntaxText", [Value::ResourceSyntax(tree)]) => Value::String(tree.text()),
         ("parseSource", [Value::String(src)]) => {
             Value::Syntax(Rc::new(crate::syntax_graph::Syntax::parse(src)?))
         }

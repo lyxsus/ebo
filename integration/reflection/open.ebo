@@ -1,0 +1,7 @@
+square(x) = x * x.
+shifted(x) = square(x + 1).
+expanded(t) = t * t + 2 * t + 1.
+coincidence(x) = 3 * x + 1.
+
+distributed(x, y, z) = x * y + x * z.
+factored(a, b, c) = a * (b + c).

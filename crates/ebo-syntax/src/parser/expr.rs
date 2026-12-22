@@ -146,6 +146,23 @@ impl Parser<'_> {
             }),
             StringLit | Localized | Bool | Number => self.literal(),
             QuoteOpen => self.triple(false),
+            // Validate with the ordinary expression parser, keeping the body
+            // opaque to name resolution, import discovery and effect analysis.
+            ExpressionOpen => self.node(Quotation, |p| {
+                p.bump();
+                let start = p.pos;
+                let outer = std::mem::take(&mut p.tree);
+                let patterns = std::mem::take(&mut p.patterns);
+                p.tree.start_node(Root.into());
+                let parsed = p.expr(0);
+                p.trivia();
+                p.patterns = patterns;
+                p.tree = outer;
+                let text: String = p.tokens[start..p.pos].iter().map(|t| t.text).collect();
+                p.tree.token(QuotedText.into(), &text);
+                parsed?;
+                p.expect(ExpressionClose)
+            }),
             LParen => self.product(),
             LBracket => self.node(List, |p| {
                 p.bump();

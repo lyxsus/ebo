@@ -1386,3 +1386,24 @@ The first argument of match is an endpoint IRI. Ebo compiles the pattern into SP
 Look for the country IRI. Open the raw response to compare it with the Ebo result. Replay uses that reply offline.
 Switch from Berlin to Paris. Check that the subject changed before approving the new query. You can also try Tokyo.
 > dbr::Berlin ~~ dbr::Paris ~~ Paris
+
+## logic/quotation Rebuild a quoted calculation
+What happens to a calculation between double angle brackets?
+The expression holds syntax. The program reads its tokens in byte order and checks the whole reflected graph against a fresh parse.
+The quoted calculation becomes 20 only when the checked scalar code runs.
+Change the last factor to five. The rebuilt calculation now returns 25.
+> (2 + 3) * 4 ~~ (2 + 3) * 5 ~~ answer = 25
+
+## logic/optimizer Follow the ports of a computation
+A graph has no insertion order. How can it describe an ordered computation?
+The optimizer reads numeric indices and follows separate left and right edges. The same argument can feed both sides of a product.
+Look for the sharedProducts pattern and the transitive dependencies relation. These bindings describe the reader.
+Test the register naming function with the seventh index. It produces v7.
+> reg(i) = concat("v", toJson(i)). ~~ reg(i) = concat("v", toJson(i)).\nexample = reg(7). ~~ example = "v7"
+
+## logic/rebuild Execute an RDF graph
+Can a program made entirely of RDF facts compute a square?
+The two operand ports point to one literal. The compiler emits a single definition and reads it twice.
+The reconstructed source computes four times four. The verified result is 16.
+Change the input literal to seven. The same wiring now computes 49.
+> number 4 ~~ number 7 ~~ answer = 49

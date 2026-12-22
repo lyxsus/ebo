@@ -16,7 +16,17 @@ class ContextualNames:
     always_accept = ()
 
     def process(self, stream):
-        tokens = list(stream)
+        tokens = []
+        quotes = []
+        for t in stream:
+            if t == ")>>" and quotes and quotes[-1] == "<<":
+                tokens.append(t.update(type="RPAR", value=")"))
+                t = t.update(type="_END_EXPR", value=">>")
+            if t in ("<<", "<<("):
+                quotes.append(t)
+            elif t in (">>", ")>>") and quotes:
+                quotes.pop()
+            tokens.append(t)
         stack = []
         generators = set()
         for i, token in enumerate(tokens):

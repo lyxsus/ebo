@@ -778,3 +778,5 @@ and [reasoning](docs/reasoning.md) have separate execution boundaries.
 A syntactically valid edit can change meaning.
 Replacing the comma in `bo: A, B { p v }.` with a period creates two legal
 statements.
+
+[Inspect a program as RDF](https://lyxsus.github.io/ebo/verified-compiler.html#inspect-a-program-as-rdf) or [replay an integer polynomial proof locally](integration/reflection/README.md).

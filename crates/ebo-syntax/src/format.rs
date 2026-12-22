@@ -51,6 +51,9 @@ impl Item {
     }
 
     fn attaches_to(&self, previous: &Item) -> bool {
+        if self.parent == Quotation && previous.parent == Quotation {
+            return true;
+        }
         match self.kind() {
             Dot | Comma | Semi | Colon | RParen | RBracket | QuoteClose | Datatype => return true,
             RBrace => {

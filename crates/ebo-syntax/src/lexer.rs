@@ -10,8 +10,19 @@ pub(crate) struct Lexeme<'s> {
 pub(crate) fn lex(mut source: &str) -> Vec<Lexeme<'_>> {
     let mut tokens = Vec::new();
     let mut start = 0;
+    let mut quotes = Vec::new();
     while !source.is_empty() {
-        let (kind, len) = next(source);
+        let (kind, len) = match next(source) {
+            (QuoteClose, _) if quotes.last() == Some(&ExpressionOpen) => (RParen, 1),
+            pair => pair,
+        };
+        match kind {
+            QuoteOpen | ExpressionOpen => quotes.push(kind),
+            QuoteClose | ExpressionClose => {
+                quotes.pop();
+            }
+            _ => {}
+        }
         let (text, rest) = source.split_at(len);
         tokens.push(Lexeme { kind, start, text });
         start += len;
@@ -128,6 +139,8 @@ fn next(s: &str) -> (Kind, usize) {
     for (op, k) in [
         ("<<(", QuoteOpen),
         (")>>", QuoteClose),
+        ("<<", ExpressionOpen),
+        (">>", ExpressionClose),
         ("::", Scope),
         ("^^", Datatype),
         ("==", Compare),

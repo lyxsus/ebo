@@ -278,6 +278,11 @@ original theory.
 emits code through rules. [Inspect instructions and wiring](logic/emit.ebo)
 with ordinary Ebo queries.
 
+[Quote an expression](logic/quotation.ebo) and reconstruct it from syntax RDF.
+The [optimizer](logic/optimizer.ebo) reads resolved ports and produces reduction
+and polynomial evidence. [Execute a hand-built graph](logic/rebuild.ebo) through
+the checked scalar compiler.
+
 ### Transformer inference
 
 [GPT-2](transformers/gpt2.ebo) and [Qwen3](transformers/qwen3.ebo) use the

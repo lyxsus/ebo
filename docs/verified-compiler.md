@@ -16,6 +16,8 @@ The first check returns a receipt for **9 instructions and 31 proof steps**.
 Only the commands requesting execution compute the Boolean result `true`.
 The two references to `x` have distinct registers and share one definition.
 
+[Executable reflection](../integration/reflection/README.md) covers inert expression quotation, rebuilding scalar programs from RDF and replaying proofs of integer polynomial identities. The checker derives the required interpolation grid from both source functions.
+
 ## Follow the source
 
 [compiler.ebo](../examples/logic/compiler.ebo) imports the

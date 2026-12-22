@@ -161,6 +161,8 @@ discoverRules(theory, training, label, templates) → rule search | Search predi
 ruleResults(search) → List | Inspect the individual rule proof reports produced by a discovery request. Look for both proved and rejected candidates. | discovered
 extend(theory, result) → execution plan | Make proved shortcuts available while retaining the base theory. A shortcut proof can be expanded back to original rules. | logic/discovery
 # Scalar compiler | verified-compiler
+parseExpression(text) → Syntax | Parse exactly one inert expression without resolving names or running imports. | logic/quotation
+syntaxText(tree) → String | Read original text from a quotation or module syntax tree. | logic/quotation
 parseSource(text) → Syntax | Read supported scalar source into a syntax value. Parsing does not execute the program. | logic/selfhost
 syntaxRoot(tree) → IRI | Get the identifier for the root of a parsed syntax tree. Use it to formulate a type or error claim. | logic/selfhost
 assembleCode(tree, derivation) → String | Serialize supported instruction facts and evidence into a scalar artifact for independent checking. | logic/compiler
