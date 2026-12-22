@@ -1,0 +1,5 @@
+:: = <urn:dispatch:>.
+kit1: Unit { sku kit }.
+kit2: Unit { sku kit }.
+cable1: Unit { sku cable }.
+graph sources { kit1 supplier north. kit2 supplier north. cable1 supplier south. }.

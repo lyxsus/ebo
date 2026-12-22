@@ -26,9 +26,11 @@ pub fn invoke(
     f: &str,
     input: Json,
     write: bool,
+    request: Option<&str>,
 ) -> Result<Json> {
     let (revision, text) = db::snapshot(file, base).map_err(err)?;
     let data = Data::new(format!("{file}@{revision}"), db::parse(&text).map_err(err)?);
+    let identity = request.map(|_| json!([revision, f, input]).to_string());
     let result =
         offline_call(p, f, vec![Value::Graph(Rc::new(data)), decode(input)?]).map_err(err)?;
     if !write {
@@ -45,7 +47,15 @@ pub fn invoke(
         Some(Value::Bool(true)) if fields.len() == 2 => {
             let del = graph(fields.remove("delete"))?;
             let add = graph(fields.remove("insert"))?;
-            let receipt = db::apply_patch(file, revision, del, add).map_err(err)?;
+            let key = json!([identity, del, add, value]).to_string();
+            let receipt = db::apply_once(
+                file,
+                revision,
+                del,
+                add,
+                request.map(|id| (id, key.as_str())),
+            )
+            .map_err(err)?;
             Ok(
                 json!({"revision":receipt["revision"],"committed":true,"value":value,"receipt":receipt}),
             )
@@ -54,6 +64,11 @@ pub fn invoke(
     }
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
+    if let [mode, file, path, port, token] = args.as_slice()
+        && mode == "serve"
+    {
+        return serve(file, path, port.parse().map_err(|_| "invalid port")?, token);
+    }
     if let [mode, file, start, end, path, fun] = args.as_slice()
         && mode == "replay"
     {
@@ -92,6 +107,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         f,
         serde_json::from_str(input).map_err(err)?,
         write,
+        None,
     )?;
     println!("{result}");
     Ok(true)
@@ -189,6 +205,98 @@ fn replay(file: &str, start: u64, end: &str, path: &str, fun: &str) -> Result<bo
             "{}",
             json!({"revision":rev,"value":value,"newBlocks":compiled})
         );
+    }
+    Ok(true)
+}
+
+fn serve(file: &str, path: &str, port: u16, token: &str) -> Result<bool> {
+    use std::io::Read;
+    use tiny_http::{Header, Method, Response, Server};
+    let p = link(path)?;
+    let routes = crate::app::call(&p, "routes", vec![])?;
+    let routes = routes.as_array().ok_or("expected routes list")?;
+    let mut table = std::collections::BTreeMap::new();
+    for route in routes {
+        let method = route["method"].as_str().ok_or("missing method")?;
+        let path = route["path"].as_str().ok_or("missing path")?;
+        let handler = route["handler"].as_str().ok_or("missing handler")?;
+        if !matches!(method, "GET" | "POST")
+            || !path.starts_with('/')
+            || table.insert((method, path), handler).is_some()
+        {
+            return Err("invalid or duplicate route".into());
+        }
+    }
+    let token = std::fs::read_to_string(token).map_err(err)?;
+    let token = token.trim();
+    if token.len() < 32 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("expected a token of at least 32 visible ASCII bytes".into());
+    }
+    let auth = format!("Bearer {token}");
+    db::snapshot(file, "head").map_err(err)?;
+    let server = Server::http(("127.0.0.1", port)).map_err(err)?;
+    let addr = server.server_addr().to_string();
+    eprintln!("http://{addr}");
+    for mut req in server.incoming_requests() {
+        let response = (|| -> std::result::Result<Json, u16> {
+            let header = |name: &'static str| {
+                req.headers()
+                    .iter()
+                    .find(|h| h.field.equiv(name))
+                    .map(|h| h.value.as_str())
+            };
+            if header("Host") != Some(&addr) || header("Authorization") != Some(auth.as_str()) {
+                return Err(403);
+            }
+            let f = *table
+                .get(&(req.method().as_str(), req.url()))
+                .ok_or(404u16)?;
+            if req.method() == &Method::Get {
+                return invoke(&p, file, "head", f, json!({}), false, None).map_err(|_| 500);
+            }
+            let id = header("Idempotency-Key")
+                .filter(|x| !x.is_empty() && x.len() <= 128)
+                .ok_or(400u16)?
+                .to_owned();
+            let rev = header("If-Match")
+                .and_then(|v| v.strip_prefix('"'))
+                .and_then(|v| v.strip_suffix('"'))
+                .and_then(|v| v.parse::<u64>().ok())
+                .ok_or(428u16)?;
+            if header("Content-Type") != Some("application/json") {
+                return Err(415);
+            }
+            let mut bytes = vec![];
+            req.as_reader()
+                .take(65537)
+                .read_to_end(&mut bytes)
+                .map_err(|_| 400u16)?;
+            if bytes.len() > 65536 {
+                return Err(413);
+            }
+            let input = serde_json::from_slice(&bytes).map_err(|_| 400u16)?;
+            invoke(&p, file, &rev.to_string(), f, input, true, Some(&id)).map_err(|e| {
+                match e.as_str() {
+                    "stale revision" | "unknown revision" => 412,
+                    "request identity conflict" => 409,
+                    _ => 422,
+                }
+            })
+        })();
+        let (status, body) = match response {
+            Ok(v) => (200, v),
+            Err(code) => (code, json!({"status":code})),
+        };
+        let mut reply = Response::from_string(body.to_string())
+            .with_status_code(status)
+            .with_header(Header::from_bytes("Content-Type", "application/json").unwrap())
+            .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
+        if let Some(rev) = body["revision"].as_u64() {
+            reply.add_header(Header::from_bytes("ETag", format!("\"{rev}\"")).unwrap());
+        }
+        if let Err(error) = req.respond(reply) {
+            eprintln!("response failed: {error}")
+        }
     }
     Ok(true)
 }

@@ -444,3 +444,16 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 - M53 — Optimize correlated observations with a round budget. Discover an adaptive RDF observation plan. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m53.ebo).
 
 - M54 — Recover a controller from reset probes. Synthesize a finite RDF controller. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m54.ebo).
+
+## General applications and execution
+
+These are the implemented slices of the M55–M60 proposal. See [functions](website/guides/functions.md) and [execution](website/guides/execution.md) for limits and commands.
+
+- M55 — Mutually recursive tail calls and [collection algorithms](integration/general/algorithms.ebo).
+- M56 — [RDF transaction decisions](integration/general/reservations.ebo) with revision checks.
+- M57 — Ordered parallel replay of immutable dataset revisions.
+- M58 — Reuse compiled VM blocks with fresh per-revision contexts.
+- M59 — [Embedded binary contractions](integration/general/dispatch.ebo) in checked device programs.
+- M60 — [Local warehouse service](integration/general/orders.ebo) with transactional request receipts.
+
+Remaining work includes full standard library coverage, large-scale incremental database plans, general actor scheduling, native code generation, persistent XLA sessions, hardware qualification and production service operations.

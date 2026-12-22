@@ -443,3 +443,104 @@ fn embedded_contractions() {
         false,
     );
 }
+#[test]
+#[ignore = "loopback inventory service"]
+fn inventory_http() {
+    use std::io::{BufRead, BufReader};
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("stock");
+    let db = file.to_str().unwrap();
+    let token = d.path().join("key");
+    std::fs::write(&token, "x".repeat(32)).unwrap();
+    run(
+        &["db", "commit", db, "0", "integration/general/stock.ebo"],
+        true,
+    );
+    let start = || {
+        let mut child = Child(
+            Command::new(env!("CARGO_BIN_EXE_ebo"))
+                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+                .args([
+                    "dataset",
+                    "serve",
+                    db,
+                    "integration/general/reservations.ebo",
+                    "0",
+                ])
+                .arg(&token)
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let url = BufReader::new(child.0.stderr.take().unwrap())
+            .lines()
+            .next()
+            .unwrap()
+            .unwrap();
+        (child, url)
+    };
+    let auth = format!("Bearer {}", "x".repeat(32));
+    let write = |url: &str, key: &str, body: &str| match ureq::post(&format!("{url}/reserve"))
+        .set("Authorization", &auth)
+        .set("If-Match", "\"1\"")
+        .set("Idempotency-Key", key)
+        .set("Content-Type", "application/json")
+        .send_string(body)
+    {
+        Ok(r) => (r.status(), r.into_string().unwrap()),
+        Err(ureq::Error::Status(code, _)) => (code, String::new()),
+        Err(e) => panic!("{e}"),
+    };
+    let (child, url) = start();
+    assert!(matches!(
+        ureq::get(&format!("{url}/stock")).call(),
+        Err(ureq::Error::Status(403, _))
+    ));
+    let first = write(&url, "one", "{}");
+    assert_eq!(first.0, 200);
+    drop(child);
+    let (_child, url) = start();
+    assert_eq!(write(&url, "one", "{}"), first);
+    assert_eq!(write(&url, "one", "[42]").0, 409);
+    assert_eq!(write(&url, "two", "{}").0, 412);
+    let get = ureq::get(&format!("{url}/stock"))
+        .set("Authorization", &auth)
+        .call()
+        .unwrap();
+    assert_eq!(get.header("ETag"), Some("\"2\""));
+    assert!(get.into_string().unwrap().contains("\"value\":0"));
+}
+
+#[test]
+fn warehouse_lifecycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("orders");
+    let db = file.to_str().unwrap();
+    let p = "integration/general/orders.ebo";
+    run(
+        &["db", "commit", db, "0", "integration/general/warehouse.ebo"],
+        true,
+    );
+    let change = |f| {
+        run(
+            &["dataset", "write", db, "head", p, f, r#"{"unit":"kit2"}"#],
+            true,
+        )
+    };
+    assert!(change("fulfill").contains("reservation required"));
+    assert!(change("reserve").contains("reserved"));
+    assert!(change("reserve").contains("unavailable"));
+    assert!(change("fulfill").contains("shipped"));
+    assert!(change("release").contains("already shipped"));
+    let trace = run(&["dataset", "replay", db, "1", "head", p, "stock"], true);
+    assert_eq!(trace.lines().count(), 3);
+    assert!(trace.lines().last().unwrap().contains("\"shipped\":1"));
+    assert!(run(&["db", "show", db, "3"], true).contains("urn:dispatch:sources"));
+}

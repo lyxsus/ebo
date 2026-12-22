@@ -1,0 +1,51 @@
+...std::prelude.
+...std::rdf::prelude.
+...std::collections.
+:: = <urn:dispatch:>.
+
+units = pattern(?u) { ?u: Unit. }.
+held = pattern(?u) { ?u status reserved. }.
+sent = pattern(?u) { ?u status shipped. }.
+countRows(data, query) = length(rowRecords(match(snapshot(data), query))).
+pub stock(data, request) = {
+    total = countRows(data, units).
+    waiting = countRows(data, held).
+    dispatched = countRows(data, sent).
+    remaining = total - waiting - dispatched.
+    (available: remaining, reserved: waiting, shipped: dispatched, reorder: remaining < 2)
+}.
+
+# Explicit SKU and unit catalog. Request strings never become executable syntax.
+catalog = (
+    kit1: (item: pattern(?s) { kit1 status ?s. }, exists: pattern(?k) { kit1 sku ?k. },
+           hold: graph { kit1 status reserved. }, ship: graph { kit1 status shipped. }),
+    kit2: (item: pattern(?s) { kit2 status ?s. }, exists: pattern(?k) { kit2 sku ?k. },
+           hold: graph { kit2 status reserved. }, ship: graph { kit2 status shipped. }),
+    cable1: (item: pattern(?s) { cable1 status ?s. }, exists: pattern(?k) { cable1 sku ?k. },
+           hold: graph { cable1 status reserved. }, ship: graph { cable1 status shipped. })
+).
+deny(reason) = (commit: false, value: reason).
+change(message, del, addRows) = (commit: true, value: message, delete: del, insert: addRows).
+pub reserve(data, request) = {
+    unit = catalog::(request::unit).
+    if(countRows(data, unit::exists) == 1,
+        if(countRows(data, unit::item) == 0, change("reserved", graph {}, unit::hold), deny("unavailable")),
+        deny("unknown unit"))
+}.
+finish(data, request, ship) = {
+    unit = catalog::(request::unit).
+    rows = rowRecords(match(snapshot(data), unit::item)).
+    if(length(rows) == 1,
+        if(rows[0]::fields::s == ::reserved,
+            if(ship, change("shipped", unit::hold, unit::ship), change("released", unit::hold, graph {})),
+            deny("already shipped")),
+        deny("reservation required"))
+}.
+pub release(data, request) = finish(data, request, false).
+pub fulfill(data, request) = finish(data, request, true).
+pub routes() = [
+    (method: "GET", path: "/stock", handler: "stock"),
+    (method: "POST", path: "/reserve", handler: "reserve"),
+    (method: "POST", path: "/release", handler: "release"),
+    (method: "POST", path: "/fulfill", handler: "fulfill")
+].

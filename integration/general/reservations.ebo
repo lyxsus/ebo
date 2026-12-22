@@ -16,3 +16,9 @@ pub release(data, request) =
 
 pub reorder(data, revision) = available(data, revision) == 0.
 pub forecast(data, revision) = if(reorder(data, revision), 10, 0).
+
+pub routes() = [
+    (method: "GET", path: "/stock", handler: "available"),
+    (method: "POST", path: "/reserve", handler: "reserve"),
+    (method: "POST", path: "/release", handler: "release")
+].

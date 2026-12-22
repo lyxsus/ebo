@@ -74,6 +74,16 @@ fn patch(file: &str, base: u64, del: String, add: String) -> R<()> {
     Ok(())
 }
 pub fn apply_patch(file: &str, base: u64, del: String, add: String) -> R<serde_json::Value> {
+    apply_once(file, base, del, add, None)
+}
+pub fn apply_once(
+    file: &str,
+    base: u64,
+    del: String,
+    add: String,
+    intent: Option<(&str, &str)>,
+) -> R<serde_json::Value> {
+    const LOG: TableDefinition<&str, &str> = TableDefinition::new("ebo.requests.1");
     let remove = parse(&del)?;
     if remove.blank_count() != 0 {
         return Err("cannot delete by external blank label".into());
@@ -86,6 +96,16 @@ pub fn apply_patch(file: &str, base: u64, del: String, add: String) -> R<serde_j
     let db = Database::open(file)?;
     let tx = db.begin_write()?;
     let next = base.checked_add(1).ok_or("revision overflow")?;
+    if let Some((id, body)) = intent {
+        let log = tx.open_table(LOG)?;
+        if let Some(raw) = log.get(id)? {
+            let (prior, receipt): (String, serde_json::Value) = serde_json::from_str(raw.value())?;
+            if prior != body {
+                return Err("request identity conflict".into());
+            }
+            return Ok(receipt);
+        }
+    }
     let mut added = 0;
     {
         let mut history = tx.open_table(SOURCES)?;
@@ -106,10 +126,14 @@ pub fn apply_patch(file: &str, base: u64, del: String, add: String) -> R<serde_j
         let delta = format!("\0patch:{}", serde_json::to_string(&[del, add])?);
         history.insert(next, delta.as_str())?;
     }
+    let receipt = json!({"revision":next,"removed":minus.len()/4,"added":added/4,"indexProbes":plus.len()+minus.len()});
+    if let Some((id, body)) = intent {
+        let mut log = tx.open_table(LOG)?;
+        let raw = serde_json::to_string(&(body, &receipt))?;
+        log.insert(id, raw.as_str())?;
+    }
     tx.commit()?;
-    Ok(
-        json!({"revision":next,"removed":minus.len()/4,"added":added/4,"indexProbes":plus.len()+minus.len()}),
-    )
+    Ok(receipt)
 }
 pub fn commit(file: &str, base: u64, source: String) -> R<()> {
     if source.starts_with("\0patch:") {

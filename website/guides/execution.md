@@ -279,3 +279,24 @@ Run `ebo dataset replay stock.db 1 head integration/general/reservations.ebo for
 `ebo compute integration/general/dispatch.ebo totals '[true]' metal` runs two ordinary `contract` expressions. The first sums item occurrences by depot. The second tests membership before summing distinct kinds. Expect `[3,1]` items and `[2,1]` kinds. Try `cpu`, `xla-cpu`, `cuda` or `tpu` with the corresponding runtime installed. XLA targets require the JAX bridge described in the accelerator guide.
 
 The host supplies the device at invocation. It checks aligned binary matrices, compares each device result against the keyed CPU relation, then passes the checked cells to subsequent Ebo expressions. Scope is Natural and Boolean matrix products with at most 2²⁰ cells per matrix and 2²⁴ products. Provenance and explicit reference operations stay on CPU. At least one eligible contraction must execute. Metal shares a buffer session within a call. XLA starts a process per product.
+
+## Serve a local inventory application
+
+The [reservations module](https://github.com/lyxsus/ebo/blob/main/integration/general/reservations.ebo) exports a list of routes. Run `ebo dataset serve stock.db integration/general/reservations.ebo 0 TOKEN_FILE` after creating the stock database. Provide a private file with a random bearer token of at least 32 visible ASCII characters. Port zero chooses a free port. Use the printed loopback address.
+
+Send `Authorization: Bearer …` with every request. `GET /stock` returns the current availability and an ETag. To reserve or release the single demonstration unit, POST `{}` as `application/json` to `/reserve` or `/release` with that ETag in `If-Match` and a unique `Idempotency-Key`. A stale competing commit returns 412. Retrying the same approved request with the original revision returns the saved receipt. A changed approved proposal under that key returns 409.
+
+This synchronous local server trusts the loaded module and a single bearer. Successful writes store input, proposed deltas, result and receipt in the same database transaction. Keep the database private. Refusals do not consume a key. The example assumes one item, one borrower and complete input. It has no public deployment or multi-tenant isolation.
+
+### Follow an order through fulfillment
+
+The [warehouse application](https://github.com/lyxsus/ebo/blob/main/integration/general/orders.ebo) adds a three-unit catalog, named supplier graph and irreversible shipment in the example policy. Run from the checkout.
+
+```sh
+ebo db commit warehouse.db 0 integration/general/warehouse.ebo
+ebo dataset write warehouse.db 1 integration/general/orders.ebo reserve '{"unit":"kit2"}'
+ebo dataset write warehouse.db 2 integration/general/orders.ebo fulfill '{"unit":"kit2"}'
+ebo dataset replay warehouse.db 1 head integration/general/orders.ebo stock
+```
+
+Expect three available units initially. One becomes reserved and then shipped. Two remain available. The HTTP host can serve this same module with `/fulfill` in addition to the three earlier routes. The policy assumes a trusted starting catalog, a closed snapshot and a single operator. It records shipment in RDF only.
