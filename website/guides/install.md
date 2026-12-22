@@ -15,7 +15,7 @@ target/debug/ebo run examples/review.ebo
 
 Look for **7 rows** and **9 witnesses**. Near the end are the two explanations for Bo and b1. If the executable is missing, check the last lines of the build output and make sure your terminal is in the directory containing `Cargo.toml`.
 
-The guides use `target/debug/ebo` so that the examples and executable come from the same checkout. An existing installation on your search path may be older. For a checkout that still uses the previous name, start with [migration](migration.html).
+The guides use `target/debug/ebo` so that the examples and executable come from the same checkout. An existing installation on your search path may be older.
 
 ## Check your own file
 

@@ -25,6 +25,9 @@ mergeExports(modules) → namespace | Combine exports, keeping origins. A name w
 candidates(namespace, name) → candidates | Inspect the alternatives and their origins before requesting a unique lookup. Supply the local name as a string. | names/collisions
 instantiate(module) → module | Create a fresh instance, including fresh blank-node identities for evaluated graph literals. | names/instances
 sameInstance(left, right) → Bool | Test whether two module references share an instance. Equal graph shape alone cannot establish this. | names/instances
+# Typed observations | sessions
+observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payload) → typed reply | Pause a session for a host reply. A binding annotation can supply the type so the second argument can carry a payload. The ordinary evaluator reports that a session is required. | training/session
+
 # Values and collections | expressions
 if(condition, yes, no) → value | Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. | numbers
 map(function, items) → List | Apply a unary function to each item of a list in order. The results keep their positions. | numbers

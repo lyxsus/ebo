@@ -18,6 +18,7 @@ const html = readdirSync('dist').filter((f) => f.endsWith('.html'))
 const internalLabels = /[Rr]oadmap|ROADMAP|[Mm]ilestone|(?<!Apple )\bM[1-9]\d?\b/
 for (const file of ['lessons.js', 'samples.js'])
   assert.doesNotMatch(read(file), internalLabels, file)
+for (const key of ['migration', 'roadmap']) assert(!html.includes(key + '.html'), key)
 let links = 0
 for (const page of html) {
   const body = read(page)

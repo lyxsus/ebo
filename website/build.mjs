@@ -57,8 +57,9 @@ for (const line of read('lesson-cards.txt').split(/\r?\n/).filter(Boolean)) {
 }
 // New technical reports are readable as soon as they land. A curated
 // chapter can introduce them later without changing the public URL.
-// A local incremental build can still contain the retired page.
-rmSync('dist/roadmap.html', { force: true })
+// Keep repository-only pages out of both incremental builds and auto-discovery.
+const retired = new Set(['roadmap', 'migration'])
+for (const key of retired) rmSync('dist/' + key + '.html', { force: true })
 const standalone = new Set()
 const readNote = (key) =>
   publicNote(read('../' + notes[key])).replace(
@@ -67,6 +68,7 @@ const readNote = (key) =>
   )
 for (const name of readdirSync('../docs').filter((f) => f.endsWith('.md'))) {
   const key = basename(name, '.md')
+  if (retired.has(key)) continue
   notes[key] = 'docs/' + name
   if (!pages().some((p) => p.key === key)) {
     shelves.Project[key] = readNote(key).split('\n')[0].replace(/^# /, '')
@@ -198,7 +200,27 @@ function render(page) {
   )
   const manuscriptPath = standalone.has(key) ? notes[key] : 'website/' + source
   const title = manuscript.split('\n')[0].slice(2)
-  let html = parse(manuscript)
+  // The web evaluator has no session host. Keep the CLI source intact
+  // and let the reader run the calculation with the two recorded replies.
+  const lesson =
+    key === 'sessions'
+      ? manuscript.replace('```ebo', '```text').replace(
+          'Build the CLI',
+          `Run the same calculation here with recorded replies. The camera estimates 3.5 parcels and the person counts four. Change the count to see both uses of the label update together.
+
+\`\`\`ebo
+image = Float32[1.5, 2].
+prediction = image[0] + image[1].
+label = 4.
+answer = [prediction, label, label].
+\`\`\`
+
+## Run a session locally
+
+Build the CLI`,
+        )
+      : manuscript
+  let html = parse(lesson)
   const description = plain(html.match(/<p>([\s\S]*?)<\/p>/)?.[1] || page.label)
   collect(html)
   html = html

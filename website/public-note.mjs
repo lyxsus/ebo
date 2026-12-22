@@ -56,7 +56,10 @@ export function publicNote(source) {
     .replace('M16 replayed', 'The kernel replayed')
     .replace('M18 moves', 'Ebo expresses')
     .replace('into ordinary, importable', 'in ordinary, importable')
-    .replace('through [M20]', 'through [the last revision before the rename]')
+    .replace(
+      /For an existing checkout, see \[moving to Ebo\].*\nopening an older journal or sending packets to an older peer\./,
+      '',
+    )
     .replace('the [M21](binary.md) tensors', 'the [binary tensors](binary.md)')
     .replace('pre-M9 reader', 'version 1 reader')
     .replace('M1 implementation contract', 'Query implementation contract')

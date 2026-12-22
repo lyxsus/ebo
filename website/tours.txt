@@ -948,3 +948,10 @@ Three customers waited two minutes each at the front counter. One waited eight m
 The two counters average five minutes. The four people waited 14 minutes in total, or `7/2` minutes each on average. That fraction means three minutes and thirty seconds.
 Add two more eight-minute waits at the back. The average at each counter stays the same. Why do the two ways of averaging now agree?
 > back = [8] ~~ back = [8, 8, 8] ~~ byCustomer = 5
+
+## training/session How many parcels are on the belt?
+Two camera readings suggest 3.5 parcels. A person can count the actual boxes. Can we use their answer twice without asking them to count again?
+The first `observe` asks for two numbers. The next sends their sum to a human and waits for a whole number. Both uses of `label` read the same reply. See Typed observations and replay for the command-line session.
+The playground reports that a session is required. It has no camera or human connected. With readings of 1.5 and 2 and a human count of 4, the expected answer is the estimate followed by the same count twice.
+Use the recorded readings and count as local inputs. Try changing just the count. Which two entries change together?
+> image: Float32[2] = observe("camera").\nprediction = image[0] + image[1].\nlabel: Int = observe("human", prediction). ~~ image = Float32[1.5, 2].\nprediction = image[0] + image[1].\nlabel = 4. ~~ answer = [3.5,4,4]

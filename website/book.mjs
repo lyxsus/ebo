@@ -63,7 +63,6 @@ export const shelves = {
   },
   Project: {
     architecture: 'Architecture',
-    migration: 'Move to Ebo',
   },
 }
 export const notes = {
@@ -87,7 +86,6 @@ export const turns = {
   cli: 'errors',
   errors: 'examples',
   glossary: 'syntax',
-  migration: 'install',
 }
 export const pages = () =>
   Object.entries(shelves).flatMap(([shelf, links]) =>
