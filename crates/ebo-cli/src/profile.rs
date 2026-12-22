@@ -125,3 +125,31 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     println!("{report}");
     Ok(true)
 }
+
+pub fn vm(args: Vec<String>) -> Result<bool> {
+    let [file, f, input, flags @ ..] = args.as_slice() else {
+        return Err("expected vm FILE FUNCTION JSON_ARRAY [--trace]".into());
+    };
+    if !flags.is_empty() && flags != ["--trace"] {
+        return Err("expected --trace".into());
+    }
+    let p = link(file)?;
+    let args: Vec<Value> = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let expected = call(&p, f, args.clone())?;
+    let (v, mut stats) = ebo_runtime::program::vm::execute(
+        &p,
+        f,
+        args.into_iter()
+            .map(crate::app::decode)
+            .collect::<Result<_>>()?,
+        !flags.is_empty(),
+    )
+    .map_err(|e| e.to_string())?;
+    let value = crate::app::encode(v)?;
+    if value != expected {
+        return Err("VM and evaluator disagree".into());
+    }
+    stats["value"] = value;
+    println!("{stats}");
+    Ok(true)
+}

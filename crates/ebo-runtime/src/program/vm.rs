@@ -1,0 +1,183 @@
+//! Executable expression bytecode. Branches choose the demanded arm before
+//! any of its instructions run. Native kernels retain their argument modes.
+use super::*;
+use ebo_syntax::{Kind, TextRange};
+use std::collections::BTreeMap;
+
+enum Code {
+    Load(Node),
+    Closure(Node),
+    Eval(Node),
+    Binary(Node, crate::exact::Op),
+    List(usize),
+    Branch(Node, usize),
+    Jump(usize),
+    Call(Node),
+    Return,
+}
+impl Code {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Load(_) => "load",
+            Self::Closure(_) => "closure",
+            Self::Eval(_) => "delegate",
+            Self::Binary(..) => "binary",
+            Self::List(_) => "list",
+            Self::Branch(..) => "branch",
+            Self::Jump(_) => "jump",
+            Self::Call(_) => "call",
+            Self::Return => "return",
+        }
+    }
+}
+#[derive(Default)]
+pub(super) struct Vm {
+    cache: HashMap<(ModuleId, TextRange), Rc<Vec<Code>>>,
+    counts: BTreeMap<&'static str, usize>,
+    peak: usize,
+    allocated: usize,
+    events: Vec<serde_json::Value>,
+    trace: bool,
+}
+fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
+    match node.kind() {
+        Kind::Group => compile(p, module, node.first_child().unwrap(), code),
+        Kind::Literal | Kind::Reference => code.push(Code::Load(node)),
+        Kind::Lambda => code.push(Code::Closure(node)),
+        Kind::List => {
+            for item in node.children() {
+                compile(p, module, item, code)
+            }
+            code.push(Code::List(node.children().count()))
+        }
+        Kind::Call => {
+            let parts = node.children().collect::<Vec<_>>();
+            if parts.len() == 4
+                && parts
+                    .iter()
+                    .skip(1)
+                    .all(|n| !matches!(n.kind(), Kind::NamedArgument | Kind::Spread))
+                && p.native(module, &parts[0]).as_deref() == Some("if")
+            {
+                compile(p, module, parts[1].clone(), code);
+                let branch = code.len();
+                code.push(Code::Branch(node, 0));
+                compile(p, module, parts[2].clone(), code);
+                let jump = code.len();
+                code.push(Code::Jump(0));
+                let otherwise = code.len();
+                if let Code::Branch(_, dest) = &mut code[branch] {
+                    *dest = otherwise
+                }
+                compile(p, module, parts[3].clone(), code);
+                code[jump] = Code::Jump(code.len());
+            } else {
+                code.push(Code::Call(node))
+            }
+        }
+        Kind::Binary => {
+            let op = node
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| !matches!(t.kind(), Kind::Space | Kind::Comment))
+                .unwrap();
+            if matches!(op.text(), "+" | "*" | "/" | "^" | "<" | ">" | "<=" | ">=") {
+                for child in node.children() {
+                    compile(p, module, child, code)
+                }
+                code.push(Code::Binary(node, crate::exact::binary(op.text()).unwrap()));
+            } else {
+                code.push(Code::Eval(node))
+            }
+        }
+        _ => code.push(Code::Eval(node)),
+    }
+}
+impl Engine<'_> {
+    pub(super) fn bytecode(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        let module = self.module_of(env.instance);
+        let key = (module, node.text_range());
+        let vm = self.vm.as_mut().unwrap();
+        let code = vm
+            .cache
+            .entry(key)
+            .or_insert_with(|| {
+                let mut code = vec![];
+                compile(self.program, module, node.clone(), &mut code);
+                code.push(Code::Return);
+                Rc::new(code)
+            })
+            .clone();
+        let mut stack: Vec<Value> = vec![];
+        let mut pc = 0;
+        loop {
+            let ins = &code[pc];
+            let vm = self.vm.as_mut().unwrap();
+            *vm.counts.entry(ins.label()).or_default() += 1;
+            vm.peak = vm.peak.max(stack.len());
+            if vm.trace && vm.events.len() < 10000 {
+                vm.events.push(serde_json::json!({"source":module,"range":format!("{:?}",key.1),"pc":pc,"opcode":ins.label(),"stack":stack.iter().map(Value::kind).collect::<Vec<_>>() }));
+            }
+            pc += 1;
+            let capacity = stack.capacity();
+            match ins {
+                Code::Return => {
+                    return stack
+                        .pop()
+                        .ok_or_else(|| self.error(env, node, "M008", "empty bytecode stack"));
+                }
+                Code::Load(n) | Code::Eval(n) => stack.push(self.expression(env, n)?),
+                Code::Closure(n) => stack.push(Value::Lambda(Rc::new(Lambda {
+                    frame: env.clone(),
+                    syntax: n.clone(),
+                }))),
+                Code::Call(n) => stack.push(self.call(env, n)?),
+                Code::Binary(n, op) => {
+                    let b = stack.pop().unwrap();
+                    let a = stack.pop().unwrap();
+                    stack.push(self.math_op(env, n, op.clone(), &[a, b])?)
+                }
+                Code::List(n) => {
+                    let items = stack.split_off(stack.len() - n);
+                    vm.allocated += items.capacity() * size_of::<Value>();
+                    stack.push(Value::List(items))
+                }
+                Code::Jump(dest) => pc = *dest,
+                Code::Branch(n, dest) => match stack.pop().unwrap() {
+                    Value::Bool(false) => pc = *dest,
+                    Value::Bool(true) => (),
+                    other => {
+                        let parts = n.children().skip(1).collect::<Vec<_>>();
+                        let Code::Jump(end) = code[dest - 1] else {
+                            unreachable!()
+                        };
+                        stack.push(self.conditional_value(env, n, &parts, other)?);
+                        pc = end;
+                    }
+                },
+            }
+            self.vm.as_mut().unwrap().allocated +=
+                (stack.capacity() - capacity) * size_of::<Value>();
+        }
+    }
+}
+pub fn execute(
+    program: &Program,
+    name: &str,
+    values: Vec<Value>,
+    trace: bool,
+) -> Result<(Value, serde_json::Value)> {
+    let mut deny = |_: &str, _: &str| Err("bytecode cannot read graphs".into());
+    let mut e = Engine::new(program, &mut deny);
+    e.prepare_skill()?;
+    e.vm = Some(Vm {
+        trace,
+        ..Vm::default()
+    });
+    let value = e.skill_call(name, values)?;
+    let vm = e.vm.unwrap();
+    Ok((
+        value,
+        serde_json::json!({"instructions":vm.counts,"compiled":vm.cache.len(),"peakFrameSlots":vm.peak,"allocatedSlotBytes":vm.allocated,"trace":vm.events}),
+    ))
+}

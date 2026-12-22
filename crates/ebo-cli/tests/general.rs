@@ -252,3 +252,15 @@ fn resources() {
     let summary = run(&["effects", source, "scan"], true);
     assert!(summary.contains("Close:*") && summary.contains("Open:*"));
 }
+#[test]
+fn bytecode() {
+    let file = "integration/general/closures.ebo";
+    let j: serde_json::Value =
+        serde_json::from_str(&run(&["vm", file, "fee", "[2,[1,3,5]]", "--trace"], true)).unwrap();
+    assert_eq!(j["value"], serde_json::json!([3, 5, 7]));
+    for k in ["branch", "closure", "binary", "call"] {
+        assert!(j["instructions"][k].as_u64().unwrap() > 0)
+    }
+    assert!(j["allocatedSlotBytes"].as_u64().unwrap() > 0);
+    run(&["vm", file, "safe", "[0]"], true);
+}

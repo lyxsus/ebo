@@ -1,0 +1,4 @@
+...std::prelude.
+offset(n) = x => x + n.
+pub fee(n, xs) = if(n < 0, [], map(offset(n), xs)).
+pub safe(n) = if(n == 0, 0, 100 / n).

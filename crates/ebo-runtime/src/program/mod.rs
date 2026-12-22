@@ -23,6 +23,7 @@ mod discovery;
 mod linalg;
 mod scopes;
 mod scoring;
+pub mod vm;
 pub(crate) use calls::builtin_signature;
 mod expr;
 mod facets;
@@ -380,6 +381,7 @@ struct Cached {
 }
 
 pub struct Engine<'p> {
+    vm: Option<vm::Vm>,
     program: &'p Program,
     read: &'p mut Reader<'p>,
     instances: Vec<ModuleId>,
@@ -424,6 +426,7 @@ impl<'p> Engine<'p> {
         Self {
             program,
             read,
+            vm: None,
             instances: (0..program.modules().len()).collect(),
             captures: HashMap::new(),
             opened: HashMap::new(),
@@ -636,7 +639,11 @@ impl<'p> Engine<'p> {
             ));
         }
         self.depth += 1;
-        let result = self.expression(env, node);
+        let result = if self.vm.is_some() && self.tape.is_none() && !self.differentiating {
+            self.bytecode(env, node)
+        } else {
+            self.expression(env, node)
+        };
         self.depth -= 1;
         result
     }
