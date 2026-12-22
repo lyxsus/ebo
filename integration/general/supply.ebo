@@ -14,3 +14,8 @@ pub report() = {
     missing = without(rows(demand), rows(stock), key, key).
     dot([length(found), length(missing)], [2, 10])
 }.
+
+pub quote(previous, lots) = {
+    total = previous + report() * lots.
+    (state: total, value: total)
+}.

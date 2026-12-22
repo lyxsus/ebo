@@ -353,3 +353,7 @@ Run `ebo apply integration/general/supply.ebo report '[]'`. Two orders match the
 ## Reusing a partition after edits
 
 After committing stock.db at revision 1, run `ebo db patch stock.db 1 - integration/general/other.ebo`. A slice for `<urn:stock:unit>` at base 1 can now prove freshness from the last touched revision of its subject prefix. Each patch updates stamps for all four permutations in the write transaction. A touched prefix, an old database without stamps or an interrupted tracking history falls back to exact snapshot comparison. This permits remove-and-restore histories. Stamp storage scales with distinct terms ever touched.
+
+## Scheduling keyed actors
+
+Run `ebo actors integration/general/supply.ebo quote 3 integration/general/mail.json`. The scheduler partitions a finite batch by actor key. Each desk computes charges from the same RDF order graph. Replies [28,17,42] follow input order even when the desks run concurrently. Each message supplies a destination and body. The handler receives the prior state and body and returns a record with state and value. Reuse the final states with a new messages array. Unknown recipients or failed handlers abort the batch without publishing partial results. Use 1–16 workers and at most 65,536 messages. Keep source files fixed during loading. This scheduler has no network delivery or implicit side effects.

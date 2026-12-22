@@ -1,0 +1,1 @@
+{"states":{"urn:desk:a":0,"urn:desk:b":3},"messages":[{"to":"urn:desk:a","body":2},{"to":"urn:desk:b","body":1},{"to":"urn:desk:a","body":1}]}

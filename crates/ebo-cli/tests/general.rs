@@ -829,3 +829,22 @@ fn partition_restore() {
     run(&["db", "patch", db, "2", other, "-"], true);
     assert!(slice(true).contains(r#""matched":0"#));
 }
+
+#[test]
+fn mailboxes() {
+    let exec = |n| {
+        run(
+            &[
+                "actors",
+                "integration/general/supply.ebo",
+                "quote",
+                n,
+                "integration/general/mail.json",
+            ],
+            true,
+        )
+    };
+    let one = exec("1");
+    assert_eq!(one, exec("3"));
+    assert!(one.contains("[28,17,42]"));
+}
