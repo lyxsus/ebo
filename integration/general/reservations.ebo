@@ -15,3 +15,4 @@ pub release(data, request) =
     (commit: true, value: "released", delete: graph { unit reservedBy ada. }, insert: graph {}).
 
 pub reorder(data, revision) = available(data, revision) == 0.
+pub forecast(data, revision) = if(reorder(data, revision), 10, 0).

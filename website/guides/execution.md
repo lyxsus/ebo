@@ -269,3 +269,7 @@ Functions receive the pinned dataset and a JSON argument. Reads return a portabl
 `ebo dataset watch stock.db 1 head integration/general/reservations.ebo reorder 4` pins the ending revision before starting. Each ordinary Ebo function invocation receives the dataset and its revision. Four workers can evaluate four different snapshots concurrently. The host reads one batch at a time, waits for every result and emits ordered JSON lines. Each line includes the revision even when the value stays unchanged. A failed batch emits no partial results. Resume at the next unread revision. The first line of each run has `changed: true`.
 
 This finite replay uses standalone modules and fresh evaluation. For live maintenance of individual joins use `store watch`.
+
+## Reuse bytecode across snapshots
+
+Run `ebo dataset replay stock.db 1 head integration/general/reservations.ebo forecast`. Each line reports the revision, result and number of newly compiled blocks. Ebo retains instructions for this linked program and creates a fresh evaluation context per revision. It checks every portable result against independent execution through the ordinary evaluator before printing. A previously unseen branch may need new blocks. Built-ins still share their Rust implementations across both paths.

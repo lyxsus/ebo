@@ -231,3 +231,31 @@ pub fn observe(
         serde_json::json!({"instructions":vm.counts,"compiled":vm.cache.len(),"peakFrameSlots":vm.peak,"allocatedSlotBytes":vm.allocated,"trace":vm.events}),
     ))
 }
+
+/// Instructions are scoped to one linked program. Each invocation has a fresh
+/// engine so graph identities, evidence and local caches cannot cross revisions.
+pub struct Prepared<'a> {
+    program: &'a Program,
+    vm: Vm,
+}
+impl<'a> Prepared<'a> {
+    pub fn new(program: &'a Program) -> Self {
+        Self {
+            program,
+            vm: Vm::default(),
+        }
+    }
+    pub fn call(&mut self, name: &str, values: Vec<Value>) -> Result<(Value, usize)> {
+        let mut deny = |_: &str, _: &str| Err("bytecode cannot read graphs".into());
+        let mut engine = Engine::new(self.program, &mut deny);
+        engine.prepare_skill()?;
+        let before = self.vm.cache.len();
+        engine.vm = Some(Vm {
+            cache: std::mem::take(&mut self.vm.cache),
+            ..Vm::default()
+        });
+        let value = engine.skill_call(name, values);
+        self.vm = engine.vm.take().unwrap();
+        Ok((value?, self.vm.cache.len() - before))
+    }
+}

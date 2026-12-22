@@ -397,3 +397,30 @@ fn ordered_snapshots() {
         false,
     );
 }
+#[test]
+fn revision_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stock");
+    let db = file.to_str().unwrap();
+    let p = "integration/general/reservations.ebo";
+    run(
+        &["db", "commit", db, "0", "integration/general/stock.ebo"],
+        true,
+    );
+    for f in ["reserve", "release"] {
+        run(&["dataset", "write", db, "head", p, f, "{}"], true);
+    }
+    let lines = run(&["dataset", "replay", db, "1", "head", p, "forecast"], true);
+    let rows: Vec<serde_json::Value> = lines
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(rows[0]["newBlocks"].as_u64().unwrap() > 0);
+    assert_eq!(rows[2]["newBlocks"], 0);
+    assert_eq!(
+        rows.iter()
+            .map(|r| r["value"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [0, 10, 0]
+    );
+}

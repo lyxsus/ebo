@@ -54,6 +54,17 @@ pub fn invoke(
     }
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
+    if let [mode, file, start, end, path, fun] = args.as_slice()
+        && mode == "replay"
+    {
+        return replay(
+            file,
+            start.parse().map_err(|_| "invalid start")?,
+            end,
+            path,
+            fun,
+        );
+    }
     if let [mode, file, start, end, path, fun, workers] = args.as_slice()
         && mode == "watch"
     {
@@ -152,4 +163,32 @@ fn watch(file: &str, start: u64, end: &str, path: &str, fun: &str, workers: usiz
         }
         out.flush().map_err(err)?;
     }
+}
+
+fn replay(file: &str, start: u64, end: &str, path: &str, fun: &str) -> Result<bool> {
+    let p = link(path)?;
+    let mut vm = ebo_runtime::program::vm::Prepared::new(&p);
+    let end = db::snapshot(file, end).map_err(err)?.0;
+    if start == 0 || start > end {
+        return Err("invalid revision interval".into());
+    }
+    for rev in start..=end {
+        let (_, text) = db::snapshot(file, &rev.to_string()).map_err(err)?;
+        let data = Data::new(format!("{file}@{rev}"), db::parse(&text).map_err(err)?);
+        let args = vec![
+            Value::Graph(Rc::new(data)),
+            Value::Integer(i64::try_from(rev).map_err(err)?),
+        ];
+        let reference = encode(offline_call(&p, fun, args.clone()).map_err(err)?)?;
+        let (actual, compiled) = vm.call(fun, args).map_err(err)?;
+        let value = encode(actual)?;
+        if value != reference {
+            return Err(format!("VM disagreement at revision {rev}"));
+        }
+        println!(
+            "{}",
+            json!({"revision":rev,"value":value,"newBlocks":compiled})
+        );
+    }
+    Ok(true)
 }
