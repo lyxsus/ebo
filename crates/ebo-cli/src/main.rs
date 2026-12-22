@@ -1,3 +1,4 @@
+mod app;
 mod binary;
 mod branch;
 mod cluster;
@@ -61,6 +62,7 @@ fn run() -> Result<bool, String> {
         ebo_runtime::program::set_tensor_cells(n)?;
     }
     match command.as_str() {
+        "apply" => return app::apply(args.collect()),
         "lsp" if args.next().is_none() => {
             return ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string());
         }

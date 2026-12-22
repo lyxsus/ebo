@@ -642,7 +642,7 @@ impl<'p> Engine<'p> {
 
 /// Run one source-defined transformation with host-owned arguments. This
 /// entry point has no graph loader, network resolver or neural grants.
-pub(crate) fn offline_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
+pub fn offline_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
     let mut deny = |_: &str, _: &str| Err("offline transformation cannot read graphs".into());
     let mut engine = Engine::new(program, &mut deny);
     let env = Env::default();

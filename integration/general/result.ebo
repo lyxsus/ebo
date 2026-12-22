@@ -1,0 +1,10 @@
+...std::prelude.
+pub Ok(x) = (tag: "Ok", value: x).
+pub Err(e) = (tag: "Err", value: e).
+pub either(r, yes, no) = {
+    handlers = (Ok: yes, Err: no).
+    handlers::(r::tag)(r::value)
+}.
+pub bind(r, f) = either(r, f, Err).
+pub Done(x) = (tag: "Done", value: x).
+pub Continue(x) = (tag: "Continue", value: x).

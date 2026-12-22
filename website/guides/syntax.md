@@ -120,3 +120,14 @@ solve((?n in Int) & (1 < ?n) & (?n < 4)).
 ```
 
 The [grammar](https://github.com/lyxsus/ebo/blob/main/ebo.lark) specifies what a parser can read. Use the [function reference](functions.html) to check an operation and [troubleshooting](errors.html) when a well-formed program still needs more information.
+
+## Tagged results and stack-safe iteration
+
+[The arithmetic example](https://github.com/lyxsus/ebo/blob/main/integration/general/arithmetic.ebo) imports constructors and handlers from a sibling Ebo module. A result has a `tag` and a `value`. `either` receives both handlers and invokes just the selected one. These are ordinary records and functions. Tags are checked at use, with no static exhaustiveness claim.
+
+```sh
+ebo apply integration/general/arithmetic.ebo double '[21]'
+ebo apply integration/general/arithmetic.ebo factorial '[{"n":5,"acc":1}]' --steps 10
+```
+
+The results are 42 and 120. Pass a JSON array of positional arguments. The portable subset supports signed 64-bit integers, strings, booleans, lists and records. With `--steps N` a single state advances through Continue until Done. Every call consumes one step. Exhaustion is an error. Imports are local and the entry cannot read graphs.

@@ -1,0 +1,34 @@
+use std::process::Command;
+fn run(args: &[&str], ok: bool) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.success(),
+        ok,
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(if ok { out.stdout } else { out.stderr })
+        .unwrap()
+        .trim()
+        .into()
+}
+#[test]
+fn tagged() {
+    let p = "integration/general/arithmetic.ebo";
+    assert_eq!(run(&["apply", p, "double", "[21]"], true), "42");
+    let mut a = [
+        "apply",
+        p,
+        "factorial",
+        r#"[{"n":5,"acc":1}]"#,
+        "--steps",
+        "6",
+    ];
+    assert_eq!(run(&a, true), "120");
+    a[5] = "5";
+    assert!(run(&a, false).contains("exhausted"));
+}
