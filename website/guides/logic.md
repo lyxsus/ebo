@@ -36,6 +36,6 @@ From a you reach **b and c**. The loop at d gives d a path to itself. Nothing gi
 
 ## Ask about the proof itself
 
-The [review rule program](playground.html#logic/rules.ebo) reflects a proof into an RDF graph and queries its immediate alternatives. A reflected proof is useful for inspection. Editing that graph doesn’t create evidence the checker will accept.
+The [review rule program](playground.html#logic/rules.ebo) reflects a proof into an RDF graph and queries its immediate alternatives. A reflected proof is useful for inspection. Editing that graph doesn’t create evidence the checker will accept. You can [save it beside the facts](saving.html).
 
 The current rule engine handles positive, finite rules over named IRI triples. It retains direct supports from the first round for each fact. Later cyclic explanations are outside that policy. Failure to find a proof leaves the goal unknown. See [the precise limits](#meaning) and [how to replay a proof independently](proofs.html).

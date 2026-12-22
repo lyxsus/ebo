@@ -1,0 +1,8 @@
+:: = <urn:library:>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+ada joined west.
+bo joined east.
+graph survey {
+    claim { rdf::reifies <<(bo joined north)>>; source form }.
+}.
+graph pending {}.

@@ -59,4 +59,4 @@ claim {
 
 The dataset has a default graph and **two named graphs**. The survey asserts the lab job. The default graph describes a claim about West. Quoting that triple lets you discuss it without adding a job. The pending graph has a name even while empty.
 
-For a larger record, inspect [typed literals and duplicate assertions](playground.html#data/identity.ebo) or [the same blank node in two feeds](playground.html#data/sources.ebo). Choose [lossless round-trip or RDF export](#try-the-two-round-trips) based on what your reader must preserve.
+For a larger record, inspect [typed literals and duplicate assertions](playground.html#data/identity.ebo) or [the same blank node in two feeds](playground.html#data/sources.ebo). To keep derived facts and their reasons too, [save a graph with its proofs](saving.html). Choose [lossless round-trip or RDF export](#try-the-two-round-trips) based on what your reader must preserve.
