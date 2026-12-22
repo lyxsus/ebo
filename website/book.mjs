@@ -63,14 +63,12 @@ export const shelves = {
   },
   Project: {
     architecture: 'Architecture',
-    roadmap: 'Roadmap',
     migration: 'Move to Ebo',
   },
 }
 export const notes = {
   overview: 'README.md',
   examples: 'examples/README.md',
-  roadmap: 'ROADMAP.md',
 }
 // For every chapter, the primary next turn is a deliberate choice. End
 // of a shelf branches back into the book, not into an unrelated section.

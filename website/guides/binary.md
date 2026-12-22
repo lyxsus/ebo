@@ -33,6 +33,6 @@ Indices count from zero. `corner` is 2. The slice selects column zero along axis
 
 The [two-controller example](playground.html#binary/controller.ebo) stores 32 two-bit state values, 64 three-bit choices and eight 16-bit identifiers. That’s 8 + 24 + 16 = **48 data bytes**. The file also needs names, offsets and shapes.
 
-M21 supports local SafeTensors files through the CLI. A packed element width travels as metadata alongside an unsigned byte array. A reader that only understands ordinary bytes can preserve the payload but needs the metadata to interpret it. Use the [file commands](#read-and-write) to export and compare a copy. The browser exercises the same values in source.
+Ebo supports local SafeTensors files through the CLI. A packed element width travels as metadata alongside an unsigned byte array. A reader that only understands ordinary bytes can preserve the payload but needs the metadata to interpret it. Use the [file commands](#read-and-write) to export and compare a copy. The browser exercises the same values in source.
 
 Continue to [packaging the controller](skills.html) or [compare a keyed table and a dense tensor](planning.html).

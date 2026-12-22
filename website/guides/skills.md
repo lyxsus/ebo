@@ -2,7 +2,7 @@
 
 A controller has a small memory. It reads an event, updates its memory and chooses how to rearrange the input. If someone sends you a faster implementation, what would convince you that it does the same thing?
 
-M22 packages a reference program, an entry program, their resources and evidence together. A **skill** in this first profile is a deterministic controller with a finite set of cases. The caller supplies the available operations and the input stream.
+A skill bundle packages a reference program, an entry program, their resources and evidence together. A **skill** in this first profile is a deterministic controller with a finite set of cases. The caller supplies the available operations and the input stream.
 
 ## Follow one event
 

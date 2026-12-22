@@ -1,6 +1,6 @@
 # Replace work with a lookup
 
-A light switch has two states and two signals. Press flips the state. Hold leaves it alone. Four cases are small enough to check by hand. M23 applies the same idea to a controller with 64 cases.
+A light switch has two states and two signals. Press flips the state. Hold leaves it alone. Four cases are small enough to check by hand. The table builder applies the same idea to a controller with 64 cases.
 
 ## Give the table a contract
 

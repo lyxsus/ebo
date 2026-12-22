@@ -10,6 +10,11 @@ export const files = Object.fromEntries(
     .sort()
     .map((k) => [k, read(root + k)]),
 )
+// Explain the program without assuming familiarity with development history.
+files['compiler/represent.ebo'] = files['compiler/represent.ebo'].replace(
+  'The same count consumer as M10, with actual bit packing.',
+  'Pack the count summary into bits and measure its size.',
+)
 files['https://example.org/people.ebo'] = files['names/people.ebo']
 for (const model of ['gpt2', 'qwen3']) {
   files['transformers/' + model + '.json'] = JSON.stringify(teachingInputs(model), null, 2).replace(

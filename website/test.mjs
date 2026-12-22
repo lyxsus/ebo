@@ -15,9 +15,13 @@ const read = (f) => readFileSync('dist/' + f, 'utf8')
 const w = {}
 runInNewContext(read('lessons.js'), { window: w })
 const html = readdirSync('dist').filter((f) => f.endsWith('.html'))
+const internalLabels = /[Rr]oadmap|ROADMAP|[Mm]ilestone|(?<!Apple )\bM[1-9]\d?\b/
+for (const file of ['lessons.js', 'samples.js'])
+  assert.doesNotMatch(read(file), internalLabels, file)
 let links = 0
 for (const page of html) {
   const body = read(page)
+  assert.doesNotMatch(body.replace(/<[^>]*>/g, ''), internalLabels, page)
   assert.match(body, /<h1[ >]/, page)
   for (const [, source] of body.matchAll(
     /class="source-link" href="https:\/\/github.com\/lyxsus\/ebo\/blob\/main\/([^"]+)"/g,

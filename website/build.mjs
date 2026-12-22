@@ -1,3 +1,5 @@
+import { publicNote } from './public-note.mjs'
+import { rmSync } from 'node:fs'
 import { visualTours } from './tours.mjs'
 import {
   mkdirSync,
@@ -55,16 +57,19 @@ for (const line of read('lesson-cards.txt').split(/\r?\n/).filter(Boolean)) {
 }
 // New technical reports are readable as soon as they land. A curated
 // chapter can introduce them later without changing the public URL.
+// A local incremental build can still contain the retired page.
+rmSync('dist/roadmap.html', { force: true })
 const standalone = new Set()
 const readNote = (key) =>
-  read('../' + notes[key]).replace(/\[([^\]]+)\]\(https:\/\/app\.notion\.com\/[^)]+\)/g, '$1')
+  publicNote(read('../' + notes[key])).replace(
+    /\[([^\]]+)\]\(https:\/\/app\.notion\.com\/[^)]+\)/g,
+    '$1',
+  )
 for (const name of readdirSync('../docs').filter((f) => f.endsWith('.md'))) {
   const key = basename(name, '.md')
   notes[key] = 'docs/' + name
   if (!pages().some((p) => p.key === key)) {
-    shelves.Project[key] = read('../docs/' + name)
-      .split('\n')[0]
-      .replace(/^# (M\d+ · )?/, '')
+    shelves.Project[key] = readNote(key).split('\n')[0].replace(/^# /, '')
     if (!existsSync('guides/' + name)) standalone.add(key)
   }
 }
@@ -124,7 +129,7 @@ ${nav('playground', 'Playground', key === 'playground')}
 </nav></header>
 <dialog id="search" aria-label="Search documentation"><form method="dialog"><input type="search" placeholder="Search guides, examples and functions" aria-label="Search" autocomplete="off"><button>Close</button></form><div id="found" role="status">Loading index…</div><div id="hits"></div></dialog>
 ${body}
-<footer class="colophon"><span>Ebo documentation</span><a href="install.html">Install</a><a href="roadmap.html">Roadmap</a><a href="${github}">GitHub ↗</a></footer>
+<footer class="colophon"><span>Ebo documentation</span><a href="install.html">Install</a><a href="${github}">GitHub ↗</a></footer>
 </body></html>`
 }
 function sidebar(page) {
@@ -216,12 +221,7 @@ function render(page) {
       .slice(root?.[0].length || 0)
       .split(/(?=<h3 id=")/)
       .filter((s) => s.trim())
-    const label =
-      key === 'roadmap'
-        ? 'Milestone details'
-        : key === 'examples'
-          ? 'Project example notes'
-          : 'Technical notes'
+    const label = key === 'examples' ? 'Project example notes' : 'Technical notes'
     toc.push(['notes', label])
     technical = `<section class="notes" id="notes"><h2>${label}</h2><p>From <a href="${github}/blob/main/${notes[key]}">${notes[key]} ↗</a>. Open a section for details and limits.</p>`
     for (const part of parts) {

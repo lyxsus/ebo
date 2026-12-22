@@ -25,9 +25,9 @@ The same review dataset recurs throughout this route. The independent [data prof
 
 ## Try the controller in three stages
 
-1. [M21 · Bytes and tensors](binary.html) shows how four pixel values fit in one byte and why a file needs a shape.
-2. [M22 · Executable skills](skills.html) follows the same storage rules into a controller. Inspect the first event, then [replay all 24](playground.html#skill).
-3. [M23 · Representation discovery](packing.html) asks whether a smaller plan can reproduce every case. Try changing the forecast and the space budget independently.
+1. [Bytes and tensors](binary.html) shows how four pixel values fit in one byte and why a file needs a shape.
+2. [Executable skills](skills.html) follows the same storage rules into a controller. Inspect the first event, then [replay all 24](playground.html#skill).
+3. [Representation discovery](packing.html) asks whether a smaller plan can reproduce every case. Try changing the forecast and the space budget independently.
 
 ## What runs where?
 

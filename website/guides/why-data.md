@@ -2,7 +2,7 @@
 
 What exactly would you lose if a reader “cleaned up” your data? Try asking it to remove one employer, reconstruct an itinerary or tell two sources apart. Each task protects a different distinction.
 
-These design chapters explain observable behavior through examples and tradeoffs. They offer a rationale you can test. They don’t claim to reconstruct the authors’ private motivations. The [architecture](architecture.html) and [roadmap](roadmap.html) record implementation decisions and open questions.
+These design chapters explain observable behavior through examples and tradeoffs. They offer a rationale you can test. See [architecture](architecture.html) for how the runtime implements these choices.
 
 ## Why start with RDF?
 
