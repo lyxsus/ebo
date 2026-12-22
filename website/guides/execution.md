@@ -125,6 +125,8 @@ Patched revisions keep the two deltas. Historical lookup and show reconstruct fr
 
 ## Query a pinned RDF snapshot
 
+For an example with public data, [query DBpedia about Berlin](dbpedia.html), import the result and query the saved graph locally.
+
 Use the library from the database example. The Ebo function returns SPARQL text. A `VALUES` clause deliberately produces two rows for one borrower. The engine keeps both.
 
 ```sh
@@ -281,6 +283,8 @@ Run `ebo dataset replay stock.db 1 head integration/general/reservations.ebo for
 The host supplies the device at invocation. It checks aligned binary matrices, compares each device result against the keyed CPU relation, then passes the checked cells to subsequent Ebo expressions. Scope is Natural and Boolean matrix products with at most 2²² cells per matrix and 2²⁷ products. Provenance and explicit reference operations stay on CPU. At least one eligible contraction must execute. Metal shares a buffer session within a call. XLA reuses a process within a call.
 
 ## Serve a local inventory application
+
+Try the [one-route Quickstart](quickstart.html#serve-a-greeting) first. In both examples the dataset host handles HTTP and Ebo handles the application logic. In the [standalone protocol example](http-server.html), Ebo also parses the request and assembles the response bytes.
 
 The [reservations module](https://github.com/lyxsus/ebo/blob/main/integration/general/reservations.ebo) exports a list of routes. Run `ebo dataset serve stock.db integration/general/reservations.ebo 0 TOKEN_FILE` after creating the stock database. Provide a private file with a random bearer token of at least 32 visible ASCII characters. Port zero chooses a free port. Use the printed loopback address.
 

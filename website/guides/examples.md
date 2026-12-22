@@ -4,6 +4,8 @@ Choose a question and open its program. Each one comes with a walkthrough, a res
 
 ## Start with a complete program
 
+The [Quickstart](quickstart.html) starts with a greeting, then copies a file and serves JSON over HTTP. For a closer look at networking, [parse HTTP requests in Ebo](http-server.html) or [query DBpedia with SPARQL](dbpedia.html).
+
 [Run seven small programs](programs.html) that include the data, calculation and final answer in one file. Start with a [café order](programs.html#restock-the-pantry), [trace a dependency](programs.html#trace-a-recalled-library) or [train a thermometer](programs.html#calibrate-a-thermometer). Download any of them to run offline. Ready to split a program into modules? Try [a checkout in three files](modules.html#price-a-cart-in-three-files).
 
 ## Start with an everyday puzzle

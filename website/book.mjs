@@ -3,6 +3,7 @@
 export const shelves = {
   'Learn Ebo': {
     overview: 'Find your path',
+    quickstart: 'Quickstart',
     intro: 'Your first query',
     programs: 'Complete programs',
     data: 'Facts and graphs',
@@ -22,6 +23,8 @@ export const shelves = {
     logic: 'Rules and evidence',
   },
   'Build with Ebo': {
+    dbpedia: 'Query DBpedia',
+    'http-server': 'HTTP server in Ebo',
     exchange: 'Track changes',
     interactive: 'Views and actions',
     live: 'Rank a shortlist',

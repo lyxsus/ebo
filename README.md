@@ -131,7 +131,9 @@ Current limits for each entry are listed [with the implementation status](ROADMA
 
 ## Try Ebo
 
-**New to Ebo?** [Three minimal Quickstart programs](examples/quickstart/README.md): Hello World, file I/O and a local HTTP server.
+**New to Ebo?** Try the [Quickstart](https://lyxsus.github.io/ebo/quickstart.html) or [run the three examples locally](examples/quickstart/README.md).
+
+[Query DBpedia](https://lyxsus.github.io/ebo/dbpedia.html) to follow Berlin’s country link, save a local RDF snapshot and join it with live data. The [query files and offline fixture](integration/dbpedia/README.md) work from this checkout.
 
 [Run the HTTP protocol in Ebo](docs/http-server.md) to see Ebo parse requests and write responses. The Quickstart server uses the authenticated dataset host instead.
 

@@ -1,0 +1,6 @@
+...std::rdf::prelude.
+dbo:: = <http://dbpedia.org/ontology/>.
+
+pub query() = pattern(?city, ?country) {
+    ?city dbo::country ?country.
+}.

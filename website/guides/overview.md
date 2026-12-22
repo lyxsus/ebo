@@ -4,6 +4,8 @@ You can start with a record, a question or a calculation. Ebo connects all three
 
 ## If you have five minutes
 
+Open the [Quickstart](quickstart.html) to run Hello World in your browser, copy a text file and serve a local greeting. To see how the language handles the HTTP request itself, follow the [HTTP server in Ebo](http-server.html).
+
 Run [your first query](intro.html). A reader likes two topics. One book covers both. Should it appear twice? You can find out without installing anything or knowing RDF.
 
 Prefer to start with code? [Seven complete programs](programs.html) take a job from inputs to an answer. Try a rental invoice, a repair schedule or a small model you can train in the browser.
@@ -14,7 +16,7 @@ Prefer to start with code? [Seven complete programs](programs.html) take a job f
 | --- | --- | --- |
 | A little programming | [Facts and graphs](data.html) | [Find a match](patterns.html) |
 | SQL | [Join on shared names](patterns.html) | [Keep the reason for a row](review.html) |
-| RDF or SPARQL | [Read the notation](syntax.html) | [Compare inference profiles](reasoning.html) and [check shapes](validation.html) |
+| RDF or SPARQL | [Query DBpedia and save a local graph](dbpedia.html) | [Read the notation](syntax.html), [compare inference profiles](reasoning.html) and [check shapes](validation.html) |
 | Functional programming | [Values and functions](expressions.html) | [Run a relation backwards](solving.html) |
 | Machine learning | [Align features](planning.html) | [Merge attention pools](neural.html) or [run a Transformer](transformers.html) |
 | Compilers | [Check a proof](proofs.html) | [Compile with Ebo rules](verified-compiler.html) |

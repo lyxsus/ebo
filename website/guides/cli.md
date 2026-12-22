@@ -2,6 +2,8 @@
 
 Use this page to choose the smallest command that answers your question. The examples run from the root of a [built checkout](install.html). Commands here use the native executable. Editable Ebo programs run in the browser.
 
+Start with the [Quickstart](quickstart.html) for file I/O and an authenticated route. Use the [DBpedia guide](dbpedia.html) for SPARQL commands or the [HTTP server guide](http-server.html) to run the separate `ebo-http` binary.
+
 ## Read a source file
 
 ```sh
