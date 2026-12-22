@@ -102,7 +102,7 @@ function resolveLinks(html, path) {
     }
     if (Object.hasOwn(fixtures, dest)) return 'href="playground.html#' + fixtures[dest] + '"'
     const link = rel[dest] || github + '/blob/main/' + dest
-    return 'href="' + esc(link + (hash ? '#' + hash : '')) + '"'
+    return 'href="' + esc(link + (hash ? '#' + (link.endsWith('.html') ? hash.replace(/^m[0-9]+--/, '') : hash) : '')) + '"'
   })
 }
 function shell(key, title, body, description) {

@@ -13,6 +13,7 @@ pub enum Native {
 
 const TABLE: &[(&str, &[&str])] = &[
     ("path", &["fileName", "extension"]),
+    ("xml", &["parseXml", "toXml"]),
     ("csv", &["parseCsv", "toCsv"]),
     ("json", &["parseJson", "toJson"]),
     ("regex", &["matchesRegex"]),
@@ -54,6 +55,7 @@ const TABLE: &[(&str, &[&str])] = &[
     (
         "collections",
         &[
+            "stableIndices",
             "first",
             "minimum",
             "orderCapabilities",

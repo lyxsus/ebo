@@ -3,6 +3,7 @@ import { builtins } from './builtins.mjs'
 
 // Only the descriptions live here. The interpreter supplies names and origins.
 const topics = {
+  xml: 'Ordered XML documents and mixed text',
   csv: "Quoted delimited rows",
   encoding: "UTF-8 encoding and SHA-256 digests",
   json: "Portable records and lists",

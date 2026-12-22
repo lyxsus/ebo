@@ -388,11 +388,17 @@ impl Engine<'_> {
         // Only jump between module functions with no captured parameter groups.
         // Differentiation and symbolic values keep their original call path.
         let mut b = b;
+        let result_type = |binding: &ebo_modules::Binding| {
+            binding
+                .annotation()
+                .and_then(|a| self.primitive(&frame, &a.first_child()?))
+        };
+        let common = result_type(b);
         if group == 0
             && !self.differentiating
             && self.tape.is_none()
             && self.suspended == 0
-            && b.annotation().is_none()
+            && (b.annotation().is_none() || common.is_some())
         {
             let mut remaining = 100_000;
             loop {
@@ -458,7 +464,11 @@ impl Engine<'_> {
                             .lexical(b.owner, h.first_token().unwrap().text(), branch)?
                     && let callee = self.program.binding(target)
                     && callee.owner == b.owner
-                    && callee.annotation().is_none()
+                    && (callee.annotation().is_none() && common.is_none()
+                        || common.is_some()
+                            && callee.annotation().is_some_and(|a| {
+                                a.first_child().and_then(|n| self.primitive(&frame, &n)) == common
+                            }))
                     && let Some(params) = callee
                         .statement
                         .children()
@@ -491,7 +501,11 @@ impl Engine<'_> {
                     b = callee;
                     frame = next;
                 } else {
-                    let result = self.eval(&frame, branch)?;
+                    let mut result =
+                        self.argument(&frame, branch, &frame, b.annotation().as_ref())?;
+                    if let Some(a) = b.annotation() {
+                        self.enforce(&frame, &a, &mut result, b.name.text())?
+                    }
                     return self.preserve_contracts(&frame, &body, result.label(b.name.text()));
                 }
             }

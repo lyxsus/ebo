@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+quick-xml = "0.42"
 ebo-skill.workspace = true
 ebo-binary.workspace = true
 ebo-code.workspace = true

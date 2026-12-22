@@ -15,6 +15,9 @@ sha256(bytes) → String | Return the hexadecimal SHA-256 digest. | scopes/logs
 matchesRegex(text, pattern) → Bool | Check whether a Rust regular expression matches any substring. | scopes/logs
 parseJson(text) → Value | Decode portable JSON values. Fractions and null require explicit application handling. | scopes/logs
 toJson(value) → String | Encode integer, boolean, string, record and list values. | scopes/logs
+parseXml(text) → Record | Read a UTF-8 element into name, attributes and ordered children. External entities and DTDs are rejected. | scopes/logs
+toXml(element) → String | Serialize the XML element tree with escaped text and attributes. | scopes/logs
+stableIndices(keys) → List | Return a stable sorting permutation for integer or string keys. | scopes/logs
 parseCsv(text) → List | Read equal-width rows as strings including the first row. | scopes/logs
 toCsv(rows) → String | Write quoted CSV rows with LF terminators. | scopes/logs
 gcd(a, b) → Int | Greatest common divisor of signed integers. | scopes/logs

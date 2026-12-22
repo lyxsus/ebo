@@ -24,3 +24,7 @@ tokens = words(heading).
 initialCodes = codepoints(labels[0]).
 commonUnit = std::math::gcd(prices[0], prices[1]).
 commonTotal = std::math::lcm(prices[0], prices[1]).
+
+feed = std::xml::parseXml("<item sku='tea'>125</item>").
+canonical = std::xml::toXml(feed).
+permutation = std::collections::stableIndices(prices).

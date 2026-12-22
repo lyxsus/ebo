@@ -38,6 +38,7 @@ mod numeric;
 mod ordered;
 mod portable;
 pub mod stream;
+mod xml;
 pub use portable::{decode, encode};
 pub mod traversal;
 pub use neural::TrainingCheck;

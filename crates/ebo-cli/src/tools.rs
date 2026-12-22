@@ -210,8 +210,12 @@ fn install_std(path: &Path) -> Result<bool> {
             include_str!("../../../integration/general/stdlib/stats.ebo"),
         ),
         (
+            "groups.ebo",
+            include_str!("../../../integration/general/stdlib/groups.ebo"),
+        ),
+        (
             "prelude.ebo",
-            "pub ...std::prelude.\npub collections = src::collections.\npub stats = src::stats.\npub result = src::result.\n",
+            "pub ...std::prelude.\npub collections = src::collections.\npub groups = src::groups.\npub stats = src::stats.\npub result = src::result.\n",
         ),
     ] {
         fs::write(path.join(name), src).map_err(err)?;

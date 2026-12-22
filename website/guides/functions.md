@@ -71,6 +71,8 @@ Run `ebo infer integration/platform/m44.ebo roster`. The example maps two RDF id
 
 Run `ebo test integration/general/algorithms.ebo` from the checkout. The queue holds a node key and total cost. Each visit settles the lowest-cost unsettled key. Negative weights return an error. The same module tests a dependency cycle, tagged handlers and a JSON expression tree.
 
-The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/groups.ebo) groups in first-key order and preserves repeated rows within each group. Its stable insertion sort suits small lists.
+The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/groups.ebo) groups in first-key order and preserves repeated rows within each group. Install it with `ebo std DIR` and open the generated prelude. `groups::sortBy` evaluates each key once and uses a stable O(n log n) permutation over integer or string keys. `stats::covariance` and `stats::slope` accept equal-length paired samples.
 
-For mutually recursive functions such as `even` and `odd`, a positional tail call in a direct `if` arm can reuse the evaluator frame. This applies to single-group functions in the same module without return annotations. Parameter checks still run at every jump. The evaluator permits 100,000 jumps. Symbolic and differentiated calls keep the regular depth limit.
+Use `std::xml::parseXml` on UTF-8 documents up to 1 MiB, 64 levels and 65,535 events. The result preserves lexical prefixes and mixed child order. Comments and the declaration are discarded. DTDs and processing instructions fail. `std::xml::toXml` escapes attributes and text. The XML tree carries no RDF interpretation.
+
+For mutually recursive functions such as `even` and `odd`, a positional tail call in a direct `if` arm can reuse the evaluator frame. This applies to single-group functions in the same module without return annotations or with matching primitive return types. Parameter checks still run at every jump. The evaluator permits 100,000 jumps. Symbolic and differentiated calls keep the regular depth limit.

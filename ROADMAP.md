@@ -52,7 +52,7 @@ These are the implemented slices of the M55–M60 proposal. See [functions](webs
 
 | Milestone | Available | Still open |
 | --- | --- | --- |
-| M55 | [Mutual tail calls](integration/general/algorithms.ebo) that reuse one frame, plus [grouping and stable sorting](integration/general/stdlib/groups.ebo) written in Ebo | At most 100,000 jumps, between single-group functions of one module without return annotations. The insertion sort suits small lists and `ebo std` does not install the grouping module |
+| M55 | [Mutual tail calls](integration/general/algorithms.ebo) that reuse one frame, plus [grouping and stable sorting](integration/general/stdlib/groups.ebo) written in Ebo | At most 100,000 jumps, between single-group functions of one module with omitted or matching primitive returns. `ebo std` installs grouping and paired statistics. Stable sorting takes integer or text keys. XML excludes DTDs |
 | M56 | [Ebo decisions on a pinned dataset](integration/general/reservations.ebo), where the host commits a checked delta or reports a refusal | Each call loads the whole dataset, and any newer revision makes a write stale. Deltas inherit the blank-node limit of M49 |
 | M57 | Ordered evaluation of a revision range on 1 to 16 workers with `ebo dataset watch` | The last revision is fixed at the start, so new commits are not followed. Programs must be standalone modules and every revision is evaluated afresh |
 | M58 | Compiled expression blocks reused across revisions with `ebo dataset replay`, each result checked against the ordinary evaluator | Blocks last for one invocation and one linked program. Every revision is also evaluated by the reference path, so no speedup is established |

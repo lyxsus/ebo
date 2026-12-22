@@ -3,8 +3,8 @@
 ...src::"./stdlib/groups.ebo".
 ...src::result.
 
-pub even(n: Int) = if(n == 0, true, odd(n - 1)).
-pub odd(n: Int) = if(n == 0, false, even(n - 1)).
+pub even(n: Int): Bool = if(n == 0, true, odd(n - 1)).
+pub odd(n: Int): Bool = if(n == 0, false, even(n - 1)).
 
 # Nonnegative edge weights. The queue may contain stale entries.
 visit(q, edges) = {

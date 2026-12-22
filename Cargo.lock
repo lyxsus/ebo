@@ -665,6 +665,7 @@ dependencies = [
  "objc2-metal",
  "oxrdf",
  "oxttl",
+ "quick-xml",
  "regex",
  "serde",
  "serde_json",

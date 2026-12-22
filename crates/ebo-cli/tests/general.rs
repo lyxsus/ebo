@@ -188,7 +188,7 @@ fn installed_source() {
     let file = tmp.path().join("app.ebo");
     std::fs::write(
         &file,
-        "...src::\"./stdlib/prelude.ebo\". pub test_stats() = stats::variance([1,3]) == 1.",
+        "...src::\"./stdlib/prelude.ebo\". pub test_stats() = stats::variance([1,3]) == 1. pub test_install() = groups::sortBy([3,1,2], x => x)[0] == 1. pub test_covariance() = stats::covariance([1,3],[2,4]) == 1.",
     )
     .unwrap();
     run(&["test", file.to_str().unwrap()], true);

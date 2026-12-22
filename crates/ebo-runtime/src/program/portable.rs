@@ -5,7 +5,7 @@ type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "emptyMap" => (0, &[]),
-        "mapEntries" => (1, &[]),
+        "parseXml" | "toXml" | "stableIndices" | "mapEntries" => (1, &[]),
         "compactDelta" | "mapDelete" | "mapLookup" => (2, &[]),
         "mapPut" => (3, &[]),
         "watchChanges" | "rowRecords" | "uniqueKeys" | "reverseDelta" => (1, &[]),
@@ -70,6 +70,31 @@ fn row(xs: &[Value]) -> Result<Vec<&str>> {
 pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
     use Value::{Integer as I, List as L, String as S};
     Ok(match (op, xs) {
+        ("parseXml", [S(s)]) => return super::xml::parse(s),
+        ("toXml", [v]) => return super::xml::serialize(v).map(S),
+        ("stableIndices", [L(items)]) => {
+            let mut keys = (0..items.len()).collect::<Vec<_>>();
+            if items.iter().all(|v| matches!(v, I(_))) {
+                keys.sort_by_key(|&i| {
+                    if let I(n) = items[i] {
+                        n
+                    } else {
+                        unreachable!()
+                    }
+                });
+            } else if items.iter().all(|v| matches!(v, S(_))) {
+                keys.sort_by_key(|&i| {
+                    if let S(n) = &items[i] {
+                        n
+                    } else {
+                        unreachable!()
+                    }
+                });
+            } else {
+                return Err("stableIndices expects homogeneous integer or string keys".into());
+            }
+            L(keys.into_iter().map(|k| I(k as i64)).collect())
+        }
         ("compactDelta" | "emptyMap" | "mapEntries" | "mapDelete" | "mapLookup" | "mapPut", _) => {
             return super::collections::run(op, xs);
         }
