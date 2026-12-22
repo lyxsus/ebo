@@ -58,3 +58,9 @@ Change `n` to `16777218`. That number is representable, so both results keep it.
 The [funds example](https://github.com/lyxsus/ebo/blob/main/integration/platform/m44.ebo) declares `choose(T: Type, a: T, b: T, left: Bool): T`. Run `ebo apply integration/platform/m44.ebo choose '[2,4,false]'` to get 4. Passing a string for the second choice fails even when the first branch wins.
 
 In a single positional group the first value must have the leading type variable as its direct annotation. Ebo evaluates it once. Scalars, IRIs, graphs, bytes, tuples and records with inferable fields can supply the type. The checker compares known scalar arguments and the evaluator enforces the resulting contract. Named calls, unresolved values and more complex generic relationships require explicit type arguments. An IRI alone cannot establish Person membership. Use graph-scoped checks for that.
+
+## Inspect polymorphic functions and validate recursive data
+
+Run `ebo infer integration/platform/m44.ebo compose`. Variables shared between the two function arguments express the intermediate type. This independent rank-one analysis gives each closed definition fresh variables at each use and rejects infinite types such as `x(x)`. It supports positional applications, functions, lambdas, products, homogeneous lists and primitive literals. Unsupported constructs produce a diagnostic. The runtime still checks actual calls.
+
+In [the alternatives example](playground.html#scopes/variants.ebo), `"Self"` in a variant payload refers to the enclosing schema. Both construction and elimination check the selected branch down to depth 64. `refine` pairs a value with an RDF law IRI after a predicate succeeds. `checkRefinement` requires the same IRI and reruns the supplied predicate. A serialized receipt alone cannot establish the claim. Choose a trusted predicate when consuming external data.

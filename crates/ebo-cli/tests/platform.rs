@@ -41,7 +41,7 @@ fn directory() {
 #[test]
 fn inference() {
     let file = "integration/platform/m44.ebo";
-    assert!(run(&["test", file], true).contains("5/5"));
+    assert!(run(&["test", file], true).contains("6/6"));
     let log = run(&["apply", file, "choose", r#"[1,"no",true]"#], false);
     assert!(log.contains("Int"), "{log}");
 }
@@ -192,4 +192,12 @@ fn portable_board() {
     let first = run(&["state", entry, s, req], true);
     assert_eq!(run(&["state", entry, s, req], true), first);
     assert!(run(&["state", entry, s, blocked], false).contains("stale"));
+}
+
+#[test]
+fn type_schemes() {
+    let p = "integration/platform/m44.ebo";
+    assert!(run(&["infer", p, "both"], true).contains("Tuple(Int, String)"));
+    assert!(run(&["infer", p, "invalid"], false).contains("infinite type"));
+    assert!(run(&["apply", p, "forged", "[]"], false).contains("refinement refuted"));
 }

@@ -4,3 +4,11 @@ double(x: Int) = x * 2.
 recover(message: String) = 0.
 item = variant(Outcome, "Success", 21).
 result = caseOf(Outcome, item, (Success: double, Failure: recover)).
+
+:: = <urn:contracts:>.
+positive(n) = n > 0.
+receipt = refine(::positive, positive, result).
+checked = checkRefinement(::positive, positive, receipt).
+Tree = (Leaf: Int, Fork: (left: "Self", right: "Self")).
+leaf = variant(Tree, "Leaf", checked).
+tree = variant(Tree, "Fork", (left: leaf, right: leaf)).

@@ -11,3 +11,14 @@ pub test_infer() = choose(2, 4, false) == 4.
 pub test_record() = identity((account: ::ada, cents: 25))::cents == 25.
 pub test_iri() = choose(::ada, ::bo, true) == ::ada.
 pub test_guard() = amount(0)::tag == "Rejected".
+
+pub compose(f, g, x) = g(f(x)).
+pub keep(x) = x.
+pub both() = (keep(1), keep("one")).
+pub invalid(x) = x(x).
+pub test_recursive() = {
+    Nat = (Zero: Bool, Next: "Self").
+    one = variant(Nat, "Next", variant(Nat, "Zero", true)).
+    one::value::tag == "Zero"
+}.
+pub forged() = checkRefinement(::positive, n => n > 0, (law: ::positive, value: -1)).

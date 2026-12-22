@@ -340,6 +340,8 @@ const TABLE: &[(&str, &[&str])] = &[
             "Term",
             "Type",
             "candidates",
+            "refine",
+            "checkRefinement",
             "caseOf",
             "variant",
             "concat",

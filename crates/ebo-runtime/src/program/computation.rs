@@ -23,7 +23,9 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "reduce" | "substitute" | "matrix" | "vec" | "prove" | "max" | "singleton" | "signbit"
         | "GF" | "count" => (1, &[]),
         "at" | "dropRows" | "forall" | "orient" | "simplify" | "union" => (2, &[]),
-        "variant" | "caseOf" | "if" | "successors" | "objects" => (3, &[]),
+        "refine" | "checkRefinement" | "variant" | "caseOf" | "if" | "successors" | "objects" => {
+            (3, &[])
+        }
         _ => return None,
     })
 }
@@ -473,6 +475,37 @@ impl Engine<'_> {
         let err = |msg: &str| program.error(owner, node, "K001", msg);
         match name {
             "require" => self.require(env, args),
+            "refine" | "checkRefinement" => {
+                let Value::Iri(law) = self.eval(env, &pos[0])? else {
+                    return Err(err("expected a refinement IRI"));
+                };
+                let predicate = self.eval(env, &pos[1])?;
+                let mut value = self.eval(env, &pos[2])?;
+                if name == "checkRefinement" {
+                    let Value::Record(mut proof) = value else {
+                        return Err(err("expected refinement evidence"));
+                    };
+                    if !matches!(proof.get("law"),Some(Value::Iri(i)) if i==&law) {
+                        return Err(err("wrong refinement identity"));
+                    }
+                    value = proof
+                        .remove("value")
+                        .ok_or_else(|| err("missing refinement subject"))?;
+                }
+                let site = Args {
+                    positional: vec![node.clone()],
+                    named: BTreeMap::new(),
+                };
+                match self.invoke(env, node, predicate, &site, Some(vec![value.clone()]))? {
+                    Value::Bool(true) if name == "refine" => Ok(Value::Record(BTreeMap::from([
+                        ("law".into(), Value::Iri(law)),
+                        ("value".into(), value),
+                    ]))),
+                    Value::Bool(true) => Ok(value),
+                    Value::Bool(false) => Err(err("refinement refuted")),
+                    _ => Err(err("refinement requires Boolean evidence")),
+                }
+            }
             "variant" | "caseOf" => {
                 let Value::Record(schema) = self.eval(env, &pos[0])? else {
                     return Err(err("expected a record of variant types"));
@@ -495,12 +528,8 @@ impl Engine<'_> {
                         v.remove("value").ok_or_else(|| err("expected payload"))?,
                     )
                 };
-                let mut types = BTreeMap::new();
-                for (k, v) in schema {
-                    types.insert(k, self.as_type(env, &pos[0], v)?);
-                }
-                let ty = types.get(&tag).ok_or_else(|| err("unknown variant"))?;
-                self.enforce_value(env, node, None, &mut payload, ty, &tag)?;
+                let ty = schema.get(&tag).ok_or_else(|| err("unknown variant"))?;
+                self.sum_payload(env, node, &schema, ty, &mut payload, 0)?;
                 if constructing {
                     return Ok(Value::Record(BTreeMap::from([
                         ("tag".into(), Value::String(tag)),
@@ -510,7 +539,7 @@ impl Engine<'_> {
                 let Value::Record(mut handlers) = self.eval(env, &pos[2])? else {
                     return Err(err("expected handler record"));
                 };
-                if !types.keys().eq(handlers.keys()) {
+                if !schema.keys().eq(handlers.keys()) {
                     return Err(err("caseOf requires exactly one handler per variant"));
                 }
                 let site = Args {
@@ -666,6 +695,56 @@ impl Engine<'_> {
                         .map_err(|e| self.error(env, node, "B001", e));
                 }
                 self.math_op(env, node, op, &values)
+            }
+        }
+    }
+}
+
+impl Engine<'_> {
+    fn sum_payload(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        schema: &BTreeMap<String, Value>,
+        desc: &Value,
+        payload: &mut Value,
+        depth: usize,
+    ) -> Result<()> {
+        let fail = |msg: &str| self.error(env, node, "T004", msg);
+        if depth > 64 {
+            return Err(fail("recursive sum exceeds depth limit"));
+        }
+        match desc {
+            Value::String(name) if name == "Self" => {
+                let Value::Record(fields) = payload else {
+                    return Err(fail("expected nested variant"));
+                };
+                let Some(Value::String(tag)) = fields.get("tag") else {
+                    return Err(fail("missing nested tag"));
+                };
+                let child = schema
+                    .get(tag)
+                    .ok_or_else(|| fail("unknown nested variant"))?;
+                let v = fields
+                    .get_mut("value")
+                    .ok_or_else(|| fail("missing nested value"))?;
+                self.sum_payload(env, node, schema, child, v, depth + 1)
+            }
+            Value::Record(types) => {
+                let Value::Record(fields) = payload else {
+                    return Err(fail("expected product payload"));
+                };
+                for (k, t) in types {
+                    let v = fields.get_mut(k).ok_or_else(|| {
+                        self.error(env, node, "T004", format!("missing field {k}"))
+                    })?;
+                    self.sum_payload(env, node, schema, t, v, depth + 1)?
+                }
+                Ok(())
+            }
+            _ => {
+                let ty = self.as_type(env, node, desc.clone())?;
+                self.enforce_value(env, node, None, payload, &ty, "variant payload")
             }
         }
     }

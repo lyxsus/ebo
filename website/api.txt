@@ -330,6 +330,8 @@ zerosLike(A) → tensor | Fill a matching array with zeroes. | factors
 onesLike(A) → tensor | Fill a matching array with ones. | factors
 
 # Higher derivatives | higher
+refine(law, predicate, value) → Record | Check a value and return an IRI-labelled witness. | scopes/variants
+checkRefinement(law, predicate, witness) → Value | Replay the refinement before returning its subject. | scopes/variants
 variant(schema, tag, value) → Record | Check a payload against the named alternative in a record of types and return its tag and value. | scopes/variants
 caseOf(schema, value, handlers) → Value | Check the tag and payload and dispatch to one handler. The handler record must cover exactly the schema labels. | scopes/variants
 checkpoint(f, x) → Tensor | Recompute a pure module-level tensor function during the first derivative to release its intermediate activations. Nested derivatives use the ordinary tape. | training/checkpoint
