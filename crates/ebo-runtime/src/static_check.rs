@@ -523,6 +523,10 @@ impl Checker<'_> {
                     "uniform" => "Distribution",
                     "normal" | "bernoulli" | "withAxes" | "positional" | "reorder"
                     | "appendRows" => "DenseTensor",
+                    "quantize" | "quantizedWeight" => "Quantized",
+                    "causalSoftmax" | "linear" | "lora" | "mergeLora" | "dequantize"
+                    | "fakeQuantize" => "DenseTensor",
+                    "loraInit" => "List",
                     "sgd" | "adamw" | "restoreTraining" => "Optimizer",
                     "trainingCheckpoint" => "Bytes",
                     "crossEntropy" => "Float",

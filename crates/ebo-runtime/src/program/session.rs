@@ -254,6 +254,7 @@ pub(super) fn wire(v: &Value) -> Checked<Json> {
         Value::Axis(a) => {
             json!({"space":a.space(),"snapshot":a.snapshot(),"keys":a.keys().iter().map(|k|k.text()).collect::<Vec<_>>()})
         }
+        Value::Quantized(q) => q.wire()?,
         Value::Optimizer(s) => {
             json!({"optimizer":s.describe(),"checkpoint":s.checkpoint().base64()})
         }

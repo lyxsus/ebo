@@ -545,11 +545,7 @@ impl Engine<'_> {
         name: &str,
         args: &Args,
     ) -> ebo_modules::Result<Value> {
-        if self.fusion
-            && self.tape.is_none()
-            && name == "softmax"
-            && args.positional[0].kind() == ebo_syntax::Kind::Call
-        {
+        if name == "softmax" && args.positional[0].kind() == ebo_syntax::Kind::Call {
             let (head, inner) = self.arguments(env, &args.positional[0])?;
             if head.kind() == ebo_syntax::Kind::Reference
                 && head.text() == "causalMask"
@@ -563,6 +559,15 @@ impl Engine<'_> {
                 && inner.positional.len() == 1
             {
                 let x = self.eval(env, &inner.positional[0])?;
+                if matches!(&x, Value::Tracked(_)) || super::array::reference(&x) {
+                    return super::ad::apply("causalSoftmax", &[x])
+                        .map_err(|e| self.error(env, node, "N003", e));
+                }
+                if !self.fusion {
+                    return apply("causalMask", &[x], self.dense_metal)
+                        .and_then(|masked| apply("softmax", &[masked], self.dense_metal))
+                        .map_err(|e| self.error(env, node, "B002", e));
+                }
                 self.record_plan("masked-softmax");
                 return Array::read(&x)
                     .and_then(|mut a| {

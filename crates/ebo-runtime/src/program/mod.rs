@@ -25,6 +25,7 @@ pub mod session;
 mod tensor;
 pub mod training;
 mod transformer;
+pub mod weights;
 pub use transformer::{KvCache, quantize_rows};
 mod typing;
 
@@ -70,6 +71,7 @@ pub enum Value {
     Dense(ebo_binary::Tensor),
     Stream(stream::Stream),
     Optimizer(Rc<training::State>),
+    Quantized(Rc<weights::Weight>),
     Labeled(Rc<labeled::Labeled>),
     Integer(i64),
     Axis(Rc<crate::tensor::Axis>),
@@ -164,6 +166,7 @@ impl Value {
             Self::Dense(_) => "tensor",
             Self::Stream(_) => "random stream",
             Self::Optimizer(_) => "optimizer",
+            Self::Quantized(_) => "quantized weight",
             Self::Labeled(_) => "keyed tensor",
             Self::Integer(_) => "integer",
             Self::Axis(_) => "axis",

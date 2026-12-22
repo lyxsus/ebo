@@ -433,3 +433,10 @@ uv run --locked --group inference python -m conformance.compare_higher target/de
 ```sh
 uv run --locked --group inference python -m conformance.compare_training target/debug/ebo
 ```
+
+[Adapters](../docs/adapters.md) exercise actual integer storage, two surrogate policies and a causal model.
+
+```sh
+uv run --locked --group inference python -m conformance.compare_adapters target/debug/ebo
+uv run --locked --group inference python -m conformance.compare_causal_training target/debug/ebo
+```

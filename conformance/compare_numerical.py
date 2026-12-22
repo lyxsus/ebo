@@ -12,7 +12,9 @@ import numpy as np
 def compare(binary: Path, path: Path) -> None:
     rng = np.random.default_rng(251226)
     cases = 0
-    for precision, tol in [(np.float32, 5e-5), (np.float64, 2e-11)]:
+
+    def check_precision(precision, tol):
+        nonlocal cases
         dtype = "Float32" if precision == np.float32 else "Float64"
 
         def literal(x: np.ndarray) -> str:
@@ -61,6 +63,9 @@ def compare(binary: Path, path: Path) -> None:
                 close(lower, np.linalg.cholesky(c))
                 close(solution, np.linalg.solve(c, b))
                 cases += 1
+
+    for precision, tol in [(np.float32, 5e-5), (np.float64, 2e-11)]:
+        check_precision(precision, tol)
     print(f"{cases} Float32/Float64 systems agreed with NumPy")
 
 

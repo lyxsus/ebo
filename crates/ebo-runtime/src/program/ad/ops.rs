@@ -66,6 +66,38 @@ impl Var {
         let e = self.shifted()?.unary(Unary::Exp)?;
         e.div(&e.last_sum(false)?)
     }
+    fn causal_softmax(&self) -> Result<Self> {
+        let l = self.layout();
+        let (rows, n) = self.last_shape()?;
+        if l.rank() < 2 || l.shape[l.rank() - 2] != n {
+            return Err("causal mask expects square score matrices".into());
+        }
+        if l.axes[l.rank() - 2] != l.axes[l.rank() - 1] {
+            return Err("causal score axes need the same ordered keys".into());
+        }
+        // Never put -infinity on a differentiable tape. Mask the
+        // operands before subtraction, then exclude masked exponentials.
+        let mask = (0..l.len())
+            .map(|i| f64::from(i % n <= i / n % n))
+            .collect();
+        let mask = self.tape.literal(Array::new(l, mask)?)?;
+        let peaks = self
+            .array()
+            .data
+            .chunks_exact(n)
+            .enumerate()
+            .map(|(i, row)| {
+                row[..=i % n]
+                    .iter()
+                    .copied()
+                    .fold(f64::NEG_INFINITY, f64::max)
+            })
+            .collect();
+        let max = self.tape.literal(Array::new(rows, peaks)?)?;
+        let shifted = self.mul(&mask)?.sub(&max.mul(&mask)?)?;
+        let exp = shifted.unary(Unary::Exp)?.mul(&mask)?;
+        exp.div(&exp.last_sum(false)?)
+    }
     pub(in crate::program) fn gather(
         &self,
         axis: usize,
@@ -212,6 +244,7 @@ pub(in crate::program) fn apply(name: &str, xs: &[Value]) -> Result<Value> {
             x.scale(0.5)?.mul(&factor.add(&x.scalar(1.)?)?)?
         }
         "softmax" => x.softmax()?,
+        "causalSoftmax" => x.causal_softmax()?,
         "rmsNorm" => normalize(&x, &arg(1)?, None, &arg(2)?)?,
         "layerNorm" => normalize(&x, &arg(1)?, Some(&arg(2)?), &arg(3)?)?,
         "transpose" if xs.len() == 1 => x.t()?,

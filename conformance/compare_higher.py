@@ -13,7 +13,9 @@ def check(binary: Path, src: Path) -> None:
     torch.set_num_threads(1)
     rng = torch.Generator().manual_seed(280628)
     count = 0
-    for dtype, tol in [(torch.float32, 2e-4), (torch.float64, 2e-9)]:
+
+    def check_precision(dtype, tol):
+        nonlocal count
         prefix = "Float32" if dtype == torch.float32 else "Float64"
 
         def draw(*shape):
@@ -36,10 +38,10 @@ def check(binary: Path, src: Path) -> None:
             x = draw(2, 3)
             v = draw(2, 3)
 
-            def loss(z):
+            def loss(z, fn=fn):
                 return fn(z).square().mean()
 
-            def unroll(rate):
+            def unroll(rate, x=x):
                 point = x.clone().requires_grad_()
                 for _ in range(3):
                     (g,) = torch.autograd.grad(loss(point), point, create_graph=True)
@@ -75,7 +77,12 @@ def check(binary: Path, src: Path) -> None:
                 print("failed", dtype, expr)
                 raise
             count += 1
-    print(f"{count} CPU Jacobians, Hessians, HVPs and three-step first/second meta-gradients agreed")
+
+    for dtype, tol in [(torch.float32, 2e-4), (torch.float64, 2e-9)]:
+        check_precision(dtype, tol)
+    print(
+        f"{count} CPU Jacobians, Hessians, HVPs and three-step first/second meta-gradients agreed"
+    )
 
 
 if __name__ == "__main__":

@@ -31,6 +31,8 @@ Each example stands alone except for explicit dependencies. Several use the same
 - [Forward and reverse differentiation](training/gradients.ebo) checks a tied gather and the adjoint identity on a weight matrix and bias.
 - [Higher-order differentiation](training/higher.ebo) keeps a zero-valued adapter branch whose mixed derivative is nonzero.
 - [Training and checkpointed optimizers](training/fit.ebo) checks held-out loss and byte equality after a four-step restart.
+- [LoRA and quantized training](training/adapters.ebo) compares a checkpointed Int4 adapter with a floating shadow trained through a quantizer.
+- [A causal Transformer](training/causal.ebo) trains query and output adapters through a masked attention block.
 
 ## Binary values
 

@@ -14,7 +14,9 @@ def check(binary: Path, src: Path) -> None:
     torch.set_num_threads(1)
     rng = torch.Generator().manual_seed(270627)
     cases = 0
-    for dtype, tol in [(torch.float32, 4e-5), (torch.float64, 3e-10)]:
+
+    def check_precision(dtype, tol):
+        nonlocal cases
         prefix = "Float32" if dtype == torch.float32 else "Float64"
 
         def draw(*shape):
@@ -28,10 +30,15 @@ def check(binary: Path, src: Path) -> None:
 
         w, b, a = draw(4, 4), draw(4), draw(4)
         cases_to_check = [
-            ("softmax(tanh(gather(x,[1,0,1]) @ W + b))",
-             lambda x: torch.softmax(torch.tanh(x[[1, 0, 1]] @ w + b), -1)),
+            (
+                "softmax(tanh(gather(x,[1,0,1]) @ W + b))",
+                lambda x: torch.softmax(torch.tanh(x[[1, 0, 1]] @ w + b), -1),
+            ),
             ("layerNorm(x, a, b, 0.00001)", lambda x: F.layer_norm(x, (4,), a, b, 1e-5)),
-            ("rmsNorm(x, a, 0.00001)", lambda x: x * torch.rsqrt(x.square().mean(-1, True) + 1e-5) * a),
+            (
+                "rmsNorm(x, a, 0.00001)",
+                lambda x: x * torch.rsqrt(x.square().mean(-1, True) + 1e-5) * a,
+            ),
             ("silu(x) + sigmoid(x)", lambda x: F.silu(x) + x.sigmoid()),
             ("gelu(x) * geluNew(x)", lambda x: F.gelu(x) * F.gelu(x, approximate="tanh")),
             ("meanLast(transpose(x) @ x)", lambda x: (x.T @ x).mean(-1, True)),
@@ -72,11 +79,16 @@ def check(binary: Path, src: Path) -> None:
                 if dtype == torch.float64:
                     h = 1e-5
                     fd = ((func(x + h * v) - func(x - h * v)) * u).sum() / (2 * h)
-                    torch.testing.assert_close(torch.tensor(got[5], dtype=dtype), fd, rtol=2e-7, atol=2e-8)
+                    torch.testing.assert_close(
+                        torch.tensor(got[5], dtype=dtype), fd, rtol=2e-7, atol=2e-8
+                    )
             except Exception:
                 print("failed", dtype, expr)
                 raise
             cases += 1
+
+    for dtype, tol in [(torch.float32, 4e-5), (torch.float64, 3e-10)]:
+        check_precision(dtype, tol)
     print(f"{cases} dense Float32/64 compositions agree with PyTorch JVP/VJP and adjoint tests")
     print(f"{cases // 2} centered Float64 directional differences agree")
 

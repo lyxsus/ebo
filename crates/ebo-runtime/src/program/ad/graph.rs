@@ -120,6 +120,14 @@ impl Var {
     pub fn primal(&self) -> Result<Value> {
         self.array().value()
     }
+    // Preserve quantized bits exactly. The caller selected the identity
+    // surrogate explicitly, so this edge passes the cotangent unchanged.
+    pub(super) fn surrogate(&self, primal: Array) -> Result<Self> {
+        if self.layout() != primal.layout {
+            return Err("surrogate changed the weight layout".into());
+        }
+        self.tape.push(primal, Rule::Alias(self.id))
+    }
     pub(super) fn alias(&self) -> Result<Self> {
         self.tape.push(self.array(), Rule::Alias(self.id))
     }

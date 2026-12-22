@@ -1,5 +1,6 @@
 //! Dense AD. Only the derivative call owns the arena. Parameter lists
 //! describe product spaces and keep each leaf's layout and precision.
+pub(super) mod adapter;
 mod graph;
 mod loss;
 pub(super) use loss::loss;
@@ -23,7 +24,7 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'stat
         "jvp" | "vjp" | "hvp" => (3, &[]),
         "jacobian" | "hessian" => (if n == 2 { 2 } else { 1 }, &[]),
         "valueAndGrad" => (2, &[]),
-        "tanh" | "erf" | "sigmoid" | "relu" => (1, &[]),
+        "causalSoftmax" | "tanh" | "erf" | "sigmoid" | "relu" => (1, &[]),
         _ => return None,
     })
 }

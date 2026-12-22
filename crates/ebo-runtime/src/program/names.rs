@@ -204,6 +204,14 @@ impl Engine<'_> {
                         add(&mut out, value.as_ref().clone(), origin.clone());
                     }
                 }
+                Value::Quantized(q) => {
+                    if let Some(v) = q
+                        .member(name)
+                        .map_err(|e| self.error(env, node, "N005", e))?
+                    {
+                        add(&mut out, v, "quantized weight".into());
+                    }
+                }
                 Value::Optimizer(s) => {
                     if let Some(v) = s
                         .member(name)
@@ -399,6 +407,7 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
         (Value::LookupTable(a), Value::LookupTable(b)) => Rc::ptr_eq(a, b),
         (Value::Dense(a), Value::Dense(b)) => a == b,
+        (Value::Quantized(a), Value::Quantized(b)) => Rc::ptr_eq(a, b),
         (Value::Optimizer(a), Value::Optimizer(b)) => Rc::ptr_eq(a, b),
         (Value::Stream(a), Value::Stream(b)) => a == b,
         (Value::Labeled(a), Value::Labeled(b)) => {

@@ -13,7 +13,9 @@ def compare(binary: Path, path: Path) -> None:
     torch.set_num_threads(1)
     rng = torch.Generator().manual_seed(290629)
     steps = 0
-    for dtype, tol in [(torch.float32, 1e-5), (torch.float64, 2e-12)]:
+
+    def check_precision(dtype, tol):
+        nonlocal steps
         prefix = "Float32" if dtype == torch.float32 else "Float64"
 
         def draw(*shape):
@@ -37,7 +39,9 @@ def compare(binary: Path, path: Path) -> None:
                 )
             else:
                 opts = "momentum:0.7"
-                optimizer = torch.optim.SGD(params, lr=0.035, weight_decay=0.02, momentum=0.7, foreach=False)
+                optimizer = torch.optim.SGD(
+                    params, lr=0.035, weight_decay=0.02, momentum=0.7, foreach=False
+                )
             path.write_text(
                 f"""X={literal(x)}. labels=Int64{json.dumps(target.tolist())}.
                 p=[{literal(w0)},{literal(b0)}].
@@ -51,7 +55,9 @@ def compare(binary: Path, path: Path) -> None:
                 test=map(at,[0,1,2,3,4,5,6,7,8]).""",
                 encoding="utf-8",
             )
-            raw = subprocess.check_output([binary, "run", "--checked", "--json", "--select", "test", path])
+            raw = subprocess.check_output(
+                [binary, "run", "--checked", "--json", "--select", "test", path]
+            )
             history = json.loads(raw)["values"]["test"]
             assert len(history) == 9
             for i, (loss, grads, values, first, second, step) in enumerate(history):
@@ -71,6 +77,9 @@ def compare(binary: Path, path: Path) -> None:
                 if i < 8:
                     optimizer.step()
                     steps += 1
+
+    for dtype, tol in [(torch.float32, 1e-5), (torch.float64, 2e-12)]:
+        check_precision(dtype, tol)
     print(f"{steps} Float32/64 SGD and AdamW updates matched CPU PyTorch, including both moments")
 
 

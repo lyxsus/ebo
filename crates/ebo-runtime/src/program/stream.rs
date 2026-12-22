@@ -114,7 +114,7 @@ impl Counter {
     }
 }
 
-fn draw(name: &str, s: Stream, p: f64, shape: &[Value]) -> Result<Value> {
+pub(super) fn draw(name: &str, s: Stream, p: f64, shape: &[Value]) -> Result<Value> {
     let (dims, axes) = labeled::dimensions(shape)?;
     let len = elements(&dims)?;
     if len > LIMIT || dims.len() > 64 {
