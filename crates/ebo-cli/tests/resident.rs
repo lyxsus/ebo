@@ -175,7 +175,7 @@ fn typed_batch_interleaves_without_crossing_histories_or_authority() {
         "main.ebo",
         r#"
     next(s,i)=s+observe("move", Int, [i,s]).
-    answer=fold(0,3,next).
+    answer=iterate(0,3,next).
     "#,
     );
     let mut h = Host::open(d, &["--capacity", "2", "--permit", "move"]);
@@ -274,7 +274,7 @@ fn packed_trajectory(device: &str) {
         w=quantizedWeight(file::w,file::s,offsets:file::b,groupSize:64).
         input:Float32[64]=map(i=>1,arange(64)).
         step(s,i)=s+observe("delta",Float32,linear(input,w)[0]+s).
-        answer=fold(0,3,step).
+        answer=iterate(0,3,step).
     "#,
     );
     let mut h = Host::open(

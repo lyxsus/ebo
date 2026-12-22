@@ -221,9 +221,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         return Err("invalid sampling parameters".into());
     }
     let selection = if sample {
-        "sampleToken(logits[length(tokens) - 1],eboTemp,eboK,eboP,eboSeed)"
+        "sampleToken(logits[count(tokens) - 1],eboTemp,eboK,eboP,eboSeed)"
     } else {
-        "argmax(logits[length(tokens) - 1])"
+        "argmax(logits[count(tokens) - 1])"
     };
     let rest = options.as_slice();
     let trace = matches!(rest, [key, _] if key == "--trace");

@@ -71,13 +71,13 @@ dispatch(line) = {
     )
 }.
 
-# The fold retains just the two single-valued headers we interpret.
+# The loop retains just the two single-valued headers we interpret.
 # Reject unsupported framing, repeated fields and folded continuation lines.
 badFields = (valid: false, host: false, sized: false).
 
 validHost(line, parts) = if(
     matchesRegex(line, "^[^:]+:[\\t ]*[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?[\\t ]*$"),
-    if(length(parts) == 3, parseInt(trim(parts[2])) < 65536, true),
+    if(count(parts) == 3, parseInt(trim(parts[2])) < 65536, true),
     false
 ).
 
@@ -117,11 +117,11 @@ field(state, line) = {
 
 request(rows) = {
     absorb(state, i) = if(state::valid, field(state, rows[i + 1]), state).
-    headers = fold((valid: true, host: false, sized: false), length(rows) - 1, absorb).
+    headers = iterate((valid: true, host: false, sized: false), count(rows) - 1, absorb).
     if(headers::valid, if(headers::host, dispatch(rows[0]), bad()), bad())
 }.
 
-completeRequest(rows) = if(length(rows) > 33, tooLarge(), request(rows)).
+completeRequest(rows) = if(count(rows) > 33, tooLarge(), request(rows)).
 
 frame(text) = {
     parts = split(text, delimiter).
@@ -133,10 +133,10 @@ frame(text) = {
             matchesRegex(text, "(^|[^\\r])\\n|\\r[^\\n]"),
             bad(),
             if(
-                length(parts) == 1,
+                count(parts) == 1,
                 if(size == limit, tooLarge(), (op: "read", value: text)),
                 if(
-                    length(parts) == 2,
+                    count(parts) == 2,
                     if(parts[1] == "", completeRequest(split(parts[0], crlf)), bad()),
                     bad()
                 )

@@ -51,7 +51,7 @@ def compare(binary: Path, path: Path) -> None:
                 read(t)=[toList(t[0]),toList(t[1])].
                 show(s)=[loss(s::params),read(gradient(loss,s::params)),read(s::params),
                          read(s::first),read(s::second),s::step].
-                at(n)=show(fold(s0,n,update)).
+                at(n)=show(iterate(s0,n,update)).
                 test=map(at,[0,1,2,3,4,5,6,7,8]).""",
                 encoding="utf-8",
             )

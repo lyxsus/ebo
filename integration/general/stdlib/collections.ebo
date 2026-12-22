@@ -1,7 +1,7 @@
 ...std::prelude.
 pub reduceRows(xs, initial, f) = {
     step(a, i) = f(a, xs[i]).
-    fold(initial, length(xs), step)
+    iterate(initial, count(xs), step)
 }.
 pub filter(xs, test) = {
     keep(a, x) = if(test(x), concat(a, [x]), a).
@@ -22,5 +22,5 @@ pub reverse(xs) = {
 }.
 pub range(start, count) = {
     step(a, i) = concat(a, [start + i]).
-    fold([], count, step)
+    iterate([], count, step)
 }.

@@ -24,7 +24,7 @@ fn projection_broadcast_and_fold() {
  projected=x @ transpose(w,0,1).
  wt=transpose(w,0,1).
  step(x,i)=x+i.
- test=[toList(projected),projected==matmul(x,wt),toList(fold(x,2,step)),toList((x-Float32[1,1])*2),argmax(Float32[5,5,2])].
+ test=[toList(projected),projected==matmul(x,wt),toList(iterate(x,2,step)),toList((x-Float32[1,1])*2),argmax(Float32[5,5,2])].
  "#,
     );
     assert_eq!(
@@ -115,7 +115,7 @@ fn bad_shapes_and_invalid_values_refuse() {
         ("rope(Float32[[1]],100,0)", "even"),
         ("layerNorm(Float32[1],Float32[1],Float32[1],0)", "epsilon"),
         (r#"softmax(tensor("Float32",[]))"#, "nonempty"),
-        ("fold(0,4097,bad)", "4096"),
+        ("iterate(0,4097,bad)", "4096"),
         ("chunk(Float32[1,2],3)", "divisible"),
     ] {
         let p = put(
@@ -142,7 +142,7 @@ fn local_checkpoint_generation_stops_on_eos_and_checks_index() {
         d,
         "model.ebo",
         r#"step(x,i)=x+0.
-        hidden=fold(gather(weights::("h.0.matrix"),tokens),2,step).
+        hidden=iterate(gather(weights::("h.0.matrix"),tokens),2,step).
         logits=hidden."#,
     );
     put(
@@ -260,7 +260,7 @@ fn prompt_chunks_preserve_absolute_positions_full_logits_and_sampling_state() {
         d,
         "test.ebo",
         r#"
-    n=length(tokens).
+    n=count(tokens).
     x=reshape(gather(weights::w,tokens),[1,n,3]).
     h=reshape(cachedAttention(x,x,x,0),[n,3]).
     logits=h+reshape(toFloat32(arange(position,position+n,1)),[n,1]).

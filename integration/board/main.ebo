@@ -22,7 +22,7 @@ pub ready(id, done) = {
         link = links[i]::fields.
         if(ok, if(code(link::task) == id, contains(done, code(link::prior)), true), false)
     }.
-    fold(true, length(links), step)
+    iterate(true, count(links), step)
 }.
 # Sum remaining task points for each owner.
 pub workload(done) = {
@@ -32,7 +32,7 @@ pub workload(done) = {
 }.
 # Start with no completed tasks.
 pub initial() = [].
-contains(xs, key) = { step(seen, i) = if(seen, true, xs[i] == key). fold(false, length(xs), step) }.
+contains(xs, key) = { step(seen, i) = if(seen, true, xs[i] == key). iterate(false, count(xs), step) }.
 # Render the board from a revision of the completion list.
 pub view(done) = map(c => (id: c::id, title: c::title, owner: c::owner, points: c::points, closed: contains(done, c::id)), cards()).
 # Check the actor and prerequisites before closing a task.
@@ -40,11 +40,11 @@ pub update(done, event) = {
     allowed(c) = if(c::owner == event::actor, c::id == event::id, false).
     items = cards().
     step(found, i) = if(found, true, allowed(items[i])).
-    ok = fold(false, length(items), step).
+    ok = iterate(false, count(items), step).
     reject(reason) = (tag: "Err", value: reason).
     if(ok, if(ready(event::id, done), if(contains(done, event::id), reject("already closed"),
         (tag: "Ok", value: concat(done, [event::id]))), reject("unfinished prerequisite")), reject("owner required"))
 }.
-pub test_cards() = length(cards()) == 3.
+pub test_cards() = count(cards()) == 3.
 # The authenticated host provides the actor, even on a retried delivery.
 pub test_owner_required() = update([], (actor: "bo", id: "R1"))::tag == "Err".

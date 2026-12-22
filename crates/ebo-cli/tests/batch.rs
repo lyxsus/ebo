@@ -261,7 +261,7 @@ fn activation_replay_reduces_peak_and_preserves_gradient() {
 {square}=std::math.
 layer(x)=tanh(square(x)+x).
 step(x,i)=recompute(layer,x).
-loss(x)=sum(fold(x,12,step)).
+loss(x)=sum(iterate(x,12,step)).
 x=Float64[0.5,-1,2].
 test=toList(gradient(loss,x)).
 "#;

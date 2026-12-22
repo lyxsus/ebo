@@ -1,5 +1,5 @@
 # GPT-2 with Int8 projection weights in [output, input] order.
-n = length(tokens).
+n = count(tokens).
 heads = config::("n_head").
 width = config::("n_embd").
 dim = width / heads.
@@ -16,6 +16,6 @@ finish(x, i) = x + mlp(norm(x, i, "ln_2"), i).
 block(x, i) = finish(x + mix(norm(x, i, "ln_1"), i), i).
 table = weights::("wte.weight").
 embedded = gather(table, tokens) + gather(weights::("wpe.weight"), arange(position, position + n, 1)).
-stack = fold(embedded, config::("n_layer"), block).
+stack = iterate(embedded, config::("n_layer"), block).
 hidden = layerNorm(stack, weights::("ln_f.weight"), weights::("ln_f.bias"), eps).
 logits = hidden @ transpose(table, 0, 1).

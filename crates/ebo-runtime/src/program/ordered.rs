@@ -231,7 +231,6 @@ pub(super) fn apply(name: &str, xs: &[Value]) -> Result<Value> {
                 caps.into_iter().map(|s| Value::String(s.into())).collect(),
             ))
         }
-        ("size", [v]) => Ok(Value::Integer(count(v)? as i64)),
         ("contains", [v, k]) => contains(v, k).map(Value::Bool),
         ("ordered" | "enumerate", [v]) => window(v, 0, count(v)?).map(Value::List),
         ("first", [v]) => nth(v, 0),

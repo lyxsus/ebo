@@ -6,7 +6,7 @@ staff = pattern(?person, ?team) { ?person department ?team. }.
 members = map(r => r::fields, rowRecords(match(snapshot(source), staff))).
 teams = uniqueKeys(map(m => m::team, members)).
 lookup = indexByKey(members, "person").
-sizes = map(g => length(g::items), groupByKey(members, "team")).
+sizes = map(g => count(g::items), groupByKey(members, "team")).
 result = sum(sizes).
 change = graphDelta(source, graph { ada department design. }).
 restored = applyDelta(applyDelta(source, change), reverseDelta(change)).

@@ -14,7 +14,7 @@ resource5: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5b
 resource6: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/model.ebo"; sha256 "81ec3d4c601f7f445108a041705aa04f475b2a9412c73f31df494224b725c86b" }.
 resource7: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/optimizers.ebo"; sha256 "041be69fb4f340dc02b84f1ea3f66457f89d28ba527f1945442a25f785b11216" }.
 resource8: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/pipeline.ebo"; sha256 "a3de8e5dc8b202e0a71133fb18301d3e16d7f25278135979aac59c46b955d330" }.
-resource9: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; sha256 "9848b33d0f40248c65e588bb0c24f23e3eb6146cecbfe16df1ce7f2636454f91" }.
+resource9: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/neural/training.ebo"; sha256 "07fa744710bcf56b5efe4a0ed5ad86e8bafaa11a0854672f371c896e756ba862" }.
 resource10: Resource { location "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; sha256 "1ff1f1844d3178060cdf63ddc546d3bf74d29b1bfbc642546fa7978e1152999b" }.
 link0: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/data/research.ebo"; request "project::prelude"; destination "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/prelude.ebo"; components "1" }.
 link1: Link { origin "p75e483a3b275cadbf20f30c84060662159ff5db37cd3d5be5e8435a9a245104e/knowledge/eligibility.ebo"; request "packages::policy"; destination "p339e8467bc0a5b15d70bcc528a8955205ab49ec9737aa06345bc75c64cd09e19/lib.ebo"; components "0" }.

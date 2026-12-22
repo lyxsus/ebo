@@ -9,14 +9,14 @@ pub odd(n: Int): Bool = if(n == 0, false, even(n - 1)).
 # Nonnegative edge weights. The queue may contain stale entries.
 visit(q, edges) = {
     item = q::queue[0].
-    rest = map(i => q::queue[i], range(1, length(q::queue) - 1)).
+    rest = map(i => q::queue[i], range(1, count(q::queue) - 1)).
     out = filter(edges, e => e::source == item::id).
     fresh = map(e => (id: e::target, cost: item::cost + e::weight), out).
     if(any(q::done, d => d::id == item::id),
        (queue: rest, done: q::done),
        (queue: sortBy(concat(rest, fresh), x => x::cost), done: concat(q::done, [item])))
 }.
-walk(q, edges) = if(length(q::queue) == 0, Ok(q::done), walk(visit(q, edges), edges)).
+walk(q, edges) = if(count(q::queue) == 0, Ok(q::done), walk(visit(q, edges), edges)).
 pub distances(edges, start) = if(any(edges, e => e::weight < 0), Err("negative edge"),
     walk((queue: [(id: start, cost: 0)], done: []), edges)).
 pub test_parity() = even(2000).
@@ -33,8 +33,8 @@ ready(nodes, done) = filter(nodes, n => if(contains(done, n::key), false, any(n:
 advance(done, nodes) = concat(done, map(n => n::key, ready(nodes, done))).
 pub resolve(nodes) = {
     step(done, i) = advance(done, nodes).
-    order = fold([], length(nodes), step).
-    if(length(order) == length(nodes), Ok(order), Err("missing dependency or cycle"))
+    order = iterate([], count(nodes), step).
+    if(count(order) == count(nodes), Ok(order), Err("missing dependency or cycle"))
 }.
 pub test_cycle() = resolve([(key: 1, deps: [2]), (key: 2, deps: [1])])::tag == "Err".
 pub test_order() = resolve([(key: 1, deps: [2]), (key: 2, deps: [])])::value[0] == 2.

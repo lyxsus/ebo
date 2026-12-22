@@ -62,7 +62,7 @@ fn immutable_sgd_permuted_axes_momentum_and_dataset_fold() {
     g:Float32[[::a,::b]]=[4,2].
     s=sgd(p,rate:0.5,momentum:0.5).
     advance(state,batch)=sgd(state,batch).
-    b=fold([g,g],s,advance).
+    b=iterate([g,g],s,advance).
     c=restoreTraining(s,trainingCheckpoint(b)).
     test=[toList(s::params),toList(b::params),toList(c::first),b::params[a],c::step,c::algorithm]."#,
     );
@@ -84,10 +84,10 @@ fn fresh_process_restores_moments_and_stream_and_rejects_stale_source() {
     let program = r#"
  initial=adamw(Float32[1,2,3], rate:0.02, rng:random(7)).
  update(s,i) = adamw(s, normal(s::rng,[3])).
- prefix=toBase64(trainingCheckpoint(fold(initial,3,update))).
- expected=toBase64(trainingCheckpoint(fold(initial,8,update))).
+ prefix=toBase64(trainingCheckpoint(iterate(initial,3,update))).
+ expected=toBase64(trainingCheckpoint(iterate(initial,8,update))).
  restart=restoreTraining(initial,observe("restart",Bytes)).
- result=toBase64(trainingCheckpoint(fold(restart,5,update)))."#;
+ result=toBase64(trainingCheckpoint(iterate(restart,5,update)))."#;
     let path = put(d, "main.ebo", program);
     let run = |which: &str| {
         report(d, &path, &["run", "--json", "--checked", "--select", which])["values"][which]

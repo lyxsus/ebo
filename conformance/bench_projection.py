@@ -20,7 +20,7 @@ program = dest / "reuse.ebo"
 program.write_text("""x=gather(weights::("x"),tokens).
 w=weights::("w").
 step(x,i)=x @ transpose(w,0,1).
-logits=fold(x,32,step).
+logits=iterate(x,32,step).
 """)
 for storage in ("bf16", "fp32"):
     file = dest / "model.safetensors"

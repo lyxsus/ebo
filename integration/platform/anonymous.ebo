@@ -8,6 +8,6 @@ snapshots = [graph {}, graph { book loan ada. }, graph { book loan bo. }, graph 
 loan = pattern(?person) { book loan ?person. }.
 pub probe(word) = {
     step(s, i) = images[word[i]][s].
-    state = fold(0, length(word), step).
-    length(rowRecords(match(snapshot(snapshots[state]), loan))) > 0
+    state = iterate(0, count(word), step).
+    count(rowRecords(match(snapshot(snapshots[state]), loan))) > 0
 }.

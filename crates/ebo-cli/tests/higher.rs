@@ -100,7 +100,7 @@ fn differentiable_solve_newton_and_unrolled_descent() {
  w = Float64[3,5].
  newton = w - solve(hessian(loss,w),gradient(loss,w)).
  step(rate)(x,i) = x - rate * gradient(z => z*z/2,x).
- last(rate) = fold(2,3,step(rate)).
+ last(rate) = iterate(2,3,step(rate)).
  test = [toList(gradient(cost)(A)), toList(hessian(rhs,b)), toList(newton),
           last(0.25), gradient(last)(0.25),gradient(gradient(last))(0.25)]."#,
     );

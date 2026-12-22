@@ -10,14 +10,14 @@ loss(p) = batchMean(error, p, readings, chunkSize: 2).
 
 start = (gain: Float64[1], at20: Float64[20]).
 step(state, i) = sgd(state, gradient(loss, state::params)).
-fit = fold(sgd(start, rate: 0.5), 8, step).
+fit = iterate(sgd(start, rate: 0.5), 8, step).
 
 contract = (sensor: "north", unit: "C", revision: moduleRevision(self)).
 saved = modelBundle(fit::params, contract, provenance: "five readings").
 metadata = modelInfo(saved).
 loaded = restoreModel(start, contract, saved).
 result = (
-    samples: length(readings::raw),
+    samples: count(readings::raw),
     before: loss(start),
     after: loss(loaded),
     corrected: toList(adjust(loaded, Float64[20, 21.5]))

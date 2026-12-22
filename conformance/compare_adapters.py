@@ -78,7 +78,7 @@ def compare(binary: Path, path: Path) -> None:
                     q(w)=fakeQuantize(w, Int{bits}, backward:"straightThrough").
                     qat(w)=crossEntropy(linear(X, q(w)),labels).
                     qatStep(s,i)=sgd(s,gradient(qat,s::params)).
-                    qatState=fold(sgd(W,rate:0.04,momentum:0.8),5,qatStep).
+                    qatState=iterate(sgd(W,rate:0.04,momentum:0.8),5,qatStep).
                     extra=[toHex(tensorBytes(base::codes)),toList(base::scales),
                            toList(dequantize(base)),toList(gradient(qat,W)),toList(qatState::params)]."""
             else:
@@ -94,8 +94,8 @@ def compare(binary: Path, path: Path) -> None:
                 dX=gradient(x=>crossEntropy(model(p,x),labels),X).
                 update(s,i)=adamw(s,gradient(loss,s::params)).
                 s0=adamw(p,rate:0.03,model:base).
-                saved=trainingCheckpoint(fold(s0,2,update)).
-                end=fold(restoreTraining(s0,saved),3,update).
+                saved=trainingCheckpoint(iterate(s0,2,update)).
+                end=iterate(restoreTraining(s0,saved),3,update).
                 read(t)=[toList(t[0]),toList(t[1])].
                 merged=mergeLora(base,p[0],p[1],0.75).
                 {extra}

@@ -68,4 +68,4 @@ ebo apply ledger.ebo balance @orders.json
 ebo apply ledger.ebo alerts @orders.json
 ```
 
-`@file.json` gives one argument. For a UTF-8 text file use `@file.txt` to pass a list of lines, or `@file.jsonl` for one list of parsed rows. Files are explicit caller inputs. The ledger sums integer cents and keeps the first occurrence of each overdue account. The fold limit is 4096 steps. Filtering and deduplication copy lists and are intended for small inputs.
+`@file.json` gives one argument. For a UTF-8 text file use `@file.txt` to pass a list of lines, or `@file.jsonl` for one list of parsed rows. Files are explicit caller inputs. The ledger sums integer cents and keeps the first occurrence of each overdue account. The `iterate` limit is 4096 steps. Filtering and deduplication copy lists and are intended for small inputs.

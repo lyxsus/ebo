@@ -376,8 +376,8 @@ outputs = toList(weights @ inputs).`,
       source: `...std::nn::prelude.
 decoder = src::"./transformers/greedy.ebo".
 prompt = [0, ${Math.floor(i / 6)}].
-prefix = fold(prompt, ${i % 6}, decoder::step).
-last = decoder::forward(prefix)[length(prefix) - 1].
+prefix = iterate(prompt, ${i % 6}, decoder::step).
+last = decoder::forward(prefix)[count(prefix) - 1].
 scores = toList(last).
 chosen = argmax(last).
 complete = decoder::step(prefix, ${i % 6}).`,

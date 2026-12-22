@@ -22,5 +22,5 @@ pub goal(b) = {
         | fact(b[5], graph { b1 topic logic. })
         | fact(b[6], graph { bo: Fellow. })
         | fact(b[7], graph { Fellow rdfs::subClassOf Researcher. }).
-    length(rowRecords(match(snapshot(facts), eligible))) > 0
+    count(rowRecords(match(snapshot(facts), eligible))) > 0
 }.

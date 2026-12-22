@@ -132,7 +132,7 @@ pub(super) fn floating(v: &Value) -> bool {
 }
 
 pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {
-    use Op::{Add, Div, Eq, Ge, Gt, Le, Lt, Max, Mul, Ne, Neg, Pos, Pow, Sign, Sub};
+    use Op::{Add, Div, Eq, Ge, Gt, Le, Lt, Max, Min, Mul, Ne, Neg, Pos, Pow, Sign, Sub};
     let dtype = precision(args)?;
     let dual = args.iter().any(|v| matches!(v, Value::Dual(_)));
     let x = read(&args[0], dtype)?;
@@ -168,11 +168,14 @@ pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {
             };
             (v, if n == 0 { 0. } else { da * b * a.powi(n - 1) })
         }
-        Max if dual && a == b && da != db => {
-            return Err(err("max has different derivatives at a tie"));
+        Max | Min if dual && a == b && da != db => {
+            return Err(err(&format!(
+                "{} has different derivatives at a tie",
+                op.label()
+            )));
         }
-        Max => {
-            if a >= b {
+        Max | Min => {
+            if if matches!(op, Max) { a >= b } else { a <= b } {
                 (a, da)
             } else {
                 (b, db)

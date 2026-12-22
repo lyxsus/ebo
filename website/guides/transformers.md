@@ -5,16 +5,16 @@ A decoder reads the tokens it has so far and predicts what could come next. Befo
 ## Generate a repeating pattern
 
 ```ebo
-{ fold } = std::prelude.
+{ iterate } = std::prelude.
 decoder = src::"./transformers/greedy.ebo".
 start = [0, 1].
 next = decoder::step(start, 0).
-longer = fold(start, 6, decoder::step).
+longer = iterate(start, 6, decoder::step).
 ```
 
 The next list is `[0, 1, 2]`. The longer one is `[0, 1, 2, 3, 0, 1, 2, 3]`. The [complete model](playground.html#transformers/greedy.ebo) uses illustrative weights chosen to make this easy to follow. Each step takes the highest score at the last position, appends its index and reads the growing list again.
 
-**Try a change.** Replace six steps with zero. `fold` returns its starting value. The separate calculation of `next` still makes one prediction.
+**Try a change.** Replace six steps with zero. `iterate` returns its starting value. The separate calculation of `next` still makes one prediction.
 
 <!--visual:predict-->
 

@@ -37,7 +37,7 @@ pub(crate) fn builtin_signature(
         "observe" => (2, &[]),
         "instantiate" | "vocabulary" | "mergeExports" | "load" | "intersectAll" => (1, &[]),
         "checkTypes" if positional == 3 => (3, &[]),
-        "max" if positional == 2 => (2, &[]),
+        "max" | "min" if positional == 2 => (2, &[]),
         "sameInstance" | "isomorphic" | "moduleOf" | "candidates" | "remove" | "add" | "match"
         | "checkTypes" | "map" => (2, &[]),
         "snapshot" => (1, &["infer", "named", "complete", "incremental", "shapes"]),
@@ -216,7 +216,7 @@ impl Engine<'_> {
         // must not turn closed domain endpoints into symbolic terms.
         let saved = self.demand;
         if saved == super::Demand::Trace
-            && !matches!(name, "if" | "require" | "at" | "max" | "signbit")
+            && !matches!(name, "if" | "require" | "at" | "max" | "min" | "signbit")
         {
             self.demand = super::Demand::Value;
         }

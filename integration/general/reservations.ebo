@@ -5,7 +5,7 @@
 
 items = pattern(?i) { ?i: Item. }.
 held = pattern(?i, ?by) { ?i reservedBy ?by. }.
-size(data, query) = length(rowRecords(match(snapshot(data), query))).
+size(data, query) = count(rowRecords(match(snapshot(data), query))).
 pub available(data, request) = size(data, items) - size(data, held).
 pub reserve(data, request) =
     if(available(data, request) == 1,

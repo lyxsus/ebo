@@ -20,8 +20,8 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "require" => (2, &["message"]),
         "encode" | "decode" => (1, &[]),
         "solve" | "witness" | "fixpoint" => (1, &["budget"]),
-        "reduce" | "substitute" | "matrix" | "vec" | "prove" | "max" | "singleton" | "signbit"
-        | "GF" | "count" => (1, &[]),
+        "reduce" | "substitute" | "matrix" | "vec" | "prove" | "max" | "min" | "singleton"
+        | "signbit" | "GF" | "count" => (1, &[]),
         "at" | "dropRows" | "forall" | "orient" | "simplify" | "union" => (2, &[]),
         "refine" | "checkRefinement" | "variant" | "caseOf" | "if" | "successors" | "objects" => {
             (3, &[])
@@ -201,13 +201,13 @@ impl Engine<'_> {
         if values.iter().any(super::numeric::floating) {
             return super::numeric::arithmetic(&op, values).map_err(|e| self.fault(env, n, e));
         }
-        if op == Op::Max
+        if matches!(op, Op::Max | Op::Min)
             && let [Value::List(vs)] = values
             && vs.iter().any(super::numeric::floating)
         {
             let mut result = vs[0].clone();
             for v in &vs[1..] {
-                result = self.math_op(env, n, Op::Max, &[result, v.clone()])?;
+                result = self.math_op(env, n, op.clone(), &[result, v.clone()])?;
             }
             return Ok(result);
         }
@@ -670,6 +670,7 @@ impl Engine<'_> {
                     "vec" => Op::Vector,
                     "union" => Op::Union,
                     "max" => Op::Max,
+                    "min" => Op::Min,
                     "at" => Op::At,
                     _ => unreachable!(),
                 };

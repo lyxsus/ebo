@@ -195,8 +195,8 @@ def packing(binary, device):
 # Keep the pre-migration control independent of the live application.
 TILED = """
 m = import("./projection.safetensors").
-broadcastGroups(x) = reshape(x,[length(x),length(x[0]),1]).
-affine(c,s,b) = reshape(c*broadcastGroups(s)+broadcastGroups(b),[length(c),length(c[0])*64]).
+broadcastGroups(x) = reshape(x,[count(x),count(x[0]),1]).
+affine(c,s,b) = reshape(c*broadcastGroups(s)+broadcastGroups(b),[count(c),count(c[0])*64]).
 project(p,w,scale) = lora(p[0],w,p[1],p[2],scale).
 pull(p,w,scale,dy) = vjp(q => project(q,w,scale),p,dy).
 projection(p,w,scale,dy) = [toList(project(p,w,scale)),map(x => toList(x),pull(p,w,scale,dy))].

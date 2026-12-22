@@ -16,4 +16,4 @@ c = advance(b, two).
 pub counts(w) = materializeCounts(w, ::openTasks).
 summary = counts(b).
 delta = watchChanges(b).
-result = length(rowRecords(current(b))).
+result = count(rowRecords(current(b))).

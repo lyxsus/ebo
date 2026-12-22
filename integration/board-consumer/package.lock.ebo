@@ -3,7 +3,7 @@ lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-c
 p675e1247405c68980d5fdd3a5d63c27171d1de22422324077e4a9f40d89f5b93: Package { name "board"; version "1.0.0"; edition "2027"; entry "main.ebo"; source "pkg:board@1.0.0"; revision ""; manifest "0b49c4383be7c3ac88725c59f24d3fe8be756f52513e79f1a2954b0a7caaa929" }.
 project: Package { name "board-report"; version "1.0.0"; edition "2027"; entry "main.ebo"; source "workspace"; revision ""; manifest "dc578f04a22872763ba0a2c6c6574fb9c6e516879b3505751ff7f53e4b5a0e04" }.
 binding0: Binding { owner project; alias "board"; requirement "=1.0.0"; target p675e1247405c68980d5fdd3a5d63c27171d1de22422324077e4a9f40d89f5b93 }.
-resource0: Resource { location "p675e1247405c68980d5fdd3a5d63c27171d1de22422324077e4a9f40d89f5b93/main.ebo"; sha256 "42d159e42e03e7e5725462e0422b09d6403e523df9c9572e3046b7259bbd57fb" }.
+resource0: Resource { location "p675e1247405c68980d5fdd3a5d63c27171d1de22422324077e4a9f40d89f5b93/main.ebo"; sha256 "5515f9aaee87544d6f0d8fc6a2a053c8adbad257f8005b7872b121cea5346e9f" }.
 resource1: Resource { location "p675e1247405c68980d5fdd3a5d63c27171d1de22422324077e4a9f40d89f5b93/tasks.ebo"; sha256 "228c43820bd9bea59113e6928b1e7c10644a16c9e506d31cc44e11de029f874b" }.
 link0: Link { origin "p675e1247405c68980d5fdd3a5d63c27171d1de22422324077e4a9f40d89f5b93/main.ebo"; request "src::tasks"; destination "p675e1247405c68980d5fdd3a5d63c27171d1de22422324077e4a9f40d89f5b93/tasks.ebo"; components "1" }.
 link1: Link { origin "project/main.ebo"; request "packages::board"; destination "p675e1247405c68980d5fdd3a5d63c27171d1de22422324077e4a9f40d89f5b93/main.ebo"; components "0" }.

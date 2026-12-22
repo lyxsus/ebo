@@ -38,7 +38,7 @@ pub train(rows, config: Config) = {
 }.
 learn(rows, config, fit) = {
     trainer = prepare(rows, config).
-    pub state = fold(trainer::initial, config::steps, trainer::update).
+    pub state = iterate(trainer::initial, config::steps, trainer::update).
     pub fitted = fit.
     predictor = pipeline::bind(state::params, fitted::missing).
     pub { params, apply, rank, preprocessing } = predictor.

@@ -58,16 +58,20 @@ pub(super) fn arithmetic(op: Op, values: &[Value]) -> Result<Value> {
         (Op::Neg, [_]) => x.unary(graph::Unary::Neg)?,
         (Op::Pos, [_]) => x,
         (Op::Dot, [_, y]) => x.product(&t.read(y, p)?)?,
-        (Op::Max, [_, y]) => {
+        (Op::Max | Op::Min, [_, y]) => {
             let y = t.read(y, p)?;
             if x.layout().rank() != 0 || y.layout().rank() != 0 {
-                return Err("max expects scalar arguments".into());
+                return Err(format!("{} expects scalar arguments", op.label()));
             }
             let (a, b) = (x.array().data[0], y.array().data[0]);
             if a == b && x.id != y.id {
-                return Err("max has different derivative paths at a tie".into());
+                return Err(format!(
+                    "{} has different derivative paths at a tie",
+                    op.label()
+                ));
             }
-            if a >= b { x } else { y }
+            let first = if op == Op::Max { a >= b } else { a <= b };
+            if first { x } else { y }
         }
         (Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow, [_, y]) => {
             x.binary(&t.read(y, p)?, op)?

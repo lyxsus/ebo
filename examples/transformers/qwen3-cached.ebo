@@ -1,5 +1,5 @@
 # Qwen3 with unscaled rotary positions and full causal attention.
-n = length(tokens).
+n = count(tokens).
 heads = config::("num_attention_heads").
 kvHeads = config::("num_key_value_heads").
 dim = config::("head_dim").
@@ -27,6 +27,6 @@ mlp(x, i) = project(silu(project(x, i, "mlp.gate_proj")) * project(x, i, "mlp.up
 finish(x, i) = x + mlp(norm(x, param(i, "post_attention_layernorm")), i).
 block(x, i) = finish(x + mix(norm(x, param(i, "input_layernorm")), i), i).
 embedded = gather(weights::("model.embed_tokens.weight"), tokens).
-stack = fold(embedded, config::("num_hidden_layers"), block).
+stack = iterate(embedded, config::("num_hidden_layers"), block).
 hidden = norm(stack, weights::("model.norm.weight")).
 logits = hidden @ transpose(weights::("lm_head.weight"), 0, 1).

@@ -52,7 +52,7 @@ def check(binary: Path, src: Path) -> None:
                 f"""W = {ebo(w)}. B = {ebo(b)}. I = {ebo(eye)}. X = {ebo(x)}. V = {ebo(v)}.
                 f(x) = {expr}. loss(x) = mean(square(f(x))).
                 step(rate)(x,i) = x - rate * gradient(loss,x).
-                unroll(rate) = loss(fold(X,3,step(rate))).
+                unroll(rate) = loss(iterate(X,3,step(rate))).
                 eta = {prefix}(0.01).
                 test = [toList(jacobian(f,X)),toList(hessian(loss,X)),toList(hvp(loss,X,V)),
                         unroll(eta), gradient(unroll,eta), gradient(gradient(unroll))(eta)].""",

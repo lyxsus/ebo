@@ -103,7 +103,7 @@ fn main() -> Result<()> {
     let model = Program::link(
         Source::new(
             program,
-            format!("{source}\neboNextId = argmax(logits[length(tokens) - 1])."),
+            format!("{source}\neboNextId = argmax(logits[count(tokens) - 1])."),
         ),
         |_, _| Err("generation accepts only explicitly supplied checkpoint inputs".into()),
     )

@@ -143,11 +143,32 @@ impl Engine<'_> {
                     Value::Axis(a) => a.keys().len(),
                     Value::Rows(rows) => rows.keys.len(),
                     Value::List(v) => v.len(),
-                    _ => return Err(self.error(env, node, "K001", "expected a set, rows or list")),
+                    // A tensor counts positions along its first axis.
+                    Value::Dense(t) => {
+                        leading(t.shape()).map_err(|e| self.error(env, node, "B002", e))?
+                    }
+                    Value::Tracked(v) => {
+                        leading(&v.layout().shape).map_err(|e| self.error(env, node, "B002", e))?
+                    }
+                    _ => {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "K001",
+                            "expected a set, rows, list or tensor",
+                        ));
+                    }
                 };
                 Ok(Value::Integer(len as i64))
             }
             _ => unreachable!(),
         }
     }
+}
+
+fn leading(shape: &[usize]) -> std::result::Result<usize, String> {
+    shape
+        .first()
+        .copied()
+        .ok_or_else(|| "a scalar has no positions to count".into())
 }

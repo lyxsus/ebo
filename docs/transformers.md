@@ -17,7 +17,7 @@ target/release/ebo run --checked --select generated examples/transformers/greedy
 ```
 
 The output is `[0,1,2,3,0,1,2,3]`. Try changing the initial two token IDs
-or the step count in the final fold. No model download is needed.
+or the step count in the final `iterate`. No model download is needed.
 
 ## Generate text with local weights
 
@@ -39,7 +39,7 @@ first forward pass, shaped `[prompt length, vocabulary size]`.
 
 The native checkpoint host binds the numeric config fields, weights namespace
 and token list. It evaluates the program's `logits` and the Ebo expression
-`argmax(logits[length(tokens) - 1])`, appends that ID and repeats up to
+`argmax(logits[count(tokens) - 1])`, appends that ID and repeats up to
 the requested number of steps or EOS. Ties select the first index. The
 context limit comes from max_position_embeddings or n_positions. This host
 accepts a single program with no additional imports. The runtime's
@@ -118,7 +118,7 @@ Chunk size 4 keeps the 151,936-way vocabulary projection of Qwen3-4B
 within the packed work limit. `--logits FILE` concatenates prompt outputs
 in original order, with up to 67,108,864 elements across chunks. Leave
 it off to discard intermediate logits. `--trace` requires a single prefill
-pass because an arbitrary Ebo fold state may lack a token axis. Input
+pass because an arbitrary Ebo loop state may lack a token axis. Input
 chunking bounds working activations. KV storage grows with the context.
 
 ### Scoring selected tokens across observations
@@ -244,7 +244,7 @@ Only use trusted programs and checkpoints. There is no resource sandbox.
 The host binds `tokens`, `config` and `weights`. A lookup such as
 `weights::(format("h.", i, ".ln_1.weight"))` selects a checkpoint tensor.
 Global expressions are computed once per forward pass. Functions take
-positional arguments by value. `fold(x, n, f)` applies `f(x, i)` for
+positional arguments by value. `iterate(x, n, f)` applies `f(x, i)` for
 zero-based indices up to n exclusive. The program chooses the layer count,
 functions, parameter sharing, projections, normalizations, residual paths,
 head layout, attention equations, positions and output head. The runner
@@ -314,7 +314,7 @@ backends can produce different rounding.
 ## Inspect native hidden states
 
 Use `--trace FILE` instead of `--logits FILE` to record the first forward
-pass. The new SafeTensors file contains logits, each dense fold input in
+pass. The new SafeTensors file contains logits, each dense loop input in
 execution order and the final `hidden` binding. For the supplied programs,
 `state.0` is the embedding stream, `state.1` is the second block's input
 and the last state follows final normalization. Programs with extra dense

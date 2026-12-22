@@ -6,7 +6,7 @@
 units = pattern(?u) { ?u: Unit. }.
 held = pattern(?u) { ?u status reserved. }.
 sent = pattern(?u) { ?u status shipped. }.
-countRows(data, query) = length(rowRecords(match(snapshot(data), query))).
+countRows(data, query) = count(rowRecords(match(snapshot(data), query))).
 pub stock(data, request) = {
     total = countRows(data, units).
     waiting = countRows(data, held).
@@ -30,7 +30,7 @@ deny(reason) = (commit: false, value: reason).
 change(message, del, addRows) = (commit: true, value: message, delete: del, insert: addRows).
 pub reserve(data, request) = {
     found = lookup(request).
-    if(length(found) == 1, reserveUnit(data, found[0]), deny("unknown unit"))
+    if(count(found) == 1, reserveUnit(data, found[0]), deny("unknown unit"))
 }.
 reserveUnit(data, unit) =
     if(countRows(data, unit::exists) == 1,
@@ -38,11 +38,11 @@ reserveUnit(data, unit) =
         deny("unknown unit")).
 finish(data, request, ship) = {
     found = lookup(request).
-    if(length(found) == 1, finishUnit(data, found[0], ship), deny("unknown unit"))
+    if(count(found) == 1, finishUnit(data, found[0], ship), deny("unknown unit"))
 }.
 finishUnit(data, unit, ship) = {
     rows = rowRecords(match(snapshot(data), unit::item)).
-    if(length(rows) == 1,
+    if(count(rows) == 1,
         if(rows[0]::fields::s == ::reserved,
             if(ship, change("shipped", unit::hold, unit::ship), change("released", unit::hold, graph {})),
             deny("already shipped")),
@@ -54,12 +54,12 @@ pub shipments(data, request) = countRows(data, sent).
 # One shipment per unit. A consumer retries with the same unit until acknowledged.
 pendingUnit(data, unit) = {
     rows = rowRecords(match(snapshot(data), unit::item)).
-    if(length(rows) == 1, if(rows[0]::fields::s == ::shipped, countRows(data, unit::done) == 0, false), false)
+    if(count(rows) == 1, if(rows[0]::fields::s == ::shipped, countRows(data, unit::done) == 0, false), false)
 }.
 pub pending(data, request) = [u::name for u in catalog if pendingUnit(data, u)].
 pub acknowledge(data, request) = {
     found = lookup(request).
-    if(length(found) == 1, if(pendingUnit(data, found[0]), change("acknowledged", graph {}, found[0]::ack), deny("no pending shipment")), deny("unknown unit"))
+    if(count(found) == 1, if(pendingUnit(data, found[0]), change("acknowledged", graph {}, found[0]::ack), deny("no pending shipment")), deny("unknown unit"))
 }.
 pub routes() = [
     (method: "GET", path: "/pending", handler: "pending"),

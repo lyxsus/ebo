@@ -1,5 +1,5 @@
 ...std::prelude.
-pub average(xs) = sum(xs) / length(xs).
+pub average(xs) = sum(xs) / count(xs).
 pub variance(xs) = {
     m = average(xs).
     square(x) = (x - m) * (x - m).
@@ -9,6 +9,6 @@ pub covariance(xs, ys) = {
     a = average(xs).
     b = average(ys).
     product(s, i) = s + (xs[i] - a) * (ys[i] - b).
-    require(length(xs) == length(ys), fold(0, length(xs), product) / length(xs), message: "paired samples must have equal length")
+    require(count(xs) == count(ys), iterate(0, count(xs), product) / count(xs), message: "paired samples must have equal length")
 }.
 pub slope(xs, ys) = covariance(xs, ys) / variance(xs).

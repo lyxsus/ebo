@@ -37,7 +37,7 @@ pub decoder(w, cfg) = {
 
     # p supplies an optional final-layer query/value adapter.
     sequence(ids, start, cached) = {
-        n = length(ids).
+        n = count(ids).
         freq = reshape(toFloat32(arange(start, start + n, 1)), [n, 1]) * inv.
         angles = concatLast(freq, freq).
         c = cos(angles).
@@ -84,11 +84,11 @@ pub decoder(w, cfg) = {
         normalize(x) = norm(x, w::("model.norm.weight")).
 
         # Causal decoding uses every layer and updates each KV cache once.
-        pub hidden = normalize(fold(embedded, layers, frozen)).
+        pub hidden = normalize(iterate(embedded, layers, frozen)).
 
         # The immutable prefix is a shared binding across scoring, feedback
         # and differentiation. The final block can use new factors each time.
-        prefix = fold(embedded, layers - 1, frozen).
+        prefix = iterate(embedded, layers - 1, frozen).
         pub scores(table, p) = {
             h = normalize(block(prefix, layers - 1, p)).
             linear(h[n - 1], table)

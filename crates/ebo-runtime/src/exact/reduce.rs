@@ -343,6 +343,7 @@ fn decimal(op: &Op, args: &[&Atom]) -> Result<Atom> {
             Op::Mul | Op::Div => neg(0) != neg(1),
             Op::Pow => neg(0) && numbers[1].number()?.numer().is_odd(),
             Op::Max => neg(0) && neg(1),
+            Op::Min => neg(0) || neg(1),
             _ => false,
         };
     Ok(Atom::Decimal(result, negative_zero))
@@ -369,7 +370,7 @@ pub(crate) fn compute(op: &Op, args: &[&Atom], field: Option<u32>) -> Result<Ato
         }
     }
     if field.is_none()
-        && matches!(op, Add | Sub | Mul | Div | Neg | Pos | Pow | Max)
+        && matches!(op, Add | Sub | Mul | Div | Neg | Pos | Pow | Max | Min)
         && args.iter().any(|a| matches!(a, Atom::Decimal(..)))
     {
         return decimal(op, args);
@@ -436,17 +437,20 @@ pub(crate) fn compute(op: &Op, args: &[&Atom], field: Option<u32>) -> Result<Ato
                 .ok_or_else(|| undefined("index outside the list"));
         }
         Max if args.len() == 2 => a.number()?.max(b().number()?).clone(),
-        Max => {
+        Min if args.len() == 2 => a.number()?.min(b().number()?).clone(),
+        Max | Min => {
             let Atom::List(xs) = a else {
-                return Err(invalid("max expects a list"));
+                return Err(invalid(format!("{} expects a list", op.label())));
             };
-            xs.iter()
-                .map(Atom::number)
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .max()
+            let xs = xs.iter().map(Atom::number).collect::<Result<Vec<_>>>()?;
+            let found = if matches!(op, Max) {
+                xs.into_iter().max()
+            } else {
+                xs.into_iter().min()
+            };
+            found
                 .cloned()
-                .ok_or_else(|| undefined("max of an empty list"))?
+                .ok_or_else(|| undefined(format!("{} of an empty list", op.label())))?
         }
         Vector => {
             let Atom::List(xs) = a else {

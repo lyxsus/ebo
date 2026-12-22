@@ -111,9 +111,10 @@ require(condition, value) → value | Return the value if the requirement holds.
 if(condition, yes, no) → value | Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. | numbers
 map(function, items) → List | Transform each list item in order. Map over keyed subjects to preserve independent contributions from resources with equal values. | numbers
 at(items, index) → element | Read an element using a zero-based index. In a type annotation, at(view, type) specifies the view that must establish a graph contract. | numbers
-count(collection) → Int | Count list positions or distinct set members. Exact path counts require complete information. | numbers
+count(collection) → Int | Count list positions, distinct set members or positions along a tensor’s first axis. Exact path counts require complete information. | numbers
 concat(…parts) → combined value | Concatenate like parts in order. Strings, lists, bytes, compatible tensors and scored shards have separate rules. | binary/controller
 max(items) / max(left, right) → number | Take the largest supported value from a list or compare two inputs directly. | numbers
+min(items) / min(left, right) → number | Take the smallest supported value from a list or compare two inputs directly. | numbers
 sum(items) → number | Add the numbers in a list. Input precision matters for floating-point evaluation. | numbers
 mean(items) → number | Compute an arithmetic mean over a nonempty list. This gives every position the same weight. | numbers
 singleton(value) → set | Make a set containing just this value. Use it to seed a reachability calculation. | queries/recursion
@@ -279,9 +280,8 @@ lookup(table, inputs) → List | Read the outputs in their declared order. Suppl
 tableBytes(table) → Bytes | Read the packed record bytes. Keep the domain and layout description for interpretation. | binary/lookup
 discoverGather(bank, actions) → Tensor | Compose a sequence of indexed selections into a single route. Repeating an index can discard information and is allowed. | binary/routes
 # Dense models | transformers
-length(value) → Int | Count the items in a list or read the first dimension of a tensor. A scalar has no first dimension. | heads
 arange(end) / arange(start, end, step) → List | Generate increasing nonnegative integer positions up to but excluding end. The step must be positive. | heads
-fold(initial, steps, update) → value | Repeatedly call update with the previous value and a zero-based index. Zero steps returns initial. The limit is 4,096 steps. | transformers/greedy
+iterate(initial, steps, update) → value | Repeatedly call update with the previous value and a zero-based index. Zero steps returns initial. The limit is 4,096 steps. | transformers/greedy
 toFloat32(value) → Tensor | Convert a numerical list or tensor to a Float32 tensor. For one scalar, use capitalized Float32. | heads
 matmul(left, right) → Tensor | Multiply the last two axes as matrices and broadcast any leading axes. The dense form of @. | heads
 addmm(bias, input, weights) → Tensor | Add a broadcast bias to a matrix product. Dense layer weights here have input rows and output columns. | heads

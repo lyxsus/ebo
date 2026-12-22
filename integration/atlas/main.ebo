@@ -173,7 +173,7 @@ alternatives = {
         project::neural::optimizers::adaptive
     ).
     one = adam::update(adam::initial, 0).
-    pub uninterrupted = fold(adam::initial, 2, adam::update)::params.
+    pub uninterrupted = iterate(adam::initial, 2, adam::update)::params.
     pub resumed = adam::update(restoreTraining(adam::initial, trainingCheckpoint(one)), 1)::params.
     pub empty = atlas::best(
         atlas::rank(

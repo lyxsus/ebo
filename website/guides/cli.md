@@ -190,7 +190,7 @@ ebo coverage integration/general/cart.ebo
 ebo debug integration/general/cart.ebo total '[[4,-1]]'
 ```
 
-The test runner calls each `test_` function once. It tries 65 integers from zero out to ±32 for `property_` and 65 deterministic integer lists of up to 12 elements for `property_list_`. On a false list result, it deletes individual items and reduces magnitudes while the property stays false. Try replacing the last line with `pub property_list_short(xs) = length(xs) < 2.` in a copy. The reported counterexample should shrink to `[0,0]`. A passing sample leaves other inputs untested.
+The test runner calls each `test_` function once. It tries 65 integers from zero out to ±32 for `property_` and 65 deterministic integer lists of up to 12 elements for `property_list_`. On a false list result, it deletes individual items and reduces magnitudes while the property stays false. Try replacing the last line with `pub property_list_short(xs) = count(xs) < 2.` in a copy. The reported counterexample should shrink to `[0,0]`. A passing sample leaves other inputs untested.
 
 Coverage runs the suite through the expression VM. Look up `0:2` in `lineHits` to see instructions attributed to line two of the first entry in `sources`. Counts include returns. Delegated native work has no internal line coverage.
 

@@ -78,7 +78,7 @@ model fingerprint covers codes, shape, precision, scales and axes.
 simulate(w) = fakeQuantize(w, Int4, backward: "straightThrough").
 loss(w) = crossEntropy(linear(X, simulate(w)), labels).
 step(s,i) = adamw(s, gradient(loss,s::params)).
-trained = fold(adamw(W, rate: 0.1), 24, step).
+trained = iterate(adamw(W, rate: 0.1), 24, step).
 deployed = quantize(trained::params, Int4).
 ```
 

@@ -454,7 +454,7 @@ impl Checker<'_> {
                     }),
                     "snapshot" | "materialize" | "remove" | "add" | "canonicalize" => "Snapshot",
                     "encode" => "Graph",
-                    "sampleToken" | "argmax" | "length" => "Int",
+                    "sampleToken" | "argmax" => "Int",
                     "format" => "String",
                     "arange" | "chunk" => "List",
                     "matmul" | "gelu" | "geluNew" | "silu" | "layerNorm" | "rmsNorm"
@@ -1380,7 +1380,8 @@ impl Checker<'_> {
             "updateIndex" => &[&["Index"], &["List"]],
             "packIndex" => &[&["Representation"], &["List"]],
             "indexRevision" => &[&["Index"]],
-            "size" | "enumerate" | "contains" | "take" | "first" | "ordered" | "position" => {
+            "size" => &[&["Index"]],
+            "enumerate" | "contains" | "take" | "first" | "ordered" | "position" => {
                 &[&["Index", "Rows", "Graph", "List", "Set", "Axis"]]
             }
             "minimum" => &[&["Snapshot"], &["Pattern"]],

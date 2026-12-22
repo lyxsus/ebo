@@ -13,12 +13,12 @@ type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "softmax" | "causalMask" | "gelu" | "geluNew" | "silu" | "meanLast" | "rsqrt" | "sqrt"
-        | "sin" | "cos" | "toFloat32" | "length" | "argmax" => (1, &[]),
+        | "sin" | "cos" | "toFloat32" | "argmax" => (1, &[]),
         "sampleToken" => (5, &[]),
         "matmul" | "chunk" | "concatLast" => (2, &[]),
         "transpose" if n == 3 => (3, &[]),
         "arange" if n == 1 => (1, &[]),
-        "int8Linear" | "arange" | "repeatAxis" | "addmm" | "rmsNorm" | "fold" | "rope"
+        "int8Linear" | "arange" | "repeatAxis" | "addmm" | "rmsNorm" | "iterate" | "rope"
         | "causalAttention" => (3, &[]),
         "cachedAttention" | "layerNorm" => (4, &[]),
         "format" => (n.max(1), &[]),
@@ -397,10 +397,6 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
         ("transpose", [x, i, j]) => Array::read(x)?
             .transpose(integer(i)?, integer(j)?)?
             .output(),
-        ("length", [Value::List(v)]) => Ok(Value::Integer(v.len() as i64)),
-        ("length", [Value::Dense(t)]) => Ok(Value::Integer(
-            *t.shape().first().ok_or("scalar has no length")? as i64,
-        )),
         ("format", values) => {
             let mut text = String::new();
             for x in values {
@@ -593,7 +589,7 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
-        if name != "fold"
+        if name != "iterate"
             && (super::ad::tracked(&xs)
                 || (xs.iter().any(super::array::reference)
                     && matches!(
@@ -653,7 +649,7 @@ impl Engine<'_> {
                 .and_then(|cache| cache.evaluate(&xs, self.dense_metal, rows))
                 .map_err(|e| self.error(env, node, "B002", e));
         }
-        if name == "fold" {
+        if name == "iterate" {
             let f = xs.pop().unwrap();
             let dataset = matches!(xs.as_slice(), [Value::List(_), Value::Optimizer(_)]);
             let count = if dataset {
@@ -669,7 +665,7 @@ impl Engine<'_> {
                     env,
                     node,
                     "B002",
-                    "fold needs a binary function and at most 4096 steps",
+                    "iterate needs a binary function and at most 4096 steps",
                 ));
             }
             let mut acc = xs.remove(usize::from(dataset));

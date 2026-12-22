@@ -256,11 +256,6 @@ pub(in crate::program) fn apply(name: &str, xs: &[Value]) -> Result<Value> {
                 l.shape.iter().map(|&d| Value::Integer(d as i64)).collect(),
             ));
         }
-        "length" => {
-            return Ok(Value::Integer(
-                *l.shape.first().ok_or("scalar has no length")? as i64,
-            ));
-        }
         "reshape" => {
             if l.axes.iter().any(Option::is_some) {
                 return Err("use positional before reshaping keyed data".into());

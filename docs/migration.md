@@ -60,7 +60,12 @@ programs that call them. Arguments and results are unchanged.
 | `float32` | `toFloat32` | `std::nn` |
 | `hex`, `base64` | `fromHex`, `fromBase64` | `std::binary` |
 | `utf8` | `toUtf8` | `std::encoding` |
+| `fold` | `iterate` | `std::prelude`, `std::nn` |
+| `length` | `count` | `std::prelude`, `std::nn` |
 | `checkpoint` | `recompute` | `std::diff`, `std::nn` |
 
 `split` accepts text with a separator, or a random stream with a key. The
 literals `hex"ff"` and `base64"/w=="` keep their spelling.
+
+`count` measures lists, sets, rows, axes and the first axis of a tensor.
+`size` now accepts only a stored index. `min` is new and mirrors `max`.

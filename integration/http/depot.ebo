@@ -38,8 +38,8 @@ pub reference(key: String) = {
         ?order depot $selected.
         ?order needs ?item.
     }.
-    items = length(std::collections::rowRecords(match(data, rows))).
-    kinds = length(std::collections::rowRecords(match(data, project(rows, ?item)))).
+    items = count(std::collections::rowRecords(match(data, rows))).
+    kinds = count(std::collections::rowRecords(match(data, project(rows, ?item)))).
     (depot: key, items: items, kinds: kinds)
 }.
 

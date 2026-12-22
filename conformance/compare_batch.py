@@ -40,10 +40,10 @@ RESTART = """
 { toBase64 } = std::binary.
 advance(s,i) = model::step(s,support,query,m::hypotheses,plan)::state.
 receipt(s) = [s::step,toBase64(trainingCheckpoint(s))].
-complete = receipt(fold(initial,5,advance)).
-first = receipt(fold(initial,2,advance)).
+complete = receipt(iterate(initial,5,advance)).
+first = receipt(iterate(initial,2,advance)).
 continued = restoreTraining(initial,observe("restart",Bytes)).
-answer = receipt(fold(continued,3,advance)).
+answer = receipt(iterate(continued,3,advance)).
 """
 
 
@@ -126,13 +126,13 @@ predict(p,x) = linear(tanh(linear(x,p[0])+p[1]),p[2])+p[3].
 massLoss(mass) = -mean(log(relu(mass-0.000000001)+0.000000001)).
 loss(p,d) = {
     z = predict(p,d[0]).
-    prob = softmax(reshape(z,[length(d[1]),8]) @ transpose(m::hypotheses,0,1)).
-    massLoss(meanLast(reshape(prob,[length(d[1]),1,28])*d[1])*28)
+    prob = softmax(reshape(z,[count(d[1]),8]) @ transpose(m::hypotheses,0,1)).
+    massLoss(meanLast(reshape(prob,[count(d[1]),1,28])*d[1])*28)
 }.
 derivative(p,d) = gradient(q => loss(q,d),p).
 advance(s,g) = adamw(s,map(i => g[i]+DECAY*s::params[i],axes)).
-weighted(s,i) = [s[0],s[1],map(j => s[2][j]+s[0][i][j]*(length(s[1][i][0])/s[3]),axes),s[3]].
-average(gs,ds) = fold([gs,ds,map(j => gs[0][j]*0,axes),sum(map(d => length(d[0]),ds))],length(ds),weighted)[2].
+weighted(s,i) = [s[0],s[1],map(j => s[2][j]+s[0][i][j]*(count(s[1][i][0])/s[3]),axes),s[3]].
+average(gs,ds) = iterate([gs,ds,map(j => gs[0][j]*0,axes),sum(map(d => count(d[0]),ds))],count(ds),weighted)[2].
 gradMean(p,ds) = average(map(d => derivative(p,d),ds),ds).
 curvature(p,v,ds) = average(map(d => hvp(q => loss(q,d),p,v),ds),ds).
 adapt(p,g,rate) = map(i => p[i]-rate*g[i],axes).

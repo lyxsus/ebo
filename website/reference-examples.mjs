@@ -76,7 +76,7 @@ narrow = sampleToken(scores, 1, 2, 0.5, seed).`,
       'Rearrange attention heads',
       `ids = arange(4).
 positions = arange(0, 8, 2).
-width = length(ids).
+width = count(ids).
 samples = toFloat32(ids).
 row = reshape(samples, [1, 4]).
 parts = chunk(row, 2).
@@ -159,6 +159,7 @@ losses = [lossBefore(step), lossAfter(step)].`,
 double(x) = x * 2.
 doubled = map(double, prices).
 largest = max(prices).
+smallest = min(prices).
 first = at(prices, 0).
 howMany = count(prices).
 cost = sum(prices).

@@ -66,7 +66,7 @@ OPS = {
     "concatLast": lambda x, y: torch.cat((x, y), dim=-1),
     "repeatAxis": repeat_axis,
     "format": lambda *xs: "".join(map(str, xs)),
-    "length": len,
+    "count": len,
     "arange": torch.arange,
     "gather": lambda x, ids: x.index_select(0, ids),
     "reshape": reshape,
@@ -115,7 +115,7 @@ class Program:
 
     @torch.inference_mode()
     def run(self, tokens, weights, config, trace=None, select="logits"):
-        def fold(x, count, fn):
+        def iterate(x, count, fn):
             for i in range(count):
                 if trace is not None:
                     trace.append(x)
@@ -127,7 +127,7 @@ class Program:
             tokens=torch.tensor(tokens, dtype=torch.long),
             weights=weights,
             config=config,
-            fold=fold,
+            iterate=iterate,
         )
 
         def resolve(name, local):

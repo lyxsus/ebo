@@ -19,5 +19,5 @@ head = [Float64[[-0.2,0.5], [0.3,0.1], [0.4,-0.2]], Float64[[0,0,0],[0,0,0]]].
 p0 = [query,head].
 initial = adamw(p0, rate: 0.06, model: base, data: [ids,next]).
 update(state,i) = adamw(state, gradient(loss,state::params)).
-trained = fold(initial, 32, update).
+trained = iterate(initial, 32, update).
 test = [loss(p0), loss(trained::params), validation(p0), validation(trained::params)].

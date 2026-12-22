@@ -840,10 +840,10 @@ Give the repeat count a name. The ratio still uses the same two settings, so the
 
 ## transformers/greedy Let a decoder write six IDs
 Can you follow an entire generation loop without a model file? Four token IDs stand in for a vocabulary. All the small matrices are in the source. The aim is to understand how the loop feeds its own answer back.
-Read the last three lines first. `step` feeds the current list to `forward` and appends the index of the largest score in its last row. `fold` repeats the step. Another fold runs two blocks inside a single prediction.
+Read the last three lines first. `step` feeds the current list to `forward` and appends the index of the largest score in its last row. `iterate` repeats the step. Another `iterate` runs two blocks inside a single prediction.
 The prompt [0, 1] grows to [0, 1, 2, 3, 0, 1, 2, 3]. Each prediction has to use the longer prefix. The repeating pattern comes from the illustrative weights. This example does not learn them.
 Request two predictions instead of six. The list now has four items including the prompt. Change the final number in the prompt to investigate which score wins next.
-> fold(prompt, 6, step) ~~ fold(prompt, 2, step) ~~ generated = [0,1,2,3]
+> iterate(prompt, 6, step) ~~ iterate(prompt, 2, step) ~~ generated = [0,1,2,3]
 
 ## ref/heads Trace a causal mask
 What does a mask actually hide? Build a two-row score matrix in which both rows are identical. Before masking, there is no reason to favor one column over another.
@@ -1267,7 +1267,7 @@ What can change when five predictions share a frozen four-bit projection?
 Start with predictions one through five. For each labels request, allow the same five targets. The browser replays from checkpoints. The native resident host can keep the handle live.
 After three replies the result contains the step number, updated scores and an optimizer checkpoint. Inspect the payload before each reply.
 Ask for just one round of feedback. A single reply will now finish the session.
-> fold(initial, 3, step) ~~ fold(initial, 1, step) ~~ labels
+> iterate(initial, 3, step) ~~ iterate(initial, 1, step) ~~ labels
 
 ## transformers/qwen3-affine Decode from packed four-bit weights
 Can a Qwen3 block read the packed checkpoint directly?

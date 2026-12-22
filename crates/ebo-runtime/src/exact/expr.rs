@@ -40,6 +40,7 @@ pub(crate) enum Op {
     List,
     Vector,
     Max,
+    Min,
     Dot,
     Union,
     Next(Rc<Relation>),
@@ -106,6 +107,7 @@ impl Op {
             List => "list",
             Vector => "vec",
             Max => "max",
+            Min => "min",
             Dot => "@",
             Union => "union",
             Next(_) => "successors",
@@ -353,7 +355,7 @@ impl Expr {
             Neg | Pos | Not => format!("{}{}", op.label(), a[0].render(prec)),
             Next(r) => format!("successors({}, {}, {})", r.source, a[0], r.label),
             List => format!("[{}]", super::atom::joined(a)),
-            If | At | Vector | Max | Union | Sign => {
+            If | At | Vector | Max | Min | Union | Sign => {
                 format!("{}({})", op.label(), super::atom::joined(a))
             }
             _ => {

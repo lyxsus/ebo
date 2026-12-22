@@ -8,10 +8,10 @@ validation(p) = crossEntropy(predict(p, held), [0,1]).
 p0 = [Float64[[0,0],[0,0]], Float64[0,0]].
 initial = adamw(p0, rate: 0.08, decay: 0.01, rng: random(42), data: [X, labels]).
 update(state, i) = adamw(state, gradient(loss, state::params)).
-mid = fold(initial, 4, update).
+mid = iterate(initial, 4, update).
 saved = trainingCheckpoint(mid).
 restart = restoreTraining(initial, saved).
-resumed = fold(restart, 4, update).
-full = fold(initial, 8, update).
+resumed = iterate(restart, 4, update).
+full = iterate(initial, 8, update).
 test = [validation(p0), validation(full::params), resumed::step,
         toBase64(trainingCheckpoint(resumed)) == toBase64(trainingCheckpoint(full))].

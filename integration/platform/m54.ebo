@@ -8,4 +8,4 @@ images = [[1,1,3,3], [2,3,2,3], [0,0,2,2], [0,1,0,1]].
 pub transition(s, op) = images[op][s].
 snapshots = [graph {}, graph { book loan ada. }, graph { book loan bo. }, graph { book { loan ada, bo }. }].
 loan = pattern(?person) { book loan ?person. }.
-pub observe(s) = length(rowRecords(match(snapshot(snapshots[s]), loan))) > 0.
+pub observe(s) = count(rowRecords(match(snapshot(snapshots[s]), loan))) > 0.

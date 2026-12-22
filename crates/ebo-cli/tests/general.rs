@@ -293,7 +293,7 @@ fn developer_tools() {
     let file = t.path().join("fail.ebo");
     std::fs::write(
         &file,
-        "...std::prelude.\npub property_list_bad(xs) = length(xs) < 2.",
+        "...std::prelude.\npub property_list_bad(xs) = count(xs) < 2.",
     )
     .unwrap();
     assert!(run(&["test", file.to_str().unwrap()], false).contains("shrunk [0,0]"));
@@ -977,5 +977,55 @@ fn split_serves_text_and_streams_and_old_names_are_gone() {
         std::fs::write(&file, format!("f = std::{old}.")).unwrap();
         run(&["run", path], false);
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn min_mirrors_max_and_count_measures_lists_and_tensors() {
+    let dir = std::env::temp_dir().join(format!("ebo-min-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("numbers.ebo");
+    let path = file.to_str().unwrap();
+    let eval = |source: &str, ok: bool| {
+        std::fs::write(
+            &file,
+            format!("...std::prelude. ...std::nn. ...std::diff. {source}"),
+        )
+        .unwrap();
+        run(&["run", "--checked", "--select", "r", path], ok)
+    };
+    assert_eq!(
+        eval(
+            "r = [min([3, -1, 2]), min(4, 7), max(4, 7), min(1/2, 0.25), min(Float64(2), 3), min([Float64(2), 1])].",
+            true
+        ),
+        r#"r = [-1,4,7,"decimal(1/4)",2.0,1.0]"#
+    );
+    assert_eq!(
+        eval(
+            "r = [count([1, 1]), count(Float32[[1, 2, 3], [4, 5, 6]]), toList(gradient(x => sum(x * count(x)), Float64[1, 2]))].",
+            true
+        ),
+        "r = [2,2,[2.0,2.0]]"
+    );
+    assert_eq!(
+        eval(
+            "r = [gradient(x => min(x, 3), 2.0), gradient(x => min(x, 3), 4.0)].",
+            true
+        ),
+        "r = [1.0,0.0]"
+    );
+    assert!(
+        eval("r = gradient(x => min(x, 0), 0.0).", false).contains("min has different derivative")
+    );
+    assert!(eval("r = min([]).", false).contains("min of an empty list"));
+    assert!(eval("r = std::discovery::size([1, 2]).", false).contains("size"));
+    for old in ["length", "fold"] {
+        eval(&format!("r = std::prelude::{old}."), false);
+    }
+    assert_eq!(
+        eval("step(s, i) = s + i. r = iterate(0, 4, step).", true),
+        "r = 6"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

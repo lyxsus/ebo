@@ -10,17 +10,17 @@ loss(p) = crossEntropy(predict(X,p), labels).
 validation(p) = crossEntropy(predict(held,p), [0,1]).
 initial = adamw(p0, rate: 0.1, model: base, data: [X,labels]).
 step(s,i) = adamw(s, gradient(loss,s::params)).
-half = fold(initial, 12, step).
+half = iterate(initial, 12, step).
 again = restoreTraining(initial, trainingCheckpoint(half)).
-final = fold(again, 12, step).
-whole = fold(initial, 24, step).
+final = iterate(again, 12, step).
+whole = iterate(initial, 24, step).
 merged = mergeLora(base, final::params[0], final::params[1], 1).
 
 # Quantization-aware training maintains a floating shadow.
 simulate(w) = fakeQuantize(w, Int4, backward: "straightThrough").
 qatLoss(w) = crossEntropy(linear(X, simulate(w)), labels).
 qatStep(s,i) = adamw(s, gradient(qatLoss,s::params)).
-trained = fold(adamw(W,rate:0.1), 24, qatStep).
+trained = iterate(adamw(W,rate:0.1), 24, qatStep).
 deployed = quantize(trained::params, Int4).
 test = [validation(p0), validation(final::params), crossEntropy(linear(held,deployed),[0,1]),
         toBase64(trainingCheckpoint(final)) == toBase64(trainingCheckpoint(whole)),

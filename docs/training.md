@@ -22,7 +22,7 @@ labels = Int64[0,0,1,1].
 loss(p) = crossEntropy(X @ p[0] + p[1], labels).
 initial = adamw(p0, rate: 0.08, decay: 0.01, rng: random(42), data: [X,labels]).
 update(state, i) = adamw(state, gradient(loss, state::params)).
-trained = fold(initial, 8, update).
+trained = iterate(initial, 8, update).
 ```
 
 A parameter is a concrete finite Float32 or Float64 scalar or tensor,
@@ -60,7 +60,7 @@ buffer is velocity and the second stays zero. `state::rng` is the root
 stream split by the completed step count. Split it again for named uses.
 Re-reading the same state gives the same draws. A restarted loop's local
 index begins at zero, so use `state::step` for absolute scheduling.
-`fold(batches, initial, update)` with a list and optimizer supplies each
+`iterate(batches, initial, update)` with a list and optimizer supplies each
 item as the second argument in list order. Either form accepts at most
 4,096 steps per call. For derivatives through an update, express the
 step as [arithmetic on tracked values](higher.md). Optimizer storage
@@ -69,10 +69,10 @@ itself requires concrete values.
 ## Portable restart
 
 ```ebo
-mid = fold(initial, 4, update).
+mid = iterate(initial, 4, update).
 saved = trainingCheckpoint(mid).
 restart = restoreTraining(initial, saved).
-resumed = fold(restart, 4, update).
+resumed = iterate(restart, 4, update).
 ```
 
 The checkpoint is a Bytes value. A host can transfer `toBase64(saved)`
@@ -82,7 +82,7 @@ producer and receiver bindings in the same linked program before saving.
 ```ebo
 outgoing = toBase64(saved).
 incoming = restoreTraining(initial, observe("restart", Bytes)).
-final = fold(incoming, 4, update).
+final = iterate(incoming, 4, update).
 answer = toBase64(trainingCheckpoint(final)).
 ```
 

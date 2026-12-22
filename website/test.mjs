@@ -228,7 +228,7 @@ for (const name of ['gpt2', 'qwen3']) {
     assert.equal(incremental.cached, true)
     const full = await execute({
       ...sample,
-      source: sample.source + '\nlastRow = logits[length(tokens) - 1].',
+      source: sample.source + '\nlastRow = logits[count(tokens) - 1].',
       select: 'lastRow',
       files: { ...files, [path]: JSON.stringify({ ...checkpoint, tokens }) },
     })

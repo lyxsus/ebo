@@ -59,7 +59,7 @@ applies too. Each basis sweep reuses the same primal evaluation.
 
 ```ebo
 step(rate)(x, i) = x - rate * gradient(z => z*z/2, x).
-last(rate) = fold(2, 3, step(rate)).
+last(rate) = iterate(2, 3, step(rate)).
 slope = gradient(last)(0.25).
 curvature = gradient(gradient(last))(0.25).
 ```
@@ -105,7 +105,7 @@ intermediate fits. A call accepts up to 65,536 chunks, with positive
 `chunkSize`. Chunk schedulers cannot nest.
 
 **The reduction defines the objective.** For a chunk C of N total rows,
-the contribution is `(length(C)/N) * loss(p,C)`. Sum those contributions
+the contribution is `(count(C)/N) * loss(p,C)`. Sum those contributions
 in row order, accumulating scalar and derivative components in Float64
 then rounding to their declared precisions. For a separable row mean
 changing chunk size preserves the mathematical objective. Differences in
@@ -185,7 +185,7 @@ uv run --locked --group inference python -m conformance.compare_higher target/de
 The Python check compares two precisions against PyTorch CPU on repeated
 gathers, softmax, activations, matrix products, and solves. It checks full
 Jacobians, Hessians, directional products and two learning-rate derivatives
-through a three-step fold.
+through a three-step iteration.
 
 ## M35 · Activation replay
 

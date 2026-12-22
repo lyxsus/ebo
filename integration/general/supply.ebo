@@ -12,7 +12,7 @@ key(row) = row::fields::k.
 pub report() = {
     found = pairs(rows(demand), rows(stock), key, key).
     missing = without(rows(demand), rows(stock), key, key).
-    dot([length(found), length(missing)], [2, 10])
+    dot([count(found), count(missing)], [2, 10])
 }.
 
 pub quote(previous, lots) = {

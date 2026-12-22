@@ -70,10 +70,10 @@ correctTotal = dot(basket, inBasketOrder).`,
   cafe: `# Minutes spent waiting for coffee at two counters.
 front = [2, 2, 2].
 back = [8].
-average(times) = sum(times) / length(times).
+average(times) = sum(times) / count(times).
 
 byCounter = (average(front) + average(back)) / 2.
-byCustomer = (sum(front) + sum(back)) / (length(front) + length(back)).`,
+byCustomer = (sum(front) + sum(back)) / (count(front) + count(back)).`,
 }
 
 export const nextSteps = {
