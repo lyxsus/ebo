@@ -1069,6 +1069,38 @@ impl Checker<'_> {
             );
             return;
         }
+        if matches!(name, "caseOf" | "variant") && pos.len() == 3 {
+            if let Some(fields) = self.record_fields(m, &pos[0]) {
+                if name == "caseOf" {
+                    if let Some(arms) = self.record_fields(m, &pos[2]) {
+                        let missing: Vec<_> =
+                            fields.keys().filter(|k| !arms.contains_key(*k)).collect();
+                        let extra: Vec<_> =
+                            arms.keys().filter(|k| !fields.contains_key(*k)).collect();
+                        if !missing.is_empty() || !extra.is_empty() {
+                            self.diagnostic(
+                                m,
+                                &pos[2],
+                                "T004",
+                                format!("caseOf missing {missing:?}, unexpected {extra:?}"),
+                            );
+                        }
+                    } else {
+                        self.report
+                            .deferred
+                            .push((site(m, n), "dynamic caseOf handlers".into()));
+                    }
+                } else if let Some(tag) = ebo_modules::string(&pos[1])
+                    && !fields.contains_key(&tag)
+                {
+                    self.diagnostic(m, &pos[1], "T004", format!("unknown variant {tag}"));
+                }
+            } else {
+                self.report
+                    .deferred
+                    .push((site(m, n), "dynamic variant contract".into()));
+            }
+        }
         let mut seen = HashSet::new();
         for arg in n.children().skip(1) {
             if arg.kind() != Kind::NamedArgument {

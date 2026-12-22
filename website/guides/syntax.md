@@ -131,3 +131,9 @@ ebo apply integration/general/arithmetic.ebo factorial '[{"n":5,"acc":1}]' --ste
 ```
 
 The results are 42 and 120. Pass a JSON array of positional arguments. The portable subset supports signed 64-bit integers, strings, booleans, lists and records. With `--steps N` a single state advances through Continue until Done. Every call consumes one step. Exhaustion is an error. Imports are local and the entry cannot read graphs.
+
+## Closed alternatives
+
+Open [the checked variant example](https://github.com/lyxsus/ebo/blob/main/examples/scopes/variants.ebo). The record `(Success: Int, Failure: String)` is the complete alternative set. `variant(Outcome, "Success", 21)` checks the payload. `caseOf(Outcome, item, (Success: double, Failure: recover))` validates it again and calls only the selected handler. The checker reports missing and extra labels when both records resolve statically. Computed records are checked at the call.
+
+[Generic functions and recursion](https://github.com/lyxsus/ebo/blob/main/integration/general/generic.ebo) uses `identity(T: Type, value: T): T`. The checker specializes explicit scalar type arguments and the evaluator enforces contracts on actual values. Direct positional self calls without a result annotation in the tail of an ordinary `if` replace the current frame for up to 100,000 iterations. Symbolic branches, captures in curried calls and differentiation use the ordinary evaluation budget.

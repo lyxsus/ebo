@@ -292,6 +292,8 @@ zerosLike(A) → tensor | Fill a matching array with zeroes. | factors
 onesLike(A) → tensor | Fill a matching array with ones. | factors
 
 # Higher derivatives | higher
+variant(schema, tag, value) → Record | Check a payload against the named alternative in a record of types and return its tag and value. | scopes/variants
+caseOf(schema, value, handlers) → Value | Check the tag and payload and dispatch to one handler. The handler record must cover exactly the schema labels. | scopes/variants
 checkpoint(f, x) → Tensor | Recompute a pure module-level tensor function during the first derivative to release its intermediate activations. Nested derivatives use the ordinary tape. | training/checkpoint
 batchMean(loss, parameters, rows) → scalar | Average a row-separable loss using chunkSize: rows at a time. A short final chunk contributes in proportion to its size. | training/batched
 

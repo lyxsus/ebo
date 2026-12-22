@@ -1309,3 +1309,10 @@ Compare a two-layer network with the same network using checkpoint. Nested deriv
 The gradient rows match. The two Hessian actions match too.
 Set all inputs to zero. All entries in the Hessian action become zero.
 > 0.5, -1, 2 ~~ 0, 0, 0 ~~ [0.0,0.0,0.0]
+
+## scopes/variants Exhaustive handlers
+What happens when a result has two possible shapes?
+Declare a record of alternative types. Build a checked value and supply both handlers.
+The success handler doubles 21 to 42.
+Pass 7 and check that the result changes to 14.
+> "Success", 21 ~~ "Success", 7 ~~ 14

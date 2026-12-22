@@ -23,7 +23,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "reduce" | "substitute" | "matrix" | "vec" | "prove" | "max" | "singleton" | "signbit"
         | "GF" | "count" => (1, &[]),
         "at" | "dropRows" | "forall" | "orient" | "simplify" | "union" => (2, &[]),
-        "if" | "successors" | "objects" => (3, &[]),
+        "variant" | "caseOf" | "if" | "successors" | "objects" => (3, &[]),
         _ => return None,
     })
 }
@@ -378,7 +378,17 @@ impl Engine<'_> {
         Err(self.error(env, guard, "T001", decision.reason()))
     }
     fn conditional(&mut self, env: &Env, n: &Node, args: &[Node]) -> Result<Value> {
-        match self.eval(env, &args[0])? {
+        let value = self.eval(env, &args[0])?;
+        self.conditional_value(env, n, args, value)
+    }
+    pub(super) fn conditional_value(
+        &mut self,
+        env: &Env,
+        n: &Node,
+        args: &[Node],
+        value: Value,
+    ) -> Result<Value> {
+        match value {
             Value::Bool(b) => self.eval(env, &args[if b { 1 } else { 2 }]),
             g @ Value::Residual(_) => {
                 let saved = std::mem::replace(&mut self.demand, Demand::Trace);
@@ -463,6 +473,58 @@ impl Engine<'_> {
         let err = |msg: &str| program.error(owner, node, "K001", msg);
         match name {
             "require" => self.require(env, args),
+            "variant" | "caseOf" => {
+                let Value::Record(schema) = self.eval(env, &pos[0])? else {
+                    return Err(err("expected a record of variant types"));
+                };
+                let constructing = name == "variant";
+                let (tag, mut payload) = if constructing {
+                    let Value::String(tag) = self.eval(env, &pos[1])? else {
+                        return Err(err("expected a string tag"));
+                    };
+                    (tag, self.eval(env, &pos[2])?)
+                } else {
+                    let Value::Record(mut v) = self.eval(env, &pos[1])? else {
+                        return Err(err("expected a tagged record"));
+                    };
+                    let Some(Value::String(tag)) = v.remove("tag") else {
+                        return Err(err("expected a string tag"));
+                    };
+                    (
+                        tag,
+                        v.remove("value").ok_or_else(|| err("expected payload"))?,
+                    )
+                };
+                let mut types = BTreeMap::new();
+                for (k, v) in schema {
+                    types.insert(k, self.as_type(env, &pos[0], v)?);
+                }
+                let ty = types.get(&tag).ok_or_else(|| err("unknown variant"))?;
+                self.enforce_value(env, node, None, &mut payload, ty, &tag)?;
+                if constructing {
+                    return Ok(Value::Record(BTreeMap::from([
+                        ("tag".into(), Value::String(tag)),
+                        ("value".into(), payload),
+                    ])));
+                }
+                let Value::Record(mut handlers) = self.eval(env, &pos[2])? else {
+                    return Err(err("expected handler record"));
+                };
+                if !types.keys().eq(handlers.keys()) {
+                    return Err(err("caseOf requires exactly one handler per variant"));
+                }
+                let site = Args {
+                    positional: vec![node.clone()],
+                    named: BTreeMap::new(),
+                };
+                self.invoke(
+                    env,
+                    node,
+                    handlers.remove(&tag).unwrap(),
+                    &site,
+                    Some(vec![payload]),
+                )
+            }
             "if" => self.conditional(env, node, pos),
             "exists" | "encode" | "decode" => self.exchange(env, node, name, args),
             "reduce" => self.reduce_call(env, node, args),

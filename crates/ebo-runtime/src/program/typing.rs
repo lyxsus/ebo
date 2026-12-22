@@ -237,7 +237,7 @@ impl Engine<'_> {
         self.enforce_value(env, &target, scope.as_deref(), value, &ty, name)
     }
 
-    fn enforce_value(
+    pub(super) fn enforce_value(
         &mut self,
         env: &Env,
         target: &Node,

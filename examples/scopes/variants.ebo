@@ -1,0 +1,6 @@
+...std::prelude.
+Outcome = (Success: Int, Failure: String).
+double(x: Int) = x * 2.
+recover(message: String) = 0.
+item = variant(Outcome, "Success", 21).
+result = caseOf(Outcome, item, (Success: double, Failure: recover)).

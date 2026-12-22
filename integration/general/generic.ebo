@@ -1,0 +1,5 @@
+...std::prelude.
+pub identity(T: Type, value: T): T = value.
+pub series(n, acc) = if(n <= 0, acc, series(n - 1, acc + n)).
+pub test_series() = series(1000, 0) == 500500.
+pub test_generic() = identity(Int, 7) == 7.

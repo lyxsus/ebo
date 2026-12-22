@@ -101,6 +101,7 @@ Put these files next to one another and run `ebo run --checked --select result c
 - [Training and checkpointed optimizers](training/fit.ebo) checks held-out loss and byte equality after a four-step restart.
 - [LoRA and quantized training](training/adapters.ebo) compares a checkpointed Int4 adapter with a floating shadow trained through a quantizer.
 - [Packed affine weights](training/affine.ebo) walks through group-64 nibble order, a pullback and a low-rank update.
+- [Closed variants](scopes/variants.ebo) checks a payload and both handlers.
 - [Activation checkpointing](training/checkpoint.ebo) compares replayed and direct gradients and Hessian actions.
 - [Chunked training](training/batched.ebo) computes a gradient, Hessian action and one meta-gradient on uneven batches.
 - [Meta-learning controller](training/meta-controller.ebo) differentiates through adaptation on support rows and scores held-out query rows with a [bounded tape](../docs/higher.md#controller-example).

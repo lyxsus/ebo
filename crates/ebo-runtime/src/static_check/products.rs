@@ -300,12 +300,29 @@ impl Checker<'_> {
             }
         }
         let mut earlier = Params::new();
+        let mut concrete = BTreeMap::new();
         for (i, param) in params.iter().enumerate() {
             let Some((caller, value)) = ordered.get(i).or_else(|| named.get(param.text())) else {
                 self.diagnostic(m, n, "P001", format!("missing argument {}", param.text()));
                 continue;
             };
             if let Some(ann) = param.parent().unwrap().first_child() {
+                let ty = self.annotation(b.owner, &ann, &earlier);
+                if self.primitive(b.owner, &ty, &earlier) == Some("Type") {
+                    if let Some(sort @ ("Int" | "String" | "Bool")) =
+                        self.primitive(*caller, value, args)
+                    {
+                        concrete.insert(param.text().to_string(), sort);
+                    }
+                } else if let Some(&expected) = concrete.get(&ty.text().to_string()) {
+                    self.require(
+                        *caller,
+                        value,
+                        args,
+                        &format!("{name} argument {}", param.text()),
+                        &[expected],
+                    );
+                }
                 self.compare(
                     (b.owner, &ann, &earlier),
                     (*caller, value, args),

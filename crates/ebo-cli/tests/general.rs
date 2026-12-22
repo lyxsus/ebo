@@ -159,3 +159,23 @@ fn finite_properties() {
     .unwrap();
     assert!(run(&["test", path.to_str().unwrap()], false).contains("input 3"));
 }
+#[test]
+fn closed_variants_and_generics() {
+    run(&["test", "integration/general/generic.ebo"], true);
+    let sample = include_str!("../../../examples/scopes/variants.ebo");
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("sample.ebo");
+    let p = src.to_str().unwrap();
+    std::fs::write(p, sample).unwrap();
+    assert!(run(&["run", "--checked", "--select", "result", p], true).contains("42"));
+    std::fs::write(p, sample.replace("Failure: recover", "Other: recover")).unwrap();
+    assert!(run(&["typecheck", p], false).contains("missing"));
+    std::fs::write(p, sample.replace(", 21)", ", \"wrong\")")).unwrap();
+    run(&["run", "--checked", "--select", "result", p], false);
+    std::fs::write(
+        p,
+        "...std::prelude. id(T: Type,x:T):T=x. answer=id(Int,\"wrong\").",
+    )
+    .unwrap();
+    run(&["typecheck", p], false);
+}

@@ -363,6 +363,85 @@ impl Engine<'_> {
                 group: group + 1,
             })));
         }
+        // A tail jump replaces only this function's own positional frame.
+        // Keep symbolic branches, differentiated calls and curried captures
+        // on the ordinary evaluator, which retains their obligations.
+        let body = b.body().unwrap();
+        if group == 0
+            && b.annotation().is_none()
+            && !self.differentiating
+            && self.tape.is_none()
+            && self.suspended == 0
+            && body.kind() == Kind::Call
+            && self
+                .native_name(&frame, &body.first_child().unwrap())
+                .as_deref()
+                == Some("if")
+            && body.children().count() == 4
+            && body
+                .children()
+                .skip(1)
+                .all(|n| !matches!(n.kind(), Kind::NamedArgument | Kind::Spread))
+            && !frame.locals.contains_key(b.name.text())
+        {
+            let parts: Vec<_> = body.children().skip(1).collect();
+            let jump = |n: &Node| {
+                n.kind() == Kind::Call
+                    && n.first_child()
+                        .is_some_and(|h| h.kind() == Kind::Reference && h.text() == b.name.text())
+                    && n.children()
+                        .skip(1)
+                        .all(|a| !matches!(a.kind(), Kind::Spread | Kind::NamedArgument))
+                    && n.children().count() == params.children().count() + 1
+            };
+            if (jump(&parts[1]) || jump(&parts[2]))
+                && self.program.lexical(b.owner, b.name.text(), &body)? == Some(id)
+            {
+                for _ in 0..100_000 {
+                    if frame
+                        .locals
+                        .values()
+                        .any(|v| matches!(v, Value::Residual(_)))
+                    {
+                        break;
+                    }
+                    let guard = self.eval(&frame, &parts[0])?;
+                    let branch = match guard {
+                        Value::Bool(true) => &parts[1],
+                        Value::Bool(false) => &parts[2],
+                        other => return self.conditional_value(&frame, &body, &parts, other),
+                    };
+                    if !jump(branch) {
+                        let mut result = self.eval(&frame, branch)?;
+                        if let Some(ann) = b.annotation() {
+                            self.enforce(&frame, &ann, &mut result, b.name.text())?;
+                        }
+                        return self.preserve_contracts(&frame, &body, result.label(b.name.text()));
+                    }
+                    let mut next = Env {
+                        instance: frame.instance,
+                        ..Env::default()
+                    };
+                    for (param, arg) in params.children().zip(branch.children().skip(1)) {
+                        let token = param.first_token().unwrap();
+                        let ann = param.first_child();
+                        let mut v = self.argument(&frame, &arg, &next, ann.as_ref())?;
+                        if let Some(a) = ann {
+                            self.enforce(&next, &a, &mut v, token.text())?;
+                        }
+                        next.locals.insert(token.text().to_owned(), v);
+                    }
+                    frame = next;
+                }
+                if !frame
+                    .locals
+                    .values()
+                    .any(|v| matches!(v, Value::Residual(_)))
+                {
+                    return Err(self.error(env, node, "M008", "tail call budget exhausted"));
+                }
+            }
+        }
         self.argument(&frame, &b.body().unwrap(), &frame, b.annotation().as_ref())
             .and_then(|mut value| {
                 if let Some(ann) = b.annotation() {
