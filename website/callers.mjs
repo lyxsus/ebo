@@ -1,6 +1,8 @@
 // Pure library modules do not print an answer. Append a visible, editable
 // caller in the playground. Keep the repository file intact for CLI parity.
 export const callers = {
+  "quickstart/copy.ebo": 'result = request("input")::key.',
+  "quickstart/server.ebo": 'result = hello(graph {}, graph {}).',
   'features/columns.ebo': `
 sample = graph { ada { age 27; paper x, y }.
 x citations 5.

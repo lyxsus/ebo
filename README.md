@@ -131,6 +131,10 @@ Current limits for each entry are listed [with the implementation status](ROADMA
 
 ## Try Ebo
 
+**New to Ebo?** [Three minimal Quickstart programs](examples/quickstart/README.md): Hello World, file I/O and a local HTTP server.
+
+[Run the HTTP protocol in Ebo](docs/http-server.md) to see Ebo parse requests and write responses. The Quickstart server uses the authenticated dataset host instead.
+
 Use stable Rust from the repository root. The binary is called `ebo`.
 For an existing checkout, see [moving to Ebo](docs/migration.md) before
 opening an older journal or sending packets to an older peer.

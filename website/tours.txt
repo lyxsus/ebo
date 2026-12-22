@@ -1351,3 +1351,31 @@ Combine the name and employment requirements on one subject. Select the policy o
 Ada has no workload value, so the fallback gives two. Cy’s proposed facts stay separate.
 Record zero for Ada and check that it survives the fallback.
 > name "Ada" ~~ name "Ada"; workload 0 ~~ work = 0
+
+## quickstart/hello Select a greeting
+What is the smallest program that gives the CLI a value to display?
+The binding names a string. Select result to inspect it.
+The CLI prints the greeting when you select the binding.
+Change the greeting and run the program again.
+> Hello, world! ~~ Hello, Ada! ~~ Hello, Ada!
+
+## quickstart/copy Request a text file
+Which input does the file copy program request?
+The playground calls request without granting access to your filesystem.
+The key identifies the logical input. Use the CLI to grant real paths.
+Change the requested key and inspect the new value.
+> request("input") ~~ request("letter") ~~ letter
+
+## quickstart/server Call a route handler
+What will the local dataset server return for the hello route?
+The playground calls hello directly with an empty graph for each argument.
+The handler returns a greeting without opening a socket.
+Edit the greeting and check the returned message.
+> Hello, world! ~~ Welcome aboard! ~~ Welcome aboard!
+
+## quickstart/server-data Start with an empty graph
+Does a dataset need assertions to host the hello handler?
+The declaration creates an empty named graph with a stable vocabulary.
+The initial dataset contains no assertions.
+Add a type assertion and check the new triple count.
+> graph empty {} ~~ graph empty { bo: Reader. } ~~ 1 triple

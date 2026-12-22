@@ -51,7 +51,7 @@ export function sample(path) {
   )?.[1]
   if (decoder)
     return { mode: 'program', host: decoder, path, source: files[path], select: 'logits' }
-  const mode = data.has(path) || path.startsWith('data/') ? 'dataset' : 'program'
+  const mode = path === 'quickstart/server-data.ebo' || data.has(path) || path.startsWith('data/') ? 'dataset' : 'program'
   const host = /neural\/(device|fit|messages)\./.test(path)
     ? 'score'
     : /ui\/live|compiler\/pipeline/.test(path)

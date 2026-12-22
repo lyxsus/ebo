@@ -1,6 +1,7 @@
 import { nextSteps } from './stories.mjs'
 import { readFileSync } from 'node:fs'
 export const groups = {
+  quickstart: "Quickstart",
   start: 'Start here',
   programs: 'Complete programs',
   shop: 'Checkout in three files',

@@ -1,5 +1,11 @@
 # Ebo by example
 
+**New to Ebo?** [Start with Hello World, file I/O and a local HTTP server](quickstart/README.md).
+
+Run the [greeting](quickstart/hello.ebo), [copy text](quickstart/copy.ebo), or serve the [hello route](quickstart/server.ebo) with its [initial dataset](quickstart/server-data.ebo).
+
+For HTTP framing and routing written in Ebo, see the [TCP server walkthrough](../docs/http-server.md).
+
 **Start with [review.ebo](review.ebo).** A reviewer wrote two papers. One of them covers both subjects of the submitted paper. How many works should the reviewer get credit for? [The Turtle fixture](review.ttl) makes the difference observable.
 
 Try [seven standalone programs](https://lyxsus.github.io/ebo/programs.html) or the

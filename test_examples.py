@@ -14,6 +14,7 @@ from grammar import parse
 
 ROOT = Path(__file__).parent / "examples"
 DATA = {
+    "quickstart/server-data.ebo",
     "data.ebo",
     "names/defaults.ebo",
     "scopes/package.ebo",

@@ -1,0 +1,5 @@
+...std::prelude.
+pub request(key) = (kind: "Read", key: key, state: "read").
+pub resume(stage, reply) = if(stage == "read",
+    (tag: "Request", kind: "Create", key: "output", text: reply::value, state: "write"),
+    (tag: "Done", value: reply::value::created)).
