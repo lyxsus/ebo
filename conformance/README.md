@@ -421,3 +421,9 @@ NumPy and compare both derivative directions against PyTorch. See
 uv run --locked --group binary python -m conformance.compare_numerical target/debug/ebo
 uv run --locked --group inference python -m conformance.compare_autodiff target/debug/ebo
 ```
+
+[Higher derivatives](../docs/higher.md) add an independent check through three unrolled updates.
+
+```sh
+uv run --locked --group inference python -m conformance.compare_higher target/debug/ebo
+```

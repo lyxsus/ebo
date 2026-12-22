@@ -412,7 +412,9 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         }
         (Value::Backward(a), Value::Backward(b)) => Rc::ptr_eq(a, b),
         (Value::Lambda(a), Value::Lambda(b)) => Rc::ptr_eq(a, b),
-        (Value::Gradient(a), Value::Gradient(b)) => Rc::ptr_eq(a, b),
+        (Value::Gradient(a), Value::Gradient(b)) | (Value::Jacobian(a), Value::Jacobian(b)) => {
+            Rc::ptr_eq(a, b)
+        }
         (Value::TrainingCheck(a), Value::TrainingCheck(b)) => Rc::ptr_eq(a, b),
         (Value::Unary(a), Value::Unary(b)) => a == b,
         (Value::Distribution(a), Value::Distribution(b)) => Rc::ptr_eq(a, b),

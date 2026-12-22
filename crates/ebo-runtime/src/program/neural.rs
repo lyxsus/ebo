@@ -52,7 +52,7 @@ pub struct TrainingCheck {
     first_difference: Option<usize>,
     scope: &'static str,
 }
-fn callable(v: &Value) -> bool {
+pub(super) fn callable(v: &Value) -> bool {
     matches!(
         v,
         Value::Function(..)
@@ -60,6 +60,7 @@ fn callable(v: &Value) -> bool {
             | Value::Lambda(_)
             | Value::Unary(_)
             | Value::Gradient(_)
+            | Value::Jacobian(_)
             | Value::Linear(..)
     )
 }
@@ -101,6 +102,7 @@ impl Engine<'_> {
                     .insert(f.syntax.first_token().unwrap().text().into(), input);
                 self.eval(&frame, &f.syntax.first_child().unwrap())
             }
+            Value::Jacobian(f) => self.differentiate_array(env, node, "jacobian", f, &input, None),
             Value::Gradient(f) => self.differentiate_array(env, node, "gradient", f, &input, None),
             _ => Err(self.error(env, node, "N003", "expected a unary callable")),
         }
@@ -299,9 +301,7 @@ impl Engine<'_> {
                 .unwrap()
                 .apply(x)
                 .map_err(|e| self.fault(env, node, e)),
-            ("gradient", [f]) if callable(f) && !matches!(f, Value::Gradient(_)) => {
-                Ok(Value::Gradient(Rc::new(f.clone())))
-            }
+            ("gradient", [f]) if callable(f) => Ok(Value::Gradient(Rc::new(f.clone()))),
             ("checkTraining", [a, b, Value::List(xs)]) => self.training(env, node, a, b, xs),
             ("uniform", [Value::List(items)]) if (1..=4096).contains(&items.len()) => {
                 Ok(Value::Distribution(items.clone().into()))

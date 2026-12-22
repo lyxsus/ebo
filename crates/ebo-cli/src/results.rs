@@ -145,7 +145,15 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Dual(d) => json!({"primal":d.primal(),"derivative":d.derivative()}),
         Value::Unary(op) => json!({"kind":"function","native":format!("{op:?}")}),
         Value::Lambda(_) => json!({"kind":"lambda"}),
-        Value::Gradient(_) => json!({"kind":"derivative","order":1}),
+        Value::Gradient(_) | Value::Jacobian(_) => {
+            let mut derivative = value;
+            let mut order = 0;
+            while let Value::Gradient(f) | Value::Jacobian(f) = derivative {
+                order += 1;
+                derivative = f.as_ref();
+            }
+            json!({"kind":"derivative","order":order})
+        }
         Value::Distribution(xs) => {
             json!({"kind":"uniform","outcomes":xs.iter().map(json_value).collect::<Vec<_>>()})
         }

@@ -112,7 +112,12 @@ fn checked_svd(a: &DMatrix<f64>) -> Result<SVD<f64, nalgebra::Dyn, nalgebra::Dyn
     Err("SVD failed convergence, orthogonality or reconstruction checks".into())
 }
 
-fn factor(name: &str, a: Array, rhs: Option<&Value>, rcond: Option<f64>) -> Result<Value> {
+pub(super) fn factor(
+    name: &str,
+    a: Array,
+    rhs: Option<&Value>,
+    rcond: Option<f64>,
+) -> Result<Value> {
     let a = if matches!(name, "cholesky" | "eigen") {
         symmetric(a)?
     } else {
@@ -309,14 +314,19 @@ impl Engine<'_> {
             .iter()
             .map(|v| self.eval(env, v))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
-        if super::ad::tracked(&xs) {
-            return super::ad::apply(name, &xs).map_err(|e| self.error(env, node, "N003", e));
-        }
         let threshold = args
             .named
             .get("rcond")
             .map(|n| self.eval(env, n))
             .transpose()?;
+        if super::ad::tracked(&xs) {
+            let x = if name == "solve" {
+                super::ad::solve(&xs, threshold.as_ref())
+            } else {
+                super::ad::apply(name, &xs)
+            };
+            return x.map_err(|e| self.error(env, node, "N003", e));
+        }
         apply(name, &xs, threshold.as_ref()).map_err(|e| self.error(env, node, "A003", e))
     }
 }

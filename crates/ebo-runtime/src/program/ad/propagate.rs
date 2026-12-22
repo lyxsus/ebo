@@ -48,11 +48,18 @@ fn pointwise(y: &Var, op: &Op, a: &Var, b: &Var, right: bool, g: &Var) -> Result
         Op::Pow => {
             // Evaluating zero times 0^-1 is invalid even though the
             // constant exponent zero has an everywhere constant primal.
-            if b.array().data.iter().all(|&v| v == 0.) {
-                return g.full(0.);
-            }
             let exp = b.sub(&b.scalar(1.)?)?;
-            g.mul(b)?.mul(&a.binary(&exp, Op::Pow)?)
+            // Only replace the undefined base at (0, 0). Zero-valued
+            // exponents elsewhere may have a nonzero outer derivative.
+            let safe = if a.array().data.contains(&0.) && b.array().data.contains(&0.) {
+                let mut mask = a.array().map(|x| f64::from(x == 0.))?;
+                let zeros = b.array().map(|x| f64::from(x == 0.))?;
+                mask = mask.binary(&zeros, &Op::Mul)?;
+                a.add(&a.tape.literal(mask)?)?
+            } else {
+                a.clone()
+            };
+            g.mul(b)?.mul(&safe.binary(&exp, Op::Pow)?)
         }
         _ => Err("missing pointwise derivative".into()),
     }
@@ -84,6 +91,31 @@ fn edge(y: &Var, rule: &Rule, index: usize, g: &Var, mode: Mode) -> Result<Var> 
         }
         Rule::Unary(x, f) => g.mul(&unary_partial(&get(*x), y, *f)?),
         Rule::Binary(a, b, op) => pointwise(y, op, &get(*a), &get(*b), index == 1, g),
+        Rule::Stack(rows) => {
+            let parent = get(rows[index]);
+            let n = parent.layout().len();
+            let ids = (index * n..(index + 1) * n).collect::<Vec<_>>().into();
+            if reverse {
+                g.route(parent.layout(), ids, false)
+            } else {
+                g.route(y.layout(), ids, true)
+            }
+        }
+        Rule::Solve(id, _, cutoff) => {
+            let a = get(*id);
+            if reverse {
+                let lambda = a.t()?.solve(g, *cutoff)?;
+                if index == 1 {
+                    Ok(lambda)
+                } else {
+                    lambda.product(&y.t()?)?.unary(Unary::Neg)
+                }
+            } else if index == 1 {
+                a.solve(g, *cutoff)
+            } else {
+                a.solve(&g.product(y)?, *cutoff)?.unary(Unary::Neg)
+            }
+        }
         Rule::Matmul(a, b) => {
             let (a, b) = (get(*a), get(*b));
             match (reverse, index) {
@@ -106,7 +138,9 @@ impl Tape {
         seeds: &[Var],
         mode: Mode,
     ) -> Result<Vec<Var>> {
-        let n = self.len();
+        // Later nodes can be seeds or other rows of a Jacobian.
+        // Traverse only the graph that could contribute to these roots.
+        let n = x.iter().chain(y).map(|v| v.id + 1).max().unwrap_or(0);
         let mut input = vec![false; n];
         let mut needed = vec![false; n];
         for v in x {

@@ -44,21 +44,21 @@ pub(super) enum Rule {
     Unary(usize, Unary),
     Binary(usize, usize, Op),
     Matmul(usize, usize),
+    Stack(Rc<[usize]>),
+    Solve(usize, usize, Option<f64>),
 }
 impl Rule {
     pub fn parents(&self) -> Vec<usize> {
         match *self {
             Self::Leaf => vec![],
             Self::Alias(a) | Self::Unary(a, _) | Self::Route { parent: a, .. } => vec![a],
-            Self::Binary(a, b, _) | Self::Matmul(a, b) => vec![a, b],
+            Self::Stack(ref ids) => ids.to_vec(),
+            Self::Binary(a, b, _) | Self::Matmul(a, b) | Self::Solve(a, b, _) => vec![a, b],
         }
     }
 }
 
 impl Tape {
-    pub fn len(&self) -> usize {
-        self.0.borrow().nodes.len()
-    }
     pub fn get(&self, id: usize) -> Var {
         Var {
             tape: self.clone(),
@@ -71,7 +71,7 @@ impl Tape {
     fn push(&self, x: Array, rule: Rule) -> Result<Var> {
         let mut t = self.0.borrow_mut();
         let extra = match &rule {
-            Rule::Route { ids, .. } => ids.len(),
+            Rule::Route { ids, .. } | Rule::Stack(ids) => ids.len(),
             _ => 0,
         };
         if t.nodes.len() >= 65_536 || t.cells + x.data.len() + extra > 1 << 24 {
@@ -233,6 +233,56 @@ impl Var {
         full.shape[r] = right.layout().shape[r];
         full.axes[r] = right.layout().axes[r].clone();
         left.matmul(&right, full)?.reshape(plan.output)
+    }
+    pub(super) fn stack(&self, outer: &Layout, rows: &[Self]) -> Result<Self> {
+        let l = self.layout();
+        let mut shape = outer.shape.clone();
+        shape.extend(&l.shape);
+        let mut axes = outer.axes.clone();
+        axes.extend(l.axes);
+        let out = Layout::new(shape, axes, l.p)?;
+        if rows.len() != outer.len() {
+            return Err("incomplete Jacobian block".into());
+        }
+        let mut values = Vec::with_capacity(out.len());
+        let mut parents = Vec::with_capacity(rows.len());
+        for row in rows {
+            values.extend_from_slice(&row.array().data);
+            parents.push(row.id);
+        }
+        self.tape
+            .push(Array::new(out, values)?, Rule::Stack(parents.into()))
+    }
+    /// Trace the well-conditioned equation A Y = B. Both sides use
+    /// matrices internally, even for a single right hand side.
+    pub(super) fn solve(&self, rhs: &Self, rcond: Option<f64>) -> Result<Self> {
+        let (a, mut b) = (self.layout(), rhs.layout());
+        if a.rank() != 2 || !matches!(b.rank(), 1 | 2) {
+            return Err("solve needs a matrix and one or more right-hand sides".into());
+        }
+        let vector = b.rank() == 1;
+        b.axes[0] = a.axes[0].clone();
+        let rhs = rhs.align(&b)?;
+        let rhs = if vector {
+            b.shape.push(1);
+            b.axes.push(None);
+            rhs.reshape(b)?
+        } else {
+            rhs
+        };
+        let solution =
+            super::super::linalg::factor("solve", self.array(), Some(&rhs.primal()?), rcond)?;
+        let y = self.tape.push(
+            Array::read(&solution, a.p)?,
+            Rule::Solve(self.id, rhs.id, rcond),
+        )?;
+        if !vector {
+            return Ok(y);
+        }
+        let mut out = y.layout();
+        out.shape.pop();
+        out.axes.pop();
+        y.reshape(out)
     }
     pub(super) fn matmul(&self, b: &Self, out: Layout) -> Result<Self> {
         let x = array::multiply(&self.array(), &b.array(), out)?;

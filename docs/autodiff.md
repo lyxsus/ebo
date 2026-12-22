@@ -76,3 +76,5 @@ The comparison uses PyTorch on CPU. It checks two precisions, direction
 and pullback, the scalarized loss and gradient, the adjoint identity,
 and centered directional differences in Float64. This is bounded numerical
 agreement. It does not certify arbitrary rewrites.
+
+For derivatives of derivatives and differentiable linear solves, see [M28](higher.md).

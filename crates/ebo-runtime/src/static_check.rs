@@ -531,6 +531,7 @@ impl Checker<'_> {
                         .children()
                         .nth(2)
                         .map_or(UNKNOWN, |x| self.kind(m, &x, args)),
+                    "jacobian" | "hessian" if n.children().count() == 2 => "Function",
                     "gradient" => "Function",
                     "checkTraining" => "TrainingCheck",
                     "exp" | "log" | "relu" | "sigmoid" | "tanh" | "erf" => {

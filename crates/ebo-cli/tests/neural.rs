@@ -104,8 +104,6 @@ fn derivative_and_route_checks_apply_to_new_programs() {
         ("v=exp(1000).", "nonfinite"),
         ("v=log(0).", "positive argument"),
         ("v=gradient(x=>max(x,0))(0).", "tie"),
-        ("v=gradient(gradient(x=>x))(1).", "unsupported inputs"),
-        ("v=gradient(x=>gradient(y=>x*y)(1))(1).", "nested gradients"),
         ("v=gather([1],[1]).", "out of bounds"),
         (
             "v=gather([[scatterAdd([],[],size:1025)]],scatterAdd([],[],size:1025)).",

@@ -205,7 +205,7 @@ impl Engine<'_> {
                 0,
             ),
             Value::Partial(p) => (p.frame.clone(), p.binding, p.group),
-            Value::Unary(_) | Value::Lambda(_) | Value::Gradient(_) => {
+            Value::Unary(_) | Value::Lambda(_) | Value::Gradient(_) | Value::Jacobian(_) => {
                 self.signature(env, node, args, 1, &[])?;
                 let x = match ready {
                     Some(mut xs) => xs.pop().unwrap(),

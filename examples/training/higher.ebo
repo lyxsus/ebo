@@ -1,0 +1,11 @@
+# A vanishing adapter has a nonzero learning signal.
+loss(p) = (6 + 3 * p[0] * p[1]) ^ 2 / 2.
+p0 = Float64[1, 0].
+g = gradient(loss).
+H = hessian(loss).
+d = Float64[2, 3].
+step(rate, p) = p - rate * g(p).
+after(rate) = loss(step(rate, p0)).
+sensitivity = gradient(after)(0).
+action = hvp(loss, p0, d).
+test = [loss(p0), toList(g(p0)), toList(H(p0)), toList(action), sensitivity].

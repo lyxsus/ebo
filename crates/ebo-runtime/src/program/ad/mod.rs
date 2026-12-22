@@ -18,7 +18,8 @@ use propagate::Mode;
 pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "gradient" if n == 2 => (2, &[]),
-        "jvp" | "vjp" => (3, &[]),
+        "jvp" | "vjp" | "hvp" => (3, &[]),
+        "jacobian" | "hessian" => (if n == 2 { 2 } else { 1 }, &[]),
         "valueAndGrad" => (2, &[]),
         "tanh" | "erf" | "sigmoid" | "relu" => (1, &[]),
         _ => return None,
@@ -143,7 +144,55 @@ struct Trace {
 }
 
 impl Trace {
+    /// Each output leaf contains an input tree. One sweep constructs one
+    /// row of all its blocks without re-evaluating the user function.
+    fn jacobian(&self, tracked: bool) -> Result<Value> {
+        fn tree(t: &Tree, leaves: &[Value]) -> Value {
+            match t {
+                Tree::Leaf(i) => leaves[*i].clone(),
+                Tree::List(list) => Value::List(list.iter().map(|t| tree(t, leaves)).collect()),
+            }
+        }
+        let m: usize = self.ys.iter().map(|x| x.layout().len()).sum();
+        let n: usize = self.xs.iter().map(|x| x.layout().len()).sum();
+        if m > 1024
+            || m.saturating_mul(n) > super::neural::LIMIT
+            || self.ys.len().saturating_mul(self.xs.len()) > 4096
+        {
+            return Err("Jacobian materialization budget exceeded. Use jvp, vjp or hvp".into());
+        }
+        let mut blocks = Vec::new();
+        for y in &self.ys {
+            let l = y.layout();
+            let mut rows = vec![vec![]; self.xs.len()];
+            for i in 0..l.len() {
+                let mut basis = vec![0.; l.len()];
+                basis[i] = 1.;
+                let seed = self.tape.literal(array::Array::new(l.clone(), basis)?)?;
+                let d = self.tape.propagate(
+                    &self.xs,
+                    std::slice::from_ref(y),
+                    &[seed],
+                    Mode::Reverse,
+                )?;
+                for (block, row) in rows.iter_mut().zip(d) {
+                    block.push(row);
+                }
+            }
+            let vars = self
+                .xs
+                .iter()
+                .zip(rows)
+                .map(|(x, rows)| x.stack(&l, &rows))
+                .collect::<Result<Vec<_>>>()?;
+            blocks.push(self.input.build(&vars, tracked)?);
+        }
+        Ok(tree(&self.output, &blocks))
+    }
     fn derivative(&self, name: &str, seed: Option<&Value>, tracked: bool) -> Result<Value> {
+        if name == "jacobian" {
+            return self.jacobian(tracked);
+        }
         let (out, mode, sources, targets) = if name == "jvp" {
             (&self.output, Mode::Forward, &self.input, &self.xs)
         } else {
@@ -183,13 +232,14 @@ impl Engine<'_> {
         seed: Option<&Value>,
     ) -> ebo_modules::Result<Value> {
         let fault = |this: &Self, msg: String| this.error(env, node, "N003", msg);
-        if self.differentiating || self.tape.is_some() {
+        if self.differentiating {
             return Err(fault(
                 self,
-                "nested gradients are outside first-order execution".into(),
+                "checkTraining has a separate scalar probe and cannot nest derivatives".into(),
             ));
         }
-        let tape = Tape::default();
+        let outer = self.tape.clone();
+        let tape = outer.clone().unwrap_or_default();
         let mut xs = vec![];
         let input =
             Tree::read(&tape, x, &mut xs, true, Precision::Float64).map_err(|e| fault(self, e))?;
@@ -202,7 +252,7 @@ impl Engine<'_> {
         let arg = input.build(&xs, true).map_err(|e| fault(self, e))?;
         self.tape = Some(tape.clone());
         let y = self.applied(env, node, f, arg);
-        self.tape = None;
+        self.tape = outer;
         let mut ys = vec![];
         let output =
             Tree::read(&tape, &y?, &mut ys, false, xs[0].layout().p).map_err(|e| fault(self, e))?;
@@ -214,7 +264,7 @@ impl Engine<'_> {
             tape,
         };
         trace
-            .derivative(name, seed, false)
+            .derivative(name, seed, self.tape.is_some())
             .map_err(|e| fault(self, e))
     }
     pub(super) fn ad_builtin(
@@ -229,9 +279,37 @@ impl Engine<'_> {
             .iter()
             .map(|x| self.eval(env, x))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if matches!(name, "jacobian" | "hessian" | "hvp") {
+            let mut f = xs[0].clone();
+            if !super::neural::callable(&f) {
+                return Err(self.error(env, node, "N003", "expected a differentiable function"));
+            }
+            if name != "jacobian" {
+                f = Value::Gradient(std::rc::Rc::new(f));
+            }
+            if xs.len() == 1 {
+                return Ok(Value::Jacobian(std::rc::Rc::new(f)));
+            }
+            let mode = if name == "hvp" { "jvp" } else { "jacobian" };
+            return self.differentiate_array(env, node, mode, &f, &xs[1], xs.get(2));
+        }
         if matches!(name, "jvp" | "vjp" | "gradient" | "valueAndGrad") {
             return self.differentiate_array(env, node, name, &xs[0], &xs[1], xs.get(2));
         }
         apply(name, &xs).map_err(|e| self.error(env, node, "N003", e))
     }
+}
+
+pub(super) fn solve(xs: &[Value], threshold: Option<&Value>) -> Result<Value> {
+    let (t, p) = operands(xs)?;
+    let cutoff = threshold
+        .map(|v| {
+            super::tensor::cast(v, Precision::Float64)
+                .map(|x| x.value())
+                .map_err(|e| e.message)
+        })
+        .transpose()?;
+    Ok(Value::Tracked(
+        t.read(&xs[0], p)?.solve(&t.read(&xs[1], p)?, cutoff)?,
+    ))
 }

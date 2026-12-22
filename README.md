@@ -52,6 +52,7 @@ semicolons separate properties and a period ends the statement.
 - [M25 · Deterministic relations and keyed tensors](docs/order.md) · Canonical enumeration, stable keys, reproducible streams and numerical reductions
 - [M26 · Numerical linear algebra](docs/numerical.md) · Precision-aware arrays, decompositions, rank and numerical solvers
 - [M27 · Forward and reverse differentiation](docs/autodiff.md) · Compute gradients, tangents and cotangents on dense or keyed tensors and parameter lists.
+- [M28 · Higher-order differentiation](docs/higher.md) · Nest derivatives, solve differentiable systems and differentiate through optimization.
 
 ## Try Ebo
 
