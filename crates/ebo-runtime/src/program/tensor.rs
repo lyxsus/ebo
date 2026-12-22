@@ -250,7 +250,27 @@ impl Engine<'_> {
         for (key, v) in &args.named {
             opts.insert(key.as_str(), self.eval(env, v)?);
         }
-        evaluate(name, &pos, &opts).map_err(|e| self.fault(env, node, e))
+        let result = evaluate(name, &pos, &opts).map_err(|e| self.fault(env, node, e))?;
+        if name == "contract"
+            && !matches!(opts.get("optimize"), Some(Value::Bool(false)))
+            && let [Value::Tensor(left), Value::Tensor(right), _] = pos.as_slice()
+            && let Value::Tensor(expected) = &result
+            && expected.algebra() != Algebra::Provenance
+            && let Some(kernel) = self.vm.as_mut().and_then(|vm| vm.kernel.as_mut())
+        {
+            let computed =
+                kernel(left, right, expected).map_err(|e| self.error(env, node, "M008", e))?;
+            if !computed.equivalent(expected) {
+                return Err(self.error(
+                    env,
+                    node,
+                    "M008",
+                    "device result disagrees with reference",
+                ));
+            }
+            return Ok(tensor(computed));
+        }
+        Ok(result)
     }
 }
 

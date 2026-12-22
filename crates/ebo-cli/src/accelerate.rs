@@ -274,3 +274,79 @@ pub fn checked_counts(target: &str, a: &[u32], b: &[u32], k: usize) -> Result<Ve
     }
     Ok(values)
 }
+
+pub fn compute(args: Vec<String>) -> Result<bool> {
+    use std::{cell::Cell, rc::Rc};
+    let [file, f, input, device] = args.as_slice() else {
+        return Err("compute FILE FUNCTION JSON_ARGS DEVICE".into());
+    };
+    let p = link(file)?;
+    let args: Vec<serde_json::Value> = serde_json::from_str(input).map_err(err)?;
+    let args = args
+        .into_iter()
+        .map(crate::app::decode)
+        .collect::<Result<Vec<_>>>()?;
+    let mut vm = ebo_runtime::program::vm::Prepared::new(&p);
+    let target = device.clone();
+    let count = Rc::new(Cell::new(0usize));
+    let runs = count.clone();
+    let mut session = ebo_runtime::tensor::DeviceSession::default();
+    vm.install_contract(Box::new(move |a, b, expected| {
+        let (m, k) = a.dimensions();
+        let n = b.dimensions().1;
+        if a.columns() != Some(b.rows())
+            || b.columns().is_none()
+            || [m, k, n].contains(&0)
+            || m.saturating_mul(k).saturating_mul(n) > 1 << 24
+            || [m * k, k * n, m * n].iter().any(|&v| v > 1 << 20)
+            || a.entries()
+                .values()
+                .chain(b.entries().values())
+                .any(|&x| x != 1)
+        {
+            return Err("expected aligned binary matrices within device budget".into());
+        }
+        let left = dense(a);
+        let right = dense(b);
+        let data = if target == "metal" {
+            session.metal_counts(&left, &right, k)?
+        } else {
+            checked_counts(&target, &left, &right, k)?
+        };
+        if data.len() != m * n {
+            return Err("invalid device result shape".into());
+        }
+        runs.set(runs.get() + 1);
+        let alg = expected.algebra();
+        let cells = data
+            .into_iter()
+            .enumerate()
+            .filter(|(_, v)| *v != 0)
+            .map(|(i, v)| {
+                (
+                    (i / n, i % n),
+                    if alg == Algebra::Boolean {
+                        1
+                    } else {
+                        u64::from(v)
+                    },
+                )
+            });
+        Relation::new(
+            expected.rows().clone(),
+            expected.columns().cloned(),
+            alg,
+            cells,
+        )
+        .map_err(|e| e.message)
+    }));
+    let (value, blocks) = vm.call(f, args).map_err(err)?;
+    if count.get() == 0 {
+        return Err("no eligible contractions ran".into());
+    }
+    println!(
+        "{}",
+        json!({"value":crate::app::encode(value)?,"device":device,"contractions":count.get(),"blocks":blocks})
+    );
+    Ok(true)
+}

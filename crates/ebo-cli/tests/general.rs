@@ -424,3 +424,22 @@ fn revision_code() {
         [0, 10, 0]
     );
 }
+#[test]
+fn embedded_contractions() {
+    let p = "integration/general/dispatch.ebo";
+    let result = run(&["compute", p, "totals", "[true]", "cpu"], true);
+    let j: serde_json::Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(j["contractions"], 2);
+    assert_eq!(j["value"], serde_json::json!({"items":[3,1],"kinds":[2,1]}));
+    run(&["compute", p, "totals", "[true]", "missing"], false);
+    run(
+        &[
+            "compute",
+            "integration/general/algorithms.ebo",
+            "even",
+            "[2]",
+            "cpu",
+        ],
+        false,
+    );
+}

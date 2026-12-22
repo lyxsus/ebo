@@ -33,8 +33,12 @@ impl Code {
     }
 }
 pub type Observer = Box<dyn FnMut(&serde_json::Value) -> bool>;
+use crate::tensor::Relation;
+pub type ContractKernel =
+    Box<dyn FnMut(&Relation, &Relation, &Relation) -> std::result::Result<Relation, String>>;
 #[derive(Default)]
 pub(super) struct Vm {
+    pub(super) kernel: Option<ContractKernel>,
     cache: HashMap<(ModuleId, TextRange), Rc<Vec<Code>>>,
     counts: BTreeMap<&'static str, usize>,
     peak: usize,
@@ -245,6 +249,9 @@ impl<'a> Prepared<'a> {
             vm: Vm::default(),
         }
     }
+    pub fn install_contract(&mut self, kernel: ContractKernel) {
+        self.vm.kernel = Some(kernel);
+    }
     pub fn call(&mut self, name: &str, values: Vec<Value>) -> Result<(Value, usize)> {
         let mut deny = |_: &str, _: &str| Err("bytecode cannot read graphs".into());
         let mut engine = Engine::new(self.program, &mut deny);
@@ -252,6 +259,7 @@ impl<'a> Prepared<'a> {
         let before = self.vm.cache.len();
         engine.vm = Some(Vm {
             cache: std::mem::take(&mut self.vm.cache),
+            kernel: self.vm.kernel.take(),
             ..Vm::default()
         });
         let value = engine.skill_call(name, values);

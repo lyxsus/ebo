@@ -81,6 +81,7 @@ fn run() -> Result<bool, String> {
         ebo_runtime::program::set_tensor_cells(n)?;
     }
     match command.as_str() {
+        "compute" => return accelerate::compute(args.collect()),
         "dataset" => return application::run(args.collect()),
         "db" => return db::run(args.collect()),
         "sparql" => return sparql::run(args.collect()),

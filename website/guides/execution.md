@@ -273,3 +273,9 @@ This finite replay uses standalone modules and fresh evaluation. For live mainte
 ## Reuse bytecode across snapshots
 
 Run `ebo dataset replay stock.db 1 head integration/general/reservations.ebo forecast`. Each line reports the revision, result and number of newly compiled blocks. Ebo retains instructions for this linked program and creates a fresh evaluation context per revision. It checks every portable result against independent execution through the ordinary evaluator before printing. A previously unseen branch may need new blocks. Built-ins still share their Rust implementations across both paths.
+
+## Compose accelerated joins inside a function
+
+`ebo compute integration/general/dispatch.ebo totals '[true]' metal` runs two ordinary `contract` expressions. The first sums item occurrences by depot. The second tests membership before summing distinct kinds. Expect `[3,1]` items and `[2,1]` kinds. Try `cpu`, `xla-cpu`, `cuda` or `tpu` with the corresponding runtime installed. XLA targets require the JAX bridge described in the accelerator guide.
+
+The host supplies the device at invocation. It checks aligned binary matrices, compares each device result against the keyed CPU relation, then passes the checked cells to subsequent Ebo expressions. Scope is Natural and Boolean matrix products with at most 2²⁰ cells per matrix and 2²⁴ products. Provenance and explicit reference operations stay on CPU. At least one eligible contraction must execute. Metal shares a buffer session within a call. XLA starts a process per product.
