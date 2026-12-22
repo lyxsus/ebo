@@ -164,3 +164,32 @@ fn keyed_join() {
 fn metal_join() {
     matrix("metal")
 }
+
+#[test]
+fn portable_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("board.json");
+    let file = path.to_str().unwrap();
+    let entry = "integration/board/main.ebo";
+    let rdf = run(&["doc", entry, "--rdf"], true);
+    let api = ebo_data::Dataset::parse(&rdf).unwrap();
+    assert!(api.triple_count() > 12 && rdf.contains("workload") && !rdf.contains("\"contains\""));
+    run(&["release", "integration/board", file], true);
+    let expected = run(&["apply", entry, "workload", r#"[["R1"]]"#], true);
+    assert_eq!(
+        run(&["invoke", file, "workload", r#"[["R1"]]"#], true),
+        expected
+    );
+    let content = std::fs::read_to_string(file).unwrap();
+    assert!(content.contains("Review changes"));
+    std::fs::write(file, content.replace("Review changes", "Altered")).unwrap();
+    assert!(run(&["invoke", file, "cards", "[]"], false).contains("integrity"));
+    let d = dir.path().join("journal");
+    let s = d.to_str().unwrap();
+    let blocked = r#"{"id":"ship","base":0,"event":{"actor":"bo","id":"S1"}}"#;
+    assert!(run(&["state", entry, s, blocked], false).contains("prerequisite"));
+    let req = r#"{"id":"review","base":0,"event":{"actor":"ada","id":"R1"}}"#;
+    let first = run(&["state", entry, s, req], true);
+    assert_eq!(run(&["state", entry, s, req], true), first);
+    assert!(run(&["state", entry, s, blocked], false).contains("stale"));
+}

@@ -21,6 +21,12 @@ See [runnable applications](integration/general/README.md). These entries descri
 | M40 | Register plans, branch and closure bytecode, evaluator parity, traces and slot allocation metrics | Specialized kernels still delegate and native heap allocations are outside the counters |
 | M41 | Durable transactions across named stores, subscriptions, loopback service and versioned C ABI | Cross-directory coordination and remote subscriptions |
 | M42 | Starter, portable bundles, REPL, benchmarks, list shrinking, VM coverage and debugger, rename preparation and native installers | Native kernel debugging and automatic platform release publication |
+| M43 | [Directory](examples/scopes/directory.ebo), grouped and indexed answer records, scalar keys, reversible default-graph snapshots | Persistent map values, general comprehension syntax and compact patches |
+| M44 | [Funds](integration/platform/m44.ebo), leading positional type inference for scalars and products, repeated argument checks | General polymorphic inference, first-class refinement proofs and recursive sum declarations |
+| M45 | [Active tasks](examples/scopes/active.ebo), graph-valued counts and inspectable membership and witness changes | Automatic incremental evaluation of arbitrary expressions and device-resident deltas |
+| M46 | [Feed](integration/platform/m46.ebo), typed GET, clock and process replies with explicit grants and offline fixtures | General effect signatures, recorded histories, resource proofs and interruptible native calls |
+| M47 | [Keyed contraction](integration/platform/m47.ebo), native Metal, optional JAX XLA CPU, CUDA and TPU dispatch with StableHLO export | General VM lowering, WebGPU, device residency and cross-backend benchmarks. CUDA and TPU require hardware validation. |
+| M48 | [Launch board](integration/board/README.md), project test discovery, RDF interface generation and checked portable releases | Native/WASM release targets, registry publication, broader IDE tooling and authenticated multiuser sync |
 
 ## Where we are
 

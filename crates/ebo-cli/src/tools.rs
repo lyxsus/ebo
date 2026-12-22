@@ -31,7 +31,7 @@ fn create(path: &str) -> Result<bool> {
     println!("Created {}", d.display());
     Ok(true)
 }
-fn suite(path: &str, coverage: bool) -> Result<bool> {
+pub(super) fn suite(path: &str, coverage: bool) -> Result<bool> {
     let p = link(path)?;
     let hits = Hits::default();
     let mut passed = 0;
@@ -161,7 +161,8 @@ pub fn run(command: &str, args: Vec<String>) -> Result<bool> {
     match (command, args.as_slice()) {
         ("std", [path]) => install_std(Path::new(path)),
         ("new", [path]) => create(path),
-        ("test", []) => suite("main.ebo", false),
+        ("test", []) => crate::project::tests(Path::new(".")),
+        ("test", [dir]) if Path::new(dir).is_dir() => crate::project::tests(Path::new(dir)),
         ("test", [path]) => suite(path, false),
         ("coverage", [path]) => suite(path, true),
         ("debug", [path, f, args]) => debug(path, f, args),

@@ -99,3 +99,28 @@ Run `ebo session start confirm.ebo result shop first.json` to capture the first 
 ## Build something larger
 
 For multiple files, start with a [project prelude](playground.html#scopes/main.ebo) or [declare a package](packages.html). [Atlas](https://github.com/lyxsus/ebo/tree/main/integration/atlas) combines a reviewer policy, training, model reload, evidence and interactive cards in a local application.
+
+## Run a launch board
+
+Open [the single-file board](playground.html#scopes/board.ebo). Ada owns a three-point review and two points of writing. Bo owns a five-point release. Set `completed` to `[]` for ten points or `["R1"]` for seven. Try `update([], (actor: "bo", id: "S1"))` to see why shipping requires review.
+
+The [native board](https://github.com/lyxsus/ebo/tree/main/integration/board) splits assertions, code and tests into separate files. Start from the repository root with a fresh output path.
+
+```sh
+ebo fetch --offline --locked integration/board/main.ebo
+ebo test integration/board
+ebo doc integration/board/main.ebo --rdf
+ebo release integration/board board.json
+ebo invoke board.json workload '[["R1"]]'
+```
+
+`test DIR` discovers suites in `main.ebo` and immediate `tests/*.ebo` files. `release` runs those checks and writes the linked Ebo source bundle, its digest and an RDF interface graph. `invoke` checks the digest and regenerates the interface before executing. Keep the file private if it includes private source or RDF. The digest detects accidental changes. Verify the publisher independently.
+
+### Replay a local change
+
+```sh
+ebo state integration/board/main.ebo journal '{"id":"review","base":0,"event":{"actor":"ada","id":"R1"}}'
+ebo subscribe journal 0
+```
+
+Repeat the first command to replay its receipt. Change the request ID while keeping base zero to trigger a stale revision. The local host trusts the supplied actor string. Use this example with trusted callers only.

@@ -1,0 +1,7 @@
+...std::prelude.
+board = src::"../main.ebo".
+pub test_owner() = board::update([], (actor: "bo", id: "R1"))::tag == "Err".
+pub test_close() = board::update([], (actor: "ada", id: "R1"))::tag == "Ok".
+pub test_blocked() = board::update([], (actor: "bo", id: "S1"))::value == "unfinished prerequisite".
+pub test_release() = board::update(["R1"], (actor: "bo", id: "S1"))::tag == "Ok".
+pub test_remaining() = board::workload(["R1"])[0]::points == 2.

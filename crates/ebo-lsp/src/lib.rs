@@ -139,6 +139,7 @@ impl Session {
             return Response::new_ok(req.id, Value::Null);
         }
         let uri = match req.method.as_str() {
+            "textDocument/inlayHint" => return self.hints(req),
             "textDocument/hover" | "textDocument/codeAction" => return self.meaning(req),
             "textDocument/definition"
             | "textDocument/references"
@@ -220,6 +221,7 @@ fn serve(connection: &Connection) -> Result<()> {
         "documentSymbolProvider":true,
         "documentFormattingProvider":true,
         "hoverProvider":true,
+        "inlayHintProvider":true,
         "codeActionProvider":true,
         "definitionProvider":true,
         "referencesProvider":true,
@@ -301,6 +303,52 @@ pub fn stdio() -> Result<()> {
     drop(connection);
     threads.join()?;
     Ok(())
+}
+
+impl Session {
+    fn hints(&self, req: Request) -> Response {
+        let Ok(params) = from_value::<lsp_types::InlayHintParams>(req.params) else {
+            return Response::new_err(
+                req.id,
+                ErrorCode::InvalidParams as i32,
+                "expected document and range".into(),
+            );
+        };
+        let uri = params.text_document.uri;
+        let mut out = Vec::new();
+        if let Some(doc) = self.open.get(&uri) {
+            let file = doc.analysis(&uri);
+            if let Ok(p) = self.linked(ebo_modules::Source::new(uri.as_str(), file.source()), false)
+            {
+                let analysis = ebo_runtime::static_check::analyze(&p);
+                let inside = |pos: Position| params.range.start <= pos && pos < params.range.end;
+                for (id, sort) in analysis.bindings {
+                    let b = p.binding(id);
+                    if b.owner != 0
+                        || sort == "?"
+                        || b.annotation().is_some()
+                        || b.kind != ebo_modules::KindOfBinding::Value
+                    {
+                        continue;
+                    }
+                    let pos = range(file, b.name.text_range()).end;
+                    if inside(pos) {
+                        out.push(json!({"position":pos,"label":format!(": {sort}"),"kind":1}))
+                    }
+                }
+                for call in analysis.host_calls {
+                    if call.site.module != 0 {
+                        continue;
+                    }
+                    let pos = range(file, call.site.range).end;
+                    if inside(pos) {
+                        out.push(json!({"position":pos,"label":format!(" ! {}",call.operation),"tooltip":call.requirement()}))
+                    }
+                }
+            }
+        }
+        Response::new_ok(req.id, out)
+    }
 }
 
 #[cfg(test)]

@@ -1337,3 +1337,10 @@ Group by the owner and keep distinct tasks.
 Two tasks remain after the first edit.
 Remove the other tag too to keep one task.
 > t1 tag urgent. ~~ t1 { tag urgent, review }. ~~ 1
+
+## scopes/board Track remaining work
+How many points remain after Ada finishes the review?
+Load the task graph, validate each card and sum remaining points by owner.
+The three-point review is complete, leaving seven points.
+Mark the notes complete too to leave five points.
+> completed = ["R1"]. ~~ completed = ["R1", "D1"]. ~~ 5

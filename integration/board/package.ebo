@@ -1,0 +1,2 @@
+:: = <ebo:project/>.
+project: Package { name "board"; version "1.0.0"; edition "2027"; entry "main.ebo" }.

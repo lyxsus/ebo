@@ -47,7 +47,7 @@ impl Bundle {
         .map_err(err)
     }
 }
-fn build(path: &str, out: &str) -> Result<bool> {
+pub(super) fn build(path: &str, out: &str, release: bool) -> Result<bool> {
     let (host, entry) =
         crate::host::Host::open(path, &fs::read_to_string(path).map_err(err)?, false)?;
     let base = Path::new(&entry.location)
@@ -91,7 +91,7 @@ fn build(path: &str, out: &str) -> Result<bool> {
         Ok(s)
     })
     .map_err(err)?;
-    b.link()?;
+    let linked = b.link()?;
     let output = Path::new(out);
     let mut tmp = tempfile::NamedTempFile::new_in(
         output
@@ -100,17 +100,44 @@ fn build(path: &str, out: &str) -> Result<bool> {
             .unwrap_or(Path::new(".")),
     )
     .map_err(err)?;
-    serde_json::to_writer(&mut tmp, &b).map_err(err)?;
+    let units = b.units.len();
+    if release {
+        let digest = ebo_modules::content_id(&serde_json::to_vec(&b).map_err(err)?);
+        let api = crate::project::docs(&linked)?;
+        serde_json::to_writer(
+            &mut tmp,
+            &Release {
+                bundle: b,
+                sha256: digest,
+                api,
+            },
+        )
+        .map_err(err)?;
+    } else {
+        serde_json::to_writer(&mut tmp, &b).map_err(err)?;
+    }
     tmp.persist_noclobber(output).map_err(err)?;
-    println!("Bundled {} sources", b.units.len());
+    println!("Bundled {} sources", units);
     Ok(true)
 }
 pub fn run(args: Vec<String>, build_mode: bool) -> Result<bool> {
     match args.as_slice() {
-        [path, out] if build_mode => build(path, out),
+        [path, out] if build_mode => build(path, out, false),
         [path, f, json] if !build_mode => {
-            let b: Bundle =
+            let artifact: Artifact =
                 serde_json::from_reader(fs::File::open(path).map_err(err)?).map_err(err)?;
+            let b = match artifact {
+                Artifact::Source(b) => b,
+                Artifact::Release(r) => {
+                    if ebo_modules::content_id(&serde_json::to_vec(&r.bundle).map_err(err)?)
+                        != r.sha256
+                        || crate::project::docs(&r.bundle.link()?)? != r.api
+                    {
+                        return Err("release integrity mismatch".into());
+                    }
+                    r.bundle
+                }
+            };
             println!(
                 "{}",
                 call(&b.link()?, f, serde_json::from_str(json).map_err(err)?)?
@@ -119,4 +146,18 @@ pub fn run(args: Vec<String>, build_mode: bool) -> Result<bool> {
         }
         _ => Err("expected build FILE OUTPUT or invoke BUNDLE FUNCTION JSON_ARRAY".into()),
     }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    bundle: Bundle,
+    sha256: String,
+    api: String,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Artifact {
+    Release(Release),
+    Source(Bundle),
 }

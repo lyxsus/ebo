@@ -102,6 +102,9 @@ Put these files next to one another and run `ebo run --checked --select result c
 - [LoRA and quantized training](training/adapters.ebo) compares a checkpointed Int4 adapter with a floating shadow trained through a quantizer.
 - [Packed affine weights](training/affine.ebo) walks through group-64 nibble order, a pullback and a low-rank update.
 - [CSV prices](scopes/logs.ebo) totals integer prices.
+- [Directory](scopes/directory.ebo) groups answer records and reverses a graph edit.
+- [Active tasks](scopes/active.ebo) maintains counts across evidence changes.
+- [Launch board](scopes/board.ebo) totals open work for each owner.
 - [Closed variants](scopes/variants.ebo) checks a payload and both handlers.
 - [Activation checkpointing](training/checkpoint.ebo) compares replayed and direct gradients and Hessian actions.
 - [Chunked training](training/batched.ebo) computes a gradient, Hessian action and one meta-gradient on uneven batches.

@@ -189,3 +189,7 @@ Coverage runs the suite through the expression VM. Look up `0:2` in `lineHits` t
 The debugger stops before the first instruction. Type `step` to execute one instruction, `stack` for operand kinds, `break 2` to stop on the next entry to line two in this module, `clear` to remove the breakpoint, `continue` to run or `quit` to abort. Continuing the example prints 3. Both commands use offline portable inputs.
 
 Editors can ask `textDocument/prepareRename` for the UTF-16 range of a unique binding before showing a rename field. Keep affected modules open so rename can include their references.
+
+## Inspect a package without executing it
+
+`ebo doc FILE --rdf` emits the public interface as an Ebo dataset. Each declaration includes the exported name, source signature, defining module digest and documentation. Use ordinary `ebo doc FILE` for Markdown. The language server also supports `textDocument/inlayHint`. It reports known types on unannotated top-level values and marks potential host calls in the requested UTF-16 range. These static hints use open documents and grant no authority.

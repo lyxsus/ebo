@@ -754,3 +754,21 @@ g = src::"people"::exact."#;
         assert_eq!(result(id).as_array().unwrap().len(), 1);
     }
 }
+
+#[test]
+fn inlay_types_are_range_scoped() {
+    let uri = "file:///hints.ebo";
+    let messages = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"ebo","text":"a = 7.\nb = true."}}}),
+        json!({"id":2,"method":"textDocument/inlayHint","params":{"textDocument":{"uri":uri},"range":{"start":{"line":0,"character":0},"end":{"line":1,"character":0}}}}),
+        json!({"id":3,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let reply = messages.iter().find(|r| r["id"] == 2).unwrap();
+    assert_eq!(
+        reply["result"],
+        json!([{"position":{"line":0,"character":1},"kind":1,"label":": Int"}])
+    );
+}

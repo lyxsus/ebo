@@ -1,0 +1,4 @@
+:: = <ebo:lock/>.
+lock: Lock { format "ebo-lock/1"; stdlib "ebo-std/1"; resolver "semver-highest-compatible/1"; root project }.
+project: Package { name "board"; version "1.0.0"; edition "2027"; entry "main.ebo"; source "workspace"; revision ""; manifest "0b49c4383be7c3ac88725c59f24d3fe8be756f52513e79f1a2954b0a7caaa929" }.
+link0: Link { origin "project/main.ebo"; request "src::tasks"; destination "project/tasks.ebo"; components "1" }.
