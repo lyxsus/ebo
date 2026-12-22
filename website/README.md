@@ -55,4 +55,4 @@ Run `node lsp-test.mjs` to check the compiled language server or `SWEEP=1 node b
 
 ## Publishing
 
-[The Pages workflow](../.github/workflows/pages.yml) builds both WASM modules, runs the site and language server tests, and deploys only `website/dist` to [Ebo on GitHub Pages](https://lyxsus.github.io/ebo/). It runs on pushes to main affecting the site or its inputs, or on manual dispatch. The ignored .publish directory belongs to the previous deployment.
+[The Pages workflow](../.github/workflows/pages.yml) builds both WASM modules, runs the site and language server tests, and deploys only `website/dist` to [Ebo on GitHub Pages](https://lyxsus.github.io/ebo/). It runs automatically only when a push to `main` changes `website/**`. Other changes, including runtime updates, ship with the next website push. To publish sooner, select **Run workflow** in [Ebo documentation](https://github.com/lyxsus/ebo/actions/workflows/pages.yml). The ignored .publish directory belongs to the previous deployment.
