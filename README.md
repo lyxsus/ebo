@@ -46,6 +46,10 @@ semicolons separate properties and a period ends the statement.
 
 [Representation discovery for finite tables](docs/packing.md) · Checked field projections, packed records and composed gathers
 
+## Numerical computing and training
+
+- [M24 · Resumable evaluation](docs/sessions.md) · Typed observations, immutable checkpoints and replay
+
 ## Try Ebo
 
 Use stable Rust from the repository root. The binary is called `ebo`.

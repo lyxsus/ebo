@@ -15,6 +15,7 @@ mod numeric;
 pub use neural::TrainingCheck;
 pub use numeric::{Dual, Unary};
 mod queries;
+pub mod session;
 mod tensor;
 mod transformer;
 pub use transformer::{KvCache, quantize_rows};
@@ -321,6 +322,7 @@ pub struct Engine<'p> {
     dense_plans: BTreeMap<String, usize>,
     dense_metal: bool,
     kv: Option<KvCache>,
+    observations: Option<session::Journal>,
     graph_inputs: HashMap<String, String>,
     graph_scope: usize,
     evidence: Evidence,
@@ -350,6 +352,7 @@ impl<'p> Engine<'p> {
             dense_plans: BTreeMap::new(),
             dense_metal: false,
             kv: None,
+            observations: None,
             graph_inputs: HashMap::new(),
             graph_scope: 0,
             evidence: Evidence::default(),

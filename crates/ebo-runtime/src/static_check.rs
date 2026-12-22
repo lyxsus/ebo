@@ -28,7 +28,9 @@ pub struct HostCall {
 }
 impl HostCall {
     pub fn requirement(&self) -> &'static str {
-        if self.backward {
+        if self.operation == "observe" {
+            "needs a session and an explicit grant for each channel"
+        } else if self.backward {
             "needs --model, the forward score axis and a matching --allow-backward grant"
         } else {
             "needs --model and a matching feature contract"
@@ -373,6 +375,13 @@ impl Checker<'_> {
                     return UNKNOWN;
                 }
                 match t.text() {
+                    "observe" => n.children().nth(2).map_or(UNKNOWN, |ty| {
+                        if self.dense_type(m, &ty, args).is_some() {
+                            "DenseTensor"
+                        } else {
+                            self.primitive(m, &ty, args).unwrap_or(UNKNOWN)
+                        }
+                    }),
                     "snapshot" | "materialize" | "remove" | "add" | "canonicalize" => "Snapshot",
                     "encode" => "Graph",
                     "sampleToken" | "argmax" | "length" => "Int",
@@ -885,7 +894,7 @@ impl Checker<'_> {
             name,
             "framePullback" | "graphPullback" | "trainFrame" | "trainGraph" | "continueTraining"
         );
-        if backward || matches!(name, "scoreFrame" | "scoreGraph" | "propose") {
+        if backward || matches!(name, "observe" | "scoreFrame" | "scoreGraph" | "propose") {
             self.report.host_calls.push(HostCall {
                 site: site(m, &n.first_child().unwrap()),
                 operation: name.into(),
@@ -912,6 +921,7 @@ impl Checker<'_> {
         }
         let view: &[Sort] = &["Graph", "Snapshot"];
         let requirements: &[&[Sort]] = match name {
+            "observe" => &[&["String"]],
             "rule" => &[&["List", "Pattern"], &["List"]],
             "theory" => &[&["List"]],
             "derive" => &[&["Snapshot"], &["Theory", "RulePlan"]],

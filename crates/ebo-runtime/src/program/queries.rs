@@ -138,6 +138,11 @@ impl Engine<'_> {
                 let source =
                     (self.read)(owner, &path).map_err(|s| self.error(env, node, "R003", s))?;
 
+                let module = self.module_of(env.instance);
+                if let Some(log) = &mut self.observations {
+                    log.record(module, path, source.text.as_bytes())
+                        .map_err(|s| self.error(env, node, "S002", s))?;
+                }
                 let data = Data::load(&source.location, source.text.as_bytes()).map_err(|s| {
                     self.error(env, node, "R003", format!("{} ({s})", source.location))
                 })?;

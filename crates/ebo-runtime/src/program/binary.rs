@@ -313,7 +313,7 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
 }
 
 impl Engine<'_> {
-    fn dtype_head(&self, env: &Env, node: &Node) -> Option<DType> {
+    pub(super) fn dtype_head(&self, env: &Env, node: &Node) -> Option<DType> {
         let head = node.first_child()?;
         if node.kind() != Kind::Index || head.kind() != Kind::Reference {
             return None;

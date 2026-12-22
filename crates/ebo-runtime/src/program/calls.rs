@@ -18,6 +18,9 @@ pub(crate) fn builtin_signature(
     positional: usize,
 ) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "observe" if positional == 1 => (1, &[]),
+        "observe" if positional == 3 => (3, &[]),
+        "observe" => (2, &[]),
         "instantiate" | "vocabulary" | "mergeExports" | "load" | "intersectAll" => (1, &[]),
         "checkTypes" if positional == 3 => (3, &[]),
         "max" if positional == 2 => (2, &[]),
@@ -303,6 +306,9 @@ impl Engine<'_> {
     }
 
     fn builtin(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+        if name == "observe" {
+            return self.observe(env, node, args);
+        }
         if super::transformer::signature(name, args.positional.len()).is_some() {
             return self.transformer(env, node, name, args);
         }

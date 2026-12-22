@@ -1,0 +1,5 @@
+# Resume twice. A shared observation binding issues one logical request.
+image: Float32[2] = observe("camera").
+prediction = image[0] + image[1].
+label: Int = observe("human", prediction).
+answer = [prediction, label, label].

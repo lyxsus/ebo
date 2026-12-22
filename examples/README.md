@@ -24,6 +24,9 @@ uv run --locked python -m unittest -v
 
 Each example stands alone except for explicit dependencies. Several use the same vocabulary with different facts. In particular, [data.ebo](data.ebo) gives Bo two employers to exercise validation, whereas the review fixture gives Bo just one.
 
+## Learning and numerical computing
+- [Resumable evaluation](training/session.ebo) asks for a tensor and a label in two separate requests.
+
 ## Binary values
 
 - [Dense tensors](binary/tensors.ebo) compares inline binary and literal values, including unaligned views and repeated gathers.
@@ -183,3 +186,4 @@ with ordinary Ebo queries.
 
 [GPT-2](transformers/gpt2.ebo) and [Qwen3](transformers/qwen3.ebo) use the
 [native CLI or Python runner](../docs/transformers.md) and local SafeTensors checkpoints. [Greedy decoding](transformers/greedy.ebo) includes a complete Ebo generation loop and needs no checkpoint.
+The KV cache examples cover [GPT-2](transformers/gpt2-cached.ebo) and [Qwen3](transformers/qwen3-cached.ebo). The packed projections use [INT8 GPT-2](transformers/gpt2-int8.ebo) and [INT8 Qwen3](transformers/qwen3-int8.ebo).
