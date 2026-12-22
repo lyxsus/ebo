@@ -432,3 +432,5 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 | M10 | When may projects share a runtime? | One independently reproduced operation with matching evidence |
 
 - M49 — Versioned RDF database. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m49.ebo).
+
+- M50 — Query a pinned RDF snapshot. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m50.ebo).

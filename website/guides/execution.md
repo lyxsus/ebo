@@ -110,3 +110,16 @@ ebo db show library.db 1
 ```
 
 A redb transaction stores the source bytes and updates four ordered indexes. Find takes an exact RDF term under `s`, `p`, `o` or `g` and streams current quads as JSON arrays. Use `DEFAULT` for the default graph. Show accepts a revision number or `head` and preserves comments and empty graphs. Blank labels are snapshot-local. Commit scans the current index and the new dataset, writing only changed entries. Historical queries reparse the source. Each process opens the database exclusively. Indexed keys have a 64 KiB limit.
+
+## Query a pinned RDF snapshot
+
+Use the library from the database example. The Ebo function returns SPARQL text. A `VALUES` clause deliberately produces two rows for one borrower. The engine keeps both.
+
+```sh
+ebo sparql query library.db 1 integration/platform/m50.ebo
+ebo sparql serve library.db 1 8080
+```
+
+In another terminal run `ebo sparql client http://127.0.0.1:8080/sparql integration/platform/m50.ebo`. The client uses SPARQL JSON for SELECT and ASK. The loopback server accepts GET query parameters and raw SPARQL POST, returning N-Triples for graph queries. It loads the chosen snapshot once and rejects updates. Use a trusted local environment. Query costs and response sizes can be large.
+
+Local `query` accepts a plain query file or an Ebo `query()` entry. Append an exact endpoint URL for each permitted SERVICE target. The server has no such grants. Federated requests can share query terms with the named endpoints. Oxigraph translates queries over an in-memory copy of the selected revision. Keep RDF term identity and result multiplicity separate when consuming rows.

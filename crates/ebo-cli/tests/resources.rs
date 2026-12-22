@@ -36,3 +36,75 @@ fn atomic_versions() {
     );
     assert!(run(&["db", "find", file, "s", "<urn:library:ada>"], true).is_empty());
 }
+
+#[test]
+fn sparql_bags() {
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("store");
+    let f = db.to_str().unwrap();
+    run(
+        &["db", "commit", f, "0", "integration/platform/m49.ebo"],
+        true,
+    );
+    let rows = run(
+        &["sparql", "query", f, "head", "integration/platform/m50.ebo"],
+        true,
+    );
+    assert_eq!(rows.matches("Transactions").count(), 2);
+    let q = d.path().join("query.rq");
+    let ask = |s: &str, ok| {
+        std::fs::write(&q, s).unwrap();
+        run(&["sparql", "query", f, "1", q.to_str().unwrap()], ok)
+    };
+    assert!(ask("ASK { GRAPH <urn:library:provenance> { ?a ?b ?c } }", true).contains("true"));
+    ask("DELETE WHERE {?s ?p ?o}", false);
+}
+#[test]
+#[ignore = "loopback endpoint"]
+fn federation() {
+    use std::io::{BufRead, BufReader};
+    let d = tempfile::tempdir().unwrap();
+    let db = d.path().join("store");
+    let f = db.to_str().unwrap();
+    run(
+        &["db", "commit", f, "0", "integration/platform/m49.ebo"],
+        true,
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .args(["sparql", "serve", f, "1", "0"])
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    struct Guard(std::process::Child);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let url = BufReader::new(child.stderr.take().unwrap())
+        .lines()
+        .next()
+        .unwrap()
+        .unwrap();
+    let _guard = Guard(child);
+    assert_eq!(
+        run(
+            &["sparql", "client", &url, "integration/platform/m50.ebo"],
+            true
+        )
+        .matches("Transactions")
+        .count(),
+        2
+    );
+    let q = d.path().join("join.rq");
+    std::fs::write(&q,format!("SELECT ?who ?name WHERE {{ ?who <urn:library:borrows> ?p . SERVICE <{url}> {{ ?p <urn:library:title> ?name }} }}")).unwrap();
+    run(&["sparql", "query", f, "1", q.to_str().unwrap()], false);
+    assert!(
+        run(
+            &["sparql", "query", f, "1", q.to_str().unwrap(), &url],
+            true
+        )
+        .contains("Transactions")
+    );
+}
