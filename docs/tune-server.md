@@ -139,8 +139,8 @@ wait
 
 Look at `worker`, `startMs` and `endMs` in the replies. The times share one
 clock that starts with the server. Overlapping intervals on different workers
-are requests that were in progress at the same time. On an M2 Pro with Metal,
-one round of four gave these times.
+are requests that were in progress at the same time. One round of four gave
+these times with Metal on an Apple M2 Pro.
 
 | Tune | Worker | Start | End |
 | --- | --- | --- | --- |
