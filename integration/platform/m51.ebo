@@ -1,0 +1,3 @@
+...std::prelude.
+pub request(mode) = (kind: mode, key: "catalog", state: mode, selector: "article h2", text: "Catalog ready").
+pub resume(mode, reply) = (source: mode, position: reply::ordinal, data: reply::value).

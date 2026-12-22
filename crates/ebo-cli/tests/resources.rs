@@ -108,3 +108,71 @@ fn federation() {
         .contains("Transactions")
     );
 }
+
+#[test]
+fn resources() {
+    let file = "integration/platform/m51.ebo";
+    let html = "integration/platform/catalog.html";
+    let invoke = |mode: &str, path: &str, ok| {
+        run(
+            &[
+                "io",
+                file,
+                &format!("\"{mode}\""),
+                "--grant",
+                mode,
+                "catalog",
+                path,
+            ],
+            ok,
+        )
+    };
+    let page = invoke("Html", html, true);
+    assert!(
+        page.contains("Transactions") && page.contains("Inference") && !page.contains("never run")
+    );
+    assert_eq!(invoke("Lines", html, true).lines().count(), 2);
+    assert!(invoke("Dataset", "integration/platform/m49.ebo", true).contains("quads"));
+    invoke("Dataset", file, false);
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("new");
+    let f = path.to_str().unwrap();
+    invoke("Create", f, true);
+    invoke("Create", f, false);
+    assert!(invoke("Read", f, true).contains("Catalog ready"));
+    run(
+        &["io", file, "\"Read\"", "--grant", "Read", "other", f],
+        false,
+    );
+}
+
+#[test]
+#[ignore = "opens a local HTML server"]
+fn web_page() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", server.server_addr());
+    let worker = std::thread::spawn(move || {
+        let r = server
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        r.respond(tiny_http::Response::from_string(include_str!(
+            "../../../integration/platform/catalog.html"
+        )))
+        .unwrap();
+    });
+    let result = run(
+        &[
+            "io",
+            "integration/platform/m51.ebo",
+            "\"Page\"",
+            "--grant",
+            "Page",
+            "catalog",
+            &url,
+        ],
+        true,
+    );
+    assert!(result.contains("Inference"));
+    worker.join().unwrap();
+}

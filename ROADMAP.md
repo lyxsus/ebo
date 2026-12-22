@@ -434,3 +434,5 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 - M49 — Versioned RDF database. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m49.ebo).
 
 - M50 — Query a pinned RDF snapshot. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m50.ebo).
+
+- M51 — Read a catalog through typed providers. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m51.ebo).

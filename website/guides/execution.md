@@ -123,3 +123,16 @@ ebo sparql serve library.db 1 8080
 In another terminal run `ebo sparql client http://127.0.0.1:8080/sparql integration/platform/m50.ebo`. The client uses SPARQL JSON for SELECT and ASK. The loopback server accepts GET query parameters and raw SPARQL POST, returning N-Triples for graph queries. It loads the chosen snapshot once and rejects updates. Use a trusted local environment. Query costs and response sizes can be large.
 
 Local `query` accepts a plain query file or an Ebo `query()` entry. Append an exact endpoint URL for each permitted SERVICE target. The server has no such grants. Federated requests can share query terms with the named endpoints. Oxigraph translates queries over an in-memory copy of the selected revision. Keep RDF term identity and result multiplicity separate when consuming rows.
+
+## Read a catalog through typed providers
+
+The program requests a logical key. The host selects one provider and one exact target. A different request fails before access. The two headings in the local fixture are Transactions and Inference.
+
+```sh
+ebo io integration/platform/m51.ebo '"Html"' --grant Html catalog integration/platform/catalog.html
+ebo io integration/platform/m51.ebo '"Dataset"' --grant Dataset catalog integration/platform/m49.ebo
+```
+
+`Read` returns text. `Dataset` checks data-only Ebo. `Lines` streams independent observations in order with a 1 MiB line limit. `Get` returns HTTP text and `Page` extracts CSS matches just like local `Html`. Both require a fixed HTTP(S) URL, reject redirects and never execute page scripts. Treat returned text as untrusted. Whole documents are bounded to 8 MiB. `Create` installs new text without overwriting an existing file. Creation precedes the continuation, so a continuation failure cannot undo it.
+
+Each output row contains the result of `resume(state, reply)` and an RDF receipt for the observed value. Ordinals identify rows within this invocation. Digests cover JSON values, and establish neither source authenticity nor future freshness.
