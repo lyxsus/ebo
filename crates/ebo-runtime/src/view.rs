@@ -29,6 +29,8 @@ pub struct Data {
     original: Option<Rc<str>>,
     events: Rc<HashMap<Triple, Vec<usize>>>,
     origins: Rc<Origins>,
+    /// The rule program whose conclusions fill the default graph.
+    derivation: Option<Rc<crate::logic::Derivation>>,
 }
 
 impl std::fmt::Debug for Data {
@@ -70,6 +72,19 @@ impl Data {
             original: None,
             events: Rc::default(),
             origins: Rc::default(),
+            derivation: None,
+        }
+    }
+
+    /// Conclusions stay tied to the derivation that established them.
+    pub(crate) fn concluded(
+        source: String,
+        dataset: Dataset,
+        run: Rc<crate::logic::Derivation>,
+    ) -> Self {
+        Self {
+            derivation: Some(run),
+            ..Self::new(source, dataset)
         }
     }
 
@@ -121,6 +136,7 @@ impl Data {
             events: Rc::new(events),
             original: None,
             origins: Rc::default(),
+            derivation: None,
         })
     }
 
@@ -140,6 +156,11 @@ impl Data {
                     source: self.original.clone().unwrap_or_else(|| source.clone()),
                     events: self.events.get(t).cloned().unwrap_or_default(),
                     ranges: graph.origins(t).to_vec(),
+                    proof: self
+                        .derivation
+                        .as_ref()
+                        .filter(|_| name.is_default_graph())
+                        .and_then(|run| run.justify(t)),
                 })]
             })
     }
@@ -170,8 +191,48 @@ impl Data {
             dataset: self.dataset.merge(&other.dataset),
             original: None,
             events: Rc::default(),
+            derivation: None,
             origins: Rc::new(origins),
         }
+    }
+
+    /// The part of this dataset that some source states without a rule, and
+    /// the inputs of every rule program that contributed to it. Conclusions
+    /// that were not edited add nothing to their own inputs.
+    pub(crate) fn stated(&self) -> (Option<Dataset>, Vec<Rc<Data>>) {
+        let edited = self.origins.values().flat_map(|g| g.values()).flatten();
+        let runs = self
+            .derivation
+            .iter()
+            .chain(edited.filter_map(|o| Some(&o.proof.as_ref()?.run)));
+        let mut inputs: Vec<Rc<Data>> = Vec::new();
+        for run in runs {
+            if !inputs.iter().any(|d| Rc::ptr_eq(d, run.data())) {
+                inputs.push(run.data().clone());
+            }
+        }
+        if inputs.is_empty() {
+            return (Some(self.dataset.clone()), inputs);
+        }
+        if self.derivation.is_some() && self.original.is_none() {
+            return (None, inputs);
+        }
+        let source = Rc::from(self.source.as_str());
+        let mut quads = Vec::new();
+        for (name, graph) in self.dataset.graphs() {
+            for t in graph.triples() {
+                let origins = self.origins(name, graph, t, &source);
+                if origins.iter().any(|o| {
+                    o.proof
+                        .as_ref()
+                        .is_none_or(|j| j.run.assertion(j.id).is_some_and(crate::logic::is_stated))
+                }) {
+                    quads.push(t.clone().in_graph(name.clone()));
+                }
+            }
+        }
+        let names = self.dataset.graphs().map(|(n, _)| n.clone());
+        (Some(Dataset::from_quads(names, quads)), inputs)
     }
 
     pub fn select_graph(&self, name: &GraphName) -> Option<Self> {
@@ -187,6 +248,7 @@ impl Data {
             dataset,
             original: None,
             events: Rc::default(),
+            derivation: None,
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
         })
     }
@@ -222,6 +284,7 @@ impl Data {
             ),
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
             events: Rc::default(),
+            derivation: None,
         })
     }
 
@@ -266,6 +329,7 @@ impl Data {
             original: Some(self.original.clone().unwrap_or(source)),
             dataset,
             events: self.events.clone(),
+            derivation: self.derivation.clone(),
             origins,
         })
     }
@@ -288,6 +352,7 @@ impl Data {
             ),
             dataset,
             events: self.events.clone(),
+            derivation: self.derivation.clone(),
             origins,
         })
     }
@@ -624,6 +689,7 @@ impl View {
             original: None,
             dataset: Dataset::from_triples(selected.triples().cloned()),
             events: Rc::default(),
+            derivation: None,
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
         }
     }

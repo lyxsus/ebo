@@ -232,3 +232,86 @@ fn only_an_established_result_can_be_saved() {
     }
     assert!(Archive::new(value(&r, "given")).is_ok());
 }
+
+const FAMILY: &str = "
+    g = graph { ada parent bo. bo parent cy. cy parent di. ada parent eve. eve parent cy. }.
+    grand = theory([rule([[?x,parent,?y],[?y,parent,?z]],[?x,grandparent,?z])]).
+    great = theory([rule([[?x,grandparent,?y],[?y,parent,?z]],[?x,greatgrandparent,?z])]).
+    run = derive(snapshot(g),grand).
+    later = derive(snapshot(conclusions(run)),great).
+    old = pattern(?a,?c) { ?a grandparent ?c. }.";
+
+fn lineage_of(v: &Value) -> serde_json::Value {
+    use ebo_runtime::{algebra::Step, logic, reason::Basis};
+    let Value::Explanation { rows, key, .. } = v else {
+        panic!()
+    };
+    let Step::Body { derivations, .. } = rows.keys[key][0][0].as_ref() else {
+        panic!()
+    };
+    let steps = derivations[0].steps();
+    let Basis::Asserted(a) = &steps[0].1.basis else {
+        panic!()
+    };
+    assert!(logic::is_derived(a));
+    logic::lineage_report(a)
+}
+
+#[test]
+fn why_follows_a_conclusion_through_every_rule_program() {
+    let r = run(&format!(
+        "{FAMILY}
+        one = why(match(snapshot(conclusions(run)),old),a:ada,c:cy).
+        chain = why(match(snapshot(conclusions(later)),pattern(?a,?c) {{ ?a greatgrandparent ?c. }}),a:ada,c:di).
+        both = why(match(snapshot(conclusions(run) | graph {{ ada grandparent cy. }}),old),a:ada,c:cy).
+        named = why(match(add(snapshot(conclusions(run)),graph {{ kim likes tea. }}),old),a:ada,c:cy)."
+    ));
+    let supports = |v: &serde_json::Value| v["supports"].as_array().map_or(0, Vec::len);
+    for name in ["one", "both", "named"] {
+        let proof = lineage_of(value(&r, name));
+        let facts = proof.as_array().unwrap();
+        assert_eq!(facts.len(), 5, "{name}");
+        let goal = facts.last().unwrap();
+        // Two ways to be a grandparent, and a separate statement in one case.
+        assert_eq!(supports(goal), 2);
+        assert_eq!(goal.get("origins").is_some(), name == "both");
+        assert!(facts[..4].iter().all(|f| f.get("origins").is_some()));
+    }
+    let chain = lineage_of(value(&r, "chain"));
+    let rules: Vec<_> = chain.as_array().unwrap().iter().map(supports).collect();
+    assert_eq!(rules, [0, 0, 0, 0, 2, 0, 1]);
+}
+
+#[test]
+fn saving_keeps_the_proofs_of_earlier_rule_programs() {
+    let r = run(&format!(
+        "{FAMILY}
+        answer = why(match(snapshot(conclusions(later)),pattern(?a,?c) {{ ?a greatgrandparent ?c. }})).
+        both = why(match(snapshot(conclusions(run) | graph {{ ada grandparent cy. }}),old),a:ada)."
+    ));
+    let Value::Graph(source) = value(&r, "g") else {
+        panic!()
+    };
+    let facts = |a: &Archive| a.dataset.graph(&a.conclusions).unwrap().triples().len();
+    for (name, conclusions) in [("run", 3), ("later", 4), ("answer", 2)] {
+        let archive = Archive::new(value(&r, name)).unwrap();
+        let kept = archive.dataset.default_graph().triples();
+        assert!(kept.eq(source.dataset.default_graph().triples()), "{name}");
+        assert_eq!(facts(&archive), conclusions, "{name}");
+        // Each firing names its own rule, since several theories can occur.
+        let count = |p: &str| {
+            let p = format!("urn:ebo:logic:{p}");
+            let graph = archive.dataset.graph(&archive.proofs).unwrap();
+            graph
+                .triples()
+                .filter(|t| t.predicate.as_str() == p)
+                .count()
+        };
+        assert_eq!(count("ruleIndex"), count("support"));
+        assert!(count("rule") > count("support"));
+    }
+    // A fact that a source also states stays with the source facts.
+    let both = Archive::new(value(&r, "both")).unwrap();
+    assert_eq!(both.dataset.default_graph().triples().len(), 6);
+    assert_eq!(facts(&both), 0);
+}

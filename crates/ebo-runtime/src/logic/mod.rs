@@ -4,9 +4,14 @@ mod discovery;
 mod expand;
 pub use discovery::{RuleDiscovery, RulePlan, RuleProof};
 mod explain;
+mod lineage;
 mod reflect;
 pub(crate) use explain::Explainer;
 pub use explain::explain;
+pub(crate) use lineage::is_stated;
+pub use lineage::{
+    Justification, ProofFact, Support, is_derived, lineage, report as lineage_report,
+};
 pub(crate) use reflect::Graph;
 mod search;
 use search::Closure;
@@ -15,7 +20,7 @@ pub use search::DEFAULT_BUDGET;
 use crate::{
     algebra::{Operation, Plan},
     proof::Instruction,
-    reason::{Basis, Regime},
+    reason::Regime,
     view::{Data, View},
 };
 use ebo_core::{Ground, Iri, Port};
@@ -261,21 +266,38 @@ impl Derivation {
             .iter()
             .map(|f| self.symbols.decode(f))
     }
-    pub fn graph(&self) -> Data {
-        Data::new(
+    /// Find a triple among the facts of this closure.
+    pub(crate) fn justify(self: &Rc<Self>, t: &Triple) -> Option<Justification> {
+        let (oxrdf::NamedOrBlankNode::NamedNode(s), oxrdf::Term::NamedNode(o)) =
+            (&t.subject, &t.object)
+        else {
+            return None;
+        };
+        let id = self.position([s, &t.predicate, o].map(|n| Iri::new(n.clone())))?;
+        Some(Justification {
+            run: self.clone(),
+            id,
+        })
+    }
+    fn position(&self, row: Row) -> Option<usize> {
+        let terms = row
+            .iter()
+            .map(|n| self.symbols.ids.get(n).copied().map(Term::Constant))
+            .collect::<Option<Vec<_>>>()?;
+        self.result.ids.get(&Atom { relation: 0, terms }).copied()
+    }
+    pub fn graph(self: &Rc<Self>) -> Data {
+        Data::concluded(
             format!("conclusions({})", self.view.identity()),
             ebo_data::Dataset::from_triples(
                 self.rows()
                     .map(|[s, p, o]| Triple::new((*s).clone(), (*p).clone(), (*o).clone())),
             ),
+            self.clone(),
         )
     }
     pub(crate) fn data(&self) -> &Rc<Data> {
         &self.view.data
-    }
-    /// Conclusions without the initial assertions.
-    pub(crate) fn derived(&self) -> impl Iterator<Item = Row> + '_ {
-        self.rows().skip(self.result.given)
     }
     pub fn report(&self) -> Json {
         json!({"kind":"derivation","snapshot":self.view.identity(),"given":self.result.given,
@@ -283,11 +305,7 @@ impl Derivation {
                "supports":self.result.supports.iter().map(Vec::len).sum::<usize>()})
     }
     pub fn evidence(self: &Rc<Self>, goal: Row) -> Evidence {
-        let id = goal
-            .iter()
-            .map(|n| self.symbols.ids.get(n).copied().map(Term::Constant))
-            .collect::<Option<Vec<_>>>()
-            .and_then(|terms| self.result.ids.get(&Atom { relation: 0, terms }).copied());
+        let id = self.position(goal.clone());
         Evidence {
             owner: self.clone(),
             id,
@@ -324,20 +342,6 @@ impl Evidence {
         result.check(&rules, &facts).is_ok()
             && theory.check(&facts, &goal, &result.program(id)).is_ok()
     }
-    pub(crate) fn data(&self) -> &Rc<Data> {
-        self.owner.data()
-    }
-    /// Conclusions used by this proof, or nothing without a proof.
-    pub(crate) fn derived(&self) -> Option<Vec<Row>> {
-        let run = &self.owner;
-        let ids = run.result.ancestors(self.id?, true);
-        Some(
-            ids.into_iter()
-                .filter(|i| *i >= run.result.given)
-                .map(|i| run.symbols.decode(&run.result.facts[i]))
-                .collect(),
-        )
-    }
     pub fn report(&self) -> Json {
         let run = &self.owner;
         let result = &run.result;
@@ -356,9 +360,11 @@ impl Evidence {
                 let row=run.symbols.decode(&result.facts[i]);
                 let mut item=json!({"id":i,"triple":row.each_ref().map(|n|n.as_str()),
                     "supports":result.supports[i].iter().map(|f|json!({"rule":f.rule,"inputs":f.inputs})).collect::<Vec<_>>()});
-                if i<result.given && let Basis::Asserted(a)=&run.view.fact(i).basis{
-                    item["origins"]=json!(a.origins.iter().map(|o|json!({"source":&*o.source,"events":o.events,
-                        "ranges":o.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()})).collect::<Vec<_>>());
+                if let Some(a) = run.assertion(i) {
+                    item["origins"] = a.origins.iter().map(|o| lineage::origin(o)).collect();
+                    if is_derived(a) {
+                        item["lineage"] = lineage_report(a);
+                    }
                 }
                 item
             }).collect());

@@ -1,8 +1,8 @@
 //! Inert descriptions. Blank nodes distinguish positions, shared slots,
 //! derivation nodes and alternative firings even when two graphs are merged.
-use super::{Clause, Data, Derivation, Evidence, Part, Policy, Template};
+use super::{Clause, Data, Derivation, Evidence, Explainer, Part, Policy, Template};
 use oxrdf::{BlankNode, Literal, NamedNode, NamedOrBlankNode, Term, Triple, vocab::rdf};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::BTreeMap, rc::Rc};
 
 #[derive(Default)]
 pub(crate) struct Graph(Vec<Triple>);
@@ -32,7 +32,11 @@ impl Graph {
         self.push(&item, "index", Literal::from(i as i64));
         self.push(&item, "value", o);
     }
-    fn atom(&mut self, t: &Template, vars: &mut BTreeMap<String, BlankNode>) -> BlankNode {
+    pub(super) fn atom(
+        &mut self,
+        t: &Template,
+        vars: &mut BTreeMap<String, BlankNode>,
+    ) -> BlankNode {
         let id = self.node("Atom");
         for (role, part) in ["subject", "predicate", "object"].into_iter().zip(t) {
             match part {
@@ -85,64 +89,16 @@ impl Graph {
         self.push(&id, "head", head);
         id
     }
-    fn theory(&mut self, policy: &Policy) -> BlankNode {
+    /// Return the theory and its rules in order.
+    pub(super) fn theory(&mut self, policy: &Policy) -> (BlankNode, Vec<BlankNode>) {
         let root = self.node("Theory");
+        let mut rules = Vec::new();
         for (i, c) in policy.rules().iter().enumerate() {
             let id = self.clause(c);
-            self.indexed(&root, "rule", i, id);
+            self.indexed(&root, "rule", i, id.clone());
+            rules.push(id);
         }
-        root
-    }
-    /// Every premise of a listed fact must also be listed. Facts are numbered
-    /// in dependency order.
-    fn facts(&mut self, run: &Derivation, ids: BTreeSet<usize>) -> BTreeMap<usize, BlankNode> {
-        let mut facts = BTreeMap::<usize, BlankNode>::new();
-        for i in ids {
-            let row = run.symbols.decode(&run.result.facts[i]);
-            let fact = self.fact(&row.map(|n| (*n).clone().into()));
-            if i < run.result.given {
-                self.push(&fact, "assertion", Literal::from(i as i64));
-            }
-            for firing in &run.result.supports[i] {
-                let support = self.node("Application");
-                self.push(&fact, "support", support.clone());
-                self.push(&support, "ruleIndex", Literal::from(firing.rule as i64));
-                for (j, input) in firing.inputs.iter().enumerate() {
-                    self.indexed(&support, "input", j, facts[input].clone());
-                }
-            }
-            facts.insert(i, fact);
-        }
-        facts
-    }
-    /// One node per fact, shared by all proofs of the closure. Reflecting the
-    /// evidence of each conclusion separately would repeat common premises.
-    pub(crate) fn derivation(&mut self, run: &Derivation) {
-        let root = self.node("Derivation");
-        self.push(&root, "snapshot", literal(run.view.identity()));
-        let theory = self.theory(&run.policy);
-        self.push(&root, "theory", theory);
-        let facts = self.facts(run, (0..run.result.facts.len()).collect());
-        for fact in facts.into_values().skip(run.result.given) {
-            self.push(&root, "conclusion", fact);
-        }
-    }
-    pub(crate) fn evidence(&mut self, e: &Evidence, theory: bool) {
-        let root = self.node("Evidence");
-        let goal = self.atom(&e.goal.clone().map(Part::Name), &mut BTreeMap::new());
-        self.push(&root, "goal", goal);
-        self.push(&root, "snapshot", literal(e.owner.view.identity()));
-        if theory {
-            let policy = self.theory(&e.owner.policy);
-            self.push(&root, "theory", policy);
-        }
-        let Some(id) = e.id else {
-            self.symbol(&root, "status", "Unknown");
-            return;
-        };
-        self.symbol(&root, "status", "Proved");
-        let facts = self.facts(&e.owner, e.owner.result.ancestors(id, true));
-        self.push(&root, "root", facts[&id].clone());
+        (root, rules)
     }
     pub(crate) fn finish(self) -> Data {
         Data::new("reflection".into(), ebo_data::Dataset::from_triples(self.0))
@@ -169,15 +125,17 @@ impl Policy {
 impl Evidence {
     pub fn reflect(&self) -> Data {
         let mut g = Graph::default();
-        g.evidence(self, false);
+        Explainer::new(&mut g).evidence(self, false);
         g.finish()
     }
 }
 
 impl Derivation {
-    pub fn reflect(&self) -> Data {
+    /// One node per fact, shared by all proofs of the closure. Reflecting the
+    /// evidence of each conclusion separately would repeat common premises.
+    pub fn reflect(self: &Rc<Self>) -> Data {
         let mut g = Graph::default();
-        g.derivation(self);
+        Explainer::new(&mut g).derivation(self);
         g.finish()
     }
 }

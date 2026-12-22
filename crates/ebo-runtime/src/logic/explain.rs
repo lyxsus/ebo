@@ -1,24 +1,34 @@
 //! Inert descriptions of query answers. Each fact and each shared witness
 //! step gets one node, however many rows or witnesses refer to it.
 use super::{
-    Result,
+    Derivation, Evidence, Part, Policy, Result,
+    lineage::{Key, lineage},
     reflect::{Graph, literal},
 };
 use crate::{
     Ground,
-    algebra::{Proof, Rows, Selection, Step},
+    algebra::{Assertion, Proof, Rows, Selection, Step},
     reason::{Basis, Trace},
     types::Check,
     view::Data,
 };
 use oxrdf::{BlankNode, Literal, Term};
-use std::{collections::HashMap, rc::Rc, str::FromStr};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    rc::Rc,
+    str::FromStr,
+};
 
 fn term(g: &Ground) -> Result<Term> {
     match g {
         Ground::Iri(i) => Ok((**i).clone().into()),
         Ground::Other(s) => Term::from_str(s).map_err(|e| format!("cannot reflect {s} ({e})")),
     }
+}
+
+fn terms(triple: &[Ground; 3]) -> Result<[Term; 3]> {
+    let [s, p, o] = triple;
+    Ok([term(s)?, term(p)?, term(o)?])
 }
 
 /// Describe every selected row of an answer with all of its witnesses.
@@ -30,11 +40,12 @@ pub fn explain(rows: &Rows, selection: &Selection) -> Result<Data> {
 
 pub(crate) struct Explainer<'g> {
     graph: &'g mut Graph,
-    facts: HashMap<(*const (), usize), BlankNode>,
+    facts: HashMap<Key, BlankNode>,
+    theories: HashMap<*const Policy, (BlankNode, Vec<BlankNode>)>,
     steps: HashMap<*const Step, BlankNode>,
     /// Datasets that supplied a fact, in order of first use.
     pub sources: Vec<Rc<Data>>,
-    /// Facts that inference added to a snapshot.
+    /// Facts that only a rule or a snapshot profile established.
     pub derived: Vec<[Term; 3]>,
 }
 
@@ -43,6 +54,7 @@ impl<'g> Explainer<'g> {
         Self {
             graph,
             facts: HashMap::new(),
+            theories: HashMap::new(),
             steps: HashMap::new(),
             sources: Vec::new(),
             derived: Vec::new(),
@@ -171,24 +183,18 @@ impl<'g> Explainer<'g> {
         let mut roots = Vec::new();
         for trace in traces {
             let owner = trace.owner();
-            if let Some(data) = trace.data()
-                && !self.sources.iter().any(|known| Rc::ptr_eq(known, data))
-            {
-                self.sources.push(data.clone());
+            if let Some(data) = trace.data() {
+                self.source(data);
             }
             for (id, fact) in trace.steps() {
                 if self.facts.contains_key(&(owner, id)) {
                     continue;
                 }
-                let [s, p, o] = &fact.triple;
-                let triple = [term(s)?, term(p)?, term(o)?];
-                let node = self.graph.fact(&triple);
-                match &fact.basis {
-                    Basis::Asserted(_) => {
-                        self.graph
-                            .push(&node, "assertion", Literal::from(id as i64))
-                    }
+                let node = match &fact.basis {
+                    Basis::Asserted(a) => self.assertion(a, id)?,
                     Basis::Derived { rule, premises } => {
+                        let triple = terms(&fact.triple)?;
+                        let node = self.graph.fact(&triple);
                         let support = self.graph.node("Application");
                         self.graph.push(&node, "support", support.clone());
                         self.graph.push(&support, "ruleName", literal(rule));
@@ -197,8 +203,9 @@ impl<'g> Explainer<'g> {
                             self.graph.indexed(&support, "input", i, input);
                         }
                         self.derived.push(triple);
+                        node
                     }
-                }
+                };
                 self.facts.insert((owner, id), node);
             }
             roots.extend(
@@ -209,5 +216,134 @@ impl<'g> Explainer<'g> {
             );
         }
         Ok(roots)
+    }
+
+    fn source(&mut self, data: &Rc<Data>) {
+        if !self.sources.iter().any(|known| Rc::ptr_eq(known, data)) {
+            self.sources.push(data.clone());
+        }
+    }
+
+    /// Describe one asserted fact. If a rule program put it into the graph,
+    /// describe the rules and facts behind it too.
+    fn assertion(&mut self, a: &Rc<Assertion>, index: usize) -> Result<BlankNode> {
+        let mut nodes = Vec::new();
+        for fact in lineage(a) {
+            if let Some(node) = self.facts.get(&fact.key) {
+                nodes.push(node.clone());
+                continue;
+            }
+            let triple = terms(&fact.triple)?;
+            let node = self.graph.fact(&triple);
+            if fact.sources.is_empty() {
+                self.derived.push(triple);
+            } else {
+                let index = fact.index.unwrap_or(index);
+                self.graph
+                    .push(&node, "assertion", Literal::from(index as i64));
+            }
+            for s in fact.supports {
+                let inputs = s.inputs.iter().map(|&i| nodes[i].clone()).collect();
+                self.firing(&node, s.run, s.rule, inputs, true);
+            }
+            self.facts.insert(fact.key, node.clone());
+            nodes.push(node);
+        }
+        Ok(nodes.pop().expect("a lineage ends in its fact"))
+    }
+
+    fn theory(&mut self, run: &Derivation) -> &(BlankNode, Vec<BlankNode>) {
+        self.theories
+            .entry(Rc::as_ptr(&run.policy))
+            .or_insert_with(|| self.graph.theory(&run.policy))
+    }
+
+    fn firing(
+        &mut self,
+        fact: &BlankNode,
+        run: &Derivation,
+        rule: usize,
+        inputs: Vec<BlankNode>,
+        link: bool,
+    ) {
+        let support = self.graph.node("Application");
+        self.graph.push(fact, "support", support.clone());
+        self.graph
+            .push(&support, "ruleIndex", Literal::from(rule as i64));
+        if link {
+            let rule = self.theory(run).1[rule].clone();
+            self.graph.push(&support, "rule", rule);
+        }
+        for (i, input) in inputs.into_iter().enumerate() {
+            self.graph.indexed(&support, "input", i, input);
+        }
+    }
+
+    /// Every premise of a listed fact must also be listed. Facts are numbered
+    /// in dependency order.
+    fn closure(
+        &mut self,
+        run: &Rc<Derivation>,
+        ids: BTreeSet<usize>,
+        link: bool,
+    ) -> BTreeMap<usize, BlankNode> {
+        self.source(run.data());
+        let mut facts = BTreeMap::<usize, BlankNode>::new();
+        for i in ids {
+            let node = if let Some(a) = run.assertion(i) {
+                self.assertion(a, i).expect("rules accept IRI facts only")
+            } else {
+                let triple = run
+                    .symbols
+                    .decode(&run.result.facts[i])
+                    .map(|n| (*n).clone().into());
+                let node = self.graph.fact(&triple);
+                self.derived.push(triple);
+                for f in &run.result.supports[i] {
+                    let inputs = f.inputs.iter().map(|j| facts[j].clone()).collect();
+                    self.firing(&node, run, f.rule, inputs, link);
+                }
+                node
+            };
+            facts.insert(i, node);
+        }
+        facts
+    }
+
+    pub fn derivation(&mut self, run: &Rc<Derivation>) {
+        let root = self.graph.node("Derivation");
+        self.graph
+            .push(&root, "snapshot", literal(run.view.identity()));
+        let theory = self.theory(run).0.clone();
+        self.graph.push(&root, "theory", theory);
+        let facts = self.closure(run, (0..run.result.facts.len()).collect(), true);
+        for fact in facts.into_values().skip(run.result.given) {
+            self.graph.push(&root, "conclusion", fact);
+        }
+    }
+
+    /// Return whether there is a proof. Without its theory, a proof refers
+    /// to rules by number only.
+    pub fn evidence(&mut self, e: &Evidence, theory: bool) -> bool {
+        let root = self.graph.node("Evidence");
+        let goal = self
+            .graph
+            .atom(&e.goal.clone().map(Part::Name), &mut BTreeMap::new());
+        self.graph.push(&root, "goal", goal);
+        self.graph
+            .push(&root, "snapshot", literal(e.owner.view.identity()));
+        if theory {
+            let policy = self.theory(&e.owner).0.clone();
+            self.graph.push(&root, "theory", policy);
+        }
+        let Some(id) = e.id else {
+            self.graph.symbol(&root, "status", "Unknown");
+            return false;
+        };
+        self.graph.symbol(&root, "status", "Proved");
+        let ids = e.owner.result.ancestors(id, true);
+        let facts = self.closure(&e.owner, ids, theory);
+        self.graph.push(&root, "root", facts[&id].clone());
+        true
     }
 }

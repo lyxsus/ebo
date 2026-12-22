@@ -44,8 +44,11 @@ The CLI and language server recognize them without opening graph files.
   facts. Budget exhaustion is an error and publishes no partial closure.
 - `conclusions(result)` materializes all facts, including the initial
   assertions, into a new ordinary default graph. Query that graph with
-  `match(snapshot(conclusions(result)), pattern)`. Use the original result
-  for provenance. Materialization alone carries no proof or privilege.
+  `match(snapshot(conclusions(result)), pattern)`. Within one evaluation the
+  graph remembers its derivation, so `why` shows the rules and first sources
+  of each conclusion. This also holds after `|`, `add` and further `derive`
+  calls. A graph returned by a parallel worker or read from a file has no
+  derivation. Membership alone carries no proof or privilege.
 - `evidenceFor(result, [subject, predicate, object])` returns positive
   evidence or `unknown`. A missing proof is never a proof of absence.
   `verifyEvidence(view, policy, goal, proof)` checks the same immutable
@@ -98,12 +101,17 @@ that agrees with the given columns. Naming every column selects one row and
 also reports why a missing row is absent. `whyNot` always needs every column.
 Rows, cards and a watch work the same way.
 
+A fact that a rule derived is marked `derived by rules`. The numbered facts
+below it lead from the original statements to the conclusion, with each rule
+written out. In JSON these facts are the `lineage` of the step.
+
 `reflect(why(rows))` describes these answers. An `Explanation` has a
 `status`, one `binding` per column with `name` and `value`, and a `witness`
 per proof. A witness has ordered `step` links to a `Match`, `Count` or
 `Absence`. A match has its private bindings, ordered `premise` facts and any
 type `check` with its `result`. A fact inferred by the snapshot has a
-`support` with a `ruleName`. A fact or step used by several rows is described
+`support` with a `ruleName`. A fact derived by a rule program has a `support`
+with a `ruleIndex` and a link to the `rule`. A fact or step used by several rows is described
 once. No matching row gives an empty graph for a partial key and an `Unknown`
 status for a complete one. `whyNot`, paths and calculations are not accepted.
 
@@ -125,7 +133,9 @@ derivation, one `evidenceFor` result, or `why` over rows. The file contains
 
 If the source already has a graph with one of these names, it stays as it is
 and the new graph gets the suffix `:2`, then `:3`. An answer that joins
-several snapshots combines their source graphs. Snapshot labels in the proof
+several snapshots combines their source graphs. If a rule program read the
+conclusions of an earlier one, the file has the first source facts and the
+proofs of both. Snapshot labels in the proof
 graph include the path and content digest of a loaded file.
 
 `load("./review.trig")` reads the file again. Its default graph holds the

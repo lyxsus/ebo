@@ -26,21 +26,13 @@ impl Archive {
     /// Collect a derivation, one of its proofs, or a `why` answer over rows.
     pub fn new(value: &Value) -> Result<Self, String> {
         let mut graph = Graph::default();
-        let iris = |rows: &mut dyn Iterator<Item = crate::logic::Row>| {
-            rows.map(|[s, p, o]| Triple::new((*s).clone(), (*p).clone(), (*o).clone()))
-                .collect::<Vec<_>>()
-        };
+        let mut explainer = Explainer::new(&mut graph);
         match value {
-            Value::Derivation(run) => {
-                graph.derivation(run);
-                let derived = iris(&mut run.derived());
-                Self::build(&[run.data().clone()], derived, graph)
-            }
+            Value::Derivation(run) => explainer.derivation(run),
             Value::Evidence(e) => {
-                let derived = e.derived().ok_or("there is no proof to save")?;
-                graph.evidence(e, true);
-                let derived = iris(&mut derived.into_iter());
-                Self::build(&[e.data().clone()], derived, graph)
+                if !explainer.evidence(e, true) {
+                    return Err("there is no proof to save".into());
+                }
             }
             Value::Explanation {
                 negative: false,
@@ -48,64 +40,75 @@ impl Archive {
                 key,
             } => {
                 let selection: Vec<_> = key.iter().cloned().map(Some).collect();
-                Self::answer(rows, &selection, graph)
+                answer(&mut explainer, rows, &selection)?;
             }
-            Value::Explanations { rows, selection } => Self::answer(rows, selection, graph),
-            other => Err(format!(
-                "expected a derivation, its evidence or why over rows, got {}",
-                other.kind()
-            )),
-        }
-    }
-
-    fn answer(rows: &Rows, selection: &Selection, mut graph: Graph) -> Result<Self, String> {
-        let mut explainer = Explainer::new(&mut graph);
-        if explainer.answer(rows, selection)? == 0 {
-            return Err("no matching rows to save".into());
+            Value::Explanations { rows, selection } => answer(&mut explainer, rows, selection)?,
+            other => {
+                return Err(format!(
+                    "expected a derivation, its evidence or why over rows, got {}",
+                    other.kind()
+                ));
+            }
         }
         let sources = std::mem::take(&mut explainer.sources);
-        let derived = std::mem::take(&mut explainer.derived)
-            .into_iter()
-            .filter_map(|[s, p, o]| {
-                // RDF has no triple with a literal subject. Such an inferred
-                // fact is still described in the proof graph.
-                let s: NamedOrBlankNode = match s {
-                    Term::NamedNode(n) => n.into(),
-                    Term::BlankNode(b) => b.into(),
-                    _ => return None,
-                };
-                let Term::NamedNode(p) = p else { return None };
-                Some(Triple::new(s, p, o))
-            })
-            .collect();
-        Self::build(&sources, derived, graph)
+        let derived = std::mem::take(&mut explainer.derived);
+        Ok(Self::build(sources, derived, graph))
     }
 
-    fn build(sources: &[Rc<Data>], derived: Vec<Triple>, proofs: Graph) -> Result<Self, String> {
+    fn build(mut todo: Vec<Rc<Data>>, derived: Vec<[Term; 3]>, proofs: Graph) -> Self {
+        // An input may hold the conclusions of an earlier rule program. Take
+        // the facts it started from instead.
         let mut dataset = Dataset::default();
-        for data in sources {
-            dataset = dataset.merge(&data.dataset);
+        let mut sources = 0;
+        let mut next = 0;
+        while let Some(data) = todo.get(next).cloned() {
+            next += 1;
+            let (stated, inputs) = data.stated();
+            if let Some(stated) = stated {
+                dataset = dataset.merge(&stated);
+                sources += 1;
+            }
+            for input in inputs {
+                if !todo.iter().any(|known| Rc::ptr_eq(known, &input)) {
+                    todo.push(input);
+                }
+            }
         }
+        let derived = derived.into_iter().filter_map(|[s, p, o]| {
+            // RDF has no triple with a literal subject. Such an inferred fact
+            // is still described in the proof graph.
+            let s: NamedOrBlankNode = match s {
+                Term::NamedNode(n) => n.into(),
+                Term::BlankNode(b) => b.into(),
+                _ => return None,
+            };
+            let Term::NamedNode(p) = p else { return None };
+            Some(Triple::new(s, p, o))
+        });
         let conclusions = unused(&dataset, CONCLUSIONS);
         let names = unused(&dataset, PROOFS);
         let added = Dataset::from_quads(
             [conclusions.clone(), names.clone()],
-            derived
-                .into_iter()
-                .map(|t| t.in_graph(conclusions.clone()))
-                .chain(
-                    proofs
-                        .into_triples()
-                        .into_iter()
-                        .map(|t| t.in_graph(names.clone())),
-                ),
+            derived.map(|t| t.in_graph(conclusions.clone())).chain(
+                proofs
+                    .into_triples()
+                    .into_iter()
+                    .map(|t| t.in_graph(names.clone())),
+            ),
         );
-        Ok(Self {
+        Self {
             dataset: dataset.merge(&added),
             conclusions,
             proofs: names,
-            sources: sources.len(),
-        })
+            sources,
+        }
+    }
+}
+
+fn answer(explainer: &mut Explainer, rows: &Rows, selection: &Selection) -> Result<(), String> {
+    match explainer.answer(rows, selection)? {
+        0 => Err("no matching rows to save".into()),
+        _ => Ok(()),
     }
 }
 

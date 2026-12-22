@@ -7,7 +7,8 @@ use crate::write_stdout;
 use ebo_modules::Program;
 use ebo_runtime::{
     Ground,
-    algebra::{Proof, Reason, Step},
+    algebra::{Assertion, Proof, Reason, Step},
+    logic,
     program::{CHECKS_PER_SITE, Omitted, Report, Value},
     reason::{Basis, Trace},
     types::{Check, Status},
@@ -33,6 +34,9 @@ fn trace(t: &Trace) -> Json {
     let steps:Vec<_>=t.steps().into_iter().map(|(id,f)|{
         let triple=key(&f.triple);
         match &f.basis {
+            // A rule program put this fact into the graph that was queried.
+            Basis::Asserted(a) if logic::is_derived(a) => json!({"id":id,"triple":triple,"rule":"derived",
+                "lineage":logic::lineage_report(a)}),
             Basis::Asserted(a)=>json!({"id":id,"triple":triple,"rule":"asserted",
                 "origins":a.origins.iter().map(|o|json!({"source":o.source.as_ref(),"events":o.events,
                     "ranges":o.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()
@@ -402,10 +406,44 @@ impl Render<'_> {
             )
             .unwrap();
             match &f.basis {
+                Basis::Asserted(a) if logic::is_derived(a) => {
+                    text.push_str(" derived by rules\n");
+                    self.lineage(text, a, &format!("{indent}  "));
+                }
                 Basis::Asserted(_) => text.push_str(" asserted\n"),
                 Basis::Derived { rule, premises } => {
                     writeln!(text, " {rule} from {premises:?}").unwrap()
                 }
+            }
+        }
+    }
+
+    /// Follow a conclusion back to stated facts. Numbers are local to it.
+    fn lineage(&self, text: &mut String, a: &std::rc::Rc<Assertion>, indent: &str) {
+        let atom = |t: &logic::Template| t.each_ref().map(|p| self.short(p.text())).join(" ");
+        for (id, fact) in logic::lineage(a).iter().enumerate() {
+            let triple = fact.triple.each_ref().map(|g| self.term(g)).join(" ");
+            write!(text, "{indent}{id} {triple}.").unwrap();
+            if !fact.sources.is_empty() {
+                text.push_str(" asserted");
+            }
+            text.push('\n');
+            for s in &fact.supports {
+                let clause = s.clause();
+                let body = clause
+                    .body()
+                    .iter()
+                    .map(atom)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(
+                    text,
+                    "{indent}  from {:?} by rule {} · {body} → {}",
+                    s.inputs,
+                    s.rule,
+                    atom(clause.head())
+                )
+                .unwrap();
             }
         }
     }

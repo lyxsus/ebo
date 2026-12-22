@@ -6,6 +6,7 @@ use ebo_modules::{Program, Source};
 use ebo_runtime::{
     algebra::{Proof, Reason, Step},
     exact::{Family, Reduction},
+    logic,
     program::{Engine, Value as Output},
     reason::{Basis, Trace},
     static_check,
@@ -101,7 +102,22 @@ impl Insight {
                     write!(self.text, "\n{rule} · {} → {}", s.text(), o.text()).unwrap();
                 }
                 Basis::Asserted(a) => {
-                    for origin in &a.origins {
+                    // Conclusions of a rule program link to the facts it used.
+                    let lineage = if logic::is_derived(a) {
+                        logic::lineage(a)
+                    } else {
+                        Vec::new()
+                    };
+                    for fact in lineage.iter().filter(|f| !f.supports.is_empty()).take(32) {
+                        let [s, p, o] = fact.triple.each_ref().map(|t| t.text());
+                        let rule = fact.supports[0].rule;
+                        write!(self.text, "\nrule {rule} · {s} {p} {o}").unwrap();
+                    }
+                    let stated = a.origins.iter().map(|o| (&a.triple, o.as_ref()));
+                    let earlier = lineage
+                        .iter()
+                        .flat_map(|f| f.sources.iter().map(move |o| (&f.triple, *o)));
+                    for (triple, origin) in stated.chain(earlier).take(64) {
                         let Some((uri, doc)) = session.open.iter().find(|(uri, _)| {
                             origin
                                 .source
@@ -113,9 +129,9 @@ impl Insight {
                         let file = doc.analysis(uri);
                         let title = format!(
                             "{} {} {}",
-                            a.triple[0].text(),
-                            a.triple[1].text(),
-                            a.triple[2].text()
+                            triple[0].text(),
+                            triple[1].text(),
+                            triple[2].text()
                         );
                         let mut add = |span: Option<Range>, title: String| {
                             let link = Link {

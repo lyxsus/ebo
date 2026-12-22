@@ -40,12 +40,22 @@ pub struct Obligation {
 
 /// One distinct assertion with its original occurrences. Turtle has
 /// one-based event numbers and Ebo supplies UTF-8 source byte ranges.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Origin {
     pub source: Rc<str>,
     pub events: Vec<usize>,
     pub ranges: Vec<ebo_syntax::TextRange>,
+    /// Set when the source graph holds the conclusions of a rule program.
+    pub proof: Option<crate::logic::Justification>,
 }
+
+// The source label names one evaluation of a graph, and with it any proof.
+impl PartialEq for Origin {
+    fn eq(&self, other: &Self) -> bool {
+        self.source == other.source && self.events == other.events && self.ranges == other.ranges
+    }
+}
+impl Eq for Origin {}
 
 #[derive(Debug)]
 pub struct Assertion {
