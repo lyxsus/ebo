@@ -36,7 +36,7 @@ Both give **500500**. In `sumTo` the recursive call is the last thing that happe
 
 ## Compute on a whole array
 
-Both programs below double 100,000 numbers and add them up. The first calls a function for each number. The second multiplies a tensor once.
+Both calculations below double some numbers and add them up. The first calls a function for each number. The second multiplies a tensor once.
 
 ```ebo
 { map } = std::prelude.
@@ -46,7 +46,7 @@ one = sum(map(x => x * 2, numbers)).
 whole = sum(toFloat32(numbers) * 2).
 ```
 
-This version uses 1,000 numbers so that it runs quickly here. With 100,000, the list took 0.46 seconds and the tensor 0.04. A Float32 total is rounded. Keep a list when you need exact integers.
+With 100,000 numbers, the list took 0.46 seconds and the tensor 0.04. A Float32 total is rounded. Keep a list when you need exact integers.
 
 ## Ask a database for less
 
