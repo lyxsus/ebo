@@ -241,3 +241,36 @@ pub fn compare(args: Vec<String>) -> Result<bool> {
     }
     Ok(true)
 }
+
+// Backend-neutral binary contractions used by the finite discovery checkers.
+pub fn checked_counts(target: &str, a: &[u32], b: &[u32], k: usize) -> Result<Vec<u32>> {
+    if k == 0
+        || a.is_empty()
+        || b.is_empty()
+        || !a.len().is_multiple_of(k)
+        || !b.len().is_multiple_of(k)
+        || a.iter().chain(b).any(|&x| x > 1)
+    {
+        return Err("invalid discovery axes".into());
+    }
+    let (m, n) = (a.len() / k, b.len() / k);
+    if m.saturating_mul(k).saturating_mul(n) > 1 << 24 {
+        return Err("discovery contraction budget".into());
+    }
+    let mut reference = vec![0; m * n];
+    for i in 0..m {
+        for j in 0..n {
+            reference[i * n + j] = (0..k).map(|h| a[i * k + h] * b[h * n + j]).sum()
+        }
+    }
+    let values = match target {
+        "cpu" => return Ok(reference),
+        "metal" => ebo_runtime::tensor::metal_counts(a, b, k)?,
+        "xla-cpu" | "cuda" | "tpu" => xla(target, [m, k, n], a, b)?.values,
+        _ => return Err("expected cpu, metal, xla-cpu, cuda or tpu".into()),
+    };
+    if values != reference {
+        return Err("discovery accelerator mismatch".into());
+    }
+    Ok(values)
+}

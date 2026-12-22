@@ -151,3 +151,11 @@ ebo process reply integration/platform/m52.ebo review.log 1 approved true
 The approved result contains batch 42 and two loans. Try `cancel` with the current revision instead of replying. Cancellation is terminal. A second journal can join the same schedule by appending its path. Each log advances independently. Recovery replays the entire journal under the pinned module digests and appends one atomic redb record. No live grants survive. Protect journal access because replay checks consistency and the operator supplies observations.
 
 Programs expose `start(input)`, `advance(state)` and `resume(state, answer)`. Use portable JSON values and Bool, Int or String requests. Scheduling is cooperative with up to 4096 slots per invocation. A single step has an 8 MiB checkpoint limit. There is no rollback of external actions.
+
+## Discover an adaptive RDF observation plan
+
+`ebo discover integration/platform/m53.ebo cpu --edits < integration/platform/m53.jsonl` evaluates all 256 possible input assignments against an Ebo graph pattern. Each question IRI denotes a specific source fact. Alternatives on a shared topic preserve the paper identity. There are seven positive assignments.
+
+The planner contracts a matrix of single-fact answer changes against outcome classes. Choose `metal`, `xla-cpu`, `cuda` or `tpu` instead of `cpu` to run this part on an explicit backend. Each result is checked against CPU counts. The CPU then minimizes expected reads over all adaptive binary question trees and replays the chosen plan on every assignment. Uniform independent inputs and unit costs give 522 reads across 256 cases. A fixed batch needs all eight facts.
+
+Supply one JSON object per edit. Boolean entries establish a value and null withdraws it. A determined result keeps an inclusion-minimal supporting set. Otherwise the planner reports the next question. The third edit reuses the negative answer. The fourth reopens it. This finite profile takes one to eight distinct question IRIs. It assumes every assignment is legal and observes only Boolean membership. It does not authorize acquisition or preserve proof counts.

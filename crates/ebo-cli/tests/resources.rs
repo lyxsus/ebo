@@ -206,3 +206,31 @@ fn process_replay() {
         false,
     );
 }
+
+#[test]
+fn adaptive() {
+    use std::process::Stdio;
+    let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .args(["discover", "integration/platform/m53.ebo", "cpu", "--edits"])
+        .stdin(Stdio::from(
+            std::fs::File::open(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../integration/platform/m53.jsonl"
+            ))
+            .unwrap(),
+        ))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let rows: Vec<serde_json::Value> = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|x| serde_json::from_str(x).unwrap())
+        .collect();
+    assert_eq!(rows[0]["totalReads"], 522);
+    assert_eq!(rows[0]["positive"], 7);
+    assert_eq!(rows[2]["result"]["answer"], false);
+    assert_eq!(rows[3]["reused"], true);
+    assert!(rows[4]["result"]["ask"].is_string());
+}

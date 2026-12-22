@@ -1,0 +1,26 @@
+...std::prelude.
+...std::rdf::prelude.
+...std::collections.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+:: = <urn:review:>.
+pub questions() = ["urn:check:optedIn", "urn:check:graphs", "urn:check:logic", "urn:check:author", "urn:check:paperGraphs", "urn:check:paperLogic", "urn:check:fellow", "urn:check:subclass"].
+fact(on, g) = if(on, g, graph {}).
+eligible = pattern(?person) {
+    q optedIn ?person.
+    q topic ?topic.
+    b1 author ?person.
+    b1 topic ?topic.
+    ?person: Fellow.
+    Fellow rdfs::subClassOf Researcher.
+}.
+pub goal(b) = {
+    facts = fact(b[0], graph { q optedIn bo. })
+        | fact(b[1], graph { q topic graphs. })
+        | fact(b[2], graph { q topic logic. })
+        | fact(b[3], graph { b1 author bo. })
+        | fact(b[4], graph { b1 topic graphs. })
+        | fact(b[5], graph { b1 topic logic. })
+        | fact(b[6], graph { bo: Fellow. })
+        | fact(b[7], graph { Fellow rdfs::subClassOf Researcher. }).
+    length(rowRecords(match(snapshot(facts), eligible))) > 0
+}.
