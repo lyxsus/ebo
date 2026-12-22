@@ -10,6 +10,7 @@ enum Code {
     Eval(Node),
     Binary(Node, crate::exact::Op),
     List(usize),
+    Tuple(usize),
     Branch(Node, usize),
     Jump(usize),
     Call(Node),
@@ -22,6 +23,7 @@ impl Code {
             Self::Closure(_) => "closure",
             Self::Eval(_) => "delegate",
             Self::Binary(..) => "binary",
+            Self::Tuple(_) => "tuple",
             Self::List(_) => "list",
             Self::Branch(..) => "branch",
             Self::Jump(_) => "jump",
@@ -46,6 +48,16 @@ fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
         Kind::Group => compile(p, module, node.first_child().unwrap(), code),
         Kind::Literal | Kind::Reference => code.push(Code::Load(node)),
         Kind::Lambda => code.push(Code::Closure(node)),
+        Kind::Tuple
+            if node
+                .children()
+                .all(|n| !matches!(n.kind(), Kind::NamedArgument | Kind::Spread)) =>
+        {
+            for x in node.children() {
+                compile(p, module, x, code)
+            }
+            code.push(Code::Tuple(node.children().count()))
+        }
         Kind::List if !node.children().any(|n| n.kind() == Kind::Generator) => {
             for item in node.children() {
                 compile(p, module, item, code)
@@ -159,6 +171,11 @@ impl Engine<'_> {
                     let b = stack.pop().unwrap();
                     let a = stack.pop().unwrap();
                     stack.push(self.math_op(env, n, op.clone(), &[a, b])?)
+                }
+                Code::Tuple(n) => {
+                    let items = stack.split_off(stack.len() - n);
+                    vm.allocated += items.capacity() * size_of::<Value>();
+                    stack.push(Value::Tuple(items));
                 }
                 Code::List(n) => {
                     let items = stack.split_off(stack.len() - n);

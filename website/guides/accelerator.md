@@ -69,3 +69,14 @@ The Metal path uses the native Rust backend. XLA targets require a Python enviro
 Both input relations must be nonempty in shape with entries zero or one. Each matrix is limited to 2²⁰ cells and the contraction to 2²⁴ products. This keeps integer sums exact on the float32 Metal path. Ebo checks axis identities and compares every result cell with the exact CPU planner. Request `proof` separately for RDF witnesses.
 
 Explicit targets fail when unavailable. Auto tries Metal on macOS for at least 2²⁰ products and combined input density of 25% or more, with CPU fallback. This is an initial heuristic. Compare requested, planned and actual devices. Dispatch time includes buffer preparation and any XLA subprocess startup and compilation. The verification run adds CPU work. No persistent residency is assumed.
+
+## Run the task graph on another device
+
+```sh
+ebo compare integration/platform/m47.ebo work cpu,metal,xla-cpu 3
+ebo accelerate integration/platform/m47.ebo reversed --device webgpu > tasks.html
+```
+
+Choose installed targets. CUDA and TPU use the same explicit JAX path via `cuda` and `tpu`. Compare checks every cell against the exact CPU join and every axis across samples. It reports first dispatch and upper median in nanoseconds. Metal reuses buffers within the process. XLA timings include starting Python per dispatch. Avoid reading these as isolated kernel timings.
+
+Open tasks.html locally in a WebGPU browser. The exported page contains the input matrices, RDF keys and reference counts. Keep it private when those facts are sensitive. It contracts tags through task IDs to owners, checks the result and renders keys and counts. A missing adapter fails visibly. Generating HTML alone does not exercise the device.

@@ -72,6 +72,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     if entry.contains(',') && export.is_some() {
         return Err("use one entry for StableHLO".into());
     }
+    if target == "webgpu" && entry.contains(',') {
+        return Err("single entry required".into());
+    }
     for entry in entry.split(',') {
         let before = session.writes();
         let Value::Tuple(pair) = offline_call(&p, entry, vec![]).map_err(err)? else {
@@ -102,6 +105,21 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             .map_err(|e| e.message)?;
         let reference_ns = start.elapsed().as_nanos();
         let expected = dense(&reference);
+        if target == "webgpu" {
+            let keys = |axis: &ebo_runtime::tensor::Axis| {
+                axis.keys()
+                    .iter()
+                    .map(|g| g.text().to_owned())
+                    .collect::<Vec<_>>()
+            };
+            let payload = json!({"rows":keys(left.rows()),"columns":keys(right.columns().unwrap()),"shared":keys(right.rows()),"a":dense(left),"b":dense(right),"expected":expected});
+            println!(
+                "{}",
+                include_str!("webgpu.html")
+                    .replace("__PLAN__", &payload.to_string().replace('<', r"\u003c"))
+            );
+            continue;
+        }
         let selected = match target.as_str() {
             "auto"
                 if cfg!(target_os = "macos")
@@ -166,6 +184,59 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         println!(
             "{}",
             json!({"entry":entry,"inputWrites":session.writes()-before,"requested":target,"planned":selected,"device":out.device,"rows":keys(left.rows()),"shared":keys(right.rows()),"columns":keys(right.columns().unwrap()),"counts":out.values.chunks(n).collect::<Vec<_>>(),"referenceNs":reference_ns,"dispatchNs":execution_ns,"checkedCells":m*n})
+        );
+    }
+    Ok(true)
+}
+
+pub fn compare(args: Vec<String>) -> Result<bool> {
+    let [file, name, devices, count] = args.as_slice() else {
+        return Err("compare FILE ENTRY DEVICES COUNT".into());
+    };
+    let n = count
+        .parse::<usize>()
+        .ok()
+        .filter(|i| (1..=100).contains(i))
+        .ok_or("expected 1..100 samples")?;
+    if name.contains(',') {
+        return Err("one entry required".into());
+    }
+    let mut baseline = None;
+    for target in devices.split(',') {
+        if !matches!(target, "cpu" | "metal" | "cuda" | "tpu" | "xla-cpu") {
+            return Err("unknown comparison device".into());
+        }
+        let out = Command::new(std::env::current_exe().map_err(err)?)
+            .args([
+                "accelerate",
+                file,
+                &vec![name.as_str(); n].join(","),
+                "--device",
+                target,
+            ])
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(err)?;
+        if !out.status.success() {
+            return Err(format!("{target} failed"));
+        }
+        let mut samples = vec![];
+        for line in String::from_utf8(out.stdout).map_err(err)?.lines() {
+            let row: serde_json::Value = serde_json::from_str(line).map_err(err)?;
+            let data = json!([row["rows"], row["shared"], row["columns"], row["counts"]]);
+            if baseline.get_or_insert_with(|| data.clone()) != &data {
+                return Err("key or count mismatch".into());
+            }
+            samples.push(row["dispatchNs"].as_u64().ok_or("missing time")?);
+        }
+        if samples.len() != n {
+            return Err("missing samples".into());
+        }
+        let cold = samples[0];
+        samples.sort_unstable();
+        println!(
+            "{}",
+            json!({"device":target,"firstNs":cold,"medianNs":samples[n/2],"samples":n})
         );
     }
     Ok(true)

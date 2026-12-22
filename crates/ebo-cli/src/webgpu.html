@@ -1,0 +1,52 @@
+<!doctype html><meta charset=utf-8><title>Ebo keyed contraction</title>
+<pre id="result">Waiting for WebGPU</pre>
+<script type=module>
+const plan=__PLAN__;
+const result=document.querySelector("#result");
+async function run({a,b,rows,shared,columns,expected}){
+ const adapter=await navigator.gpu?.requestAdapter();
+ if(!adapter) throw Error("WebGPU unavailable");
+ const device=await adapter.requestDevice();
+ const {queue}=device, U=GPUBufferUsage;
+ const m=rows.length,k=shared.length,n=columns.length;
+ const bytes=m*n*4;
+ device.pushErrorScope("validation");
+ const module=device.createShaderModule({code:`
+ @group(0) @binding(0) var<storage,read> a:array<u32>;
+ @group(0) @binding(1) var<storage,read> b:array<u32>;
+ @group(0) @binding(2) var<storage,read_write> c:array<u32>;
+ @compute @workgroup_size(64)
+ fn main(@builtin(global_invocation_id) id:vec3<u32>){
+   let i=id.x/${n}u;
+   let j=id.x%${n}u;
+   if(i>=${m}u){return;}
+   var v=0u;
+   for(var h=0u;h<${k}u;h++){v+=a[i*${k}u+h]*b[h*${n}u+j];}
+   c[id.x]=v;
+ }`});
+ const pipeline=await device.createComputePipelineAsync({layout:"auto",compute:{module,entryPoint:"main"}});
+ const buffers=[a,b].map(values=>{
+   const buf=device.createBuffer({size:values.length*4,usage:U.STORAGE|U.COPY_DST});
+   queue.writeBuffer(buf,0,new Uint32Array(values));
+   return buf;
+ });
+ buffers.push(device.createBuffer({size:bytes,usage:U.STORAGE|U.COPY_SRC}));
+ const read=device.createBuffer({size:bytes,usage:U.MAP_READ|U.COPY_DST});
+ const encoder=device.createCommandEncoder(), pass=encoder.beginComputePass();
+ pass.setPipeline(pipeline);
+ pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
+   entries:buffers.map((buffer,binding)=>({binding,resource:{buffer}}))}));
+ pass.dispatchWorkgroups(Math.ceil(m*n/64)); pass.end();
+ encoder.copyBufferToBuffer(buffers[2],0,read,0,bytes);
+ queue.submit([encoder.finish()]);
+ await read.mapAsync(GPUMapMode.READ);
+ const error=await device.popErrorScope();
+ if(error)throw error;
+ const values=[...new Uint32Array(read.getMappedRange())];
+ read.unmap(); device.destroy();
+ if(values.some((x,i)=>x!==expected[i]))throw Error("CPU mismatch");
+ return {device:"webgpu",adapter:adapter.info?.vendor,rows,shared,columns,counts:rows.map((_,i)=>values.slice(i*n,(i+1)*n))};
+}
+try {result.textContent=JSON.stringify(await run(plan),null,2)}
+catch(e){result.textContent="Failed "+e}
+</script>

@@ -291,3 +291,18 @@ fn histories() {
     run(&["limit", "0", file, "fetch", r#"["tasks"]"#], false);
     run(&["limit", "10000", file, "fetch", r#"["tasks"]"#], true);
 }
+
+#[test]
+fn web_plan() {
+    let file = "integration/platform/m47.ebo";
+    let page = run(
+        &["accelerate", file, "reversed", "--device", "webgpu"],
+        true,
+    );
+    assert!(
+        page.contains("dispatchWorkgroups")
+            && page.contains("urn:tasks:ada")
+            && !page.contains("__PLAN__")
+    );
+    assert!(run(&["compare", file, "work", "cpu", "3"], true).contains("medianNs"));
+}
