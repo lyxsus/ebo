@@ -1,6 +1,6 @@
 # Ebo implementation roadmap
 
-**M1 through M30 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
+**M1 through M60 have bounded Rust implementations.** [Reduce and solve](docs/solving.md) with `cargo run --locked -- run examples/math/constraints.ebo`. See [types and reasoning](docs/reasoning.md) for checked execution and validation. Run the [shortlist](examples/queries/shortlist.ebo) with `cargo run --locked -- run examples/queries/shortlist.ebo`. Read the [module guide](docs/modules.md) for the supported fragment. Verify [data.ebo](examples/data.ebo) with `cargo run --locked -- roundtrip --check examples/data.ebo` or print TriG with `cargo run --locked -- export --format trig examples/data.ebo`.
 
 From the checkout, use `cargo run --locked -- run examples/review.ebo` to load [review.ttl](examples/review.ttl), see seven typed rows and inspect why Bo and b1 matched. Add `--json` after `run` for [reference comparison](conformance/README.md).
 
@@ -10,14 +10,19 @@ This is a proposed delivery order. Milestone numbers describe dependencies, not 
 
 ## Native applications
 
-See [runnable applications](integration/general/README.md). These entries describe the current scope of each milestone.
+See [runnable applications](integration/general/README.md). M1 through M30 are listed under [where we are](#where-we-are) and M49 onward in the two sections after this table. Each entry describes the current scope of its milestone.
 
 | Milestone | Available | Still open |
 | --- | --- | --- |
-| M31–36 | [Packed weights and shards](docs/affine.md), [branching, limits, native document input](integration/investigation/README.md), [checkpointing](docs/higher.md) | General hardware portability and arbitrary model families |
-| M37 | Closed variant dispatch, explicit scalar generic arguments, conditional self-tail calls and checked calls | Mutual tail jumps and inferred polymorphism |
+| M31 | [Affine four-bit weights](docs/affine.md) in groups of 32 or 64 on CPU and Metal | Other group sizes and bit widths, packed kernels on other devices and arbitrary model families |
+| M32 | [Local sharded SafeTensors](docs/affine.md#m32--local-sharded-models) linked as one file-backed namespace with verified shards | Package locks and remote acquisition do not expand a shard index |
+| M33 | [Branching investigation](integration/investigation/README.md) with forked KV and recurrent state, compared with recomputation | CPU only, one linked program per tree, and no cache survives the invocation |
+| M34 | [Larger numerical arrays](integration/investigation/README.md#m34--larger-activations) by opt-in and right-aligned rectangular causal attention | At most 16,777,216 cells per array, for `run` and `branch` only. Tape and matrix work budgets stay separate |
+| M35 | [Activation replay](docs/higher.md#m35--activation-replay) for first-order derivatives of a pure unary tensor function | Nested derivatives and `batchMean` use the ordinary tape. Records and several active inputs need an ordinary call |
+| M36 | [Local evidence selection](integration/investigation/README.md#m36--local-evidence-selection) over PDF, text and HTML with native chat tokenizers | PDFs need a text layer. The recorded development question still gets a wrong answer |
+| M37 | Closed variant dispatch, explicit scalar generic arguments, conditional self-tail calls and checked calls | Named calls and complex generic relationships need explicit type arguments. M44 adds opt-in inference and M55 adds mutual tail jumps |
 | M38 | Embedded Ebo source libraries, text, regex, math, paths, CSV, JSON and JSONL | Wider OS support and arbitrary JSON numbers |
-| M39 | Transitive effect reports, ordered task groups, cancellation and single-use file handles | Static ownership proofs and preemption inside native calls |
+| M39 | Transitive effect reports, ordered task groups, cancellation and single-use file handles | Static ownership proofs beyond the staged readers of M46, and preemption inside native calls |
 | M40 | Register plans, branch and closure bytecode, evaluator parity, traces and slot allocation metrics | Specialized kernels still delegate and native heap allocations are outside the counters |
 | M41 | Durable transactions across named stores, subscriptions, loopback service and versioned C ABI | Cross-directory coordination and remote subscriptions |
 | M42 | Starter, portable bundles, REPL, benchmarks, list shrinking, VM coverage and debugger, rename preparation and native installers | Native kernel debugging and automatic platform release publication |
@@ -28,7 +33,41 @@ See [runnable applications](integration/general/README.md). These entries descri
 | M47 |[Keyed contraction](integration/platform/m47.ebo), native Metal, optional JAX XLA CPU, CUDA and TPU dispatch with StableHLO export, tuple bytecode, persistent Metal sessions, checked WebGPU pages and cross-device timing | VM delegates unsupported operations. TPU and CUDA need hardware validation |
 | M48 |[Launch board](integration/board/README.md), project test discovery, RDF interface generation and checked portable releases, native and WASI runners, local registry publication, editor folding and authenticated loopback sync | Hosted registries, remote identity services and standalone AOT compilation remain outside this profile |
 
+## RDF resources and finite discovery
+
+The [execution guide](website/guides/execution.md) has a runnable command for each entry.
+
+| Milestone | Available | Still open |
+| --- | --- | --- |
+| M49 | [Versioned RDF database](integration/platform/m49.ebo) with four quad indexes, atomic patches, revision checks and recovery of any earlier snapshot | Indexes cover the current revision only, so historical lookups rebuild and scan a snapshot. A patch cannot delete blank-node triples. One process opens a database at a time and history is never compacted |
+| M50 | [SPARQL over a pinned revision](integration/platform/m50.ebo), pattern translation, RDF import, revision-gated updates, a loopback endpoint and explicitly granted federation | Each load copies the revision into memory, and local queries have no time or result limit. Translation covers positive untyped patterns. Updates and imports store a full snapshot and can normalize literals. The endpoint is loopback only |
+| M51 | [Typed providers](integration/platform/m51.ebo) for files, directories, datasets, streams and web pages under host grants, with chained requests and offline replay | Receipts prove consistency, not origin or freshness. Created files and posts cannot be rolled back. Chains stop at 64 requests, `Lines` cannot be followed by another request and page scripts never run |
+| M52 | [Durable processes](integration/platform/m52.ebo) with typed replies, scheduling, verified branches, read fulfillment and a resident mode | Scheduling is cooperative, sequential and limited to one invocation. Opening a journal replays all of it. Resident mode cannot fulfill reads, and `Create`, `Post` and `Lines` requests cannot be fulfilled at all |
+| M53 | [Exact observation plans](integration/platform/m53.ebo) as adaptive trees, or as priced batches with a round limit over correlated cases | One to eight Boolean questions and at most 256 cases, with no guarantee for unlisted cases. Devices only count, and the search runs on CPU. The planner never acquires an observation |
+| M54 | [Finite controllers](integration/platform/m54.ebo) minimized from complete tables or [reset probes](integration/platform/anonymous.ebo), with circuits, chunk summaries, schedules and instruction banks | At most 16 states and 16 actions with one Boolean output. Circuits need exactly four classes and four actions. Learning assumes deterministic resets and a correct state bound. No hardware speedup is established |
+
+## General applications and execution
+
+These are the implemented slices of the M55–M60 proposal. See [functions](website/guides/functions.md) and [execution](website/guides/execution.md) for commands.
+
+| Milestone | Available | Still open |
+| --- | --- | --- |
+| M55 | [Mutual tail calls](integration/general/algorithms.ebo) that reuse one frame, plus [grouping and stable sorting](integration/general/stdlib/groups.ebo) written in Ebo | At most 100,000 jumps, between single-group functions of one module without return annotations. The insertion sort suits small lists and `ebo std` does not install the grouping module |
+| M56 | [Ebo decisions on a pinned dataset](integration/general/reservations.ebo), where the host commits a checked delta or reports a refusal | Each call loads the whole dataset, and any newer revision makes a write stale. Deltas inherit the blank-node limit of M49 |
+| M57 | Ordered evaluation of a revision range on 1 to 16 workers with `ebo dataset watch` | The last revision is fixed at the start, so new commits are not followed. Programs must be standalone modules and every revision is evaluated afresh |
+| M58 | Compiled expression blocks reused across revisions with `ebo dataset replay`, each result checked against the ordinary evaluator | Blocks last for one invocation and one linked program. Every revision is also evaluated by the reference path, so no speedup is established |
+| M59 | [Contractions inside ordinary functions](integration/general/dispatch.ebo) sent to a chosen device with `ebo compute` and checked against the CPU relation | Natural and Boolean products of binary matrices, up to 2²⁰ cells per matrix and 2²⁴ products. Provenance stays on CPU, XLA starts a process per product and a call with no eligible contraction fails |
+| M60 | [Local warehouse service](integration/general/orders.ebo) with declared routes, revision checks and request receipts stored in the same transaction | Loopback only, one shared bearer token and one request at a time. Refusals store no receipt, and shipment is recorded in RDF only |
+
+Remaining work includes full standard library coverage, large-scale incremental database plans, general actor scheduling, native code generation, persistent XLA sessions, hardware qualification and production service operations. `ebo --help` does not list `dataset` or `compute` yet.
+
+## Checks behind these entries
+
+`cargo test --locked --workspace` runs the Rust suites. Five loopback tests for M48, M50, M51 and M60 need `cargo test --locked -p ebo-cli --test platform --test resources --test general -- --ignored`. The CI test jobs run `ebo-code`, `ebo-kernel` and the `adapters`, `affine`, `batch`, `resident` and `transformer` suites, so the suites for M33, M34 and M37 through M60 run locally only. The device tests need Metal, and nothing in the suites exercises an XLA target or a WebGPU adapter.
+
 ## Where we are
+
+M0 through M30 are listed here. Later milestones are in the three tables above.
 
 | Capability | Evidence today | Remaining boundary |
 | --- | --- | --- |
@@ -70,6 +109,8 @@ See [runnable applications](integration/general/README.md). These entries descri
 Run `uv run --locked python -m unittest -v` from the checkout. Keep tests offline. The syntax suite should remain usable without an ontology engine, model weights, GPU or network.
 
 ## Order of work
+
+This table covers M0.5 through M30. Later milestones extend these and are listed with their limits above.
 
 | Milestone | Needs | Deliverable |
 | --- | --- | --- |
@@ -430,30 +471,3 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 | M6 | Persist the assertion log. Rebuild alternative supports and assignment indexes. | Delete one of two alternative supports |
 | M8 | Which precision, stochastic and gradient observations matter? | Two equal forward outputs with different backward rules |
 | M10 | When may projects share a runtime? | One independently reproduced operation with matching evidence |
-
-## RDF resources and finite discovery
-
-- M49 — Atomic RDF patches and recovery. Versioned RDF database. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m49.ebo).
-
-- M50 — Translate patterns and commit SPARQL updates. Query a pinned RDF snapshot. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m50.ebo).
-
-- M51 — Chain observations and replay without grants. Read a catalog through typed providers. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m51.ebo).
-
-- M52 — Branch journals and retain a live continuation. Resume a loan review. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m52.ebo).
-
-- M53 — Optimize correlated observations with a round budget. Discover an adaptive RDF observation plan. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m53.ebo).
-
-- M54 — Recover a controller from reset probes. Synthesize a finite RDF controller. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m54.ebo).
-
-## General applications and execution
-
-These are the implemented slices of the M55–M60 proposal. See [functions](website/guides/functions.md) and [execution](website/guides/execution.md) for limits and commands.
-
-- M55 — Mutually recursive tail calls and [collection algorithms](integration/general/algorithms.ebo).
-- M56 — [RDF transaction decisions](integration/general/reservations.ebo) with revision checks.
-- M57 — Ordered parallel replay of immutable dataset revisions.
-- M58 — Reuse compiled VM blocks with fresh per-revision contexts.
-- M59 — [Embedded binary contractions](integration/general/dispatch.ebo) in checked device programs.
-- M60 — [Local warehouse service](integration/general/orders.ebo) with transactional request receipts.
-
-Remaining work includes full standard library coverage, large-scale incremental database plans, general actor scheduling, native code generation, persistent XLA sessions, hardware qualification and production service operations.
