@@ -364,3 +364,36 @@ fn rdf_stock() {
     assert!(op("write", "2", "release", true).contains("released"));
     assert!(run(&["db", "show", db, "3"], true).contains("urn:stock:audit"));
 }
+#[test]
+fn ordered_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stock");
+    let db = file.to_str().unwrap();
+    let p = "integration/general/reservations.ebo";
+    run(
+        &["db", "commit", db, "0", "integration/general/stock.ebo"],
+        true,
+    );
+    for f in ["reserve", "release"] {
+        run(&["dataset", "write", db, "head", p, f, "{}"], true);
+    }
+    let replay = |n| {
+        run(
+            &["dataset", "watch", db, "1", "head", p, "reorder", n],
+            true,
+        )
+    };
+    let serial = replay("1");
+    assert_eq!(serial, replay("3"));
+    assert_eq!(
+        serial
+            .lines()
+            .map(|l| l.contains("\"value\":true"))
+            .collect::<Vec<_>>(),
+        [false, true, false]
+    );
+    run(
+        &["dataset", "watch", db, "1", "head", p, "reorder", "0"],
+        false,
+    );
+}

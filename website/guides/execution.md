@@ -263,3 +263,9 @@ ebo dataset write stock.db head integration/general/reservations.ebo reserve '{}
 ```
 
 Functions receive the pinned dataset and a JSON argument. Reads return a portable value. A write returns `(commit: false, value: reason)` or `(commit: true, value: reply, delete: removals, insert: additions)`. Only the host can publish the two graph deltas. A stale writer fails even when its query returned available. Repeating at the new head reports sold out. The full dataset is loaded per snapshot. The write transaction checks the whole revision and updates touched index entries.
+
+## Watch a bounded RDF history in parallel
+
+`ebo dataset watch stock.db 1 head integration/general/reservations.ebo reorder 4` pins the ending revision before starting. Each ordinary Ebo function invocation receives the dataset and its revision. Four workers can evaluate four different snapshots concurrently. The host reads one batch at a time, waits for every result and emits ordered JSON lines. Each line includes the revision even when the value stays unchanged. A failed batch emits no partial results. Resume at the next unread revision. The first line of each run has `changed: true`.
+
+This finite replay uses standalone modules and fresh evaluation. For live maintenance of individual joins use `store watch`.

@@ -54,6 +54,18 @@ pub fn invoke(
     }
 }
 pub fn run(args: Vec<String>) -> Result<bool> {
+    if let [mode, file, start, end, path, fun, workers] = args.as_slice()
+        && mode == "watch"
+    {
+        return watch(
+            file,
+            start.parse().map_err(|_| "invalid start")?,
+            end,
+            path,
+            fun,
+            workers.parse().map_err(|_| "invalid workers")?,
+        );
+    }
     let [mode, file, base, path, f, input] = args.as_slice() else {
         return Err("expected dataset read|write DB REV FILE FUNCTION JSON".into());
     };
@@ -72,4 +84,72 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     )?;
     println!("{result}");
     Ok(true)
+}
+
+fn watch(file: &str, start: u64, end: &str, path: &str, fun: &str, workers: usize) -> Result<bool> {
+    use std::{io::Write, thread};
+    if !(1..=16).contains(&workers) {
+        return Err("expected 1..16 workers".into());
+    }
+    let end = db::snapshot(file, end).map_err(err)?.0;
+    if start == 0 || start > end {
+        return Err("invalid revision interval".into());
+    }
+    let source = std::fs::read_to_string(path).map_err(err)?;
+    let mut previous = None;
+    let mut revisions = start..=end;
+    let mut out = std::io::stdout().lock();
+    loop {
+        let mut batch = vec![];
+        for rev in revisions.by_ref().take(workers) {
+            let (_, text) = db::snapshot(file, &rev.to_string()).map_err(err)?;
+            batch.push((rev, text));
+        }
+        if batch.is_empty() {
+            return Ok(true);
+        }
+        let results = thread::scope(|scope| -> Result<Vec<_>> {
+            let mut jobs = vec![];
+            for (rev, text) in batch {
+                let src = ebo_modules::Source::new(path, source.clone());
+                jobs.push(
+                    thread::Builder::new()
+                        .stack_size(32 << 20)
+                        .spawn_scoped(scope, move || -> Result<_> {
+                            let p = ebo_modules::Program::link(src, |_, _| {
+                                Err("watch requires a standalone module".into())
+                            })
+                            .map_err(err)?;
+                            let data =
+                                Data::new(format!("{file}@{rev}"), db::parse(&text).map_err(err)?);
+                            let result = offline_call(
+                                &p,
+                                fun,
+                                vec![
+                                    Value::Graph(Rc::new(data)),
+                                    Value::Integer(i64::try_from(rev).map_err(err)?),
+                                ],
+                            )
+                            .map_err(err)?;
+                            Ok((rev, encode(result)?))
+                        })
+                        .map_err(err)?,
+                );
+            }
+            jobs.into_iter()
+                .map(|j| j.join().map_err(|_| "worker failed")?)
+                .collect()
+        })?;
+        for (revision, value) in results {
+            let changed = previous.as_ref() != Some(&value);
+            writeln!(
+                out,
+                "{}",
+                json!({"revision":revision,"value":value,"changed":changed})
+            )
+            .map_err(err)?;
+            previous = Some(value);
+        }
+        out.flush().map_err(err)?;
+    }
 }

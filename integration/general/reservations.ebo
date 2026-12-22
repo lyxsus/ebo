@@ -13,3 +13,5 @@ pub reserve(data, request) =
         (commit: false, value: "sold out")).
 pub release(data, request) =
     (commit: true, value: "released", delete: graph { unit reservedBy ada. }, insert: graph {}).
+
+pub reorder(data, revision) = available(data, revision) == 0.
