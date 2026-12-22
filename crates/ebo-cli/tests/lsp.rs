@@ -181,6 +181,7 @@ fn navigation_links_only_open_buffers_and_renames_resolved_references() {
         request(2, "definition", at(app, 1, character + 1)),
         request(3, "definition", at(lib, 3, 20)),
         request(4, "references", at(lib, 2, 1)),
+        request(14, "prepareRename", at(lib, 2, 1)),
         request(5, "rename", at(app, 1, character)),
         request(6, "rename", at(lib, 2, 1)),
         request(7, "rename", at(lib, 2, 1)),
@@ -196,7 +197,14 @@ fn navigation_links_only_open_buffers_and_renames_resolved_references() {
         json!({"method":"exit"}),
     ]);
     let reply = |id| messages.iter().find(|r| r["id"] == json!(id)).unwrap();
-    assert_eq!(reply(1)["result"]["capabilities"]["renameProvider"], true);
+    assert_eq!(
+        reply(1)["result"]["capabilities"]["renameProvider"]["prepareProvider"],
+        true
+    );
+    assert_eq!(
+        reply(14)["result"]["start"],
+        json!({"line":2,"character":0})
+    );
     assert_eq!(reply(2)["result"][0]["uri"], lib);
     assert_eq!(
         reply(2)["result"][0]["range"]["start"],

@@ -31,8 +31,9 @@ fn create(path: &str) -> Result<bool> {
     println!("Created {}", d.display());
     Ok(true)
 }
-fn suite(path: &str) -> Result<bool> {
+fn suite(path: &str, coverage: bool) -> Result<bool> {
     let p = link(path)?;
+    let hits = Hits::default();
     let mut passed = 0;
     let mut total = 0;
     'suite: for name in p
@@ -45,10 +46,41 @@ fn suite(path: &str) -> Result<bool> {
         let property = name.starts_with("property_");
         for i in 0..if property { 65 } else { 1 } {
             let n = if i % 2 == 0 { -(i / 2) } else { (i + 1) / 2 };
-            let args = if property { vec![json!(n)] } else { vec![] };
-            let outcome = call(&p, name, args);
+            let list = name.starts_with("property_list_");
+            let items: Vec<i32> = (0..i % 13).map(|j| (i * 31 + j * 17) % 65 - 32).collect();
+            let args = if list {
+                vec![json!(items)]
+            } else if property {
+                vec![json!(n)]
+            } else {
+                vec![]
+            };
+            let outcome = if coverage {
+                let h = hits.clone();
+                instrument(
+                    &p,
+                    name,
+                    args,
+                    Box::new(move |v| {
+                        *h.borrow_mut()
+                            .entry(format!("{}:{}", v["source"], v["line"]))
+                            .or_default() += 1;
+                        true
+                    }),
+                )
+            } else {
+                call(&p, name, args)
+            };
             if !matches!(outcome, Ok(Value::Bool(true))) {
-                let detail = if property {
+                let detail = if list && matches!(outcome, Ok(Value::Bool(false))) {
+                    format!(
+                        " shrunk {}",
+                        json!(shrink(items, |xs| matches!(
+                            call(&p, name, vec![json!(xs)]),
+                            Ok(Value::Bool(false))
+                        )))
+                    )
+                } else if property {
                     format!(" input {n}")
                 } else {
                     String::new()
@@ -65,6 +97,12 @@ fn suite(path: &str) -> Result<bool> {
         }
         passed += 1;
         println!("ok {name}");
+    }
+    if coverage {
+        println!(
+            "{}",
+            json!({"lineHits":*hits.borrow(),"sources":p.modules().iter().map(|m|&m.source.location).collect::<Vec<_>>()})
+        )
     }
     println!("{passed}/{total} passed");
     Ok(total > 0 && total == passed)
@@ -123,8 +161,10 @@ pub fn run(command: &str, args: Vec<String>) -> Result<bool> {
     match (command, args.as_slice()) {
         ("std", [path]) => install_std(Path::new(path)),
         ("new", [path]) => create(path),
-        ("test", []) => suite("main.ebo"),
-        ("test", [path]) => suite(path),
+        ("test", []) => suite("main.ebo", false),
+        ("test", [path]) => suite(path, false),
+        ("coverage", [path]) => suite(path, true),
+        ("debug", [path, f, args]) => debug(path, f, args),
         ("repl", []) => repl(),
         ("bench", [path, f, input, count]) => {
             let p = link(path)?;
@@ -175,5 +215,89 @@ fn install_std(path: &Path) -> Result<bool> {
     ] {
         fs::write(path.join(name), src).map_err(err)?;
     }
+    Ok(true)
+}
+
+type Hits = std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<String, usize>>>;
+fn instrument(
+    p: &Program,
+    name: &str,
+    args: Vec<Value>,
+    observer: ebo_runtime::program::vm::Observer,
+) -> Result<Value> {
+    let values = args
+        .into_iter()
+        .map(crate::app::decode)
+        .collect::<Result<_>>()?;
+    let (v, _) =
+        ebo_runtime::program::vm::observe(p, name, values, false, Some(observer)).map_err(err)?;
+    crate::app::encode(v)
+}
+fn shrink(mut xs: Vec<i32>, mut fails: impl FnMut(&[i32]) -> bool) -> Vec<i32> {
+    'next: loop {
+        for i in 0..xs.len() {
+            let mut trial = xs.clone();
+            trial.remove(i);
+            if fails(&trial) {
+                xs = trial;
+                continue 'next;
+            }
+            for n in 0..xs[i].abs() {
+                let mut trial = xs.clone();
+                trial[i] = n * xs[i].signum();
+                if fails(&trial) {
+                    xs = trial;
+                    continue 'next;
+                }
+            }
+        }
+        return xs;
+    }
+}
+fn debug(path: &str, f: &str, args: &str) -> Result<bool> {
+    let p = link(path)?;
+    let mut step = true;
+    let mut stop = None;
+    let mut last = None;
+    let hook = move |v: &Value| {
+        let here = (v["source"].as_u64().unwrap(), v["line"].as_u64().unwrap());
+        let pause = step || (stop == Some(here) && last != Some(here));
+        last = Some(here);
+        if !pause {
+            return true;
+        }
+        println!("{v}");
+        loop {
+            let mut line = String::new();
+            if !matches!(io::stdin().read_line(&mut line),Ok(n) if n>0) {
+                return false;
+            }
+            match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+                ["step"] => {
+                    step = true;
+                    return true;
+                }
+                ["continue"] => {
+                    step = false;
+                    return true;
+                }
+                ["quit"] => return false,
+                ["stack"] => println!("{}", v["stack"]),
+                ["clear"] => stop = None,
+                ["break", n] => match n.parse() {
+                    Ok(n) => stop = Some((here.0, n)),
+                    Err(_) => eprintln!("expected line"),
+                },
+                _ => eprintln!("step | break LINE | clear | stack | continue | quit"),
+            }
+        }
+    };
+    let result = instrument(
+        &p,
+        f,
+        serde_json::from_str(args).map_err(err)?,
+        Box::new(hook),
+    )?;
+    println!("{result}");
     Ok(true)
 }

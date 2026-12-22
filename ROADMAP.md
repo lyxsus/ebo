@@ -15,12 +15,12 @@ See [runnable applications](integration/general/README.md). These entries descri
 | Milestone | Available | Still open |
 | --- | --- | --- |
 | M31–36 | [Packed weights and shards](docs/affine.md), [branching, limits, native document input](integration/investigation/README.md), [checkpointing](docs/higher.md) | General hardware portability and arbitrary model families |
-| M37 | Checked calls, tagged records, explicit stack-safe steps | Closed variant dispatch, explicit scalar generics and direct conditional tail calls use the checked evaluator. Mutual jumps and inferred type arguments are open. |
-| M38 | Ebo collection functions, JSON, JSONL and line inputs | Native distribution of source libraries and wider text, numerical and system APIs |
-| M39 | Ordered concurrent streams, explicit local replies | Inferred effects, cancellable task groups and linear resources |
-| M40 | Checked integer register plans with fallback | Branches, closures, general bytecode execution and allocation profiling |
-| M41 | Durable single-writer transitions, views and a loopback JSON endpoint | Multi-store transactions, subscriptions, stable foreign ABI |
-| M42 | Project starter, tests, REPL, benchmarks and portable sources | Property shrinking, coverage, debugger, editor refactors and platform release installers |
+| M37 | Closed variant dispatch, explicit scalar generic arguments, conditional self-tail calls and checked calls | Mutual tail jumps and inferred polymorphism |
+| M38 | Embedded Ebo source libraries, text, regex, math, paths, CSV, JSON and JSONL | Wider OS support and arbitrary JSON numbers |
+| M39 | Transitive effect reports, ordered task groups, cancellation and single-use file handles | Static ownership proofs and preemption inside native calls |
+| M40 | Register plans, branch and closure bytecode, evaluator parity, traces and slot allocation metrics | Specialized kernels still delegate and native heap allocations are outside the counters |
+| M41 | Durable transactions across named stores, subscriptions, loopback service and versioned C ABI | Cross-directory coordination and remote subscriptions |
+| M42 | Starter, portable bundles, REPL, benchmarks, list shrinking, VM coverage and debugger, rename preparation and native installers | Native kernel debugging and automatic platform release publication |
 
 ## Where we are
 

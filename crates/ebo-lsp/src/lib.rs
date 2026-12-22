@@ -142,6 +142,7 @@ impl Session {
             "textDocument/hover" | "textDocument/codeAction" => return self.meaning(req),
             "textDocument/definition"
             | "textDocument/references"
+            | "textDocument/prepareRename"
             | "textDocument/rename"
             | "textDocument/completion" => return self.navigation(req),
             "textDocument/documentSymbol" => {
@@ -222,7 +223,7 @@ fn serve(connection: &Connection) -> Result<()> {
         "codeActionProvider":true,
         "definitionProvider":true,
         "referencesProvider":true,
-        "renameProvider":true,
+        "renameProvider":{"prepareProvider":true},
         "completionProvider":{"triggerCharacters":[":"]}
     }))?;
     let mut session = Session {

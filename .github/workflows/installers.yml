@@ -1,0 +1,30 @@
+name: Native distributions
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked -p ebo-cli
+      - if: runner.os != 'Windows'
+        run: |
+          sh scripts/install.sh dist
+          dist/bin/ebo test integration/general/cart.ebo
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/install.ps1 dist
+          ./dist/bin/ebo.exe test integration/general/cart.ebo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ebo-${{ matrix.os }}
+          path: dist
+          if-no-files-found: error

@@ -171,3 +171,21 @@ This produces a versioned source bundle for the Ebo runtime. It includes the lin
 ## Check finite integer properties
 
 Run `ebo test integration/general/properties.ebo`. Each `property_` function receives integers from −32 through 32 in order of increasing absolute value, positive first on ties. The first failure prints the counterexample. A pass covers only those 65 inputs. Enter `:types` in the REPL to examine inferred types, outstanding obligations and host requirements without evaluating the bindings.
+
+## Investigate a shopping cart
+
+The checkout includes `integration/general/cart.ebo`. Its property says that crediting every line by one changes the total by the number of lines. From the repository root run
+
+```sh
+ebo test integration/general/cart.ebo
+ebo coverage integration/general/cart.ebo
+ebo debug integration/general/cart.ebo total '[[4,-1]]'
+```
+
+The test runner calls each `test_` function once. It tries 65 integers from zero out to ±32 for `property_` and 65 deterministic integer lists of up to 12 elements for `property_list_`. On a false list result, it deletes individual items and reduces magnitudes while the property stays false. Try replacing the last line with `pub property_list_short(xs) = length(xs) < 2.` in a copy. The reported counterexample should shrink to `[0,0]`. A passing sample leaves other inputs untested.
+
+Coverage runs the suite through the expression VM. Look up `0:2` in `lineHits` to see instructions attributed to line two of the first entry in `sources`. Counts include returns. Delegated native work has no internal line coverage.
+
+The debugger stops before the first instruction. Type `step` to execute one instruction, `stack` for operand kinds, `break 2` to stop on the next entry to line two in this module, `clear` to remove the breakpoint, `continue` to run or `quit` to abort. Continuing the example prints 3. Both commands use offline portable inputs.
+
+Editors can ask `textDocument/prepareRename` for the UTF-16 range of a unique binding before showing a rename field. Keep affected modules open so rename can include their references.

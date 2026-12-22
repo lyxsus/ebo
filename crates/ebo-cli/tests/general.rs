@@ -280,3 +280,48 @@ fn atomic_accounts() {
     assert_eq!(first, run(&["subscribe", d, "1"], true));
     assert_eq!(run(&["subscribe", d, "0"], true).lines().count(), 2);
 }
+
+#[test]
+fn developer_tools() {
+    let p = "integration/general/cart.ebo";
+    let report = run(&["coverage", p], true);
+    assert!(
+        report.contains("lineHits") && report.contains("0:2") && report.contains("2/2 passed"),
+        "{report}"
+    );
+    let t = tempfile::tempdir().unwrap();
+    let file = t.path().join("fail.ebo");
+    std::fs::write(
+        &file,
+        "...std::prelude.\npub property_list_bad(xs) = length(xs) < 2.",
+    )
+    .unwrap();
+    assert!(run(&["test", file.to_str().unwrap()], false).contains("shrunk [0,0]"));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .args([
+            "debug",
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../integration/general/cart.ebo"
+            ),
+            "total",
+            "[[1,2]]",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"step\nstack\ncontinue\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    let out = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        result.status.success() && out.matches("opcode").count() == 2 && out.ends_with("3\n"),
+        "{out}"
+    );
+}

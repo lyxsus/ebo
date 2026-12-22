@@ -1,0 +1,4 @@
+...std::prelude.
+pub total(xs) = sum(xs).
+pub test_sale() = total([4, -1]) == 3.
+pub property_list_credit(xs) = total(map(x => x + 1, xs)) == total(xs) + length(xs).

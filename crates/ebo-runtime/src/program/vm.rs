@@ -30,6 +30,7 @@ impl Code {
         }
     }
 }
+pub type Observer = Box<dyn FnMut(&serde_json::Value) -> bool>;
 #[derive(Default)]
 pub(super) struct Vm {
     cache: HashMap<(ModuleId, TextRange), Rc<Vec<Code>>>,
@@ -37,6 +38,7 @@ pub(super) struct Vm {
     peak: usize,
     allocated: usize,
     events: Vec<serde_json::Value>,
+    observer: Option<Observer>,
     trace: bool,
 }
 fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
@@ -115,8 +117,29 @@ impl Engine<'_> {
             let vm = self.vm.as_mut().unwrap();
             *vm.counts.entry(ins.label()).or_default() += 1;
             vm.peak = vm.peak.max(stack.len());
-            if vm.trace && vm.events.len() < 10000 {
-                vm.events.push(serde_json::json!({"source":module,"range":format!("{:?}",key.1),"pc":pc,"opcode":ins.label(),"stack":stack.iter().map(Value::kind).collect::<Vec<_>>() }));
+            if vm.observer.is_some() || (vm.trace && vm.events.len() < 10000) {
+                let span = match ins {
+                    Code::Load(n)
+                    | Code::Closure(n)
+                    | Code::Eval(n)
+                    | Code::Binary(n, _)
+                    | Code::Branch(n, _)
+                    | Code::Call(n) => n.text_range(),
+                    _ => key.1,
+                };
+                let line = 1 + self.program.module(module).source.text[..usize::from(span.start())]
+                    .bytes()
+                    .filter(|b| *b == 10)
+                    .count();
+                let event = serde_json::json!({"source":module,"line":line,"range":format!("{:?}",span),"pc":pc,"opcode":ins.label(),"stack":stack.iter().map(Value::kind).collect::<Vec<_>>() });
+                if let Some(observe) = &mut vm.observer
+                    && !observe(&event)
+                {
+                    return Err(self.error(env, node, "M008", "debugger stopped"));
+                }
+                if vm.trace && vm.events.len() < 10000 {
+                    vm.events.push(event)
+                }
             }
             pc += 1;
             let capacity = stack.capacity();
@@ -167,11 +190,21 @@ pub fn execute(
     values: Vec<Value>,
     trace: bool,
 ) -> Result<(Value, serde_json::Value)> {
+    observe(program, name, values, trace, None)
+}
+pub fn observe(
+    program: &Program,
+    name: &str,
+    values: Vec<Value>,
+    trace: bool,
+    observer: Option<Observer>,
+) -> Result<(Value, serde_json::Value)> {
     let mut deny = |_: &str, _: &str| Err("bytecode cannot read graphs".into());
     let mut e = Engine::new(program, &mut deny);
     e.prepare_skill()?;
     e.vm = Some(Vm {
         trace,
+        observer,
         ..Vm::default()
     });
     let value = e.skill_call(name, values)?;

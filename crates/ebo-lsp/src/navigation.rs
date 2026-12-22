@@ -148,6 +148,9 @@ impl Session {
         let [definition] = usage.definitions.as_slice() else {
             return Err("need one unambiguous binding".into());
         };
+        if method == "textDocument/prepareRename" {
+            return Ok(as_json(usage.site)["range"].clone());
+        }
         if method == "textDocument/references" {
             let include = params
                 .pointer("/context/includeDeclaration")

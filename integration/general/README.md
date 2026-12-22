@@ -29,3 +29,16 @@ checks the supplied input. It does not certify a bundle's origin.
 
 The [application tests](../../crates/ebo-cli/tests/general.rs) cover the
 command paths and rejection cases. Run `cargo test --locked -p ebo-cli --test general`.
+
+## Inspect and distribute a cart
+
+Run from the repository root.
+
+```sh
+target/debug/ebo coverage integration/general/cart.ebo
+printf 'step\nstack\ncontinue\n' | target/debug/ebo debug integration/general/cart.ebo total '[[4,-1]]'
+cargo build --release --locked -p ebo-cli
+sh scripts/install.sh "$HOME/.local"
+```
+
+Expect two passing checks and a final total of three. See the [tool guide](../../website/guides/cli.md) for list shrinking and breakpoints. Try [accounts](accounts.ebo) and the [C host](embed.c) with the [service guide](../../website/guides/live.md).

@@ -59,3 +59,9 @@ If the extension cannot find the binary, set `ebo.serverPath` in User Settings t
 In the [playground](playground.html), use **Types** to toggle inferred labels, **Suggest** for completion and **Format** for formatting. These controls appear in inline examples when you choose **Edit**. The type labels are editor decorations. Copying the source leaves them out.
 
 The browser provides an in-memory set of project files. An edit in one playground session does not change the repository. Use [the command reference](cli.html) for native files, journals and replay.
+
+## Install native tools from a release build
+
+Run `cargo build --release --locked -p ebo-cli` at the checkout root. On macOS or Linux run `sh scripts/install.sh "$HOME/.local"`. On Windows with MSVC run `./scripts/install.ps1 "$HOME/.ebo"` in PowerShell. Add the chosen prefix’s `bin` directory to your search path. Both scripts replace the CLI, C header and matching native library under that prefix. Choose an empty prefix to keep an older installation.
+
+Verify with `ebo test integration/general/cart.ebo`. The manual Native distributions workflow builds each platform separately and checks the installed command before uploading artifacts. Restore executable permissions on Unix after unpacking a ZIP.
