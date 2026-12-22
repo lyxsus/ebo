@@ -50,6 +50,22 @@ try {
   }
   await checkVisuals(p, base)
   await p.goto(base + 'examples.html')
+  await p.click('#find')
+  const search = p.locator('#search input')
+  for (const [term, anchor] of [
+    ['Float32', 'functions.html#fn-Float32'],
+    ['float32()', 'functions.html#fn-float32'],
+    ['KV cache', 'transformers.html#what-goes-in-the-kv-cache'],
+    ['CPU model', 'playground.html#models'],
+  ]) {
+    await search.fill(term)
+    await p.locator('#hits a').first().waitFor()
+    assert.equal(await p.locator('#hits a').first().getAttribute('href'), anchor)
+  }
+  await search.press('Enter')
+  await p.waitForURL('**/playground.html#models')
+  await p.locator('#models').waitFor()
+  await p.goto(base + 'examples.html')
   const examples = p.locator('[data-filter] input')
   await examples.fill('framePullback')
   assert(await p.locator('#example-neural-messages-ebo').isVisible())
@@ -349,7 +365,7 @@ try {
       }
     }
     console.log(count + ' browser snippets passed')
-    assert(count >= 116)
+    assert(count >= 117)
   }
   console.log('Passed', base)
 } finally {

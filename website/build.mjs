@@ -53,13 +53,20 @@ for (const line of read('lesson-cards.txt').split(/\r?\n/).filter(Boolean)) {
     throw Error('Invalid lesson card ' + id)
   cards.set(id, { lead, read: explanation, result, edit })
 }
+// New technical reports are readable as soon as they land. A curated
+// chapter can introduce them later without changing the public URL.
+const standalone = new Set()
+const readNote = (key) =>
+  read('../' + notes[key]).replace(/\[([^\]]+)\]\(https:\/\/app\.notion\.com\/[^)]+\)/g, '$1')
 for (const name of readdirSync('../docs').filter((f) => f.endsWith('.md'))) {
   const key = basename(name, '.md')
   notes[key] = 'docs/' + name
-  if (!pages().some((p) => p.key === key))
+  if (!pages().some((p) => p.key === key)) {
     shelves.Project[key] = read('../docs/' + name)
       .split('\n')[0]
       .replace(/^# (M\d+ · )?/, '')
+    if (!existsSync('guides/' + name)) standalone.add(key)
+  }
 }
 const book = pages()
 const get = (key) => book.find((p) => p.key === key)
@@ -151,7 +158,7 @@ function render(page) {
         },
       }),
     })
-    html = resolveLinks(html, legacy ? notes[key] : 'guide.md')
+    html = resolveLinks(html, legacy || standalone.has(key) ? notes[key] : 'guide.md')
     return html.replace(/<h([1-5])>(.*?)<\/h\1>/g, (_, level, text) => {
       const label = plain(text)
       let id = slug(text.replace(/<[^>]*>/g, '')) || 'section'
@@ -180,11 +187,11 @@ function render(page) {
     }
   }
   const source = key === 'labs' ? 'labs.md' : 'guides/' + key + '.md'
-  const manuscript = read(source).replace(
+  const manuscript = (standalone.has(key) ? readNote(key) : read(source)).replace(
     '<!--state-count-->',
     String(Object.values(sceneData).flat().length),
   )
-  const manuscriptPath = 'website/' + source
+  const manuscriptPath = standalone.has(key) ? notes[key] : 'website/' + source
   const title = manuscript.split('\n')[0].slice(2)
   let html = parse(manuscript)
   const description = plain(html.match(/<p>([\s\S]*?)<\/p>/)?.[1] || page.label)
@@ -193,11 +200,8 @@ function render(page) {
     .replace(/<!--visual:([a-z]+)-->/g, (_, name) => visual(name, sceneData))
     .replace(/<!--library:(examples|functions)-->/g, (_, kind) => library(kind, sections))
   let technical = ''
-  if (notes[key]) {
-    const raw = read('../' + notes[key]).replace(
-      /\[([^\]]+)\]\(https:\/\/app\.notion\.com\/[^)]+\)/g,
-      '$1',
-    )
+  if (notes[key] && !standalone.has(key)) {
+    const raw = readNote(key)
     // Distinguish the reference path from newer optional decoder backends.
     const reference =
       key === 'transformers'
@@ -261,6 +265,17 @@ function render(page) {
 }
 for (const page of book) render(page)
 if (cards.size) throw Error('Unknown lesson cards ' + [...cards.keys()].join(', '))
+const playground = read('playground.html')
+const help = playground.split('<section class="lab-help">')[1].split('</section>')[0]
+const settings = help.split(/(?=<h[23] id=")/).flatMap((part) => {
+  const h = part.match(/^<h[23] id="([^"]+)">(.+?)<\/h[23]>/)
+  if (!h) return []
+  const sections = [[h[1], plain(h[2]), plain(part.slice(h[0].length))]]
+  for (const [, title, description] of part.matchAll(/<dt>(.*?)<\/dt>\s*<dd>([\s\S]*?)<\/dd>/g))
+    sections.push([h[1], plain(title), plain(description)])
+  return sections
+})
+index.push(['playground', 'Playground', settings, 'Tools'])
 out('search.js', 'window.pages=' + JSON.stringify(index) + ';')
 out('lessons.js', 'window.lessons=' + JSON.stringify(lessons) + ';')
 out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
@@ -285,7 +300,7 @@ out(
   shell(
     'playground',
     'Playground',
-    read('playground.html'),
+    playground,
     'Run Ebo programs, edit data and inspect evidence in your browser.',
   ),
 )

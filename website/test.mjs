@@ -1,5 +1,6 @@
 import { version } from './assets.mjs'
 import { builtins } from './builtins.mjs'
+import { find } from './search.mjs'
 import { scenes } from './visual-programs.mjs'
 import { tryEdit } from './example-edits.mjs'
 import { expectedError } from './tours.mjs'
@@ -18,6 +19,10 @@ let links = 0
 for (const page of html) {
   const body = read(page)
   assert.match(body, /<h1[ >]/, page)
+  for (const [, source] of body.matchAll(
+    /class="source-link" href="https:\/\/github.com\/lyxsus\/ebo\/blob\/main\/([^"]+)"/g,
+  ))
+    assert(existsSync('../' + source), page + ' missing page source ' + source)
   for (const [, url] of body.matchAll(/(?:href|src)="([^"]+)"/g)) {
     if (/^(https?:|mailto:)/.test(url)) continue
     const [path, hash] = url.split('#')
@@ -35,8 +40,21 @@ for (const page of html) {
   }
 }
 runInNewContext(read('search.js'), { window: w })
-assert.equal(w.pages.length, html.length - 2)
+assert.equal(w.pages.length, html.length - 1)
 for (const [k] of w.pages) assert(html.includes(k + '.html'))
+for (const [query, target] of [
+  ['CPU model', 'playground.html#models'],
+  ['Scorer + gradients', 'playground.html#models'],
+  ['Live ranker', 'playground.html#models'],
+  ['Playground settings', 'playground.html#settings-help'],
+  ['KV cache', 'transformers.html#what-goes-in-the-kv-cache'],
+  ['float32()', 'functions.html#fn-float32'],
+  ['Float32()', 'functions.html#fn-Float32'],
+]) {
+  assert.equal(find(w.pages, query)[0]?.url, target, query)
+  const [page, anchor] = target.split('#')
+  assert(read(page).includes('id="' + anchor + '"'), query)
+}
 console.log(html.length + ' pages, ' + links + ' local references checked')
 
 for (const name of Object.keys(scenes))
@@ -44,6 +62,7 @@ for (const name of Object.keys(scenes))
 const api = Object.entries(builtins()).filter(([, v]) => v.group)
 for (const [k, v] of api) {
   assert(read('functions.html').includes('id="fn-' + k + '"'), k)
+  assert.equal(find(w.pages, k)[0]?.url, 'functions.html#fn-' + k, k)
   if (k !== 'binaryResource') assert(demos[v.demo], k)
 }
 console.log(api.length + ' function and language form entries checked')
@@ -70,7 +89,7 @@ for (const page of html) {
     inline++
   }
 }
-assert(inline >= 116)
+assert(inline >= 117)
 assert.equal(inline, Object.keys(w.lessons).length)
 console.log(inline + ' rendered Ebo blocks evaluated in WASM')
 let good = 0,

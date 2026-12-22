@@ -80,6 +80,12 @@ In the diagram, the first row shows the IDs left after the top-k limit. The seco
 
 Run [cached GPT-2](playground.html#transformers/gpt2-cached.ebo) or [cached Qwen3](playground.html#transformers/qwen3-cached.ebo). The first two tokens fill the cache with attention keys and values. The final token enters separately with its original position, 2. Only that position’s scores come back. Compare them with the last row of the full example.
 
+### What goes in the KV cache?
+
+Each new **query** compares itself with earlier **keys** to decide how much of each **value** to use. The next token supplies its own query, but it can reuse the earlier keys and values. That’s what **KV** stands for.
+
+For example, the tiny GPT-2 model has two heads with two numbers per key and two per value. One layer stores `2 × (2 + 2) = 8` numbers per token. The three-token prompt needs 24 Float32 values, or 96 bytes of raw cache data. The mini Qwen3 model shares one key and value head across both query heads, so it needs half as many. These counts exclude memory for the model, temporary calculations and the cache container.
+
 The cache belongs to one run. A change in the earlier tokens or the weights could change every saved value. A new request starts fresh. The [native examples](#incremental-generation) show how to reuse the cache while generating a longer sequence.
 
 ## Trade precision for storage

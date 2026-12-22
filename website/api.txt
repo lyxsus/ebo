@@ -94,7 +94,7 @@ inverse(matrix) → matrix | Invert a supported nonsingular square matrix. A rev
 inner(left, right) → scalar | Form an inner product, conjugating the first argument for complex vectors. | math/adjoint
 pullback(matrix, cotangent) → vector | Transport an output cotangent back to input coordinates using the adjoint. | math/adjoint
 linearAlgebra(precision) → namespace | Get a namespace with precision-specific norm and add operations. Use Float32 or Float64. | names/overview
-Float32(number) → floating point | Round a supported value to single precision. Nearby large numbers may become indistinguishable. | neural/rounding
+Float32(number) → floating point | Round one scalar to single precision. Nearby large numbers may become indistinguishable. For a list or tensor, use lowercase float32. | neural/rounding
 Float64(number) → floating point | Convert to double precision. Exact rational values need not be exactly representable. | axes
 signbit(number) → Bool | Inspect the sign, including the difference between positive and negative zero. | compiler/laws
 # Axes and contractions | planning
@@ -198,7 +198,7 @@ length(value) → Int | Count the items in a list or read the first dimension of
 cat(…pieces) → String | Join one or more text and integer pieces. Useful for building a checkpoint key from a layer number. | heads
 arange(end) / arange(start, end, step) → List | Generate increasing nonnegative integer positions up to but excluding end. The step must be positive. | heads
 fold(initial, steps, update) → value | Repeatedly call update with the previous value and a zero-based index. Zero steps returns initial. The limit is 4,096 steps. | transformers/greedy
-float32(value) → Tensor | Convert a numerical list or tensor to Float32 before using floating-point operators. | heads
+float32(value) → Tensor | Convert a numerical list or tensor to a Float32 tensor. For one scalar, use capitalized Float32. | heads
 matmul(left, right) → Tensor | Multiply the last two axes as matrices and broadcast any leading axes. The dense form of @. | heads
 addmm(bias, input, weights) → Tensor | Add a broadcast bias to a matrix product. Dense layer weights here have input rows and output columns. | heads
 chunk(tensor, parts) → List | Split the final axis into equal sections. That axis must divide evenly by the positive part count. | heads

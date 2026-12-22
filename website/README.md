@@ -22,6 +22,8 @@ Use an `ebo` fence for a complete program. A fence can specify the mode, CPU hos
 
 Place a diagram with `<!--visual:name-->`. The source and state checks live in `visual-programs.mjs`, the rendering in `diagrams.mjs`, and the reading advice on either side of the marker in `guides/visuals.md`. Every diagram state is evaluated before publication. The playground opens the selected state.
 
+New Markdown reports in `docs/` get a page under Project even before they have a guide. Start the report with a level-one title. The build keeps its relative links and checks its Ebo lessons. To pair a report with a teaching chapter, add `website/guides/` followed by the same filename and place the page in `book.mjs`. The report remains available as technical notes at the original URL.
+
 ## Verification
 
 - Run `npm run preflight` from `website` before pushing a language or example change. This works with Node alone. It checks the Rust signature tables against `api.txt` and checks that every example has a walkthrough and an edit in `tours.txt`. The release runs it before compiling either WASM module.

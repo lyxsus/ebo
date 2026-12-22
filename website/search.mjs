@@ -16,7 +16,8 @@ const symbols = {
 }
 const fold = (text) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
 export function find(pages, raw) {
-  const input = fold(raw).trim()
+  const spelling = raw.trim().replace(/^([a-zA-Z]\w*)\(\s*\)$/, '$1')
+  const input = fold(spelling)
   if (!input)
     return pages
       .slice(0, 8)
@@ -54,6 +55,9 @@ export function find(pages, raw) {
         const index = body.indexOf(q)
         if (index >= 0) score += 3
         if (h === q) score += 55
+        // Float32(n) and float32(xs) have different inputs and results.
+        // Keep forgiving matches, but respect an exact spelling first.
+        if (heading === spelling) score += 12
         if (h.startsWith(q + '(')) score += 40
         const start = Math.max(0, index - 30)
         const context =
