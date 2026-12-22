@@ -112,6 +112,17 @@ target/release/ebo generate examples/transformers/gpt2-int8.ebo "$out" --prompt 
 For a single-file Qwen3 snapshot use the same procedure with `qwen3-int8.ebo`.
 Sharded index rewriting is unsupported.
 
+### Sampling
+
+With no sampling flags generation is greedy. Add e.g.
+`--temperature 0.8 --top-k 40 --top-p 0.95 --seed 7`. Any sampling flag
+enables `sampleToken(logits, temperature, k, p, seed)`. Defaults in sampling
+mode are 1, 0 (unlimited), 1 and 0. Temperature zero selects the lowest
+maximizing ID. Otherwise rank by descending logit, break ties by ascending ID,
+retain top k, apply temperature softmax, retain the smallest prefix reaching
+p, and renormalize. A SplitMix64 draw uses seed plus the generation step.
+Identical inputs replay deterministically. Device rounding can change logits.
+
 ## Python reference runner
 
 The [Python tensor runner](../tensor_run.py) parses the same model source

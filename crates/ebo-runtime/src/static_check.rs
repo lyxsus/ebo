@@ -375,7 +375,7 @@ impl Checker<'_> {
                 match t.text() {
                     "snapshot" | "materialize" | "remove" | "add" | "canonicalize" => "Snapshot",
                     "encode" => "Graph",
-                    "argmax" | "length" => "Int",
+                    "sampleToken" | "argmax" | "length" => "Int",
                     "cat" => "String",
                     "arange" | "chunk" => "List",
                     "matmul" | "gelu" | "geluNew" | "silu" | "layerNorm" | "rmsNorm"
@@ -971,9 +971,9 @@ impl Checker<'_> {
             "uniform" | "sum" | "mean" => &[&["List"]],
             "expectation" => &[&["Distribution"]],
             "gather" => &[&["List", "DenseTensor", "Bytes"], &["List", "DenseTensor"]],
-            "gelu" | "geluNew" | "silu" | "argmax" | "meanLast" | "softmax" | "causalMask"
-            | "rope" | "rsqrt" | "cos" | "sin" | "chunk" | "repeatAxis" | "tensorBytes"
-            | "shapeOf" | "dtype" | "reshape" => &[&["DenseTensor"]],
+            "sampleToken" | "gelu" | "geluNew" | "silu" | "argmax" | "meanLast" | "softmax"
+            | "causalMask" | "rope" | "rsqrt" | "cos" | "sin" | "chunk" | "repeatAxis"
+            | "tensorBytes" | "shapeOf" | "dtype" | "reshape" => &[&["DenseTensor"]],
             "matmul" | "concatLast" | "rmsNorm" => &[&["DenseTensor"], &["DenseTensor"]],
             "int8Linear" | "layerNorm" | "addmm" | "cachedAttention" | "causalAttention" => {
                 &[&["DenseTensor"], &["DenseTensor"], &["DenseTensor"]]

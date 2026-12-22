@@ -97,20 +97,67 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         .ok()
         .filter(|n| (1..=4096).contains(n))
         .ok_or("expected 1 to 4096 generation steps")?;
-    let (metal, rest) = match rest {
-        [flag, device, rest @ ..] if flag == "--device" => match device.as_str() {
-            "metal" => (true, rest),
-            "cpu" => (false, rest),
-            _ => return Err("expected cpu or metal".into()),
-        },
-        _ => (false, rest),
+    let mut metal = false;
+    let mut cached = false;
+    let mut temp = None;
+    let mut k = 0i64;
+    let mut p = 1f32;
+    let mut seed = 0i64;
+    let mut sample = false;
+    let mut seen = BTreeSet::new();
+    let mut options = vec![];
+    let mut args = rest.iter();
+    while let Some(flag) = args.next() {
+        if !seen.insert(flag) {
+            return Err(format!("duplicate {flag}"));
+        }
+        if flag == "--kv-cache" {
+            cached = true;
+            continue;
+        }
+        let value = args.next().ok_or(crate::USAGE)?;
+        match flag.as_str() {
+            "--device" => {
+                metal = match value.as_str() {
+                    "metal" => true,
+                    "cpu" => false,
+                    _ => return Err("expected cpu or metal".into()),
+                }
+            }
+            "--temperature" => {
+                sample = true;
+                temp = Some(value.parse::<f32>().map_err(|_| "bad temperature")?)
+            }
+            "--top-p" => {
+                sample = true;
+                p = value.parse().map_err(|_| "bad top-p")?
+            }
+            "--top-k" => {
+                sample = true;
+                k = value.parse().map_err(|_| "bad top-k")?
+            }
+            "--seed" => {
+                sample = true;
+                seed = value.parse().map_err(|_| "bad seed")?
+            }
+            _ => options.extend([flag.clone(), value.clone()]),
+        }
+    }
+    let temp = temp.unwrap_or(1.);
+    if !temp.is_finite()
+        || temp < 0.
+        || k < 0
+        || !(p > 0. && p <= 1.)
+        || seed < 0
+        || seed.checked_add(steps as i64 - 1).is_none()
+    {
+        return Err("invalid sampling parameters".into());
+    }
+    let selection = if sample {
+        "sampleToken(logits[length(tokens) - 1],eboTemp,eboK,eboP,eboSeed)"
+    } else {
+        "argmax(logits[length(tokens) - 1])"
     };
-    let cached = rest.iter().any(|s| s == "--kv-cache");
-    let options: Vec<_> = rest
-        .iter()
-        .filter(|s| *s != "--kv-cache")
-        .cloned()
-        .collect();
     let rest = options.as_slice();
     let output = match rest {
         [] => None,
@@ -156,10 +203,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     }
     let source = fs::read_to_string(program).map_err(|e| e.to_string())?;
     let model = Program::link(
-        Source::new(
-            program,
-            format!("{source}\neboNextId = argmax(logits[length(tokens) - 1])."),
-        ),
+        Source::new(program, format!("{source}\neboNextId = {selection}.")),
         |_, _| Err("generation accepts only explicitly supplied checkpoint inputs".into()),
     )
     .map_err(|e| e.to_string())?;
@@ -175,7 +219,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             0
         };
         let current = &tokens[start..];
-        let inputs = BTreeMap::from([
+        let mut inputs = BTreeMap::from([
             ("position".to_string(), Value::Integer(start as i64)),
             ("weights".to_string(), weights.clone()),
             ("config".to_string(), cfg.clone()),
@@ -184,6 +228,18 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                 Value::List(current.iter().copied().map(Value::Integer).collect()),
             ),
         ]);
+        if sample {
+            for (name, f) in [("eboTemp", temp), ("eboP", p)] {
+                inputs.insert(
+                    name.into(),
+                    Value::Float(
+                        Float::new(Precision::Float32, f.into()).map_err(|_| "bad sampler")?,
+                    ),
+                );
+            }
+            inputs.insert("eboK".into(), Value::Integer(k));
+            inputs.insert("eboSeed".into(), Value::Integer(seed + step as i64));
+        }
         let mut deny = |_: &str, _: &str| Err("generation cannot load graphs".to_owned());
         let mut engine = Engine::inference(&model, &mut deny, inputs);
         if metal {
@@ -233,6 +289,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             .map_err(|e| e.to_string())?;
     }
     let mut report = json!({"generated":generated,"tokens":tokens,"device":if metal{"metal"}else{"cpu"},"precision":"Float32"});
+    if sample {
+        report["sampling"] = json!({"temperature":temp,"top_k":k,"top_p":p,"seed":seed});
+    }
     if let Some(t) = tokenizer {
         let ids = tokens
             .into_iter()

@@ -156,6 +156,32 @@ fn local_checkpoint_generation_stops_on_eos_and_checks_index() {
     );
     let got: Value = serde_json::from_str(&success(generate(d, "[0]"))).unwrap();
     assert_eq!(got["generated"], json!([1, 2]));
+    let sampled = |p: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(d)
+            .args([
+                "generate",
+                "model.ebo",
+                ".",
+                "[0]",
+                "--steps",
+                "3",
+                "--top-k",
+                "1",
+                "--seed",
+                "42",
+                "--top-p",
+                p,
+                "--temperature",
+                "0.8",
+            ])
+            .output()
+            .unwrap()
+    };
+    let report: Value = serde_json::from_str(&success(sampled("0.9"))).unwrap();
+    assert_eq!(report["generated"], got["generated"]);
+    assert_eq!(report["sampling"]["seed"], 42);
+    failure(sampled("0"), "sampling");
     failure(generate(d, "[3]"), "vocabulary");
     put(
         d,

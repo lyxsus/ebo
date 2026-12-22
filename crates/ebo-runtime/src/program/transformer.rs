@@ -14,6 +14,7 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'stat
     Some(match name {
         "softmax" | "causalMask" | "gelu" | "geluNew" | "silu" | "meanLast" | "rsqrt" | "sqrt"
         | "sin" | "cos" | "float32" | "length" | "argmax" => (1, &[]),
+        "sampleToken" => (5, &[]),
         "matmul" | "chunk" | "concatLast" => (2, &[]),
         "transpose" if n == 3 => (3, &[]),
         "arange" if n == 1 => (1, &[]),
@@ -348,6 +349,14 @@ fn rotary(mut x: Array, base: f32, start: usize) -> Result<Value> {
 fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
     match (name, xs) {
         ("int8Linear", [x, Value::Dense(w), s]) => int8_linear(Array::read(x)?, w, Array::read(s)?),
+        ("sampleToken", [x, temp, k, p, seed]) => sample_token(
+            Array::read(x)?,
+            scalar(temp)?,
+            integer(k)?,
+            scalar(p)?,
+            integer(seed)? as u64,
+        )
+        .map(|i| Value::Integer(i as i64)),
         ("matmul", [_, _]) => arithmetic(&Op::Dot, xs, metal),
         ("addmm", [bias, x, w]) => arithmetic(
             &Op::Add,
@@ -977,4 +986,71 @@ fn int8_projection_roundtrip() {
         })
         .is_err()
     )
+}
+
+/// Stateless SplitMix64 draw. Equal logits retain ascending token order.
+fn sample_token(x: Array, temp: f32, k: usize, p: f32, seed: u64) -> Result<usize> {
+    if x.shape.len() != 1
+        || x.data.iter().any(|v| !v.is_finite())
+        || !temp.is_finite()
+        || temp < 0.
+        || !(p > 0. && p <= 1.)
+    {
+        return Err(
+            "expected finite logits vector, nonnegative temperature and 0 < top-p <= 1".into(),
+        );
+    }
+    let mut ids: Vec<_> = (0..x.data.len()).collect();
+    ids.sort_by(|&i, &j| x.data[j].partial_cmp(&x.data[i]).unwrap());
+    if temp == 0. || k == 1 {
+        return Ok(ids[0]);
+    }
+    if k > 0 {
+        ids.truncate(k)
+    }
+    let max = x.data[ids[0]] as f64;
+    let mut sum = 0.;
+    let cumulative: Vec<_> = ids
+        .iter()
+        .map(|&i| {
+            sum += ((x.data[i] as f64 - max) / temp as f64).exp();
+            sum
+        })
+        .collect();
+    let last = cumulative.partition_point(|&v| v < sum * p as f64);
+    let mut z = seed.wrapping_add(0x9e3779b97f4a7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    let u = ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64;
+    let draw = u * cumulative[last];
+    Ok(ids[cumulative[..=last]
+        .partition_point(|&v| v <= draw)
+        .min(last)])
+}
+#[test]
+fn seeded_sampling_filters_and_replays() {
+    let draw = |t, k, p, i| {
+        sample_token(
+            Array {
+                shape: vec![3],
+                data: vec![1., 2., 2.],
+            },
+            t,
+            k,
+            p,
+            i,
+        )
+    };
+    let mut seen = [false; 3];
+    for i in 0..64 {
+        let id = draw(1., 2, 1., i).unwrap();
+        assert_eq!(draw(1., 2, 1., i).unwrap(), id);
+        seen[id] = true;
+        assert_eq!(draw(0., 0, 1., i).unwrap(), 1);
+        assert_eq!(draw(1., 0, 0.4, i).unwrap(), 1);
+        assert_eq!(draw(1., 1, 1., i).unwrap(), 1);
+    }
+    assert_eq!(seen, [false, true, true]);
+    assert!(draw(-1., 0, 1., 0).is_err());
+    assert!(draw(1., 0, 0., 0).is_err())
 }
