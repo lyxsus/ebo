@@ -501,3 +501,30 @@ fn resident_branch() {
     assert!(run(&["process", "inspect", p, b], true).contains("\"assertions\":5"));
     assert!(run(&["process", "inspect", p, f], true).contains("Cancelled"));
 }
+
+#[test]
+fn batched_policy() {
+    let plan = |file: &str, mode: &str, n: &str| {
+        serde_json::from_str::<serde_json::Value>(&run(&["discover", file, "cpu", mode, n], true))
+            .unwrap()
+    };
+    for (rounds, reads) in [("1", 2048), ("2", 896), ("8", 522)] {
+        assert_eq!(
+            plan("integration/platform/m53.ebo", "--rounds", rounds)["weightedCost"],
+            reads
+        );
+    }
+    assert_eq!(
+        plan("integration/platform/weighted.ebo", "--policy", "2")["weightedCost"],
+        16
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let f = tmp.path().join("ambiguous.ebo");
+    std::fs::write(&f,r#"pub questions() = ["urn:q"].
+pub costs() = [1].
+pub cases() = [(answers: [false], weight: 1, value: "Ada"), (answers: [false], weight: 1, value: "Bo")]."#).unwrap();
+    assert_eq!(
+        plan(f.to_str().unwrap(), "--policy", "1")["status"],
+        "indistinguishable"
+    );
+}

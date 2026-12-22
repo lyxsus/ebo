@@ -441,6 +441,6 @@ Compare storage bytes, merged predictions, gradients, moments and resumed update
 
 - M52 — Branch journals and retain a live continuation. Resume a loan review. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m52.ebo).
 
-- M53 — Discover an adaptive RDF observation plan. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m53.ebo).
+- M53 — Optimize correlated observations with a round budget. Discover an adaptive RDF observation plan. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m53.ebo).
 
 - M54 — Synthesize a finite RDF controller. See [the execution guide](website/guides/execution.md) and [example](integration/platform/m54.ebo).

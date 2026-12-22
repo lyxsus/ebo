@@ -210,6 +210,14 @@ The planner contracts a matrix of single-fact answer changes against outcome cla
 
 Supply one JSON object per edit. Boolean entries establish a value and null withdraws it. A determined result keeps an inclusion-minimal supporting set. Otherwise the planner reports the next question. The third edit reuses the negative answer. The fourth reopens it. This finite profile takes one to eight distinct question IRIs. It assumes every assignment is legal and observes only Boolean membership. It does not authorize acquisition or preserve proof counts.
 
+### Optimize correlated observations with a round budget
+
+`ebo discover integration/platform/m53.ebo cpu --rounds 2` asks batches of questions. Under the same uniform inputs, one round costs eight reads on average, two rounds cost 3.5 and eight rounds cost 2.0390625. The search considers every nonempty subset of remaining varying questions, then specializes each continuation to the surviving cases.
+
+`ebo discover integration/platform/weighted.ebo cpu --policy 2` supplies a correlated family via `cases()` and prices via `costs()`. Checking authorization costs one. In the three tenths of cases where it succeeds, eligibility costs another two. This averages 1.6 instead of paying nine for the combined result.
+
+Cases carry Boolean answers in question order, a positive integer weight and an observable JSON value. Costs and weights are bounded to one million and there are at most 256 cases and eight questions. The device computes pairwise answer overlap. Equal answers with conflicting outputs yield two distinguishing case indices. The CPU checks the chosen tree and weighted cost against every supplied row. Branch labels encode yes answers by their original bit positions. Unlisted cases have no guarantee.
+
 ## Synthesize a finite RDF controller
 
 `ebo synthesize integration/platform/m54.ebo cpu '["urn:ledger:addA","urn:ledger:removeA"]'` returns the observation trace `[false,true,false]`. A graph pattern asks whether either loan is present. Four snapshots and four edits are supplied explicitly. The compiler discovers a representation from their full transition and observation tables.

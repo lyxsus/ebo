@@ -73,9 +73,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     let [file, target, rest @ ..] = args.as_slice() else {
         return Err("discover FILE DEVICE [--edits]".into());
     };
-    if !rest.is_empty() && rest != ["--edits"] {
-        return Err("unknown discovery option".into());
-    }
+
     let p = link(file)?;
     let keys: Vec<String> =
         serde_json::from_value(call(&p, "questions", vec![])?).map_err(|e| e.to_string())?;
@@ -87,6 +85,14 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             .any(|k| oxrdf::NamedNode::new(k.as_str()).is_err())
     {
         return Err("expected one to eight distinct question IRIs".into());
+    }
+    if let [mode, rounds] = rest
+        && matches!(mode.as_str(), "--rounds" | "--policy")
+    {
+        return crate::batches::run(&p, keys, target, rounds, mode == "--policy");
+    }
+    if !rest.is_empty() && rest != ["--edits"] {
+        return Err("unknown discovery option".into());
     }
     let size = 1usize << n;
     let inputs = |mask: usize| (0..n).map(|i| mask & (1 << i) != 0).collect::<Vec<_>>();
