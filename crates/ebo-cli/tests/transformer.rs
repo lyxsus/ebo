@@ -457,7 +457,8 @@ fn choices_override_the_highest_score_and_skip_forced_passes() {
     let got = read(run(&text, r#"["friend", "friend there"]"#, &[]));
     assert_eq!(got["choice"], "friend");
     assert_eq!(got["generated"], json!([5, 2]));
-    // Only the first pass and the one after the forced 5 choose anything.
+    // After the first choice, the forced 5 is read without scores and the
+    // next token alone predicts.
     let got = read(run(
         &["[1]"],
         "[[3,5,4],[3,5,3,3]]",
@@ -474,7 +475,7 @@ fn choices_override_the_highest_score_and_skip_forced_passes() {
             .map(|(_, n)| n.as_u64().unwrap())
             .sum()
     };
-    assert_eq!((passes(&got), passes(&one)), (2, 1));
+    assert_eq!((passes(&got), passes(&one)), (3, 1));
 
     put(d, "ids.json", r#"["there"]"#);
     assert_eq!(read(run(&text, "@ids.json", &[]))["choice"], "there");
@@ -507,5 +508,68 @@ fn chat_choices_restrict_every_turn() {
     failure(
         with(r#"["there there there"]"#, &["--context", "6"]),
         "context holds 6",
+    );
+}
+
+#[test]
+fn records_hold_allowed_values_in_the_written_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    chat_model(d);
+    // One token per character. The scores always prefer the next ID, which
+    // is rarely a permitted one.
+    let letters: Vec<char> = (' '..='~').collect();
+    let vocab: serde_json::Map<String, Value> = letters
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.to_string(), json!(i)))
+        .collect();
+    let n = letters.len();
+    let tokenizer = json!({"version":"1.0","truncation":null,"padding":null,"added_tokens":[],
+        "normalizer":null,"pre_tokenizer":null,"post_processor":null,"decoder":{"type":"Fuse"},
+        "model":{"type":"BPE","vocab":vocab,"merges":[],"dropout":null,"unk_token":null,
+            "continuing_subword_prefix":null,"end_of_word_suffix":null,"fuse_unk":false}});
+    put(d, "tokenizer.json", &tokenizer.to_string());
+    put(
+        d,
+        "config.json",
+        &json!({"vocab_size":n,"max_position_embeddings":256}).to_string(),
+    );
+    let table: Vec<_> = (0..n * n)
+        .map(|i| Scalar::Float(if i % n == (i / n + 1) % n { 1. } else { 0. }))
+        .collect();
+    let w = Tensor::from_values("Float32".parse().unwrap(), vec![n, n], &table).unwrap();
+    let raw = Archive::encode(&BTreeMap::from([("w".into(), w)]), BTreeMap::new()).unwrap();
+    fs::write(d.join("model.safetensors"), raw.as_slice()).unwrap();
+    let program = fs::read_to_string(d.join("chat.ebo")).unwrap();
+    put(d, "chat.ebo", &program.replace("n,6]", &format!("n,{n}]")));
+    let record = r#"{"source":["doc-1","doc-17","doc-23"],"ok":[true,false],"a":[1,null]}"#;
+    let run = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(d)
+            .args(["model", "generate", "chat.ebo", ".", "--prompt", "?"])
+            .args(flags)
+            .arg("--kv-cache")
+            .output()
+            .unwrap()
+    };
+    for more in [&[][..], &["--temperature", "2", "--seed", "4"]] {
+        let flags = [&["--steps", "60", "--record", record], more].concat();
+        let got: Value = serde_json::from_str(&success(run(&flags))).unwrap();
+        let text = got["text"].as_str().unwrap().strip_prefix('?').unwrap();
+        assert!(text.starts_with(r#"{"source": "doc-"#), "{text}");
+        assert_eq!(serde_json::from_str::<Value>(text).unwrap(), got["record"]);
+        assert!(text.find("ok") < text.find(r#""a""#), "{text}");
+        let ids = json!(["doc-1", "doc-17", "doc-23"]);
+        assert!(ids.as_array().unwrap().contains(&got["record"]["source"]));
+    }
+    failure(run(&["--steps", "9", "--record", record]), "--steps");
+    failure(
+        run(&["--steps", "9", "--record", record, "--choices", "[]"]),
+        "exclude",
+    );
+    failure(
+        run(&["--steps", "9", "--record", r#"{"a":[1],"a":[2]}"#]),
+        "repeats",
     );
 }

@@ -279,6 +279,31 @@ when none is right. Include one such as `"unknown"` to let the model decline.
 Tokens are scored one at a time, so the result need not be the choice with
 the highest total probability.
 
+### Records of allowed values
+
+`--record` generates a JSON object. It takes the field names with the values
+each one allows, and works in both commands. The report's `record` field holds
+the object.
+
+```sh
+echo "Doc doc-1: The mill closed in 1987. Doc doc-17: The mill opened in 1902.
+Which document says when the mill opened?" | tr '\n' ' ' |
+    target/release/ebo chat "$QWEN" --temperature 0 \
+    --record '{"source": ["doc-1", "doc-17", null], "verdict": ["supported", "unsupported"]}'
+```
+
+Fields are generated in the order written, so a later one can depend on what
+the model chose earlier. The allowed values themselves do not change with
+earlier choices. The object is spaced as `{"source": "doc-1"}`. In a test on
+Qwen3-0.6B, leaving out the space made the model pick `null` over a quoted ID. Values can be strings, integers, booleans and null. The braces,
+names and punctuation are fixed text and the model is only consulted between
+values. The host finally parses the generated text and refuses it unless it
+equals the selected values. Repeated field names, repeated values within a
+field and empty value lists are refused.
+
+A valid record says nothing about whether its claims are true. An ID from the
+list exists, but the document may not support the verdict.
+
 ### Execution plans
 
 `--plan` reports counts of selected dense operations across generation steps.

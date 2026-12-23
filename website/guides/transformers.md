@@ -151,7 +151,7 @@ target/release/ebo chat "$QWEN" --system "Answer in one sentence."
 echo "What is a KV cache?" | target/release/ebo chat "$QWEN" --stats
 ```
 
-Each line you type is one message. `/reset` starts over and `/exit` quits. The model keeps its attention history between messages, so it rereads little of the conversation each time. Add `--temperature 0` for the most likely reply every time, or `--seed` to repeat a sampled one. Add `--choices '["yes", "no"]'` to accept only [those replies](#allowed-choices). The [technical notes](#chat) cover other architectures, memory use and context length.
+Each line you type is one message. `/reset` starts over and `/exit` quits. The model keeps its attention history between messages, so it rereads little of the conversation each time. Add `--temperature 0` for the most likely reply every time, or `--seed` to repeat a sampled one. Add `--choices '["yes", "no"]'` to accept only [those replies](#allowed-choices), or `--record` for [a JSON object](#records-of-allowed-values) with allowed values in each field. The [technical notes](#chat) cover other architectures, memory use and context length.
 
 ## Reuse a common prefix
 

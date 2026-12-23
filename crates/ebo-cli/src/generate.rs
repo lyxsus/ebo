@@ -1,4 +1,5 @@
 //! Explicit local checkpoint host. The model and greedy selection are Ebo expressions.
+use choices::{Choices, Form};
 use ebo_binary::{Archive, Bytes, Tensor};
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
@@ -185,7 +186,11 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                         .ok_or("expected --prefill-chunk between 1 and 65536")?,
                 );
             }
-            "--choices" => choices = Some(value),
+            "--choices" | "--record" => {
+                if choices.replace((Form::of(flag), value)).is_some() {
+                    return Err("--choices and --record exclude each other".into());
+                }
+            }
             "--device" => {
                 metal = match value.as_str() {
                     "metal" => true,
@@ -254,12 +259,17 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         return Err("token IDs outside vocabulary or context".into());
     }
     let stops = stop_tokens(&[&config["eos_token_id"]]);
+    let form = choices.map(|(form, _)| form);
     let choices = choices
-        .map(|text| choices::Choices::parse(text, tokenizer.as_ref(), &stops, vocab))
+        .map(|(form, text)| Choices::parse(form, text, tokenizer.as_ref(), &stops, vocab))
         .transpose()?;
-    if let Some(n) = choices.as_ref().map(|c| c.longest()).filter(|&n| n > steps) {
+    if let (Some(form), Some(choices)) = (form, &choices)
+        && choices.longest() > steps
+    {
         return Err(format!(
-            "--choices needs --steps {n} to complete every choice"
+            "{} needs --steps {} to complete every choice",
+            form.flag(),
+            choices.longest()
         ));
     }
     let mut cursor = choices.as_ref().map(|c| c.start());
@@ -298,8 +308,13 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         // not generate a token, consume a seed, or test for EOS.
         let step = generated.len();
         let start = if cached { fed } else { 0 };
+        // Forced tokens are read before the one that predicts, so that
+        // their vocabulary scores never have to be computed.
+        let catch_up = cached && step > 0 && tokens.len() - start > 1;
         let end = if pass < prefix_passes {
             start + width
+        } else if catch_up {
+            tokens.len() - 1
         } else {
             tokens.len()
         };
@@ -345,13 +360,19 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                 .map(|mut r| r.values.pop().unwrap().1)
                 .map_err(|e| e.to_string())
         };
-        let Value::Dense(logits) = get("logits")? else {
-            return Err("expected dense logits".into());
+        let logits = if catch_up && model.module(0).locals.contains_key("hidden") {
+            get("hidden")?;
+            None
+        } else {
+            let Value::Dense(logits) = get("logits")? else {
+                return Err("expected dense logits".into());
+            };
+            if logits.shape() != [current.len(), vocab as usize] {
+                return Err(format!("unexpected logits shape {:?}", logits.shape()));
+            }
+            Some(logits)
         };
-        if logits.shape() != [current.len(), vocab as usize] {
-            return Err(format!("unexpected logits shape {:?}", logits.shape()));
-        }
-        let next = if pass < prefix_passes {
+        let next = if pass < prefix_passes || catch_up {
             None
         } else {
             let Value::Integer(id) = get("eboNextId")? else {
@@ -362,7 +383,10 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             }
             Some(id)
         };
-        if step == 0 && output.is_some() {
+        if let Some(logits) = logits
+            && step == 0
+            && output.is_some()
+        {
             if prefix_passes == 0 {
                 saved.insert("logits".to_string(), logits);
             } else {
@@ -421,7 +445,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                 generated.push(id);
                 tokens.push(id);
             }
-            if cursor.result().is_some() {
+            if cursor.finished() {
                 break;
             }
         } else if stops.contains(&id) || generated.len() == steps {
@@ -445,7 +469,12 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         report["sampling"] = json!({"temperature":temp,"top_k":k,"top_p":p,"seed":seed});
     }
     if let Some(cursor) = &cursor {
-        report["choice"] = cursor.result().ok_or("incomplete choice")?.clone();
+        let key = if form == Some(Form::Record) {
+            "record"
+        } else {
+            "choice"
+        };
+        report[key] = cursor.result(tokenizer.as_ref(), &generated)?;
     }
     if let Some(t) = tokenizer {
         let ids = tokens

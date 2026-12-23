@@ -1,7 +1,7 @@
 //! Interactive conversation with a local checkpoint. The forward pass and the
 //! token choice are Ebo expressions, as in `generate`. The host renders the
 //! checkpoint's own chat template and keeps one KV cache across turns.
-use super::choices::{Choices, Cursor};
+use super::choices::Cursor;
 use super::*;
 use ebo_runtime::program::KvCache;
 use std::{
@@ -27,7 +27,7 @@ struct Options {
     p: f32,
     seed: i64,
     stats: bool,
-    choices: Option<String>,
+    choices: Option<(Form, String)>,
 }
 impl Options {
     /// Sampling defaults come from the checkpoint's generation_config.json.
@@ -66,7 +66,11 @@ impl Options {
                     let bad = |_| format!("bad {flag}");
                     match flag.as_str() {
                         "--program" => o.program = Some(value.clone()),
-                        "--choices" => o.choices = Some(value.clone()),
+                        "--choices" | "--record" => {
+                            if o.choices.replace((Form::of(flag), value.clone())).is_some() {
+                                return Err("--choices and --record exclude each other".into());
+                            }
+                        }
                         "--system" => o.system = Some(value.clone()),
                         "--device" => {
                             o.metal = match value.as_str() {
@@ -94,8 +98,11 @@ impl Options {
         if o.max_tokens == 0 || !(2..=65536).contains(&o.context) {
             return Err("expected --max-tokens above 0 and --context between 2 and 65536".into());
         }
-        if o.think && o.choices.is_some() {
-            return Err("--choices restricts the whole reply and cannot follow --think".into());
+        if let (true, Some((form, _))) = (o.think, &o.choices) {
+            return Err(format!(
+                "{} restricts the whole reply and cannot follow --think",
+                form.flag()
+            ));
         }
         Ok(o)
     }
@@ -200,11 +207,16 @@ impl Decoder<'_> {
         {
             return Ok(id);
         }
-        let tokens = std::mem::take(&mut self.unread);
-        self.pass(&tokens, true)?.ok_or("missing prediction".into())
+        // Scores for every unread token could exceed the tensor budget.
+        let mut tokens = std::mem::take(&mut self.unread);
+        let last = tokens.split_off(tokens.len() - 1);
+        if !tokens.is_empty() {
+            self.pass(&tokens, false)?;
+        }
+        self.pass(&last, true)?.ok_or("missing prediction".into())
     }
     fn complete(&self) -> bool {
-        self.cursor.as_ref().is_some_and(|c| c.result().is_some())
+        self.cursor.as_ref().is_some_and(Cursor::finished)
     }
 }
 
@@ -262,13 +274,16 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     let choices = options
         .choices
         .as_ref()
-        .map(|text| Choices::parse(text, Some(&tokenizer), &stops, vocab))
+        .map(|(form, text)| Choices::parse(*form, text, Some(&tokenizer), &stops, vocab))
         .transpose()?;
     // Every reply has room for one token, or for any of the choices.
     let need = choices.as_ref().map_or(1, Choices::longest);
-    if need > options.max_tokens {
+    if let Some((form, _)) = &options.choices
+        && need > options.max_tokens
+    {
         return Err(format!(
-            "--choices needs --max-tokens {need} to complete every choice"
+            "{} needs --max-tokens {need} to complete every choice",
+            form.flag()
         ));
     }
     let limit = config["max_position_embeddings"]
@@ -359,6 +374,10 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             steps += 1;
         }
         crate::write_stdout("\n")?;
+        if let Some(cursor) = &decoder.cursor {
+            let ids: Vec<_> = reply.iter().copied().map(i64::from).collect();
+            cursor.result(Some(&tokenizer), &ids)?;
+        }
         if terminal || decoder.options.stats {
             let rate = f64::from(steps) / begin.elapsed().as_secs_f64().max(1e-9);
             eprintln!(
