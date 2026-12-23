@@ -24,7 +24,6 @@ type Pipeline = Object<dyn MTLComputePipelineState>;
 struct Context {
     device: Object<dyn MTLDevice>,
     queue: Object<dyn MTLCommandQueue>,
-    dense: Pipeline,
     affine: Pipeline,
     mapped: [Pipeline; 2],
     counts: Pipeline,
@@ -67,7 +66,6 @@ impl Context {
                 .map_err(|e| format!("{name}: {e}"))
         };
         Ok(Self {
-            dense: kernel("ebo_dense")?,
             affine: kernel("ebo_affine4")?,
             mapped: [kernel("ebo_mapped_f32")?, kernel("ebo_mapped_bf16")?],
             counts: kernel("ebo_counts")?,
@@ -292,6 +290,8 @@ pub(crate) fn dense(
 ) -> Result<usize> {
     dense_impl(x, w, y, k, transposed, None)
 }
+/// Blocks of eight input rows in one threadgroup.
+const GROUP: usize = 4;
 pub(crate) fn dense_impl(
     x: &[f32],
     w: &[f32],
@@ -349,22 +349,30 @@ pub(crate) fn dense_impl(
             let _submit = crate::decoder_profile::span("submit", 0);
             let cb = gpu.queue.commandBuffer().ok_or("missing command buffer")?;
             let encoder = cb.computeCommandEncoder().ok_or("missing encoder")?;
-            encoder.setComputePipelineState(&gpu.dense);
+            let pipe = &gpu.mapped[0];
+            encoder.setComputePipelineState(pipe);
             for (i, b) in buffers.iter().enumerate() {
                 // SAFETY: validated element counts and fixed shader signature above.
                 unsafe {
                     encoder.setBuffer_offset_atIndex(Some(b), 0, i);
                 }
             }
-            let width = gpu.dense.threadExecutionWidth();
-            let size = |width| MTLSize {
-                width,
-                height: 1,
-                depth: 1,
-            };
+            // Each lane multiplies eight input rows by one weight row. Lanes in
+            // one group share their weight rows, which stay in the GPU cache.
+            let width = pipe.threadExecutionWidth();
+            let blocks = m.div_ceil(8);
+            let height = blocks.min(GROUP);
             encoder.dispatchThreadgroups_threadsPerThreadgroup(
-                size(y.len().div_ceil(width)),
-                size(width),
+                MTLSize {
+                    width: n.div_ceil(width),
+                    height: blocks.div_ceil(height),
+                    depth: 1,
+                },
+                MTLSize {
+                    width,
+                    height,
+                    depth: 1,
+                },
             );
             encoder.endEncoding();
             cb.commit();

@@ -49,7 +49,7 @@ check is distinct from evaluating shared work once inside the DAG.
 
 Trace entries are reported in plan order. Compare `start_ns` and `end_ns`
 on the same monotonic clock for the execution order. Each interval covers
-a worker's job, including input reconstruction, evaluation, any CPU check,
+a worker's job, including input reconstruction, evaluation, any result check,
 device dispatch and result transfer. Overlapping intervals on different
 workers show concurrent jobs. They cannot establish simultaneous hardware
 arithmetic or a speedup. The diamond regression uses a test-only rendezvous
@@ -110,13 +110,14 @@ target/debug/ebo-parallel integration/parallel/orders.ebo result --device metal
 - `auto` (default) considers whole-binding `contract` calls after their
   inputs arrive. Two binary matrices with identical shared axes and each
   dimension in 1–256 are eligible. The worker uses the existing Metal
-  count kernel. Ineligibility or device failure returns the checked CPU
-  value with a reason in `note`. Invalid counts and disagreements fail.
+  count kernel. Ineligibility or device failure runs the contraction on
+  the CPU and gives a reason in `note`. Counts that fail the check are an error.
 - `metal` requires at least one contraction and requires every contraction
   to succeed on Metal. Other definitions stay on CPU.
 
-A Metal worker computes the CPU reference and compares the whole keyed
-relation, including the Boolean support conversion. Only actual device
+A Metal worker uses the counts from the GPU and does not repeat the product on
+the CPU. It first verifies them with Freivalds' check, which multiplies both
+sides by a random vector. A wrong count passes with probability below 2⁻⁶⁰. Only actual device
 success gets `backend` set to `metal`. Hardware eligibility is a simple
 rule here. It does not estimate whether GPU execution is cheaper.
 

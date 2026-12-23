@@ -1,9 +1,9 @@
-//! A worker owns its device and receipt. The evaluator supplies the checked
-//! CPU contraction and compares the returned relation before publishing it.
+//! A worker owns its device and receipt. The evaluator verifies the returned
+//! counts before publishing them, or contracts on the CPU if there are none.
 use super::Policy;
 use crate::{
     program::vm::ContractKernel,
-    tensor::{Algebra, DeviceSession, Relation},
+    tensor::{DeviceSession, Relation},
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -41,29 +41,6 @@ fn dense(matrix: &Relation) -> Vec<u32> {
     data
 }
 
-fn unpack(expected: &Relation, data: Vec<u32>, depth: usize) -> Result<Relation, String> {
-    let (m, n) = expected.dimensions();
-    if data.len() != m * n || data.iter().any(|&v| v as usize > depth) {
-        return Err("invalid Metal contraction result".into());
-    }
-    let algebra = expected.algebra();
-    let cells = data.into_iter().enumerate().filter_map(|(i, v)| {
-        let weight = if algebra == Algebra::Boolean {
-            1
-        } else {
-            u64::from(v)
-        };
-        (v != 0).then_some(((i / n, i % n), weight))
-    });
-    Relation::new(
-        expected.rows().clone(),
-        expected.columns().cloned(),
-        algebra,
-        cells,
-    )
-    .map_err(|fault| fault.message)
-}
-
 pub(super) fn kernel(policy: Policy) -> (ContractKernel, Rc<RefCell<Receipt>>) {
     let receipt = Rc::new(RefCell::new(Receipt {
         backend: "cpu",
@@ -71,22 +48,21 @@ pub(super) fn kernel(policy: Policy) -> (ContractKernel, Rc<RefCell<Receipt>>) {
     }));
     let observed = receipt.clone();
     let mut device = DeviceSession::default();
-    let run: ContractKernel = Box::new(move |a, b, expected| {
+    let run: ContractKernel = Box::new(move |a, b| {
         if matches!(policy, Policy::Cpu) {
-            return Ok(expected.clone());
+            return Ok(None);
         }
         let depth = a.dimensions().1;
         let result = eligible(a, b).and_then(|()| device.metal_counts(&dense(a), &dense(b), depth));
         match result {
             Ok(data) => {
-                let computed = unpack(expected, data, depth)?;
                 observed.borrow_mut().backend = "metal";
-                Ok(computed)
+                Ok(Some(data))
             }
-            // Invalid output and disagreements with the reference are fatal.
+            // Invalid output is fatal, as are counts that fail verification.
             Err(reason) if matches!(policy, Policy::Auto) && reason != "invalid Metal count" => {
                 observed.borrow_mut().note = Some(reason);
-                Ok(expected.clone())
+                Ok(None)
             }
             Err(reason) => Err(reason),
         }
@@ -99,7 +75,7 @@ mod tests {
     use super::*;
     use crate::{
         Ground,
-        tensor::{Axis, Permission},
+        tensor::{Algebra, Axis},
     };
 
     fn axis(n: usize) -> Axis {
@@ -130,17 +106,14 @@ mod tests {
     #[test]
     fn nonbinary_weights_refuse_strict_metal_and_explain_auto_fallback() {
         let a = Relation::new(axis(1), Some(axis(1)), Algebra::Natural, [((0, 0), 2)]).unwrap();
-        let expected = a
-            .contract(&a, Algebra::Natural, Permission::ReferenceOnly)
-            .unwrap();
         assert!(
-            kernel(Policy::Metal).0(&a, &a, &expected)
+            kernel(Policy::Metal).0(&a, &a)
                 .unwrap_err()
                 .contains("binary")
         );
         for policy in [Policy::Auto, Policy::Cpu] {
             let (mut run, receipt) = kernel(policy);
-            assert!(run(&a, &a, &expected).unwrap().equivalent(&expected));
+            assert!(run(&a, &a).unwrap().is_none());
             assert_eq!(receipt.borrow().backend, "cpu");
             assert_eq!(
                 receipt.borrow().note.is_some(),
@@ -150,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn binary_product_preserves_axes_and_boolean_support() {
+    fn dense_lays_out_rows_and_shared_axes_must_match() {
         let a = Relation::new(
             axis(1),
             Some(axis(2)),
@@ -158,16 +131,8 @@ mod tests {
             [((0, 0), 1), ((0, 1), 1)],
         )
         .unwrap();
-        let b = a.transpose().unwrap();
-        eligible(&a, &b).unwrap();
+        eligible(&a, &a.transpose().unwrap()).unwrap();
         assert!(eligible(&a, &a).is_err());
         assert_eq!(dense(&a), [1, 1]);
-        for algebra in [Algebra::Natural, Algebra::Boolean] {
-            let expected = a.contract(&b, algebra, Permission::ReferenceOnly).unwrap();
-            assert!(unpack(&expected, vec![2], 2).unwrap().equivalent(&expected));
-            assert!(!unpack(&expected, vec![0], 2).unwrap().equivalent(&expected));
-            assert!(unpack(&expected, vec![3], 2).is_err());
-            assert!(unpack(&expected, vec![], 2).is_err());
-        }
     }
 }

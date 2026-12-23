@@ -43,7 +43,8 @@ Omit `--metal` for the original server, where the depot paths return 404.
    `[2,1]`. Boolean membership gives `[true,true]`. Ebo sums the rows on
    the CPU. Each distinct order–product edge counts once. Repeating an
    identical RDF assertion does not add a unit.
-4. The runtime checks both products against CPU contraction. Ebo also
+4. The runtime verifies both products with a randomized check
+   that costs far less than another multiplication. Ebo also
    queries the RDF graph independently, counting order–product pairs before
    and after projecting away the order. Only agreement yields a checked 200.
    The server serializes the result in Ebo.

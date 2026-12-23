@@ -60,6 +60,29 @@ pub(super) fn scalar(x: &Value) -> Result<f32> {
         Err("nonfinite scalar".into())
     }
 }
+/// Test whole blocks, so that the compiler can use vector instructions.
+fn finite(data: &[f32]) -> bool {
+    data.chunks(1024)
+        .all(|block| block.iter().fold(true, |ok, v| ok & v.is_finite()))
+}
+/// The first position of the greatest value. All values are finite.
+fn first_max(data: &[f32]) -> usize {
+    let greater = |a: f32, b: f32| if b > a { b } else { a };
+    let (blocks, tail) = data.as_chunks::<16>();
+    let lanes = blocks
+        .iter()
+        .fold([f32::NEG_INFINITY; 16], |mut top, block| {
+            for (a, &b) in top.iter_mut().zip(block) {
+                *a = greater(*a, b)
+            }
+            top
+        });
+    let top = lanes
+        .iter()
+        .chain(tail)
+        .fold(f32::NEG_INFINITY, |a, &b| greater(a, b));
+    data.iter().position(|&v| v == top).unwrap_or(0)
+}
 #[derive(Clone)]
 struct Array {
     shape: Vec<usize>,
@@ -105,7 +128,7 @@ impl Array {
         })
     }
     fn output(self) -> Result<Value> {
-        if self.data.iter().any(|x| !x.is_finite()) {
+        if !finite(&self.data) {
             return Err("nonfinite dense result".into());
         }
         self.encode()
@@ -563,16 +586,10 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
             match name {
                 "toFloat32" => (),
                 "argmax" => {
-                    if a.shape.len() != 1 || a.data.iter().any(|v| !v.is_finite()) {
+                    if a.shape.len() != 1 || !finite(&a.data) {
                         return Err("argmax expects a finite vector".into());
                     }
-                    let mut best = 0;
-                    for i in 1..a.data.len() {
-                        if a.data[i] > a.data[best] {
-                            best = i
-                        }
-                    }
-                    return Ok(Value::Integer(best as i64));
+                    return Ok(Value::Integer(first_max(&a.data) as i64));
                 }
                 "meanLast" => {
                     let n = a.last()?;
@@ -1100,6 +1117,23 @@ mod cache_tests {
         long.truncate(0);
         assert!(long.layers.is_empty() && long.position == 0);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn argmax_keeps_the_first_of_equal_values() {
+    for n in [1, 15, 16, 17, 100] {
+        for at in 0..n {
+            let mut data = vec![-2.; n];
+            data[at] = -1.;
+            data[n - 1] = -1.;
+            assert_eq!(first_max(&data), at);
+        }
+    }
+    assert!(finite(&[0.; 2000]));
+    let mut data = vec![0.; 2000];
+    data[1500] = f32::NAN;
+    assert!(!finite(&data));
 }
 
 #[cfg(all(test, target_os = "macos"))]

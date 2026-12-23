@@ -255,14 +255,13 @@ pub fn checked_counts(target: &str, a: &[u32], b: &[u32], k: usize) -> Result<Ve
     if m.saturating_mul(k).saturating_mul(n) > 1 << 24 {
         return Err("discovery contraction budget".into());
     }
-    let reference = reference_counts(a, b, k);
     let values = match target {
-        "cpu" => return Ok(reference),
+        "cpu" => return Ok(reference_counts(a, b, k)),
         "metal" => ebo_runtime::tensor::metal_counts(a, b, k)?,
         "xla-cpu" | "cuda" | "tpu" => xla(target, [m, k, n], a, b)?.values,
         _ => return Err("expected cpu, metal, xla-cpu, cuda or tpu".into()),
     };
-    if values != reference {
+    if !ebo_runtime::tensor::verify_counts(a, b, &values, k) {
         return Err("discovery accelerator mismatch".into());
     }
     Ok(values)

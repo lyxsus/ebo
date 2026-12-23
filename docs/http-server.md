@@ -87,7 +87,7 @@ One worker retains the device session. A busy worker or device failure
 returns 503. An unknown key such as `/depot/c` returns 400 before submission.
 The 15-second deadline includes cold startup. A 504 discards the reply.
 The worker remains occupied until the job finishes. A disagreement with the
-independent RDF query returns 500. This route requires real Metal and has no CPU fallback. The CPU reference checks each GPU contraction.
+independent RDF query returns 500. This route requires real Metal and has no CPU fallback. Ebo verifies the counts of each GPU contraction without repeating it on the CPU.
 
 Compare both paths and run the real socket checks on a Mac with Metal.
 

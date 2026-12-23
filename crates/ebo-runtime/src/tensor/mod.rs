@@ -5,6 +5,7 @@ mod lower;
 mod numeric;
 mod placement;
 mod plan;
+mod verify;
 use crate::{
     Ground,
     exact::Number,
@@ -15,6 +16,7 @@ pub use numeric::{DotCheck, Float, LinearOp, Precision};
 pub use placement::Placement;
 pub use plan::{Candidate, Comparison, Kernel, Permission};
 use std::collections::{BTreeMap, BTreeSet};
+pub use verify::verify_counts;
 
 type Result<T> = std::result::Result<T, Fault>;
 type Cell = (usize, usize);
@@ -401,7 +403,7 @@ impl Relation {
         Ok(sums)
     }
 
-    fn compatible(&self, right: &Self, algebra: Algebra) -> Result<()> {
+    pub(crate) fn compatible(&self, right: &Self, algebra: Algebra) -> Result<()> {
         self.columns
             .as_ref()
             .ok_or_else(|| err("expected a matrix on the left"))?

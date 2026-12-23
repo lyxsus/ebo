@@ -1,9 +1,9 @@
 //! Prepared keyed contractions shared by the command line and device workers.
-//! The runtime compares each reconstructed relation against its exact result.
+//! The runtime verifies the assembled counts before a program sees them.
 use ebo_modules::Program;
 use ebo_runtime::{
     program::{Value, encode, vm::Prepared},
-    tensor::{Algebra, DeviceSession, Relation},
+    tensor::{DeviceSession, Relation},
 };
 use serde_json::{Value as Json, json};
 use std::{cell::Cell, rc::Rc};
@@ -66,7 +66,7 @@ impl<'a> Session<'a> {
         let mut vm = Prepared::new(program);
         let counts = Rc::new(Counts::default());
         let observed = counts.clone();
-        vm.install_contract(Box::new(move |a, b, expected| {
+        vm.install_contract(Box::new(move |a, b| {
             let (m, k) = a.dimensions();
             let n = b.dimensions().1;
             if a.columns() != Some(b.rows())
@@ -107,28 +107,7 @@ impl<'a> Session<'a> {
                 }
             }
             observed.contractions.set(observed.contractions.get() + 1);
-            let alg = expected.algebra();
-            let cells = data
-                .into_iter()
-                .enumerate()
-                .filter(|(_, v)| *v != 0)
-                .map(|(i, v)| {
-                    (
-                        (i / n, i % n),
-                        if alg == Algebra::Boolean {
-                            1
-                        } else {
-                            u64::from(v)
-                        },
-                    )
-                });
-            Relation::new(
-                expected.rows().clone(),
-                expected.columns().cloned(),
-                alg,
-                cells,
-            )
-            .map_err(|e| e.message)
+            Ok(Some(data))
         }));
 
         Self {

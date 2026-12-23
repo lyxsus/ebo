@@ -1,9 +1,11 @@
-# Name a melody from a few notes, in any key, forgiving a wrong note or two.
+# Name a melody from ten to twelve notes, in any key, forgiving a slip.
 ...std::prelude.
 ...std::text.
 ...std::collections.
-...std::tensor::prelude.
+...std::nn.
+...std::tensor.
 ...std::rdf::prelude.
+{ random, shuffle, substream } = std::random.
 :: = <urn:songbook:>.
 
 songbook = graph {
@@ -24,71 +26,135 @@ songs = pattern(?song) {
 
 # The twelve notes of an octave, counted up from C. Raising B wraps back to C.
 names = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"].
-octave = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].
+octave = arange(12).
+rest = 12.
 pitch(name) = [note for note in octave if names[note] == name][0].
-raise(note, steps) = if(note + steps < 12, note + steps, note + steps - 12).
-top(counts) = sortOrder([-n for n in counts])[0].
+raise(note, steps) = if(note == rest, rest, if(note + steps < 12, note + steps, note + steps - 12)).
+fit(notes, size) = take(concat(notes, [rest for i in arange(size)]), size).
 
-# Five to twelve notes. The path never becomes Ebo source.
-pub valid(path: String) = std::text::matchesRegex(
-    path,
-    "^([CDEFGAB]|[DEGAB]b)(-([CDEFGAB]|[DEGAB]b)){4,11}$"
+# Each note is twelve numbers with a one at its pitch. A rest is all zeros.
+sound = tensor(
+    "Float32",
+    [[if(note == pitch, 1, 0) for pitch in octave] for note in arange(13)]
 ).
+joined(parts) = {
+    more(all, i) = concat(all, parts[i + 1]).
+    iterate(parts[0], count(parts) - 1, more)
+}.
 
-pub answer(path: String) = {
-    # CPU: read the notes, then list every place in the songbook they could fit.
-    heard = map(
-        pitch,
-        split(require(valid(path), path, message: "expected notes"), "-")
-    ).
-    beats = take(octave, count(heard)).
-    book = [
+# Ten tunes you know and 500 made-up ones per block stand in for a big library.
+# Every tune is 24 beats, so a phrase of twelve can start in 13 places.
+pub open(blocks) = {
+    known = [
         (
             title: unique(songbook[row::fields::song]::title),
             notes: map(pitch, split(unique(songbook[row::fields::song]::melody), " "))
         ) for row in rowRecords(match(snapshot(songbook), songs))
     ].
-    places = [
-        (
-            title: song::title,
-            start: start,
-            notes: [song::notes[start + beat] for beat in beats]
-        ) for song in book for start in octave if start + count(heard) <= count(song::notes)
-    ].
-
-    # Two yes/no tables share the axis "this note on this beat".
-    axis = [
-        concat(names[note], " on beat ", std::json::toJson(beat + 1)) for beat in beats for note in octave
-    ].
-    mark(notes) = [notes[beat] == note for beat in beats for note in octave].
-    sung = weighted(
-        octave,
-        axis,
-        [mark([raise(n, key) for n in heard]) for key in octave],
-        Boolean
+    scale = concat(octave, octave).
+    invented(block) = {
+        seed = substream(random(7), block).
+        gather(
+            sound,
+            [
+                note for tune in arange(500) for note in shuffle(substream(seed, tune), scale)
+            ]
+        )
+    }.
+    real = gather(sound, [note for song in known for note in fit(song::notes, 24)]).
+    size = count(known) + 500 * blocks.
+    beats = reshape(
+        joined(concat([real], map(invented, arange(blocks)))),
+        [size, 24, 12]
     ).
-    labels = [
-        concat(place::title, " from note ", std::json::toJson(place::start + 1)) for place in places
-    ].
-    written = weighted(labels, axis, [mark(place::notes) for place in places], Boolean).
-
-    # GPU: count agreeing notes for all twelve keys at every place at once.
-    agree = values(contract(sung, transpose(written), Natural)).
-
-    # CPU: keep the best place for each key, then the best key.
-    best = map(top, agree).
-    key = top([agree[k][best[k]] for k in octave]).
-    place = places[best[key]].
+    places = joined(
+        [
+            reshape(slice(beats, 1, start, start + 12), [size, 144]) for start in arange(13)
+        ]
+    ).
+    # Look up a note once to get it in all twelve keys.
+    keys = reshape(
+        gather(sound, [raise(note, key) for note in arange(13) for key in octave]),
+        [13, 144]
+    ).
     (
-        tune: place::title,
-        matched: agree[key][best[key]],
+        titles: map(song => song::title, known),
+        size: size,
+        places: places,
+        keys: keys
+    )
+}.
+pub library() = open(8).
+pub shelf() = open(1).
+
+# Ten to twelve notes. The path never becomes Ebo source.
+pub valid(path: String) = std::text::matchesRegex(
+    path,
+    "^([CDEFGAB]|[DEGAB]b)(-([CDEFGAB]|[DEGAB]b)){9,11}$"
+).
+
+# The phrase as sung, then with one note left out, then with one sung twice.
+readings(heard) = {
+    spots = arange(count(heard)).
+    after(i) = [heard[j] for j in spots if j >= i].
+    concat(
+        [heard],
+        [concat(take(heard, i), [rest], after(i)) for i in spots],
+        [concat(take(heard, i), after(i + 1)) for i in spots]
+    )
+}.
+# How many whole times size goes into value.
+times(value, size, limit) = count([n for n in arange(limit) if n * size <= value]) - 1.
+
+pub answer(book, path: String) = {
+    # CPU: read the notes and write out every way they could have been meant.
+    heard = map(
+        pitch,
+        split(require(valid(path), path, message: "expected notes"), "-")
+    ).
+    meant = [fit(reading, 12) for reading in readings(heard)].
+    tries = 12 * count(meant).
+    beats = gather(book::keys, [note for reading in meant for note in reading]).
+    sung = reshape(
+        transpose(reshape(beats, [count(meant), 12, 12, 12]), 1, 2),
+        [tries, 144]
+    ).
+
+    # GPU: count the agreeing notes for every try at every place in the library.
+    agree = sung @ transpose(book::places, 0, 1).
+
+    # CPU: find the best score, then the key and tune it belongs to.
+    places = 13 * book::size.
+    best = argmax(reshape(agree, [tries * places])).
+    attempt = times(best, places, tries).
+    key = attempt - 12 * times(attempt, 12, count(meant)).
+    place = best - attempt * places.
+    tune = place - book::size * times(place, book::size, 13).
+    (
+        tune: if(
+            tune < count(book::titles),
+            book::titles[tune],
+            concat("Made-up tune ", std::json::toJson(tune))
+        ),
+        matched: times(agree[attempt][place], 1, 13),
         notes: count(heard),
-        semitones: raise(0, 12 - key)
+        semitones: raise(0, 12 - key),
+        compared: tries * places
     )
 }.
 
-pub test_exact() = answer("E-E-F-G-G-F-E-D") == (tune: "Ode to Joy", matched: 8, notes: 8, semitones: 0).
-pub test_other_key() = answer("A-A-Bb-C-C-Bb-A-G") == (tune: "Ode to Joy", matched: 8, notes: 8, semitones: 5).
-pub test_wrong_note() = answer("C-C-G-G-A-Bb-G") == (tune: "Twinkle, Twinkle, Little Star", matched: 6, notes: 7, semitones: 0).
-pub test_middle() = answer("B-D-C-A-C-E")::tune == "Für Elise".
-pub test_invalid() = map(valid, ["E-E-F-G", "E-E-H-G-G", "E--E-F-G-G", "Cb-C-C-C-C"]) == [false, false, false, false].
+books = shelf().
+found(path) = answer(books, path).
+pub test_exact() = found("E-E-F-G-G-F-E-D-C-C-D-E") == (
+    tune: "Ode to Joy",
+    matched: 12,
+    notes: 12,
+    semitones: 0,
+    compared: 1989000
+).
+pub test_other_key() = found("A-A-Bb-C-C-Bb-A-G-F-F")::semitones == 5.
+pub test_wrong_note() = found("C-C-G-G-A-Bb-G-F-F-E")::tune == "Twinkle, Twinkle, Little Star".
+pub test_skipped_note() = found("E-E-F-G-F-E-D-C-C-D-E")::matched == 11.
+pub test_doubled_note() = found("E-E-F-G-G-G-F-E-D-C-C")::matched == 10.
+pub test_middle() = found("Eb-E-Eb-E-B-D-C-A-C-E")::tune == "Für Elise".
+pub test_invalid() = map(valid, ["E-E-F-G-G", "E-E-F-G-G-F-E-D-C-H", "E--E-F-G-G-F-E-D-C-C"]) == [false, false, false].

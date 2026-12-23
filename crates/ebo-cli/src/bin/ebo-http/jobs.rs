@@ -1,6 +1,7 @@
 //! Granted, embedded Ebo computations. Only portable input and results
 //! cross the thread boundary. Each worker owns its VM and Metal state.
 use super::*;
+use ebo_runtime::program::{encode, vm::Prepared};
 use serde_json::{Value as Json, json};
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -8,11 +9,15 @@ use std::sync::{Arc, Mutex, mpsc};
 const JOB_TIME: Duration = Duration::from_secs(15);
 
 type Text = (&'static str, &'static str);
+type Receipt = Result<Json, String>;
+/// Turns one validated input into a portable receipt on the worker's thread.
+type Task<'a> = Box<dyn FnMut(String) -> Receipt + 'a>;
 /// A connection program and the task module it hands to workers.
 #[derive(Clone, Copy)]
 pub(super) struct App {
     main: Text,
     task: Text,
+    open: for<'a> fn(&'a Program, Device, Hook) -> Result<Task<'a>, String>,
 }
 pub(super) const DEPOT: App = App {
     main: (
@@ -23,6 +28,7 @@ pub(super) const DEPOT: App = App {
         "depot.ebo",
         include_str!("../../../../../integration/http/depot.ebo"),
     ),
+    open: depot,
 };
 pub(super) const TUNES: App = App {
     main: (
@@ -33,6 +39,7 @@ pub(super) const TUNES: App = App {
         "tunes.ebo",
         include_str!("../../../../../integration/http/tunes.ebo"),
     ),
+    open: tunes,
 };
 
 impl App {
@@ -59,10 +66,9 @@ pub(super) enum Device {
     Cpu,
     Metal,
 }
-/// Runs on the worker after each completed tile.
+/// Runs on the worker after each completed device step.
 pub(super) type Hook = Box<dyn FnMut() + Send>;
 
-type Receipt = Result<Json, String>;
 struct Job {
     input: String,
     reply: mpsc::Sender<Receipt>,
@@ -100,8 +106,10 @@ impl Pool {
                             return;
                         }
                     };
-                    let session = session(&program, device, hook);
-                    serve(session, &queue, worker, epoch);
+                    match (app.open)(&program, device, hook) {
+                        Ok(task) => serve(task, &queue, worker, epoch),
+                        Err(e) => eprintln!("worker start failed: {e}"),
+                    }
                 })?;
         }
         Ok(Self {
@@ -129,23 +137,50 @@ impl Pool {
     }
 }
 
-fn session(program: &Program, device: Device, mut after_tile: Hook) -> contract::Session<'_> {
-    match device {
+/// Keyed contractions. The hook runs after every tile.
+fn depot(program: &Program, device: Device, mut after_tile: Hook) -> Result<Task<'_>, String> {
+    let mut session = match device {
         Device::Metal => contract::Session::metal(program, after_tile),
         Device::Cpu => contract::Session::new(program, "cpu", move |[_, depth, _], a, b| {
             let counts = contract::reference_counts(a, b, depth);
             after_tile();
             Ok(counts)
         }),
-    }
+    };
+    Ok(Box::new(move |input| {
+        session.call("answer", vec![Value::String(input)])
+    }))
 }
 
-fn serve(
-    mut session: contract::Session<'_>,
-    queue: &Mutex<mpsc::Receiver<Job>>,
-    worker: usize,
-    epoch: Instant,
-) {
+/// Dense products over a library that the worker builds once and keeps. The
+/// hook runs after every answer.
+fn tunes(program: &Program, device: Device, after: Hook) -> Result<Task<'_>, String> {
+    search(program, "library", device, after)
+}
+fn search<'a>(
+    program: &'a Program,
+    library: &str,
+    device: Device,
+    mut after: Hook,
+) -> Result<Task<'a>, String> {
+    let mut vm = Prepared::new(program);
+    let name = match device {
+        Device::Cpu => "cpu",
+        Device::Metal => {
+            vm.enable_dense_metal()?;
+            "metal"
+        }
+    };
+    let (library, _) = vm.call(library, vec![]).map_err(|e| e.to_string())?;
+    Ok(Box::new(move |input| {
+        let args = vec![library.clone(), Value::String(input)];
+        let (value, _) = vm.call("answer", args).map_err(|e| e.to_string())?;
+        after();
+        Ok(json!({"value": encode(value)?, "device": name}))
+    }))
+}
+
+fn serve(mut task: Task<'_>, queue: &Mutex<mpsc::Receiver<Job>>, worker: usize, epoch: Instant) {
     let now = || epoch.elapsed().as_millis() as u64;
     loop {
         // The lock covers only the wait for a job, never the work itself.
@@ -154,7 +189,7 @@ fn serve(
         #[cfg(test)]
         eprintln!("worker {worker} starts {:?}", job.input);
         let start = now();
-        let mut result = session.call("answer", vec![Value::String(job.input)]);
+        let mut result = task(job.input);
         if let Ok(receipt) = &mut result {
             receipt["worker"] = json!(worker);
             receipt["startMs"] = json!(start);
@@ -408,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn tune_requests_reach_the_tile_at_the_same_time() {
+    fn tune_requests_run_at_the_same_time() {
         overlap(Device::Cpu);
     }
 
@@ -419,9 +454,14 @@ mod tests {
         overlap(Device::Metal);
     }
 
-    /// Hold every worker after its tile until all of them have one. A server
+    /// Hold every worker after its answer until all of them have one. A server
     /// that ran requests in turn would never fill the room and would fail here.
     fn overlap(device: Device) {
+        // An eighth of the library keeps the unoptimized test build quick.
+        let app = App {
+            open: |program, device, after| search(program, "shelf", device, after),
+            ..TUNES
+        };
         const WORKERS: usize = 3;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -442,8 +482,8 @@ mod tests {
         let server = std::thread::Builder::new()
             .stack_size(32 << 20)
             .spawn(move || {
-                let p = TUNES.link().unwrap();
-                let pool = Pool::start(TUNES, device, reactor::ACTIVE, hooks).unwrap();
+                let p = app.link().unwrap();
+                let pool = Pool::start(app, device, reactor::ACTIVE, hooks).unwrap();
                 reactor::run(&p, listener, WORKERS + 1, Some(&pool)).unwrap();
             })
             .unwrap();
@@ -461,15 +501,15 @@ mod tests {
             wire.split_once("\r\n\r\n").unwrap().1.to_owned()
         };
         let asked = [
-            ("E-E-F-G-G-F-E-D", "Ode to Joy"),
-            ("C-C-G-G-A-A-G", "Twinkle, Twinkle, Little Star"),
-            ("B-D-C-A-C-E", "Für Elise"),
+            ("E-E-F-G-G-F-E-D-C-C-D", "Ode to Joy"),
+            ("C-C-G-G-A-Bb-G-F-F-E", "Twinkle, Twinkle, Little Star"),
+            ("Eb-E-Eb-E-B-D-C-A-C-E", "Für Elise"),
         ];
         let replies = asked.map(|(notes, _)| send(&format!("/tune/{notes}")));
         for _ in 0..WORKERS {
             arrivals
                 .recv_timeout(JOB_TIME)
-                .expect("every request holds a tile");
+                .expect("every request holds a worker");
         }
         // All three jobs are in flight and the reactor still answers.
         assert_eq!(body(send("/health")), "ok\n");

@@ -1,33 +1,43 @@
 # Name a tune on the CPU and GPU
 
-Hum a few notes to a server and it names the melody. The key does not matter
-and a wrong note is fine.
+Hum a few notes to a server and it names the melody. The key does not matter.
+You may also get a note wrong, skip one or sing one twice.
 
 ```sh
-curl --noproxy '*' http://127.0.0.1:8080/tune/A-A-Bb-C-C-Bb-A-G
+curl --noproxy '*' http://127.0.0.1:8080/tune/A-A-Bb-C-C-Bb-A-G-F-F
 ```
 
 ```json
-{"device":"metal","endMs":738,"matched":8,"notes":8,"semitones":5,"startMs":405,"tune":"Ode to Joy","worker":1}
+{"compared":13136760,"device":"cpu","endMs":1241,"matched":10,"notes":10,"semitones":5,"startMs":1144,"tune":"Ode to Joy","worker":0}
 ```
 
+This reply came from a machine without Metal, so `device` is `cpu`.
+
 Each request runs on its own worker, up to eight at a time. The CPU reads the
-notes and the songbook. With `--metal`, the GPU then compares the phrase with every place in
-every song, in all twelve keys at once. The CPU picks the winner.
+notes and writes out every way the phrase could have been meant. With
+`--metal`, the GPU then compares all of them with every place in a library of
+4,010 tunes. That is up to 15.6 million places to
+compare for one request. The CPU picks the winner.
+
+Ten of the tunes are real. The other 4,000 are shuffled notes that stand in for
+a large library.
 
 ## The Ebo program
 
 This is the whole computation. It is an ordinary function with no threads,
 queues or device calls in it. Press **Run** to try it in the browser, where
-`contract` runs on the CPU. The phrase is Ode to Joy moved up to F major, so
-`semitones` is 5.
+everything runs on the CPU and the library has 503 tunes. The phrase is Ode to
+Joy moved up to F major, so `semitones` is 5.
 
 ```ebo checked none result
+# Name a melody from ten to twelve notes, in any key, forgiving a slip.
 ...std::prelude.
 ...std::text.
 ...std::collections.
-...std::tensor::prelude.
+...std::nn.
+...std::tensor.
 ...std::rdf::prelude.
+{ random, shuffle, substream } = std::random.
 :: = <urn:songbook:>.
 
 songbook = graph {
@@ -41,80 +51,138 @@ songs = pattern(?song) {
 
 # The twelve notes of an octave, counted up from C. Raising B wraps back to C.
 names = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"].
-octave = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].
+octave = arange(12).
+rest = 12.
 pitch(name) = [note for note in octave if names[note] == name][0].
-raise(note, steps) = if(note + steps < 12, note + steps, note + steps - 12).
-top(counts) = sortOrder([-n for n in counts])[0].
+raise(note, steps) = if(note == rest, rest, if(note + steps < 12, note + steps, note + steps - 12)).
+fit(notes, size) = take(concat(notes, [rest for i in arange(size)]), size).
 
-# Five to twelve notes. The path never becomes Ebo source.
-valid(path: String) = std::text::matchesRegex(
-    path,
-    "^([CDEFGAB]|[DEGAB]b)(-([CDEFGAB]|[DEGAB]b)){4,11}$"
+# Each note is twelve numbers with a one at its pitch. A rest is all zeros.
+sound = tensor(
+    "Float32",
+    [[if(note == pitch, 1, 0) for pitch in octave] for note in arange(13)]
 ).
+joined(parts) = {
+    more(all, i) = concat(all, parts[i + 1]).
+    iterate(parts[0], count(parts) - 1, more)
+}.
 
-answer(path: String) = {
-    # CPU: read the notes, then list every place in the songbook they could fit.
-    heard = map(
-        pitch,
-        split(require(valid(path), path, message: "expected notes"), "-")
-    ).
-    beats = take(octave, count(heard)).
-    book = [
+# Three tunes you know and 500 made-up ones per block stand in for a big library.
+# Every tune is 24 beats, so a phrase of twelve can start in 13 places.
+pub open(blocks) = {
+    known = [
         (
             title: unique(songbook[row::fields::song]::title),
             notes: map(pitch, split(unique(songbook[row::fields::song]::melody), " "))
         ) for row in rowRecords(match(snapshot(songbook), songs))
     ].
-    places = [
-        (
-            title: song::title,
-            start: start,
-            notes: [song::notes[start + beat] for beat in beats]
-        ) for song in book for start in octave if start + count(heard) <= count(song::notes)
-    ].
-
-    # Two yes/no tables share the axis "this note on this beat".
-    axis = [
-        concat(names[note], " on beat ", std::json::toJson(beat + 1)) for beat in beats for note in octave
-    ].
-    mark(notes) = [notes[beat] == note for beat in beats for note in octave].
-    sung = weighted(
-        octave,
-        axis,
-        [mark([raise(n, key) for n in heard]) for key in octave],
-        Boolean
+    scale = concat(octave, octave).
+    invented(block) = {
+        seed = substream(random(7), block).
+        gather(
+            sound,
+            [
+                note for tune in arange(500) for note in shuffle(substream(seed, tune), scale)
+            ]
+        )
+    }.
+    real = gather(sound, [note for song in known for note in fit(song::notes, 24)]).
+    size = count(known) + 500 * blocks.
+    beats = reshape(
+        joined(concat([real], map(invented, arange(blocks)))),
+        [size, 24, 12]
     ).
-    labels = [
-        concat(place::title, " from note ", std::json::toJson(place::start + 1)) for place in places
-    ].
-    written = weighted(labels, axis, [mark(place::notes) for place in places], Boolean).
-
-    # GPU: count agreeing notes for all twelve keys at every place at once.
-    agree = values(contract(sung, transpose(written), Natural)).
-
-    # CPU: keep the best place for each key, then the best key.
-    best = map(top, agree).
-    key = top([agree[k][best[k]] for k in octave]).
-    place = places[best[key]].
+    places = joined(
+        [
+            reshape(slice(beats, 1, start, start + 12), [size, 144]) for start in arange(13)
+        ]
+    ).
+    # Look up a note once to get it in all twelve keys.
+    keys = reshape(
+        gather(sound, [raise(note, key) for note in arange(13) for key in octave]),
+        [13, 144]
+    ).
     (
-        tune: place::title,
-        matched: agree[key][best[key]],
+        titles: map(song => song::title, known),
+        size: size,
+        places: places,
+        keys: keys
+    )
+}.
+pub library() = open(8).
+pub shelf() = open(1).
+
+# Ten to twelve notes. The path never becomes Ebo source.
+pub valid(path: String) = std::text::matchesRegex(
+    path,
+    "^([CDEFGAB]|[DEGAB]b)(-([CDEFGAB]|[DEGAB]b)){9,11}$"
+).
+
+# The phrase as sung, then with one note left out, then with one sung twice.
+readings(heard) = {
+    spots = arange(count(heard)).
+    after(i) = [heard[j] for j in spots if j >= i].
+    concat(
+        [heard],
+        [concat(take(heard, i), [rest], after(i)) for i in spots],
+        [concat(take(heard, i), after(i + 1)) for i in spots]
+    )
+}.
+# How many whole times size goes into value.
+times(value, size, limit) = count([n for n in arange(limit) if n * size <= value]) - 1.
+
+pub answer(book, path: String) = {
+    # CPU: read the notes and write out every way they could have been meant.
+    heard = map(
+        pitch,
+        split(require(valid(path), path, message: "expected notes"), "-")
+    ).
+    meant = [fit(reading, 12) for reading in readings(heard)].
+    tries = 12 * count(meant).
+    beats = gather(book::keys, [note for reading in meant for note in reading]).
+    sung = reshape(
+        transpose(reshape(beats, [count(meant), 12, 12, 12]), 1, 2),
+        [tries, 144]
+    ).
+
+    # GPU: count the agreeing notes for every try at every place in the library.
+    agree = sung @ transpose(book::places, 0, 1).
+
+    # CPU: find the best score, then the key and tune it belongs to.
+    places = 13 * book::size.
+    best = argmax(reshape(agree, [tries * places])).
+    attempt = times(best, places, tries).
+    key = attempt - 12 * times(attempt, 12, count(meant)).
+    place = best - attempt * places.
+    tune = place - book::size * times(place, book::size, 13).
+    (
+        tune: if(
+            tune < count(book::titles),
+            book::titles[tune],
+            concat("Made-up tune ", std::json::toJson(tune))
+        ),
+        matched: times(agree[attempt][place], 1, 13),
         notes: count(heard),
-        semitones: raise(0, 12 - key)
+        semitones: raise(0, 12 - key),
+        compared: tries * places
     )
 }.
 
-result = answer("A-A-Bb-C-C-Bb-A-G").
+result = answer(shelf(), "A-A-Bb-C-C-Bb-A-G-F-F").
 ```
 
-The interesting step is `contract`. Both tables have a column for each note
-on each beat, such as "G on beat 4". A cell is true where that note sounds.
-`sung` has one row per key and `written` has one row per place a phrase can
-start. Joining them counts the beats that agree. An eight-note phrase fills a
-table with 12 rows for keys and 96 columns.
+The step that matters is `sung @ transpose(book::places, 0, 1)`. A phrase of
+twelve beats becomes 144 numbers, with a one for each note that sounds and zeros
+elsewhere. `sung` has one row for each reading of the phrase in each key.
+`places` has one row for each place a phrase can start in the library. Multiplying
+the two counts the beats that agree for every pair of rows.
 
-Try `"C-C-G-G-A-Bb-G"`. One note is wrong and Twinkle still wins with six of
-seven.
+With twelve notes there are 25 readings in twelve keys, so 300 rows meet 52,130
+places. That takes about 2.3 billion multiply-adds, all independent of each
+other, which is the kind of work a GPU is good at.
+
+Try `"C-C-G-G-A-Bb-G-F-F-E"`. One note is wrong and Twinkle still wins with nine
+of ten.
 
 ## Run the server
 
@@ -125,13 +193,15 @@ connections and then exits.
 cargo run --release --locked -p ebo-cli --bin ebo-http -- --async --tunes --metal --workers 4 8080 16
 ```
 
-Leave out `--metal` on any other machine. The matching then runs on the CPU
+Leave out `--metal` on any other machine. The same function then runs on the CPU
 and replies say `"device":"cpu"`. `--workers` takes 1 to 8 and defaults to 4.
+Each worker builds the library once when it starts and keeps it. The first
+requests wait for that.
 
 After the address appears, send four requests together from another terminal.
 
 ```sh
-for notes in E-E-F-G-G-F-E-D A-A-Bb-C-C-Bb-A-G C-C-G-G-A-Bb-G B-D-C-A-C-E; do
+for notes in E-E-F-G-G-F-E-D-C-C-D-E A-A-Bb-C-C-Bb-A-G-F-F C-C-G-G-A-Bb-G-F-F-E Eb-E-Eb-E-B-D-C-A-C-E; do
   curl --noproxy '*' -s "http://127.0.0.1:8080/tune/$notes" &
 done
 wait
@@ -139,21 +209,33 @@ wait
 
 Look at `worker`, `startMs` and `endMs` in the replies. The times share one
 clock that starts with the server. Overlapping intervals on different workers
-are requests that were in progress at the same time. One round of four gave
-these times with Metal on an Apple M2 Pro.
+are requests that were in progress at the same time.
 
-| Tune | Worker | Start | End |
+Send 10 to 12 notes separated by dashes. Write black keys as flats: `Db`, `Eb`,
+`Gb`, `Ab` and `Bb`. Other input returns 400. If fewer than five notes in six
+agree, the server returns 404 with `no tune comes close`. Shorter phrases would
+match some of the shuffled tunes by chance.
+
+## Does the GPU help?
+
+Yes, moderately. Eight requests sent together took this long on an Apple M2 Pro,
+as the median of five rounds.
+
+| Workers | CPU | GPU | Speedup |
 | --- | --- | --- | --- |
-| Ode to Joy | 2 | 755 ms | 816 ms |
-| Ode to Joy, in F major | 3 | 757 ms | 819 ms |
-| Twinkle, one wrong note | 0 | 758 ms | 819 ms |
-| Für Elise | 1 | 760 ms | 817 ms |
+| 1 | 322 ms | 285 ms | 1.13× |
+| 4 | 245 ms | 169 ms | 1.45× |
 
-The first request after startup took longer, 333 ms, while Metal started up.
+The GPU was faster in every round. The machine was busy with other work, so
+treat the ratios as approximate. A quiet machine would probably help the CPU.
 
-Send 5 to 12 notes separated by dashes. Write black keys as flats: `Db`, `Eb`,
-`Gb`, `Ab` and `Bb`. Other input returns 400. If fewer than three notes in four
-agree, the server returns 404 with `no tune comes close`.
+The GPU spends 5 to 9 ms on the product itself, while the CPU needs about 21 ms.
+The rest of a request narrows the gap. Reading notes, copying 15 million scores
+back and finding the best one take most of a 30 to 40 ms request. The gain grows
+with more workers because the GPU leaves CPU cores free for other requests.
+
+Expect less from a small library. Below a few million multiply-adds, starting
+the GPU costs more than the work it saves.
 
 ## Follow one request
 
@@ -161,21 +243,17 @@ agree, the server returns 404 with `no tune comes close`.
    one thread. [server.ebo](../integration/http/server.ebo) parses the request and
    [tunes-server.ebo](../integration/http/tunes-server.ebo) checks the notes.
 2. A free worker takes the job. Each worker has its own thread, its own copy of
-   [tunes.ebo](../integration/http/tunes.ebo) and its own Metal queue. If all are
-   busy, the request waits its turn while the reactor keeps serving others.
-3. The worker calls `answer`. Reading, table building and ranking use that
-   thread's CPU time. `contract` goes to the GPU and the worker waits for it.
+   [tunes.ebo](../integration/http/tunes.ebo) and its library, and its own Metal
+   queue. If all are busy, the request waits its turn while the reactor keeps
+   serving others.
+3. The worker calls `answer`. Reading, building `sung` and ranking use that
+   thread's CPU time. The product goes to the GPU and the worker waits for it.
+   Ebo uses the GPU's result and does not repeat the product on the CPU.
 4. The reactor passes the result to `resume` in Ebo, which writes the reply.
 
-## What runs in parallel
-
 Workers run Ebo at the same time on separate CPU cores, and each can have GPU
-work outstanding. The GPU decides whether to run those kernels together or in
+work outstanding. The GPU decides whether to run those products together or in
 turn, and the reply does not tell you which it did.
-
-This example teaches the shape of such a server. It will not show a GPU speedup,
-because Ebo repeats every GPU product on the CPU and compares the two before
-using it. The tables here are also small.
 
 The [transport limits](http-server.md#limits) apply: loopback only, no
 authentication and at most 16 open connections. A request has 15 seconds,
@@ -192,6 +270,6 @@ cargo test --locked -p ebo-cli --bin ebo-http tune
 cargo test --locked -p ebo-cli --bin ebo-http tune -- --include-ignored
 ```
 
-The overlap test holds three workers right after their product until all three
+The overlap test holds three workers right after their answers until all three
 have arrived. It also asks for `/health` while they wait. A server that handled
 requests one after another would fail it.

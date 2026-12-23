@@ -210,7 +210,7 @@ Branch verifies the original log and copies an inclusive prefix to a fresh desti
 
 `ebo learn discover integration/platform/m53.ebo cpu --edits < integration/platform/m53.jsonl` evaluates all 256 possible input assignments against an Ebo graph pattern. Each question IRI denotes a specific source fact. Alternatives on a shared topic preserve the paper identity. There are seven positive assignments.
 
-The planner contracts a matrix of single-fact answer changes against outcome classes. Choose `metal`, `xla-cpu`, `cuda` or `tpu` instead of `cpu` to run this part on an explicit backend. Each result is checked against CPU counts. The CPU then minimizes expected reads over all adaptive binary question trees and replays the chosen plan on every assignment. Uniform independent inputs and unit costs give 522 reads across 256 cases. A fixed batch needs all eight facts.
+The planner contracts a matrix of single-fact answer changes against outcome classes. Choose `metal`, `xla-cpu`, `cuda` or `tpu` instead of `cpu` to run this part on an explicit backend. Ebo verifies each result with a randomized check that costs far less than another multiplication. The CPU then minimizes expected reads over all adaptive binary question trees and replays the chosen plan on every assignment. Uniform independent inputs and unit costs give 522 reads across 256 cases. A fixed batch needs all eight facts.
 
 Supply one JSON object per edit. Boolean entries establish a value and null withdraws it. A determined result keeps an inclusion-minimal supporting set. Otherwise the planner reports the next question. The third edit reuses the negative answer. The fourth reopens it. This finite profile takes one to eight distinct question IRIs. It assumes every assignment is legal and observes only Boolean membership. It does not authorize acquisition or preserve proof counts.
 
@@ -239,7 +239,7 @@ ebo db commit controller.db 0 controller.ebo
 ebo db sparql query controller.db 1 integration/platform/controller.rq
 ```
 
-Choose `metal` for Apple GPUs or `xla-cpu`, `cuda` or `tpu` for JAX execution. The device projects transition incidence onto the discovered classes. Exact CPU checks cover every cell. Synthesis and graph evaluation run on CPU. Requested hardware must be available.
+Choose `metal` for Apple GPUs or `xla-cpu`, `cuda` or `tpu` for JAX execution. The device projects transition incidence onto the discovered classes. A randomized check covers every cell without repeating the product. Synthesis and graph evaluation run on CPU. Requested hardware must be available.
 
 ### Recover a controller from reset probes
 
@@ -282,7 +282,7 @@ Run `ebo db replay stock.db 1 head integration/general/reservations.ebo forecast
 
 `ebo device compute integration/general/dispatch.ebo totals '[true]' metal` runs two ordinary `contract` expressions. The first sums item occurrences by depot. The second tests membership before summing distinct kinds. Expect `[3,1]` items and `[2,1]` kinds. Try `cpu`, `xla-cpu`, `cuda` or `tpu` with the corresponding runtime installed. XLA targets require the JAX bridge described in the accelerator guide.
 
-The host supplies the device at invocation. It checks aligned binary matrices, compares each device result against the keyed CPU relation, then passes the checked cells to subsequent Ebo expressions. Scope is Natural and Boolean matrix products with at most 2²² cells per matrix and 2²⁷ products. Provenance and explicit reference operations stay on CPU. At least one eligible contraction must execute. Metal shares a buffer session within a call. XLA reuses a process within a call.
+The host supplies the device at invocation. It checks aligned binary matrices, verifies each device result with a randomized check that costs far less than another multiplication, then passes the counts to subsequent Ebo expressions. Scope is Natural and Boolean matrix products with at most 2²² cells per matrix and 2²⁷ products. Provenance and explicit reference operations stay on CPU. At least one eligible contraction must execute. Metal shares a buffer session within a call. XLA reuses a process within a call.
 
 ## Serve a local inventory application
 
@@ -340,7 +340,7 @@ Each request supplies a revision string, public handler and argument. The host l
 
 On a Mac, [serve RDF counts with Metal](http-server.html#serve-rdf-counts-with-metal) to see a checked product inside an async HTTP request. The example counts three requested items and two product types from two orders.
 
-Run `ebo device compute integration/general/dispatch.ebo totals '[true]' metal` or substitute `cpu`, `xla-cpu`, `cuda` or `tpu`. The two products should yield items [3,1] and kinds [2,1]. The XLA targets require JAX with the requested backend. The process stays alive across tiles and products within this call. Shapes repeat through the JIT cache. Each block has at most 256 entries along each axis. Dense host buffers remain bounded at 2²² cells per matrix and 2²⁷ total products per contraction. Partial counts are summed before Boolean projection. The CPU checks the keyed result and keeps RDF evidence. The tiles field counts partial products, not hardware dispatches.
+Run `ebo device compute integration/general/dispatch.ebo totals '[true]' metal` or substitute `cpu`, `xla-cpu`, `cuda` or `tpu`. The two products should yield items [3,1] and kinds [2,1]. The XLA targets require JAX with the requested backend. The process stays alive across tiles and products within this call. Shapes repeat through the JIT cache. Each block has at most 256 entries along each axis. Dense host buffers remain bounded at 2²² cells per matrix and 2²⁷ total products per contraction. Partial counts are summed before Boolean projection. The CPU verifies the counts without repeating the product and keeps RDF evidence. The tiles field counts partial products, not hardware dispatches.
 
 ## Restricting service routes
 
@@ -374,7 +374,7 @@ Run `ebo device native integration/general/native.ebo ./cost` with a trusted loc
 
 ## Reusing accelerator sessions
 
-Run `ebo device compute integration/general/dispatch.ebo totals - xla-cpu < integration/general/products.jsonl`. A dash accepts one argument array per line and flushes one response per call. The process retains the linked program, compiled blocks and selected Metal or XLA worker across calls. Replace the target with `metal`, `cuda` or `tpu` on a host with that backend. Ebo checks every product against CPU and resets per-call counters. Device failure stops the stream. Input lines are limited to 1 MiB. EOF releases the session.
+Run `ebo device compute integration/general/dispatch.ebo totals - xla-cpu < integration/general/products.jsonl`. A dash accepts one argument array per line and flushes one response per call. The process retains the linked program, compiled blocks and selected Metal or XLA worker across calls. Replace the target with `metal`, `cuda` or `tpu` on a host with that backend. Ebo verifies every product and resets per-call counters. Device failure stops the stream. Input lines are limited to 1 MiB. EOF releases the session.
 
 ## Separating tenant storage and recovering shipment work
 
