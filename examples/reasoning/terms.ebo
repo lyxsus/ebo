@@ -1,0 +1,18 @@
+# Read a graph as data: every triple, and the parts of each term.
+...std::prelude.
+...std::rdf::prelude.
+{ triples, termInfo } = std::rdf.
+
+:: = <https://example.org/terms/>.
+source = graph {
+    bo {
+        name "Bo"@en;
+        age "041"^^<http://www.w3.org/2001/XMLSchema#integer>;
+        knows { name "Cy" }
+    }.
+}.
+rows = triples(source).
+properties = [t::predicate for t in rows].
+objects = [termInfo(t::object) for t in rows].
+kinds = [o::kind for o in objects].
+spelled = [o::value for o in objects].

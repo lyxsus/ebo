@@ -10,6 +10,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "compactDelta" | "drop" | "get" => (2, &[]),
         "put" => (3, &[]),
         "watchChanges" | "rowRecords" | "uniqueKeys" | "reverseDelta" => (1, &[]),
+        "triples" | "termInfo" => (1, &[]),
         "materializeCounts" | "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta" => (2, &[]),
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "jsonKind" | "parseCsv"
@@ -169,7 +170,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         }
         (
             "watchChanges" | "rowRecords" | "uniqueKeys" | "materializeCounts" | "groupByKey"
-            | "indexByKey" | "graphDelta" | "applyDelta" | "reverseDelta",
+            | "indexByKey" | "graphDelta" | "applyDelta" | "reverseDelta" | "triples" | "termInfo",
             _,
         ) => return super::collections::run(op, xs),
         ("trim", [S(x)]) => S(x.trim().into()),
