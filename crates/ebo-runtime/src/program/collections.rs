@@ -28,6 +28,9 @@ fn digest(data: &crate::view::Data) -> Result<String> {
 pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
     use Value::{Graph, List, Record, String as Text};
     match (op, args) {
+        ("remember", [f]) if super::neural::callable(f) => Ok(Value::Remembered(Rc::new(
+            super::remember::Remembered::new(f.clone()),
+        ))),
         ("emptyMap", []) => Ok(Value::Map(Default::default())),
         ("put", [Value::Map(m), k, v]) => Ok(Value::Map(m.with(key(k)?, k, v))),
         ("drop", [Value::Map(m), k]) => Ok(Value::Map(m.without(&key(k)?))),

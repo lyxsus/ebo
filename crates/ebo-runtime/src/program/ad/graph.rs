@@ -109,8 +109,9 @@ impl Tape {
             Rule::Route { ids, .. } | Rule::Stack(ids) => ids.len(),
             _ => 0,
         };
-        if t.nodes.len() >= 65_536 || t.cells + x.data.len() + extra > 1 << 24 {
-            return Err("differentiation tape budget exceeded".into());
+        let limit = super::super::gradient_cells();
+        if t.nodes.len() >= (limit / 256).max(65_536) || t.cells + x.data.len() + extra > limit {
+            return Err(full());
         }
         self.1.reserve(x.data.len() + extra)?;
         t.cells += x.data.len() + extra;
@@ -354,4 +355,11 @@ impl Var {
         let x = self.tape.1.matmul(&self.array(), &b.array(), out)?;
         self.tape.push(x, Rule::Matmul(self.id, b.id))
     }
+}
+
+pub(super) fn full() -> String {
+    format!(
+        "differentiation keeps more than {} numbers. Put --gradient-cells N before the command to allow more",
+        super::super::gradient_cells()
+    )
 }

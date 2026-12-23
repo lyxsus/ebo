@@ -32,6 +32,9 @@ libm = "0.2.16"
 csv = "1"
 regex = "1"
 
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+stacker = "0.1"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

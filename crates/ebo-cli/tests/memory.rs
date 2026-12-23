@@ -158,3 +158,76 @@ fn a_map_grows_one_key_at_a_time_and_keeps_earlier_versions() {
     assert_eq!(pairs(&shown[1]), [[0, 0], [1, 9], [2, 4]]);
     assert_eq!(pairs(&shown[2]), [[0, 0], [2, 4]]);
 }
+
+#[test]
+fn recursion_goes_deep_and_ends_with_a_message() {
+    let dir = tempdir().unwrap();
+    let source = "
+        ...std::prelude.
+        sum_to(n) = if(n == 0, 0, n + sum_to(n - 1)).
+        wrap(x, i) = [x].
+        endless(n) = 1 + endless(n + 1).
+        deep = sum_to(3000).
+        nested = count(iterate([], 200000, wrap)).
+        never = endless(0).
+    ";
+    let file = put(dir.path(), "deep.ebo", source);
+    let run = |name| report(dir.path(), &file, &["run", "--json", "--select", name]);
+    assert_eq!(run("deep")["values"]["deep"], 4_501_500);
+    assert_eq!(run("nested")["values"]["nested"], 1);
+    let out = common::invoke(dir.path(), &file, &["run", "--select", "never"]);
+    assert!(common::failure(out, "M008").contains("recursion is too deep"));
+}
+
+#[test]
+fn a_remembered_function_runs_once_for_each_argument() {
+    let dir = tempdir().unwrap();
+    let source = "
+        ...std::prelude.
+        ...std::collections.
+        ways = remember(n => if(n < 2, 1, ways(n - 1) + ways(n - 2))).
+        paths = remember(grid).
+        grid(x, y) = if(x == 0 | y == 0, 1, paths(x - 1, y) + paths(x, y - 1)).
+        size = remember(xs => count(xs)).
+        adder = remember(n => { add(x) = x + n. add }).
+        answer = ways(80).
+        across = paths(30, 30).
+        sizes = [size([1, 2]), size([1, 2, 3]), size([1, 2])].
+        added = [adder(1)(5), adder(2)(5), adder(1)(6)].
+    ";
+    let file = put(dir.path(), "remember.ebo", source);
+    let run = |name| report(dir.path(), &file, &["run", "--json", "--select", name]);
+    let values = ["answer", "across", "sizes", "added"].map(|n| run(n)["values"][n].to_string());
+    assert_eq!(
+        values,
+        [
+            "37889062373143906",
+            "118264581564861424",
+            "[2,3,2]",
+            "[6,7,7]"
+        ]
+    );
+}
+
+#[test]
+fn the_differentiation_limit_can_change() {
+    let dir = tempdir().unwrap();
+    let source = "
+        ...std::prelude.
+        ...std::nn.
+        ...std::math.
+        ...std::diff.
+        slope = gradient(x => sum(x * x))(toFloat32([1, 2, 3])).
+    ";
+    let file = put(dir.path(), "slope.ebo", source);
+    let run = |cells: &str| {
+        limited(
+            &["--gradient-cells", cells, "run", file.to_str().unwrap()],
+            None,
+        )
+    };
+    let small = run("5");
+    assert!(!small.status.success());
+    assert!(String::from_utf8_lossy(&small.stderr).contains("--gradient-cells"));
+    assert!(run("100000000").status.success());
+}

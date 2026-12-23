@@ -114,8 +114,8 @@ impl From<Items> for Vec<Value> {
     fn from(items: Items) -> Self {
         let len = items.len;
         match Rc::try_unwrap(items.buffer) {
-            Ok(buffer) => {
-                let mut all = buffer.items.into_inner();
+            Ok(mut buffer) => {
+                let mut all = std::mem::take(buffer.items.get_mut());
                 all.truncate(len);
                 all
             }
@@ -164,6 +164,21 @@ fn shared(names: Vec<String>) -> Names {
         }
         slot.clone()
     })
+}
+
+// A value may be nested more deeply than the stack can follow.
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        let items = std::mem::take(self.items.get_mut());
+        super::stack::roomy(|| drop(items));
+    }
+}
+
+impl Drop for Body {
+    fn drop(&mut self) {
+        let values = std::mem::take(&mut self.values);
+        super::stack::roomy(|| drop(values));
+    }
 }
 
 /// The fields of a record in name order. Records with the same names share
@@ -285,8 +300,10 @@ impl IntoIterator for Fields {
     type Item = (String, Value);
     type IntoIter = std::iter::Zip<std::vec::IntoIter<String>, std::vec::IntoIter<Value>>;
     fn into_iter(self) -> Self::IntoIter {
-        let body = Rc::unwrap_or_clone(self.0);
-        Rc::unwrap_or_clone(body.names).into_iter().zip(body.values)
+        let mut body = Rc::unwrap_or_clone(self.0);
+        Rc::unwrap_or_clone(std::mem::take(&mut body.names))
+            .into_iter()
+            .zip(std::mem::take(&mut body.values))
     }
 }
 impl<'a> IntoIterator for &'a Fields {
@@ -407,9 +424,14 @@ impl super::Env {
 
 impl Value {
     pub(super) fn reach(&self, out: &mut Vec<Instance>) -> Reach {
+        super::stack::roomy(|| self.inner_reach(out))
+    }
+
+    fn inner_reach(&self, out: &mut Vec<Instance>) -> Reach {
         match self {
             Self::Function(i, _) | Self::Module(i) | Self::ResourceRoot(i, _) => out.push(*i),
             Self::Partial(p) => p.frame.reach(out)?,
+            Self::Remembered(memo) => memo.function.reach(out)?,
             Self::Lambda(l) => l.frame.reach(out)?,
             Self::List(xs) | Self::Tuple(xs) => {
                 let plain = &xs.buffer.plain;

@@ -94,6 +94,10 @@ fn budgets(args: &mut Vec<String>) -> Result<(), String> {
         let n = n.parse().map_err(|_| "invalid tensor budget")?;
         ebo_runtime::program::set_tensor_cells(n)?;
     }
+    if let Some(n) = take("--gradient-cells")? {
+        let n = n.parse().map_err(|_| "invalid gradient budget")?;
+        ebo_runtime::program::set_gradient_cells(n)?;
+    }
     Ok(())
 }
 

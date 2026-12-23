@@ -566,6 +566,10 @@ fn add(choices: &mut Vec<Candidate>, value: Value, origin: String) {
 }
 
 pub(super) fn same(a: &Value, b: &Value) -> bool {
+    super::stack::roomy(|| same_parts(a, b))
+}
+
+fn same_parts(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Iri(a), Value::Iri(b)) | (Value::Vocabulary(a), Value::Vocabulary(b)) => a == b,
         (Value::Term(a), Value::Term(b)) => a == b,
@@ -600,6 +604,7 @@ pub(super) fn same(a: &Value, b: &Value) -> bool {
         (Value::Exact(a), Value::Exact(b)) => a == b,
         (Value::Residual(a), Value::Residual(b)) => a.id() == b.id(),
         (Value::Partial(a), Value::Partial(b)) => Rc::ptr_eq(a, b),
+        (Value::Remembered(a), Value::Remembered(b)) => Rc::ptr_eq(a, b),
         (Value::Claim(a), Value::Claim(b)) => Rc::ptr_eq(a, b),
         (Value::Solution(a), Value::Solution(b)) => Rc::ptr_eq(a, b),
         (Value::Fixed(a), Value::Fixed(b)) => Rc::ptr_eq(a, b),

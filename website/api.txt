@@ -27,6 +27,7 @@ lcm(a, b) → Int | Least common multiple of signed integers. | scopes/logs
 fileName(path) → String | Read the final component of a slash-separated path without accessing files. | scopes/logs
 extension(path) → String | Read a filename extension or the empty string without accessing files. | scopes/logs
 # Graphs and patterns | patterns
+remember(function) → function | Keep each answer and return it when the same arguments come again. Arguments are exact numbers, text, booleans, names, and lists or tuples of them. | performance
 emptyMap() → Map | Start a persistent RDF-keyed map. | scopes/directory
 put(map, key, value) → Map | Replace one key in a new version. | scopes/directory
 drop(map, key) → Map | Drop a key and retain the original map. | scopes/directory

@@ -425,6 +425,7 @@ impl Render<'_> {
                 text(name[..1].to_lowercase() + &name[1..])
             }
             Value::Linear(dtype, op) => text(format!("{} in {dtype:?}", op.name())),
+            Value::Remembered(memo) => call("remember", [self.value(&memo.function)]),
             Value::Gradient(f) => call("gradient", [self.value(f)]),
             Value::Jacobian(f) => call("jacobian", [self.value(f)]),
             Value::Distribution(xs) => call("uniform", [list(xs.iter().map(|v| self.value(v)))]),

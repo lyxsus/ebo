@@ -52,8 +52,8 @@ impl Kernels {
     }
     pub(super) fn reserve(&self, n: usize) -> Result<()> {
         let total = self.counts.live_cells.get() + n;
-        if total > 1 << 24 {
-            return Err("differentiation tape budget exceeded".into());
+        if total > super::super::gradient_cells() {
+            return Err(super::graph::full());
         }
         self.counts.live_cells.set(total);
         self.counts

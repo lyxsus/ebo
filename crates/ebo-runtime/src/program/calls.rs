@@ -288,6 +288,7 @@ impl Engine<'_> {
                 id,
                 0,
             ),
+            Value::Remembered(memo) => return self.recall(env, node, &memo, args, ready),
             Value::Partial(p) => (p.frame.clone(), p.binding, p.group),
             Value::Unary(_) | Value::Lambda(_) | Value::Gradient(_) | Value::Jacobian(_) => {
                 self.signature(env, node, args, 1, &[])?;
@@ -540,11 +541,16 @@ impl Engine<'_> {
                 self.preserve_contracts(&frame, &b.body().unwrap(), value.label(b.name.text()))
             })
             .map_err(|mut e| {
-                e.notes.push(format!(
-                    "calling {} at {}",
-                    b.name.text(),
-                    self.site(env, node)
-                ));
+                // Deep recursion would list the same call thousands of times.
+                match e.notes.len() {
+                    0..16 => e.notes.push(format!(
+                        "calling {} at {}",
+                        b.name.text(),
+                        self.site(env, node)
+                    )),
+                    16 => e.notes.push("and earlier calls".into()),
+                    _ => {}
+                }
                 e
             })
     }

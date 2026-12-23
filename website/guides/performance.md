@@ -32,7 +32,20 @@ called = sumTo(1000, 0).
 repeated = iterate(0, 1001, add).
 ```
 
-Both give **500500**. In `sumTo` the recursive call is the last thing that happens, so Ebo reuses the same frame for as many steps as it takes. A call with work left to do, such as `n + sumTo(n - 1)`, keeps every caller waiting. Ordinary recursion like that stops with `M008` after about 25 levels. [iterate](functions.html#fn-iterate) also takes any number of steps. Press Ctrl+C to stop a loop that never ends, or start it with `ebo inspect limit` to give it a deadline. The editor stops each loop after 100,000 steps.
+Both give **500500**. In `sumTo` the recursive call is the last thing that happens, so Ebo reuses the same frame for as many steps as it takes. A call with work left to do, such as `n + sumTo(n - 1)`, keeps every caller waiting. Ordinary recursion like that goes tens of thousands of calls deep before it stops with `M008`. [iterate](functions.html#fn-iterate) also takes any number of steps. Press Ctrl+C to stop a loop that never ends, or start it with `ebo inspect limit` to give it a deadline. The editor stops each loop after 100,000 steps.
+
+## Remember answers
+
+A pure function gives the same answer for the same arguments. When a slow one is called again and again with few distinct arguments, let it keep its answers.
+
+```ebo
+{ if } = std::prelude.
+{ remember } = std::collections.
+ways = remember(n => if(n < 2, 1, ways(n - 1) + ways(n - 2))).
+answer = ways(80).
+```
+
+This gives **37889062373143906** after 81 calculations. Without [remember](functions.html#fn-remember) it would take more than 10^16. The answers stay in memory as long as the function does, so use it where arguments repeat. Arguments can be exact numbers, text, booleans, names, and lists or tuples of these. An answer that contains a function is computed again each time.
 
 ## Compute on a whole array
 

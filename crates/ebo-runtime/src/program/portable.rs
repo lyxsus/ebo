@@ -4,6 +4,7 @@ use serde_json::Value as Json;
 type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
+        "remember" => (1, &[]),
         "emptyMap" => (0, &[]),
         "parseXml" | "toXml" | "sortOrder" | "entries" => (1, &[]),
         "compactDelta" | "drop" | "get" => (2, &[]),
@@ -128,7 +129,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             }
             L(keys.into_iter().map(|k| I(k as i64)).collect())
         }
-        ("compactDelta" | "emptyMap" | "entries" | "drop" | "get" | "put", _) => {
+        ("compactDelta" | "emptyMap" | "entries" | "drop" | "get" | "put" | "remember", _) => {
             return super::collections::run(op, xs);
         }
         (

@@ -11,6 +11,19 @@ pub fn set_tensor_cells(n: usize) -> std::result::Result<(), String> {
     CELLS.set(n);
     Ok(())
 }
+static GRADIENT_CELLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(1 << 24);
+/// Set how many numbers one differentiation may keep, for the whole process.
+pub fn set_gradient_cells(n: usize) -> std::result::Result<(), String> {
+    if n == 0 {
+        return Err("gradient cell budget must be positive".into());
+    }
+    GRADIENT_CELLS.store(n, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+fn gradient_cells() -> usize {
+    GRADIENT_CELLS.load(std::sync::atomic::Ordering::Relaxed)
+}
 fn tensor_cells() -> usize {
     CELLS.get()
 }
@@ -25,8 +38,10 @@ mod dense;
 mod discovery;
 mod fuse;
 mod linalg;
+mod remember;
 mod scopes;
 mod scoring;
+mod stack;
 mod values;
 pub mod vm;
 pub(crate) use calls::builtin_signature;
@@ -152,6 +167,8 @@ pub enum Value {
     Proof(crate::exact::Proof),
     Rule(crate::exact::Rule),
     Partial(Rc<Partial>),
+    /// A function that keeps its answers.
+    Remembered(Rc<remember::Remembered>),
     Calculation {
         subject: Rc<Value>,
         reductions: Vec<Rc<crate::exact::Reduction>>,
@@ -261,7 +278,7 @@ impl Value {
             Self::Claim(_) => "claim",
             Self::Proof(_) => "proof",
             Self::Rule(_) => "rule",
-            Self::Partial(_) => "function",
+            Self::Partial(_) | Self::Remembered(_) => "function",
             Self::Calculation { .. } => "explanation",
             Self::Bool(_) => "boolean",
             Self::List(_) => "list",
@@ -440,6 +457,8 @@ pub struct Engine<'p> {
     evidence: Evidence,
     next_check: usize,
     depth: usize,
+    /// Bytes of stack added so far for deep recursion.
+    stack: usize,
     // Steps one loop may take before it stops with an error.
     loop_limit: usize,
     differentiating: bool,
@@ -491,6 +510,7 @@ impl<'p> Engine<'p> {
             evidence: Evidence::default(),
             next_check: 0,
             depth: 0,
+            stack: 0,
             loop_limit: usize::MAX,
             differentiating: false,
             tape: None,
@@ -753,24 +773,25 @@ impl<'p> Engine<'p> {
         if self.depth == 0 {
             self.mapping_remaining = neural::LIMIT;
         }
-        if self.depth >= 80 {
-            return Err(self.error(
-                env,
-                node,
-                "M008",
-                "expression depth exceeded. Recursive functions are outside this profile",
-            ));
-        }
         if let Some(message) = crate::memory::exceeded() {
             return Err(self.error(env, node, "M009", message));
         }
-        self.depth += 1;
-        let result = if self.vm.is_some() && self.tape.is_none() && !self.differentiating {
-            self.bytecode(env, node)
-        } else {
-            self.expression(env, node)
+        if self.depth >= self.loop_limit {
+            return Err(self.error(env, node, "M008", stack::TOO_DEEP));
+        }
+        let Some(more) = stack::Room::check(self.depth, &mut self.stack) else {
+            return Err(self.error(env, node, "M008", stack::TOO_DEEP));
         };
+        self.depth += 1;
+        let result = more.run(|| {
+            if self.vm.is_some() && self.tape.is_none() && !self.differentiating {
+                self.bytecode(env, node)
+            } else {
+                self.expression(env, node)
+            }
+        });
         self.depth -= 1;
+        self.stack -= more.bytes();
         result
     }
 }

@@ -72,6 +72,7 @@ const HOMES: &[(&str, &[&str])] = &[
             "ordered",
             "position",
             "put",
+            "remember",
             "reverseDelta",
             "rowRecords",
             "sortOrder",

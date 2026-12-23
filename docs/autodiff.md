@@ -70,7 +70,8 @@ optimizer remain on the host. `--device auto` allows a reported CPU fallback.
 
 Each dense array is capped at 1,048,576 cells and each arena at 65,536
 nodes. The combined outer and chunk traces share a 16,777,216-cell budget
-including route entries. A failure returns no partial gradient. For row
+including route entries. Put `--gradient-cells N` before the command to
+change it. Above the default, the node limit grows to N / 256. A failure returns no partial gradient. For row
 means, [batchMean](higher.md#chunked-means-and-second-derivatives) frees
 each local tape and replays it only when a second derivative is requested.
 

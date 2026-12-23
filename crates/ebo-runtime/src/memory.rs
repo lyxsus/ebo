@@ -117,6 +117,10 @@ fn stop() -> ! {
     }
 }
 
+pub(crate) fn limit() -> usize {
+    LIMIT.load(Relaxed).max(0).unsigned_abs()
+}
+
 /// The message for M009 if the live heap is over the limit.
 #[inline]
 pub(crate) fn exceeded() -> Option<String> {

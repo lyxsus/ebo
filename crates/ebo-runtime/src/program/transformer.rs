@@ -743,7 +743,10 @@ impl Engine<'_> {
             } else {
                 integer(&xs[1]).map_err(|e| self.error(env, node, "B002", e))?
             };
-            if !matches!(f, Value::Function(..) | Value::Partial(_)) {
+            if !matches!(
+                f,
+                Value::Function(..) | Value::Partial(_) | Value::Remembered(_)
+            ) {
                 return Err(self.error(env, node, "B002", "iterate needs a binary function"));
             }
             if count > self.loop_limit {
