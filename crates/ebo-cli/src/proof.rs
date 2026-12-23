@@ -12,30 +12,49 @@ use std::{
 
 pub fn run(args: Vec<String>) -> Result<bool, String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    // `export` verifies too, and prints what the kernel was asked.
+    let mut cases = (args.first() == Some(&"export")).then(String::new);
     let (file, proof, name) = match args.as_slice() {
         ["issue", file] => (*file, None, None),
         ["issue", file, name] => (*file, None, Some(*name)),
-        ["verify", file, proof] => (*file, Some(*proof), None),
-        ["verify", file, proof, name] => (*file, Some(*proof), Some(*name)),
+        ["verify" | "export", file, proof] => (*file, Some(*proof), None),
+        ["verify" | "export", file, proof, name] => (*file, Some(*proof), Some(*name)),
         _ => return Err(crate::USAGE.into()),
     };
     let src = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let wire = proof.map(read).transpose()?;
-    let output = match name.is_none().then(|| Question::parse(&src)) {
+    let output = run_question(file, &src, name, wire.as_deref(), cases.as_mut());
+    if let Some(cases) = cases {
+        // A rejected certificate is a useful case as well.
+        write_stdout(&cases)?;
+        return output.map(|_| true);
+    }
+    let end = if wire.is_some() { "\n" } else { "" };
+    write_stdout(&format!("{}{end}", output?))
+}
+
+fn run_question(
+    file: &str,
+    src: &str,
+    name: Option<&str>,
+    wire: Option<&[u8]>,
+    cases: Option<&mut String>,
+) -> Result<String, String> {
+    let output = match name.is_none().then(|| Question::parse(src)) {
         // One request over one Turtle file keeps the original format.
         Some(Ok(q)) => {
-            let (host, entry) = Host::open(file, &src, false)?;
+            let (host, entry) = Host::open(file, src, false)?;
             let path = host.local_path(&entry.location, q.resource())?;
             let bytes = fs::read(path).map_err(|e| e.to_string())?;
-            match &wire {
-                Some(wire) => {
-                    serde_json::to_string(&q.verify(&bytes, wire)?).map_err(|e| e.to_string())?
-                }
-                None => text(q.issue(&bytes)?)?,
-            }
+            let receipt = match (wire, cases) {
+                (Some(wire), Some(cases)) => q.export(&bytes, wire, cases)?,
+                (Some(wire), None) => q.verify(&bytes, wire)?,
+                (None, _) => return text(q.issue(&bytes)?),
+            };
+            serde_json::to_string(&receipt).map_err(|e| e.to_string())?
         }
         _ => {
-            let (mut host, mut entry) = Host::open(file, &src, false)?;
+            let (mut host, mut entry) = Host::open(file, src, false)?;
             host.configure(&mut entry, ebo_modules::Profile::Auto, false)?;
             let program =
                 Program::link(entry, |f, p| host.import(f, p)).map_err(|e| e.to_string())?;
@@ -47,9 +66,10 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
                     .map_err(|e| e.to_string())
             };
             let question = claim(&host)?;
-            match &wire {
-                Some(wire) => question.verify(wire)?.to_string(),
-                None => {
+            match (wire, cases) {
+                (Some(wire), Some(cases)) => question.export(wire, cases)?.to_string(),
+                (Some(wire), None) => question.verify(wire)?.to_string(),
+                (None, _) => {
                     let mut reader = |from: &str, req: &str| host.graph(from, req);
                     let answer = Engine::new(&program, &mut reader)
                         .answer(name)
@@ -59,8 +79,7 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
             }
         }
     };
-    let end = if wire.is_some() { "\n" } else { "" };
-    write_stdout(&format!("{output}{end}"))
+    Ok(output)
 }
 
 fn text(bytes: Vec<u8>) -> Result<String, String> {

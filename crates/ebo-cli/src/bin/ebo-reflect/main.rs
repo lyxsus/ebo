@@ -88,16 +88,18 @@ fn run() -> Result<(), String> {
         }
 
         [file, l, flag, r] if flag == "--prove" => {
-            return open::run(&read(file, 65536)?, l, r, None);
+            return open::run(&read(file, 65536)?, l, r, None, false);
         }
-        [file, l, flag, r, mode, proof] if flag == "--prove" && mode == "--replay" => {
-            return open::run(&read(file, 65536)?, l, r, Some(proof));
+        [file, l, flag, r, mode, proof]
+            if flag == "--prove" && matches!(mode.as_str(), "--replay" | "--export") =>
+        {
+            return open::run(&read(file, 65536)?, l, r, Some(proof), mode == "--export");
         }
         _ => {}
     }
     let export = args.len() == 3 && args[2] == "--graph";
     if !(export || args.len() == 2 || args.len() == 4 && args[2] == "--replay") {
-        return Err("ebo-reflect --quote|--run-graph|--run-quote FILE or ebo-reflect FILE BINDING [--graph | --open-graph | --replay CERTIFICATE | --prove FUNCTION [--replay CERTIFICATE]]".into());
+        return Err("ebo-reflect --quote|--run-graph|--run-quote FILE or ebo-reflect FILE BINDING [--graph | --open-graph | --replay CERTIFICATE | --prove FUNCTION [--replay CERTIFICATE | --export CERTIFICATE]]".into());
     }
     let src = read(&args[0], 65536)?;
     let target = &args[1];

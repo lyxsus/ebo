@@ -1,0 +1,243 @@
+# A small part of OpenAPI 3.1, read as data. Anything outside that part is
+# refused by name before a request is made.
+...std::prelude.
+...std::text.
+...std::json.
+{ entries, get } = std::collections.
+
+pub gather(xs, f) = {
+    step(a, i) = concat(a, f(xs[i])).
+    iterate([], count(xs), step)
+}.
+pub filter(xs, test) = gather(xs, x => if(test(x), [x], [])).
+pub any(xs, test) = count(filter(xs, test)) > 0.
+keys(object) = map(e => e::key, entries(object)).
+pub has(object, name) = get(object, name)::tag == "Some".
+pub option(object, name, fallback) = {
+    found = get(object, name).
+    if(found::tag == "Some", found::value, fallback)
+}.
+positions(xs) = {
+    add(a, i) = concat(a, [i]).
+    iterate([], count(xs), add)
+}.
+empty = parseJson("{}").
+
+notes = ["title", "description", "examples", "default", "deprecated", "format"].
+rules = [
+    "$ref", "type", "properties", "required", "additionalProperties", "items",
+    "enum", "const", "minimum", "maximum", "minLength", "maxLength",
+    "minItems", "maxItems"
+].
+kinds = ["null", "boolean", "integer", "number", "string", "array", "object"].
+types(schema) = {
+    given = option(schema, "type", kinds).
+    if(jsonKind(given) == "array", given, [given])
+}.
+
+# References stay inside the document. Nothing is fetched.
+local(ref) = matchesRegex(ref, "^#/components/schemas/[A-Za-z0-9._-]+$").
+name(ref) = replace(ref, "#/components/schemas/", "").
+target(doc, ref) = doc::components::schemas::(name(ref)).
+pub resolve(doc, schema) = {
+    ref = get(schema, "$ref").
+    if(ref::tag == "Some", target(doc, ref::value), schema)
+}.
+
+# Every part of a schema that this reader does not enforce.
+pub unsupported(doc, schema) = scan(doc, schema, "schema", []).
+scan(doc, schema, at, seen) = if {
+    jsonKind(schema) != "object" => [format(at, ": expected a schema object")];
+    has(schema, "$ref") => follow(doc, schema, at, seen);
+    else => {
+        unknown = filter(keys(schema), k => !(k in concat(rules, notes))).
+        odd = filter(types(schema), t => !(t in kinds)).
+        extra = option(schema, "additionalProperties", true).
+        concat(
+            map(k => format(at, ": unsupported keyword ", k), unknown),
+            map(t => format(at, ": unsupported type ", t), odd),
+            if(jsonKind(extra) == "boolean", [], [format(at, ": unsupported additionalProperties schema")]),
+            gather(
+                entries(option(schema, "properties", empty)),
+                e => scan(doc, e::value, format(at, ".", e::key), seen)
+            ),
+            if(has(schema, "items"), scan(doc, schema::items, format(at, "[]"), seen), [])
+        )
+    }
+}.
+follow(doc, schema, at, seen) = {
+    ref = schema::"$ref".
+    beside = filter(keys(schema), k => !(k in concat(["$ref"], notes))).
+    if {
+        count(beside) > 0 => map(k => format(at, ": unsupported keyword beside $ref ", k), beside);
+        !local(ref) => [format(at, ": unsupported reference ", ref)];
+        !has(option(doc::components, "schemas", empty), name(ref)) =>
+            [format(at, ": missing reference ", ref)];
+        has(target(doc, ref), "$ref") => [format(at, ": reference to a reference ", ref)];
+        ref in seen => [];
+        else => scan(doc, target(doc, ref), at, concat(seen, [ref]))
+    }
+}.
+
+# Where a decoded value breaks its schema. An empty list means it fits.
+pub problems(doc, schema, value) = check(doc, schema, value, "value").
+check(doc, reference, value, at) = {
+    schema = resolve(doc, reference).
+    kind = jsonKind(value).
+    allowed = types(schema).
+    fits = if(kind in allowed, true, if(kind == "integer", "number" in allowed, false)).
+    say(bad, text) = if(bad, [format(at, ": ", text)], []).
+    limit(rule, broken, text) = {
+        bound = get(schema, rule).
+        if(bound::tag == "Some", say(broken(bound::value), text), [])
+    }.
+    if(!fits, [format(at, ": expected ", join(allowed, " or "), ", got ", kind)], concat(
+        limit("enum", xs => !(any(xs, x => same(x, value))), "not one of the listed values"),
+        limit("const", x => !same(x, value), "not the required value"),
+        if {
+            kind == "object" => object(doc, schema, value, at);
+            kind == "array" => concat(
+                limit("minItems", n => count(value) < n, "too few items"),
+                limit("maxItems", n => count(value) > n, "too many items"),
+                if(has(schema, "items"), gather(
+                    positions(value),
+                    i => check(doc, schema::items, value[i], format(at, "[", i, "]"))
+                ), [])
+            );
+            kind == "string" => concat(
+                limit("minLength", n => count(codepoints(value)) < n, "too short"),
+                limit("maxLength", n => count(codepoints(value)) > n, "too long")
+            );
+            kind == "integer" => bounds(limit, value);
+            kind == "number" => bounds(limit, value);
+            else => []
+        }
+    ))
+}.
+bounds(limit, value) = concat(
+    limit("minimum", n => value < n, "below the minimum"),
+    limit("maximum", n => value > n, "above the maximum")
+).
+# Compare numbers by value, so 2 and 2.0 agree as JSON Schema asks.
+same(a, b) = if(jsonKind(a) == jsonKind(b), a == b, false).
+object(doc, schema, value, at) = {
+    declared = option(schema, "properties", empty).
+    missing = filter(option(schema, "required", []), k => !has(value, k)).
+    extra = if(
+        option(schema, "additionalProperties", true),
+        [],
+        filter(keys(value), k => !has(declared, k))
+    ).
+    concat(
+        map(k => format(at, ".", k, ": missing"), missing),
+        map(k => format(at, ".", k, ": not in the contract"), extra),
+        gather(entries(declared), e => if(
+            has(value, e::key),
+            check(doc, e::value, value::(e::key), format(at, ".", e::key)),
+            []
+        ))
+    )
+}.
+
+described = [
+    "operationId", "summary", "description", "tags", "parameters", "responses",
+    "servers", "deprecated"
+].
+
+# Find one operation by its ID. The result is a plan or a list of reasons.
+refuse(reasons) = (tag: "Refused", reasons: reasons).
+pub plan(doc, id, inputs) = {
+    found = gather(entries(option(doc, "paths", empty)), path => gather(
+        filter(entries(path::value), m => jsonKind(m::value) == "object"),
+        m => if(
+            option(m::value, "operationId", "") == id,
+            [(path: path::key, item: path::value, method: m::key, operation: m::value)],
+            []
+        )
+    )).
+    if {
+        !matchesRegex(option(doc, "openapi", ""), "^3[.]1[.][0-9]+$") =>
+            refuse(["only OpenAPI 3.1 is supported"]);
+        count(found) != 1 => refuse([format("expected one operation named ", id)]);
+        found[0]::method != "get" => refuse([format(id, " is not a GET operation")]);
+        else => request(doc, id, found[0], inputs)
+    }
+}.
+request(doc, id, found, inputs) = {
+    operation = found::operation.
+    parameters = option(operation, "parameters", []).
+    names = map(p => option(p, "name", ""), parameters).
+    servers = option(operation, "servers", option(doc, "servers", [])).
+    answer = get(option(operation, "responses", empty), "200").
+    media = if(answer::tag == "Some", get(option(answer::value, "content", empty), "application/json"), answer).
+    schema = if(media::tag == "Some", option(media::value, "schema", null()), null()).
+    shape = concat(
+        if(has(found::item, "parameters"), ["shared path parameters are unsupported"], []),
+        if(has(found::item, "servers"), ["path servers are unsupported"], []),
+        if(has(doc, "security"), ["security is unsupported"], []),
+        map(
+            k => format("unsupported operation part ", k),
+            filter(keys(operation), k => !(k in described))
+        ),
+        if(count(servers) != 1, ["expected one server"], if(
+            has(servers[0], "variables"), ["server variables are unsupported"], []
+        )),
+        gather(parameters, parameter(doc)),
+        gather(keys(inputs), k => if(k in names, [], [format("unknown input ", k)])),
+        if(isNull(schema), ["expected a JSON schema for status 200"], unsupported(doc, schema))
+    ).
+    if(count(shape) > 0, refuse(shape), {
+        path = address(found::path, parameters, inputs).
+        wrong = concat(
+            gather(parameters, supplied(doc, inputs)),
+            if(matchesRegex(path, "[{}]"), ["the path needs an undeclared or missing input"], [])
+        ).
+        if(count(wrong) > 0, refuse(wrong), (
+            tag: "Ready",
+            url: concat(servers[0]::url, path),
+            schema: schema
+        ))
+    })
+}.
+parameter(doc) = p => if {
+    has(p, "$ref") => ["parameter references are unsupported"];
+    !(p::in in ["path", "query"]) => [format(p::name, ": unsupported location ", p::in)];
+    count(filter(keys(p), k => !(k in ["name", "in", "required", "description", "schema"]))) > 0 =>
+        [format(p::name, ": unsupported parameter option")];
+    else => unsupported(doc, p::schema)
+}.
+# Only characters that need no escaping reach the address.
+plain(value) = if(
+    jsonKind(value) in ["string", "integer"],
+    if(value in [".", ".."], false, matchesRegex(format(value), "^[A-Za-z0-9._~-]+$")),
+    false
+).
+supplied(doc, inputs) = p => {
+    value = get(inputs, p::name).
+    if {
+        value::tag == "None" => if(option(p, "required", false), [format(p::name, ": missing input")], []);
+        !plain(value::value) => [format(p::name, ": unsupported characters")];
+        else => map(text => format(p::name, ", ", text), problems(doc, p::schema, value::value))
+    }
+}.
+address(path, parameters, inputs) = {
+    given = filter(parameters, p => has(inputs, p::name)).
+    fill(text, i) = if(
+        given[i]::in == "path",
+        replace(text, concat("{", given[i]::name, "}"), format(inputs::(given[i]::name))),
+        text
+    ).
+    query = map(
+        p => format(p::name, "=", inputs::(p::name)),
+        filter(given, p => p::in == "query")
+    ).
+    filled = iterate(path, count(given), fill).
+    if(count(query) > 0, concat(filled, "?", join(query, "&")), filled)
+}.
+
+# Decode a reply and check it against the planned schema.
+pub accept(doc, plan, body) = {
+    value = parseJson(body).
+    wrong = problems(doc, plan::schema, value).
+    if(count(wrong) > 0, (tag: "Invalid", reasons: wrong), (tag: "Valid", value: value))
+}.

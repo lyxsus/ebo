@@ -1,6 +1,10 @@
 //! Host-bound proof exchange for positive M1 requests. No certificate field
 //! can choose the graph path, policy, rule definitions or requested row.
-use crate::{Observation, graph::Graph};
+use crate::{
+    Observation,
+    graph::Graph,
+    obligation::{Case, Kind},
+};
 use ebo_core::{Port, Profile, Request};
 use ebo_kernel::{Atom, MAX_STEPS, MAX_WIDTH, Rule, Step, Term, Theory};
 use ebo_modules::content_id;
@@ -157,6 +161,21 @@ impl Question {
     /// Verification reads raw assertions and the request. It never invokes
     /// subclass closure, query planning, witness search or the old verifier.
     pub fn verify(&self, bytes: &[u8], wire: &[u8]) -> Result<Receipt, String> {
+        self.replay(bytes, wire, None)
+    }
+
+    /// Verify a certificate and add each question the kernel answered to
+    /// `cases`, for the Lean model. It keeps those before a rejection.
+    pub fn export(&self, bytes: &[u8], wire: &[u8], cases: &mut String) -> Result<Receipt, String> {
+        self.replay(bytes, wire, Some(cases))
+    }
+
+    fn replay(
+        &self,
+        bytes: &[u8],
+        wire: &[u8],
+        mut cases: Option<&mut String>,
+    ) -> Result<Receipt, String> {
         if wire.len() > MAX_BYTES {
             return Err("proof exceeds byte limit".into());
         }
@@ -248,9 +267,19 @@ impl Question {
         let mut bindings = BTreeSet::new();
         for proof in cert.proofs {
             let program = proof.iter().map(Step::from).collect::<Vec<_>>();
-            let trace = theory
-                .check(&facts, &goal, &program)
-                .map_err(|e| e.to_string())?;
+            let answer = theory.check(&facts, &goal, &program);
+            if let Some(cases) = cases.as_deref_mut() {
+                Case {
+                    kind: Kind::Check,
+                    name: "certificate",
+                    rules: &rules,
+                    facts: &facts,
+                    goal: &goal,
+                    steps: &program,
+                }
+                .write(cases, &answer);
+            }
+            let trace = answer.map_err(|e| e.to_string())?;
             let row = trace
                 .iter()
                 .find(|a| a.relation == 1)

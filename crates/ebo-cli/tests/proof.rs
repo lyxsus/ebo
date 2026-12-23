@@ -463,3 +463,28 @@ why(match(ctx, able - pattern(?who) { ?who busy ?day. }), who: lee).
     fs::write(root.join("job.ebo"), open).unwrap();
     rejects(&cert, "complete for");
 }
+
+#[test]
+fn export_shows_the_kernel_question_and_a_rejected_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("case.ebo"), SOURCE).unwrap();
+    fs::write(root.join("review.ttl"), DATA).unwrap();
+    let issued = proof(root, &["issue", "case.ebo"]);
+    assert!(issued.status.success(), "{issued:?}");
+    let export = |wire: &[u8]| {
+        fs::write(root.join("case.proof"), wire).unwrap();
+        let out = proof(root, &["export", "case.ebo", "case.proof"]);
+        (out.status.success(), String::from_utf8(out.stdout).unwrap())
+    };
+    let (ok, text) = export(&issued.stdout);
+    assert!(ok);
+    assert_eq!(text.matches("check certificate\n").count(), 2);
+    assert_eq!(text.matches("\naccepted ").count(), 2);
+
+    let mut wrong: Value = serde_json::from_slice(&issued.stdout).unwrap();
+    wrong["proofs"][0].as_array_mut().unwrap().pop();
+    let (ok, text) = export(wrong.to_string().as_bytes());
+    assert!(!ok);
+    assert!(text.ends_with("\nWrongGoal\n"), "{text}");
+}

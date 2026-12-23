@@ -14,6 +14,7 @@ mod db;
 mod discover;
 mod effects;
 mod exchange;
+mod executable;
 mod flow;
 mod generate;
 mod host;
@@ -104,6 +105,9 @@ fn budgets(args: &mut Vec<String>) -> Result<(), String> {
 fn run() -> Result<bool, String> {
     let mut args: Vec<_> = env::args().skip(1).collect();
     budgets(&mut args)?;
+    if let Some(program) = executable::embedded()? {
+        return executable::serve(&program, args);
+    }
     match commands::parse(args)? {
         Request::Help(text) => write_stdout(&text),
         Request::Run(command, args) => {
@@ -160,7 +164,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("learn", "discover") => discover::run(args),
         ("learn", "synthesize") => synthesize::run(args),
         ("learn skill", _) => skill::run(subcommand(args)),
-        ("proof", "issue" | "verify") => proof::run(subcommand(args)),
+        ("proof", "issue" | "verify" | "export") => proof::run(subcommand(args)),
         ("proof", "compile") => {
             let [file] = args.as_slice() else {
                 return Err(USAGE.into());
@@ -185,6 +189,8 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("device", "accelerate") => accelerate::run(args),
         ("device", "compare") => accelerate::compare(args),
         ("device", "native") => native::run(args),
+        ("device", "jit") => native::jit(args),
+        ("device", "gpu") => native::gpu(args),
         // The rest read one source file.
         _ => source(op, std::mem::take(&mut args).into_iter()),
     }

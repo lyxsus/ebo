@@ -130,12 +130,26 @@ pub fn vm(args: Vec<String>) -> Result<bool> {
     let [file, f, input, flags @ ..] = args.as_slice() else {
         return Err(crate::USAGE.into());
     };
-    if !flags.is_empty() && flags != ["--trace"] {
-        return Err("expected --trace".into());
+    if !flags.is_empty() && flags != ["--trace"] && flags != ["--jit"] {
+        return Err("expected --trace or --jit".into());
     }
     let p = link(file)?;
     let args: Vec<Value> = serde_json::from_str(input).map_err(|e| e.to_string())?;
     let expected = call(&p, f, args.clone())?;
+    if flags == ["--jit"] {
+        let mut vm = ebo_runtime::program::vm::Prepared::new(&p);
+        vm.enable_jit();
+        let args = args.into_iter().map(crate::app::decode);
+        let (v, _) = vm
+            .call(f, args.collect::<Result<_>>()?)
+            .map_err(|e| e.to_string())?;
+        let value = crate::app::encode(v)?;
+        if value != expected {
+            return Err("machine code and evaluator disagree".into());
+        }
+        println!("{}", json!({"value":value,"jit":vm.jit_report()}));
+        return Ok(true);
+    }
     let (v, mut stats) = ebo_runtime::program::vm::execute(
         &p,
         f,

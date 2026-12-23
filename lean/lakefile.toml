@@ -1,0 +1,9 @@
+name = "ebo"
+defaultTargets = ["Ebo", "ebo-lean-check"]
+
+[[lean_lib]]
+name = "Ebo"
+
+[[lean_exe]]
+name = "ebo-lean-check"
+root = "Main"

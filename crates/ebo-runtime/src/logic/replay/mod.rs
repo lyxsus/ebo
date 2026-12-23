@@ -10,6 +10,7 @@ use super::{Policy, Result, Row};
 use crate::{
     Ground,
     algebra::{Key, Operator, Plan, indices, select},
+    obligation::{Case, Kind},
     program::Value,
     proof::MAX_BYTES,
     reason::Regime,
@@ -297,14 +298,20 @@ impl Question {
             proofs,
         })
         .map_err(|e| e.to_string())?;
-        lowered.verify(&wire)?;
+        lowered.verify(&wire, None)?;
         Ok(wire)
     }
 
     /// Check a certificate against raw facts. No rule closure and no query
     /// search takes part. Only an absent match is established by a scan.
     pub fn verify(&self, wire: &[u8]) -> Result<Json> {
-        Lowered::new(self)?.verify(wire)
+        Lowered::new(self)?.verify(wire, None)
+    }
+
+    /// Verify a certificate and add each question the kernel answered to
+    /// `cases`, for the Lean model. It keeps those before a rejection.
+    pub fn export(&self, wire: &[u8], cases: &mut String) -> Result<Json> {
+        Lowered::new(self)?.verify(wire, Some(cases))
     }
 }
 
@@ -382,7 +389,7 @@ impl Lowered {
         Ok(Step::Assume(facts.len() as u32 - 1))
     }
 
-    fn verify(&self, wire: &[u8]) -> Result<Json> {
+    fn verify(&self, wire: &[u8], mut cases: Option<&mut String>) -> Result<Json> {
         if wire.len() > MAX_BYTES {
             return Err("proof exceeds byte limit".into());
         }
@@ -412,9 +419,19 @@ impl Lowered {
                 .iter()
                 .map(|op| self.admit(op, &mut facts))
                 .collect::<Result<Vec<_>>>()?;
-            let trace = theory
-                .check(&facts, goal, &steps)
-                .map_err(|e| e.to_string())?;
+            let answer = theory.check(&facts, goal, &steps);
+            if let Some(cases) = cases.as_deref_mut() {
+                Case {
+                    kind: Kind::Check,
+                    name: "certificate",
+                    rules: &self.rules,
+                    facts: &facts,
+                    goal,
+                    steps: &steps,
+                }
+                .write(cases, &answer);
+            }
+            let trace = answer.map_err(|e| e.to_string())?;
             absences += proof
                 .iter()
                 .filter(|op| matches!(op, Instruction::Absent { .. }))

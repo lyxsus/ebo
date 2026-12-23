@@ -163,6 +163,11 @@ are subsequently identified. This argument relies on the positive,
 function-free fragment. It does not license negation, effects or arithmetic
 identities. A proved rule does not mutate the theory.
 
+A [Lean model of the kernel](../lean/README.md) has a machine-checked proof
+that an accepted certificate implies its goal. `ebo proof export PROGRAM
+CERTIFICATE [NAME]` writes the rules, facts, goal and steps that the kernel
+received, with its answer, so that the Lean checker can decide them again.
+
 [Kernel tests](../crates/ebo-kernel/tests/check.rs) cover symbolic
 composition, all 256 binary assignments to an eight-position chain, shared
 premises, limits and malformed references. [Process tests](../crates/ebo-cli/tests/proof.rs)

@@ -108,7 +108,7 @@ Run `ebo test integration/general/algorithms.ebo` from the checkout. The queue h
 
 The [collection module](https://github.com/lyxsus/ebo/blob/main/integration/general/stdlib/groups.ebo) groups in first-key order and preserves repeated rows within each group. Install it with `ebo package std DIR` and open the generated prelude. `groups::sortBy` evaluates each key once and uses a stable O(n log n) permutation over integer or string keys. `stats::covariance` and `stats::slope` accept equal-length paired samples.
 
-`std::json::parseJson` keeps every number exact. `0.1` and `0.2` add up to `0.3`, and an integer can have any size. JSON `null` becomes [null](#fn-null), which you test with [isNull](#fn-isNull). A missing field is an error when you read it, so the two never mix. A repeated key is refused, because readers disagree on which value wins. `toJson` drops trailing zeros, so `1.10` comes back as `1.1`.
+`std::json::parseJson` keeps every number exact. `0.1` and `0.2` add up to `0.3`, and an integer can have any size. JSON `null` becomes [null](#fn-null), which you test with [isNull](#fn-isNull). A missing field is an error when you read it, so the two never mix. A repeated key is refused, because readers disagree on which value wins. `toJson` drops trailing zeros, so `1.10` comes back as `1.1`. The [parts shop example](https://github.com/lyxsus/ebo/tree/main/integration/openapi) checks a JSON reply against an OpenAPI contract.
 
 Use `std::xml::parseXml` on UTF-8 documents up to 1 MiB, 64 levels and 65,535 events. The result preserves lexical prefixes and mixed child order. Comments and the declaration are discarded. DTDs and processing instructions fail. `std::xml::toXml` escapes attributes and text. The XML tree carries no RDF interpretation.
 

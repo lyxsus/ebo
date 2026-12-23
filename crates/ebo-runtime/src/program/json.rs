@@ -107,6 +107,34 @@ fn number(token: &str) -> Result<Value> {
     })
 }
 
+/// The JSON Schema name for a value. A decimal such as 2.0 is an integer there.
+pub(super) fn kind(value: &Value) -> Result<&'static str> {
+    Ok(match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Integer(_) => "integer",
+        Value::Exact(Atom::Num(n) | Atom::Decimal(n, _)) if n.is_integer() => "integer",
+        Value::Exact(Atom::Num(_) | Atom::Decimal(..)) => "number",
+        Value::String(_) => "string",
+        Value::List(_) => "array",
+        Value::Record(_) => "object",
+        _ => return Err(format!("{} has no JSON form", value.kind())),
+    })
+}
+
+/// A number for a host that stores JSON numbers in 64 bits. The host prints
+/// the shortest text for those bits, so check that this text is still exact.
+pub(super) fn portable(value: &Value) -> Result<serde_json::Value> {
+    let exact = serialize(value)?;
+    let number: serde_json::Value = serde_json::from_str(&exact).map_err(|e| e.to_string())?;
+    if serialize(&parse(&number.to_string())?)? != exact {
+        return Err(format!(
+            "{exact} needs more digits than a 64-bit JSON number keeps. Return its text"
+        ));
+    }
+    Ok(number)
+}
+
 pub(super) fn serialize(value: &Value) -> Result<String> {
     let mut out = String::new();
     write(value, &mut out)?;

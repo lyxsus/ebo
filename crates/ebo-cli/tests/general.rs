@@ -924,6 +924,224 @@ fn native_scalar() {
 }
 
 #[test]
+fn native_function_takes_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("score");
+    let args = [
+        "device",
+        "native",
+        "examples/math/score.ebo",
+        path.to_str().unwrap(),
+        "score",
+    ];
+    let receipt: serde_json::Value = serde_json::from_str(&run(&args, true)).unwrap();
+    assert_eq!(receipt["compared"]["rows"], 512);
+    assert!(run(&args, false).contains("File exists"));
+    let one = |args: &[&str]| Command::new(&path).args(args).output().unwrap();
+    let out = one(&["0.8", "3", "1", "true"]);
+    assert_eq!(out.stdout, b"0.6264512254107879\n");
+    for bad in [&["0.8", "3", "1"][..], &["inf", "3", "1", "true"]] {
+        let out = one(bad);
+        assert!(!out.status.success() && out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn hot_functions_run_as_machine_code() {
+    use std::io::Write;
+    let receipt = run(
+        &[
+            "device",
+            "jit",
+            "examples/math/score.ebo",
+            "score",
+            "--check",
+        ],
+        true,
+    );
+    let receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+    assert_eq!(receipt["compared"]["rows"], 512);
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cube.ebo");
+    std::fs::write(
+        &file,
+        "{ Int } = std::prelude.\ncube(n: Int): Int = n * n * n.\ncubes(xs) = [cube(x) for x in xs].\n",
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .args(["device", "jit", file, "cube"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"3\n9223372036854775807\nx\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines = text.lines().collect::<Vec<_>>();
+    assert_eq!(
+        lines[..2],
+        [
+            "27",
+            "784637716923335095224261902710254454442933591094742482943"
+        ]
+    );
+    assert!(lines[2].starts_with("error n must be Int"));
+    let report = String::from_utf8(out.stderr).unwrap();
+    assert!(report.contains(r#""nativeRows":1"#) && report.contains(r#""vmRows":1"#));
+
+    let numbers = serde_json::json!([(0..40).collect::<Vec<_>>()]).to_string();
+    let hybrid = run(&["inspect", "vm", file, "cubes", &numbers, "--jit"], true);
+    assert!(hybrid.contains(r#""compiled":["cube(Int)"]"#) && hybrid.contains("59319"));
+}
+
+#[test]
+fn gpu_refuses_what_metal_cannot_compute_exactly() {
+    let args = ["device", "gpu", "examples/math/score.ebo", "score"];
+    assert!(run(&args, false).contains("no Float64"));
+    // Without a GPU the function still has to lower to a kernel.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let args = ["device", "gpu", "examples/math/rank.ebo", "rank"];
+        assert!(run(&args, false).contains("Metal needs macOS"));
+    }
+}
+
+#[test]
+fn program_packaged_as_one_executable() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app");
+    let args = [
+        "package",
+        "build",
+        "examples/math/score.ebo",
+        path.to_str().unwrap(),
+        "--executable",
+    ];
+    run(&args, true);
+    assert!(run(&args, false).contains("File exists"));
+    // It runs away from the checkout, without the sources.
+    let start = |args: &[&str]| {
+        Command::new(&path)
+            .current_dir(dir.path())
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let one = |args: &[&str]| start(args).wait_with_output().unwrap();
+    assert_eq!(
+        one(&["score", "[0.8,3,1,true]"]).stdout,
+        b"0.6264512254107879\n"
+    );
+    assert!(
+        String::from_utf8(one(&[]).stdout)
+            .unwrap()
+            .contains("score(match, days")
+    );
+    assert!(!one(&["missing", "[]"]).status.success());
+
+    let mut child = start(&["score", "-", "--report"]);
+    let mut input = child.stdin.take().unwrap();
+    for _ in 0..40 {
+        writeln!(input, "[0.8,3,1,true]").unwrap();
+    }
+    writeln!(input, "[1]").unwrap();
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines = text.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 41);
+    assert!(lines[..40].iter().all(|l| *l == "0.6264512254107879"));
+    assert!(lines[40].contains("takes 4 arguments"));
+    let report = String::from_utf8(out.stderr).unwrap();
+    assert!(report.contains(r#""nativeCalls":25"#), "{report}");
+}
+
+/// Publishing compares values and failures with the virtual machine, so each
+/// receipt here also states that both agree on every row.
+#[test]
+fn native_functions_agree_with_the_virtual_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cases.ebo");
+    std::fs::write(
+        &file,
+        "...std::prelude.
+...std::math.
+w = 0.1 + 0.2.
+g: Float64 = exp(Float64(1)) * 2.
+sq(x) = x * x.
+lazy(a: Float64): Float64 = { t = u * a. u = a + 1. unused = 1 / (a - a). u / t }.
+gates(a: Float64, b: Bool): Bool = a > 0 & (b | 1 / a < 0.5) | !b.
+whole(a: Int, b: Int): Int = a * b * a - max(a, 3) ^ 3 + -b.
+power(a: Float64, n: Int): Float64 = a ^ n + log(a) * g.
+mixed(a: Float64, n: Int): Float64 = a * if(n > 3, 0.25, 0) + sq(a) + sq(3) + n * 2 + w.
+arms(a: Float64): Float64 = if { a > 1 => a; a < 0 => 0 - a; else => Float64(0) }.
+fraction(a: Int): Rational = a / 2.
+kinds(a: Float64): Float64 = if(a > 1, a, 1).
+loop(a: Float64): Float64 = loop(a).
+decimal(a: Int): Float64 = 0.5 * a.
+open(a) = a.
+items(a: Float64): Float64 = [a][0].
+",
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    let dir = &dir;
+    let compile = &|name: &str, ok| {
+        let path = dir.path().join(name);
+        run(
+            &["device", "native", file, path.to_str().unwrap(), name],
+            ok,
+        )
+    };
+    std::thread::scope(|scope| {
+        for name in ["lazy", "gates", "whole", "power", "mixed", "arms"] {
+            scope.spawn(move || {
+                let receipt: serde_json::Value =
+                    serde_json::from_str(&compile(name, true)).unwrap();
+                let compared = &receipt["compared"];
+                let outside = compared["outsideNativeIntegers"].as_u64().unwrap();
+                assert_eq!(outside > 0, name == "whole", "{name}");
+                assert!(compared["sameValue"].as_u64().unwrap() > 300, "{name}");
+                let errors = compared["sameError"].as_u64().unwrap();
+                assert_eq!(errors > 0, name != "whole" && name != "arms", "{name}");
+            });
+        }
+    });
+    let out = Command::new(dir.path().join("whole"))
+        .args(["9223372036854775807", "9223372036854775807"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8(out.stderr).unwrap().contains("[C002]"));
+    for (name, reason) in [
+        ("fraction", "exact fraction"),
+        ("kinds", "different types"),
+        ("loop", "recursive"),
+        ("decimal", "exact decimal"),
+        ("open", "annotation"),
+        ("items", "not a scalar"),
+        ("missing", "no function named"),
+    ] {
+        assert!(compile(name, false).contains(reason), "{name}");
+        assert!(!dir.path().join(name).exists());
+    }
+}
+
+#[test]
 fn persistent_compute() {
     let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -1129,5 +1347,113 @@ fn json_keeps_exact_numbers_and_null() {
     }
     assert!(eval("r = toJson(1/3).", false).contains("no finite decimal form"));
     assert!(eval("r = toJson(x => x).", false).contains("function has no JSON form"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Answer one request with the sample offers and return the request line.
+fn shop() -> (String, std::thread::JoinHandle<String>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/offers", listener.local_addr().unwrap());
+    let reply = std::fs::read_to_string("../../integration/openapi/offers.json").unwrap();
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        let first = lines.next().unwrap().unwrap();
+        while !lines.next().unwrap().unwrap().is_empty() {}
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )
+        .unwrap();
+        first
+    });
+    (address, served)
+}
+
+#[test]
+fn openapi_operation_reads_the_same_offers_as_rdf() {
+    let tests = run(&["test", "integration/openapi/tests.ebo"], true);
+    assert!(tests.contains("12/12 passed"), "{tests}");
+    let dir = std::env::temp_dir().join(format!("ebo-openapi-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("log.jsonl");
+    let log = log.to_str().unwrap();
+    let program = "integration/openapi/main.ebo";
+    let contract = "integration/openapi/shop.json";
+    let planned = "https://parts.example/v1/shops/tbilisi/offers?limit=50";
+    let (address, served) = shop();
+    let io = |shop: &str, rest: &[&str], ok: bool| {
+        run(&[&["app", "io", program, shop], rest].concat(), ok)
+    };
+    let read = ["--grant", "Read", "contract", contract];
+    let live = io(
+        "\"tbilisi\"",
+        &[
+            &read[..],
+            &["--grant", "Get", planned, &address, "--record", log],
+        ]
+        .concat(),
+        true,
+    );
+    assert_eq!(served.join().unwrap(), "GET /offers HTTP/1.1");
+    let last = live.lines().last().unwrap();
+    let done: serde_json::Value = serde_json::from_str(last).unwrap();
+    assert_eq!(
+        done["result"],
+        serde_json::json!({
+            "tag": "Done",
+            "source": planned,
+            "inStock": [{"offer": "kit", "amount": 20.5, "currency": "EUR"}],
+            "sameAsRdf": true
+        })
+    );
+    // The server has gone, so the replay can only use the recorded reply.
+    assert_eq!(io("\"tbilisi\"", &["--replay", log], true), live);
+    // A planned address without a grant stops before any connection.
+    assert!(io("\"batumi\"", &read, false).contains("grant mismatch"));
+    let refused = io("\"../admin\"", &read, true);
+    assert!(refused.contains("shop: unsupported characters"));
+    let changed = dir.join("shop.json");
+    let text = std::fs::read_to_string(format!("../../{contract}")).unwrap();
+    std::fs::write(&changed, text.replace("EUR", "GBP")).unwrap();
+    let edited = ["--grant", "Read", "contract", changed.to_str().unwrap()];
+    assert!(io("\"tbilisi\"", &edited, true).contains("the contract changed"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn host_results_keep_numbers_exact_or_refuse() {
+    let dir = std::env::temp_dir().join(format!("ebo-host-json-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("host.ebo");
+    let path = file.to_str().unwrap();
+    std::fs::write(
+        &file,
+        "...std::prelude. ...std::rdf::prelude. :: = <urn:p:>. \
+         pub read(text) = std::json::parseJson(text). \
+         pub echo(x) = x. \
+         data = snapshot(graph { a { price 0.10; size 9223372036854775808 }. }, complete: true). \
+         pub sum() = std::rdf::unique(data[::a]::price) + 0.2 == 0.3. \
+         pub next() = std::rdf::unique(data[::a]::size) + 1.",
+    )
+    .unwrap();
+    let read = |json: &str, ok: bool| {
+        let args = serde_json::to_string(&[json]).unwrap();
+        run(&["apply", path, "read", &args], ok)
+    };
+    assert_eq!(
+        read("[1.10,-0.05,null,18446744073709551615]", true),
+        "[1.1,-0.05,null,18446744073709551615]"
+    );
+    assert!(read("12345678901234567.89", false).contains("needs more digits"));
+    assert_eq!(run(&["apply", path, "echo", "[null]"], true), "null");
+    assert!(run(&["apply", path, "echo", "[0.1]"], false).contains("parseJson"));
+    assert_eq!(run(&["apply", path, "sum", "[]"], true), "true");
+    assert_eq!(
+        run(&["apply", path, "next", "[]"], true),
+        "9223372036854775809"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }

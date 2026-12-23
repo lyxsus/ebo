@@ -369,6 +369,20 @@ The first two calculations agree at 2. A plain transpose gives 12. The solve rec
 Use a matrix with real entries instead. Transposition and taking the adjoint now agree, even though the vectors themselves still have complex entries.
 > matrix([[i, 2], [1, i]]) ~~ matrix([[1, 2], [1, 1]]) ~~ plain =
 
+## math/score Compile a scoring formula
+Four inputs go in and one number comes out. How much should three days of age and one report cost a good match?
+Follow `base` inside the braces. It mixes a clamped match with a freshness that fades by the day. `lost` charges an eighth for each report, up to four. A saved item starts from at least one half.
+The result is 0.6264512254107879. The virtual machine works it out here. In a terminal, `ebo device native` turns the same function into a program that takes the four inputs and prints the same digits.
+Raise the reports from 1 to 4. The base stays the same and the charge grows by three eighths.
+> 3, 1, true ~~ 3, 4, true ~~ 0.2514512254107879
+
+## math/rank Score many candidates the same way
+A search returns thousands of matches. Each one has a relevance, an age, some reports and a saved flag. Can one formula rank them all at once?
+Follow `base` inside the braces. It mixes a clamped match with a freshness that halves after thirty days. `lost` charges an eighth for each report, up to four.
+The result is 0.62772727 in `Float32`, computed here by the virtual machine. On a Mac, `ebo device gpu` runs the same function for every input row in one Metal kernel.
+Raise the reports from 1 to 4. The base stays the same and the charge grows by three eighths.
+> 3, 1, true ~~ 3, 4, true ~~ 0.25272727
+
 ## math/binders Keep a free name free
 A formula says there exists an integer y different from an unknown x. Replace that unknown with a different unknown also called y. Have you accidentally asked whether y differs from itself?
 `substitute` keeps the local parameter of `exists` separate from a free variable. The encoded description uses `@0` for the bound slot and `?y` for the input still to be supplied. A round trip through RDF preserves the difference.

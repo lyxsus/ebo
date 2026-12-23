@@ -279,8 +279,8 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "package build",
-        "FILE OUTPUT",
-        "Bundle a program and its sources",
+        "FILE OUTPUT [--executable]",
+        "Bundle a program and its sources, alone or with the runtime",
     ),
     cmd(
         "package invoke",
@@ -564,6 +564,11 @@ const COMMANDS: &[Command] = &[
         "Check a certificate",
     ),
     cmd(
+        "proof export",
+        "PROGRAM CERTIFICATE|- [NAME]",
+        "Write a certificate's kernel steps for the Lean check",
+    ),
+    cmd(
         "proof compile",
         "SOURCE",
         "Compile a scalar program with its proof",
@@ -608,7 +613,7 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "inspect vm",
-        "FILE FUNCTION JSON_ARRAY [--trace]",
+        "FILE FUNCTION JSON_ARRAY [--trace | --jit]",
         "Call a function on the virtual machine",
     ),
     cmd(
@@ -644,8 +649,18 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "device native",
-        "FILE DEST",
-        "Compile a function to a native program",
+        "FILE DEST [FUNCTION]",
+        "Compile a scalar file or one numeric function to a native program",
+    ),
+    cmd(
+        "device jit",
+        "FILE FUNCTION [--check]",
+        "Answer rows of inputs from standard input with machine code",
+    ),
+    cmd(
+        "device gpu",
+        "FILE FUNCTION [--check]",
+        "Answer all rows from standard input with one Metal kernel",
     ),
     cmd(
         "device compare",

@@ -1,0 +1,87 @@
+# Each case edits one part of a good contract, reply or mapping.
+...std::prelude.
+...std::text.
+...std::json.
+{ plan, accept, problems } = src::"./contract.ebo".
+{ mapping, unclear, fromJson, fromGraph, inStock } = src::"./offers.ebo".
+{ data } = src::"./stock.ebo".
+
+contract(offer) = parseJson(concat(
+    "{\"openapi\":\"3.1.0\",\"servers\":[{\"url\":\"https://parts.example\"}],\"paths\":{\"/shops/{shop}/offers\":{",
+    "\"get\":{\"operationId\":\"listOffers\",\"parameters\":[{\"name\":\"shop\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"maxLength\":5}},",
+    "{\"name\":\"limit\",\"in\":\"query\",\"schema\":{\"type\":\"integer\",\"maximum\":100}}],\"responses\":{\"200\":{\"content\":{\"application/json\":{\"schema\":",
+    "{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/Offer\"}}}}}}},",
+    "\"post\":{\"operationId\":\"createOffer\"}}},\"components\":{\"schemas\":{\"Offer\":", offer, "}}}"
+)).
+offer(required, price) = concat(
+    "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"sku\",\"price\",\"available\"", required,
+    "],\"properties\":{\"sku\":{\"type\":\"string\"},\"price\":{", price,
+    "},\"currency\":{\"enum\":[\"EUR\",\"USD\"]},\"available\":{\"type\":[\"integer\",\"null\"]}}}"
+).
+good = contract(offer(",\"currency\"", "\"type\":\"number\",\"minimum\":0")).
+ready = plan(good, "listOffers", (shop: "a1", limit: 5)).
+read(row) = accept(good, ready, concat("[", row, "]")).
+
+pub test_url() = ready::url == "https://parts.example/shops/a1/offers?limit=5".
+pub test_exact_price() =
+    read("{\"sku\":\"kit\",\"price\":12345678901234567.89,\"currency\":\"EUR\",\"available\":1}")::value[0]::price
+        == 12345678901234567.89.
+pub test_missing_is_not_null() = [
+    read("{\"sku\":\"kit\",\"price\":1,\"currency\":\"EUR\",\"available\":null}")::tag,
+    read("{\"sku\":\"kit\",\"price\":1,\"currency\":\"EUR\"}")::reasons
+] == ["Valid", ["value[0].available: missing"]].
+pub test_bad_reply() = read("{\"sku\":7,\"price\":-1,\"currency\":\"GBP\",\"available\":0.5,\"note\":1}")::reasons == [
+    "value[0].note: not in the contract",
+    "value[0].available: expected integer or null, got number",
+    "value[0].currency: not one of the listed values",
+    "value[0].price: below the minimum",
+    "value[0].sku: expected string, got integer"
+].
+pub test_error_page() = accept(good, ready, "{\"error\":\"closed\"}")::reasons
+    == ["value: expected array, got object"].
+
+pub test_write_is_refused() = plan(good, "createOffer", parseJson("{}"))::reasons
+    == ["createOffer is not a GET operation"].
+pub test_bad_inputs() = [
+    plan(good, "listOffers", (limit: 5))::reasons[0],
+    plan(good, "listOffers", (shop: "../x"))::reasons[0],
+    plan(good, "listOffers", (shop: ".."))::reasons[0],
+    plan(good, "listOffers", (shop: "toolong"))::reasons[0],
+    plan(good, "listOffers", (shop: "a1", limit: 101))::reasons[0],
+    plan(good, "listOffers", (shop: "a1", page: 2))::reasons[0]
+] == [
+    "shop: missing input",
+    "shop: unsupported characters",
+    "shop: unsupported characters",
+    "shop, value: too long",
+    "limit, value: above the maximum",
+    "unknown input page"
+].
+refused(price) = plan(contract(offer("", price)), "listOffers", (shop: "a1"))::reasons.
+pub test_unsupported_schema() = [
+    refused("\"type\":\"number\",\"multipleOf\":0.01"),
+    refused("\"$ref\":\"https://parts.example/money.json\""),
+    refused("\"$ref\":\"#/components/schemas/Money\"")
+] == [
+    ["schema[].price: unsupported keyword multipleOf"],
+    ["schema[].price: unsupported reference https://parts.example/money.json"],
+    ["schema[].price: missing reference #/components/schemas/Money"]
+].
+pub test_recursive_schema() =
+    plan(contract(offer("", "\"$ref\":\"#/components/schemas/Offer\"")), "listOffers", (shop: "a1"))::tag == "Ready".
+
+# The optional currency leaves some prices without a unit.
+pub test_unclear_price() = [
+    unclear(good, ready::schema, mapping),
+    unclear(contract(offer("", "\"type\":\"number\"")), ready::schema, mapping)
+] == [[], ["price: no unit in the contract or the mapping"]].
+
+pub test_numbers_by_value() = {
+    schema = parseJson("{\"type\":\"integer\",\"enum\":[2,30]}").
+    [problems(good, schema, 2.0), problems(good, schema, 2.5)[0]] == [[], "value: expected integer, got number"]
+}.
+rows = "[{\"sku\":\"cable\",\"price\":0.1,\"currency\":\"EUR\",\"available\":0},{\"sku\":\"hinge\",\"price\":12345678901234567.89,\"currency\":\"USD\",\"available\":null},{\"sku\":\"kit\",\"price\":20.5,\"currency\":\"EUR\",\"available\":3}]".
+pub test_same_view_from_rdf() = {
+    offers = fromJson(accept(good, ready, rows)::value).
+    [offers == fromGraph(data), count(inStock(offers, "EUR")), count(inStock(offers, "USD"))] == [true, 1, 0]
+}.

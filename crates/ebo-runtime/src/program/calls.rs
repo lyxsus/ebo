@@ -422,6 +422,12 @@ impl Engine<'_> {
                 group: group + 1,
             })));
         }
+        if group == 0
+            && implicit.is_none()
+            && let Some(value) = self.compiled(&frame, id, &params)
+        {
+            return Ok(value);
+        }
         // Only jump between module functions with no captured parameter groups.
         // Differentiation and symbolic values keep their original call path.
         let mut b = b;
