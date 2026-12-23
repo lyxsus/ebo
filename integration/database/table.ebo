@@ -83,60 +83,68 @@ pub append(a, b) = {
 }.
 
 # Pair the rows of two tables that agree on every shared column. An unbound
-# value agrees with anything, so columns with one are compared after pairing.
+# value agrees with anything, so a column that has some is split into its bound
+# and unbound rows, and each part is matched on the columns it does have.
 pub pairs(a, b) = {
     shared = [n for n in names(a) if n in names(b)].
     solid(n) = bound(column(a, n)) & bound(column(b, n)).
     firm = [n for n in shared if solid(n)].
     loose = [n for n in shared if !(n in firm)].
-    order = if(
-        count(firm) == 0,
-        series(b::size),
-        sortIndex([column(b, n) for n in firm])
-    ).
-    narrow(found, k) = equalRange(
-        gather(column(b, firm[k]), order),
-        column(a, firm[k]),
-        found::low,
-        found::high
-    ).
-    start = (low: repeated(0, a::size), high: repeated(b::size, a::size)).
-    found = iterate(start, count(firm), narrow).
-    x = expandRanges(found::low, found::high).
-    left = x::parent.
-    right = gather(order, x::at).
-    agree(n) = {
-        l = gather(column(a, n), left).
-        r = gather(column(b, n), right).
-        store::either(
-            combine("==", l, r),
-            store::either(combine("<", l, 0), combine("<", r, 0))
-        )
-    }.
-    met(n) = store::both(
-        combine(">=", gather(column(a, n), left), 0),
-        combine(">=", gather(column(b, n), right), 0)
-    ).
-    ok = if(
-        count(loose) == 0,
-        series(count(left)),
-        whereTrue(store::all(map(agree, loose)))
-    ).
-    touching = if {
-        count(firm) > 0 => ok;
-        count(loose) == 0 => ints([]);
-        else => whereTrue(
-            store::both(
-                store::all(map(agree, loose)),
-                store::negate(store::all([store::negate(met(n)) for n in loose]))
-            )
-        )
-    }.
+    found = matched(a, b, firm, loose, series(a::size), series(b::size)).
+    # Parts are found one after another. Put the left rows back in order.
+    order = if(count(loose) == 0, series(count(found::left)), sortIndex([found::left])).
     (
-        left: gather(left, ok),
-        right: gather(right, ok),
+        left: gather(found::left, order),
+        right: gather(found::right, order),
         loose: loose,
-        touching: gather(left, touching)
+        touching: found::touching
+    )
+}.
+
+# The rows among `left` of a and `right` of b that are equal on the columns `on`
+# and agree on the columns `rest`. `touching` lists the left rows of the pairs
+# that have at least one of these columns bound on both sides.
+matched(a, b, on, rest, left, right) = if {
+    count(left) == 0 | count(right) == 0 => (left: ints([]), right: ints([]), touching: ints([]));
+    count(rest) == 0 => equal(a, b, on, left, right);
+    else => {
+        n = rest[0].
+        others = [rest[i] for i in arange(1, count(rest), 1)].
+        split(t, rows) = {
+            has = combine(">=", gather(column(t, n), rows), 0).
+            (
+                some: gather(rows, whereTrue(has)),
+                none: gather(rows, whereTrue(store::negate(has)))
+            )
+        }.
+        l = split(a, left).
+        r = split(b, right).
+        first = matched(a, b, concat(on, [n]), others, l::some, r::some).
+        second = matched(a, b, on, others, l::some, r::none).
+        third = matched(a, b, on, others, l::none, r::some).
+        fourth = matched(a, b, on, others, l::none, r::none).
+        all = [first, second, third, fourth].
+        more(found, i) = (
+            left: concat(found::left, all[i + 1]::left),
+            right: concat(found::right, all[i + 1]::right),
+            touching: concat(found::touching, all[i + 1]::touching)
+        ).
+        iterate(first, 3, more)
+    }
+}.
+equal(a, b, on, left, right) = {
+    keys = [gather(column(b, n), right) for n in on].
+    order = if(count(on) == 0, series(count(right)), sortIndex(keys)).
+    wanted = [gather(column(a, n), left) for n in on].
+    narrow(span, k) = equalRange(gather(keys[k], order), wanted[k], span::low, span::high).
+    start = (low: repeated(0, count(left)), high: repeated(count(right), count(left))).
+    span = iterate(start, count(on), narrow).
+    x = expandRanges(span::low, span::high).
+    found = gather(left, x::parent).
+    (
+        left: found,
+        right: gather(right, gather(order, x::at)),
+        touching: if(count(on) == 0, ints([]), found)
     )
 }.
 
