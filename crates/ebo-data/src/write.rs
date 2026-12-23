@@ -95,8 +95,14 @@ struct Writer<'a> {
 
 impl<'a> Writer<'a> {
     fn dataset(mut self, dataset: &'a Dataset, format: Format) -> String {
+        let mut after_block = false;
         for (name, graph) in dataset.graphs() {
             let block = !name.is_default_graph() && matches!(format, Format::Ebo | Format::TriG(_));
+            // `ebo fmt` leaves one empty line around a graph block.
+            if format == Format::Ebo && !self.output.is_empty() && (block || after_block) {
+                self.output.push('\n');
+            }
+            after_block = block;
             if block {
                 self.output.push_str(if format == Format::Ebo {
                     "graph "
