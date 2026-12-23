@@ -330,8 +330,8 @@ occurrences of `?t` have to agree. For Bo and b1, both graphs and logic
 satisfy that constraint. The explanation starts with the graphs witness.
 
 ```text
-why(?r = bo, ?w = b1) · 2 witnesses
-  1  ?t = graphs
+why(?r = ::bo, ?w = ::b1) · 2 witnesses
+  1  ?t = ::graphs
      #2  q optedIn bo.
      #6  q topic graphs.
      bo: Researcher.  (by subclass)

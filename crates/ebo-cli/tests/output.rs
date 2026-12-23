@@ -33,12 +33,12 @@ fn values_print_in_ebo_notation() {
     let file = put(d, "values.ebo", source);
     let text = success(invoke(d, &file, &["run"]));
     for line in [
-        "parentEdge = parent",
-        "ancestor = transitive(parent)",
+        "parentEdge = edge(::parent)",
+        "ancestor = transitive(edge(::parent))",
         "grid = Float64[[1.0, 2.0], [3.0, 4.0]]",
         r#"name = "Ada \"A\" Lovelace""#,
         "third = 1/3",
-        "pair = (left: ada, right: [true, 2])",
+        "pair = (left: ::ada, right: [true, 2])",
     ] {
         assert!(text.lines().any(|l| l == line), "{line}\n{text}");
     }

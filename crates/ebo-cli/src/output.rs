@@ -78,18 +78,24 @@ pub fn json(out: &mut impl Write, result: &Observation, proofs: &[Witness]) -> i
     writeln!(out)
 }
 
+/// A term as facts and headings write it: `bo`.
 fn short(request: &Request, iri: &Iri) -> String {
+    let text = written(request, iri);
+    match text.strip_prefix("::") {
+        Some(bare) => bare.to_owned(),
+        None => text,
+    }
+}
+
+/// A term as an expression writes it: `::bo`.
+fn written(request: &Request, iri: &Iri) -> String {
     for (prefix, base) in request.vocabularies() {
         if let Some(suffix) = iri.as_str().strip_prefix(base.as_str())
             && !suffix.is_empty()
             && !suffix.starts_with(|c: char| c.is_ascii_digit())
             && suffix.chars().all(|c| c.is_alphanumeric() || c == '_')
         {
-            return if prefix.is_empty() {
-                suffix.into()
-            } else {
-                format!("{prefix}::{suffix}")
-            };
+            return format!("{prefix}::{suffix}");
         }
     }
     iri.to_string()
@@ -100,7 +106,7 @@ pub fn selection(request: &Request) -> String {
         .pattern()
         .names()
         .zip(request.selected())
-        .map(|(var, value)| format!("{var} = {}", short(request, value)))
+        .map(|(var, value)| format!("{var} = {}", written(request, value)))
         .collect::<Vec<_>>();
     format!("({})", fields.join(", "))
 }
@@ -171,7 +177,7 @@ pub fn human(out: &mut impl Write, result: &Observation, proofs: &[Witness]) -> 
         write!(out, "  {}", n + 1)?;
         for (i, name) in pattern.variables().iter().enumerate() {
             if !pattern.columns().iter().any(|c| c.slot.value == i) {
-                write!(out, "  {name} = {}", short(request, &proof.values[i]))?;
+                write!(out, "  {name} = {}", written(request, &proof.values[i]))?;
             }
         }
         writeln!(out)?;

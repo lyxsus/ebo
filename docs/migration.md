@@ -89,6 +89,11 @@ change. Files without those imports are unaffected.
 A query that returns no rows now warns when a property it needs occurs nowhere in the
 graph and a similar one does.
 
+Results follow the same rule. `ebo run` prints a term as `x = ::bo`, a row as
+`?who = ::ada` and a relationship as `edge(::parent)`, so a printed value can go back
+into a program. Facts in an explanation still read `bo likes tea.` The `--json` output is
+unchanged.
+
 ## Choices
 
 `if { test => value; test => value; else => value }` replaces nested `if` calls. The

@@ -662,8 +662,8 @@ fn saved_proofs() {
     assert!(!trig.contains(dir.path().to_str().unwrap()));
 
     let reasons = run(&["run", "--select", "reasons", &check], true);
-    assert!(reasons.contains("?person = ada, ?branch = west"));
-    assert!(reasons.contains("?person = bo, ?branch = east"));
+    assert!(reasons.contains("?person = ::ada, ?branch = ::west"));
+    assert!(reasons.contains("?person = ::bo, ?branch = ::east"));
     let checks = || run(&["run", "--select", "checks", &check], true);
     assert!(checks().contains("[true, true]"));
     let opening = "GRAPH <urn:ebo:logic:conclusions> {\n";

@@ -38,7 +38,7 @@ The reviewer inspector makes answers easy to browse. What does Ebo actually comp
 Start at `rows`. It applies a pattern called `works` to `ctx`, a fixed view of the file with subclass inference enabled. The final `why` asks for evidence about a single row. It leaves the full set of answers available.
 The output lists three definitions followed by the explanation. Seven pairs have nine witnesses. Bo is a Fellow and qualifies through the subclass rule. Two different topics connect b1 to the request.
 Ask `why` about b2 instead. Only logic connects it to the request, so its explanation is shorter. The set of seven pairs stays the same.
-> w: b1 ~~ w: b2 ~~ why(?r = bo, ?w = b2)
+> w: b1 ~~ w: b2 ~~ why(?r = ::bo, ?w = ::b2)
 
 ## data.ebo A complete dataset in one file
 A directory needs names in several languages, addresses, an itinerary and a record of who supplied a claim. Which details survive export?
@@ -227,7 +227,7 @@ A map records roads but the traversal follows a property called next. How can th
 The schema declares every road to be a next link. The snapshot derives those links first. `fixpoint` starts with no places and repeatedly adds the starting place and the destinations of known places until the set stops changing.
 Read the rounds for a, b and c. Each step beyond a needs the road and the schema rule. The disconnected loop at d is never reached. The final capacity question therefore needs room for at least three places.
 Disable inference. Now only the seed a is reachable through the requested property. No roads were deleted from the original graph.
-> infer: rdfsClosure ~~ infer: none ~~ visits = {a}
+> infer: rdfsClosure ~~ infer: none ~~ visits = {::a}
 
 ## queries/dataset Query the parts of a dataset
 Can you ask about a room shared by two properties, the spelling of a number and a rule stored in a separate graph using the same query machinery?
@@ -262,7 +262,7 @@ You’re at stop a. A shuttle loops between b and c. Another circles stop d with
 One step keeps the start a and follows one edge out of every known place. `fixpoint` builds the smallest set stable under this step. The last line asks for every set that would be stable.
 The smallest contains a, b and c. The solver also finds a larger stable set with d. Its self-loop explains how it can stay once included, but gives no route from a.
 Add a road from c to d. The smallest stable set now has all four places and the solver has only one solution.
-> c next b. ~~ c next b. c next d. ~~ reachable = {a, b, c, d}
+> c next b. ~~ c next b. c next d. ~~ reachable = {::a, ::b, ::c, ::d}
 
 ## queries/remote A missing policy is a real error
 The file points at a remote eligibility policy. What should a browser do if it cannot obtain the rules that decide who belongs on the list?
@@ -535,7 +535,7 @@ An application wants Bo’s employers. Must it construct a full pattern just to 
 `objects` takes a graph, a subject and a property. It follows that one property from that subject and returns the distinct terms at the other ends. No variable names or joins are needed.
 The answer contains both Lab and West. Read it as a set. The first value printed has no special status, so a form that needs just one employer would require a policy for choosing.
 Add Lab again. The number of employers stays at two because repeating the exact same fact adds no new term.
-> employer lab, west ~~ employer lab, west, lab ~~ employers = {lab, west}
+> employer lab, west ~~ employer lab, west, lab ~~ employers = {::lab, ::west}
 
 ## neural/attention How much should each side count?
 Think of two café counters reporting average waits of 2 and 8 minutes. You need the crowd sizes to combine them. In attention, the corresponding quantity is the total weight on each side.
@@ -903,7 +903,7 @@ Invite the fifth friend. A negative balance tells you how much more you need. Ca
 ## stories/pizza Which pizza can we share?
 You need one large pizza with olives. Sunset has olives and Ember is large. Does either pizza work? Read the three menu entries before checking the answer.
 The menu is a collection of facts called a graph. In the order, imagine writing a pizza name in both blanks marked `?pizza`. Both lines must be true for that same name.
-Only Garden qualifies. Its extra peppers are fine because the order asks for olives and leaves the other toppings open. Look for `?pizza = garden` in the result.
+Only Garden qualifies. Its extra peppers are fine because the order asks for olives and leaves the other toppings open. Look for `?pizza = ::garden` in the result.
 Swap olives for peppers in the order. Will Garden still qualify? Count how many large pizzas you can choose from now.
 > ?pizza topping olives ~~ ?pizza topping peppers ~~ choices · 2 rows
 
@@ -919,7 +919,7 @@ You’re in town with an unlimited ferry pass. The timetable lists a boat from t
 Trace the trips with your finger. Start in town. Each round of `visit` follows one boat from every stop reached so far and includes town again. `fixpoint` stops when the list stops growing.
 Town leads to the island, then the beach. The boat back to town gives you no new destination. The lighthouse boat is running, but you can’t board it.
 Add a ferry from the beach to the fort. Only one route changes. Look at rounds four and five to see why two more destinations appear.
-> fort boat lighthouse. ~~ beach boat fort. fort boat lighthouse. ~~ round 5 adds lighthouse
+> fort boat lighthouse. ~~ beach boat fort. fort boat lighthouse. ~~ round 5 adds ::lighthouse
 
 ## stories/bakery One cupcake each, no leftovers
 Fourteen people are coming to a party. The bakery sells boxes of four or six cupcakes and has four boxes of each size in stock. What should you order?
@@ -1169,7 +1169,7 @@ Can a person be employed when no particular employer is listed?
 The OWL restriction establishes an existential. A partial snapshot may still omit an email and the identity of the employer.
 Employed is true. The known employer list is empty, completeness is false and the email default remains unresolved.
 Supply the name of one employer. It appears in the known list. Further employers are still possible.
-> bo: Employed. ~~ bo: Employed { employer lab }. ~~ reported = [lab]
+> bo: Employed. ~~ bo: Employed { employer lab }. ~~ reported = [::lab]
 
 ## paths/relations Reuse a relationship
 What can you derive from a single relation between organizations?

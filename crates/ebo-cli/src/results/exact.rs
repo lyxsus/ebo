@@ -121,12 +121,12 @@ pub(super) fn json_exact(v: &Value) -> Json {
 impl Render<'_> {
     pub(super) fn display_atom(&self, a: &Atom) -> String {
         match a {
-            Atom::Term(t) => self.term(t),
+            Atom::Term(t) => self.value_term(t),
             Atom::Set(values) => format!(
                 "{{{}}}",
                 values
                     .iter()
-                    .map(|v| self.term(v))
+                    .map(|v| self.value_term(v))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -238,7 +238,7 @@ impl Render<'_> {
                         round
                             .added
                             .iter()
-                            .map(|v| self.term(v))
+                            .map(|v| self.value_term(v))
                             .collect::<Vec<_>>()
                             .join(", ")
                     )

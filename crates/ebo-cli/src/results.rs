@@ -407,14 +407,20 @@ impl Render<'_> {
             .chain(self.shared.map(|ns| ("", ns)))
     }
 
+    /// A term as facts and headings write it: `bo`.
     fn short(&self, name: &str) -> String {
+        let text = self.written(name);
+        match text.strip_prefix("::") {
+            Some(bare) => bare.to_owned(),
+            None => text,
+        }
+    }
+
+    /// A term as an expression writes it: `::bo`.
+    fn written(&self, name: &str) -> String {
         for (prefix, ns) in self.vocabularies() {
             if let Some(local) = name.strip_prefix(ns).filter(|s| plain(s)) {
-                return if prefix.is_empty() {
-                    local.to_owned()
-                } else {
-                    format!("{prefix}::{local}")
-                };
+                return format!("{prefix}::{local}");
             }
         }
         if name.starts_with('"') {
@@ -443,6 +449,16 @@ impl Render<'_> {
 
     /// Shorten the IRIs inside a label or message.
     fn names(&self, text: &str) -> String {
+        self.shorten(text, |s| self.short(s))
+    }
+
+    /// Write a relationship's label as the expression that makes it.
+    fn relationship(&self, label: &str) -> String {
+        self.shorten(label, |s| format!("edge({})", self.written(s)))
+    }
+
+    /// A lone IRI is written by `alone`. A step of a path is always short.
+    fn shorten(&self, text: &str, alone: impl Fn(&str) -> String) -> String {
         let end = |c: char| c.is_whitespace() || "<>(),|\"".contains(c);
         let mut out = String::new();
         let mut rest = text;
@@ -450,11 +466,15 @@ impl Render<'_> {
             let n = rest.find(end).unwrap_or(rest.len());
             let (word, tail) = rest.split_at(n);
             // A path label joins its steps with the same separator as names.
-            let steps: Vec<_> = word
-                .split("::")
-                .map(|s| if absolute(s) { self.short(s) } else { s.into() })
-                .collect();
-            out.push_str(&steps.join("::"));
+            if absolute(word) && !word.contains("::") {
+                out.push_str(&alone(word));
+            } else {
+                let steps: Vec<_> = word
+                    .split("::")
+                    .map(|s| if absolute(s) { self.short(s) } else { s.into() })
+                    .collect();
+                out.push_str(&steps.join("::"));
+            }
             let mut chars = tail.chars();
             out.extend(chars.next());
             rest = chars.as_str();
@@ -471,11 +491,15 @@ impl Render<'_> {
         self.short(g.text())
     }
 
+    fn value_term(&self, g: &Ground) -> String {
+        self.written(g.text())
+    }
+
     fn bindings<'g>(&self, columns: &[String], k: impl IntoIterator<Item = &'g Ground>) -> String {
         columns
             .iter()
             .zip(k)
-            .map(|(n, v)| format!("{n} = {}", self.term(v)))
+            .map(|(n, v)| format!("{n} = {}", self.value_term(v)))
             .collect::<Vec<_>>()
             .join(", ")
     }
@@ -567,7 +591,7 @@ impl Render<'_> {
                         let terms = body
                             .terms()
                             .into_iter()
-                            .map(|(name, v)| format!("{name} = {}", self.term(v)))
+                            .map(|(name, v)| format!("{name} = {}", self.value_term(v)))
                             .collect::<Vec<_>>()
                             .join(", ");
                         writeln!(text, "{indent}  {terms}").unwrap();
@@ -596,7 +620,8 @@ impl Render<'_> {
                         )
                         .unwrap();
                         for (v, w) in groups {
-                            writeln!(text, "{indent}    {column} = {}", self.term(v)).unwrap();
+                            writeln!(text, "{indent}    {column} = {}", self.value_term(v))
+                                .unwrap();
                             self.proofs(text, listed(w), &format!("{indent}      "));
                         }
                     }
@@ -623,7 +648,7 @@ impl Render<'_> {
             text,
             "{indent}{} = {} · {} as {}",
             self.names(&c.variable),
-            self.short(&c.value),
+            self.written(&c.value),
             c.status.name(),
             self.names(&c.expected),
         )
@@ -818,7 +843,7 @@ impl Render<'_> {
                         text,
                         "  {} = {} · {} · {}",
                         o.variable,
-                        self.term(&o.value),
+                        self.value_term(&o.value),
                         o.status.name(),
                         o.reason
                     )
@@ -865,7 +890,7 @@ impl Render<'_> {
                             writeln!(
                                 text,
                                 "    {column} = {} ({} witnesses)",
-                                self.term(term),
+                                self.value_term(term),
                                 proofs.len()
                             )
                             .unwrap();

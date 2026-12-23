@@ -47,9 +47,9 @@ fn review_examples_keep_answer_keys_and_explanations_separate() {
     );
     let output = success(invoke(dir, &example("queries/shortlist.ebo"), &["run"]));
     for s in [
-        "?w = c1",
+        "?w = ::c1",
         "1 distinct ?w, need 2",
-        "?org = lab",
+        "?org = ::lab",
         "excluded by colleague",
     ] {
         assert!(output.contains(s), "{output}");

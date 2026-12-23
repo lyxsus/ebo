@@ -43,10 +43,10 @@ fn real_example_in_another_directory_with_a_decoy_graph() {
     for fragment in [
         "7 rows",
         "9 witnesses",
-        "why(?r = bo, ?w = b1)",
+        "why(?r = ::bo, ?w = ::b1)",
         "2 witnesses",
-        "?t = graphs",
-        "?t = logic",
+        "?t = ::graphs",
+        "?t = ::logic",
         "#10  bo: Fellow.",
         "#1  Fellow rdfs::subClassOf Researcher.",
     ] {

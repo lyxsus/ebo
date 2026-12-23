@@ -21,7 +21,7 @@ picks = pattern(?book) {
 books = match(snapshot(shelf), picks).
 ```
 
-You should see **one row**, `?book = atlas`. The atlas and Ada share `maps`.
+You should see **one row**, `?book = ::atlas`. The atlas and Ada share `maps`.
 
 Read the program from the middle out. A **graph** holds facts. Read each as a short sentence, like “Ada likes maps.” A **pattern** describes the sentences you need to find. A name starting with `?` is a place to fill in.
 

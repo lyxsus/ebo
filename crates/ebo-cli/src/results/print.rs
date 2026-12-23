@@ -238,7 +238,7 @@ fn block(v: &Value) -> bool {
 impl Render<'_> {
     fn part(&self, p: &Part) -> Doc {
         Text(match p {
-            Part::Name(i) => self.short(i.as_str()),
+            Part::Name(i) => self.written(i.as_str()),
             Part::Var(v) => v.clone(),
         })
     }
@@ -250,7 +250,7 @@ impl Render<'_> {
         )
     }
     fn axis(&self, a: &Axis) -> Doc {
-        list(a.keys().iter().map(|k| Text(self.term(k))))
+        list(a.keys().iter().map(|k| Text(self.value_term(k))))
     }
     fn atom(&self, a: &Atom) -> Doc {
         match a {
@@ -275,7 +275,7 @@ impl Render<'_> {
         match v {
             Json::Null => Text("none".into()),
             Json::String(s) => {
-                let short = self.short(s);
+                let short = self.written(s);
                 Text(if short == *s || short.starts_with('<') {
                     quoted(s)
                 } else {
@@ -309,8 +309,8 @@ impl Render<'_> {
     pub(super) fn value(&self, value: &Value) -> Doc {
         let text = |s: String| Text(s);
         match value {
-            Value::Iri(i) => text(self.short(i.as_str())),
-            Value::Term(t) => text(self.term(t)),
+            Value::Iri(i) => text(self.written(i.as_str())),
+            Value::Term(t) => text(self.value_term(t)),
             Value::Vocabulary(i) => text(i.to_string()),
             Value::String(s) => text(quoted(s)),
             Value::Bool(b) => text(b.to_string()),
@@ -394,7 +394,7 @@ impl Render<'_> {
                 text(s)
             }
             Value::Traversal(p) => self.path(p),
-            Value::Relationship(r) => text(self.names(&r.label)),
+            Value::Relationship(r) => text(self.relationship(&r.label)),
             Value::Shape(s) => Seq(
                 "shape { ".into(),
                 s.fields()
@@ -761,7 +761,7 @@ impl Render<'_> {
                 }
                 if p.explain {
                     for (key, proofs) in &p.keys {
-                        writeln!(text, "  why {}", self.term(key)).unwrap();
+                        writeln!(text, "  why {}", self.value_term(key)).unwrap();
                         self.proofs(text, ebo_runtime::algebra::listed(proofs), "  ");
                     }
                     self.derivations(text, &p.existential, "  ");
