@@ -45,7 +45,7 @@ suggestAll(now) = {
 pub checks(entries) = suggestAll(picture::current(entries)).
 
 # N-Triples for the current facts, so another RDF system can check them.
-nt(x) = if(std::regex::matchesRegex(x, "^\""), x, format("<", x, ">")).
+nt(x) = if(std::text::matchesRegex(x, "^\""), x, format("<", x, ">")).
 pub export(entries) = join(
     [
         format(nt(f[0]), " ", nt(f[1]), " ", nt(f[2]), " .\n") for f in facts(entries)

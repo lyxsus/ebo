@@ -1,4 +1,4 @@
-...std::nn.
+...std::nn::prelude.
 q = Float32[[[0], [0]]].
 k = Float32[[[1], [2], [3], [4]]].
 answer = toList(causalAttention(q, k, k)).

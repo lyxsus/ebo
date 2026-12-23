@@ -109,6 +109,7 @@ fn read(node: &Node, slots: &BTreeMap<String, String>, depth: usize) -> Result<E
                 .collect::<Result<_>>()?;
             return Expr::new(Op::If, branches, "<quoted>").map_err(|e| e.to_string());
         }
+        Kind::Choice => Op::If,
         Kind::Binary => {
             let token = node
                 .children_with_tokens()

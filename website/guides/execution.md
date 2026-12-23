@@ -10,10 +10,10 @@ A yes or no about one paper can take less work than listing all its supporting t
 :: = <https://example.org/review/>.
 query = src::"./queries/library.ebo".
 ctx = snapshot(load("./review.ttl"), infer: subclass,
-               complete: [author, employer]).
-p = query::works(q).
-member = compileQuery(ctx, p, [bo, b1]).
-countProofs = compileQuery(ctx, p, [bo, b1], observe: "witnesses").
+               complete: [::author, ::employer]).
+p = query::works(::q).
+member = compileQuery(ctx, p, [::bo, ::b1]).
+countProofs = compileQuery(ctx, p, [::bo, ::b1], observe: "witnesses").
 edited = remove(ctx, graph { b1 topic logic. }).
 stillHere = answer(execute(member, edited)).
 before = answer(execute(countProofs, ctx)).

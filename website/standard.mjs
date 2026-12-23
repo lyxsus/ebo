@@ -8,8 +8,7 @@ const topics = {
   encoding: "UTF-8 encoding and SHA-256 digests",
   json: "Portable records and lists",
   path: "Slash-separated file names and extensions",
-  text: "Unicode text operations and integer parsing",
-  regex: "Regular expression search",
+  text: "Unicode text operations, regular expressions and integer parsing",
   prelude: 'Common types, collections, queries and control flow',
   types: 'Named types and integer widths',
   binary: 'Read, reshape and encode bytes and tensors',
@@ -42,8 +41,8 @@ export function standardLibrary({ revision, scopes }) {
     const natural = new Intl.Collator('en', { numeric: true })
     members.set(path, [...names].sort(natural.compare))
     const prelude = scopes[path].prelude?.scope
-    if (prelude && JSON.stringify(names) !== JSON.stringify(Object.keys(scopes[prelude])))
-      throw Error('Unexpected prelude projection at ' + path)
+    if (prelude && names.some((name) => !scopes[prelude][name]))
+      throw Error('The prelude of ' + path + ' must open all of its names')
     for (const name of names) {
       const target = scopes[path][name].name
       if (!Object.hasOwn(api, target) && !Object.hasOwn(scopes['std::types'], target))

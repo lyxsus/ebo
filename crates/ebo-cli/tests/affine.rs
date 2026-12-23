@@ -150,7 +150,7 @@ fn larger_than_dense_limit_stays_packed() {
     fs::write(d.join("m.safetensors"), archive.as_slice()).unwrap();
     let src = r#"
     ...std::prelude.
-    ...std::nn.
+    ...std::nn::prelude.
     ...std::diff.
     m=src::"./m.safetensors".
     q=quantizedWeight(m::"layer.weight",m::scales,groupSize:64,offsets:m::biases).
@@ -272,7 +272,7 @@ fn typecheck_affine_contracts_before_evaluation() {
     let tmp = tempfile::tempdir().unwrap();
     for (src, reason) in [
         (
-            "...std::nn. x=quantize(1,Int4,groupSize:64).",
+            "...std::nn::prelude. x=quantize(1,Int4,groupSize:64).",
             "unbound type Int4",
         ),
         ("x=quantize(1,Int4,groupSize:16).", "64"),

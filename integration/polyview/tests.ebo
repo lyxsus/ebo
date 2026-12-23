@@ -88,7 +88,7 @@ pub test_explanation_reaches_claims() = {
     lines = main::explain(conflict, document).
     [count(lines), count([x for x in lines if matchesClaim(x::status)])] == [5, 3]
 }.
-matchesClaim(x) = std::regex::matchesRegex(x, "^claimed").
+matchesClaim(x) = std::text::matchesRegex(x, "^claimed").
 
 # Undoing a denial restores the fact and what followed from it.
 pub test_undo_denial() = has(concat(retracted, [undo(7, "sorry", "cancelled")]), document).

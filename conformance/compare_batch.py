@@ -21,7 +21,7 @@ from .compare_resident import serve, supply
 CONTROLLER = Path(__file__).resolve().parents[1] / "examples/training/meta-controller.ebo"
 PROGRAM = """
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 model = src::"./controller.ebo".
 m = src::"./examples.safetensors".
 support = (x: m::sx, y: m::sy).
@@ -118,8 +118,8 @@ def measured(args):
 # The CPU control receives 128 states (32K hidden activations) per slice.
 MANUAL = """
 ...std::prelude.
-...std::nn.
-...std::diff.
+...std::nn::prelude.
+...std::diff::prelude.
 m = src::"./examples.safetensors".
 axes = [0,1,2,3].
 predict(p,x) = linear(tanh(linear(x,p[0])+p[1]),p[2])+p[3].

@@ -6,7 +6,7 @@ Every built-in function has at least one import path. Follow a branch below to i
 
 ## Find an export
 
-Try `gradient`. Both `std::diff` and `std::nn` export it. Each path leads to the same declaration. Select a function to see its signature, copy an import or run its example. Plain labels are types.
+Try `gradient`. `std::diff` declares it. Every name has one home like this, so there is one path to look up. Select a function to see its signature, copy an import or run its example. Plain labels are types.
 
 <!--std-directory-->
 
@@ -42,7 +42,13 @@ slope = gradient(cost, 5).
 
 The result is 4 for both the price and its slope. Change the input to 2 in both calls. The price becomes 1 and the slope becomes −2. `tools::square` stays private.
 
-Each subject namespace, such as `std::nn`, also has a `prelude` containing its direct declarations. `...std::nn::prelude.` opens those declarations. `...std::nn.` also brings the nested name `prelude` into scope. `std::types` and `std::prelude` have no nested prelude. `std::math::linear` points to `std::tensor`.
+Each subject namespace also has a `prelude`. It opens the namespace together with the names that programs in that area usually need. `...std::nn::prelude.` brings the layers of `std::nn`, `exp` and `sqrt` from `std::math`, `gradient` from `std::diff` and `reshape` from `std::tensor`. A prelude repeats a declaration and never changes it. `std::types` has no prelude, and `std::prelude` is the general one.
+
+Ask for a name in the wrong place and Ebo points to the right one:
+
+```text
+std::nn has no exp. It is in std::math
+```
 
 ## Other roots
 

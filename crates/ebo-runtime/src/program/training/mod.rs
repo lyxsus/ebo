@@ -180,7 +180,7 @@ impl State {
             "rate" => Value::Float(
                 Float::new(Precision::Float64, self.config.rate).map_err(|e| e.message)?,
             ),
-            "rng" => Value::Stream(self.seed.split(&Value::Integer(self.step.into()))?),
+            "rng" => Value::Stream(self.seed.substream(&Value::Integer(self.step.into()))?),
             "pin" => Value::String(self.pin.clone()),
             "dataPin" => Value::String(
                 self.data_pin

@@ -40,7 +40,8 @@ Both calculations below double some numbers and add them up. The first calls a f
 
 ```ebo
 { map } = std::prelude.
-{ arange, sum, toFloat32 } = std::nn.
+{ arange, toFloat32 } = std::nn.
+{ sum } = std::math.
 numbers = arange(1000).
 one = sum(map(x => x * 2, numbers)).
 whole = sum(toFloat32(numbers) * 2).

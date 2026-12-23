@@ -4,7 +4,6 @@
 ...std::text.
 ...std::encoding.
 ...std::binary.
-...std::regex.
 
 limit = 4096.
 crlf = "\r\n".
@@ -48,77 +47,52 @@ pub jsonReply(status, value, head) = encodeAs(
 ).
 pub defaultReply(path, head) = encode(route(path), head).
 
-route(path) = if(
-    path == "/",
-    response("200 OK", "", "Hello from Ebo!\n"),
-    if(
-        path == "/health",
-        response("200 OK", "", "ok\n"),
-        reject("404 Not Found")
-    )
-).
+route(path) = if {
+    path == "/" => response("200 OK", "", "Hello from Ebo!\n");
+    path == "/health" => response("200 OK", "", "ok\n");
+    else => reject("404 Not Found")
+}.
 
 dispatch(line) = {
     parts = split(line, " ").
-    if(
-        matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+ /[A-Za-z0-9/._~-]* HTTP/1[.]1$"),
-        if(
-            matchesRegex(parts[0], "^(GET|HEAD)$"),
-            (op: "route", path: parts[1], head: parts[0] == "HEAD"),
-            response("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "405 Method Not Allowed\n")
-        ),
-        bad()
-    )
+    if {
+        !matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+ /[A-Za-z0-9/._~-]* HTTP/1[.]1$") => bad();
+        !matchesRegex(parts[0], "^(GET|HEAD)$") =>
+            response("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "405 Method Not Allowed\n");
+        else => (op: "route", path: parts[1], head: parts[0] == "HEAD")
+    }
 }.
 
 # The loop retains just the two single-valued headers we interpret.
 # Reject unsupported framing, repeated fields and folded continuation lines.
 badFields = (valid: false, host: false, sized: false).
 
-validHost(line, parts) = if(
-    matchesRegex(line, "^[^:]+:[\\t ]*[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?[\\t ]*$"),
-    if(count(parts) == 3, parseInt(trim(parts[2])) < 65536, true),
-    false
-).
+validHost(line, parts) =
+    matchesRegex(line, "^[^:]+:[\\t ]*[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?[\\t ]*$") &
+    (count(parts) < 3 | parseInt(trim(parts[2])) < 65536).
 
 field(state, line) = {
     parts = split(line, ":").
     name = lower(parts[0]).
-    if(
-        matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+:[\\t -~]*$"),
-        if(
-            name == "host",
-            if(
-                state::host,
-                badFields,
-                (valid: validHost(line, parts), host: true, sized: state::sized)
-            ),
-            if(
-                name == "content-length",
-                if(
-                    state::sized,
-                    badFields,
-                    (
-                        valid: matchesRegex(line, "^[^:]+:[\\t ]*0+[\\t ]*$"),
-                        host: state::host,
-                        sized: true
-                    )
-                ),
-                if(
-                    matchesRegex(name, "^(transfer-encoding|expect|upgrade|trailer)$"),
-                    badFields,
-                    state
-                )
-            )
-        ),
-        badFields
-    )
+    repeated = name == "host" & state::host | name == "content-length" & state::sized.
+    if {
+        !matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+:[\\t -~]*$") => badFields;
+        repeated => badFields;
+        name == "host" => (valid: validHost(line, parts), host: true, sized: state::sized);
+        name == "content-length" => (
+            valid: matchesRegex(line, "^[^:]+:[\\t ]*0+[\\t ]*$"),
+            host: state::host,
+            sized: true
+        );
+        matchesRegex(name, "^(transfer-encoding|expect|upgrade|trailer)$") => badFields;
+        else => state
+    }
 }.
 
 request(rows) = {
     absorb(state, i) = if(state::valid, field(state, rows[i + 1]), state).
     headers = iterate((valid: true, host: false, sized: false), count(rows) - 1, absorb).
-    if(headers::valid, if(headers::host, dispatch(rows[0]), bad()), bad())
+    if(headers::valid & headers::host, dispatch(rows[0]), bad())
 }.
 
 completeRequest(rows) = if(count(rows) > 33, tooLarge(), request(rows)).
@@ -126,40 +100,26 @@ completeRequest(rows) = if(count(rows) > 33, tooLarge(), request(rows)).
 frame(text) = {
     parts = split(text, delimiter).
     size = byteLength(toUtf8(text)).
-    if(
-        size > limit,
-        tooLarge(),
-        if(
-            matchesRegex(text, "(^|[^\\r])\\n|\\r[^\\n]"),
-            bad(),
-            if(
-                count(parts) == 1,
-                if(size == limit, tooLarge(), (op: "read", value: text)),
-                if(
-                    count(parts) == 2,
-                    if(parts[1] == "", completeRequest(split(parts[0], crlf)), bad()),
-                    bad()
-                )
-            )
-        )
-    )
+    if {
+        size > limit => tooLarge();
+        matchesRegex(text, "(^|[^\\r])\\n|\\r[^\\n]") => bad();
+        count(parts) == 1 & size == limit => tooLarge();
+        count(parts) == 1 => (op: "read", value: text);
+        count(parts) == 2 & parts[1] == "" => completeRequest(split(parts[0], crlf));
+        else => bad()
+    }
 }.
 
 # Validate byte pairs before decoding. This profile accepts printable ASCII,
 # horizontal tab, CR and LF. A split CRLF or delimiter stays in the buffer.
-advance(buffer, event, chunk) = if(
-    event == "eof",
-    if(buffer == "", (op: "close", value: ""), bad()),
-    if(
-        event == "timeout",
-        reject("408 Request Timeout"),
-        if(
-            matchesRegex(toHex(chunk), "^(09|0a|0d|[2-6][0-9a-f]|7[0-9a-e])+$"),
-            frame(concat(buffer, fromUtf8(chunk))),
-            bad()
-        )
-    )
-).
+advance(buffer, event, chunk) = if {
+    event == "eof" & buffer == "" => (op: "close", value: "");
+    event == "eof" => bad();
+    event == "timeout" => reject("408 Request Timeout");
+    matchesRegex(toHex(chunk), "^(09|0a|0d|[2-6][0-9a-f]|7[0-9a-e])+$") =>
+        frame(concat(buffer, fromUtf8(chunk)));
+    else => bad()
+}.
 
 # Suppress the entity on HEAD even if the rest of the message is malformed.
 pub receive(buffer, event, chunk) = {

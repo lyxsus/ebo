@@ -104,3 +104,26 @@ fn invalid_source_returns_the_original_diagnostic() {
     let parsed = parse("graph g { a p . }.", Dataset);
     assert_eq!(format(&parsed).unwrap_err(), parsed.diagnostics[0]);
 }
+
+#[test]
+fn a_choice_puts_each_arm_on_its_own_line() {
+    let long = "a claim needs an IRI subject, an IRI predicate and an IRI or literal object";
+    let source = format!(
+        "f(x) = if {{ x < 1 => \"low\"; bad(x::claims, valid) => \"{long}\"; else => {{ y = 2. y }} }}."
+    );
+    assert_eq!(
+        checked(&source, Entry::Program),
+        format!(
+            "f(x) = if {{
+    x < 1 => \"low\";
+    bad(x::claims, valid) =>
+        \"{long}\";
+    else => {{
+        y = 2.
+        y
+    }}
+}}.
+"
+        )
+    );
+}

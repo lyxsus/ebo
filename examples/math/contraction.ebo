@@ -3,11 +3,11 @@
 { match, snapshot, load } = std::rdf.
 :: = <https://example.org/review/>.
 ctx = snapshot(load("../review.ttl"), infer: subclass).
-pub reviewers = [bo, cy, di, eli].
-pub papers = [b1, b2, c1, d1, d2, e1, e2].
-pub topics = [graphs, logic].
-pub A = transpose(incidence(ctx, author, papers, reviewers)).
-pub T = incidence(ctx, topic, papers, topics).
+pub reviewers = [::bo, ::cy, ::di, ::eli].
+pub papers = [::b1, ::b2, ::c1, ::d1, ::d2, ::e1, ::e2].
+pub topics = [::graphs, ::logic].
+pub A = transpose(incidence(ctx, ::author, papers, reviewers)).
+pub T = incidence(ctx, ::topic, papers, topics).
 reachable = contract(A, T, Boolean).
 paths = contract(A, T, Natural).
 distinct = asNat(A) @ asNat(anyOver(topics, T)).

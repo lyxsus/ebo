@@ -31,11 +31,11 @@ Move between the first two states. The same people qualify. Bo now ties Eli and 
 :: = <https://example.org/review/>.
 policy = src::"./queries/shortlist.ebo".
 view = snapshot(load("./review.ttl"), infer: subclass,
-                incremental: true, complete: [author, employer]).
-eligible = watch(view, policy::eligible(q, 2)).
+                incremental: true, complete: [::author, ::employer]).
+eligible = watch(view, policy::eligible(::q, 2)).
 features = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
 counts = watch(view, features).
-first = rankCards(cards(eligible, q), counts, [graphs, logic]).
+first = rankCards(cards(eligible, ::q), counts, [::graphs, ::logic]).
 ```
 
 Look at `first` for Eli followed by Bo. Both watches read the same view. The model receives only the eligible keys. In the [full example](playground.html#ui/live.ebo), select **None** under Example model. The roster stays intact and falls back to key order.

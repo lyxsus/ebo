@@ -29,7 +29,7 @@ pub test_result() = choose(Err(8), (Ok: x => 0, Err: x => x)) == 8.
 
 
 # Dependency order, including cycle and missing-key diagnostics.
-ready(nodes, done) = filter(nodes, n => if(contains(done, n::key), false, any(n::deps, d => contains(done, d) == false) == false)).
+ready(nodes, done) = filter(nodes, n => !contains(done, n::key) & !any(n::deps, d => !contains(done, d))).
 advance(done, nodes) = concat(done, map(n => n::key, ready(nodes, done))).
 pub resolve(nodes) = {
     step(done, i) = advance(done, nodes).
@@ -40,7 +40,9 @@ pub test_cycle() = resolve([(key: 1, deps: [2]), (key: 2, deps: [1])])::tag == "
 pub test_order() = resolve([(key: 1, deps: [2]), (key: 2, deps: [])])::value[0] == 2.
 
 # A tiny integer expression interpreter over JSON records.
-pub interpret(e) = if(e::tag == "literal", e::value,
-    if(e::tag == "plus", interpret(e::left) + interpret(e::right),
-    interpret(e::left) * interpret(e::right))).
+pub interpret(e) = if {
+    e::tag == "literal" => e::value;
+    e::tag == "plus" => interpret(e::left) + interpret(e::right);
+    else => interpret(e::left) * interpret(e::right)
+}.
 pub test_expression() = interpret(std::json::parseJson("{\"tag\":\"plus\",\"left\":{\"tag\":\"literal\",\"value\":2},\"right\":{\"tag\":\"literal\",\"value\":3}}")) == 5.

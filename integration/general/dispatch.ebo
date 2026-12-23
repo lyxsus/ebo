@@ -9,9 +9,9 @@ requests = graph {
 }.
 pub totals(includeCounts) = {
     data = snapshot(requests).
-    orders = [o1, o2, o3].
-    depots = transpose(incidence(data, depot, orders, [a,b])).
-    products = incidence(data, needs, orders, [kit,cable]).
+    orders = [::o1, ::o2, ::o3].
+    depots = transpose(incidence(data, ::depot, orders, [::a,::b])).
+    products = incidence(data, ::needs, orders, [::kit,::cable]).
     counts = contract(depots, products, Natural).
     kinds = contract(depots, products, Boolean).
     if(includeCounts, (items: rowSums(counts), kinds: rowSums(asNat(kinds))), rowSums(asNat(kinds)))

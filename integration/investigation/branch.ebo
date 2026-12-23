@@ -1,5 +1,5 @@
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 x = reshape(toFloat32(tokens), [1, count(tokens), 1]).
 context = cachedAttention(x * 0, x, x, 0).
 start = if(position == 0, 0, carry[0]).

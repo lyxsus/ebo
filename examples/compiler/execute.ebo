@@ -4,10 +4,10 @@
 :: = <https://example.org/review/>.
 lib = src::"../queries/library.ebo".
 policy = src::"../queries/shortlist.ebo".
-pub ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]).
-pub works = lib::works(q).
-pub pair = compileQuery(ctx, works, [bo, b1], rounds: 8).
-pub support = compileQuery(ctx, works, [bo, b1], observe: "witnesses").
+pub ctx = snapshot(load("../review.ttl"), infer: subclass, complete: [::author, ::employer]).
+pub works = lib::works(::q).
+pub pair = compileQuery(ctx, works, [::bo, ::b1], rounds: 8).
+pub support = compileQuery(ctx, works, [::bo, ::b1], observe: "witnesses").
 pub one = remove(
     ctx,
     graph {
@@ -25,7 +25,7 @@ pub vary = graph {
     bo: Fellow { employer lab, west }.
     q author bo.
 }.
-pub decide = compileQuery(ctx, policy::eligible(q, 2), [bo], varying: vary, observe: "decision").
+pub decide = compileQuery(ctx, policy::eligible(::q, 2), [::bo], varying: vary, observe: "decision").
 pub short = remove(
     one,
     graph {

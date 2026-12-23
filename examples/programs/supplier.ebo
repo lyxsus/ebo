@@ -2,7 +2,7 @@
 ...std::prelude.
 ...std::rdf::prelude.
 ...std::tensor::prelude.
-...std::nn.
+...std::nn::prelude.
 { scoreCards } = std::ui.
 :: = <urn:supply:>.
 

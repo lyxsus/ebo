@@ -13,7 +13,7 @@ Y = X @ W.
 larger = appendRows(X, [ada], Float32[[8, 9]]).
 rng = random(42).
 draws = normal(rng::init, [people, features]).
-again = normal(split(rng, "init"), [[ada, cy, bo], features]).
+again = normal(substream(rng, "init"), [[ada, cy, bo], features]).
 test = [first(people), X[bo,salary], Y[bo,score], Y[cy,score],
         storageSlot(larger, 0, bo), larger[bo,salary],
         draws[bo,salary] == again[bo,salary]].

@@ -327,6 +327,12 @@ impl Checker<'_> {
                     "Module"
                 }
             }
+            Kind::Choice => {
+                let mut arms = n.children().skip(1);
+                let first = self.kind(m, &arms.next().unwrap(), args);
+                let rest = self.kind(m, &arms.next().unwrap(), args);
+                if first == rest { first } else { UNKNOWN }
+            }
             Kind::Projection | Kind::Lookup | Kind::Select => self.target_sort(m, n, args),
             Kind::Index if self.dense_type(m, n, args).is_some() => "DenseTensor",
             Kind::Index
@@ -460,10 +466,9 @@ impl Checker<'_> {
                     "sampleToken" | "argmax" => "Int",
                     "format" => "String",
                     "arange" | "chunk" => "List",
-                    "matmul" | "gelu" | "geluNew" | "silu" | "layerNorm" | "rmsNorm"
-                    | "int8Linear" | "cachedAttention" | "causalAttention" | "rope"
-                    | "causalMask" | "softmax" | "toFloat32" | "addmm" | "concatLast"
-                    | "repeatAxis" | "meanLast" | "sin" | "cos" | "rsqrt" | "tensor"
+                    "matmul" | "layerNorm" | "rmsNorm" | "int8Linear" | "cachedAttention"
+                    | "causalAttention" | "rope" | "causalMask" | "softmax" | "toFloat32"
+                    | "addmm" | "concatLast" | "repeatAxis" | "meanLast" | "tensor"
                     | "binaryResource" | "reshape" => "DenseTensor",
                     "fromBase64" | "fromHex" | "tensorBytes" => "Bytes",
                     "toHex" | "toBase64" | "dtype" => "String",
@@ -623,11 +628,7 @@ impl Checker<'_> {
                     "trainingCheckpoint" => "Bytes",
                     "crossEntropy" => "Float",
                     "random" => "Stream",
-                    "split" => match n.children().nth(1).map(|a| self.kind(m, &a, args)) {
-                        Some("Stream") => "Stream",
-                        Some("String") => "List",
-                        _ => UNKNOWN,
-                    },
+                    "substream" => "Stream",
                     "axesOf" | "shuffle" | "ordered" | "take" | "orderCapabilities" => "List",
                     "storageSlot" | "position" => "Int",
                     "reduceSum" => "Float",
@@ -638,7 +639,8 @@ impl Checker<'_> {
                     "jacobian" | "hessian" if n.children().count() == 2 => "Function",
                     "gradient" => "Function",
                     "checkTraining" => "TrainingCheck",
-                    "exp" | "log" | "relu" | "sigmoid" | "tanh" | "erf" => {
+                    "exp" | "log" | "relu" | "sigmoid" | "tanh" | "erf" | "sqrt" | "rsqrt"
+                    | "sin" | "cos" | "silu" | "gelu" | "geluNew" => {
                         match n.children().nth(1).map(|x| self.kind(m, &x, args)) {
                             Some("DenseTensor") => "DenseTensor",
                             Some(UNKNOWN) => UNKNOWN,
@@ -657,6 +659,88 @@ impl Checker<'_> {
         }
     }
 
+    // Decide only where the grammar or a known signature settles the question.
+    // Evaluation reports the remaining unbound names with the same message.
+    fn value_position(&self, m: ModuleId, node: &Node, args: &Params) -> bool {
+        let mut child = node.clone();
+        for parent in node.ancestors().skip(1) {
+            match parent.kind() {
+                Kind::Annotation | Kind::Structure | Kind::ShapeField | Kind::TargetShape => {
+                    return false;
+                }
+                Kind::Block | Kind::Root | Kind::Definition | Kind::Lambda => return true,
+                Kind::Binary => match operator(&parent).text() {
+                    "<:" | "->" => return false,
+                    "&" | "|"
+                        if parent
+                            .children()
+                            .any(|n| self.primitive(m, &ungroup(n), args).is_some()) =>
+                    {
+                        return false;
+                    }
+                    _ => (),
+                },
+                Kind::Index if parent.first_child().as_ref() == Some(&child) => return false,
+                // The axes of a tensor type are values: Float32[people, features].
+                Kind::Index => return true,
+                Kind::Call => {
+                    let head = parent.first_child().unwrap();
+                    if head == child {
+                        return false; // Reported as an unknown function.
+                    }
+                    let Some(name) = self.program.native(m, &head) else {
+                        // A parameter of type Type gives its argument a type position.
+                        let i = parent.children().skip(1).position(|n| n == child);
+                        return child.kind() != Kind::Reference
+                            || self
+                                .callee(m, &head)
+                                .and_then(|id| {
+                                    self.program
+                                        .binding(id)
+                                        .statement
+                                        .children()
+                                        .find(|n| n.kind() == Kind::Parameters)
+                                })
+                                .and_then(|p| p.children().nth(i?))
+                                .is_some_and(|p| p.first_child().is_none());
+                    };
+                    let label = (child.kind() == Kind::NamedArgument)
+                        .then(|| child.first_token().unwrap().text().to_owned());
+                    if label.as_deref() == Some("infer")
+                        || matches!(
+                            name.as_str(),
+                            "materialize"
+                                | "equivalent"
+                                | "orient"
+                                | "at"
+                                | "checkTypes"
+                                | "observe"
+                                | "view"
+                                | "List"
+                                | "Cardinality"
+                                | "Matrix"
+                                | "variant"
+                                | "caseOf"
+                                | "snapshot"
+                        ) && label.is_none()
+                        || matches!(
+                            name.as_str(),
+                            "tabulate" | "weighted" | "contract" | "comparePlans"
+                        ) && matches!(
+                            node.first_token().unwrap().text(),
+                            "Boolean" | "Natural" | "Provenance"
+                        )
+                    {
+                        return false;
+                    }
+                }
+                _ => (),
+            }
+            child = parent;
+        }
+        true
+    }
+
     fn inspect(&mut self, owner: ModuleId, root: &Node, args: &Params) {
         for n in root.descendants() {
             if n.kind() == Kind::Block
@@ -669,6 +753,14 @@ impl Checker<'_> {
             }
             if n.kind() == Kind::Shape {
                 self.inspect_shape(owner, &n, args)
+            }
+            let name = n.first_token().unwrap().text().to_owned();
+            if self.program.unbound(owner, &n)
+                && !ebo_modules::supplied(&name)
+                && self.value_position(owner, &n, args)
+            {
+                let message = self.program.unknown_name(owner, &n, &name);
+                self.diagnostic(owner, &n, "M003", message);
             }
             if n.kind() == Kind::Binary && operator(&n).kind() == Kind::At {
                 self.inspect_relation(owner, &n)
@@ -775,7 +867,7 @@ impl Checker<'_> {
                         owner,
                         &head,
                         "M003",
-                        format!("unbound callable {name} in explicit mode"),
+                        self.program.unknown_function(owner, &head, &name),
                     );
                 }
                 continue;
@@ -1320,7 +1412,8 @@ impl Checker<'_> {
             "normal" => &[&["Stream"], &["List"]],
             "random" => &[&["Int"]],
             "bernoulli" | "shuffle" => &[&["Stream"]],
-            "split" => &[&["Stream", "String"]],
+            "split" => &[&["String"]],
+            "substream" => &[&["Stream"]],
             "axesOf" => &[&["DenseTensor", "FeatureCells", "List", "KeyedMap"]],
             "present" | "fill" | "completeRows" | "featureChanges" | "cellEvidence" => {
                 &[&["FeatureCells", "DenseTensor"]]
@@ -1337,9 +1430,8 @@ impl Checker<'_> {
                 &["List", "DenseTensor", "Bytes", "Quantized"],
                 &["List", "DenseTensor"],
             ],
-            "sampleToken" | "gelu" | "geluNew" | "silu" | "argmax" | "meanLast" | "softmax"
-            | "causalMask" | "rope" | "rsqrt" | "cos" | "sin" | "chunk" | "repeatAxis"
-            | "tensorBytes" | "dtype" | "reshape" => &[&["DenseTensor"]],
+            "sampleToken" | "argmax" | "meanLast" | "softmax" | "causalMask" | "rope" | "chunk"
+            | "repeatAxis" | "tensorBytes" | "dtype" | "reshape" => &[&["DenseTensor"]],
             "matmul" | "concatLast" | "rmsNorm" => &[&["DenseTensor"], &["DenseTensor"]],
             "int8Linear" | "layerNorm" | "addmm" | "cachedAttention" | "causalAttention" => {
                 &[&["DenseTensor"], &["DenseTensor"], &["DenseTensor"]]

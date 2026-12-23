@@ -17,7 +17,7 @@ const ebo = StreamLanguage.define({
     if (stream.match(/^(?:true|false)\b/)) return 'bool'
     if (
       stream.match(
-        /^(?:graph|import|pub|self|shape|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|reduce)\b/,
+        /^(?:graph|import|pub|self|shape|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|else|reduce)\b/,
       )
     )
       return 'keyword'

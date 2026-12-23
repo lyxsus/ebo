@@ -1,6 +1,6 @@
 # Calibrate a thermometer against a reference probe, in degrees Celsius.
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 ...std::math::{square}.
 
 readings = (raw: Float64[18, 19, 20, 21, 22], ref: Float64[17, 19, 21, 23, 25]).

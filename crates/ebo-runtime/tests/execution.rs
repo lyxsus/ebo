@@ -183,11 +183,11 @@ fn absence_evidence_survives_compilation_and_cannot_move_to_an_open_snapshot() {
         data = graph { a p b. }.
         all = snapshot(data, complete: true).
         open = snapshot(data).
-        scoped = snapshot(data, complete: [(subject: a, predicate: banned)]).
+        scoped = snapshot(data, complete: [(subject: ::a, predicate: ::banned)]).
         allowed = pattern(?x) { ?x p b. } - pattern(?x) { ?x banned b. }.
         vary = graph { a banned b. }.
-        policy = compileQuery(all, allowed, [a], varying: vary).
-        partial = compileQuery(scoped, allowed, [a], varying: vary).
+        policy = compileQuery(all, allowed, [::a], varying: vary).
+        partial = compileQuery(scoped, allowed, [::a], varying: vary).
     "#;
     let program = Program::link(Source::new("policy.ebo", source), |_, _| panic!()).unwrap();
     let mut read = |_: &str, _: &str| panic!();

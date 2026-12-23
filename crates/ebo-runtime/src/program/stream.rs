@@ -15,7 +15,7 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'stat
     Some(match name {
         "random" => (1, &[]),
         "uniform" if n == 2 => (2, &[]),
-        "split" | "normal" | "shuffle" => (2, &[]),
+        "substream" | "normal" | "shuffle" => (2, &[]),
         "bernoulli" => (3, &[]),
         _ => return None,
     })
@@ -66,7 +66,7 @@ impl Stream {
         field(&mut h, 0, domain.as_bytes());
         h
     }
-    pub fn split(self, key: &Value) -> Result<Self> {
+    pub fn substream(self, key: &Value) -> Result<Self> {
         let mut h = self.derive("split");
         encode(&mut h, key)?;
         Ok(Self(h.finalize().into()))
@@ -155,7 +155,7 @@ fn apply(name: &str, xs: &[Value]) -> Result<Value> {
         ("random", [seed]) => Ok(Value::Stream(Stream::seed(
             tensor::natural(seed).map_err(|e| e.message)?,
         ))),
-        ("split", [Value::Stream(s), key]) => s.split(key).map(Value::Stream),
+        ("substream", [Value::Stream(s), key]) => s.substream(key).map(Value::Stream),
         ("shuffle", [Value::Stream(s), v]) => {
             let Value::List(mut items) = ordered::apply("ordered", std::slice::from_ref(v))? else {
                 unreachable!()
@@ -193,10 +193,6 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
-        // `split` divides text at a separator or a stream by key.
-        if name == "split" && matches!(xs.first(), Some(Value::String(_))) {
-            return super::portable::apply(name, &xs).map_err(|e| self.error(env, node, "K001", e));
-        }
         apply(name, &xs).map_err(|e| self.error(env, node, "O002", e))
     }
 }

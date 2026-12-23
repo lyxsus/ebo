@@ -2,7 +2,7 @@
 # The CLI supplies the root bindings at the bottom. A session can instead
 # bind the exported decoder to an immutable local SafeTensors resource.
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 { format } = std::text.
 
 pub decoder(w, cfg) = {

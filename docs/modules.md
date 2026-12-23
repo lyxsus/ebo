@@ -33,8 +33,8 @@ target/debug/ebo run --select middle examples/queries/what-if.ebo
 :: = <https://example.org/review/>.
 lib = src::library.
 ctx = snapshot(load("../review.ttl"), infer: subclass).
-rows = match(ctx, lib::works(q)).
-why(rows, r: bo, w: b1).
+rows = match(ctx, lib::works(::q)).
+why(rows, r: ::bo, w: ::b1).
 ```
 
 Run that fragment from the [queries directory](../examples/queries) under
@@ -187,7 +187,7 @@ from multiple snapshots.
 ## What an explanation establishes
 
 [Shortlist](../examples/queries/shortlist.ebo) declares
-`complete: [author, employer]` on its snapshot. This is a caller's assertion
+`complete: [::author, ::employer]` on its snapshot. This is a caller's assertion
 about the selected view. Without the declaration, a witnessed conflict can
 still exclude Di. An absent conflict leaves Bo and Eli unresolved. Subclass
 inference adds a dependency on `rdfs:subClassOf` to type tests. The current
@@ -195,9 +195,9 @@ check conservatively requires every predicate read by a negative subplan.
 
 | Observation | Evidence |
 | --- | --- |
-| `why(rows, r: bo)` | Bo belongs through Fellow, has b1 and b2, and has no conflict under the declaration. |
-| `whyNot(rows, r: cy)` | c1 has two topic witnesses and counts once. Two distinct works are required. |
-| `whyNot(rows, r: di)` | Ada authored q. Both Ada and Di have employer lab. |
+| `why(rows, r: ::bo)` | Bo belongs through Fellow, has b1 and b2, and has no conflict under the declaration. |
+| `whyNot(rows, r: ::cy)` | c1 has two topic witnesses and counts once. Two distinct works are required. |
+| `whyNot(rows, r: ::di)` | Ada authored q. Both Ada and Di have employer lab. |
 | A key outside the candidate pool | Missing positive evidence in this view. No global negative claim follows. |
 
 `run --json` returns `values` by name and `observations` in source order.

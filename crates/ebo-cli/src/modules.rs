@@ -184,6 +184,9 @@ pub fn execute(
         engine.run(select)
     } {
         Ok(report) => {
+            for warning in &report.warnings {
+                eprintln!("{warning}");
+            }
             let receipts = device.as_ref().map(Runner::take_receipts).or_else(|| {
                 tensor_device.map(|requested| {
                     let mut work = engine.differentiation_report();

@@ -7,7 +7,7 @@ plans = src::"./execute.ebo".
 layout = src::"./distributed.ebo".
 
 # Bo has two papers, with two witnesses for the first one.
-decision = compileQuery(live::s0, live::allowed, [bo], varying: plans::vary, observe: "decision").
+decision = compileQuery(live::s0, live::allowed, [::bo], varying: plans::vary, observe: "decision").
 indexPlan = represent(decision, edits: "mutable", copies: 4096).
 deployment = place(decision, layout::sites, replicas: 2, failures: 1).
 
@@ -30,7 +30,7 @@ i2 = dropTopic(
 compare(s, i) = [
     answer(execute(decision, s)),
     answer(i),
-    answer(preview(deployment, s, offline: [west]))
+    answer(preview(deployment, s, offline: [::west]))
 ].
 decisions = [compare(live::s0, i0), compare(live::s1, i1), compare(live::s2, i2)].
 checked = [
@@ -45,5 +45,5 @@ initial = live::s0.
 changed = live::s1.
 short = live::s2.
 history = live::history.
-why(live::w1, r: bo).
-whyNot(live::w2, r: bo).
+why(live::w1, r: ::bo).
+whyNot(live::w2, r: ::bo).

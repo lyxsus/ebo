@@ -137,7 +137,9 @@ fn shortlist_counts_distinct_works_and_explains_exclusions() {
 #[test]
 fn absent_exclusions_require_a_complete_view() {
     let mut source = example("queries/shortlist.ebo");
-    source.text = source.text.replace(", complete: [author, employer]", "");
+    source.text = source
+        .text
+        .replace(", complete: [::author, ::employer]", "");
     let report = run(source).unwrap();
     let result = rows(&report, "rows");
     assert!(result.keys.is_empty());

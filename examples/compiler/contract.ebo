@@ -4,9 +4,9 @@
 :: = <https://example.org/review/>.
 lib = src::"../queries/library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass).
-works = lib::works(q).
-observed = discoverQuery(ctx, works, [bo, b1], rounds: [1, 2, 8]).
-partial = discoverQuery(ctx, works, [bo, b1], questions: 15).
+works = lib::works(::q).
+observed = discoverQuery(ctx, works, [::bo, ::b1], rounds: [1, 2, 8]).
+partial = discoverQuery(ctx, works, [::bo, ::b1], questions: 15).
 # Expect a correct candidate with 39 masks still requiring fallback.
 # Correlated inputs. Each party can drop its bit if the other still sends.
 cut = checkCut([[0, 0, false], [1, 1, true]]).

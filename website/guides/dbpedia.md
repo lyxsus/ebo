@@ -85,7 +85,7 @@ source = snapshot(graph {
 policy = theory([rule(pattern(?country, ?hub) {
     ?country warehouse ?hub.
     ?hub status Active.
-}, [?country, dispatchVia, ?hub])]).
+}, [?country, ::dispatchVia, ?hub])]).
 run = derive(source, policy).
 routes = pattern(?country, ?hub) {
     dbr::Berlin dbo::country ?country.
