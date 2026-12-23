@@ -93,17 +93,19 @@ claims, a tenth of them are disputed, and one more fact per order is inferred.
 
 | Current facts | Rebuild from the journal | Peak memory |
 | ---: | ---: | ---: |
-| 5,000 | 5 s | 80 MB |
-| 10,000 | 8 s | 140 MB |
-| 20,000 | 16 s | 280 MB |
+| 5,000 | 2 s | 90 MB |
+| 10,000 | 5 s | 160 MB |
+| 20,000 | 9 s | 290 MB |
+| 40,000 | 17 s | 570 MB |
+| 75,000 | 32 s | 1.1 GB |
 
-Around 21,000 facts it stops with `tensor slice out of bounds`. The dictionary
-needs three words per fact, and the `offsets` loop in `store.ebo` covers 65,536 of
-them. Ebo itself no longer has this limit, so a longer loop would lift it. A query with one
+The times include one query with a single pattern. At 80,000 facts it stops with
+`map exceeds element budget`, a limit of Ebo's `map` that `fold` in `view.ebo`
+reaches with one record per distinct claim. A query with one
 pattern takes about 5 ms once the index is built, at 5,000 and at 15,000 facts.
 Each command rebuilds the index first. Joins cost about 2 ms per row.
 
-The largest rebuild used to need 3.9 GB. Ebo now shares lists instead of copying
+A rebuild of 20,000 facts used to need 3.9 GB. Ebo now shares lists instead of copying
 them, and releases a block's variables when it finishes.
 
 These changes to Ebo would help most, in this order.

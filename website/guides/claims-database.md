@@ -66,6 +66,6 @@ Nothing in the journal is ever edited. To take something back, you add an activi
 
 ## Know what it is for
 
-This is an example to read and change. It holds about 20,000 current facts. Every command rebuilds them from the journal, which takes about 16 seconds at that size. [See the measurements](https://github.com/lyxsus/ebo/blob/main/integration/polyview/README.md#how-much-it-can-hold).
+This is an example to read and change. It holds about 75,000 current facts. Every command rebuilds them from the journal, which takes about 9 seconds for 20,000 facts and 32 seconds for 75,000. [See the measurements](https://github.com/lyxsus/ebo/blob/main/integration/polyview/README.md#how-much-it-can-hold).
 
 To store your own RDF, use the [versioned database](execution.html#versioned-rdf-database) that comes with Ebo. The example’s tests use Ebo’s built-in RDF engine as a reference and compare inferences and joins on random graphs.

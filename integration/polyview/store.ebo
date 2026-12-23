@@ -3,8 +3,7 @@
 # Int64 tensor holding one packed key per triple, so a triple pattern with any
 # bound positions is a contiguous range found by binary search.
 #
-# Tensors and byte buffers are shared when passed or sliced. Ebo lists are
-# copied, which would make every probe cost as much as a full scan.
+# Tensors and byte buffers are shared when passed or sliced.
 ...std::prelude.
 ...std::collections.
 ...std::binary::prelude.
@@ -18,22 +17,9 @@ MISSING = -2.
 # [0, 1, 2, ...] with one position for each item.
 pub positions(xs) = sortOrder([0 for x in xs]).
 
-# Exclusive prefix sums with the total at the end. Blocks of 256 keep each
-# loop under the 4,096-step limit and each copied buffer small.
-offsets(sizes) = {
-    n = count(sizes).
-    push(state, i) = {
-        next = state::total + sizes[state::at + i].
-        (total: next, at: state::at, out: concat(state::out, ints([next])))
-    }.
-    block(state, b) = {
-        at = b * 256.
-        todo = max(0, min(256, n - at)).
-        part = iterate((total: state::total, at: at, out: ints([])), todo, push).
-        (total: part::total, out: concat(state::out, part::out))
-    }.
-    iterate((total: 0, out: ints([0])), 256, block)::out
-}.
+# Exclusive prefix sums with the total at the end.
+addSize(sizes)(sums, i) = concat(sums, [sums[i] + sizes[i]]).
+offsets(sizes) = ints(iterate([0], count(sizes), addSize(sizes))).
 
 pub textOf(t) = format(t::s, " ", t::p, " ", t::o).
 
@@ -47,9 +33,9 @@ pub termAt(terms, i) = fromUtf8(slice(terms::heap, terms::starts[i], terms::star
 # Strings have no < operator. Sorting a pair answers the same question.
 before(a, b) = a != b & sortOrder([a, b])[0] == 0.
 
-# 1, 2, 4, ... 65,536
+# 1, 2, 4, ... 2^31
 doubled(xs, i) = concat(xs, ints([xs[i] * 2])).
-powers = iterate(ints([1]), 16, doubled).
+powers = iterate(ints([1]), 31, doubled).
 
 depthOf(size) = count([p for p in toList(powers) if p < size + 1]).
 
