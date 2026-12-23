@@ -154,6 +154,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     let mut p = 1f32;
     let mut seed = 0i64;
     let mut sample = false;
+    let mut choices = None;
     let mut seen = BTreeSet::new();
     let mut options = vec![];
     let mut args = rest.iter();
@@ -184,6 +185,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                         .ok_or("expected --prefill-chunk between 1 and 65536")?,
                 );
             }
+            "--choices" => choices = Some(value),
             "--device" => {
                 metal = match value.as_str() {
                     "metal" => true,
@@ -220,11 +222,6 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     {
         return Err("invalid sampling parameters".into());
     }
-    let selection = if sample {
-        "sampleToken(logits[count(tokens) - 1],eboTemp,eboK,eboP,eboSeed)"
-    } else {
-        "argmax(logits[count(tokens) - 1])"
-    };
     let rest = options.as_slice();
     let trace = matches!(rest, [key, _] if key == "--trace");
     let output = match rest {
@@ -256,6 +253,16 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     {
         return Err("token IDs outside vocabulary or context".into());
     }
+    let stops = stop_tokens(&[&config["eos_token_id"]]);
+    let choices = choices
+        .map(|text| choices::Choices::parse(text, tokenizer.as_ref(), &stops, vocab))
+        .transpose()?;
+    if let Some(n) = choices.as_ref().map(|c| c.longest()).filter(|&n| n > steps) {
+        return Err(format!(
+            "--choices needs --steps {n} to complete every choice"
+        ));
+    }
+    let mut cursor = choices.as_ref().map(|c| c.start());
     if prefill_chunk.is_some() && !cached {
         return Err("--prefill-chunk requires --kv-cache".into());
     }
@@ -273,6 +280,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         return Err("chunked --logits exceeds the 67108864 element output limit".into());
     }
     let source = fs::read_to_string(program).map_err(|e| e.to_string())?;
+    let selection = choices::selection(sample, cursor.is_some());
     let model = Program::link(
         Source::new(program, format!("{source}\neboNextId = {selection}.")),
         |_, _| Err("generation accepts only explicitly supplied checkpoint inputs".into()),
@@ -284,31 +292,24 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     let mut generated = vec![];
     let mut saved = BTreeMap::new();
     let mut prompt_logits = Vec::new();
-    for pass in 0..prefix_passes + steps {
+    let mut fed = 0;
+    for pass in 0.. {
         // A prefill chunk contributes to the same KV history. It does
         // not generate a token, consume a seed, or test for EOS.
-        let step = pass.saturating_sub(prefix_passes);
-        let start = if step == 0 {
-            pass * width
-        } else if cached {
-            tokens.len() - 1
-        } else {
-            0
-        };
+        let step = generated.len();
+        let start = if cached { fed } else { 0 };
         let end = if pass < prefix_passes {
             start + width
         } else {
             tokens.len()
         };
+        fed = end;
         let current = &tokens[start..end];
         let mut inputs = BTreeMap::from([
             ("position".to_string(), Value::Integer(start as i64)),
             ("weights".to_string(), weights.clone()),
             ("config".to_string(), cfg.clone()),
-            (
-                "tokens".to_string(),
-                Value::List(current.iter().copied().map(Value::Integer).collect()),
-            ),
+            ("tokens".to_string(), integers(current)),
         ]);
         if sample {
             for (name, f) in [("eboTemp", temp), ("eboP", p)] {
@@ -321,6 +322,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             }
             inputs.insert("eboK".into(), Value::Integer(k));
             inputs.insert("eboSeed".into(), Value::Integer(seed + step as i64));
+        }
+        if let Some(cursor) = &cursor {
+            inputs.insert("eboAllowed".into(), integers(&cursor.allowed()));
         }
         let mut deny = |_: &str, _: &str| Err("generation cannot load graphs".to_owned());
         let mut engine = Engine::inference(&model, &mut deny, inputs);
@@ -409,11 +413,18 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         };
         generated.push(id);
         tokens.push(id);
-        if config["eos_token_id"] == id
-            || config["eos_token_id"]
-                .as_array()
-                .is_some_and(|xs| xs.contains(&json!(id)))
-        {
+        if let Some(cursor) = &mut cursor {
+            cursor.advance(id)?;
+            // Tokens without an alternative need no prediction. The next
+            // pass reads them together with the one selected here.
+            while let Some(id) = cursor.forced()? {
+                generated.push(id);
+                tokens.push(id);
+            }
+            if cursor.result().is_some() {
+                break;
+            }
+        } else if stops.contains(&id) || generated.len() == steps {
             break;
         }
     }
@@ -432,6 +443,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     }
     if sample {
         report["sampling"] = json!({"temperature":temp,"top_k":k,"top_p":p,"seed":seed});
+    }
+    if let Some(cursor) = &cursor {
+        report["choice"] = cursor.result().ok_or("incomplete choice")?.clone();
     }
     if let Some(t) = tokenizer {
         let ids = tokens
@@ -485,7 +499,27 @@ pub fn quantize(args: Vec<String>) -> Result<bool> {
     Ok(true)
 }
 
+fn integers(ids: &[i64]) -> Value {
+    Value::List(ids.iter().copied().map(Value::Integer).collect())
+}
+/// A checkpoint declares one stop token or a list of them.
+fn stop_tokens(sources: &[&Json]) -> BTreeSet<i64> {
+    let mut stops = BTreeSet::new();
+    for source in sources {
+        stops.extend(source.as_i64());
+        stops.extend(
+            source
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Json::as_i64),
+        );
+    }
+    stops
+}
+
 pub mod chat;
+mod choices;
 pub mod investigate;
 fn numeric_config(config: &Json) -> Result<Value> {
     let mut numbers = BTreeMap::new();
