@@ -248,7 +248,10 @@ fn resources() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        writeln!(p.stdin.take().unwrap(), "\"x\"").unwrap();
+        // A refused program may exit before it reads its input.
+        if let Err(e) = writeln!(p.stdin.take().unwrap(), "\"x\"") {
+            assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe);
+        }
         p.wait_with_output().unwrap()
     };
     let grant = format!("x={source}");
