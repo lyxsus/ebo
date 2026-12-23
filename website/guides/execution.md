@@ -422,7 +422,7 @@ ebo package build examples/math/score.ebo ./score-app --executable
 ./score-app score - --report
 ```
 
-The file is a copy of the Ebo executable with the program and the sources it imports appended. It needs no installed Ebo, no sources and no compiler, so it can move to another machine of the same platform. It runs the virtual machine and switches hot numeric functions to machine code. The program gets no files, graphs or network. Binary and RDF resources cannot be packaged yet. With `-` it reads one JSON array of arguments per line and `--report` then says what was compiled. A JSON number for a parameter written as `Float64` becomes that type.
+The file is a copy of the Ebo executable with the program and the sources it imports appended. It needs no installed Ebo, no sources and no compiler, so it can move to another machine of the same platform. On macOS the command signs the copy ad hoc with `codesign`. To distribute it, sign it again with your own identity. It runs the virtual machine and switches hot numeric functions to machine code. The program gets no files, graphs or network. Binary and RDF resources cannot be packaged yet. With `-` it reads one JSON array of arguments per line and `--report` then says what was compiled. A JSON number for a parameter written as `Float64` becomes that type.
 
 ## Reusing accelerator sessions
 
