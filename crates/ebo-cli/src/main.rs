@@ -160,7 +160,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("learn", "discover") => discover::run(args),
         ("learn", "synthesize") => synthesize::run(args),
         ("learn skill", _) => skill::run(subcommand(args)),
-        ("proof", "issue" | "verify") => proof::run(subcommand(args)),
+        ("proof", "issue" | "verify" | "export") => proof::run(subcommand(args)),
         ("proof", "compile") => {
             let [file] = args.as_slice() else {
                 return Err(USAGE.into());

@@ -374,6 +374,9 @@ Keep the theory, assumptions and goal under the caller's control.
 topics, self references, unused steps, out-of-scope rules and changed requests.
 Check symbolic composition with rigid parameters disjoint from constants.
 
+A [Lean model](lean/README.md) of the kernel is proved sound and compared with
+the Rust code on valid and damaged certificates.
+
 ## M17 · Rules and reflection
 
 [Construct rules and evidence](docs/logic.md) with ordinary expressions.

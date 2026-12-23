@@ -564,6 +564,11 @@ const COMMANDS: &[Command] = &[
         "Check a certificate",
     ),
     cmd(
+        "proof export",
+        "PROGRAM CERTIFICATE|- [NAME]",
+        "Write a certificate's kernel steps for the Lean check",
+    ),
+    cmd(
         "proof compile",
         "SOURCE",
         "Compile a scalar program with its proof",

@@ -21,6 +21,7 @@ mod join;
 pub mod logic;
 pub mod memory;
 pub mod neural;
+pub mod obligation;
 pub mod program;
 pub mod proof;
 pub mod reason;

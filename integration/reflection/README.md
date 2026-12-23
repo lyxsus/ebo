@@ -123,6 +123,10 @@ Machine overflow behavior and evaluation costs can differ. Replay refuses
 overflow in its own arithmetic. Limits are 1–8 inputs, degree 32 per input
 and 256 grid points total. Exceeding a budget leaves equality undecided.
 
+This argument is [proved in Lean](../../lean/README.md) for a model of the
+checker. Use `--export CERTIFICATE` in place of `--replay CERTIFICATE` to write
+the question and the answer for the Lean checker.
+
 ## Tests
 
 ```sh
