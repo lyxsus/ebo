@@ -48,9 +48,13 @@ pub(super) struct Vm {
     events: Vec<serde_json::Value>,
     observer: Option<Observer>,
     trace: bool,
-    /// Machine code for hot numeric functions, when a caller asked for it.
+}
+impl Vm {
+    /// Whether someone follows the instructions, which machine code skips.
     #[cfg(not(target_family = "wasm"))]
-    jit: Option<super::native::jit::Cache>,
+    pub(super) fn watched(&self) -> bool {
+        self.trace || self.observer.is_some()
+    }
 }
 fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
     match node.kind() {
@@ -130,41 +134,6 @@ fn compile_branch(
     code[jump] = Code::Jump(code.len());
 }
 impl Engine<'_> {
-    /// Answer a call from machine code. The arguments already satisfy the
-    /// parameter types. `None` leaves the call to the ordinary path, which
-    /// also explains any failure.
-    pub(super) fn compiled(
-        &mut self,
-        env: &Env,
-        id: ebo_modules::BindingId,
-        params: &Node,
-    ) -> Option<Value> {
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let program = self.program;
-            let vm = self.vm.as_mut()?;
-            if vm.trace
-                || vm.observer.is_some()
-                || self.demand != Demand::Value
-                || self.differentiating
-                || self.symbolic
-                || self.tape.is_some()
-                || self.suspended != 0
-                || !self.inputs.is_empty()
-            {
-                return None;
-            }
-            let arguments = params
-                .children()
-                .filter_map(|p| env.locals.get(p.first_token()?.text()));
-            vm.jit.as_mut()?.call(program, id, arguments)
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            let _ = (env, id, params);
-            None
-        }
-    }
     pub(super) fn bytecode(&mut self, env: &Env, node: &Node) -> Result<Value> {
         let module = self.module_of(env.instance);
         let key = (module, node.text_range());
@@ -298,6 +267,8 @@ pub struct Prepared<'a> {
     /// The program passed the checks before its first call. It cannot change
     /// while borrowed here, so later calls skip them.
     checked: bool,
+    #[cfg(not(target_family = "wasm"))]
+    jit: Option<super::native::jit::Cache>,
     /// Facts about the source that every call would otherwise work out again.
     lookups: Lookups,
 }
@@ -308,6 +279,8 @@ impl<'a> Prepared<'a> {
             vm: Vm::default(),
             dense_metal: false,
             checked: false,
+            #[cfg(not(target_family = "wasm"))]
+            jit: None,
             lookups: Lookups::default(),
         }
     }
@@ -322,12 +295,12 @@ impl<'a> Prepared<'a> {
     /// failures stay those of the virtual machine.
     #[cfg(not(target_family = "wasm"))]
     pub fn enable_jit(&mut self) {
-        self.vm.jit.get_or_insert_default();
+        self.jit.get_or_insert_default();
     }
     /// What was compiled, what was refused and why.
     #[cfg(not(target_family = "wasm"))]
     pub fn jit_report(&self) -> Option<serde_json::Value> {
-        Some(self.vm.jit.as_ref()?.report(self.program))
+        Some(self.jit.as_ref()?.report(self.program))
     }
     pub fn install_contract(&mut self, kernel: ContractKernel) {
         self.vm.kernel = Some(kernel);
@@ -350,13 +323,19 @@ impl<'a> Prepared<'a> {
         engine.vm = Some(Vm {
             cache: std::mem::take(&mut self.vm.cache),
             kernel: self.vm.kernel.take(),
-            #[cfg(not(target_family = "wasm"))]
-            jit: self.vm.jit.take(),
             ..Vm::default()
         });
+        #[cfg(not(target_family = "wasm"))]
+        {
+            engine.jit = self.jit.take();
+        }
         let value = engine.skill_call(name, values);
         self.vm = engine.vm.take().unwrap();
         engine.swap_lookups(&mut self.lookups);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.jit = engine.jit.take();
+        }
         Ok((value?, self.vm.cache.len() - before))
     }
 }

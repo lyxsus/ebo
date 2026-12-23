@@ -663,6 +663,11 @@ const COMMANDS: &[Command] = &[
         "Answer all rows from standard input with one Metal kernel",
     ),
     cmd(
+        "device coverage",
+        "PATH [PATH...]",
+        "Report how many functions compile to machine code, and why others do not",
+    ),
+    cmd(
         "device compare",
         "FILE FUNCTION DEVICES COUNT",
         "Compare results across devices",

@@ -169,6 +169,17 @@ pub struct Function {
     sites: Vec<String>,
 }
 impl Function {
+    /// Whether the evaluator would record nothing while running the body: no
+    /// calls to other functions, no module definitions and no annotations.
+    pub(super) fn records_nothing(&self, program: &Program, id: BindingId) -> bool {
+        self.routines.len() == 1
+            && self.globals.is_empty()
+            && program
+                .binding(id)
+                .body()
+                .is_some_and(|body| !body.descendants().any(|n| n.kind() == Kind::Annotation))
+    }
+
     /// A complete Rust program that reads the inputs when it runs.
     pub fn rust(&self) -> String {
         rust::emit(self)
@@ -1051,4 +1062,22 @@ impl Lowering<'_> {
 fn pair(op: &Op, ty: Type, operands: Vec<Ir>, site: usize) -> Ir {
     let operands: Box<[Ir; 2]> = operands.try_into().expect("two operands");
     Ir::Binary(op.clone(), ty, operands, site)
+}
+
+/// Whether a function of the entry module lowers under some choice of scalar
+/// types for its parameters. Functions of more than six are not tried.
+pub fn lowers_for_some_types(program: &Program, name: &str) -> bool {
+    const TYPES: [Type; 4] = [Type::Float64, Type::Int, Type::Bool, Type::Float32];
+    let Some(&id) = program.module(0).locals.get(name) else {
+        return false;
+    };
+    let arity = program.binding(id).parameters().len();
+    program.binding(id).kind == KindOfBinding::Function
+        && arity <= 6
+        && (0..4_usize.pow(arity as u32)).any(|choice| {
+            let types = (0..arity)
+                .map(|i| TYPES[(choice >> (2 * i)) & 3])
+                .collect::<Vec<_>>();
+            lower_binding(program, id, Some(&types)).is_ok()
+        })
 }

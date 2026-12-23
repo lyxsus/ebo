@@ -135,6 +135,11 @@ pub fn execute(
     let mut reader = |from: &str, req: &str| host.graph(from, req);
     let mut engine = Engine::new(&program, &mut reader);
     engine.set_fusion(!execution.reference);
+    // `--reference` asks for the plain evaluator throughout.
+    #[cfg(not(target_family = "wasm"))]
+    if !execution.reference {
+        engine.enable_jit();
+    }
     let tensor_device = execution.device.filter(|_| execution.model.is_none());
     let mut fallback = None;
     if let Some(requested) = tensor_device {

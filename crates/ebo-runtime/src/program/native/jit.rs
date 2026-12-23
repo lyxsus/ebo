@@ -831,6 +831,7 @@ impl Cache {
         program: &Program,
         id: BindingId,
         arguments: impl Iterator<Item = &'v Value>,
+        alone: bool,
     ) -> Option<Value> {
         let mut row = vec![];
         for value in arguments {
@@ -861,8 +862,12 @@ impl Cache {
                 let types = row.iter().map(|x| x.ty()).collect::<Vec<_>>();
                 match lower_binding(program, id, Some(&types))
                     .map_err(|e| e.to_string())
-                    .and_then(|f| Compiled::new(&f))
-                {
+                    .and_then(|f| {
+                        if alone && !f.records_nothing(program, id) {
+                            return Err("its checks or calls appear in the report".into());
+                        }
+                        Compiled::new(&f)
+                    }) {
                     Ok(code) => {
                         self.ready += 1;
                         Entry::Ready(code.into())

@@ -424,9 +424,16 @@ impl Engine<'_> {
         }
         if group == 0
             && implicit.is_none()
-            && let Some(value) = self.compiled(&frame, id, &params)
+            && let Some(mut value) = self.compiled(&frame, id, &params)
         {
-            return Ok(value);
+            if self.vm.is_some() {
+                return Ok(value);
+            }
+            // The report records the result's check and names the value.
+            if let Some(a) = b.annotation() {
+                self.enforce(&frame, &a, &mut value, b.name.text())?
+            }
+            return self.preserve_contracts(&frame, &b.body().unwrap(), value.label(b.name.text()));
         }
         // Only jump between module functions with no captured parameter groups.
         // Differentiation and symbolic values keep their original call path.

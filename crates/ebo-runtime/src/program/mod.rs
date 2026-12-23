@@ -448,6 +448,8 @@ struct Lookups {
 
 pub struct Engine<'p> {
     vm: Option<vm::Vm>,
+    #[cfg(not(target_family = "wasm"))]
+    jit: Option<native::jit::Cache>,
     program: &'p Program,
     read: &'p mut Reader<'p>,
     instances: Vec<ModuleId>,
@@ -510,6 +512,8 @@ impl<'p> Engine<'p> {
             program,
             read,
             vm: None,
+            #[cfg(not(target_family = "wasm"))]
+            jit: None,
             instances: (0..program.modules().len()).collect(),
             captures: HashMap::new(),
             forced: vec![],
@@ -859,6 +863,44 @@ pub fn offline_calls<T>(program: &Program, work: impl FnOnce(&mut Caller<'_>) ->
 // One prepared session can replay a finite domain without reparsing the
 // program or rechecking every unused definition on each transition.
 impl Engine<'_> {
+    /// Run hot numeric functions as machine code. Outside the virtual machine
+    /// a report lists every check that passed, so only a function that would
+    /// record none while it runs is compiled there.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn enable_jit(&mut self) {
+        self.jit.get_or_insert_default();
+    }
+
+    /// Answer a call from machine code. The arguments already satisfy the
+    /// parameter types. `None` leaves the call to the ordinary path, which
+    /// also explains any failure.
+    fn compiled(&mut self, env: &Env, id: ebo_modules::BindingId, params: &Node) -> Option<Value> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let program = self.program;
+            if self.vm.as_ref().is_some_and(|vm| vm.watched())
+                || self.demand != Demand::Value
+                || self.differentiating
+                || self.symbolic
+                || self.tape.is_some()
+                || self.suspended != 0
+                || !self.inputs.is_empty()
+            {
+                return None;
+            }
+            let arguments = params
+                .children()
+                .filter_map(|p| env.locals.get(p.first_token()?.text()));
+            let alone = self.vm.is_none();
+            self.jit.as_mut()?.call(program, id, arguments, alone)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (env, id, params);
+            None
+        }
+    }
+
     fn swap_lookups(&mut self, kept: &mut Lookups) {
         std::mem::swap(self.natives.get_mut(), &mut kept.natives);
         std::mem::swap(self.tails.get_mut(), &mut kept.tails);

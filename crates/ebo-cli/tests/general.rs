@@ -1016,6 +1016,35 @@ fn gpu_refuses_what_metal_cannot_compute_exactly() {
 }
 
 #[test]
+fn run_uses_machine_code_without_changing_the_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("hot.ebo");
+    std::fs::write(
+        &file,
+        "{ Int } = std::prelude.
+{ arange } = std::nn.
+double(x: Int): Int = x * 2.
+poly(x) = x * x * x - 3 * x + 7.
+wide(x) = x * x * x * x * x * x * x * x * x * x * x * x.
+a = [double(i) for i in arange(40)].
+b = [poly(i) for i in arange(40)].
+c = [wide(i * 1000) for i in arange(40)].
+",
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    // Every check line stays, and rows beyond 64 bits stay exact.
+    let fast = run(&["run", file], true);
+    assert_eq!(fast, run(&["run", "--reference", file], true));
+    assert!(fast.contains("double = 30 · established as Int"));
+
+    let report = run(&["device", "coverage", "examples/math"], true);
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert!(report["compileAsWritten"].as_u64().unwrap() >= 7);
+    assert!(report["compileForSomeScalarTypes"].as_u64() >= report["compileAsWritten"].as_u64());
+}
+
+#[test]
 fn program_packaged_as_one_executable() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();

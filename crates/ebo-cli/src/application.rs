@@ -111,6 +111,8 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         };
         let p = link(path)?;
         let mut vm = ebo_runtime::program::vm::Prepared::new(&p);
+        #[cfg(not(target_family = "wasm"))]
+        vm.enable_jit();
         let mut output = std::io::stdout().lock();
         let mut source = std::io::stdin().lock();
         loop {
@@ -350,6 +352,8 @@ fn watch(file: &str, start: u64, end: &str, path: &str, fun: &str, workers: usiz
 fn replay(file: &str, start: u64, end: &str, path: &str, fun: &str) -> Result<bool> {
     let p = link(path)?;
     let mut vm = ebo_runtime::program::vm::Prepared::new(&p);
+    #[cfg(not(target_family = "wasm"))]
+    vm.enable_jit();
     let end = db::snapshot(file, end).map_err(err)?.0;
     if start == 0 || start > end {
         return Err("invalid revision interval".into());

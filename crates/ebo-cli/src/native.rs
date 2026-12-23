@@ -2,6 +2,7 @@
 //! registers, or one numeric function that takes its inputs when it runs. The
 //! same functions also run as machine code in this process.
 use crate::app::Result;
+use ebo_modules::KindOfBinding;
 use ebo_runtime::program::{
     native::{
         self, Function, Input, Type, gpu,
@@ -148,6 +149,65 @@ fn compare(
     Ok(
         serde_json::json!({"rows":rows.len(),"sameValue":values,"sameError":errors,"outsideNativeIntegers":outside}),
     )
+}
+
+/// How many functions of the programs in some files and directories compile to
+/// machine code, and what refuses the others.
+pub fn coverage(args: Vec<String>) -> Result<bool> {
+    if args.is_empty() {
+        return Err(crate::USAGE.into());
+    }
+    let mut files = vec![];
+    for arg in &args {
+        sources(Path::new(arg), &mut files)?;
+    }
+    files.sort();
+    let (mut functions, mut as_written, mut typed, mut unlinked) = (0, 0, 0, 0);
+    let mut refused = std::collections::BTreeMap::<String, usize>::new();
+    for file in &files {
+        let Some(Ok(program)) = file.to_str().map(crate::app::link) else {
+            unlinked += 1;
+            continue;
+        };
+        for (name, &id) in &program.module(0).locals {
+            if program.binding(id).kind != KindOfBinding::Function {
+                continue;
+            }
+            functions += 1;
+            match native::lower(&program, name) {
+                Ok(_) => as_written += 1,
+                Err(problem) => {
+                    let message = problem.message;
+                    let reason = if message.contains("annotation") {
+                        "a parameter has no scalar annotation".into()
+                    } else {
+                        message
+                    };
+                    *refused.entry(reason).or_default() += 1;
+                }
+            }
+            typed += usize::from(native::lowers_for_some_types(&program, name));
+        }
+    }
+    let mut refused = refused.into_iter().collect::<Vec<_>>();
+    refused.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    refused.truncate(10);
+    println!(
+        "{}",
+        serde_json::json!({"files":files.len(),"filesNotLinked":unlinked,"functions":functions,"compileAsWritten":as_written,"compileForSomeScalarTypes":typed,"commonestRefusals":refused})
+    );
+    Ok(true)
+}
+
+fn sources(path: &Path, files: &mut Vec<std::path::PathBuf>) -> Result<()> {
+    if path.is_dir() {
+        for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
+            sources(&entry.map_err(|e| e.to_string())?.path(), files)?;
+        }
+    } else if path.extension().is_some_and(|x| x == "ebo") {
+        files.push(path.into());
+    }
+    Ok(())
 }
 
 /// Answer rows of inputs from standard input with machine code. Rows that it

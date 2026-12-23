@@ -164,6 +164,7 @@ fn search<'a>(
     mut after: Hook,
 ) -> Result<Task<'a>, String> {
     let mut vm = Prepared::new(program);
+    vm.enable_jit();
     let name = match device {
         Device::Cpu => "cpu",
         Device::Metal => {

@@ -401,6 +401,16 @@ The first command answers one row per line. The second compares the 512 fixed ro
 
 `ebo inspect vm FILE FUNCTION JSON_ARRAY --jit` lets the virtual machine choose. After 16 calls with the same argument types, a function is compiled for those types. That also covers parameters without an annotation. A function that cannot be compiled keeps running in the virtual machine, and the report gives the reason. When machine code meets a failure, the virtual machine repeats the call and explains it as usual.
 
+`ebo run` and the local services do the same without being asked. A report from `ebo run` lists every type check that passed, so there a function is compiled only if it calls no other function, reads no module definition and has no annotation inside its body. `--reference` keeps the plain evaluator.
+
+To see how much of your code compiles, and what stops the rest:
+
+```sh
+ebo device coverage examples
+```
+
+The report counts functions that compile as written and functions that would compile under some choice of scalar types.
+
 ### Run many rows in one GPU kernel
 
 On a Mac, one Metal kernel can compute a `Float32` function for many rows at once.
