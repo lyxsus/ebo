@@ -393,7 +393,7 @@ Raise the reports from 1 to 4. The base stays the same and the charge grows by t
 ## math/rank Score many candidates the same way
 A search returns thousands of matches. Each one has a relevance, an age, some reports and a saved flag. Can one formula rank them all at once?
 Follow `base` inside the braces. It mixes a clamped match with a freshness that halves after thirty days. `lost` charges an eighth for each report, up to four.
-The result is 0.62772727 in `Float32`, computed here by the virtual machine. On a Mac, `ebo device gpu` runs the same function for every input row in one Metal kernel.
+The result is 0.62772727 in `Float32`, computed here by the virtual machine. Set Mode to GPU rows to run the same function on your GPU for every row of `rank.rows`. In a terminal, `ebo device gpu` does it.
 Raise the reports from 1 to 4. The base stays the same and the charge grows by three eighths.
 > 3, 1, true ~~ 3, 4, true ~~ 0.25272727
 

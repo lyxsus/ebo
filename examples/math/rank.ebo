@@ -1,6 +1,6 @@
 { Bool, Float32, Int, if, max, min } = std::prelude.
 
-# Rank many candidates at once. One Metal kernel computes a row for each, and
+# Rank many candidates at once. One GPU kernel computes a row for each, and
 # the virtual machine computes the same numbers.
 relevance = 0.6.
 freshness = 0.3.

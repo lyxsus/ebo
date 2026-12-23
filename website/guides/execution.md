@@ -388,6 +388,8 @@ The report counts functions that compile as written and functions that would com
 
 ### Run many rows in one GPU kernel
 
+Try it in your browser: open [the ranking example](playground.html#math/rank.ebo) and set Mode to GPU rows.
+
 One GPU kernel can compute a `Float32` function for many rows at once. It uses Metal on macOS and WebGPU on Linux and Windows. `--webgpu` uses WebGPU on a Mac too.
 
 ```sh

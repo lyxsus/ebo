@@ -35,6 +35,30 @@ pub(super) fn word(input: Input) -> u64 {
     }
 }
 
+/// The input buffer of a WebGPU shader: two words for each argument, the low
+/// one first.
+pub fn shader_input(rows: &[Vec<Input>]) -> Vec<u32> {
+    rows.iter()
+        .flatten()
+        .flat_map(|x| {
+            let word = word(*x);
+            [word as u32, (word >> 32) as u32]
+        })
+        .collect()
+}
+
+/// The answers in the output buffer of a WebGPU shader: the result's two words
+/// and a flag for each row.
+pub fn shader_answers(result: Type, output: &[u32]) -> Vec<Option<Input>> {
+    output
+        .chunks_exact(super::wgsl::ANSWER)
+        .map(|row| {
+            let word = u64::from(row[0]) | u64::from(row[1]) << 32;
+            (row[2] == 0).then(|| answer(result, word))
+        })
+        .collect()
+}
+
 /// The value of a kernel's answer word.
 pub(super) fn answer(ty: Type, word: u64) -> Input {
     match ty {

@@ -314,6 +314,7 @@ function playground() {
       'Run starts a new session. Select a checkpoint to replay or branch. Reset or switching examples clears this history.',
     program: 'Evaluate expressions and show the results, including any unmet checks.',
     checked: 'Withhold results if a required check fails.',
+    gpu: 'Run one Float32 function over many rows on your GPU with WebGPU, and compare each answer with the virtual machine. Rows come from a .rows file beside the program, or are generated.',
     types: 'Analyze the source without running it. Some checks need data at runtime.',
     syntax: 'See the parser’s tree without executing the program.',
     dataset: 'Read facts only. Export them as TriG or Ebo data.',
@@ -377,9 +378,9 @@ function playground() {
   }
   function settings() {
     $('#transfer').hidden = current !== demos.skill || mode.value !== 'skill'
-    binding.disabled = !['program', 'checked', 'session'].includes(mode.value)
+    binding.disabled = !['program', 'checked', 'session', 'gpu'].includes(mode.value)
     $('#session').hidden = mode.value !== 'session'
-    host.disabled = binding.disabled || mode.value === 'session'
+    host.disabled = binding.disabled || ['session', 'gpu'].includes(mode.value)
     host.closest('div').hidden = host.disabled
     binding.closest('div').hidden = binding.disabled
     $('#fixture').hidden = ['skill', 'attention'].includes(mode.value)
@@ -391,7 +392,9 @@ function playground() {
     $('#binding-note').textContent =
       mode.value === 'session'
         ? 'Enter the binding to resume, such as answer.'
-        : 'Evaluate one named definition or leave blank to run the whole program.'
+        : mode.value === 'gpu'
+          ? 'Name the function to run, or leave blank for the last one that a GPU can run.'
+          : 'Evaluate one named definition or leave blank to run the whole program.'
     updateStage()
     edited()
   }

@@ -1,4 +1,5 @@
 mod decoder;
+mod gpu;
 mod skill;
 use serde_json::{Value, json};
 use std::io::{self, Read};
@@ -61,6 +62,7 @@ fn run(input: &str) -> Result<Value, String> {
     match args["mode"].as_str() {
         Some("standard") => return standard_library(),
         Some("session" | "program" | "checked" | "types") => return program(&args, source),
+        Some("gpu") => return gpu::run(&args, source),
         Some("skill") => return skill::run(source),
         Some("attention") => {
             let pool: ebo_runtime::neural::attention::Pool =

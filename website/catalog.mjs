@@ -7,7 +7,7 @@ const read = (p) => readFileSync(p, 'utf8')
 const root = '../examples/'
 export const files = Object.fromEntries(
   readdirSync(root, { recursive: true })
-    .filter((k) => /\.(ebo|ttl)$|^(neural\/(scorer|pool)|ui\/ranker)\.json$/.test(k))
+    .filter((k) => /\.(ebo|ttl|rows)$|^(neural\/(scorer|pool)|ui\/ranker)\.json$/.test(k))
     .sort()
     .map((k) => [k, read(root + k)]),
 )

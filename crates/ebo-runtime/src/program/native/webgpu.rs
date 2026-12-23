@@ -1,6 +1,10 @@
 //! Run a compiled function over many rows with WebGPU, which reaches the GPUs
 //! of macOS, Linux and Windows. A browser runs the same shader itself.
-use super::{Function, Input, Type, gpu::Answers, wgsl};
+use super::{
+    Function, Input, Type,
+    gpu::{Answers, shader_answers, shader_input},
+    wgsl,
+};
 use wgpu::util::DeviceExt;
 
 /// Rows in one launch. Larger inputs run as several, so that no launch holds
@@ -97,13 +101,8 @@ impl Kernel {
 
     fn launch(&self, rows: &[Vec<Input>], values: &mut Vec<Option<Input>>) -> Result<(), String> {
         let device = &self.device;
-        let words = rows
-            .iter()
-            .flatten()
-            .flat_map(|x| {
-                let word = super::gpu::word(*x);
-                [word as u32, (word >> 32) as u32]
-            })
+        let words = shader_input(rows)
+            .into_iter()
             .flat_map(u32::to_le_bytes)
             .collect::<Vec<_>>();
         let size = (rows.len() * wgsl::ANSWER * 4) as u64;
@@ -168,12 +167,11 @@ impl Kernel {
             .slice(..)
             .get_mapped_range()
             .map_err(|e| format!("WebGPU readback failed: {e}"))?;
-        values.extend(bytes.chunks_exact(wgsl::ANSWER * 4).map(|row| {
-            let word = |i: usize| u32::from_le_bytes(row[4 * i..4 * i + 4].try_into().unwrap());
-            (word(2) == 0).then(|| {
-                super::gpu::answer(self.result, u64::from(word(0)) | u64::from(word(1)) << 32)
-            })
-        }));
+        let output = bytes
+            .chunks_exact(4)
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .collect::<Vec<_>>();
+        values.extend(shader_answers(self.result, &output));
         Ok(())
     }
 }
