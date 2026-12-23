@@ -14,6 +14,7 @@ mod db;
 mod discover;
 mod effects;
 mod exchange;
+mod executable;
 mod flow;
 mod generate;
 mod host;
@@ -104,6 +105,9 @@ fn budgets(args: &mut Vec<String>) -> Result<(), String> {
 fn run() -> Result<bool, String> {
     let mut args: Vec<_> = env::args().skip(1).collect();
     budgets(&mut args)?;
+    if let Some(program) = executable::embedded()? {
+        return executable::serve(&program, args);
+    }
     match commands::parse(args)? {
         Request::Help(text) => write_stdout(&text),
         Request::Run(command, args) => {

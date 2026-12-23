@@ -188,6 +188,8 @@ ebo package invoke arithmetic.json double '[21]'
 
 This produces a versioned source bundle for the Ebo runtime. It includes the linked Ebo sources below the entry directory and their import edges. The output must be a new file. Invocation uses only the bundled resolver. Binary weights and external RDF resources are excluded. Source code remains readable, including private helpers. Review it before distribution. Only run trusted bundles.
 
+Add `--executable` to get [one file that also holds the runtime](execution.html#ship-a-program-as-one-file).
+
 ## Check finite integer properties
 
 Run `ebo test integration/general/properties.ebo`. Each `property_` function receives integers from −32 through 32 in order of increasing absolute value, positive first on ties. The first failure prints the counterexample. A pass covers only those 65 inputs. Enter `:types` in the REPL to examine inferred types, outstanding obligations and host requirements without evaluating the bindings.

@@ -154,6 +154,32 @@ impl Function {
     }
 }
 
+/// The machine type written for each parameter of a function of the entry
+/// module, where it has one.
+pub fn written_types(program: &Program, name: &str) -> Option<Vec<(String, Option<Type>)>> {
+    let id = *program.module(0).locals.get(name)?;
+    let b = program.binding(id);
+    if b.kind != KindOfBinding::Function {
+        return None;
+    }
+    let parameters = b
+        .statement
+        .children()
+        .find(|n| n.kind() == Kind::Parameters)?;
+    Some(
+        parameters
+            .children()
+            .map(|p| {
+                let ty = p
+                    .first_child()
+                    .and_then(|a| a.first_child())
+                    .and_then(|t| program.native(b.owner, &t).as_deref().and_then(Type::named));
+                (p.first_token().unwrap().text().to_owned(), ty)
+            })
+            .collect(),
+    )
+}
+
 /// What the virtual machine answers, as the compiled program prints it.
 pub fn reference(
     vm: &mut Prepared<'_>,

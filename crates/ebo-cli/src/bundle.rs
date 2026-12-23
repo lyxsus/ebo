@@ -5,7 +5,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-pub(super) fn build(path: &str, out: &str, release: bool) -> Result<bool> {
+/// The entry program and every source that it imports.
+pub(crate) fn collect(path: &str) -> Result<Bundle> {
     let (host, entry) =
         crate::host::Host::open(path, &fs::read_to_string(path).map_err(err)?, false)?;
     let base = Path::new(&entry.location)
@@ -49,6 +50,10 @@ pub(super) fn build(path: &str, out: &str, release: bool) -> Result<bool> {
         Ok(s)
     })
     .map_err(err)?;
+    Ok(b)
+}
+pub(super) fn build(path: &str, out: &str, release: bool) -> Result<bool> {
+    let b = collect(path)?;
     let linked = b.link()?;
     let output = Path::new(out);
     let mut tmp = tempfile::NamedTempFile::new_in(
@@ -81,6 +86,9 @@ pub(super) fn build(path: &str, out: &str, release: bool) -> Result<bool> {
 pub fn run(args: Vec<String>, build_mode: bool) -> Result<bool> {
     match args.as_slice() {
         [path, out] if build_mode => build(path, out, false),
+        [path, out, flag] if build_mode && flag == "--executable" => {
+            crate::executable::build(path, out)
+        }
         [path, f, json] if !build_mode => {
             let p = load(fs::File::open(path).map_err(err)?)?;
             println!("{}", call(&p, f, serde_json::from_str(json).map_err(err)?)?);

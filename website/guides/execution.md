@@ -401,6 +401,16 @@ The first command answers one row per line. The second compares the 512 fixed ro
 
 `ebo inspect vm FILE FUNCTION JSON_ARRAY --jit` lets the virtual machine choose. After 16 calls with the same argument types, a function is compiled for those types. That also covers parameters without an annotation. A function that cannot be compiled keeps running in the virtual machine, and the report gives the reason. When machine code meets a failure, the virtual machine repeats the call and explains it as usual.
 
+### Ship a program as one file
+
+```sh
+ebo package build examples/math/score.ebo ./score-app --executable
+./score-app score '[0.8,3,1,true]'
+./score-app score - --report
+```
+
+The file is a copy of the Ebo executable with the program and the sources it imports appended. It needs no installed Ebo, no sources and no compiler, so it can move to another machine of the same platform. It runs the virtual machine and switches hot numeric functions to machine code. The program gets no files, graphs or network. Binary and RDF resources cannot be packaged yet. With `-` it reads one JSON array of arguments per line and `--report` then says what was compiled. A JSON number for a parameter written as `Float64` becomes that type.
+
 ## Reusing accelerator sessions
 
 Run `ebo device compute integration/general/dispatch.ebo totals - xla-cpu < integration/general/products.jsonl`. A dash accepts one argument array per line and flushes one response per call. The process retains the linked program, compiled blocks and selected Metal or XLA worker across calls. Replace the target with `metal`, `cuda` or `tpu` on a host with that backend. Ebo verifies every product and resets per-call counters. Device failure stops the stream. Input lines are limited to 1 MiB. EOF releases the session.

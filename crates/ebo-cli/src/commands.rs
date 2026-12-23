@@ -279,8 +279,8 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "package build",
-        "FILE OUTPUT",
-        "Bundle a program and its sources",
+        "FILE OUTPUT [--executable]",
+        "Bundle a program and its sources, alone or with the runtime",
     ),
     cmd(
         "package invoke",

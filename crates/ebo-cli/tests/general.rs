@@ -1003,6 +1003,61 @@ fn hot_functions_run_as_machine_code() {
     assert!(hybrid.contains(r#""compiled":["cube(Int)"]"#) && hybrid.contains("59319"));
 }
 
+#[test]
+fn program_packaged_as_one_executable() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app");
+    let args = [
+        "package",
+        "build",
+        "examples/math/score.ebo",
+        path.to_str().unwrap(),
+        "--executable",
+    ];
+    run(&args, true);
+    assert!(run(&args, false).contains("File exists"));
+    // It runs away from the checkout, without the sources.
+    let start = |args: &[&str]| {
+        Command::new(&path)
+            .current_dir(dir.path())
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let one = |args: &[&str]| start(args).wait_with_output().unwrap();
+    assert_eq!(
+        one(&["score", "[0.8,3,1,true]"]).stdout,
+        b"0.6264512254107879\n"
+    );
+    assert!(
+        String::from_utf8(one(&[]).stdout)
+            .unwrap()
+            .contains("score(match, days")
+    );
+    assert!(!one(&["missing", "[]"]).status.success());
+
+    let mut child = start(&["score", "-", "--report"]);
+    let mut input = child.stdin.take().unwrap();
+    for _ in 0..40 {
+        writeln!(input, "[0.8,3,1,true]").unwrap();
+    }
+    writeln!(input, "[1]").unwrap();
+    drop(input);
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines = text.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 41);
+    assert!(lines[..40].iter().all(|l| *l == "0.6264512254107879"));
+    assert!(lines[40].contains("takes 4 arguments"));
+    let report = String::from_utf8(out.stderr).unwrap();
+    assert!(report.contains(r#""nativeCalls":25"#), "{report}");
+}
+
 /// Publishing compares values and failures with the virtual machine, so each
 /// receipt here also states that both agree on every row.
 #[test]
