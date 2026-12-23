@@ -1,6 +1,6 @@
 ---
 title: Introducing Ebo
-date: 2026-12-24
+date: 2026-12-23
 summary: One small language for facts, logic, programs and neural networks. A tour of the ideas behind it, with programs you can run on the page.
 ---
 
