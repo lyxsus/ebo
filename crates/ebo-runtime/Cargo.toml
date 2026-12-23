@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 quick-xml = "0.42"
 rayon = "1.12"
+rpds = "1.2"
 ebo-skill.workspace = true
 ebo-binary.workspace = true
 ebo-code.workspace = true

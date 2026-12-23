@@ -1,6 +1,7 @@
 //! Shared storage for lists, tuples, records and local names. Copying a value
 //! copies one pointer. The first change to a shared one copies its elements.
 use super::{Instance, Value};
+use crate::Ground;
 use std::{
     cell::{Cell, RefCell, UnsafeCell},
     collections::BTreeMap,
@@ -327,6 +328,53 @@ impl Locals {
     }
 }
 
+/// A sorted map. Versions share every part of the tree that did not change.
+#[derive(Clone)]
+pub struct Map {
+    tree: rpds::RedBlackTreeMap<Ground, (Value, Value)>,
+    /// No value in it reaches a block instance.
+    plain: Cell<bool>,
+}
+
+impl Default for Map {
+    fn default() -> Self {
+        Self {
+            tree: Default::default(),
+            plain: Cell::new(true),
+        }
+    }
+}
+
+impl Map {
+    pub fn len(&self) -> usize {
+        self.tree.size()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (&Ground, &(Value, Value))> {
+        self.tree.iter()
+    }
+    /// The original keys and the values, in key order.
+    pub fn values(&self) -> impl Iterator<Item = &(Value, Value)> {
+        self.tree.values()
+    }
+    pub(super) fn get(&self, key: &Ground) -> Option<&(Value, Value)> {
+        self.tree.get(key)
+    }
+    pub(super) fn with(&self, key: Ground, original: &Value, value: &Value) -> Self {
+        let mut found = Vec::new();
+        let plain = self.plain.get() && value.reach(&mut found).is_some() && found.is_empty();
+        Self {
+            tree: self.tree.insert(key, (original.clone(), value.clone())),
+            plain: Cell::new(plain),
+        }
+    }
+    pub(super) fn without(&self, key: &Ground) -> Self {
+        Self {
+            tree: self.tree.remove(key),
+            plain: self.plain.clone(),
+        }
+    }
+}
+
 /// Block instances that a value can still reach. `None` when it holds
 /// something this walk does not know, so the caller must keep everything.
 pub(super) type Reach = Option<()>;
@@ -374,11 +422,7 @@ impl Value {
                 }
             }
             Self::Record(r) => all(r.values(), &r.0.plain, out)?,
-            Self::Map(m) => {
-                for (_, v) in m.values() {
-                    v.reach(out)?;
-                }
-            }
+            Self::Map(m) => all(m.values().map(|(_, v)| v), &m.plain, out)?,
             Self::Gradient(v) | Self::Jacobian(v) | Self::Projection(v, _) => v.reach(out)?,
             Self::Single { value, .. } => value.reach(out)?,
             Self::Calculation { subject, .. } => subject.reach(out)?,

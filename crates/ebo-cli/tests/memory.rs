@@ -129,3 +129,32 @@ fn loops_and_lists_grow_past_their_old_limits() {
         serde_json::json!([70000, 69999, [69999, 0], 150000])
     );
 }
+
+#[test]
+fn a_map_grows_one_key_at_a_time_and_keeps_earlier_versions() {
+    let dir = tempdir().unwrap();
+    let source = "
+        ...std::prelude.
+        ...std::collections.
+        fill(m, i) = put(m, i, i * 2).
+        small = iterate(emptyMap(), 3, fill).
+        large = iterate(small, 40000, fill).
+        changed = put(small, 1, 9).
+        less = drop(small, 1).
+        size = count(entries(large)).
+        versions = [entries(small), entries(changed), entries(less)].
+    ";
+    let file = put(dir.path(), "map.ebo", source);
+    let run = |name| report(dir.path(), &file, &["run", "--json", "--select", name]);
+    let shown = run("versions")["values"]["versions"].clone();
+    let pairs = |m: &serde_json::Value| {
+        let entries = m.as_array().unwrap().iter();
+        entries
+            .map(|e| [e["key"].as_i64().unwrap(), e["value"].as_i64().unwrap()])
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run("size")["values"]["size"], 40000);
+    assert_eq!(pairs(&shown[0]), [[0, 0], [1, 2], [2, 4]]);
+    assert_eq!(pairs(&shown[1]), [[0, 0], [1, 9], [2, 4]]);
+    assert_eq!(pairs(&shown[2]), [[0, 0], [2, 4]]);
+}

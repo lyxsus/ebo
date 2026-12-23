@@ -31,7 +31,7 @@ mod values;
 pub mod vm;
 pub(crate) use calls::builtin_signature;
 pub use checks::{CHECKS_PER_SITE, Omitted};
-pub use values::{Fields, Items};
+pub use values::{Fields, Items, Map};
 mod expr;
 mod facets;
 pub mod features;
@@ -159,7 +159,7 @@ pub enum Value {
     Bool(bool),
     List(Items),
     Tuple(Items),
-    Map(Rc<BTreeMap<Ground, (Value, Value)>>),
+    Map(values::Map),
     Record(Fields),
     Native(ebo_modules::standard::Native),
     ResourceRoot(Instance, String),

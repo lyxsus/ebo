@@ -79,9 +79,9 @@ One Linux machine with 4 Intel Xeon cores at 2.3 GHz, 15 GB of memory and no GPU
 | Commit 100,000 triples to a new database | 1.3 s | 117 MB |
 | Replace one triple in that database | under 0.01 s | under 30 MB |
 | Build a million pairs from 1,000 readers and 1,000 books | 0.5 s | 95 MB |
-| Put 4,096 keys in a persistent map, one by one | 0.5 s | under 30 MB |
+| Put 4,096 keys in a persistent map, one by one | 0.03 s | under 30 MB |
 
-Your machine will give other numbers, so compare the ratios. Matching is quick here because Ebo stores each name once and builds the evidence for a row only when you ask for it. A type on a function inside a hot loop is checked at every call. Put it on the function that starts the loop instead. Each `put` copies the map, so thousands of small updates add up.
+Your machine will give other numbers, so compare the ratios. Matching is quick here because Ebo stores each name once and builds the evidence for a row only when you ask for it. A type on a function inside a hot loop is checked at every call. Put it on the function that starts the loop instead. A map made with `put` or `drop` shares every unchanged part with the one it came from.
 
 Use a release build for real work. `cargo build --release --locked` puts it in `target/release`. For models, see the [decoder benchmark](decoder-benchmark.html) on an Apple M2 Pro.
 
