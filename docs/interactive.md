@@ -58,7 +58,7 @@ is a separate host operation.
 
 ## Follow a live policy
 
-The [M11 walkthrough](live.md) uses `cards(watchedPolicy, q)` and
+The [M11 walkthrough](live.md) uses `cards(watchedPolicy, ::q)` and
 `rankCards(cards, watchedFeatures, [graphs, logic])`. The policy and
 feature watches must refer to the same tracked view. The host can supply
 `--live-ranker` to bind the current eligible subset of the original model
@@ -79,9 +79,9 @@ $bin app ui replay --html examples/ui/assignment.ebo history --model examples/ui
 class membership, authorship and employer conflicts.
 
 ```text
-allowed = policy::eligible(q, 2).
+allowed = policy::eligible(::q, 2).
 features = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
-shortlist(s) = rankCards(cards(s, allowed, q), features, [graphs, logic]).
+shortlist(s) = rankCards(cards(s, allowed, ::q), features, [::graphs, ::logic]).
 viewNow = shortlist(ctx).
 trial = remove(ctx, graph { b2 topic logic. }).
 viewNext = shortlist(trial).

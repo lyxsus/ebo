@@ -12,7 +12,7 @@ bo: <https://example.org/people/Researcher> { employer org::lab }.
 features = vec([3, 4]).
 score = math::norm(features).
 calculate(math, x, y) = math::add(x, y).
-inverseOf(A) = std::math::linear::inverse(A).
+inverseOf(A) = std::tensor::inverse(A).
 sum = calculate(math, 2, 3).
 # Expect score and sum 5.
 # The local parameter math shadows the outer binding only inside calculate.

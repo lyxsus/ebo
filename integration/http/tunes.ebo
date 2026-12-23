@@ -3,9 +3,9 @@
 ...std::text.
 ...std::collections.
 ...std::nn.
+...std::tensor.
 ...std::rdf::prelude.
-{ random, shuffle } = std::random.
-stream = std::random::split.
+{ random, shuffle, substream } = std::random.
 :: = <urn:songbook:>.
 
 songbook = graph {
@@ -33,7 +33,10 @@ raise(note, steps) = if(note == rest, rest, if(note + steps < 12, note + steps, 
 fit(notes, size) = take(concat(notes, [rest for i in arange(size)]), size).
 
 # Each note is twelve numbers with a one at its pitch. A rest is all zeros.
-sound = tensor("Float32", [[if(note == row, 1, 0) for note in octave] for row in arange(13)]).
+sound = tensor(
+    "Float32",
+    [[if(note == row, 1, 0) for note in octave] for row in arange(13)]
+).
 joined(parts) = {
     more(all, i) = concat(all, parts[i + 1]).
     iterate(parts[0], count(parts) - 1, more)
@@ -50,20 +53,32 @@ pub open(blocks) = {
     ].
     scale = concat(octave, octave).
     invented(block) = {
-        seed = stream(random(7), block).
-        gather(sound, [note for tune in arange(500) for note in shuffle(stream(seed, tune), scale)])
+        seed = substream(random(7), block).
+        gather(
+            sound,
+            [
+                note for tune in arange(500) for note in shuffle(substream(seed, tune), scale)
+            ]
+        )
     }.
     real = gather(sound, [note for song in known for note in fit(song::notes, 24)]).
     size = count(known) + 500 * blocks.
-    beats = reshape(joined(concat([real], map(invented, arange(blocks)))), [size, 24, 12]).
-    places = joined([reshape(slice(beats, 1, start, start + 12), [size, 144]) for start in arange(13)]).
+    beats = reshape(
+        joined(concat([real], map(invented, arange(blocks)))),
+        [size, 24, 12]
+    ).
+    places = joined(
+        [
+            reshape(slice(beats, 1, start, start + 12), [size, 144]) for start in arange(13)
+        ]
+    ).
     (titles: map(song => song::title, known), size: size, places: places)
 }.
 pub library() = open(8).
 pub shelf() = open(1).
 
 # Ten to twelve notes. The path never becomes Ebo source.
-pub valid(path: String) = std::regex::matchesRegex(
+pub valid(path: String) = std::text::matchesRegex(
     path,
     "^([CDEFGAB]|[DEGAB]b)(-([CDEFGAB]|[DEGAB]b)){9,11}$"
 ).
@@ -87,10 +102,12 @@ pub answer(book, path: String) = {
         split(require(valid(path), path, message: "expected notes"), "-")
     ).
     tries = [
-        (key: key, notes: fit([raise(note, key) for note in reading], 12))
-        for reading in readings(heard) for key in octave
+        (key: key, notes: fit([raise(note, key) for note in reading], 12)) for reading in readings(heard) for key in octave
     ].
-    sung = reshape(gather(sound, [note for t in tries for note in t::notes]), [count(tries), 144]).
+    sung = reshape(
+        gather(sound, [note for t in tries for note in t::notes]),
+        [count(tries), 144]
+    ).
 
     # GPU: count the agreeing notes for every try at every place in the library.
     agree = sung @ transpose(book::places, 0, 1).
@@ -103,7 +120,11 @@ pub answer(book, path: String) = {
     start = count([s for s in arange(13) if s * book::size <= place]) - 1.
     tune = place - start * book::size.
     (
-        tune: if(tune < count(book::titles), book::titles[tune], concat("Made-up tune ", std::json::toJson(tune))),
+        tune: if(
+            tune < count(book::titles),
+            book::titles[tune],
+            concat("Made-up tune ", std::json::toJson(tune))
+        ),
         matched: whole(agree[row][place]),
         notes: count(heard),
         semitones: raise(0, 12 - tries[row]::key),
@@ -114,7 +135,11 @@ pub answer(book, path: String) = {
 books = shelf().
 found(path) = answer(books, path).
 pub test_exact() = found("E-E-F-G-G-F-E-D-C-C-D-E") == (
-    tune: "Ode to Joy", matched: 12, notes: 12, semitones: 0, compared: 1989000
+    tune: "Ode to Joy",
+    matched: 12,
+    notes: 12,
+    semitones: 0,
+    compared: 1989000
 ).
 pub test_other_key() = found("A-A-Bb-C-C-Bb-A-G-F-F")::semitones == 5.
 pub test_wrong_note() = found("C-C-G-G-A-Bb-G-F-F-E")::tune == "Twinkle, Twinkle, Little Star".

@@ -26,7 +26,7 @@ use crate::{
 };
 use ebo_core::{Ground, Iri, Port};
 use ebo_kernel::{Atom, MAX_STEPS, Rule, Term, Theory};
-use oxrdf::Triple;
+use oxrdf::{Triple, TripleRef};
 use serde_json::{Value as Json, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -268,13 +268,13 @@ impl Derivation {
             .map(|f| self.symbols.decode(f))
     }
     /// Find a triple among the facts of this closure.
-    pub(crate) fn justify(self: &Rc<Self>, t: &Triple) -> Option<Justification> {
-        let (oxrdf::NamedOrBlankNode::NamedNode(s), oxrdf::Term::NamedNode(o)) =
-            (&t.subject, &t.object)
+    pub(crate) fn justify(self: &Rc<Self>, t: TripleRef) -> Option<Justification> {
+        let (oxrdf::NamedOrBlankNodeRef::NamedNode(s), oxrdf::TermRef::NamedNode(o)) =
+            (t.subject, t.object)
         else {
             return None;
         };
-        let id = self.position([s, &t.predicate, o].map(|n| Iri::new(n.clone())))?;
+        let id = self.position([s, t.predicate, o].map(|n| Iri::new(n.into_owned())))?;
         Some(Justification {
             run: self.clone(),
             id,

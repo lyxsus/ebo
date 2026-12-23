@@ -8,7 +8,10 @@ use crate::{
 use ebo_modules::Result;
 use ebo_syntax::{Kind, Node};
 use oxrdf::GraphName;
-use std::{collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 impl Engine<'_> {
     pub(super) fn query(
@@ -374,6 +377,9 @@ impl Engine<'_> {
                     .evaluate(&pattern)
                     .map_err(|f| self.fault(env, node, f))?;
                 self.check_output(env, node, &rows)?;
+                if rows.keys.is_empty() {
+                    self.explain_empty(env, node, &view, &pattern)
+                }
                 Ok(Value::Rows(Rc::new(rows)))
             }
             "project" => {
@@ -889,6 +895,7 @@ fn select_rows(
         return Err("too many SELECT bindings".into());
     }
     let mut rows = Rows::new(plan.columns.clone());
+    let mut keys = BTreeMap::new();
     for binding in bindings {
         if binding.as_object().map(|m| m.len()) != Some(names.len()) {
             return Err("expected fully bound SELECT row".into());
@@ -903,23 +910,16 @@ fn select_rows(
                 .map_err(|e| e.to_string())?;
             key.push(Ground::Iri(Arc::new(iri)));
         }
-        let step = Step::Body {
-            site: plan.label.clone(),
-            snapshot: endpoint.into(),
-            terms: plan
-                .columns
-                .iter()
-                .cloned()
-                .zip(key.iter().cloned())
-                .collect(),
-            paths: vec![],
-            derivations: vec![],
-            checks: vec![],
-            unproven: vec![],
-        };
-        rows.keys
-            .entry(key)
-            .or_insert_with(|| vec![vec![Rc::new(step)]]);
+        let terms = plan.columns.iter().cloned().zip(key.iter().cloned());
+        let step = Step::given(
+            plan.label.clone(),
+            endpoint.into(),
+            terms.collect(),
+            vec![],
+            vec![],
+        );
+        keys.entry(key).or_insert_with(|| vec![vec![step]]);
     }
+    rows.keys = keys.into();
     Ok(rows)
 }

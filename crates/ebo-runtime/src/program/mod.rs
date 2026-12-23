@@ -21,7 +21,9 @@ mod cards;
 mod checks;
 mod collections;
 mod computation;
+mod dense;
 mod discovery;
+mod fuse;
 mod linalg;
 mod scopes;
 mod scoring;
@@ -48,6 +50,7 @@ pub use portable::{decode, encode};
 pub mod traversal;
 pub use neural::TrainingCheck;
 pub use numeric::{Dual, Unary};
+mod empty;
 mod queries;
 #[cfg(test)]
 mod registry_tests;
@@ -337,6 +340,9 @@ pub struct Report {
     pub omitted: Vec<Omitted>,
     pub values: Vec<(String, Value)>,
     pub observations: Vec<Value>,
+    /// Likely mistakes that leave the result valid, such as a property that
+    /// occurs in an empty query and nowhere in its graph.
+    pub warnings: Vec<Problem>,
 }
 
 #[derive(Copy, Clone, Default, PartialEq, Eq)]
@@ -425,6 +431,7 @@ pub struct Engine<'p> {
     kernels: ad::Kernels,
     kv: Option<KvCache>,
     fold_trace: Option<Vec<ebo_binary::Tensor>>,
+    warnings: Vec<Problem>,
     observations: Option<session::Journal<'p>>,
     graph_inputs: HashMap<String, String>,
     graph_scope: usize,
@@ -473,6 +480,7 @@ impl<'p> Engine<'p> {
             kernels: ad::Kernels::default(),
             kv: None,
             fold_trace: None,
+            warnings: vec![],
             observations: None,
             graph_inputs: HashMap::new(),
             graph_scope: 0,
@@ -627,10 +635,12 @@ impl<'p> Engine<'p> {
             omitted: Vec::new(),
             values: Vec::new(),
             observations: Vec::new(),
+            warnings: Vec::new(),
         };
         if let Some(name) = select {
             report.values.push((name.into(), self.select(name)?));
             self.evidence.describe(&mut report);
+            report.warnings = std::mem::take(&mut self.warnings);
             return Ok(report);
         }
         let env = Env::default();
@@ -661,6 +671,7 @@ impl<'p> Engine<'p> {
             });
         }
         self.evidence.describe(&mut report);
+        report.warnings = std::mem::take(&mut self.warnings);
         Ok(report)
     }
 

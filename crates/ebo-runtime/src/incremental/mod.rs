@@ -8,7 +8,6 @@ mod proof;
 use crate::algebra::{
     Reason, indices,
     revision::{digest, refusal},
-    select,
 };
 use crate::{
     Ground,
@@ -99,6 +98,7 @@ enum State {
     Policy(Policy),
     Reference {
         rows: Rows,
+        keys: BTreeSet<Key>,
         counts: BTreeMap<Key, usize>,
     },
 }
@@ -115,7 +115,8 @@ pub struct Watch {
 fn counts(rows: &Rows, by: &[usize]) -> BTreeMap<Key, usize> {
     let mut out = BTreeMap::new();
     for key in rows.keys.keys() {
-        *out.entry(select(key, by)).or_default() += 1;
+        *out.entry(by.iter().map(|&i| key[i].clone()).collect())
+            .or_default() += 1;
     }
     out
 }
@@ -138,11 +139,14 @@ impl Watch {
             }
             Mode::Reference => {
                 let rows = view.evaluate(&plan)?;
-                changes.added.extend(rows.keys.keys().cloned());
+                changes
+                    .added
+                    .extend(rows.keys.keys().map(|key| key.to_vec()));
                 changes.reason_changed.extend(rows.rejected.keys().cloned());
                 changes.inserted_witnesses = rows.witness_count();
                 State::Reference {
                     counts: counts(&rows, &group),
+                    keys: rows.keys.keys().map(|key| key.to_vec()).collect(),
                     rows,
                 }
             }
@@ -178,6 +182,7 @@ impl Watch {
                 compare_reference(old, &rows, &mut changes);
                 State::Reference {
                     counts: counts(&rows, &self.group),
+                    keys: rows.keys.keys().map(|key| key.to_vec()).collect(),
                     rows,
                 }
             }
@@ -249,7 +254,7 @@ impl Watch {
         match &self.state {
             State::Positive(p) => Box::new(p.index.keys.keys()),
             State::Policy(p) => Box::new(p.keys()),
-            State::Reference { rows, .. } => Box::new(rows.keys.keys()),
+            State::Reference { keys, .. } => Box::new(keys.iter()),
         }
     }
     pub fn witness_count(&self) -> usize {
@@ -326,7 +331,10 @@ impl Watch {
         let actual = self.rows();
         if self.counts() != &counts(&expected, &self.group)
             || self.witness_count() != expected.witness_count()
-            || !self.keys().eq(expected.keys.keys())
+            || !self
+                .keys()
+                .cloned()
+                .eq(expected.keys.keys().map(|key| key.to_vec()))
             || actual.columns != expected.columns
             || actual.predicates != expected.predicates
             || actual.unproven() != expected.unproven()
@@ -334,7 +342,8 @@ impl Watch {
             || actual
                 .keys
                 .iter()
-                .any(|(k, p)| expected.keys.get(k).is_none_or(|e| digest(p) != digest(e)))
+                .zip(&expected.keys)
+                .any(|((_, a), (_, b))| digest(a.iter()) != digest(b.iter()))
         {
             return Err(err(
                 "maintained keys, counts or proofs differ from clean evaluation",
@@ -358,20 +367,22 @@ impl Watch {
 
 fn compare_reference(before: &Rows, after: &Rows, delta: &mut Changes) {
     for (key, old) in &before.keys {
-        if let Some(new) = after.keys.get(key) {
-            if digest(new) != digest(old) {
-                delta.evidence.insert(key.clone());
+        let key = key.to_vec();
+        if let Some(new) = after.keys.get(&key) {
+            if digest(new.iter()) != digest(old.iter()) {
+                delta.evidence.insert(key);
             }
             delta.inserted_witnesses += new.len().saturating_sub(old.len());
             delta.deleted_witnesses += old.len().saturating_sub(new.len());
         } else {
-            delta.removed.insert(key.clone());
+            delta.removed.insert(key);
             delta.deleted_witnesses += old.len();
         }
     }
     for (key, new) in &after.keys {
-        if !before.keys.contains_key(key) {
-            delta.added.insert(key.clone());
+        let key = key.to_vec();
+        if !before.keys.contains_key(&key) {
+            delta.added.insert(key);
             delta.inserted_witnesses += new.len();
         }
     }

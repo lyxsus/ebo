@@ -43,6 +43,8 @@ struct Item {
     parent: Kind,
     breaks: usize,
     expanded: bool,
+    /// The value after this arrow starts on its own line.
+    wrapped: bool,
 }
 
 impl Item {
@@ -128,7 +130,8 @@ fn items(root: &Node) -> (Vec<Item>, &'static str) {
                 expanded = nonempty
                     && (items[i].expanded
                         || width - start > 88
-                        || (kind == RBrace && matches!(parent, Pattern | GraphBody | Block)));
+                        || (kind == RBrace
+                            && matches!(parent, Pattern | GraphBody | Block | Choice)));
                 items[i].expanded = expanded;
                 if expanded && let Some(&(outer, _)) = opens.last() {
                     items[outer].expanded = true;
@@ -142,10 +145,43 @@ fn items(root: &Node) -> (Vec<Item>, &'static str) {
             parent,
             breaks,
             expanded,
+            wrapped: false,
         });
         breaks = 0;
     }
+    wrap_arms(&mut items);
     (items, newline)
+}
+
+// A long arm of a choice puts its value below the condition. A value that
+// already spans several lines stays next to the arrow.
+fn wrap_arms(items: &mut [Item]) {
+    let mut arms: Vec<(usize, Option<usize>)> = Vec::new();
+    for i in 0..items.len() {
+        let kind = items[i].kind();
+        let ends = matches!(kind, RBrace | Semi) && items[i].parent == Choice;
+        if ends && let Some((start, Some(arrow))) = arms.pop() {
+            let arm = start..i;
+            let width: usize = arm
+                .clone()
+                .map(|j| {
+                    let gap = usize::from(j > start && !items[j].attaches_to(&items[j - 1]));
+                    items[j].token.text().chars().count() + gap
+                })
+                .sum();
+            let single = arm
+                .clone()
+                .all(|j| !items[j].expanded && items[j].kind() != Comment);
+            items[arrow].wrapped = single && width > 88;
+        }
+        if items[i].parent == Choice {
+            match kind {
+                LBrace | Semi => arms.push((i + 1, None)),
+                FatArrow => arms.last_mut().unwrap().1 = Some(i),
+                _ => (),
+            }
+        }
+    }
 }
 
 fn layout(root: &Node) -> String {
@@ -176,13 +212,14 @@ fn layout(root: &Node) -> String {
                     || (closing && item.expanded)
                     || (matches!(prev.kind(), LBrace | LBracket | LParen) && prev.expanded)
                     || separator
+                    || prev.wrapped
             };
             if line {
                 out.push_str(newline);
                 if item.breaks > 1 && matches!(prev.kind(), Dot | Comment) && !closing {
                     out.push_str(newline);
                 }
-                for _ in 0..depth {
+                for _ in 0..depth + usize::from(prev.wrapped) {
                     out.push_str("    ");
                 }
             } else if kind == Comment || !item.attaches_to(prev) {

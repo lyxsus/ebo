@@ -2,7 +2,7 @@
 //! position in an ordered result. Evidence is combined before projection.
 use crate::{
     Ground,
-    algebra::{MAX_PROOF_STEPS, Operation, Operator, Plan, Proof, Rows, Step},
+    algebra::{Key, MAX_PROOF_STEPS, Operation, Operator, Plan, Proof, Proofs, Rows, Step},
     types::Type,
     view::View,
 };
@@ -213,17 +213,32 @@ impl Relation {
         let wanted = |x: &Ground| starts.is_none_or(|set| set.contains(x));
         let mut out = Rows::new(vec!["?source".into(), "?target".into()]);
         out.predicates = self.predicates.clone();
+        let mut keys = BTreeMap::<Key, Vec<Proof>>::new();
         match &self.op {
             Op::Edge(p) => {
-                let mut insert = |id: usize, fact: &crate::reason::Fact| -> Result<()> {
+                let names = [("?source", 0), ("?target", 2)];
+                let mut edges = Vec::new();
+                let mut add = |edge| -> Result<()> {
                     charge(budget, 1)?;
-                    let [s, _, o] = &fact.triple;
-                    let trace = view.trace(vec![id]);
-                    let mut checks = Vec::new();
-                    for (name, term, axis) in
-                        [("?source", s, &self.axes[0]), ("?target", o, &self.axes[1])]
-                    {
-                        if let Some(ty) = axis {
+                    edges.push(edge);
+                    Ok(())
+                };
+                if let Some(starts) = starts {
+                    for s in starts {
+                        view.edges(Some(s), p.as_str(), None)
+                            .try_for_each(&mut add)?;
+                    }
+                } else {
+                    view.edges(None, p.as_str(), None).try_for_each(&mut add)?;
+                }
+                let facts = edges.iter().map(|&(id, _)| id as u32).collect();
+                let mut matches = view.facts_as(&self.label, &names, facts);
+                if self.axes.iter().any(Option::is_some) {
+                    for (_, fact) in &edges {
+                        let mut checks = Vec::new();
+                        for ((name, at), axis) in names.into_iter().zip(&self.axes) {
+                            let Some(ty) = axis else { continue };
+                            let term = &fact.triple[at];
                             let check = ty
                                 .check(Some(view), Some(term), "RDF term", name, self.label.clone())
                                 .map_err(|e| e.message)?;
@@ -235,31 +250,17 @@ impl Relation {
                             }
                             checks.push(check);
                         }
+                        matches.check((checks, Vec::new()));
                     }
+                }
+                let matches = Rc::new(matches);
+                for (row, (_, fact)) in (0..).zip(edges) {
+                    let [s, _, o] = fact.triple;
                     let step = Step::Body {
-                        site: self.label.clone(),
-                        snapshot: view.scope(),
-                        terms: [("?source".into(), s.clone()), ("?target".into(), o.clone())]
-                            .into(),
-                        paths: vec![trace.assertions()],
-                        derivations: vec![trace],
-                        checks,
-                        unproven: vec![],
+                        matches: matches.clone(),
+                        row,
                     };
-                    out.keys
-                        .insert(vec![s.clone(), o.clone()], vec![vec![Rc::new(step)]]);
-                    Ok(())
-                };
-                if let Some(starts) = starts {
-                    for s in starts {
-                        for (i, f) in view.edges(Some(s), p.as_str(), None) {
-                            insert(i, f)?
-                        }
-                    }
-                } else {
-                    for (i, f) in view.edges(None, p.as_str(), None) {
-                        insert(i, f)?
-                    }
+                    keys.insert(vec![s.clone(), o.clone()], vec![vec![step]]);
                 }
             }
             Op::Pattern(plan) => {
@@ -267,18 +268,17 @@ impl Relation {
                 if !rows.unproven().is_empty() {
                     return Err("unproven binary pattern contracts".into());
                 }
-                for (terms, proofs) in rows.keys {
+                for (terms, proofs) in &rows.keys {
                     if wanted(&terms[0]) {
-                        charge(budget, crate::algebra::steps(&proofs))?;
-                        out.keys.insert(terms, proofs);
+                        charge(budget, proofs.steps().len())?;
+                        keys.insert(terms.to_vec(), proofs.to_vec());
                     }
                 }
             }
             Op::Reverse(input) => {
-                for (mut key, proofs) in input.rows(view, None, budget)?.keys {
+                for (key, proofs) in &input.rows(view, None, budget)?.keys {
                     if wanted(&key[1]) {
-                        key.swap(0, 1);
-                        out.keys.insert(key, proofs);
+                        keys.insert(vec![key[1].clone(), key[0].clone()], proofs.to_vec());
                     }
                 }
             }
@@ -287,14 +287,11 @@ impl Relation {
                 let mid = left.keys.keys().map(|k| k[1].clone()).collect();
                 let right = b.rows(view, Some(&mid), budget)?;
                 let index = index(&right);
-                for (key, proofs) in left.keys {
+                for (key, proofs) in &left.keys {
                     if let Some(options) = index.get(&key[1]) {
                         for &(last, matches) in options {
-                            let out = out
-                                .keys
-                                .entry(vec![key[0].clone(), last.clone()])
-                                .or_default();
-                            product(&proofs, matches, out, budget)?;
+                            let out = keys.entry(vec![key[0].clone(), last.clone()]).or_default();
+                            product(proofs.iter(), matches, out, budget)?;
                         }
                     }
                 }
@@ -311,20 +308,21 @@ impl Relation {
                     starts,
                     *reflexive,
                     carrier.as_ref(),
-                    &mut out,
+                    &mut keys,
                     budget,
                 )?;
             }
         }
+        out.keys = keys.into();
         Ok(out)
     }
 }
 
-pub(super) type Index<'a> = BTreeMap<&'a Ground, Vec<(&'a Ground, &'a [Proof])>>;
+pub(super) type Index<'a> = BTreeMap<&'a Ground, Vec<(&'a Ground, Proofs<'a, Step>)>>;
 pub(super) fn index(rows: &Rows) -> Index<'_> {
     let mut index = Index::new();
     for (k, proofs) in &rows.keys {
-        index.entry(&k[0]).or_default().push((&k[1], proofs))
+        index.entry(k.at(0)).or_default().push((k.at(1), proofs))
     }
     index
 }
@@ -334,14 +332,14 @@ pub(super) fn charge(budget: &mut usize, n: usize) -> Result<()> {
         .ok_or("relationship proof budget exhausted")?;
     Ok(())
 }
-pub(super) fn product(
-    left: &[Proof],
-    right: &[Proof],
+pub(super) fn product<'a>(
+    left: impl IntoIterator<Item = &'a [Step]>,
+    right: Proofs<Step>,
     out: &mut Vec<Proof>,
     budget: &mut usize,
 ) -> Result<()> {
     for a in left {
-        for b in right {
+        for b in right.iter() {
             charge(budget, a.len() + b.len())?;
             out.push(a.iter().chain(b).cloned().collect())
         }

@@ -248,7 +248,7 @@ Several screens need different views of the same papers. How do you share the de
 Read `evidence` as a join of four small questions. Shared reviewer, work and topic names connect them. `works` then keeps only the reviewer and work. The request itself arrives through the parameter `p`.
 At first only `authored` and `tags` print as pattern values. The other definitions are functions waiting for a request. Defining this library alone performs no file read.
 Add a call that loads the review file and applies `works(q)` with subclass inference. The same definitions now produce seven rows backed by nine witnesses.
-> works(p) = project(evidence(p), ?r, ?w). ~~ works(p) = project(evidence(p), ?r, ?w).\nmatch(snapshot(load("../review.ttl"), infer: subclass), works(q)). ~~ 7 rows · 9 witnesses
+> works(p) = project(evidence(p), ?r, ?w). ~~ works(p) = project(evidence(p), ?r, ?w).\nmatch(snapshot(load("../review.ttl"), infer: subclass), works(::q)). ~~ 7 rows · 9 witnesses
 
 ## queries/live Keep an explanation current
 A paper loses one matching topic, then its last matching topic, then gets both back. When should a screen remove the row?
@@ -269,14 +269,14 @@ The file points at a remote eligibility policy. What should a browser do if it c
 The parser can read an import declaration without accessing the network. Before evaluation the linker must find the requested module in the files supplied by the host. The example URL deliberately has no matching project file.
 Expect a linking error giving the missing address. An empty shortlist would falsely suggest the policy ran and ruled everyone out.
 Replace the address with the bundled shortlist module and declare author and employer complete for its exclusions. The local policy can now return Bo and Eli.
-> <https://example.invalid/review/policy.ebo>.\nctx = snapshot(load("../review.ttl"), infer: subclass). ~~ "./shortlist.ebo".\nctx = snapshot(load("../review.ttl"), infer: subclass, complete: [author, employer]). ~~ 2 rows
+> <https://example.invalid/review/policy.ebo>.\nctx = snapshot(load("../review.ttl"), infer: subclass). ~~ "./shortlist.ebo".\nctx = snapshot(load("../review.ttl"), infer: subclass, complete: [::author, ::employer]). ~~ 2 rows
 
 ## queries/shortlist Pick reviewers without conflicts
 Who opted in, has at least two relevant papers, and is neither an author nor a colleague of one? All three tests affect the answer.
 `distinct: ?w` counts works. Two topics on one work still count once. The subtractions remove colleagues and authors. The snapshot explicitly promises complete author and employer information so those exclusions can be checked.
 Bo and Eli qualify. Cy has one work with two topics, so misses the threshold. Di has two works but shares an employer with the author. Compare the two `whyNot` explanations.
 Lower the threshold from two works to one. Cy joins the list. Di still fails the independent conflict check.
-> eligible(q, 2) ~~ eligible(q, 1) ~~ rows · 3 rows
+> eligible(::q, 2) ~~ eligible(::q, 1) ~~ rows · 3 rows
 
 ## queries/what-if Which rows would an edit change?
 Imagine correcting the topics of b1 without touching the original file. Which rows would change, and what would a simple row comparison miss?
@@ -514,7 +514,7 @@ Several paths through a training graph look like good explanations for its label
 The theory knows how types travel up a subclass link and how a type implies membership. The templates allow paths of increasing length. The training graph also contains tempting alias and near links that the theory never declared reliable.
 Find the search summary before reading individual proposals. Here 30 candidates are checked and four proved. `ruleResults` exposes their claims so you can inspect the predicates in a successful path.
 Keep only the shortest template. The search has fewer paths to propose and only the direct type rule can be proved. A missing longer proof can be a limitation of the search space.
-> label, templates) ~~ label, [rule([[?x, ?p, ?a]], [?x, member, ?a])]) ~~ "proved":1
+> label, templates) ~~ label, [rule([[?x, ?p, ?a]], [?x, ::member, ?a])]) ~~ "proved":1
 
 ## ref/train Inspect one learning step
 A model scores four reviewers. How do you tell whether a small adjustment brought those scores closer to four target values?
@@ -703,7 +703,7 @@ If West is unavailable, can East and North still answer a question about Bo? Thi
 Each row describes a site, the facts it can hold, its capacity and two prices. `place` looks for a layout that can survive one failure. `preview` evaluates that layout on a chosen snapshot and set of available sites.
 Both current views accept Bo. Taking West offline changes the modeled cost from 19 to 24. The shorter data view instead reports one qualifying work out of two. Losing data and losing a replica have different effects.
 Try taking North offline instead of West. The current decision should still be accepted. Compare its cost and the deliveries with the first run.
-> offline: [west] ~~ offline: [north] ~~ withoutWest · executed · "accepted"
+> offline: [::west] ~~ offline: [::north] ~~ withoutWest · executed · "accepted"
 
 ## compiler/execute When a shortcut must step aside
 A fast plan knows about a fixed set of possible edits. What should it do when a new fact falls outside those assumptions?
@@ -745,7 +745,7 @@ Can a direct read plan, a maintained index and a simulated deployment agree afte
 Read each row of `decisions` horizontally. Its columns execute the same decision by reading facts, reading retained state and asking the simulated sites with one unavailable. Read downward to follow the two topic deletions.
 All three routes accept Bo twice, then report just one qualifying work. The three true values in `checked` independently compare the retained indexes with their snapshots. The later history shows what the entire picker displays.
 Take North offline for the preview instead. The three columns should still agree in every row. The placement was chosen to tolerate a single unavailable site.
-> offline: [west] ~~ offline: [north] ~~ ["count ?w 1/2","count ?w 1/2","count ?w 1/2"]
+> offline: [::west] ~~ offline: [::north] ~~ ["count ?w 1/2","count ?w 1/2","count ?w 1/2"]
 
 ## compiler/placement When is caching worth it?
 A matrix product will be applied to several vectors. Should you compute the common part once or repeat the direct calculation?
@@ -1204,7 +1204,7 @@ Can the application read an age while it waits for a salary?
 Only age is declared complete. A scalar read works immediately. Asking for the full table pauses the session on the payroll channel.
 Inspect the request for Bo’s salary and allow a reply of 4800. The result contains that number without changing the source graph.
 Ask for income instead. Inspect the field in the next payload before supplying the value.
-> [age, salary]] = researchers::{age, salary} ~~ [age, income]] = researchers::{age, income} ~~ https://example.org/income
+> [::age, ::salary]] = researchers::{age, salary} ~~ [::age, ::income]] = researchers::{age, income} ~~ https://example.org/income
 
 ## features/columns Define a computed column
 Two different papers each have five citations. How many should a profile show?

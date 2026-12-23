@@ -4,7 +4,7 @@ upper(text) → String | Apply Unicode uppercase conversion. | scopes/logs
 lower(text) → String | Apply Unicode lowercase conversion. | scopes/logs
 words(text) → List | Split at Unicode whitespace. | scopes/logs
 lines(text) → List | Split LF and CRLF lines. | scopes/logs
-split(text, separator) / split(stream, key) → List or stream | Split text at a nonempty literal separator, or derive a repeatable random substream for one key. | scopes/logs
+split(text, separator) → List | Split text at a nonempty literal separator. | scopes/logs
 join(items, separator) → String | Join a list of strings. | scopes/logs
 replace(text, before, after) → String | Replace literal occurrences. | scopes/logs
 format(…pieces) → String | Join one or more text and integer pieces. Useful for building a checkpoint key from a layer number. | heads
@@ -109,7 +109,7 @@ observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payl
 
 # Values and collections | expressions
 require(condition, value) → value | Return the value if the requirement holds. Supply message: for a helpful refusal. | programs/restock
-if(condition, yes, no) → value | Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. | numbers
+if(condition, yes, no) → value | Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. For several conditions in a row write if { test => value; else => value }. | numbers
 map(function, items) → List | Transform each list item in order. Map over keyed subjects to preserve independent contributions from resources with equal values. | numbers
 at(items, index) → element | Read an element using a zero-based index. In a type annotation, at(view, type) specifies the view that must establish a graph contract. | numbers
 count(collection) → Int | Count list positions, distinct set members or positions along a tensor’s first axis. Exact path counts require complete information. | numbers
@@ -234,7 +234,7 @@ lossAfter(step) → number | Inspect the objective after a step. A lower trainin
 propose(frame, subject, predicate, object) → Graph | Return a graph describing a proposed triple. The proposal does not assert the triple. | neural/messages
 # Probabilities and gradients | neural
 log(value) → number | Compute the natural logarithm of a positive input. Log mass is useful when pooling weighted values. | neural/stable
-exp(value) → number | Compute the natural exponential. Large positive inputs can exceed the numerical range. | neural/stable
+exp(value) → number | Compute the natural exponential. A plain number keeps its precision, and an exact number gives Float64. Large positive inputs can exceed the numerical range. | neural/stable
 stopGradient(value) → value | Keep a value on the forward pass and block its derivative on the reverse path. | neural/backward
 gradient(function) / gradient(function, x) → function or gradient | Supply x to evaluate directly. Construct a derivative for a supported scalar function. Apply the returned function at an input. | neural/backward
 checkTraining(left, right, inputs) → comparison | Compare forward results and derivatives on the supplied inputs. Passing these cases does not prove equality everywhere. | neural/backward
@@ -290,10 +290,10 @@ chunk(tensor, parts) → List | Split the final axis into equal sections. That a
 concatLast(left, right) → Tensor | Join two floating tensors on their final axis. The preceding dimensions must match. | heads
 repeatAxis(tensor, count, axis) → Tensor | Repeat each entry along the given axis consecutively. Two copies of A and B give A, A, B, B. | heads
 meanLast(tensor) → Tensor | Average along the last dimension, retaining an axis of length one for later broadcasting. | gates
-sqrt(tensor) → Tensor | Take a square root at each coordinate. A negative real input fails the finite output check. | gates
-rsqrt(tensor) → Tensor | Take one over each square root. Normalization formulas add a small positive term first to avoid division by zero. | gates
-sin(tensor) → Tensor | Take the sine of each angle in radians. Used to rotate attention coordinates. | gates
-cos(tensor) → Tensor | Take the cosine of each angle in radians. Combine with sine to rotate a pair of values. | gates
+sqrt(value) → number or Tensor | Take a square root. A plain number keeps its precision, and an exact number gives Float64. A negative input fails the finite output check. | gates
+rsqrt(value) → number or Tensor | Take one over the square root. Normalization formulas add a small positive term first to avoid division by zero. | gates
+sin(value) → number or Tensor | Take the sine of an angle in radians. Used to rotate attention coordinates. | gates
+cos(value) → number or Tensor | Take the cosine of an angle in radians. Combine with sine to rotate a pair of values. | gates
 gelu(tensor) → Tensor | Apply the Gaussian error linear unit with the error-function formula to each element. | gates
 geluNew(tensor) → Tensor | Apply the tanh approximation to GELU used in the GPT-2 example. The two formulas can differ. | gates
 silu(tensor) → Tensor | Multiply each number by its sigmoid. A negative input can still contribute to the output. | gates
@@ -323,6 +323,7 @@ minimum(snapshot, pattern) / minimum(snapshot, pattern, partitions) → member |
 take(value, count) → List | Read a bounded prefix in logical order. | roster
 position(rows, key) → Int | Find a key’s zero-based rank in logical order. | roster
 random(seed) → stream | Start a reproducible stream with an unsigned seed. | training/keys
+substream(stream, key) → stream | Derive a repeatable independent stream for one key, such as a layer name or a step. | training/keys
 normal(stream, axes) → Tensor | Draw normal samples addressed by their coordinates. | training/keys
 shuffle(stream, items) → List | Permute items reproducibly with a fixed stream. | roster
 bernoulli(stream, probability, axes) → Tensor | Draw a mask of zeroes and ones at the given success probability. | roster

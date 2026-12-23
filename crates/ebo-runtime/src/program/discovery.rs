@@ -7,7 +7,7 @@ use crate::execution::{Access, Answer, Observe, Options as CompileOptions, Query
 use crate::static_check::ungroup;
 use ebo_modules::Program;
 use ebo_syntax::{Kind, Node};
-use oxrdf::{NamedOrBlankNode, Term, Triple};
+use oxrdf::{NamedOrBlankNodeRef, TermRef, Triple, TripleRef};
 use std::collections::BTreeMap;
 
 fn resolved(answer: &Answer) -> Result<Value> {
@@ -108,12 +108,12 @@ fn mask(plan: &CountPlan, v: &Value) -> Result<usize> {
         }
         let mut mask = 0;
         for t in g.dataset.default_graph().triples() {
-            if !matches!(&t.subject, NamedOrBlankNode::NamedNode(x) if x.as_str()==s)
+            if !matches!(t.subject, NamedOrBlankNodeRef::NamedNode(x) if x.as_str()==s)
                 || t.predicate.as_str() != p
             {
                 return Err("unexpected relation in assertion input".into());
             }
-            let Term::NamedNode(x) = &t.object else {
+            let TermRef::NamedNode(x) = t.object else {
                 return Err("expected an IRI object".into());
             };
             mask |= 1 << plan.key(x.as_str())?;
@@ -466,9 +466,13 @@ impl Engine<'_> {
                         };
                         let varying = match opts.get("varying") {
                             None => None,
-                            Some(Value::Graph(g)) if g.dataset.named_graphs().len() == 0 => {
-                                Some(g.dataset.default_graph().triples().cloned().collect())
-                            }
+                            Some(Value::Graph(g)) if g.dataset.named_graphs().len() == 0 => Some(
+                                g.dataset
+                                    .default_graph()
+                                    .triples()
+                                    .map(TripleRef::into_owned)
+                                    .collect(),
+                            ),
                             _ => return Err("varying needs a single default graph".into()),
                         };
                         let options = CompileOptions {

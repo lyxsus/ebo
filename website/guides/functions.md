@@ -32,7 +32,7 @@ The blue `Snapshot` and `Pattern` labels you may see after pressing **Edit** are
 
 - Text before `→` shows how to call a function. Text after it describes what comes back. The arrow here is documentation notation.
 - Names like `view` and `data` explain positional inputs. The option names with colons are actual Ebo labels. Some depend on the operation, and `atLeast` requires both of its labels.
-- `…` allows additional arguments. For instance `why(rows, r: bo, w: b1)` selects one key using its column names. The labels for `reduce` name free variables instead.
+- `…` allows additional arguments. For instance `why(rows, r: ::bo, w: ::b1)` selects one key using its column names. The labels for `reduce` name free variables instead.
 - `graph`, `pattern`, `src::` and `pub` are language forms. The [imports and exports guide](modules.html) also covers older programs.
 - A function may require a particular graph, model or host. See [playground settings](playground.html#settings-help) when a program works only in a specific mode.
 
@@ -41,7 +41,9 @@ The blue `Snapshot` and `Pattern` labels you may see after pressing **Edit** are
 [`Float32(n)`](#fn-Float32) converts one number. [`toFloat32(xs)`](#fn-toFloat32) converts a numerical list or a tensor to a Float32 tensor. `Float32` also appears as a type, as in `Float32[1, 2]`. Try giving both calls the same large integer.
 
 ```ebo
-{ Float32, toFloat32, toList, shapeOf } = std::nn.
+{ toFloat32 } = std::nn.
+{ Float32 } = std::types.
+{ toList, shapeOf } = std::tensor.
 n = 16777217.
 one = Float32(n).
 row = toFloat32([n, 2]).

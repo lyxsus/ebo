@@ -60,7 +60,7 @@ fn why_explains_every_row_that_agrees_with_the_given_keys() {
     let Value::Explanation { rows, key, .. } = value(&r, "one") else {
         panic!("a complete key selects one row")
     };
-    assert_eq!(rows.keys[key].len(), 2);
+    assert_eq!(rows.keys.get(key).unwrap().len(), 2);
     for (src, part) in [
         ("bad=whyNot(rows,a:bo).", "missing key w"),
         ("bad=why(rows,z:bo).", "z"),
@@ -116,7 +116,7 @@ fn reflected_answers_share_facts_and_link_each_to_its_statement() {
         g.dataset
             .default_graph()
             .triples()
-            .any(|t| t.object == want)
+            .any(|t| t.object == want.as_ref())
     };
     assert!(has("counted", "Count") && has("absent", "Unknown"));
     assert!(!has("empty", "Explanation") && !has("absent", "Witness"));
@@ -146,10 +146,10 @@ fn a_saved_derivation_keeps_every_quad_and_can_be_derived_again() {
     let conclusions = archive.dataset.graph(&archive.conclusions).unwrap();
     assert_eq!(conclusions.triples().len(), 1);
     let proofs = archive.dataset.graph(&archive.proofs).unwrap();
-    let reified = |t: &oxrdf::Triple| {
+    let reified = |t: oxrdf::TripleRef| {
         proofs
             .triples()
-            .any(|p| p.predicate == rdf::REIFIES && p.object == Term::from(t.clone()))
+            .any(|p| p.predicate == rdf::REIFIES && p.object == Term::from(t).as_ref())
     };
     let mut facts = source
         .dataset
@@ -208,7 +208,7 @@ fn a_saved_answer_keeps_named_graphs_quotes_blanks_and_inferred_facts() {
             .dataset
             .graphs()
             .filter(|(n, _)| **n != archive.conclusions && **n != archive.proofs)
-            .flat_map(|(n, g)| g.triples().map(|t| t.clone().in_graph(n.clone()))),
+            .flat_map(|(n, g)| g.triples().map(|t| t.into_owned().in_graph(n.clone()))),
     );
     assert!(kept.is_isomorphic_to(&original));
     let conclusions = archive.dataset.graph(&archive.conclusions).unwrap();
@@ -242,15 +242,16 @@ const FAMILY: &str = "
     old = pattern(?a,?c) { ?a grandparent ?c. }.";
 
 fn lineage_of(v: &Value) -> serde_json::Value {
-    use ebo_runtime::{algebra::Step, logic, reason::Basis};
+    use ebo_runtime::{logic, reason::Basis};
     let Value::Explanation { rows, key, .. } = v else {
         panic!()
     };
-    let Step::Body { derivations, .. } = rows.keys[key][0][0].as_ref() else {
-        panic!()
-    };
+    let derivations = rows.keys.get(key).unwrap()[0][0]
+        .body()
+        .unwrap()
+        .derivations();
     let steps = derivations[0].steps();
-    let Basis::Asserted(a) = &steps[0].1.basis else {
+    let Basis::Asserted(a) = steps[0].1.basis() else {
         panic!()
     };
     assert!(logic::is_derived(a));

@@ -4,9 +4,9 @@
 facts = dataset(load("ontology.ttl"), load("data.ttl")).
 policy = load("shapes.ttl").
 data = snapshot(facts, shapes: policy, infer: owlRL, complete: true).
-person = view(Researcher, data[bo]).
+person = view(::Researcher, data[::bo]).
 form = editor(person).
 report = validate(person).
-team = subjects(data, Researcher).
+team = subjects(data, ::Researcher).
 columns = numericFields(team).
 proposal = ::Researcher(data: data, id: ::cy, name: "Cy", age: 22, employer: ::lab).

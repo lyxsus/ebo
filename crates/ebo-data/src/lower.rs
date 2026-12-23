@@ -175,10 +175,7 @@ fn statements(mut loader: Loader, nodes: impl Iterator<Item = Node>) -> Result<D
 
 impl Graph {
     fn assert(&mut self, triple: Triple, origin: &Node) {
-        self.assertions
-            .entry(triple)
-            .or_default()
-            .push(origin.text_range());
+        self.insert(triple, &[origin.text_range()]);
     }
 }
 

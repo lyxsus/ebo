@@ -7,7 +7,7 @@
 # copied, which would make every probe cost as much as a full scan.
 ...std::prelude.
 ...std::collections.
-...std::binary.
+...std::binary::prelude.
 ...std::text.
 ...std::encoding.
 
@@ -45,7 +45,7 @@ pub distinct(facts) = [
 pub termAt(terms, i) = fromUtf8(slice(terms::heap, terms::starts[i], terms::starts[i + 1])).
 
 # Strings have no < operator. Sorting a pair answers the same question.
-before(a, b) = if(a == b, false, sortOrder([a, b])[0] == 0).
+before(a, b) = a != b & sortOrder([a, b])[0] == 0.
 
 # 1, 2, 4, ... 65,536
 doubled(xs, i) = concat(xs, ints([xs[i] * 2])).
@@ -56,16 +56,12 @@ depthOf(size) = count([p for p in toList(powers) if p < size + 1]).
 # Binary search by descending powers of two. below(i) must hold for a prefix
 # of the positions. The result is the length of that prefix. These functions
 # take arguments in stages because each evaluated { } block stays in memory.
-stride(size, below, lo, next) = if(next > size, lo, if(below(next - 1), next, lo)).
+stride(size, below, lo, next) = if(next <= size & below(next - 1), next, lo).
 halve(size, depth, below)(lo, k) = stride(size, below, lo, lo + powers[depth - 1 - k]).
 search(size, depth, below) = iterate(0, depth, halve(size, depth, below)).
 
 termBelow(terms, x)(i) = before(termAt(terms, i), x).
-exact(terms, x, at) = if(
-    at < terms::size,
-    if(termAt(terms, at) == x, at, MISSING),
-    MISSING
-).
+exact(terms, x, at) = if(at < terms::size & termAt(terms, at) == x, at, MISSING).
 # The identifier of a term, or a value that matches nothing.
 pub idOf(terms, x) = exact(terms, x, search(terms::size, terms::depth, termBelow(terms, x))).
 
@@ -143,17 +139,9 @@ prefix(index, a, b, c, base) = range(
 
 # Rows matching a pattern of identifiers. Each case uses the order whose leading
 # columns are the bound ones.
-lookup(db, s, p, o) = if(
-    p == ANY & o != ANY,
-    prefix(db::osp, o, s, p, db::base),
-    if(
-        s != ANY,
-        prefix(db::spo, s, p, o, db::base),
-        prefix(db::pos, p, o, s, db::base)
-    )
-).
-pub scan(db, s, p, o) = if(
-    MISSING in [s, p, o],
-    between(db::spo, 0, 0),
-    lookup(db, s, p, o)
-).
+pub scan(db, s, p, o) = if {
+    MISSING in [s, p, o] => between(db::spo, 0, 0);
+    p == ANY & o != ANY => prefix(db::osp, o, s, p, db::base);
+    s != ANY => prefix(db::spo, s, p, o, db::base);
+    else => prefix(db::pos, p, o, s, db::base)
+}.

@@ -25,7 +25,7 @@ reasons = match(
 source = snapshot(load("./members.ebo")).
 again = derive(source, policy).
 recheck(row) = {
-    goal = [row::fields::person, has, libraryCard].
+    goal = [row::fields::person, ::has, ::libraryCard].
     pub ok = verifyEvidence(source, policy, goal, evidenceFor(again, goal)).
 }::ok.
 holders = match(

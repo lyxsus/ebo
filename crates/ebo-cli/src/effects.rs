@@ -219,19 +219,22 @@ fn reader(p: &ebo_modules::Program, entry: &str) -> Result<bool> {
             return Err("cyclic reader stages".into());
         }
         action = resume.body().ok_or("no dispatcher")?;
-        while action.kind() == Kind::Call {
-            let parts = action.children().collect::<Vec<_>>();
-            let [head, test, yes, no] = parts.as_slice() else {
+        while matches!(action.kind(), Kind::Call | Kind::Choice) {
+            let mut parts = action.children().collect::<Vec<_>>();
+            if action.kind() == Kind::Call {
+                let head = parts.remove(0);
+                if p.native(resume.owner, &head).as_deref() != Some("if")
+                    || tokens(&head) == [stage]
+                    || tokens(&head) == [reply]
+                {
+                    return Err("expected if dispatcher".into());
+                }
+            }
+            let [test, yes, no] = parts.as_slice() else {
                 return Err("expected if dispatcher".into());
             };
             let words = tokens(test);
-            if p.native(resume.owner, head).as_deref() != Some("if")
-                || tokens(head) == [stage]
-                || tokens(head) == [reply]
-                || words.len() != 3
-                || words[0] != stage
-                || words[1] != "=="
-            {
+            if words.len() != 3 || words[0] != stage || words[1] != "==" {
                 return Err("expected literal stage comparison".into());
             }
             let case = words[2]

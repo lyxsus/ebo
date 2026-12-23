@@ -33,9 +33,9 @@ directory to see the shortfall. Resuming a different view fails.
 ## Placement and cost
 
 ```ebo
-sites = [[east, 63, 6, 2, 2], [west, 255, 6, 5, 1], [north, 255, 6, 4, 2]].
+sites = [[::east, 63, 6, 2, 2], [::west, 255, 6, 5, 1], [::north, 255, 6, 4, 2]].
 deployment = place(plans::decide, sites, replicas: 2, failures: 1).
-withoutWest = preview(deployment, currentView, offline: [west]).
+withoutWest = preview(deployment, currentView, offline: [::west]).
 ```
 
 Each site row gives an IRI, possible holder mask, number of slots, fixed

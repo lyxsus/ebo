@@ -1,18 +1,20 @@
 //! Incremental rule joins within one immutable snapshot. A firing belongs to
 //! the last premise admitted. Only conclusions absent from the index are queued.
 use super::{
-    Arena, Basis, Fact, Fault, Regime, fact_id,
+    Arena, Fault, Regime, fact_id,
     rules::{self, Atom, Rule, Slot},
 };
 use crate::{
     Ground,
-    graph::{Graph, Id, Support, Triple},
+    graph::{Edge, Graph, Id, Map, Support, Triple},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 const MAX_DERIVED: usize = 1 << 18;
 const MAX_VISITS: usize = 1 << 24;
-const UNSET: usize = usize::MAX;
+const UNSET: Id = Id::MAX;
+/// No premise chosen yet.
+const OPEN: usize = usize::MAX;
 type Bindings = [Id; 6];
 
 fn resolve(slot: Slot, b: &Bindings) -> Option<Id> {
@@ -38,20 +40,20 @@ fn unify(pattern: Atom, row: Triple, mut b: Bindings) -> Option<Bindings> {
 // additional indexes exist only during OWL saturation.
 #[derive(Default)]
 struct Agenda {
-    rows: Vec<Triple>,
-    subjects: HashMap<Id, Vec<Triple>>,
-    objects: HashMap<Id, Vec<Triple>>,
+    rows: Vec<Edge>,
+    subjects: Map<Id, Vec<Edge>>,
+    objects: Map<Id, Vec<Edge>>,
 }
 impl Agenda {
-    fn push(&mut self, t: Triple, owl: bool) {
-        self.rows.push(t);
+    fn push(&mut self, edge: Edge, owl: bool) {
+        self.rows.push(edge);
         if owl {
-            self.subjects.entry(t[0]).or_default().push(t);
-            self.objects.entry(t[2]).or_default().push(t);
+            self.subjects.entry(edge.row[0]).or_default().push(edge);
+            self.objects.entry(edge.row[2]).or_default().push(edge);
         }
     }
 
-    fn candidates<'a>(&'a self, graph: &'a Graph, pattern: Atom, b: &Bindings) -> &'a [Triple] {
+    fn candidates<'a>(&'a self, graph: &'a Graph, pattern: Atom, b: &Bindings) -> &'a [Edge] {
         let [s, p, o] = pattern.map(|a| resolve(a, b));
         if let Some(p) = p {
             return graph.index.bucket(s, p, o);
@@ -72,7 +74,7 @@ impl Agenda {
 
 struct Pending {
     seen: HashSet<Triple>,
-    facts: Vec<(Triple, Basis)>,
+    facts: Vec<(Triple, &'static str, Vec<usize>)>,
     remaining: usize,
     supports: Option<Vec<(Triple, &'static str, Vec<usize>)>>,
     left: usize,
@@ -98,9 +100,9 @@ fn budget() -> Fault {
 impl Join<'_> {
     // The longest rule in the table has four premises.
     fn extend(&mut self, b: Bindings, mut used: [usize; 4]) -> Result<(), Fault> {
-        let mut best: Option<(usize, &[Triple])> = None;
+        let mut best: Option<(usize, &[Edge])> = None;
         for (i, &atom) in self.rule.body.iter().enumerate() {
-            if used[i] != UNSET {
+            if used[i] != OPEN {
                 continue;
             }
             let bucket = self.agenda.candidates(self.graph, atom, &b);
@@ -112,13 +114,13 @@ impl Join<'_> {
             }
         }
         if let Some((i, bucket)) = best {
-            for &t in bucket {
+            for edge in bucket {
                 self.pending.remaining =
                     self.pending.remaining.checked_sub(1).ok_or_else(budget)?;
-                let Some(next) = unify(self.rule.body[i], t, b) else {
+                let Some(next) = unify(self.rule.body[i], edge.row, b) else {
                     continue;
                 };
-                let id = fact_id(self.graph, &t).unwrap();
+                let id = self.graph.index.fact(edge);
                 if (id > self.latest && !self.stable.get(id).copied().unwrap_or(false))
                     || (id == self.latest && i < self.anchor)
                 {
@@ -132,7 +134,7 @@ impl Join<'_> {
         let rule = self.rule.name;
         let premises = &used[..self.rule.body.len()];
         let Some(head) = self.rule.head else {
-            return Err(self.arena.conflict(rule, premises));
+            return Err(self.arena.conflict(&self.graph.terms, rule, premises));
         };
         let row = head.map(|s| resolve(s, &b).expect("range-restricted rule"));
         // This profile is restricted to RDF triples. In particular a literal
@@ -145,20 +147,14 @@ impl Join<'_> {
             self.pending.left = self.pending.left.checked_sub(1).ok_or_else(budget)?;
             supports.push((row, rule, premises.to_vec()));
         }
-        if self.graph.index.support(&row).is_some() {
+        if self.graph.index.edge(&row).is_some() {
             return Ok(());
         }
         if self.pending.seen.insert(row) {
             if self.pending.facts.len() >= MAX_DERIVED {
                 return Err(budget());
             }
-            self.pending.facts.push((
-                row,
-                Basis::Derived {
-                    rule,
-                    premises: premises.to_vec(),
-                },
-            ));
+            self.pending.facts.push((row, rule, premises.to_vec()));
         }
         Ok(())
     }
@@ -177,11 +173,8 @@ pub(super) fn run(
     let rules = rules::table(graph, profile);
     let owl = profile == Regime::OwlRl;
     let mut agenda = Agenda::default();
-    for f in &arena.facts {
-        agenda.push(
-            f.triple.each_ref().map(|t| graph.terms.lookup(t).unwrap()),
-            owl,
-        )
+    for row in &arena.rows {
+        agenda.push(*graph.index.edge(row).unwrap(), owl)
     }
     let mut pending = Pending {
         seen: HashSet::new(),
@@ -196,13 +189,13 @@ pub(super) fn run(
             latest += 1;
             continue;
         }
-        let t = agenda.rows[latest];
+        let t = agenda.rows[latest].row;
         for rule in &rules {
             for (anchor, &atom) in rule.body.iter().enumerate() {
                 let Some(b) = unify(atom, t, [UNSET; 6]) else {
                     continue;
                 };
-                let mut used = [UNSET; 4];
+                let mut used = [OPEN; 4];
                 used[anchor] = latest;
                 Join {
                     graph,
@@ -218,16 +211,14 @@ pub(super) fn run(
             }
         }
         pending.seen.clear();
-        for (row, basis) in pending.facts.drain(..) {
-            if arena.facts.len() - graph.occurrences.len() >= MAX_DERIVED {
+        for (row, rule, premises) in pending.facts.drain(..) {
+            if arena.rows.len() - arena.stated >= MAX_DERIVED {
                 return Err(budget());
             }
-            graph.index.insert(row, Support::Derived(arena.facts.len()));
-            arena.facts.push(Fact {
-                triple: row.map(|id| graph.terms.value(id).clone()),
-                basis,
-            });
-            agenda.push(row, owl);
+            let support = Support::Fact(arena.rows.len() as u32);
+            graph.index.insert(row, support);
+            arena.derive(row, rule, &premises);
+            agenda.push(*graph.index.edge(&row).unwrap(), owl);
         }
         if let Some(firings) = &mut pending.supports {
             for (row, rule, premises) in firings.drain(..) {

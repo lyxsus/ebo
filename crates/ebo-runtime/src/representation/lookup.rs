@@ -121,7 +121,7 @@ fn normalize(relation: &Value, input: &[Axis], output: &[Axis]) -> Result<Vec<Ve
                 return Err("expected inputs followed by outputs in projection order".into());
             }
             for row in r.keys.keys() {
-                insert(row)?
+                insert(&row.to_vec())?
             }
         }
         Value::List(tuples) => {

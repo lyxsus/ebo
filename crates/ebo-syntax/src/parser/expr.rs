@@ -128,6 +128,7 @@ impl Parser<'_> {
             Name if self.nth(1) == LBrace && self.significant().next().unwrap().text == "shape" => {
                 self.structure(true)
             }
+            Name if self.starts_choice() => self.choice(),
             Name | Path if self.nth(1) == Scope && self.nth(2) != LBrace => {
                 self.node(Lookup, |p| {
                     p.bump();
@@ -213,6 +214,85 @@ impl Parser<'_> {
             }
             Invalid => self.fail("invalid character or malformed string"),
             _ => self.fail("expected an expression"),
+        }
+    }
+    /// `if { test => value; else => value }`. An arrow at the top level of the
+    /// braces separates a choice from a record about a subject named `if`.
+    pub(super) fn starts_choice(&self) -> bool {
+        if !self.at(Name)
+            || self.nth(1) != LBrace
+            || self.significant().next().unwrap().text != "if"
+        {
+            return false;
+        }
+        let mut depth = 0usize;
+        for t in self.significant().skip(2) {
+            match t.kind {
+                LBrace | LParen | LBracket => depth += 1,
+                RBrace | RParen | RBracket if depth == 0 => return false,
+                RBrace | RParen | RBracket => depth -= 1,
+                FatArrow if depth == 0 => return true,
+                Eof => return false,
+                _ => (),
+            }
+        }
+        false
+    }
+    // Each later arm is the third child of the one before it. Every choice
+    // node therefore has a test, a value and a remainder, like if(a, b, c).
+    fn choice(&mut self) -> Result {
+        self.trivia();
+        self.tree.start_node(Choice.into());
+        self.bump();
+        self.bump();
+        let mut open = 1;
+        let result = self.choice_arms(&mut open);
+        // The outermost node owns the closing brace.
+        for _ in 1..open {
+            self.tree.finish_node();
+        }
+        let result = result.and_then(|_| {
+            self.eat(Semi);
+            self.expect(RBrace)
+        });
+        self.tree.finish_node();
+        result
+    }
+    fn choice_arms(&mut self, open: &mut usize) -> Result {
+        let mut first = true;
+        loop {
+            if self.at(Name)
+                && self.nth(1) == FatArrow
+                && self.significant().next().unwrap().text == "else"
+            {
+                if first {
+                    return self.fail("expected a condition before else");
+                }
+                self.bump();
+                self.bump();
+                return self.expr(0);
+            }
+            if !first {
+                if self.at(RBrace) {
+                    return self.fail("expected a final arm, else => value");
+                }
+                if *open == 64 {
+                    return self.fail("a choice accepts at most 64 conditions");
+                }
+                self.trivia();
+                self.tree.start_node(Choice.into());
+                *open += 1;
+            }
+            first = false;
+            // A bare name before the arrow is a test here, not a parameter.
+            self.expr(1)?;
+            if !self.eat(FatArrow) {
+                return self.fail("expected '=>' after a condition");
+            }
+            self.expr(0)?;
+            if !self.eat(Semi) {
+                return self.fail("expected ';' and a final arm, else => value");
+            }
         }
     }
     pub(super) fn structure(&mut self, named: bool) -> Result {

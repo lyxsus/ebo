@@ -162,6 +162,9 @@ class GrammarTests(unittest.TestCase):
             ("?n in 1..4", "membership"),
             ("AtLeast(2)(?n)", "call"),
             ("x => x + 1", "lambda_expr"),
+            ("if { x => 1; else => 2 }", "choice"),
+            ("if { x < 1 => y => y; ready => 2; else => else => 3; }", "choice"),
+            ("if(x, 1, 2)", "call"),
             ("A -> B -> C", "arrow_type"),
             ("x in A implies x in B", "implies"),
             ("[1, -2, 3e-2]", "list_expr"),
@@ -170,6 +173,23 @@ class GrammarTests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertEqual(parse(source, "expression").children[0].data, root)
+
+    def test_a_choice_needs_conditions_and_a_final_arm(self):
+        for source in (
+            "if { x => 1 }",
+            "if { else => 1 }",
+            "if { x => 1; }",
+            "if { x => 1, else => 2 }",
+            "if { x => 1; else 2 }",
+            "if { x => 1; else => 2; y => 3 }",
+        ):
+            with self.subTest(source=source), self.assertRaises(SyntaxError):
+                parse(source, "expression")
+        # Without an arrow the same braces still describe a resource.
+        fact = parse("if { likes tea }.").children[0]
+        self.assertEqual(fact.data, "fact")
+        guard = parse("[x for x in xs if if { x => a; else => b }]", "expression")
+        self.assertEqual(guard.children[0].data, "comprehension")
 
     def test_precedence_and_associativity(self):
         def shape(node):

@@ -18,7 +18,7 @@ each projection. The path resolves relative to that file.
 
 ```ebo
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 ...std::diff.
 w = src::"./model.safetensors".
 q = quantizedWeight(w::"proj.weight", w::"proj.scales",
@@ -81,7 +81,7 @@ Float32 `scale` tensor can evaluate all four results in a single Ebo call.
 ```ebo
 ...std::prelude.
 ...std::diff.
-...std::nn.
+...std::nn::prelude.
 inputs = src::"./input.safetensors".
 base = quantizedWeight(inputs::words, inputs::scales, offsets:inputs::biases, groupSize:64).
 point = [inputs::x, inputs::a, inputs::b].
@@ -109,7 +109,7 @@ This one-group probe returns `[[1, 8], [1, 1], [128]]`.
 
 ```ebo
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 ...std::types::{Int4}.
 W: Float32[1,64] = [map(i => 2, arange(64))].
 x: Float32[64] = map(i => 1, arange(64)).

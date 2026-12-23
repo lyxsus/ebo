@@ -1,5 +1,5 @@
 use super::{Args, Atom, Engine, Env, Expr, Op, Value, exact};
-use crate::{Ground, algebra::Step, view::View};
+use crate::{Ground, view::View};
 use ebo_modules::Result;
 use ebo_syntax::{Kind, Node};
 use std::{collections::BTreeMap, rc::Rc};
@@ -15,7 +15,7 @@ impl Engine<'_> {
             Value::Iri(p) => {
                 edges.label = p.to_string();
                 for (id, f) in view.edges(None, p.as_str(), None) {
-                    let [s, _, o] = &f.triple;
+                    let [s, _, o] = f.triple;
                     edges
                         .outgoing
                         .entry(s.clone())
@@ -41,21 +41,19 @@ impl Engine<'_> {
                         "a recursive edge depends on an incomplete exclusion",
                     ));
                 }
-                for (k, witnesses) in rows.keys {
+                for (k, witnesses) in &rows.keys {
                     // Keep an actual witness. This relation is fixed for every
                     // round. Only the set input can depend on the recursion.
                     let mut traces = vec![];
-                    for step in &witnesses[0] {
-                        match step.as_ref() {
-                            Step::Body {
-                                derivations,
-                                checks,
-                                ..
-                            } => {
-                                traces.extend(derivations.iter().cloned());
-                                traces.extend(checks.iter().filter_map(|c| c.evidence.clone()));
+                    for step in witnesses.get(0) {
+                        match step.body() {
+                            Some(body) => {
+                                traces.extend(body.derivations());
+                                traces.extend(
+                                    body.checks().iter().filter_map(|c| c.evidence.clone()),
+                                );
                             }
-                            _ => {
+                            None => {
                                 return Err(self.error(
                                     env,
                                     n,

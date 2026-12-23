@@ -184,7 +184,7 @@ impl Engine<'_> {
             }
         };
         let focus = Ground::Iri(id.clone());
-        if view.facts().any(|f| f.triple[0] == focus) {
+        if view.facts().any(|f| *f.triple[0] == focus) {
             return Err(fail(self, "id already has assertions"));
         }
         let mut ttl = format!("{id} a {class} .\n");

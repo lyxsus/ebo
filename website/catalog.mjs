@@ -131,12 +131,12 @@ export function snippet(page, src) {
     if (src.startsWith('enough')) {
       path = 'queries/example.ebo'
       prefix = before('queries/shortlist.ebo', 'enough(')
-      suffix = '\nrows = match(ctx, eligible(q, 2)).'
+      suffix = '\nrows = match(ctx, eligible(::q, 2)).'
     }
     if (src.startsWith('features'))
       prefix =
         ns +
-        '...std::rdf::prelude.\n...std::ui::prelude.\npolicy = src::"../queries/shortlist.ebo".\ns = snapshot(load("../review.ttl"), infer: subclass, incremental: true, complete: [author, employer]).\nw = watch(s, policy::eligible(q, 2)).\n'
+        '...std::rdf::prelude.\n...std::ui::prelude.\npolicy = src::"../queries/shortlist.ebo".\ns = snapshot(load("../review.ttl"), infer: subclass, incremental: true, complete: [::author, ::employer]).\nw = watch(s, policy::eligible(::q, 2)).\n'
   }
   if (page === 'logic') {
     prefix = before('logic/rules.ebo', 'inherit:') + 'source = snapshot(load("../review.ttl")).\n'

@@ -64,11 +64,67 @@ programs that call them. Arguments and results are unchanged.
 | `length` | `count` | `std::prelude`, `std::nn` |
 | `checkpoint` | `recompute` | `std::diff`, `std::nn` |
 
-`split` accepts text with a separator, or a random stream with a key. The
+The
 literals `hex"ff"` and `base64"/w=="` keep their spelling.
 
 `count` measures lists, sets, rows, axes and the first axis of a tensor.
 `size` now accepts only a stored index. `min` is new and mirrors `max`.
+
+## Names in expressions
+
+In a module that uses `...std::`, `pub` or `{ name } = module`, a bare name in an
+expression must now be bound. It no longer turns into an RDF term of the default
+vocabulary, so a misspelled name is an error that suggests the right one.
+
+| Before | Now |
+| --- | --- |
+| `subjects(view, [ada, bo])` | `subjects(view, [::ada, ::bo])` |
+| `rule([[?p, joined, ?b]], …)` | `rule([[?p, ::joined, ?b]], …)` |
+| `x: Float32[[a, b]]` | `x: Float32[[::a, ::b]]` |
+
+Facts, graphs, patterns, shapes and class names in types keep their bare names. So
+does a term that the same file describes with a fact. `ebo check` lists every place to
+change. Files without those imports are unaffected.
+
+A query that returns no rows now warns when a property it needs occurs nowhere in the
+graph and a similar one does.
+
+## Choices
+
+`if { test => value; test => value; else => value }` replaces nested `if` calls. The
+call `if(test, yes, no)` stays for a single condition. A test that is not a Boolean
+now reports `a condition must be a Boolean`.
+
+## One home for each library name
+
+Every library name is declared in one namespace. A domain prelude such as
+`std::nn::prelude` still opens the names of neighbouring namespaces, so programs
+that open preludes need no change. Otherwise import from the home. The error for the
+old path names it.
+
+| Name | Import from |
+| --- | --- |
+| `exp`, `log`, `sqrt`, `rsqrt`, `sin`, `cos`, `tanh`, `erf`, `sum`, `mean`, `min`, `max` | `std::math` |
+| `tensor`, `reshape`, `slice`, `gather`, `transpose`, `matmul`, `shapeOf`, `dtype`, `toList` | `std::tensor` |
+| `gradient`, `jvp`, `vjp`, `valueAndGrad`, `stopGradient`, `recompute`, `batchMean` | `std::diff` |
+| `relu`, `sigmoid`, `causalSoftmax` | `std::nn` |
+| `map`, `count`, `concat`, `iterate`, `first`, `ordered`, `take`, `at` | `std::collections` |
+| `edge`, `subjects` | `std::relations` |
+| `cards` | `std::ui` |
+| `observe` | `std::session` |
+| `uniform` | `std::random` |
+| `matchesRegex` | `std::text`. `std::regex` is gone |
+| `Int`, `Bool`, `Float32` and the other types | `std::types` |
+
+`std::prelude` is unchanged. `split` on a random stream is now `substream`, and `split`
+is for text only. The alias `std::math::linear` is gone. Use `std::tensor`.
+
+## Precision of number functions
+
+`sqrt` of a plain number used to round to `Float32` while `exp` kept `Float64`. Every
+number function now keeps the precision of its input, and exact numbers give
+`Float64`. `sqrt(2)` is 1.4142135623730951. `sin`, `cos`, `rsqrt`, `silu` and `gelu`
+now accept plain numbers too. Tensors behave as before.
 
 ## Changed commands
 

@@ -762,7 +762,7 @@ impl Render<'_> {
                 if p.explain {
                     for (key, proofs) in &p.keys {
                         writeln!(text, "  why {}", self.term(key)).unwrap();
-                        self.proofs(text, proofs, "  ");
+                        self.proofs(text, ebo_runtime::algebra::listed(proofs), "  ");
                     }
                     self.derivations(text, &p.existential, "  ");
                     for check in &p.checks {

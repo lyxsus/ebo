@@ -4,9 +4,9 @@
 :: = <https://example.org/review/>.
 lib = src::"../queries/library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass).
-rule = atLeast(lib::works(q), 2, by: ?r, distinct: ?w).
+rule = atLeast(lib::works(::q), 2, by: ?r, distinct: ?w).
 qualifies(s) = match(s, rule).
-selected = selectCard(cards(ctx, rule, q), [q, bo]).
+selected = selectCard(cards(ctx, rule, ::q), [::q, ::bo]).
 changed = remove(ctx, graph { b2 topic logic. }).
 events = diff(qualifies(ctx), qualifies(changed)).
 decision = recheck(selected, changed).

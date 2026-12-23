@@ -6,7 +6,7 @@ use super::{
     positive::Positive,
     proof::{self, Recipe},
 };
-use crate::algebra::{Operation, Operator, Proof, Reason, indices, select};
+use crate::algebra::{Operation, Operator, Proof, Proofs, Reason, indices, select};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
@@ -127,10 +127,11 @@ impl Inputs {
         dirty
     }
 
-    fn slice(&self, id: usize, group: Option<&Key>) -> Rows<Recipe> {
+    fn slice(&self, id: usize, group: Option<&Key>) -> Rows<Rc<Recipe>> {
         let input = &self.sources[id];
         let mut rows = Rows::new(input.plan.columns.clone());
         rows.predicates = input.predicates();
+        let mut found = BTreeMap::new();
         if let Some(keys) = group.and_then(|g| self.buckets[id].get(g)) {
             for key in keys.iter() {
                 let proofs = input.index.keys[key]
@@ -147,9 +148,10 @@ impl Inputs {
                             .collect()
                     })
                     .collect();
-                rows.keys.insert(key.clone(), proofs);
+                found.insert(key.clone(), proofs);
             }
         }
+        rows.keys = found.into();
         rows
     }
 }
@@ -160,7 +162,7 @@ impl Node {
         inputs: &Inputs,
         group: Option<&Key>,
         cost: &mut usize,
-    ) -> Result<Rows<Recipe>> {
+    ) -> Result<Rows<Rc<Recipe>>> {
         let mut eval = |n: &Node| n.evaluate(inputs, group, cost);
         let rows = match self {
             Self::Input(id) => inputs.slice(*id, group),
@@ -193,7 +195,7 @@ impl Node {
 }
 
 struct Partition {
-    output: Rows<Recipe>,
+    output: Rows<Rc<Recipe>>,
     cost: usize,
 }
 
@@ -210,7 +212,7 @@ struct Cache {
 pub(super) struct Policy {
     expr: Rc<Node>,
     inputs: Inputs,
-    empty: Rc<Rows<Recipe>>,
+    empty: Rc<Rows<Rc<Recipe>>>,
     pub partition: Vec<String>,
     slots: Vec<usize>,
     cache: Rc<Cache>,
@@ -332,19 +334,33 @@ impl Policy {
     }
     pub fn rows(&self, key: Option<&Key>) -> Rows {
         let mut out = proof::empty(&self.empty, &self.inputs.sources);
+        let mut keys = BTreeMap::new();
         if let Some(key) = key {
             let group = select(key, &self.slots);
             if let Some(part) = self.cache.groups.get(&group) {
-                proof::extend(&mut out, &part.output, &self.inputs.sources, Some(key));
+                proof::extend(
+                    &mut out,
+                    &mut keys,
+                    &part.output,
+                    &self.inputs.sources,
+                    Some(key),
+                );
             }
         } else {
             for part in self.cache.groups.values() {
-                proof::extend(&mut out, &part.output, &self.inputs.sources, None);
+                proof::extend(
+                    &mut out,
+                    &mut keys,
+                    &part.output,
+                    &self.inputs.sources,
+                    None,
+                );
             }
         }
+        out.keys = keys.into();
         out
     }
-    pub fn rejected(&self) -> impl Iterator<Item = (&Key, &Reason<Recipe>)> {
+    pub fn rejected(&self) -> impl Iterator<Item = (&Key, &Reason<Rc<Recipe>>)> {
         self.cache
             .groups
             .values()
@@ -367,24 +383,31 @@ impl Policy {
     }
 }
 
-fn unresolved(rows: &Rows<Recipe>) -> usize {
+fn unresolved(rows: &Rows<Rc<Recipe>>) -> usize {
     rows.rejected.values().filter(|r| r.incomplete()).count()
 }
 
-fn compare(old: &Rows<Recipe>, new: &Rows<Recipe>, inputs: &[Positive], delta: &mut Changes) {
+fn compare(
+    old: &Rows<Rc<Recipe>>,
+    new: &Rows<Rc<Recipe>>,
+    inputs: &[Positive],
+    delta: &mut Changes,
+) {
     for (key, before) in &old.keys {
-        if !new.keys.contains_key(key) {
-            delta.removed.insert(key.clone());
+        let key = key.to_vec();
+        if !new.keys.contains_key(&key) {
+            delta.removed.insert(key);
             delta.deleted_witnesses += before.len();
         }
     }
     for (key, after) in &new.keys {
-        if let Some(before) = old.keys.get(key) {
-            if before != after {
-                let bag = |proofs: &Vec<Proof<Recipe>>| {
-                    let mut result = BTreeMap::new();
-                    for proof in proofs {
-                        *result.entry(proof.clone()).or_insert(0usize) += 1;
+        let key = key.to_vec();
+        if let Some(before) = old.keys.get(&key) {
+            if !before.iter().eq(after.iter()) {
+                let bag = |proofs: Proofs<Rc<Recipe>>| {
+                    let mut result = BTreeMap::<Proof<Rc<Recipe>>, usize>::new();
+                    for proof in proofs.to_vec() {
+                        *result.entry(proof).or_default() += 1;
                     }
                     result
                 };
@@ -396,11 +419,11 @@ fn compare(old: &Rows<Recipe>, new: &Rows<Recipe>, inputs: &[Positive], delta: &
                     delta.inserted_witnesses += after.len() - kept;
                 }
             }
-            if proof::touched(after, inputs) {
-                delta.evidence.insert(key.clone());
+            if proof::touched(after.steps(), inputs) {
+                delta.evidence.insert(key);
             }
         } else {
-            delta.added.insert(key.clone());
+            delta.added.insert(key);
             delta.inserted_witnesses += after.len();
         }
     }

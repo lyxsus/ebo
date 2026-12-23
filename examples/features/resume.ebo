@@ -3,9 +3,9 @@
 :: = <https://example.org/>.
 
 bo age 30.
-knowledge = snapshot(self, complete: [age]).
+knowledge = snapshot(self, complete: [::age]).
 researchers = subjects(knowledge, [::bo]).
-raw: Float32?[researchers, [age, salary]] = researchers::{age, salary}.
-local = raw[::bo, age].
+raw: Float32?[researchers, [::age, ::salary]] = researchers::{age, salary}.
+local = raw[::bo, ::age].
 result = resolveCells(raw, "payroll").
 # Run a session targeting result. Its scalar reply resolves only the requested cell.

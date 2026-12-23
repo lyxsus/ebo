@@ -12,7 +12,7 @@ use crate::{
     view::{Data, View},
 };
 use ebo_data::Dataset;
-use oxrdf::{GraphName, NamedOrBlankNode, Term, Triple};
+use oxrdf::{GraphName, NamedOrBlankNodeRef, TermRef, Triple, TripleRef};
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashSet};
@@ -88,7 +88,9 @@ fn observe(view: &View, query: &Plan, key: &Key, kind: Observe) -> Result<Answer
     }
     Ok(match kind {
         Observe::Member => Answer::Member(reason.is_none()),
-        Observe::Witnesses => Answer::Witnesses(rows.keys.get(key).map_or(0, Vec::len)),
+        Observe::Witnesses => {
+            Answer::Witnesses(rows.keys.get(key).map_or(0, crate::algebra::Proofs::len))
+        }
         Observe::Decision => Answer::Decision(match reason {
             None => "accepted".into(),
             Some(Reason::Missing) => "missing".into(),
@@ -103,11 +105,12 @@ fn observe(view: &View, query: &Plan, key: &Key, kind: Observe) -> Result<Answer
     })
 }
 
-fn named(t: &Triple) -> bool {
-    matches!(t.subject, NamedOrBlankNode::NamedNode(_)) && matches!(t.object, Term::NamedNode(_))
+fn named(t: TripleRef) -> bool {
+    matches!(t.subject, NamedOrBlankNodeRef::NamedNode(_))
+        && matches!(t.object, TermRef::NamedNode(_))
 }
 
-fn terms(t: &Triple) -> [String; 3] {
+fn terms(t: TripleRef) -> [String; 3] {
     [
         t.subject.to_string(),
         t.predicate.to_string(),
@@ -115,7 +118,7 @@ fn terms(t: &Triple) -> [String; 3] {
     ]
 }
 
-fn sorted<'a>(triples: impl Iterator<Item = &'a Triple>) -> Vec<[String; 3]> {
+fn sorted<'a>(triples: impl Iterator<Item = TripleRef<'a>>) -> Vec<[String; 3]> {
     let mut list: Vec<_> = triples.map(terms).collect();
     list.sort();
     list
@@ -162,15 +165,15 @@ impl QueryPlan {
             (axes, origins)
         };
         if !(1..=8).contains(&axes.len())
-            || !axes.iter().all(named)
+            || !axes.iter().all(|t| named(t.as_ref()))
             || axes.iter().collect::<HashSet<_>>().len() != axes.len()
         {
             return Err("expected 1..8 distinct variable IRI assertions".into());
         }
         let fixed: HashSet<_> = graph
             .triples()
+            .map(TripleRef::into_owned)
             .filter(|t| !axes.contains(t))
-            .cloned()
             .collect();
         let worlds = 1usize << axes.len();
         let allowed = options.readable.unwrap_or(worlds - 1);
@@ -181,8 +184,8 @@ impl QueryPlan {
         // the variable set. The observations deliberately exclude provenance.
         let fixed_inputs: Vec<_> = graph
             .triples()
-            .filter(|t| fixed.contains(*t))
-            .cloned()
+            .map(TripleRef::into_owned)
+            .filter(|t| fixed.contains(t))
             .collect();
         let mut table = Vec::with_capacity(worlds);
         let mut classes = vec![];
@@ -212,8 +215,8 @@ impl QueryPlan {
             "columns":query.columns,"label":query.label,"key":key.iter().map(|x|x.text()).collect::<Vec<_>>(),
             "profile":view.profile.name(),"graph":view.name.to_string(),
             "complete":view.complete.iter().map(|i|i.as_str()).collect::<Vec<_>>(),
-            "fixed":digest(&sorted(fixed.iter())),"fixedCount":fixed.len(),
-            "bits":axes.iter().map(terms).collect::<Vec<_>>(),
+            "fixed":digest(&sorted(fixed.iter().map(Triple::as_ref))),"fixedCount":fixed.len(),
+            "bits":axes.iter().map(|t| terms(t.as_ref())).collect::<Vec<_>>(),
             "worlds":worlds,"classes":classes,"table":table,"policy":policy,
             "authority":"none","scope":"selected observation only, no provenance or gradient substitution"
         });
@@ -278,9 +281,9 @@ impl QueryPlan {
         }
         let graph = view.data.dataset.graph(&view.name).ok_or("missing graph")?;
         let mut count = 0;
-        for triple in graph.triples() {
-            if !self.axes.contains(triple) {
-                if !self.fixed.contains(triple) {
+        for triple in graph.triples().map(TripleRef::into_owned) {
+            if !self.axes.contains(&triple) {
+                if !self.fixed.contains(&triple) {
                     return Err("fixed assertions changed".into());
                 }
                 count += 1;
@@ -315,16 +318,17 @@ impl QueryPlan {
             .dataset
             .default_graph()
             .triples()
-            .filter(|t| self.fixed.contains(*t));
+            .map(TripleRef::into_owned)
+            .filter(|t| self.fixed.contains(t));
         let varying = self
             .axes
             .iter()
             .enumerate()
             .filter(|(i, _)| world & (1 << i) != 0)
-            .map(|(_, t)| t);
+            .map(|(_, t)| t.clone());
         let data = Data::new(
             format!("trial/{world}"),
-            Dataset::from_triples(fixed.chain(varying).cloned()),
+            Dataset::from_triples(fixed.chain(varying)),
         );
         view.trial(data, false).map_err(|e| e.to_string())
     }

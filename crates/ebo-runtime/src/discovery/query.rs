@@ -2,13 +2,16 @@
 //! subset lattice of assertions, never a set of inferred conclusions.
 use super::{Result, protocol::batches};
 use crate::{
-    algebra::{Key, Operation, Operator, Plan, Step},
+    algebra::{Key, Operation, Operator, Plan, Proofs},
     exact::integer,
     reason::{Basis, Regime},
     view::{Data, View},
 };
 use ebo_data::Dataset;
-use oxrdf::vocab::{rdf, rdfs};
+use oxrdf::{
+    TripleRef,
+    vocab::{rdf, rdfs},
+};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,11 +71,13 @@ pub(crate) fn dependencies(
         .get(key)
         .ok_or("select a present key on the maximal graph")?;
     let mut pending = vec![];
-    for step in proofs.iter().flatten() {
-        let Step::Body { derivations, .. } = step.as_ref() else {
-            return Err("unsupported proof observation".into());
-        };
-        pending.extend(derivations.iter().flat_map(|p| p.roots().iter().copied()));
+    for step in proofs.steps() {
+        let body = step.body().ok_or("unsupported proof observation")?;
+        pending.extend(
+            body.derivations()
+                .iter()
+                .flat_map(|p| p.roots().iter().copied()),
+        );
     }
     // Follow *all* direct firings, including alternative subclass
     // paths and cycles. A single display proof would miss alternatives.
@@ -89,7 +94,7 @@ pub(crate) fn dependencies(
         if let Some(edges) = parents.get(&id) {
             pending.extend_from_slice(edges);
         }
-        if let Basis::Asserted(a) = &tracked.fact(id).basis {
+        if let Basis::Asserted(a) = tracked.fact(id).basis() {
             let p = a.triple[1].text();
             let layer = if p == rdf::TYPE.as_str() {
                 1
@@ -111,7 +116,7 @@ pub(crate) fn dependencies(
     let mut triples = vec![];
     let mut bits = vec![];
     for (i, (_, _, id)) in positions.into_iter().enumerate() {
-        let Basis::Asserted(a) = &tracked.fact(id).basis else {
+        let Basis::Asserted(a) = tracked.fact(id).basis() else {
             return Err("expected assertion".into());
         };
         triples.push(
@@ -119,7 +124,7 @@ pub(crate) fn dependencies(
                 .triples()
                 .nth(id)
                 .ok_or("missing asserted triple")?
-                .clone(),
+                .into_owned(),
         );
         let origins:Vec<_>=a.origins.iter().map(|o|json!({"source":o.source.as_ref(),"events":o.events,
                 "ranges":o.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()})).collect();
@@ -135,7 +140,7 @@ impl Reference {
         let axes: std::collections::HashMap<_, _> = triples
             .iter()
             .enumerate()
-            .map(|(i, t)| (t, 1usize << i))
+            .map(|(i, t)| (t.as_ref(), 1usize << i))
             .collect();
         let data = view.asserted();
         let name = oxrdf::GraphName::DefaultGraph;
@@ -146,12 +151,12 @@ impl Reference {
         for mask in 0..1usize << n {
             let triples = graph
                 .triples()
-                .filter(|t| axes.get(*t).is_none_or(|bit| mask & bit != 0))
-                .cloned();
+                .filter(|t| axes.get(t).is_none_or(|bit| mask & bit != 0))
+                .map(TripleRef::into_owned);
             let source = Data::new(format!("audit/{mask}"), Dataset::from_triples(triples));
             let trial = view.trial(source, false).map_err(explain)?;
             let result = trial.evaluate(plan).map_err(explain)?;
-            witnesses.push(result.keys.get(key).map_or(0, Vec::len));
+            witnesses.push(result.keys.get(key).map_or(0, Proofs::len));
         }
         if witnesses.last() != Some(&proof_count) {
             return Err("maximal view changed during audit".into());
@@ -303,7 +308,7 @@ pub fn query(view: &View, plan: &Plan, key: Key, options: QueryOptions) -> Resul
     // on all public keys preserves membership but squares witness counts.
     let joined = plan.clone().combine(Operator::Join, plan.clone())?;
     let second = view.evaluate(&joined).map_err(explain)?;
-    let joint = second.keys.get(&key).map_or(0, Vec::len);
+    let joint = second.keys.get(&key).map_or(0, Proofs::len);
     let original = r.witnesses[max];
     if original.checked_mul(original) != Some(joint) {
         return Err("unexpected self-join multiplicity".into());

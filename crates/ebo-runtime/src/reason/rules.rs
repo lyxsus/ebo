@@ -3,6 +3,7 @@
 use super::{Graph, Regime};
 use crate::graph::Id;
 use oxrdf::{NamedNode, vocab::rdfs};
+use std::sync::Arc;
 
 #[derive(Copy, Clone, Debug)]
 pub(crate) enum Slot {
@@ -39,9 +40,10 @@ pub(crate) fn table(g: &mut Graph, profile: Regime) -> Vec<Rule> {
     if profile == Regime::Subclass {
         return rules;
     }
-    let dom = k(g.terms.intern(rdfs::DOMAIN.into_owned()));
-    let range = k(g.terms.intern(rdfs::RANGE.into_owned()));
-    let sp = k(g.terms.intern(rdfs::SUB_PROPERTY_OF.into_owned()));
+    let terms = Arc::make_mut(&mut g.terms);
+    let dom = k(terms.intern(rdfs::DOMAIN.into_owned()));
+    let range = k(terms.intern(rdfs::RANGE.into_owned()));
+    let sp = k(terms.intern(rdfs::SUB_PROPERTY_OF.into_owned()));
     rule!("rdfs2",[p,dom,c],[x,p,y] => [x,ty,c]);
     rule!("rdfs3",[p,range,c],[x,p,y] => [y,ty,c]);
     rule!("rdfs5",[x,sp,y],[y,sp,z] => [x,sp,z]);
@@ -51,10 +53,7 @@ pub(crate) fn table(g: &mut Graph, profile: Regime) -> Vec<Rule> {
         return rules;
     }
 
-    let mut owl = |local: &str| {
-        k(g.terms
-            .intern(NamedNode::new_unchecked(format!("{OWL}{local}"))))
-    };
+    let mut owl = |local: &str| k(terms.intern(NamedNode::new_unchecked(format!("{OWL}{local}"))));
     let eq = owl("sameAs");
     let ec = owl("equivalentClass");
     let ep = owl("equivalentProperty");

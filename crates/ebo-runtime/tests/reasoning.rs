@@ -1,6 +1,6 @@
 use ebo_modules::{Problem, Program, Source};
 use ebo_runtime::{
-    algebra::{Rows, Step},
+    algebra::Rows,
     program::{Engine, Report, Value},
     reason::{Basis, Trace},
     types::Status,
@@ -47,7 +47,7 @@ fn column(v: &Value) -> Vec<&str> {
     rows(v)
         .keys
         .keys()
-        .map(|k| k[0].text().strip_prefix("urn:test:").unwrap())
+        .map(|k| k.at(0).text().strip_prefix("urn:test:").unwrap())
         .collect()
 }
 
@@ -55,16 +55,16 @@ fn rules(proof: &Trace) -> BTreeSet<&'static str> {
     let mut seen = HashSet::new();
     let mut names = BTreeSet::new();
     for (id, f) in proof.steps() {
-        match &f.basis {
+        match f.basis() {
             Basis::Asserted(a) => {
-                assert_eq!(a.triple, f.triple);
+                assert_eq!(a.triple.each_ref(), f.triple);
                 assert!(!a.origins.is_empty());
                 assert!(!a.ranges.is_empty() || !a.events.is_empty());
             }
             Basis::Derived { rule, premises } => {
                 assert!(!premises.is_empty());
                 assert!(premises.iter().all(|p| *p < id && seen.contains(p)));
-                names.insert(*rule);
+                names.insert(rule);
             }
         }
         assert!(seen.insert(id));
@@ -108,16 +108,9 @@ fn rdfs_saturates_regardless_of_order_and_rebuilds_from_assertions() {
         assert!(column(&v[3]).is_empty());
         assert_eq!(column(&v[4]), ["Human", "Person"]);
         assert_eq!(column(&v[5]), ["employedBy", "job"]);
-        let Step::Body {
-            derivations,
-            checks,
-            unproven,
-            ..
-        } = rows(&v[2]).keys.values().next().unwrap()[0][0].as_ref()
-        else {
-            panic!()
-        };
-        assert!(unproven.is_empty());
+        let body = rows(&v[2]).keys.steps()[0].body().unwrap();
+        let (derivations, checks) = (body.derivations(), body.checks());
+        assert!(body.unproven().is_empty());
         assert_eq!(checks[0].status, Status::Established);
         let support: BTreeSet<_> = derivations
             .iter()
@@ -149,7 +142,7 @@ fn some_values_from_never_generates_a_named_or_anonymous_endpoint() {
     let c = rows(&r.observations[1]).keys.keys().next().unwrap();
     assert!(c[0].text().starts_with("_:"));
     assert_eq!(report(&r.observations[2]).results[0].count, Some(0));
-    assert!(rows(&r.observations[3]).keys.contains_key(c));
+    assert!(rows(&r.observations[3]).keys.contains_key(&c.to_vec()));
 }
 
 #[test]
@@ -186,11 +179,9 @@ fn owl_rules_cover_resource_equality_property_joins_and_restrictions() {
     assert_eq!(column(&r.observations[1]), ["bo", "eli"]);
     assert_eq!(column(&r.observations[2]), ["bo", "bob", "eli"]);
     for proofs in rows(&r.observations[0]).keys.values() {
-        let Step::Body { derivations, .. } = proofs[0][0].as_ref() else {
-            panic!()
-        };
+        let derivations = proofs[0][0].body().unwrap().derivations();
         assert_eq!(derivations.len(), 11);
-        for trace in derivations {
+        for trace in &derivations {
             rules(trace);
         }
     }
@@ -643,7 +634,7 @@ fn rdf_results_keep_declared_messages_and_avoid_leaking_other_shape_lists() {
     let actual = statements
         .keys
         .keys()
-        .map(|k| k[0].text())
+        .map(|k| k.at(0).text())
         .collect::<Vec<_>>();
     assert_eq!(
         actual,

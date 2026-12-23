@@ -122,7 +122,7 @@ One UInt32 word stores eight four-bit codes. A group of 32 uses four words. A gr
 
 ```ebo
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 { Int4 } = std::types.
 w: Float32[1, 32] = [map(i => 2, arange(32))].
 q = quantize(w, Int4, groupSize: 32).
@@ -160,7 +160,7 @@ Run `ebo model branch integration/investigation/branch.ebo integration/investiga
 ## Attend to a suffix
 
 ```ebo
-...std::nn.
+...std::nn::prelude.
 q = Float32[[[0], [0]]].
 k = Float32[[[1], [2], [3], [4]]].
 answer = toList(causalAttention(q, k, k)).

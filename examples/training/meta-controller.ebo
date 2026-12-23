@@ -1,8 +1,8 @@
 # A differentiable support/query step for a 14 -> hidden -> 1 controller.
 # Each row holds two states, eight records and four masks over 28 hypotheses.
 ...std::prelude.
-...std::nn.
-...std::diff.
+...std::nn::prelude.
+...std::diff::prelude.
 
 axes = [0, 1, 2, 3].
 pub score(p, x) = linear(tanh(linear(x, p[0]) + p[1]), p[2]) + p[3].

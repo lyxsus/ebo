@@ -4,7 +4,7 @@ use super::*;
 use crate::exact::Number;
 use num_bigint::BigInt;
 use oxrdf::{
-    BlankNode, Literal, NamedNode, NamedOrBlankNode, Term, Triple,
+    BlankNode, Literal, NamedNode, Term, Triple,
     vocab::{rdf, xsd},
 };
 use std::collections::{HashMap, HashSet};
@@ -271,15 +271,12 @@ pub(super) fn decode(data: &Dataset) -> Result<Description> {
     };
     let mut root = None;
     for triple in data.default_graph().triples() {
-        let s = match &triple.subject {
-            NamedOrBlankNode::NamedNode(n) => Term::NamedNode(n.clone()),
-            NamedOrBlankNode::BlankNode(n) => Term::BlankNode(n.clone()),
-        };
-        let o = &triple.object;
+        let s = Term::from(triple.subject);
+        let o = triple.object.into_owned();
         if triple.predicate == rdf::TYPE
             && [Form::Expression, Form::Function, Form::Exists]
                 .iter()
-                .any(|f| *o == Term::NamedNode(rx(&format!("{f:?}"))))
+                .any(|f| o == Term::NamedNode(rx(&format!("{f:?}"))))
             && root.replace(s.clone()).is_some()
         {
             return Err("multiple expression roots".into());
@@ -287,9 +284,9 @@ pub(super) fn decode(data: &Dataset) -> Result<Description> {
         r.fields
             .entry(s)
             .or_default()
-            .entry(triple.predicate.clone())
+            .entry(triple.predicate.into_owned())
             .or_default()
-            .push(o.clone());
+            .push(o);
     }
     for (subject, props) in &r.fields {
         if (props.contains_key(&rdf::FIRST.into_owned())

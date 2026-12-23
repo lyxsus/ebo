@@ -117,7 +117,7 @@ reason(view, id) = {
     )[0]
 }.
 
-isRule(entry) = std::regex::matchesRegex(entry::status, "^rule ").
+isRule(entry) = std::text::matchesRegex(entry::status, "^rule ").
 visit(view, state, i) = {
     next = reason(view, state::queue[i]).
     premises = if(isRule(next), [x for x in next::because if !(x in state::queue)], []).

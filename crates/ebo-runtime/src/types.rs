@@ -369,7 +369,7 @@ impl Type {
             }
             if view.profile == Regime::OwlRl {
                 for (id, f) in view.edges(Some(v), rdf::TYPE.as_str(), None) {
-                    let other = &f.triple[2];
+                    let other = f.triple[2];
                     for pred in [
                         "http://www.w3.org/2002/07/owl#disjointWith",
                         "http://www.w3.org/2002/07/owl#complementOf",
@@ -415,7 +415,7 @@ impl Type {
             for (_, fact) in values {
                 let (status, reason) = field.expected.test(
                     Some(view),
-                    Some(&fact.triple[2]),
+                    Some(fact.triple[2]),
                     "RDF term",
                     roots,
                     fuel,

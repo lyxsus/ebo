@@ -183,7 +183,7 @@ fn literal_inline_and_external_e183_agree_with_every_original_transition() {
         assert_eq!(info["tensors"][name]["bytes"], bytes);
     }
     let tail = &source[source.find("probeSeed =").unwrap()..];
-    let imports = "{ UInt2, UInt3, UInt16 } = std::types. { toList } = std::binary. { concat } = std::prelude. ";
+    let imports = "{ UInt2, UInt3, UInt16 } = std::types. { toList } = std::tensor. { concat } = std::prelude. ";
     let external = format!(
         r#"{imports}m=src::"./model.safetensors". states: UInt2[2,4,4]=m::states. orders: UInt3[2,4,4,2]=m::orders. identifiers=m::identifiers. {tail}"#
     );

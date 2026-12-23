@@ -42,7 +42,7 @@ def source(root, letters, prompts, scale, adapters):
     shutil.copyfile(PROGRAM.with_name("adapter-feedback.ebo"), root / "online.ebo")
     text = f"""
     ...std::prelude.
-    ...std::nn.
+    ...std::nn::prelude.
     ...std::types::{{Int64}}.
     net=src::qwen::decoder(src::"./model.safetensors",({fields})).
     ab=src::"./adapter.safetensors".

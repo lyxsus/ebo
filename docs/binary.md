@@ -34,7 +34,7 @@ cmp "$out/model.safetensors" "$out/copy.safetensors"
 target/debug/ebo model tensor inline "$out/model.safetensors" states
 cat > "$out/read.ebo" <<'EOF'
 { UInt2, UInt3 } = std::types.
-{ toList } = std::binary.
+{ toList } = std::tensor.
 model = src::"./model.safetensors".
 states: UInt2[2,4,4] = model::states.
 orders: UInt3[2,4,4,2] = model::orders.

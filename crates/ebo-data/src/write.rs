@@ -1,5 +1,5 @@
 use crate::Dataset;
-use oxrdf::{BlankNode, GraphName, NamedOrBlankNode, Term, Triple};
+use oxrdf::{BlankNodeRef, GraphName, NamedOrBlankNodeRef, TermRef, TripleRef};
 use std::{
     collections::HashMap,
     fmt::{self, Write},
@@ -72,9 +72,9 @@ impl Dataset {
         };
         if version == RdfVersion::V11 {
             for t in self.graphs().flat_map(|(_, graph)| graph.triples()) {
-                match &t.object {
-                    Term::Triple(_) => return Err(ExportError::TripleTerms),
-                    Term::Literal(l) if l.direction().is_some() => {
+                match t.object {
+                    TermRef::Triple(_) => return Err(ExportError::TripleTerms),
+                    TermRef::Literal(l) if l.direction().is_some() => {
                         return Err(ExportError::DirectionalLiterals);
                     }
                     _ => (),
@@ -89,7 +89,7 @@ impl Dataset {
 /// Full IRIs and explicit list cells also work for shared tails and cycles.
 #[derive(Default)]
 struct Writer<'a> {
-    labels: HashMap<&'a BlankNode, usize>,
+    labels: HashMap<BlankNodeRef<'a>, usize>,
     output: String,
 }
 
@@ -137,30 +137,30 @@ impl<'a> Writer<'a> {
     fn name(&mut self, name: &'a GraphName) {
         match name {
             GraphName::NamedNode(iri) => write!(self.output, "{iri}").unwrap(),
-            GraphName::BlankNode(blank) => self.blank(blank),
+            GraphName::BlankNode(blank) => self.blank(blank.as_ref()),
             GraphName::DefaultGraph => unreachable!("only named graphs have labels"),
         }
     }
 
-    fn blank(&mut self, blank: &'a BlankNode) {
+    fn blank(&mut self, blank: BlankNodeRef<'a>) {
         let next = self.labels.len();
         let id = self.labels.entry(blank).or_insert(next);
         write!(self.output, "_:b{id}").unwrap();
     }
 
-    fn triple(&mut self, triple: &'a Triple) {
-        match &triple.subject {
-            NamedOrBlankNode::NamedNode(iri) => write!(self.output, "{iri}").unwrap(),
-            NamedOrBlankNode::BlankNode(blank) => self.blank(blank),
+    fn triple(&mut self, triple: TripleRef<'a>) {
+        match triple.subject {
+            NamedOrBlankNodeRef::NamedNode(iri) => write!(self.output, "{iri}").unwrap(),
+            NamedOrBlankNodeRef::BlankNode(blank) => self.blank(blank),
         }
         write!(self.output, " {} ", triple.predicate).unwrap();
-        match &triple.object {
-            Term::NamedNode(iri) => write!(self.output, "{iri}").unwrap(),
-            Term::BlankNode(blank) => self.blank(blank),
-            Term::Literal(literal) => write!(self.output, "{literal}").unwrap(),
-            Term::Triple(quoted) => {
+        match triple.object {
+            TermRef::NamedNode(iri) => write!(self.output, "{iri}").unwrap(),
+            TermRef::BlankNode(blank) => self.blank(blank),
+            TermRef::Literal(literal) => write!(self.output, "{literal}").unwrap(),
+            TermRef::Triple(quoted) => {
                 self.output.push_str("<<(");
-                self.triple(quoted);
+                self.triple(quoted.into());
                 self.output.push_str(")>>");
             }
         }

@@ -10,6 +10,23 @@ from lark import Lark, Token, Tree, UnexpectedInput
 STARTS = ("program", "dataset", "expression")
 
 
+def _is_choice(tokens: list[Token], at: int) -> bool:
+    """An arrow at the top level of the braces separates a choice from a fact."""
+    if at + 1 >= len(tokens) or tokens[at + 1] != "{":
+        return False
+    depth = 0
+    for token in tokens[at + 2 :]:
+        if token in ("(", "[", "{"):
+            depth += 1
+        elif token in (")", "]", "}"):
+            if depth == 0:
+                return False
+            depth -= 1
+        elif token == "=>" and depth == 0:
+            return True
+    return False
+
+
 class ContextualNames:
     """Disambiguate structural punctuation using tokens, never raw source regexes."""
 
@@ -98,8 +115,21 @@ class ContextualNames:
                 if token == "for" and after == "in" and prev != "[":
                     tokens[i] = token.update(type="_FOR")
                     generators.add(start)
-                elif token == "if" and start in generators and prev != "in" and prev != "for":
+                elif (token == "if" and start in generators and prev != "in" and prev != "for"
+                      and prev.type != "_GUARD"):
                     tokens[i] = token.update(type="_GUARD")
+            if tokens[i].type == "NAME" and token == "if" and _is_choice(tokens, i):
+                tokens[i] = token.update(type="_CHOICE")
+            elif (
+                token.type == "NAME"
+                and token == "else"
+                and nxt == "=>"
+                and prev == ";"
+                and stack
+                and stack[-1][0] > 0
+                and tokens[stack[-1][0] - 1].type == "_CHOICE"
+            ):
+                tokens[i] = token.update(type="_ELSE")
             if token in ("(", "[", "{"):
                 shape = (
                     token == "{"

@@ -1,7 +1,7 @@
 use ebo_data::{Dataset, Graph};
 use ebo_syntax::{Entry, parse};
 use oxrdf::{
-    BaseDirection, GraphName, Literal, NamedNode, NamedOrBlankNode, Term, Triple,
+    BaseDirection, GraphName, Literal, NamedNode, NamedOrBlankNode, Term, TermRef, Triple,
     vocab::{rdf, xsd},
 };
 
@@ -22,24 +22,24 @@ fn object(
     graph: &Graph,
     subject: impl Into<NamedOrBlankNode>,
     predicate: impl Into<NamedNode>,
-) -> &Term {
+) -> TermRef<'_> {
     let (s, p) = (subject.into(), predicate.into());
     let mut matches = graph
         .triples()
-        .filter(|t| t.subject == s && t.predicate == p);
-    let value = &matches.next().unwrap().object;
+        .filter(|t| t.subject == s.as_ref() && t.predicate == p.as_ref());
+    let value = matches.next().unwrap().object;
     assert!(matches.next().is_none());
     value
 }
 
-fn list<'a>(graph: &'a Graph, mut head: &'a Term) -> Vec<&'a Term> {
+fn list<'a>(graph: &'a Graph, mut head: TermRef<'a>) -> Vec<TermRef<'a>> {
     let mut items = Vec::new();
-    while let Term::BlankNode(cell) = head {
+    while let TermRef::BlankNode(cell) = head {
         assert!(items.len() < graph.triples().len(), "cyclic list");
-        items.push(object(graph, cell.clone(), rdf::FIRST));
-        head = object(graph, cell.clone(), rdf::REST);
+        items.push(object(graph, cell, rdf::FIRST));
+        head = object(graph, cell, rdf::REST);
     }
-    assert_eq!(head, &Term::from(rdf::NIL));
+    assert_eq!(head, TermRef::from(rdf::NIL));
     items
 }
 
@@ -59,37 +59,37 @@ fn main_example_preserves_all_three_graphs_and_six_blanks() {
         assert!(g.contains(&Triple::new(bo.clone(), rdf::TYPE, review(class))));
     }
     let home = object(g, bo.clone(), review("home"));
-    let Term::BlankNode(room) = home else {
+    let TermRef::BlankNode(room) = home else {
         panic!()
     };
     assert_eq!(object(g, bo.clone(), review("office")), home);
-    assert!(g.contains(&Triple::new(room.clone(), rdf::TYPE, review("Address"))));
-    let Term::BlankNode(address) = object(g, bo.clone(), review("address")) else {
+    assert!(g.contains(&Triple::new(room, rdf::TYPE, review("Address"))));
+    let TermRef::BlankNode(address) = object(g, bo.clone(), review("address")) else {
         panic!()
     };
     assert_ne!(address, room);
     assert_eq!(
-        object(g, address.clone(), review("city")),
-        &Term::from(Literal::new_language_tagged_literal("თბილისი", "ka").unwrap())
+        object(g, address, review("city")),
+        Term::from(Literal::new_language_tagged_literal("თბილისი", "ka").unwrap()).as_ref()
     );
     assert_eq!(
         object(g, bo.clone(), review("num")),
-        &Term::from(Literal::new_typed_literal("01", xsd::INTEGER))
+        Term::from(Literal::new_typed_literal("01", xsd::INTEGER)).as_ref()
     );
     let route = list(g, object(g, bo.clone(), review("itinerary")));
     assert_eq!(
         route,
         [
-            &Term::from(review("lab")),
-            &Term::from(review("west")),
-            &Term::from(review("lab"))
+            Term::from(review("lab")).as_ref(),
+            Term::from(review("west")).as_ref(),
+            Term::from(review("lab")).as_ref()
         ]
     );
     let asserted = Triple::new(bo, review("employer"), review("lab"));
     assert!(g.contains(&asserted));
     assert_eq!(
         object(g, review("claim"), rdf::REIFIES),
-        &Term::from(asserted)
+        Term::from(asserted).as_ref()
     );
 }
 
@@ -146,7 +146,7 @@ fn one_label_scope_across_graphs_but_fresh_between_loads() {
     assert_eq!(first.triple_count(), 12);
     assert_eq!(first.named_graphs().len(), 3);
     assert_eq!(graph(&first, "corrections").triples().len(), 0);
-    let office = |g: &Graph| object(g, review("bo"), review("office")).clone();
+    let office = |g: &Graph| object(g, review("bo"), review("office")).into_owned();
     let room = office(graph(&first, "directory"));
     assert_eq!(room, office(graph(&first, "survey")));
     assert_eq!(room, office(graph(&first.clone(), "directory")));
@@ -156,18 +156,21 @@ fn one_label_scope_across_graphs_but_fresh_between_loads() {
     let east = Triple::new(review("bo"), review("employer"), review("east"));
     assert_eq!(
         object(g, review("c1"), rdf::REIFIES),
-        &Term::from(west.clone())
+        Term::from(west.clone()).as_ref()
     );
     assert_eq!(
         object(g, review("c2"), rdf::REIFIES),
-        &Term::from(west.clone())
+        Term::from(west.clone()).as_ref()
     );
     assert_eq!(
         object(g, review("c3"), rdf::REIFIES),
-        &Term::from(east.clone())
+        Term::from(east.clone()).as_ref()
     );
     let nested = Triple::new(review("c3"), rdf::REIFIES, east.clone());
-    assert_eq!(object(g, review("c4"), rdf::REIFIES), &Term::from(nested));
+    assert_eq!(
+        object(g, review("c4"), rdf::REIFIES),
+        Term::from(nested).as_ref()
+    );
     assert!(!g.contains(&west));
     assert!(first.graphs().all(|(_, graph)| !graph.contains(&east)));
 }
@@ -182,17 +185,17 @@ fn itinerary_expands_nested_lists_and_preserves_dates() {
     let contacts = list(g, object(g, travel("journey"), travel("contacts")));
     assert_eq!(contacts.len(), 2);
     for (contact, n) in contacts.into_iter().zip([2, 0]) {
-        let Term::BlankNode(person) = contact else {
+        let TermRef::BlankNode(person) = contact else {
             panic!()
         };
-        assert_eq!(
-            list(g, object(g, person.clone(), travel("speaks"))).len(),
-            n
-        );
+        assert_eq!(list(g, object(g, person, travel("speaks"))).len(), n);
     }
     let visits = list(g, object(g, travel("journey"), travel("visits")));
     let expected = ["outbound", "transfer", "returnLeg"].map(|s| Term::from(travel(s)));
-    assert_eq!(visits, expected.iter().collect::<Vec<_>>());
+    assert_eq!(
+        visits,
+        expected.iter().map(Term::as_ref).collect::<Vec<_>>()
+    );
     let date = Literal::new_typed_literal("2026-12-20T07:30:00+04:00", xsd::DATE_TIME);
     assert!(g.contains(&Triple::new(travel("outbound"), travel("at"), date)));
 }
@@ -264,7 +267,7 @@ fn static_vocabularies_expand_without_fetching_or_guessing_separators() {
     assert_eq!(d.default_graph().origins(&employer).len(), 2);
     assert_eq!(
         object(d.default_graph(), review("bo"), review("seeAlso")),
-        &Term::from(NamedNode::new("https://example.org/rootleaf").unwrap())
+        Term::from(NamedNode::new("https://example.org/rootleaf").unwrap()).as_ref()
     );
     let legacy = Dataset::parse(r#"namespace x "urn:x:". x::s x::p x::o."#).unwrap();
     let concrete = Dataset::parse("<urn:x:s> <urn:x:p> <urn:x:o>.").unwrap();
@@ -277,4 +280,26 @@ fn logical_source_uses_one_fragment() {
     let p = ebo_syntax::parse("bo: Researcher.", ebo_syntax::Entry::Dataset);
     let d = ebo_data::Dataset::from_parse_at(&p, "https://example.org/a?x=1#old").unwrap();
     assert!(d.to_ebo().contains("<https://example.org/a?x=1#bo>"));
+}
+
+#[test]
+fn edits_keep_the_numbers_of_the_triples_that_stay() {
+    let fact = |i: usize| Triple::new(review(&format!("s{i}")), review("p"), review("o"));
+    let name = GraphName::DefaultGraph;
+    let (all, places) = Dataset::placed((0..3000).chain([7, 2999]).map(fact));
+    assert_eq!(places.len(), 3002);
+    assert_eq!(places[3000..], [7, 2999]);
+    let gone = Dataset::from_triples((10..2990).map(fact));
+    let mut left = all.difference_at(&name, &gone).unwrap();
+    let row = all.default_graph().row(&fact(2995)).unwrap();
+    assert_eq!(left.default_graph().row(&fact(2995)), Some(row));
+    assert_eq!(left.default_graph().position(row), Some(15));
+    assert_eq!(left.default_graph().row(&fact(10)), None);
+    // A graph that lost most of its triples can drop their names.
+    assert!(left.default_graph().is_sparse() && !all.default_graph().is_sparse());
+    let before: Vec<_> = left.to_ebo().lines().map(String::from).collect();
+    left.compact(&name);
+    assert_eq!(left.default_graph().name_count(), 22);
+    assert!(left.to_ebo().lines().eq(before));
+    assert_eq!(all.triple_count(), 3000);
 }

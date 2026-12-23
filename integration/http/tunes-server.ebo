@@ -1,7 +1,6 @@
 # GET /tune/E-E-F-G-G-F-E-D-C-C-D names the melody. Every request gets its own worker.
 ...std::prelude.
 ...std::text.
-...std::regex.
 http = src::"./server.ebo".
 tunes = src::"./tunes.ebo".
 

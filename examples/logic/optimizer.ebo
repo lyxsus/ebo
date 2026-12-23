@@ -21,20 +21,21 @@ ports = pattern(?node) { ?node ::op ?operation. }.
 projectNode(data, key) = {
     n = view(Node, data[key]).
     op = unique(n::op).
-    leaf = if(op == "literal", true, op == "input").
+    leaf = op == "literal" | op == "input".
     (index: unique(n::index), op: op,
      number: if(leaf, unique(n::number), 0),
      left: if(leaf, 0, unique(n::left::index)),
-     right: if(op == "add", unique(n::right::index),
-               if(op == "mul", unique(n::right::index), 0)))
+     right: if(op == "add" | op == "mul", unique(n::right::index), 0))
 }.
 
 # Emit scalar definitions without substituting text or copying shared terms.
 reg(i) = concat("v", toJson(i)).
-emit(n) = if(n::op == "literal", toJson(n::number),
-    if(n::op == "add", concat(reg(n::left), " + ", reg(n::right)),
-    if(n::op == "mul", concat(reg(n::left), " * ", reg(n::right)),
-    reg(n::left)))).
+emit(n) = if {
+    n::op == "literal" => toJson(n::number);
+    n::op == "add" => concat(reg(n::left), " + ", reg(n::right));
+    n::op == "mul" => concat(reg(n::left), " * ", reg(n::right));
+    else => reg(n::left)
+}.
 
 stepFor(n, steps) = {
     x = steps[n::left]::value.
@@ -43,9 +44,12 @@ stepFor(n, steps) = {
         (law: "sum", value: x + y)).
     product = if(y == 1, (law: "mulOne", value: x),
         (law: "product", value: x * y)).
-    if(n::op == "literal", (law: "literal", value: n::number),
-        if(n::op == "add", sum, if(n::op == "mul", product,
-        (law: n::op, value: x))))
+    if {
+        n::op == "literal" => (law: "literal", value: n::number);
+        n::op == "add" => sum;
+        n::op == "mul" => product;
+        else => (law: n::op, value: x)
+    }
 }.
 
 ordered(input) = {
@@ -86,8 +90,13 @@ interpret(nodes, degrees, point, axis) = {
         argument = if(degrees, if(n::number == axis, 1, 0), point[n::number]).
         plus = if(degrees, max(x, y), x + y).
         times = if(degrees, x + y, x * y).
-        v = if(n::op == "input", argument, if(n::op == "literal", literal,
-            if(n::op == "add", plus, if(n::op == "mul", times, x)))).
+        v = if {
+            n::op == "input" => argument;
+            n::op == "literal" => literal;
+            n::op == "add" => plus;
+            n::op == "mul" => times;
+            else => x
+        }.
         concat(values, [v])
     }.
     iterate([], count(nodes), visit)[count(nodes) - 1]
@@ -113,38 +122,41 @@ pub proveOpen(lhs, rhs, arity) = {
 # Rebuild a closed scalar DAG from its semantic ports. Indices order nodes
 # independently of triple order. No text from the graph becomes an identifier.
 oneOf(options, op) = {
-    step(found, i) = if(found, true, options[i] == op).
+    step(found, i) = found | options[i] == op.
     iterate(false, count(options), step)
 }.
 validNode(data, key) = {
     n = view(Node, data[key]).
     op = unique(n::op).
     i = unique(n::index).
-    left = if(count(n::left) == 1, if(count(n::left::op) == 1, unique(n::left::index) < i, false), false).
-    right = if(count(n::right) == 1, if(count(n::right::op) == 1, unique(n::right::index) < i, false), false).
-    noEdges = if(count(n::left) == 0, count(n::right) == 0, false).
-    number = if(noEdges, unique(n::number) >= 0, false).
-    binary = if(left, right, false).
-    alias = if(left, count(n::right) == 0, false).
-    other = if(oneOf(["add", "mul"], op), binary,
-        if(oneOf(["inline", "parameter", "reference"], op), alias, false)).
-    if(op == "input", if(number, unique(n::number) == i, false),
-        if(op == "literal", number, if(count(n::number) == 0, other, false)))
+    left = count(n::left) == 1 & count(n::left::op) == 1 & unique(n::left::index) < i.
+    right = count(n::right) == 1 & count(n::right::op) == 1 & unique(n::right::index) < i.
+    noEdges = count(n::left) == 0 & count(n::right) == 0.
+    number = noEdges & unique(n::number) >= 0.
+    binary = left & right.
+    alias = left & count(n::right) == 0.
+    if {
+        op == "input" => number & unique(n::number) == i;
+        op == "literal" => number;
+        count(n::number) != 0 => false;
+        oneOf(["add", "mul"], op) => binary;
+        else => alias & oneOf(["inline", "parameter", "reference"], op)
+    }
 }.
 checkedNodes(input, arity) = {
     g = snapshot(input).
     keys = rowRecords(match(g, ports)).
     root = rowRecords(match(g, resultPort)).
     output = require(count(root) == 1, root[0]::fields::node, message: "Expected one result").
-    check(ok, i) = if(ok, validNode(input, keys[i]::fields::node), false).
+    check(ok, i) = ok & validNode(input, keys[i]::fields::node).
     size = require(count(keys) <= 48, count(keys), message: "Node budget exceeded").
-    valid = if(count(view(Node, input[output])::op) == 1, iterate(true, size, check), false).
+    valid = count(view(Node, input[output])::op) == 1 & iterate(true, size, check).
     nodes = require(valid, ordered(input), message: "Invalid executable graph").
     aligned(ok, i) = {
         node = nodes[i].
-        if(ok, if(node::index == i, (node::op == "input") == (i < arity), false), false)
+        ok & node::index == i & (node::op == "input") == (i < arity)
     }.
-    require(if(size >= arity, iterate(true, size, aligned), false), nodes, message: "Invalid ordered inputs or indices")
+    require(size >= arity & iterate(true, size, aligned), nodes, message: "Invalid ordered inputs or indices")
 }.
 
 # Capture the validated graph as data. Only the point changes between calls.
@@ -152,7 +164,7 @@ pub functionFromGraph(input, arity) = {
     nodes = checkedNodes(input, arity).
     evaluate(point) = require(count(point) == arity, interpret(nodes, false, point, 0),
         message: "Wrong input dimension").
-    require(if(arity >= 1, if(arity <= 8, count(nodes) >= arity, false), false),
+    require(arity >= 1 & arity <= 8 & count(nodes) >= arity,
         evaluate, message: "Expected one to eight inputs")
 }.
 

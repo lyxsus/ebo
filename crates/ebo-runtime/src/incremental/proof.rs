@@ -1,9 +1,12 @@
 //! Retain only input coordinates across revisions. Materialization resolves
 //! those coordinates in the *current* view, including nested rejection proofs.
 use super::{Key, MAX_PROOF_STEPS, PROOF_LIMIT, Result, Rows, Step, err, positive::Positive};
-use crate::algebra::{Evidence, Groups, Proof, Reason};
+use crate::algebra::{Evidence, Groups, Proof, Reason, listed};
 use ebo_core::Iri;
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Recipe {
@@ -15,7 +18,7 @@ pub(super) enum Recipe {
     Group {
         column: String,
         required: usize,
-        groups: Groups<Self>,
+        groups: Groups<Rc<Self>>,
     },
     Absent {
         pattern: String,
@@ -23,22 +26,22 @@ pub(super) enum Recipe {
     },
 }
 
-impl Evidence for Recipe {
+impl Evidence for Rc<Recipe> {
     fn group(column: String, required: usize, groups: Groups<Self>) -> Self {
-        Self::Group {
+        Rc::new(Recipe::Group {
             column,
             required,
             groups,
-        }
+        })
     }
     fn absent(pattern: String, complete: Vec<Iri>) -> Self {
-        Self::Absent { pattern, complete }
+        Rc::new(Recipe::Absent { pattern, complete })
     }
 }
 
 /// A shared group can appear in many product rows. Account for the work
 /// needed to expand it in an explanation, even if its storage is shared.
-pub(super) fn charge(rows: &Rows<Recipe>, used: &mut usize) -> Result<()> {
+pub(super) fn charge(rows: &Rows<Rc<Recipe>>, used: &mut usize) -> Result<()> {
     fn add(used: &mut usize, n: usize) -> Result<()> {
         *used = used.saturating_add(n);
         if *used > MAX_PROOF_STEPS {
@@ -46,29 +49,29 @@ pub(super) fn charge(rows: &Rows<Recipe>, used: &mut usize) -> Result<()> {
         }
         Ok(())
     }
-    fn proofs(used: &mut usize, ps: &[Proof<Recipe>]) -> Result<()> {
-        for p in ps {
-            add(used, p.len())?;
-            for step in p {
-                if let Recipe::Group { groups, .. } = step.as_ref() {
-                    for nested in groups.values() {
-                        proofs(used, nested)?;
-                    }
+    fn proof(used: &mut usize, steps: &[Rc<Recipe>]) -> Result<()> {
+        add(used, steps.len())?;
+        for step in steps {
+            if let Recipe::Group { groups, .. } = step.as_ref() {
+                for nested in groups.values().flatten() {
+                    proof(used, nested)?;
                 }
             }
         }
         Ok(())
     }
-    for ps in rows.keys.values() {
-        proofs(used, ps)?;
-    }
+    proof(used, rows.keys.steps())?;
     for reason in rows.rejected.values() {
         add(used, 1)?;
         match reason {
-            Reason::Excluded { witnesses, .. } => proofs(used, witnesses)?,
+            Reason::Excluded { witnesses, .. } => {
+                for p in witnesses {
+                    proof(used, p)?;
+                }
+            }
             Reason::Count { groups, .. } => {
-                for p in groups.values() {
-                    proofs(used, p)?;
+                for p in groups.values().flatten() {
+                    proof(used, p)?;
                 }
             }
             _ => (),
@@ -79,8 +82,8 @@ pub(super) fn charge(rows: &Rows<Recipe>, used: &mut usize) -> Result<()> {
 
 // Only changes to a retained proof can invalidate its evidence. In particular,
 // touching an unrelated right-hand candidate is not a change to an absence.
-pub(super) fn touched(proofs: &[Proof<Recipe>], inputs: &[Positive]) -> bool {
-    proofs.iter().flatten().any(|step| match step.as_ref() {
+pub(super) fn touched(steps: &[Rc<Recipe>], inputs: &[Positive]) -> bool {
+    steps.iter().any(|step| match step.as_ref() {
         Recipe::Body { input, values, .. } => {
             let source = &inputs[*input];
             source
@@ -88,14 +91,14 @@ pub(super) fn touched(proofs: &[Proof<Recipe>], inputs: &[Positive]) -> bool {
                 .evidence
                 .contains(&values[..source.plan.columns.len()])
         }
-        Recipe::Group { groups, .. } => groups.values().any(|p| touched(p, inputs)),
+        Recipe::Group { groups, .. } => groups.values().flatten().any(|p| touched(p, inputs)),
         Recipe::Absent { .. } => false,
     })
 }
-pub(super) fn reason_touched(r: &Reason<Recipe>, inputs: &[Positive]) -> bool {
+pub(super) fn reason_touched(r: &Reason<Rc<Recipe>>, inputs: &[Positive]) -> bool {
     match r {
-        Reason::Excluded { witnesses, .. } => touched(witnesses, inputs),
-        Reason::Count { groups, .. } => groups.values().any(|p| touched(p, inputs)),
+        Reason::Excluded { witnesses, .. } => witnesses.iter().any(|p| touched(p, inputs)),
+        Reason::Count { groups, .. } => groups.values().flatten().any(|p| touched(p, inputs)),
         _ => false,
     }
 }
@@ -105,11 +108,11 @@ pub(super) fn reason_touched(r: &Reason<Recipe>, inputs: &[Positive]) -> bool {
 /// materialization ends and are used solely as map keys.
 struct Resolver<'a> {
     inputs: &'a [Positive],
-    steps: HashMap<*const Recipe, Rc<Step>>,
+    steps: HashMap<*const Recipe, Step>,
 }
 
 impl<'a> Resolver<'a> {
-    fn step(&mut self, recipe: &'a Rc<Recipe>) -> Rc<Step> {
+    fn step(&mut self, recipe: &'a Rc<Recipe>) -> Step {
         let id = Rc::as_ptr(recipe);
         if let Some(existing) = self.steps.get(&id) {
             return existing.clone();
@@ -124,15 +127,8 @@ impl<'a> Resolver<'a> {
                 column,
                 required,
                 groups,
-            } => Rc::new(Step::Group {
-                column: column.clone(),
-                required: *required,
-                groups: self.groups(groups),
-            }),
-            Recipe::Absent { pattern, complete } => Rc::new(Step::Absent {
-                pattern: pattern.clone(),
-                complete: complete.clone(),
-            }),
+            } => Step::group(column.clone(), *required, self.groups(groups)),
+            Recipe::Absent { pattern, complete } => Step::absent(pattern.clone(), complete.clone()),
         };
         if Rc::strong_count(recipe) > 1 {
             self.steps.insert(id, step.clone());
@@ -140,19 +136,18 @@ impl<'a> Resolver<'a> {
         step
     }
 
-    fn proofs(&mut self, proofs: &'a [Proof<Recipe>]) -> Vec<Proof> {
+    fn proofs(&mut self, proofs: impl Iterator<Item = &'a [Rc<Recipe>]>) -> Vec<Proof> {
         proofs
-            .iter()
             .map(|p| p.iter().map(|s| self.step(s)).collect())
             .collect()
     }
-    fn groups(&mut self, groups: &'a Groups<Recipe>) -> Groups {
+    fn groups(&mut self, groups: &'a Groups<Rc<Recipe>>) -> Groups {
         groups
             .iter()
-            .map(|(v, p)| (v.clone(), self.proofs(p)))
+            .map(|(v, p)| (v.clone(), self.proofs(listed(p))))
             .collect()
     }
-    fn reason(&mut self, reason: &'a Reason<Recipe>) -> Reason {
+    fn reason(&mut self, reason: &'a Reason<Rc<Recipe>>) -> Reason {
         match reason {
             Reason::Count {
                 column,
@@ -165,7 +160,7 @@ impl<'a> Resolver<'a> {
             },
             Reason::Excluded { pattern, witnesses } => Reason::Excluded {
                 pattern: pattern.clone(),
-                witnesses: self.proofs(witnesses),
+                witnesses: self.proofs(listed(witnesses)),
             },
             Reason::Incomplete { pattern, missing } => Reason::Incomplete {
                 pattern: pattern.clone(),
@@ -176,22 +171,28 @@ impl<'a> Resolver<'a> {
     }
 }
 
-pub(super) fn extend(out: &mut Rows, rows: &Rows<Recipe>, inputs: &[Positive], key: Option<&Key>) {
+pub(super) fn extend(
+    out: &mut Rows,
+    keys: &mut BTreeMap<Key, Vec<Proof>>,
+    rows: &Rows<Rc<Recipe>>,
+    inputs: &[Positive],
+    key: Option<&Key>,
+) {
     let mut resolver = Resolver {
         inputs,
         steps: HashMap::new(),
     };
     if let Some(key) = key {
         if let Some(p) = rows.keys.get(key) {
-            out.keys.insert(key.clone(), resolver.proofs(p));
+            keys.insert(key.clone(), resolver.proofs(p.iter()));
         } else if let Some(r) = rows.rejected.get(key) {
             out.rejected.insert(key.clone(), resolver.reason(r));
         }
     } else {
-        out.keys.extend(
+        keys.extend(
             rows.keys
                 .iter()
-                .map(|(k, p)| (k.clone(), resolver.proofs(p))),
+                .map(|(k, p)| (k.to_vec(), resolver.proofs(p.iter()))),
         );
         out.rejected.extend(
             rows.rejected
@@ -201,7 +202,7 @@ pub(super) fn extend(out: &mut Rows, rows: &Rows<Recipe>, inputs: &[Positive], k
     }
 }
 
-pub(super) fn empty(rows: &Rows<Recipe>, inputs: &[Positive]) -> Rows {
+pub(super) fn empty(rows: &Rows<Rc<Recipe>>, inputs: &[Positive]) -> Rows {
     let mut out = Rows::new(rows.columns.clone());
     out.predicates = rows.predicates.clone();
     out.fallback = Resolver {

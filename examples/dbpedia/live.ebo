@@ -24,7 +24,7 @@ local = snapshot(graph {
 policy = theory([rule(pattern(?country, ?hub) {
     ?country warehouse ?hub.
     ?hub status Active.
-}, [?country, dispatchVia, ?hub])]).
+}, [?country, ::dispatchVia, ?hub])]).
 run = derive(local, policy).
 eligible = snapshot(conclusions(run)).
 routes(c) = pattern(?hub) { $c dispatchVia ?hub. }.
@@ -37,7 +37,7 @@ explain(row) = {
     found = rowRecords(match(eligible, routes(country))).
     options = map(x => {
         hub = x::fields::hub.
-        goal = [country, dispatchVia, hub].
+        goal = [country, ::dispatchVia, hub].
         (hub: hub, proofVerified: verifyEvidence(local, policy, goal, evidenceFor(run, goal)))
     }, found).
     localFacts = map(x => x::fields, rowRecords(match(local, known(country)))).

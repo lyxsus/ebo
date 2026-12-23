@@ -79,21 +79,14 @@ fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
                     .all(|n| !matches!(n.kind(), Kind::NamedArgument | Kind::Spread))
                 && p.native(module, &parts[0]).as_deref() == Some("if")
             {
-                compile(p, module, parts[1].clone(), code);
-                let branch = code.len();
-                code.push(Code::Branch(node, 0));
-                compile(p, module, parts[2].clone(), code);
-                let jump = code.len();
-                code.push(Code::Jump(0));
-                let otherwise = code.len();
-                if let Code::Branch(_, dest) = &mut code[branch] {
-                    *dest = otherwise
-                }
-                compile(p, module, parts[3].clone(), code);
-                code[jump] = Code::Jump(code.len());
+                compile_branch(p, module, &node, &parts[1..], code)
             } else {
                 code.push(Code::Call(node))
             }
+        }
+        Kind::Choice => {
+            let parts = node.children().collect::<Vec<_>>();
+            compile_branch(p, module, &node, &parts, code)
         }
         Kind::Binary => {
             let op = node
@@ -112,6 +105,26 @@ fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
         }
         _ => code.push(Code::Eval(node)),
     }
+}
+fn compile_branch(
+    p: &Program,
+    module: ModuleId,
+    node: &Node,
+    parts: &[Node],
+    code: &mut Vec<Code>,
+) {
+    compile(p, module, parts[0].clone(), code);
+    let branch = code.len();
+    code.push(Code::Branch(node.clone(), 0));
+    compile(p, module, parts[1].clone(), code);
+    let jump = code.len();
+    code.push(Code::Jump(0));
+    let otherwise = code.len();
+    if let Code::Branch(_, dest) = &mut code[branch] {
+        *dest = otherwise
+    }
+    compile(p, module, parts[2].clone(), code);
+    code[jump] = Code::Jump(code.len());
 }
 impl Engine<'_> {
     pub(super) fn bytecode(&mut self, env: &Env, node: &Node) -> Result<Value> {

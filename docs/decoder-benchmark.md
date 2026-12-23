@@ -29,6 +29,8 @@ Those are uploaded once and reused. Qwen's 198 submissions per token, down from
 1,094, are its 197 projections and the device probe. Attention now stays on CPU
 at these lengths.
 
+The CPU rows predate the [vector kernels](transformers.md#execution-plans). On a Linux machine with four Intel Xeon cores at 2.3 GHz, those kernels moved cached GPT-2 decode from about 100 to 40 ms per token and cached Qwen3-0.6B from about 545 to 175 ms. PyTorch took 16 and 72 ms there with four threads. The logits kept the same bits. These are medians over nine tokens in each of two runs. The Apple M2 Pro has not been measured again.
+
 ## What to fix first
 
 *This section describes the version measured on 22 December.*

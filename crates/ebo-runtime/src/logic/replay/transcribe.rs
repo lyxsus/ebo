@@ -7,16 +7,13 @@ use super::{
 };
 use crate::{
     Ground,
-    algebra::{Assertion, Proof, Step},
+    algebra::{Assertion, Step},
     logic::Justification,
     program::Value,
     reason::{Basis, Trace},
 };
 use ebo_kernel::{Atom, MAX_STEPS, Term};
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    rc::Rc,
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 type Fact = (u32, Vec<u32>);
 /// One way to read a prefix of a witness: its length, row and last step.
@@ -56,7 +53,12 @@ pub fn proofs(
         ) if asked == key => {
             let mut total = 0;
             let mut seen = BTreeSet::new();
-            for proof in rows.keys.get(key).into_iter().flatten() {
+            for proof in rows
+                .keys
+                .get(key)
+                .into_iter()
+                .flat_map(|proofs| proofs.iter())
+            {
                 let mut w = Writer::new(lowered);
                 let (_, _, step) = w
                     .rows(node, proof, 0)
@@ -110,10 +112,10 @@ impl<'a> Writer<'a> {
     }
 
     fn id(&self, term: &Ground) -> Option<u32> {
-        self.lowered.terms.lookup(term).map(|i| i as u32)
+        self.lowered.terms.lookup(term)
     }
 
-    fn triple(&self, t: &[Ground; 3]) -> Option<[u32; 3]> {
+    fn triple(&self, t: [&Ground; 3]) -> Option<[u32; 3]> {
         let [s, p, o] = t;
         Some([self.id(s)?, self.id(p)?, self.id(o)?])
     }
@@ -186,7 +188,7 @@ impl<'a> Writer<'a> {
     }
 
     fn stated(&mut self, node: &GraphNode, a: &Assertion) -> Option<u32> {
-        let row = self.triple(&a.triple)?;
+        let row = self.triple(a.triple.each_ref())?;
         if let Some(&step) = self.known.get(&(node.relation, row.to_vec())) {
             return Some(step);
         }
@@ -246,7 +248,7 @@ impl<'a> Writer<'a> {
     fn visible(&mut self, view: &ViewNode, trace: &Trace) -> Option<u32> {
         let mut steps = HashMap::new();
         for (id, fact) in trace.steps() {
-            let step = match &fact.basis {
+            let step = match fact.basis() {
                 Basis::Asserted(a) => {
                     let step = self.stated(&view.graph, a)?;
                     match view.lift {
@@ -255,12 +257,12 @@ impl<'a> Writer<'a> {
                     }
                 }
                 Basis::Derived { rule, premises } => {
-                    let row = self.triple(&fact.triple)?.to_vec();
+                    let row = self.triple(fact.triple)?.to_vec();
                     let inputs: Vec<_> = premises.iter().map(|p| steps[p]).collect();
                     // Some rules of the table share one name.
                     view.rules
                         .iter()
-                        .filter(|(name, _)| name == rule)
+                        .filter(|(name, _)| *name == rule)
                         .find_map(|(_, r)| {
                             let step = self.apply(*r, inputs.clone())?;
                             (self.steps[step as usize].1.1 == row).then_some(step)
@@ -275,7 +277,7 @@ impl<'a> Writer<'a> {
 
     /// A witness lists its steps from left to right without the operations
     /// around them. A union can read one prefix in several ways.
-    fn rows(&mut self, node: &RowNode, proof: &Proof, at: usize) -> Vec<Reading> {
+    fn rows(&mut self, node: &RowNode, proof: &[Step], at: usize) -> Vec<Reading> {
         let mut out = self.readings(node, proof, at);
         out.sort_unstable();
         out.dedup_by(|a, b| (a.0, &a.1) == (b.0, &b.1));
@@ -287,7 +289,7 @@ impl<'a> Writer<'a> {
         Some((end, self.steps[step as usize].1.1.clone(), step))
     }
 
-    fn readings(&mut self, node: &RowNode, proof: &Proof, at: usize) -> Vec<Reading> {
+    fn readings(&mut self, node: &RowNode, proof: &[Step], at: usize) -> Vec<Reading> {
         match &node.kind {
             RowKind::Leaf {
                 view,
@@ -338,7 +340,7 @@ impl<'a> Writer<'a> {
                 let mut out = Vec::new();
                 for (mut end, row, a) in self.rows(left, proof, at) {
                     if *marked {
-                        if !matches!(proof.get(end).map(Rc::as_ref), Some(Step::Absent { .. })) {
+                        if !matches!(proof.get(end), Some(Step::Absent(_))) {
                             continue;
                         }
                         end += 1;
@@ -377,15 +379,11 @@ impl<'a> Writer<'a> {
         atoms: usize,
         join: u32,
         project: u32,
-        step: Option<&Rc<Step>>,
+        step: Option<&Step>,
     ) -> Option<u32> {
-        let Step::Body {
-            terms, derivations, ..
-        } = step?.as_ref()
-        else {
-            return None;
-        };
-        if derivations.len() != atoms || !terms.keys().eq(variables) {
+        let found = step?.body()?;
+        let derivations = found.derivations();
+        if derivations.len() != atoms || !found.terms().iter().map(|(name, _)| name).eq(variables) {
             return None;
         }
         let inputs = derivations
@@ -402,14 +400,14 @@ impl<'a> Writer<'a> {
         required: usize,
         distinct: usize,
         rule: u32,
-        step: Option<&Rc<Step>>,
+        step: Option<&Step>,
     ) -> Option<u32> {
-        let Step::Group { groups, .. } = step?.as_ref() else {
+        let Step::Group(group) = step? else {
             return None;
         };
         let mut inputs = Vec::new();
         let mut values = Vec::new();
-        for (value, proofs) in groups {
+        for (value, proofs) in &group.groups {
             if values.len() == required {
                 break;
             }

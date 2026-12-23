@@ -133,7 +133,7 @@ fail on unmet checked contracts.
 
 ```ebo
 ...std::rdf::prelude.
-...std::relations::{transpose, transitive, closure}.
+...std::relations::prelude::{transpose, transitive, closure}.
 :: = <https://example.org/>.
 
 lab parent school.

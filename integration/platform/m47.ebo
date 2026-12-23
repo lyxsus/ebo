@@ -7,15 +7,15 @@ s = snapshot(graph {
     t2 { owner ada; tag review }.
     t3 { owner bo; tag urgent }.
 }).
-people = [ada, bo].
-tasks = [t1, t2, t3].
-tags = [urgent, review].
-assignment = transpose(incidence(s, owner, tasks, people)).
-labels = incidence(s, tag, tasks, tags).
+people = [::ada, ::bo].
+tasks = [::t1, ::t2, ::t3].
+tags = [::urgent, ::review].
+assignment = transpose(incidence(s, ::owner, tasks, people)).
+labels = incidence(s, ::tag, tasks, tags).
 pub work() = (assignment, labels).
 pub wrong() = (labels, labels).
 pub proof = contract(assignment, labels, Provenance).
 
 edited = remove(s, graph { t2 tag review. }).
-pub revised() = (transpose(incidence(edited, owner, tasks, people)), incidence(edited, tag, tasks, tags)).
+pub revised() = (transpose(incidence(edited, ::owner, tasks, people)), incidence(edited, ::tag, tasks, tags)).
 pub reversed() = (transpose(labels), transpose(assignment)).

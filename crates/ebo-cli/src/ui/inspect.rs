@@ -4,7 +4,7 @@ use super::{Json, Result, explain};
 use ebo_data::{Dataset, Graph};
 use ebo_runtime::interactive::{Item, Render, Screen};
 use oxrdf::{
-    GraphName, NamedNode, NamedOrBlankNode, Term,
+    GraphName, NamedNode, NamedOrBlankNode, NamedOrBlankNodeRef, TermRef,
     vocab::{rdf, xsd},
 };
 use serde_json::json;
@@ -12,26 +12,26 @@ use std::collections::HashSet;
 const NS: &str = "https://example.org/review/";
 const CARD: &str = "https://example.org/ui/Card";
 const GUESS: &str = "https://example.org/neural/Hypothesis";
-fn field<'a>(g: &'a Graph, s: &NamedOrBlankNode, p: &str) -> Result<&'a Term> {
+fn field<'a>(g: &'a Graph, s: NamedOrBlankNodeRef, p: &str) -> Result<TermRef<'a>> {
     let mut matches = g
         .triples()
-        .filter(|t| t.subject == *s && t.predicate.as_str() == p);
+        .filter(|t| t.subject == s && t.predicate.as_str() == p);
     let v = matches
         .next()
         .ok_or_else(|| format!("missing {p} on {s}"))?;
     if matches.next().is_some() {
         return Err(format!("ambiguous {p} on {s}"));
     }
-    Ok(&v.object)
+    Ok(v.object)
 }
-fn iri(value: &Term) -> Result<String> {
+fn iri(value: TermRef) -> Result<String> {
     match value {
-        Term::NamedNode(n) => Ok(n.as_str().into()),
+        TermRef::NamedNode(n) => Ok(n.as_str().into()),
         _ => Err("expected an IRI".into()),
     }
 }
-fn number(value: &Term) -> Result<f64> {
-    if let Term::Literal(l) = value
+fn number(value: TermRef) -> Result<f64> {
+    if let TermRef::Literal(l) = value
         && [xsd::INTEGER, xsd::DECIMAL, xsd::DOUBLE].contains(&l.datatype())
         && let Ok(x) = l.value().parse::<f64>()
         && x.is_finite()
@@ -40,17 +40,17 @@ fn number(value: &Term) -> Result<f64> {
     }
     Err("expected a finite numeric literal".into())
 }
-fn list(g: &Graph, head: &Term) -> Result<Vec<String>> {
+fn list(g: &Graph, head: TermRef) -> Result<Vec<String>> {
     let mut values = vec![];
     let mut cursor = head;
     let mut seen = HashSet::new();
-    while cursor != &rdf::NIL.into() {
+    while cursor != rdf::NIL.into() {
         if !seen.insert(cursor) || seen.len() > 4096 {
             return Err("cyclic or oversized list".into());
         }
-        let cell = NamedOrBlankNode::try_from(cursor.clone()).map_err(explain)?;
-        values.push(iri(field(g, &cell, rdf::FIRST.as_str())?)?);
-        cursor = field(g, &cell, rdf::REST.as_str())?;
+        let cell = NamedOrBlankNode::try_from(cursor.into_owned()).map_err(explain)?;
+        values.push(iri(field(g, cell.as_ref(), rdf::FIRST.as_str())?)?);
+        cursor = field(g, cell.as_ref(), rdf::REST.as_str())?;
     }
     Ok(values)
 }
@@ -59,12 +59,12 @@ fn cards(g: &Graph) -> Result<(Render, Vec<Json>)> {
     let mut actions = vec![];
     let mut base = None;
     for t in g.triples().filter(|t| {
-        t.predicate == rdf::TYPE && matches!(&t.object,Term::NamedNode(n) if n.as_str()==CARD)
+        t.predicate == rdf::TYPE && matches!(t.object,TermRef::NamedNode(n) if n.as_str()==CARD)
     }) {
-        let NamedOrBlankNode::NamedNode(id) = &t.subject else {
+        let NamedOrBlankNodeRef::NamedNode(id) = t.subject else {
             return Err("card occurrence must be named".into());
         };
-        let value = |p: &str| field(g, &t.subject, &format!("{NS}{p}"));
+        let value = |p: &str| field(g, t.subject, &format!("{NS}{p}"));
         let key = list(g, value("key")?)?;
         let evidence = list(g, value("evidence")?)?;
         let version = iri(value("base")?)?;
@@ -74,15 +74,15 @@ fn cards(g: &Graph) -> Result<(Render, Vec<Json>)> {
         {
             return Err("mixed card revisions".into());
         }
-        let action = NamedOrBlankNode::try_from(value("action")?.clone()).map_err(explain)?;
-        let prop = |p: &str| field(g, &action, &format!("{NS}{p}"));
+        let action = NamedOrBlankNode::try_from(value("action")?.into_owned()).map_err(explain)?;
+        let prop = |p: &str| field(g, action.as_ref(), &format!("{NS}{p}"));
         if list(g, prop("key")?)? != key
             || iri(prop("base")?)? != version
             || iri(prop("intent")?)? != format!("{NS}select")
         {
             return Err("card and action disagree".into());
         }
-        let Term::Literal(rank) = value("rank")? else {
+        let TermRef::Literal(rank) = value("rank")? else {
             return Err("expected a rank".into());
         };
         if rank.datatype() != xsd::INTEGER {
@@ -128,20 +128,21 @@ pub(super) fn read(path: &str, order: &[&str]) -> Result<Json> {
     let mut suggestions = vec![];
     for (name, g) in d.graphs() {
         for t in g.triples().filter(|t| {
-            t.predicate == rdf::TYPE && matches!(&t.object,Term::NamedNode(n) if n.as_str()==GUESS)
+            t.predicate == rdf::TYPE
+                && matches!(t.object,TermRef::NamedNode(n) if n.as_str()==GUESS)
         }) {
-            let Term::Triple(edge) = field(
+            let TermRef::Triple(edge) = field(
                 g,
-                &t.subject,
+                t.subject,
                 "http://www.w3.org/1999/02/22-rdf-syntax-ns#reifies",
             )?
             else {
                 return Err("expected quoted statement".into());
             };
-            let by = |p: &str| field(g, &t.subject, &format!("{NS}{p}"));
+            let by = |p: &str| field(g, t.subject, &format!("{NS}{p}"));
             let asserted: Vec<_> = d
                 .graphs()
-                .filter(|(_, g)| g.contains(edge))
+                .filter(|(_, g)| g.contains(edge.as_ref()))
                 .map(|(n, _)| n.to_string())
                 .collect();
             suggestions.push(json!({"graph":name.to_string(),"subject":t.subject.to_string(),"statement":edge.to_string(),

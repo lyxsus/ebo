@@ -4,7 +4,7 @@
 use super::relation::{charge, index};
 use crate::{
     Ground,
-    algebra::{Proof, Rows},
+    algebra::{Key, Proof, Rows},
     view::View,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -15,7 +15,7 @@ pub(super) fn expand(
     starts: Option<&BTreeSet<Ground>>,
     reflexive: bool,
     carrier: Option<&BTreeSet<Ground>>,
-    out: &mut Rows,
+    out: &mut BTreeMap<Key, Vec<Proof>>,
     budget: &mut usize,
 ) -> Result<(), String> {
     let index = index(base);
@@ -39,8 +39,7 @@ pub(super) fn expand(
         }
         charge(budget, 1)?;
         if reflexive {
-            out.keys
-                .insert(vec![start.clone(), start.clone()], vec![vec![]]);
+            out.insert(vec![start.clone(), start.clone()], vec![vec![]]);
         }
         let mut queue = VecDeque::from([start]);
         let mut prefix = BTreeMap::<&Ground, Proof>::from([(start, vec![])]);
@@ -49,7 +48,7 @@ pub(super) fn expand(
                 continue;
             };
             for &(dest, edges) in neighbors {
-                for edge in edges {
+                for edge in edges.iter() {
                     let head = &prefix[mid];
                     charge(budget, head.len() + edge.len())?;
                     let proof: Proof = head.iter().chain(edge).cloned().collect();
@@ -57,8 +56,7 @@ pub(super) fn expand(
                         slot.insert(proof.clone());
                         queue.push_back(dest)
                     }
-                    out.keys
-                        .entry(vec![start.clone(), dest.clone()])
+                    out.entry(vec![start.clone(), dest.clone()])
                         .or_default()
                         .push(proof);
                 }

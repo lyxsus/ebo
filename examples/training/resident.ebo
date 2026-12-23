@@ -1,7 +1,7 @@
 # Online feedback for one frozen four-bit projection. Each reply
 # supplies five target scores. Only the rank-one adapter is updated.
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 ...std::types::{Int4}.
 ...std::diff.
 ...std::math::{square}.

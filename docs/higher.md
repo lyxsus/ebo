@@ -147,7 +147,7 @@ generates a complete example with deterministic synthetic data.
 
 ```ebo
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 controller = src::"./meta-controller.ebo".
 m = src::"./examples.safetensors".
 support = (x: m::sx, y: m::sy).

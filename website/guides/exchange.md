@@ -9,7 +9,7 @@ A correction to a paper can change its explanation before it changes the answer.
 :: = <https://example.org/review/>.
 lib = src::"./queries/library.ebo".
 start = snapshot(load("./review.ttl"), infer: subclass, incremental: true).
-before = watch(start, lib::works(q), by: ?r).
+before = watch(start, lib::works(::q), by: ?r).
 one = remove(start, graph { b1 topic logic. }).
 middle = advance(before, one).
 two = remove(one, graph { b1 topic graphs. }).
@@ -27,7 +27,7 @@ Look for `before`, `middle` and `after`. A **watch** remembers the query togethe
 
 ## Check the update against a fresh query
 
-Append `match(two, lib::works(q)).` and compare it to `after`. A fresh calculation is a useful way to test an incremental one. The expected agreement includes more than the number of rows.
+Append `match(two, lib::works(::q)).` and compare it to `after`. A fresh calculation is a useful way to test an incremental one. The expected agreement includes more than the number of rows.
 
 The [complete example](playground.html#queries/live.ebo) restores both topics, records all four states and checks each one. Try restoring just one. Which count goes back to its initial value?
 

@@ -43,7 +43,7 @@ fn oracle(mut a: u16, reflexive: bool) -> u16 {
 fn observe(rel: &Relation, v: &View) -> u16 {
     let nodes = (0..3).map(iri).collect::<Vec<_>>();
     let mut mask = 0;
-    for (pair, proofs) in rel.evaluate(v, None).unwrap().keys {
+    for (pair, proofs) in &rel.evaluate(v, None).unwrap().keys {
         assert!(!proofs.is_empty());
         let (i, j) = (
             nodes.iter().position(|x| x == &pair[0]).unwrap(),
@@ -99,7 +99,7 @@ fn direct_feature_specialization_matches_ordinary_calls_after_renaming() {
         :: = <urn:t:>. b age 7. a age 4.
         people = subjects(self,[::b,::a]).
         columns = src::f::{years, score}.
-        X: Float64[people,[score,years]] = featurize(people,columns).
+        X: Float64[people,[::score,::years]] = featurize(people,columns).
         evidence = cellEvidence(X,::b,::years)."#;
     let program = Program::link(Source::new("main", text), |_, _| {
         Ok(Source::new(

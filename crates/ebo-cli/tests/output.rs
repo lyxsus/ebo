@@ -22,7 +22,7 @@ fn values_print_in_ebo_notation() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let source = r#"...std::prelude. ...std::rdf::prelude. ...std::relations::{transitive}.
-        ...std::nn. ...std::logic.
+        ...std::nn::prelude. ...std::logic.
         :: = <urn:x:>.
         parentEdge = edge(::parent).
         ancestor = transitive(parentEdge).

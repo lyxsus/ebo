@@ -1,11 +1,11 @@
 # Basic graph patterns over store.ebo. A term starting with ? is a variable.
 ...std::prelude.
 ...std::collections.
-...std::binary.
+...std::binary::prelude.
 ...std::text.
 store = src::store.
 
-isVariable(term) = std::regex::matchesRegex(term, "^[?]").
+isVariable(term) = std::text::matchesRegex(term, "^[?]").
 
 slot(db, term) = if(
     isVariable(term),

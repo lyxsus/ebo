@@ -204,7 +204,7 @@ fn unresolved_feature_cell_can_be_resumed_but_denied_and_malformed_cells_cannot(
     );
     let denied = code.replace(
         "subjects(knowledge, [::bo])",
-        "view(shape { age: Int; salary: Int? }, subjects(knowledge, [::bo]), denied: [salary])",
+        "view(shape { age: Int; salary: Int? }, subjects(knowledge, [::bo]), denied: [::salary])",
     );
     put(dir, "main.ebo", &denied);
     failure(

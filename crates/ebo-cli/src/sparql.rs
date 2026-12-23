@@ -74,12 +74,7 @@ fn load(file: &str, rev: &str) -> R<(u64, Store)> {
             _ => {}
         }
         for t in graph.triples() {
-            store.insert(&Quad::new(
-                t.subject.clone(),
-                t.predicate.clone(),
-                t.object.clone(),
-                g.clone(),
-            ))?;
+            store.insert(&Quad::new(t.subject, t.predicate, t.object, g.clone()))?;
         }
     }
     Ok((id, store))

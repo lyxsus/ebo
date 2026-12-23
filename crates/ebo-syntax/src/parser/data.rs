@@ -34,7 +34,7 @@ impl Parser<'_> {
             || (pattern && matches!(self.kind(), Var | Capture));
         let tail = matches!(self.nth(1), Colon | LBrace | Name | Path | Iri)
             || (pattern && matches!(self.nth(1), Var | Capture));
-        is_subject && tail
+        is_subject && tail && !self.starts_choice()
     }
     pub(super) fn fact_or_expr(&mut self, pattern: bool) -> Result {
         if self.starts_fact(pattern) {

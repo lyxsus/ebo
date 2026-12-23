@@ -93,7 +93,7 @@ fn qualified(
     if disjoint {
         for (id, parent) in shapes.edges(None, &format!("{SH}property"), Some(n)) {
             dependency.push(id);
-            for (property_id, prop) in objects(shapes, &parent.triple[0], "property") {
+            for (property_id, prop) in objects(shapes, parent.triple[0], "property") {
                 budget.charge(1)?;
                 if let Some((sibling_id, other)) = one(shapes, &prop, "qualifiedValueShape")?
                     && other != shape
@@ -335,7 +335,7 @@ pub(super) fn compile(shapes: &View, budget: &mut Budget) -> Result<Shapes> {
     let mut operators = HashMap::new();
     for (id, fact) in shapes.indexed_facts() {
         budget.charge(1)?;
-        let [s, p, o] = &fact.triple;
+        let [s, p, o] = fact.triple;
         if s.text().starts_with("_:") {
             // Path operators require a single outgoing arc. Index it once.
             operators

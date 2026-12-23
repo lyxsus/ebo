@@ -2,7 +2,7 @@
 ...std::rdf::prelude.
 :: = <https://example.org/review/>.
 lib = src::"./library.ebo".
-works = lib::works(q).
+works = lib::works(::q).
 pub ctx = snapshot(load("../review.ttl"), infer: subclass, incremental: true).
 pub once = remove(ctx, graph { b1 topic logic. }).
 pub twice = remove(once, graph { b1 topic graphs. }).
@@ -12,6 +12,6 @@ pub after = advance(middle, twice).
 restored = advance(after, add(twice, graph { b1 { topic logic, graphs }. })).
 pub history = [before, middle, after, restored].
 verified = [verifyWatch(before), verifyWatch(middle), verifyWatch(after), verifyWatch(restored)].
-why(current(middle), r: bo, w: b1).
+why(current(middle), r: ::bo, w: ::b1).
 # Expect 7, 7, 6, 7 keys and 9, 8, 7, 9 witnesses.
 # The first deletion changes just one explanation. The second removes the key.

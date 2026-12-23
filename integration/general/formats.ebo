@@ -8,7 +8,7 @@ pub test_words() = join(words("this  works"), "-") == "this-works".
 pub test_unicode() = fromUtf8(toUtf8("東京")) == "東京".
 pub test_csv() = parseCsv(toCsv([["a,b", "x"]]))[0][0] == "a,b".
 pub test_json() = parseJson(toJson((n: 42)))::n == 42.
-pub test_regex() = std::regex::matchesRegex("AB12", "^[A-Z]+[0-9]+$").
+pub test_regex() = std::text::matchesRegex("AB12", "^[A-Z]+[0-9]+$").
 pub test_math() = std::math::gcd(36, 12) == 12.
 pub test_path() = std::path::extension("data/records.csv") == "csv".
 pub test_xml() = std::xml::parseXml("<item>42</item>")::children[0] == "42".
