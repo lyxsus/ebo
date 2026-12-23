@@ -11,6 +11,7 @@ The tables further down keep the original figures.
 | Model | Weights on Metal | Warm prompt ms | Decode ms | Min–max ms | Tokens/s | Bytes uploaded per token |
 |---|---|---:|---:|---:|---:|---:|
 | qwen3 | in place | 230–249 | 104–153 | 98–195 | 6.5–9.6 | 2.07 MB |
+| gpt2 | in place | 75.4 | 41.8 | 40.6–42.5 | 23.9 | 0.26 MB |
 | gpt2 | uploaded once | 125.6 | 55.9 | 50.9–78.4 | 17.9 | 0.26 MB |
 | gpt2 | copied every time | 147.1 | 127.3 | 118.4–142.4 | 7.9 | 494 MB |
 
@@ -25,11 +26,41 @@ same on CPU and Metal, and the largest difference among the five prompt rows of
 logits was 0.00015.
 
 GPT-2's file puts its matrices at odd byte offsets, which Metal cannot address.
-Those are uploaded once and reused. Qwen's 198 submissions per token, down from
+They were first uploaded once and reused. The later in-place row reads them from
+a [snapshot that aligns them](transformers.md#metal-matrix-products), at a load
+average of about 7. Qwen's 198 submissions per token, down from
 1,094, are its 197 projections and the device probe. Attention now stays on CPU
 at these lengths.
 
-The CPU rows predate the [vector kernels](transformers.md#execution-plans). On a Linux machine with four Intel Xeon cores at 2.3 GHz, those kernels moved cached GPT-2 decode from about 100 to 40 ms per token and cached Qwen3-0.6B from about 545 to 175 ms. PyTorch took 16 and 72 ms there with four threads. The logits kept the same bits. These are medians over nine tokens in each of two runs. The Apple M2 Pro has not been measured again.
+The CPU rows predate the [vector kernels](transformers.md#execution-plans). On a Linux machine with four Intel Xeon cores at 2.3 GHz, those kernels moved cached GPT-2 decode from about 100 to 40 ms per token and cached Qwen3-0.6B from about 545 to 175 ms. PyTorch took 16 and 72 ms there with four threads. The logits kept the same bits. These are medians over nine tokens in each of two runs.
+
+The same kernels on this M2 Pro, with cached decoding and a load average of about 7:
+
+| Model | Device | Warm prompt ms | Decode ms | Min–max ms | Tokens/s | Repetitions |
+|---|---|---:|---:|---:|---:|---:|
+| gpt2 | cpu | 25.9 | 15.4 | 14.8–15.8 | 65.1 | 3 |
+| qwen3 | cpu | 166.7 | 104.5 | 99.6–139.5 | 9.6 | 2 |
+
+GPT-2 is therefore faster on CPU than on Metal here, and Qwen3-1.7B is about
+equal, because each Metal product waits for its own round trip.
+
+### Four-bit Qwen3-4B
+
+`ebo chat` on the MLX four-bit Qwen3-4B checkpoint with a 17-token prompt,
+greedy replies and a load average of 6 to 7:
+
+| Build | First token s | Tokens/s | Process memory |
+|---|---:|---:|---:|
+| Scalar kernel, codes copied | 14.8 | 4.2 | not measured |
+| Grouped kernel, codes copied | 14.0–15.8 | 3.4–4.0 | 1.4–2.0 GB |
+| Grouped kernel, codes in place | 3.2 | 5.4 | 84–141 MB |
+
+These are single runs, except the last row, which has two. Process memory
+excludes the mapped file. The first token includes copying the weights where
+they are copied. In a kernel test with a 32,768 × 2,560 matrix, the grouped
+kernel took about 0.5 ms for one row and 15 ms for 64, against 0.9 and 57 ms.
+CPU and Metal chose the same three tokens, and their logits for five prompt
+rows differed by at most 0.00015.
 
 ## What to fix first
 

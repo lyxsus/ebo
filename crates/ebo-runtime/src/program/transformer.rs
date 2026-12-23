@@ -1223,22 +1223,37 @@ fn mapped_projection_reads_the_checkpoint_in_place() {
             }
         }
     }
-    // Shift the file by one byte so that no weight is aligned. Each matrix is
-    // uploaded once, and only while the budget lasts.
-    let mut shifted = raw.as_slice().to_vec();
-    let header = u64::from_le_bytes(shifted[..8].try_into().unwrap()) + 1;
-    shifted[..8].copy_from_slice(&header.to_le_bytes());
-    shifted.insert(7 + header as usize, b' ');
-    std::fs::write(&path, &shifted).unwrap();
-    let odd = Archive::decode(Bytes::snapshot(&path).unwrap()).unwrap();
-    let w = &odd.tensors()["f32"];
     let x = Array {
         shape: vec![2, 23],
         data: (0..46).map(|i| (i as f32 * 0.31).cos()).collect(),
     }
     .output()
     .unwrap();
+    // A header of odd length would leave every weight at an odd address. The
+    // snapshot realigns the payload without changing the file's bytes or hash.
+    let mut shifted = raw.as_slice().to_vec();
+    let header = u64::from_le_bytes(shifted[..8].try_into().unwrap()) + 1;
+    shifted[..8].copy_from_slice(&header.to_le_bytes());
+    shifted.insert(7 + header as usize, b' ');
+    std::fs::write(&path, &shifted).unwrap();
+    let snapshot = Bytes::snapshot(&path).unwrap();
+    assert_eq!(snapshot.as_slice(), shifted);
+    assert_eq!(snapshot.sha256(), ebo_binary::digest(&shifted));
+    let odd = Archive::decode(snapshot).unwrap();
+    let realigned = ModelCache::new([&odd], 0);
+    let gpu = project(&x, &odd.tensors()["f32"], true, Some(&realigned)).unwrap();
+    assert_eq!(realigned.report()["projectedInPlace"], 1);
+    let gpu = Array::read(&gpu).unwrap();
+    // Under another name the same file keeps its odd offsets. Each matrix is
+    // uploaded once, and only while the budget lasts.
+    let path = dir.path().join("w.bin");
+    std::fs::write(&path, &shifted).unwrap();
+    let odd = Archive::decode(Bytes::snapshot(&path).unwrap()).unwrap();
+    let w = &odd.tensors()["f32"];
     let cpu = Array::read(&project(&x, w, false, None).unwrap()).unwrap();
+    for (a, b) in cpu.data.iter().zip(&gpu.data) {
+        assert!((a - b).abs() < 1e-5)
+    }
     for (limit, copies) in [(w.byte_len(), 2), (w.byte_len() - 1, 0)] {
         let files = ModelCache::new([&odd], limit);
         for _ in 0..2 {
@@ -1386,14 +1401,20 @@ fn sample_token(x: Array, temp: f32, k: usize, p: f32, seed: u64) -> Result<usiz
             "expected finite logits vector, nonnegative temperature and 0 < top-p <= 1".into(),
         );
     }
-    let mut ids: Vec<_> = (0..x.data.len()).collect();
-    ids.sort_by(|&i, &j| x.data[j].partial_cmp(&x.data[i]).unwrap());
+    let order = |&i: &usize, &j: &usize| {
+        let (a, b) = (x.data[i], x.data[j]);
+        b.partial_cmp(&a).unwrap().then(i.cmp(&j))
+    };
     if temp == 0. || k == 1 {
-        return Ok(ids[0]);
+        return (0..x.data.len()).min_by(order).ok_or("empty logits".into());
     }
-    if k > 0 {
+    let mut ids: Vec<_> = (0..x.data.len()).collect();
+    // Only the k best need sorting, which matters for a large vocabulary.
+    if k > 0 && k < ids.len() {
+        ids.select_nth_unstable_by(k - 1, order);
         ids.truncate(k)
     }
+    ids.sort_unstable_by(order);
     let max = x.data[ids[0]] as f64;
     let mut sum = 0.;
     let cumulative: Vec<_> = ids

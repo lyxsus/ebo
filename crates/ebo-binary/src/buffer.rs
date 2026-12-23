@@ -5,7 +5,8 @@ use std::{fmt, ops::Range, sync::Arc};
 enum Storage {
     Owned(Vec<u8>),
     #[cfg(not(target_family = "wasm"))]
-    Mapped(memmap2::Mmap, String),
+    // The pages, the first byte of the file in them, and the file's hash.
+    Mapped(memmap2::Mmap, usize, String),
 }
 
 /// An immutable shared buffer. A subrange keeps its backing store alive.
@@ -61,13 +62,22 @@ impl Bytes {
     pub fn is_empty(&self) -> bool {
         self.range.is_empty()
     }
+    /// The whole page-aligned mapping behind this view and the view's position
+    /// in it, for devices that address memory by page.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn pages(&self) -> Option<(&[u8], usize)> {
+        match &*self.storage {
+            Storage::Mapped(map, ..) => Some((map, self.range.start)),
+            Storage::Owned(_) => None,
+        }
+    }
     pub fn mapped(&self) -> bool {
         !matches!(*self.storage, Storage::Owned(_))
     }
     pub fn sha256(&self) -> String {
         #[cfg(not(target_family = "wasm"))]
-        if let Storage::Mapped(map, hash) = &*self.storage
-            && self.range == (0..map.len())
+        if let Storage::Mapped(map, start, hash) = &*self.storage
+            && self.range == (*start..map.len())
         {
             return hash.clone();
         }
@@ -77,7 +87,7 @@ impl Bytes {
         let data: &[u8] = match &*self.storage {
             Storage::Owned(v) => v,
             #[cfg(not(target_family = "wasm"))]
-            Storage::Mapped(m, _) => m,
+            Storage::Mapped(m, ..) => m,
         };
         &data[self.range.clone()]
     }
@@ -123,6 +133,10 @@ impl Bytes {
     /// Stream a mutable host file into an unlinked, private snapshot. This costs
     /// one sequential copy, but prevents a later write/truncate from invalidating
     /// any live Rust references. Pages in the read-only map fault in on demand.
+    ///
+    /// A SafeTensors header may have any length, which can leave every tensor
+    /// at an odd address. The private copy of such a file starts a few bytes
+    /// into its first page, so that the payload is aligned to eight bytes.
     #[cfg(not(target_family = "wasm"))]
     pub fn snapshot(path: &std::path::Path) -> Result<Self> {
         let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -134,6 +148,22 @@ impl Bytes {
         use std::io::{Read, Write};
         let mut sha = Sha256::new();
         let mut buffer = vec![0; 256 * 1024];
+        let mut start = 0;
+        if path.extension().is_some_and(|e| e == "safetensors") {
+            let mut prefix = Vec::with_capacity(8);
+            Read::by_ref(&mut file)
+                .take(8)
+                .read_to_end(&mut prefix)
+                .map_err(|e| e.to_string())?;
+            if let Ok(length) = <[u8; 8]>::try_from(prefix.as_slice()) {
+                start = u64::from_le_bytes(length).wrapping_neg() as usize % 8;
+            }
+            sha.update(&prefix);
+            private
+                .write_all(&[0; 8][..start])
+                .and_then(|_| private.write_all(&prefix))
+                .map_err(|e| e.to_string())?;
+        }
         loop {
             let size = file.read(&mut buffer).map_err(|e| e.to_string())?;
             if size == 0 {
@@ -151,8 +181,8 @@ impl Bytes {
         // writable mapping is created, and the handle is dropped on return.
         let map = unsafe { memmap2::Mmap::map(&private) }.map_err(|e| e.to_string())?;
         Ok(Self {
-            range: 0..map.len(),
-            storage: Arc::new(Storage::Mapped(map, format!("{:x}", sha.finalize()))),
+            range: start..map.len(),
+            storage: Arc::new(Storage::Mapped(map, start, format!("{:x}", sha.finalize()))),
         })
     }
 }

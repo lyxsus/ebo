@@ -39,6 +39,27 @@ pub(super) struct Affine {
     identity: OnceCell<Json>,
     #[cfg(target_os = "macos")]
     gpu: OnceCell<crate::neural::device::Packed4>,
+    // The archive holding the codes and their byte position in it.
+    #[cfg(target_os = "macos")]
+    home: Option<(Shared, usize)>,
+}
+/// One archive's bytes as Metal sees them, opened on first use and shared by
+/// every weight inside it. None records storage Metal cannot read in place.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+struct Shared {
+    file: ebo_binary::Bytes,
+    view: Rc<OnceCell<Option<Rc<crate::neural::device::Mapped>>>>,
+}
+#[cfg(target_os = "macos")]
+impl Shared {
+    fn open(&self) -> Result<Option<Rc<crate::neural::device::Mapped>>> {
+        if let Some(view) = self.view.get() {
+            return Ok(view.clone());
+        }
+        let view = crate::neural::device::Mapped::open(&self.file)?.map(Rc::new);
+        Ok(self.view.get_or_init(|| view).clone())
+    }
 }
 
 fn floating(t: &Tensor) -> bool {
@@ -135,6 +156,8 @@ impl Weight {
                 identity: OnceCell::new(),
                 #[cfg(target_os = "macos")]
                 gpu: OnceCell::new(),
+                #[cfg(target_os = "macos")]
+                home: None,
             })),
         })
     }
@@ -328,6 +351,10 @@ impl Weight {
                         l.shape[1],
                         bytes.as_slice(),
                         &a.params,
+                        match &a.home {
+                            Some((shared, offset)) => shared.open()?.map(|file| (file, *offset)),
+                            None => None,
+                        },
                     )?;
                     let _ = a.gpu.set(packed);
                 }
@@ -395,10 +422,9 @@ struct Pool {
     limit: usize,
     hits: usize,
     misses: usize,
-    // One entry per archive, opened on its first dense Metal projection.
-    // None records storage that Metal cannot read in place.
+    // One entry per archive, in the same order.
     #[cfg(target_os = "macos")]
-    mapped: Vec<Option<Option<crate::neural::device::Mapped>>>,
+    mapped: Vec<Shared>,
     // Matrices that Metal cannot address in the file, uploaded once. Their
     // bytes count toward the limit.
     #[cfg(target_os = "macos")]
@@ -421,18 +447,25 @@ impl ModelCache {
     /// Limit the sum of decoded metadata and possible device copies.
     /// Snapshots already held by the calling host are excluded.
     pub fn new<'a>(files: impl IntoIterator<Item = &'a ebo_binary::Archive>, limit: usize) -> Self {
+        let archives: Vec<_> = files
+            .into_iter()
+            .flat_map(|a| a.storage().cloned())
+            .collect();
         Self(Rc::new(RefCell::new(Pool {
-            archives: files
-                .into_iter()
-                .flat_map(|a| a.storage().cloned())
+            #[cfg(target_os = "macos")]
+            mapped: archives
+                .iter()
+                .map(|file| Shared {
+                    file: file.clone(),
+                    view: Rc::default(),
+                })
                 .collect(),
+            archives,
             limit,
             loaded: VecDeque::new(),
             reserved: 0,
             hits: 0,
             misses: 0,
-            #[cfg(target_os = "macos")]
-            mapped: Vec::new(),
             #[cfg(target_os = "macos")]
             copies: Vec::new(),
             in_place: 0,
@@ -487,17 +520,12 @@ impl ModelCache {
             half,
             transposed,
         };
-        if offset.is_multiple_of(if half { 2 } else { 4 }) {
-            pool.mapped.resize_with(pool.archives.len(), || None);
-            let slot = &mut pool.mapped[index];
-            if slot.is_none() {
-                *slot = Some(Mapped::open(file)?);
-            }
-            if let Some(Some(weights)) = slot {
-                weights.project(&matrix(offset), x, y)?;
-                pool.in_place += 1;
-                return Ok(true);
-            }
+        if let Some(weights) = pool.mapped[index].open()?
+            && weights.aligned(offset, if half { 2 } else { 4 })
+        {
+            weights.project(&matrix(offset), x, y)?;
+            pool.in_place += 1;
+            return Ok(true);
         }
         let found = pool.copies.iter().position(|(t, _)| t.same_view(w));
         let index = match found {
@@ -556,7 +584,16 @@ impl ModelCache {
                     pool.hits += 1;
                     return Ok(Value::Quantized(q));
                 }
-                let q = Rc::new(Weight::load_affine(codes, scales, offsets, None, group)?);
+                #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+                let mut weight = Weight::load_affine(codes, scales, offsets, None, group)?;
+                #[cfg(target_os = "macos")]
+                if let Encoding::Affine(a) = &mut weight.encoding {
+                    a.home = pool.mapped.iter().find_map(|shared| {
+                        let offset = codes.bytes().offset_in(&shared.file)?;
+                        Some((shared.clone(), offset))
+                    });
+                }
+                let q = Rc::new(weight);
                 pool.misses += 1;
                 // A program can slice the same archive in many ways.
                 // Reserve eight bytes per group for the host pair and

@@ -171,10 +171,12 @@ dispatch failure stops generation. The default for `model generate` is CPU.
 
 FP32 and BF16 checkpoint matrices stay in the private file mapping, and Metal
 reads them there. No weight is copied after the snapshot, and the mapping adds
-no allocation of the checkpoint's size. Only activations move per product. A
-matrix at a byte offset Metal cannot address, as in the published GPT-2 file,
-is uploaded once and reused. These uploads share the 4 GiB budget of the handle
-cache. A tensor computed by the program is still copied for each product.
+no allocation of the checkpoint's size. Only activations move per product.
+Four-bit codes are read in place too. Some files, such as the published GPT-2
+one, have a header length that puts every tensor at an odd address. The private
+copy of a `.safetensors` file is shifted by up to seven bytes to align them. A
+matrix that is still at an offset Metal cannot address is uploaded once and
+reused. These uploads share the 4 GiB budget of the handle cache. A tensor computed by the program is still copied for each product.
 `--plan` does not count these products. The device adds each row in four or
 sixteen partial totals, so its logits can differ from the scalar CPU order in
 the last bits.

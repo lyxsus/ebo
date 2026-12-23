@@ -89,7 +89,7 @@ kernel void ebo_parameters(
 }
 
 // Weights are packed [out, in/8], parameters [out, in/64, 2].
-// In the pullback we read the same encoded weight, reversing the contraction.
+// This is the pullback: it reads the encoded weight, reversing the contraction.
 // No atomics or materialized transpose. Each lane owns one output element.
 kernel void ebo_affine4(constant uint *s [[buffer(0)]],
     device const float *x [[buffer(1)]], device const uint *words [[buffer(2)]],
@@ -98,30 +98,12 @@ kernel void ebo_affine4(constant uint *s [[buffer(0)]],
     const uint m=s[0], k=s[1], n=s[2];
     if (id >= m*n) return;
     const uint i=id/n, j=id%n;
-    const bool reverse=s[3]!=0;
     float sum=0.0f;
-    if (reverse) {
-        for (uint t=0; t<k; ++t) {
-            const uint q=t*n+j;
-            const uint nibble = (words[q/8] >> ((q%8)*4)) & 15u;
-            const float2 sb = affine[q/s[4]];
-            const float w = float(nibble)*sb.x + sb.y;
-            sum += x[i*k+t]*w;
-        }
-    } else {
-        // The input width is a multiple of the group size. Load each pair once per
-        // group and each packed word once, retaining the reduction order.
-        for (uint g=0; g<k; g+=s[4]) {
-            const uint q=j*k+g;
-            const float2 sb = affine[q/s[4]];
-            for (uint t=0; t<s[4]; t+=8) {
-                const uint word=words[(q+t)/8];
-                for (uint u=0; u<8; ++u) {
-                    const float w=float((word >> (4*u)) & 15u)*sb.x+sb.y;
-                    sum += x[i*k+g+t+u]*w;
-                }
-            }
-        }
+    for (uint t=0; t<k; ++t) {
+        const uint q=t*n+j;
+        const uint nibble = (words[q/8] >> ((q%8)*4)) & 15u;
+        const float2 sb = affine[q/s[4]];
+        sum += x[i*k+t]*(float(nibble)*sb.x + sb.y);
     }
     y[id]=sum;
 }
@@ -208,3 +190,55 @@ template [[host_name("ebo_mapped_f32")]] kernel void ebo_mapped<float>(constant 
     device const float *, device const float *, device float *, uint2);
 template [[host_name("ebo_mapped_bf16")]] kernel void ebo_mapped<ushort>(constant uint *,
     device const float *, device const ushort *, device float *, uint2);
+
+// The forward product of the packed layout above. Group size and row count are
+// compile-time constants so that the loops unroll, and one lane decodes each
+// weight once for up to four input rows. Eight rows ran slower per row on an
+// M2 Pro. Within a group the scale and offset factor out: sum x*(c*s+b) = s*sum(x*c) + b*sum(x).
+template <uint G, uint R>
+inline void affine_block(device const float *x, device const uint *words,
+    device const float2 *affine, device float *y, uint k, uint n) {
+    float4 acc[R] = {0};
+    for (uint g=0; g<k/G; ++g) {
+        const float2 sb=affine[g];
+        float4 codes[R] = {0}, plain[R] = {0};
+        for (uint t=0; t<G/8; ++t) {
+            const uint word=words[g*(G/8)+t];
+            const float4 a=float4((uint4(word) >> uint4(0,4,8,12)) & 15u);
+            const float4 b=float4((uint4(word) >> uint4(16,20,24,28)) & 15u);
+            for (uint r=0; r<R; ++r) {
+                device const packed_float4 *v =
+                    (device const packed_float4 *)(x+r*k+g*G+t*8);
+                const float4 p=float4(v[0]), q=float4(v[1]);
+                codes[r] += p*a;
+                codes[r] += q*b;
+                plain[r] += p+q;
+            }
+        }
+        for (uint r=0; r<R; ++r) acc[r] += codes[r]*sb.x + plain[r]*sb.y;
+    }
+    for (uint r=0; r<R; ++r)
+        y[ulong(r)*n]=(acc[r].x+acc[r].y)+(acc[r].z+acc[r].w);
+}
+template <uint G>
+kernel void ebo_affine4_rows(constant uint *s [[buffer(0)]],
+    device const float *x [[buffer(1)]], device const uint *words [[buffer(2)]],
+    device const float2 *affine [[buffer(3)]], device float *y [[buffer(4)]],
+    uint2 id [[thread_position_in_grid]]) {
+    const uint m=s[0], k=s[1], n=s[2], j=id.x, first=id.y*4;
+    if (j >= n || first >= m) return;
+    device const float *input = x + ulong(first)*k;
+    device const uint *row = words + ulong(j)*(k/8);
+    device const float2 *pairs = affine + ulong(j)*(k/G);
+    device float *out = y + ulong(first)*n + j;
+    switch (min(4u, m-first)) {
+        case 1: affine_block<G,1>(input, row, pairs, out, k, n); break;
+        case 2: affine_block<G,2>(input, row, pairs, out, k, n); break;
+        case 3: affine_block<G,3>(input, row, pairs, out, k, n); break;
+        default: affine_block<G,4>(input, row, pairs, out, k, n);
+    }
+}
+template [[host_name("ebo_affine4_rows32")]] kernel void ebo_affine4_rows<32>(constant uint *,
+    device const float *, device const uint *, device const float2 *, device float *, uint2);
+template [[host_name("ebo_affine4_rows64")]] kernel void ebo_affine4_rows<64>(constant uint *,
+    device const float *, device const uint *, device const float2 *, device float *, uint2);

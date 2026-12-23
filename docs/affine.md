@@ -68,8 +68,9 @@ array limit still applies to these, the input, the output and adapter
 intermediates. A single packed product allows at most 2³¹ scalar products.
 To train on more rows use [batchMean](higher.md#chunked-means-and-second-derivatives).
 The packed base may exceed the dense limit. The host keeps the archive
-snapshot, original metadata and a Float32 pair per group. Metal allocates
-a device copy of the codes and pairs on first use. Neither path requires
+snapshot, original metadata and a Float32 pair per group. Metal reads the
+codes from that snapshot and copies the pairs on first use. Codes that do not
+come from a file, or are not aligned to four bytes, are copied as well. Neither path requires
 Python, a temporary unpacked checkpoint or a call to MLX.
 
 ### Replacing a tiled projection

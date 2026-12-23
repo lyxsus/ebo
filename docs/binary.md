@@ -48,7 +48,9 @@ selection. A dotted key can use `model::("layer.0.weight")`. Only bare Ebo
 identifiers become declarations. Keys cannot inject statements.
 Binary imports use the existing local project boundary. The native host
 hashes and copies the file once into an anonymous snapshot and maps that
-snapshot read-only. This takes file-sized temporary storage. Mapping is
+snapshot read-only. The copy of a `.safetensors` file may begin with up to
+seven padding bytes, which align its tensors and are not part of its bytes or
+hash. This takes file-sized temporary storage. Mapping is
 lazy and drops with the last view. Validation reads the header, boolean
 payloads and packed padding. Subsequent host writes cannot invalidate
 the view. In-memory hosts supply bytes directly through `Source::binary`.

@@ -25,6 +25,7 @@ struct Context {
     device: Object<dyn MTLDevice>,
     queue: Object<dyn MTLCommandQueue>,
     affine: Pipeline,
+    affine_rows: [Pipeline; 2],
     mapped: [Pipeline; 2],
     counts: Pipeline,
     forward: Pipeline,
@@ -67,6 +68,7 @@ impl Context {
         };
         Ok(Self {
             affine: kernel("ebo_affine4")?,
+            affine_rows: [kernel("ebo_affine4_rows32")?, kernel("ebo_affine4_rows64")?],
             mapped: [kernel("ebo_mapped_f32")?, kernel("ebo_mapped_bf16")?],
             counts: kernel("ebo_counts")?,
             forward: kernel("ebo_forward")?,
@@ -400,7 +402,8 @@ pub(crate) fn dense_impl(
 /// Retain the packed model on the same Metal device as the evaluator.
 /// Only activations, a five-word descriptor and results change between calls.
 pub(crate) struct Packed4 {
-    codes: Buffer,
+    codes: std::rc::Rc<Mapped>,
+    offset: usize,
     params: Buffer,
     group: usize,
     rows: usize,
@@ -412,6 +415,7 @@ impl Packed4 {
         cols: usize,
         bytes: &[u8],
         params: &[[f32; 2]],
+        home: Option<(std::rc::Rc<Mapped>, usize)>,
     ) -> Result<Self> {
         let n = rows
             .checked_mul(cols)
@@ -425,25 +429,28 @@ impl Packed4 {
         {
             return Err("invalid Metal Q4 storage".into());
         }
+        // Read the codes inside the checkpoint file when Metal can address
+        // them there. A copy is aligned even where the file is not.
+        let (codes, offset) = match home {
+            Some((file, offset))
+                if file.aligned(offset, 4)
+                    && offset
+                        .checked_add(bytes.len())
+                        .is_some_and(|end| end <= file.len) =>
+            {
+                (file, offset)
+            }
+            _ => (std::rc::Rc::new(Mapped::copy(bytes)?), 0),
+        };
         autoreleasepool(|_| {
             GPU.with(|slot| {
                 let gpu = slot
                     .get_or_init(Context::new)
                     .as_ref()
                     .map_err(Clone::clone)?;
-                // SAFETY: nonempty byte-aligned input, copied synchronously by
-                // Metal. The resulting device allocation is uint-aligned. A
-                // SafeTensors subrange need not have host-side u32 alignment.
-                let codes = unsafe {
-                    gpu.device.newBufferWithBytes_length_options(
-                        NonNull::from(&bytes[0]).cast(),
-                        bytes.len(),
-                        MTLResourceOptions::StorageModeShared,
-                    )
-                }
-                .ok_or("Metal packed weight upload failed")?;
                 Ok(Self {
                     codes,
+                    offset,
                     params: gpu.floats(params.as_flattened())?,
                     group,
                     rows,
@@ -490,22 +497,43 @@ impl Packed4 {
                 let enc = cb
                     .computeCommandEncoder()
                     .ok_or("missing Metal Q4 encoder")?;
-                enc.setComputePipelineState(&gpu.affine);
-                for (index, b) in [&shape, &input, &self.codes, &self.params, &output]
-                    .into_iter()
-                    .enumerate()
+                let pipe = if reverse {
+                    &gpu.affine
+                } else {
+                    &gpu.affine_rows[usize::from(self.group == 64)]
+                };
+                enc.setComputePipelineState(pipe);
+                for (index, (b, offset)) in [
+                    (&shape, 0),
+                    (&input, 0),
+                    (&self.codes.buffer, self.codes.start + self.offset),
+                    (&self.params, 0),
+                    (&output, 0),
+                ]
+                .into_iter()
+                .enumerate()
                 {
-                    // SAFETY: ebo_affine4 has these five fixed indices. Matrix
+                    // SAFETY: every packed kernel has these five fixed indices. Matrix
                     // lengths and u32 addressability were checked before encoding.
-                    unsafe { enc.setBuffer_offset_atIndex(Some(b), 0, index) };
+                    unsafe { enc.setBuffer_offset_atIndex(Some(b), offset, index) };
                 }
-                let w = gpu.affine.threadExecutionWidth();
+                let w = pipe.threadExecutionWidth();
                 let size = |width| MTLSize {
                     width,
                     height: 1,
                     depth: 1,
                 };
-                enc.dispatchThreadgroups_threadsPerThreadgroup(size(y.len().div_ceil(w)), size(w));
+                // The forward kernel covers four input rows per lane.
+                let groups = if reverse {
+                    size(y.len().div_ceil(w))
+                } else {
+                    MTLSize {
+                        width: n.div_ceil(w),
+                        height: m.div_ceil(4),
+                        depth: 1,
+                    }
+                };
+                enc.dispatchThreadgroups_threadsPerThreadgroup(groups, size(w));
                 enc.endEncoding();
                 cb.commit();
                 cb.waitUntilCompleted();
@@ -540,6 +568,8 @@ pub(crate) struct Mapped {
     buffer: Buffer,
     _file: Option<ebo_binary::Bytes>,
     len: usize,
+    /// Where the file begins. Matrix offsets count from here.
+    start: usize,
 }
 /// Position and layout of one matrix inside a mapped file. `transposed`
 /// means [out,in] storage, matching `x @ transpose(w, 0, 1)`.
@@ -554,9 +584,11 @@ impl Mapped {
     /// None when the storage cannot be shared: it is not a page-aligned
     /// mapping or it is larger than one Metal buffer may be.
     pub(crate) fn open(file: &ebo_binary::Bytes) -> Result<Option<Self>> {
-        let bytes = file.as_slice();
+        let Some((bytes, start)) = file.pages() else {
+            return Ok(None);
+        };
         let page = getpagesize() as usize;
-        if !file.mapped() || bytes.is_empty() || !(bytes.as_ptr() as usize).is_multiple_of(page) {
+        if bytes.is_empty() || !(bytes.as_ptr() as usize).is_multiple_of(page) {
             return Ok(None);
         }
         autoreleasepool(|_| {
@@ -585,7 +617,8 @@ impl Mapped {
                 Ok(buffer.map(|buffer| Self {
                     buffer,
                     _file: Some(file.clone()),
-                    len: bytes.len(),
+                    len: bytes.len() - start,
+                    start,
                 }))
             })
         })
@@ -615,9 +648,15 @@ impl Mapped {
                     buffer,
                     _file: None,
                     len: bytes.len(),
+                    start: 0,
                 })
             })
         })
+    }
+
+    /// Whether an element of `width` bytes at this file position is aligned.
+    pub(crate) fn aligned(&self, offset: usize, width: usize) -> bool {
+        (self.start + offset).is_multiple_of(width)
     }
 
     pub(crate) fn project(&self, w: &Matrix, x: &[f32], y: &mut [f32]) -> Result<()> {
@@ -635,7 +674,7 @@ impl Mapped {
             || x.is_empty()
             || !x.len().is_multiple_of(k)
             || (x.len() / k).checked_mul(n) != Some(y.len())
-            || !w.offset.is_multiple_of(width)
+            || !self.aligned(w.offset, width)
             || end.is_none_or(|v| v > self.len)
             || [x.len(), y.len()].iter().any(|&v| v > u32::MAX as usize)
         {
@@ -664,7 +703,7 @@ impl Mapped {
                 for (i, (b, offset)) in [
                     (&shape, 0),
                     (&input, 0),
-                    (&self.buffer, w.offset),
+                    (&self.buffer, self.start + w.offset),
                     (&output, 0),
                 ]
                 .into_iter()
