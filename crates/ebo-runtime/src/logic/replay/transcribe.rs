@@ -2,7 +2,7 @@
 //! here can only lose a proof, because every certificate is checked again.
 use super::{
     Instruction, Part, Question, Result,
-    lower::{GraphKind, GraphNode, Lowered, Root, RowKind, RowNode, ViewNode},
+    lower::{GraphKind, GraphNode, Lowered, Root, RowKind, RowNode, ViewNode, blank},
     pick,
 };
 use crate::{
@@ -17,12 +17,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 type Fact = (u32, Vec<u32>);
 /// One way to read a prefix of a witness: its length, row and last step.
-type Reading = (usize, Vec<u32>, u32);
+pub(super) type Reading = (usize, Vec<u32>, u32);
 
-struct Writer<'a> {
+pub(super) struct Writer<'a> {
     lowered: &'a Lowered,
     steps: Vec<(Instruction, Fact)>,
     known: HashMap<Fact, u32>,
+    /// Blank nodes get fresh labels in each run. These are the ones of the
+    /// evaluated witness, with their numbers here.
+    blanks: HashMap<Ground, u32>,
 }
 
 pub fn proofs(
@@ -30,15 +33,6 @@ pub fn proofs(
     question: &Question,
     value: &Value,
 ) -> Result<Vec<Vec<Instruction>>> {
-    let goal: Vec<_> = lowered
-        .goal
-        .terms
-        .iter()
-        .map(|t| match t {
-            Term::Constant(c) => *c,
-            Term::Slot(_) => unreachable!("goals are ground"),
-        })
-        .collect();
     let lost = || "a witness of this result has no replay in the proof kernel".to_string();
     let mut out: Vec<Vec<Instruction>> = Vec::new();
     match (&question.0, value, &lowered.root) {
@@ -51,6 +45,15 @@ pub fn proofs(
             },
             Root::Rows(node),
         ) if asked == key => {
+            let goal: Vec<_> = lowered
+                .goal
+                .terms
+                .iter()
+                .map(|t| match t {
+                    Term::Constant(c) => *c,
+                    Term::Slot(_) => unreachable!("goals are ground"),
+                })
+                .collect();
             let mut total = 0;
             let mut seen = BTreeSet::new();
             for proof in rows
@@ -59,7 +62,7 @@ pub fn proofs(
                 .into_iter()
                 .flat_map(|proofs| proofs.iter())
             {
-                let mut w = Writer::new(lowered);
+                let mut w = Writer::new(lowered, proof);
                 let (_, _, step) = w
                     .rows(node, proof, 0)
                     .into_iter()
@@ -85,7 +88,7 @@ pub fn proofs(
             let Some(id) = e.id else {
                 return Ok(out);
             };
-            let mut w = Writer::new(lowered);
+            let mut w = Writer::new(lowered, &[]);
             let step = w
                 .concluded(
                     node,
@@ -103,16 +106,47 @@ pub fn proofs(
 }
 
 impl<'a> Writer<'a> {
-    fn new(lowered: &'a Lowered) -> Self {
-        Self {
+    pub(super) fn new(lowered: &'a Lowered, proof: &[Step]) -> Self {
+        let mut writer = Self {
             lowered,
             steps: Vec::new(),
             known: HashMap::new(),
+            blanks: HashMap::new(),
+        };
+        writer.identify(proof);
+        writer
+    }
+
+    fn identify(&mut self, proof: &[Step]) {
+        for step in proof {
+            if let Step::Group(group) = step {
+                group
+                    .groups
+                    .values()
+                    .flatten()
+                    .for_each(|p| self.identify(p));
+            }
+            for a in step.body().into_iter().flat_map(|m| m.paths()).flatten() {
+                if ![0, 2].iter().any(|&i| blank(&a.triple[i])) {
+                    continue;
+                }
+                let Some(fact) = self.lowered.counterpart(&a) else {
+                    continue;
+                };
+                for i in [0, 2] {
+                    if blank(&a.triple[i]) {
+                        self.blanks.insert(a.triple[i].clone(), fact[i]);
+                    }
+                }
+            }
         }
     }
 
-    fn id(&self, term: &Ground) -> Option<u32> {
-        self.lowered.terms.lookup(term)
+    pub(super) fn id(&self, term: &Ground) -> Option<u32> {
+        self.lowered
+            .terms
+            .lookup(term)
+            .or_else(|| self.blanks.get(term).copied())
     }
 
     fn triple(&self, t: [&Ground; 3]) -> Option<[u32; 3]> {
@@ -130,7 +164,7 @@ impl<'a> Writer<'a> {
         step
     }
 
-    fn apply(&mut self, rule: u32, inputs: Vec<u32>) -> Option<u32> {
+    pub(super) fn apply(&mut self, rule: u32, inputs: Vec<u32>) -> Option<u32> {
         let r = &self.lowered.rules[rule as usize];
         if r.body.len() != inputs.len() {
             return None;
@@ -158,7 +192,7 @@ impl<'a> Writer<'a> {
 
     /// Keep the steps that the root needs. Failed readings leave others.
     /// Also return the complete pattern matches among them.
-    fn finish(self, root: u32) -> (Vec<Instruction>, BTreeSet<Fact>) {
+    pub(super) fn finish(self, root: u32) -> (Vec<Instruction>, BTreeSet<Fact>) {
         let mut keep = vec![false; self.steps.len()];
         keep[root as usize] = true;
         for i in (0..=root as usize).rev() {
@@ -245,7 +279,7 @@ impl<'a> Writer<'a> {
     }
 
     /// The single root of a trace, established in the given view.
-    fn visible(&mut self, view: &ViewNode, trace: &Trace) -> Option<u32> {
+    pub(super) fn visible(&mut self, view: &ViewNode, trace: &Trace) -> Option<u32> {
         let mut steps = HashMap::new();
         for (id, fact) in trace.steps() {
             let step = match fact.basis() {
@@ -277,14 +311,14 @@ impl<'a> Writer<'a> {
 
     /// A witness lists its steps from left to right without the operations
     /// around them. A union can read one prefix in several ways.
-    fn rows(&mut self, node: &RowNode, proof: &[Step], at: usize) -> Vec<Reading> {
+    pub(super) fn rows(&mut self, node: &RowNode, proof: &[Step], at: usize) -> Vec<Reading> {
         let mut out = self.readings(node, proof, at);
         out.sort_unstable();
         out.dedup_by(|a, b| (a.0, &a.1) == (b.0, &b.1));
         out
     }
 
-    fn done(&self, end: usize, step: Option<u32>) -> Option<Reading> {
+    pub(super) fn done(&self, end: usize, step: Option<u32>) -> Option<Reading> {
         let step = step?;
         Some((end, self.steps[step as usize].1.1.clone(), step))
     }

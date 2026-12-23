@@ -14,7 +14,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Debug)]
-enum Op {
+pub(crate) enum Op {
     Edge(Iri),
     Pattern(Plan),
     Reverse(Rc<Relation>),
@@ -28,7 +28,7 @@ enum Op {
 
 #[derive(Clone, Debug)]
 pub struct Relation {
-    op: Op,
+    pub(crate) op: Op,
     pub label: String,
     pub axes: [Option<Type>; 2],
     pub predicates: BTreeSet<Iri>,

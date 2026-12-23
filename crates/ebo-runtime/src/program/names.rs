@@ -382,6 +382,11 @@ impl Engine<'_> {
         if let Value::Traversal(path) = &namespace {
             return self.path_member(env, node, path, name, None);
         }
+        if let Value::Question(path) = &namespace
+            && path.path().is_some()
+        {
+            return self.symbolic_member(env, node, path, name, None);
+        }
         let choices = self.candidates(env, node, &namespace, name)?;
         let mut result = self.unique(env, node, name, choices);
         if let Err(e) = &mut result

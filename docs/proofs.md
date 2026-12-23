@@ -43,8 +43,9 @@ conclusion of one rule program can be a premise of the next.
 | `match` with a pattern, `project` | Every column of `why` needs a value |
 | Join, union and exclusion | Patterns and rows |
 | `atLeast` | Thresholds up to 22 |
+| `why` over a path | Fields, `edge`, patterns, `transpose`, `transitive`, `closure`, `subjects` and `view` with a shape |
 
-`why` over a path, a watch, cards or a calculation has no certificate yet.
+`why` over a watch, cards or a calculation has no certificate yet.
 Neither has `whyNot`. A program whose claim needs such an operation is
 refused. So is one that compares two graphs or row sets, because their
 contents are unknown during a symbolic run.
@@ -55,6 +56,23 @@ the stated facts itself and rejects the certificate when it finds a match. It
 refuses a predicate that a rule or profile could add, because a scan would
 miss those facts. For that reason exclusions work with `infer: none`, and with
 `infer: subclass` for any predicate except `rdf::type`.
+
+A certificate for a path proves each known endpoint. It lists the edges
+taken, and a closure adds one step for each of them.
+
+```sh
+target/debug/ebo proof issue examples/programs/outage.ebo > target/outage.proof
+target/debug/ebo proof verify examples/programs/outage.ebo target/outage.proof
+```
+
+The receipt names the two affected services and the edges that lead to each.
+It says that those edges exist, and nothing about further endpoints, field
+types, the number of values or a declared carrier. Issuing does check these
+contracts, and a path that breaks one gets no certificate. A shape that denies
+a predicate also stops a proof that would read it. RDF lists, projected
+fields, a view by class and a snapshot with `shapes` are not supported yet. A
+path that starts in a plain graph is also evaluated while the program runs,
+but the verifier accepts only the steps of the certificate.
 
 The receipt lists the selected row, the pattern matches behind each proof,
 the number of steps and the number of checked absences. It makes no claim
@@ -106,7 +124,9 @@ order, rule 1 projects the public columns and rule 2 is available only in
 the subclass profile. Each array ends in the selected answer. Rule bodies,
 binding values, names, paths and grants are never supplied by the wire.
 
-`ebo-proof/2` has the fields `format`, `question` and `proofs`. The question
+`ebo-proof/2` has the fields `format`, `question` and `proofs`. A certificate
+for a path also has `endpoints`, the number of the reached term for each
+proof. The question
 is one SHA-256 over the lowered rules, source facts, terms, exclusions and
 goal. A change to any of them invalidates the certificate. A comment or a
 different folder does not. Blank nodes count by first occurrence. Besides

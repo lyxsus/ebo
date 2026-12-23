@@ -612,7 +612,12 @@ impl Engine<'_> {
             let source = self.eval(env, &args.positional[0])?;
             return self
                 .symbol(env, &args.positional[0], source)?
-                .snapshot(profile, graph, (!closed).then_some(complete))
+                .snapshot(
+                    profile,
+                    graph,
+                    (!closed).then_some(complete),
+                    args.named.contains_key("shapes"),
+                )
                 .map(Value::Question)
                 .map_err(|e| self.error(env, node, "K001", e));
         }
@@ -755,8 +760,22 @@ impl Engine<'_> {
             if !args.named.is_empty() {
                 return Err(self.error(env, node, "G001", "why(path) takes no key arguments"));
             }
+            if self.symbolic && !negative {
+                return self.asked(env, node, &path).map(Value::Question);
+            }
             Rc::make_mut(&mut path).explain = true;
             return Ok(Value::Traversal(path));
+        }
+        if let Value::Question(q) = &subject
+            && q.path().is_some()
+        {
+            if negative || !args.named.is_empty() {
+                return Err(self.error(env, node, "K001", "a proof replays why(path) only"));
+            }
+            return q
+                .reached()
+                .map(Value::Question)
+                .map_err(|e| self.error(env, node, "K001", e));
         }
         let columns = match &subject {
             Value::Watch(w) => w.columns(),

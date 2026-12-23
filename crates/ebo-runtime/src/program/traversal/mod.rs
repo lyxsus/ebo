@@ -7,6 +7,8 @@ mod reach;
 mod relation;
 mod resources;
 mod shape;
+mod symbolic;
+pub(crate) use relation::Op;
 pub use relation::Relation;
 pub(crate) use shape::Schema;
 pub use shape::Shape;
@@ -15,6 +17,7 @@ use super::{Engine, Env, Value};
 use crate::{
     Ground,
     algebra::{MAX_PROOF_STEPS, Proof, listed},
+    logic::replay::{Question, Start},
     reason::Trace,
     types::{Check, Status},
     view::View,
@@ -90,6 +93,8 @@ pub struct Traversal {
     pub(in crate::program) shape: Option<Rc<Shape>>,
     access: Rc<Access>,
     lists: Option<BTreeMap<Ground, Vec<Value>>>,
+    /// The same path as a proof question, while a program is checked.
+    replay: Option<Question>,
 }
 impl Traversal {
     pub(in crate::program) fn can_validate(&self) -> bool {
@@ -175,6 +180,7 @@ impl Traversal {
             obligations: BTreeMap::new(),
             existential: vec![],
             explain: false,
+            replay: None,
         }
     }
     pub(super) fn permitted(&self, p: &Iri) -> Option<Issue> {
@@ -223,6 +229,9 @@ impl Engine<'_> {
         key: Value,
     ) -> Result<Value> {
         let (view, closed) = match graph {
+            Value::Question(q) => {
+                return self.symbolic_subject(env, site, &q, &key);
+            }
             Value::Snapshot(v) => {
                 let closed = v.paths_closed;
                 (v, closed)
@@ -245,7 +254,11 @@ impl Engine<'_> {
                     "an RDF subject must be an IRI or scoped blank node",
                 )
             })?;
+        let replay = self.replayed(env, site, &view, || {
+            Start::Given(Rc::new([subject.clone()].into()))
+        })?;
         Ok(Value::Traversal(Rc::new(Traversal {
+            replay,
             view,
             label: subject.text().to_owned(),
             keys: [(subject, vec![vec![]])].into(),
@@ -309,6 +322,7 @@ impl Engine<'_> {
             shape: field.as_ref().and_then(|f| f.shape.clone()),
             access: prior.access.clone(),
             lists: None,
+            replay: None,
         };
         if !prior.valid() || prior.keys.is_empty() {
             return Ok(Value::Traversal(Rc::new(result)));
@@ -364,6 +378,14 @@ impl Engine<'_> {
         }
         if let Some(field) = field {
             self.check_endpoints(env, node, &mut result, field)?
+        }
+        if let Some(path) = &prior.replay
+            && result.lists.is_none()
+        {
+            let path = path
+                .follow(relation, None)
+                .map_err(|e| self.error(env, node, "K001", e))?;
+            result.replay = Some(path);
         }
         if let Some(reasons) = result.obligations.get(&Issue::Invalid) {
             self.unmet(self.error(

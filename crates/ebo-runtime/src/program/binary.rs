@@ -392,6 +392,7 @@ impl Engine<'_> {
             if matches!(value, Value::Snapshot(_) | Value::Module(_))
                 || (matches!(value, Value::Graph(_))
                     && matches!(key, Value::Iri(_) | Value::Term(_)))
+                || matches!(&value, Value::Question(q) if matches!(q.kind(), "graph" | "snapshot"))
             {
                 value = self.bind_subject(env, &arg, value, key)?;
                 continue;
@@ -401,7 +402,7 @@ impl Engine<'_> {
                     env,
                     node,
                     "K001",
-                    format!("a path from a {} has no proof replay yet", q.kind()),
+                    format!("a value inside a {} has no proof replay", q.kind()),
                 ));
             }
             value = index(&value, &key).map_err(|e| self.error(env, &arg, "B001", e))?;

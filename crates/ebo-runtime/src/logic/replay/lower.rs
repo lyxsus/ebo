@@ -3,7 +3,7 @@
 use super::{Answer, Graph, Names, Part, Question, Result, Rows, Run, Snapshot, ground};
 use crate::{
     Ground,
-    algebra::{Operation, Operator, Plan, indices},
+    algebra::{Assertion, Operation, Operator, Origin, Plan, indices},
     graph::{Graph as Vocabulary, Terms},
     logic::{Part as Name, Policy},
     reason::{Regime, rules},
@@ -22,6 +22,8 @@ use std::{
 pub const DISTINCT: u32 = 0;
 
 pub struct Source {
+    data: Rc<Data>,
+    name: GraphName,
     pub relation: u32,
     pub facts: Vec<[u32; 3]>,
     pub index: HashMap<[u32; 3], u32>,
@@ -99,6 +101,7 @@ pub struct Exclusion {
 pub enum Root {
     Rows(Rc<RowNode>),
     Fact(Rc<GraphNode>),
+    Path(super::path::PathNode),
 }
 
 pub struct Lowered {
@@ -113,6 +116,25 @@ pub struct Lowered {
     pub goal: Atom,
     pub columns: Vec<String>,
     pub root: Root,
+    places: OnceCell<HashMap<Place, [u32; 3]>>,
+}
+
+/// Where a fact stands in its source, with its predicate.
+type Place = (String, Vec<usize>, Vec<ebo_syntax::TextRange>, u32);
+
+fn place(origin: &Origin, predicate: u32) -> Place {
+    // A graph literal counts its evaluations, which differ between runs.
+    let source = origin.source.split(" scope ").next().unwrap_or_default();
+    (
+        source.to_owned(),
+        origin.events.clone(),
+        origin.ranges.clone(),
+        predicate,
+    )
+}
+
+pub fn blank(term: &Ground) -> bool {
+    matches!(term, Ground::Other(s) if s.starts_with("_:"))
 }
 
 fn slot(i: usize) -> Result<Term> {
@@ -128,18 +150,18 @@ fn slots(items: impl IntoIterator<Item = usize>) -> Result<Vec<Term>> {
 
 const WIDTH: &str = "this pattern or threshold exceeds the proof width of 256";
 
-fn atom(relation: u32, terms: Vec<Term>) -> Atom {
+pub(super) fn atom(relation: u32, terms: Vec<Term>) -> Atom {
     Atom { relation, terms }
 }
 
-fn triple(relation: u32) -> Atom {
+pub(super) fn triple(relation: u32) -> Atom {
     atom(relation, [0, 1, 2].map(Term::Slot).to_vec())
 }
 
 /// Shared parts of a question are translated once. Addresses are stable while
 /// the question is borrowed.
 #[derive(Default)]
-struct Builder {
+pub(super) struct Builder {
     terms: Terms,
     rules: Vec<Rule>,
     sources: Vec<Source>,
@@ -155,20 +177,20 @@ struct Builder {
 }
 
 impl Builder {
-    fn id(&mut self, term: &Ground) -> u32 {
+    pub(super) fn id(&mut self, term: &Ground) -> u32 {
         self.terms.add(term.clone())
     }
 
-    fn name(&mut self, iri: &Iri) -> Term {
+    pub(super) fn name(&mut self, iri: &Iri) -> Term {
         Term::Constant(self.id(&Ground::Iri(iri.clone())))
     }
 
-    fn relation(&mut self) -> u32 {
+    pub(super) fn relation(&mut self) -> u32 {
         self.relations += 1;
         self.relations
     }
 
-    fn rule(&mut self, body: Vec<Atom>, head: Atom) -> Result<u32> {
+    pub(super) fn rule(&mut self, body: Vec<Atom>, head: Atom) -> Result<u32> {
         if body.len() > MAX_WIDTH {
             return Err(WIDTH.into());
         }
@@ -199,6 +221,8 @@ impl Builder {
         let relation = self.relation();
         self.triples.insert(relation, false);
         self.sources.push(Source {
+            data: data.clone(),
+            name: name.clone(),
             relation,
             index: facts.iter().zip(0..).map(|(f, i)| (*f, i)).collect(),
             facts,
@@ -236,7 +260,7 @@ impl Builder {
         Ok(node)
     }
 
-    fn view(&mut self, view: &Rc<Snapshot>) -> Result<Rc<ViewNode>> {
+    pub(super) fn view(&mut self, view: &Rc<Snapshot>) -> Result<Rc<ViewNode>> {
         if let Some(node) = self.views.get(&Rc::as_ptr(view)) {
             return Ok(node.clone());
         }
@@ -354,7 +378,7 @@ impl Builder {
         Ok(node)
     }
 
-    fn plan(
+    pub(super) fn plan(
         &mut self,
         view: &Rc<ViewNode>,
         complete: Option<&BTreeSet<Iri>>,
@@ -379,25 +403,7 @@ impl Builder {
                     atoms.push(atom(view.relation, vec![s, p, o]));
                 }
                 let visible: Vec<_> = pattern.columns().iter().map(|c| c.slot.value).collect();
-                let all = self.relation();
-                self.joins.insert(all, variables.clone());
-                let whole = atom(all, slots(0..variables.len())?);
-                let relation = self.relation();
-                let join = self.rule(atoms.clone(), whole.clone())?;
-                let project =
-                    self.rule(vec![whole], atom(relation, slots(visible.iter().copied())?))?;
-                Rc::new(RowNode {
-                    relation,
-                    columns: plan.columns.clone(),
-                    kind: RowKind::Leaf {
-                        view: view.clone(),
-                        variables,
-                        atoms,
-                        visible,
-                        join,
-                        project,
-                    },
-                })
+                self.leaf(view, variables, atoms, visible, plan.columns.clone())?
             }
             Operation::Project(input, slots) => {
                 let input = self.plan(view, complete, input, memo)?;
@@ -431,6 +437,34 @@ impl Builder {
         };
         memo.insert(id, node.clone());
         Ok(node)
+    }
+
+    pub(super) fn leaf(
+        &mut self,
+        view: &Rc<ViewNode>,
+        variables: Vec<String>,
+        atoms: Vec<Atom>,
+        visible: Vec<usize>,
+        columns: Vec<String>,
+    ) -> Result<Rc<RowNode>> {
+        let all = self.relation();
+        self.joins.insert(all, variables.clone());
+        let whole = atom(all, slots(0..variables.len())?);
+        let relation = self.relation();
+        let join = self.rule(atoms.clone(), whole.clone())?;
+        let project = self.rule(vec![whole], atom(relation, slots(visible.iter().copied())?))?;
+        Ok(Rc::new(RowNode {
+            relation,
+            columns,
+            kind: RowKind::Leaf {
+                view: view.clone(),
+                variables,
+                atoms,
+                visible,
+                join,
+                project,
+            },
+        }))
     }
 
     fn project(&mut self, input: Rc<RowNode>, visible: &[usize]) -> Result<Rc<RowNode>> {
@@ -595,6 +629,12 @@ impl Lowered {
                 let goal = ground(node.relation, &row);
                 (Root::Fact(node), goal, vec![])
             }
+            Part::Reached(path) => {
+                let node = b.path(path)?;
+                // The certificate names the endpoints, so the goal stays open.
+                let goal = atom(node.relation, vec![Term::Slot(0)]);
+                (Root::Path(node), goal, vec![])
+            }
             _ => {
                 return Err(format!(
                     "expected the result of why or evidenceFor, got {}",
@@ -612,7 +652,41 @@ impl Lowered {
             goal,
             columns,
             root,
+            places: OnceCell::new(),
         })
+    }
+
+    /// The fact with blank nodes that an assertion of another run stands for.
+    pub fn counterpart(&self, a: &Assertion) -> Option<&[u32; 3]> {
+        let places = self.places.get_or_init(|| {
+            let mut places = HashMap::new();
+            for source in &self.sources {
+                let label = Rc::from(source.data.source.as_str());
+                let graph = source.data.dataset.graph(&source.name);
+                let rows = graph
+                    .into_iter()
+                    .flat_map(|g| g.rows().map(move |r| (g, r)));
+                for ((graph, row), fact) in rows.zip(&source.facts) {
+                    if ![fact[0], fact[2]]
+                        .iter()
+                        .any(|&id| blank(self.terms.value(id)))
+                    {
+                        continue;
+                    }
+                    for origin in source.data.origins(&source.name, graph, row, &label) {
+                        places.entry(place(&origin, fact[1])).or_insert(*fact);
+                    }
+                }
+            }
+            places
+        });
+        if places.is_empty() {
+            return None;
+        }
+        let predicate = self.terms.lookup(&a.triple[1])?;
+        a.origins
+            .iter()
+            .find_map(|origin| places.get(&place(origin, predicate)))
     }
 
     /// Commit to every rule, source fact and term of the question. Blank

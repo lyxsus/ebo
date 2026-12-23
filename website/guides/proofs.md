@@ -41,7 +41,7 @@ target/debug/ebo proof issue examples/programs/dispatch.ebo |
 
 The receipt shows the two skills that were counted and `"absences":1` for the check that Lee is not busy. The checker looks through the source facts for that part, because a missing fact has no proof steps of its own.
 
-A program with several `why` answers needs a name at the end of both commands. For a claim about a derived fact, name an `evidenceFor` result. A `why` over a path has no certificate yet. [The full list](#current-programs) names every supported operation.
+A program with several `why` answers needs a name at the end of both commands. For a claim about a derived fact, name an `evidenceFor` result. A `why` over a path gets one proof or more for each place the path reaches, as in `examples/programs/outage.ebo`. [The full list](#current-programs) names every supported operation.
 
 ## Read the promise precisely
 

@@ -194,6 +194,9 @@ fn shipped_programs_have_replayable_proofs() {
         ("reasoning/inference.ebo", None),
         ("binary/lookup.ebo", None),
         ("logic/rules.ebo", Some("support")),
+        ("programs/outage.ebo", None),
+        ("paths/hierarchy.ebo", None),
+        ("paths/people.ebo", None),
     ] {
         let file = format!("examples/{file}");
         let issue = proof(&root, &[&["issue", &file][..], name.as_slice()].concat());
@@ -205,8 +208,159 @@ fn shipped_programs_have_replayable_proofs() {
         let check = proof(&root, &[&args[..], name.as_slice()].concat());
         assert!(check.status.success(), "{file}");
     }
-    let path = proof(&root, &["issue", "examples/paths/people.ebo"]);
-    assert!(String::from_utf8_lossy(&path.stderr).contains("path has no proof replay"));
+    // An unnamed employer is no endpoint that a proof could reach.
+    let path = proof(&root, &["issue", "examples/paths/open.ebo"]);
+    assert!(String::from_utf8_lossy(&path.stderr).contains("no positive witness"));
+}
+
+const PATHS: &str = r#"
+...std::prelude.
+...std::logic::prelude.
+...std::relations::prelude::{edge, transpose, transitive, closure, subjects}.
+{ view, known } = std::rdf.
+:: = <urn:p:>.
+g = graph { a to b. b to c. c to a. c to d. d tag "x". a kind K. b kind K. a: K. z to q. _:n to a. _:n at _:m. _:m tag "m". }.
+s = snapshot(g, complete: true).
+to = edge(::to).
+Hop = shape { to: IRI*; far: IRI* = transitive(to); one: IRI; items: List(IRI) }.
+two = theory([rule([[?x,::to,?y],[?y,::to,?z]],[?x,::two,?z])]).
+links = graph { a to b. b to c. }.
+run = conclusions(derive(snapshot(links), two)).
+
+cycle = why(transitive(to)(s[::a])).
+stays = why(closure(to)(s[::d])).
+ends = why(closure(to)(s[::q])).
+turned = why(closure(transpose(closure(to)))(s[::d])).
+nested = why(transitive(closure(to))(s[::a])).
+declared = why(closure(to, carrier: [::a, ::b, ::lone])(graph { a to b. }[::lone])).
+members = why(subjects(s, ::K)::to).
+chosen = why(subjects(s, pattern(?x) { ?x kind K. ?x to ?y. })::to).
+listed = why(subjects(g, [::a, ::c])::to::to).
+derived = why(run[::a]::two).
+minus = why((pattern(?a,?b) { ?a to ?b. } - pattern(?b) { ?b kind K. })(s[::c])).
+shaped = why(view(Hop, s[::a])::far).
+unnamed = why(subjects(s, pattern(?x) { ?x at ?y. })::at::tag).
+joined = why(match(s, pattern(?a) { ?x to ?a. ?x at ?y. }), a: ::a).
+
+empty = why(s[::d]::to).
+denied = why(view(Hop, s[::a], denied: [::to])::to).
+broken = why(view(Hop, s[::a])::one).
+items = why(view(Hop, s[::a])::items).
+fields = why(view(Hop, g[::a])::{to}).
+bare = why(s[::a]).
+seen = why(subjects(s, known(s[::a]::to))::to).
+"#;
+
+#[test]
+fn paths_replay_each_step_they_take() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("p.ebo"), PATHS).unwrap();
+    for (name, expected) in [
+        ("cycle", &["a", "b", "c", "d"][..]),
+        ("stays", &["d"]),
+        ("ends", &["q"]),
+        ("nested", &["a", "b", "c", "d"]),
+        ("declared", &["lone"]),
+        ("members", &["b"]),
+        ("chosen", &["b", "c"]),
+        ("listed", &["b", "c"]),
+        ("derived", &["c"]),
+        ("minus", &["d"]),
+        ("shaped", &["a", "b", "c", "d"]),
+    ] {
+        let receipt = exchange(root, "p.ebo", &[name]).1;
+        let reached: std::collections::BTreeSet<_> = receipt["endpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e.as_str().unwrap().trim_start_matches("urn:p:"))
+            .collect();
+        assert_eq!(reached.into_iter().collect::<Vec<_>>(), expected, "{name}");
+    }
+    // A step with no edge leaves an empty list of matches.
+    assert_eq!(
+        exchange(root, "p.ebo", &["stays"]).1["matches"],
+        json!([[]])
+    );
+    assert_eq!(exchange(root, "p.ebo", &["minus"]).1["absences"], 1);
+    exchange(root, "p.ebo", &["turned"]);
+    // Witnesses with blank nodes keep their identity between two runs.
+    assert_eq!(
+        exchange(root, "p.ebo", &["unnamed"]).1["endpoints"],
+        json!(["\"m\""])
+    );
+    exchange(root, "p.ebo", &["joined"]);
+
+    for (name, message) in [
+        ("empty", "no positive witness"),
+        ("denied", "may not read"),
+        ("broken", "G003"),
+        ("items", "RDF list has no proof replay"),
+        ("fields", "not its fields"),
+        ("bare", "takes no step"),
+        ("seen", "expects a graph-bound path"),
+    ] {
+        let run = proof(root, &["issue", "p.ebo", name]);
+        let error = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            !run.status.success() && error.contains(message),
+            "{name} {error}"
+        );
+    }
+}
+
+#[test]
+fn forged_paths_are_rejected() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("p.ebo"), PATHS).unwrap();
+    let (cert, _) = exchange(root, "p.ebo", &["cycle"]);
+    let run = |cert: &Value, name: &str| {
+        fs::write(root.join("bad.json"), cert.to_string()).unwrap();
+        proof(root, &["verify", "p.ebo", "bad.json", name])
+    };
+    let rejects = |cert: &Value, name: &str, message: &str| {
+        let run = run(cert, name);
+        let error = String::from_utf8_lossy(&run.stderr);
+        assert!(!run.status.success() && run.stdout.is_empty());
+        assert!(error.contains(message), "{message}: {error}");
+    };
+    // No other term can stand in for the endpoint that the steps reach.
+    let real = cert["endpoints"][0].clone();
+    let mut accepted = vec![];
+    for id in 0..30 {
+        let mut other = cert.clone();
+        other["endpoints"][0] = json!(id);
+        if run(&other, "cycle").status.success() {
+            accepted.push(json!(id));
+        }
+    }
+    assert_eq!(accepted, [real]);
+    let mut missing = cert.clone();
+    missing["endpoints"].as_array_mut().unwrap().pop();
+    rejects(&missing, "cycle", "one known endpoint for each proof");
+    let mut bare = cert.clone();
+    bare.as_object_mut().unwrap().remove("endpoints");
+    rejects(&bare, "cycle", "one known endpoint for each proof");
+    let mut twice = cert.clone();
+    twice["endpoints"][1] = cert["endpoints"][0].clone();
+    twice["proofs"][1] = cert["proofs"][0].clone();
+    rejects(&twice, "cycle", "duplicate witness");
+    // Without its first edge a path does not start at the subject.
+    let mut cut = cert.clone();
+    let steps = cut["proofs"][0].as_array_mut().unwrap();
+    let edge = steps.iter().rposition(|s| s.get("assume").is_some());
+    steps[edge.unwrap()] = steps[0].clone();
+    rejects(&cut, "cycle", "proof rejected");
+    rejects(&cert, "nested", "changed since this proof was issued");
+    let (mut row, _) = exchange(root, "p.ebo", &["joined"]);
+    row["endpoints"] = json!([0]);
+    rejects(&row, "joined", "only a path has endpoints");
+    // The start of a path is part of the question.
+    let edit = PATHS.replace("transitive(to)(s[::a])", "transitive(to)(s[::b])");
+    fs::write(root.join("p.ebo"), edit).unwrap();
+    rejects(&cert, "cycle", "changed since this proof was issued");
 }
 
 #[test]

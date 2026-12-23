@@ -726,7 +726,6 @@ impl<'p> Engine<'p> {
                 "this program compares graphs or rows, which has no proof replay".to_owned()
             }
             Value::Question(q) if matches!(q.kind(), "explanation" | "evidence") => return Ok(q),
-            Value::Traversal(_) => "why over a path has no proof replay yet".to_owned(),
             Value::Calculation { .. } => "why over a calculation has no proof replay".to_owned(),
             v => format!("expected a why or evidenceFor result, got {}", v.kind()),
         };

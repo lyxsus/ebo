@@ -37,6 +37,11 @@ impl Engine<'_> {
         rel: &Relation,
         input: Value,
     ) -> Result<Value> {
+        if let Value::Question(path) = &input
+            && path.path().is_some()
+        {
+            return self.symbolic_step(env, node, path, rel, None);
+        }
         let Value::Traversal(path) = input else {
             return Err(self.error(
                 env,
@@ -54,7 +59,18 @@ impl Engine<'_> {
         base: Value,
         key: Value,
     ) -> Result<Value> {
-        if let Value::Traversal(path) = &base {
+        if let Value::Question(path) = &base
+            && path.path().is_some()
+        {
+            match key {
+                Value::Iri(iri) => return self.symbolic_member(env, node, path, "", Some(iri)),
+                Value::Relationship(_) | Value::Pattern(_) => {
+                    let r = self.relationship(env, node, key)?;
+                    return self.symbolic_step(env, node, path, &r, None);
+                }
+                _ => (),
+            }
+        } else if let Value::Traversal(path) = &base {
             match key {
                 Value::Iri(iri) => return self.path_member(env, node, path, "", Some(iri)),
                 Value::Relationship(_) | Value::Pattern(_) => {
@@ -183,7 +199,17 @@ impl Engine<'_> {
         match name {
             "view" => {
                 let target = self.eval(env, &xs[0])?;
-                let Value::Traversal(mut input) = self.eval(env, &xs[1])? else {
+                let input = self.eval(env, &xs[1])?;
+                if let Value::Question(path) = &input {
+                    let mut blocked = BTreeSet::new();
+                    for name in ["denied", "unavailable"] {
+                        if let Some(n) = args.named.get(name) {
+                            blocked.extend(self.properties(env, n)?)
+                        }
+                    }
+                    return self.symbolic_view(env, node, path, target, blocked);
+                }
+                let Value::Traversal(mut input) = input else {
                     return Err(self.error(
                         env,
                         node,
@@ -232,6 +258,14 @@ impl Engine<'_> {
             "subjects" => {
                 let source = self.eval(env, &xs[0])?;
                 let selector = self.eval(env, &xs[1])?;
+                if let Value::Question(graph) = &source {
+                    let start = self.symbolic_start(env, node, &selector)?;
+                    return graph
+                        .clone()
+                        .start(start)
+                        .map(Value::Question)
+                        .map_err(|e| self.error(env, node, "K001", e));
+                }
                 let data = match &source {
                     Value::Snapshot(v) => v.clone(),
                     Value::Graph(d) => self.closed_view(env, node, d.clone())?,
@@ -251,6 +285,11 @@ impl Engine<'_> {
                 let closed = data.paths_closed || !matches!(source, Value::Snapshot(_));
                 let mut keys = BTreeMap::new();
                 let mut shape = None;
+                let start = if self.symbolic {
+                    Some(self.symbolic_start(env, node, &selector)?)
+                } else {
+                    None
+                };
                 match selector {
                     Value::Iri(class) => {
                         if let Some(schema) = &data.schema {
@@ -327,7 +366,12 @@ impl Engine<'_> {
                         "subject keys must be IRIs or scoped blank nodes",
                     ));
                 }
+                let replay = match start {
+                    Some(start) => self.replayed(env, node, &data, || start)?,
+                    None => None,
+                };
                 Ok(Value::Traversal(Rc::new(Traversal {
+                    replay,
                     access: Rc::new(super::Access {
                         closed,
                         ..Default::default()

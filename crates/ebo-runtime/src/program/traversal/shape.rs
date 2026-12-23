@@ -1,7 +1,7 @@
 //! Named graph views use demand-driven field contracts. A reference to the
 //! enclosing shape is resolved only when a concrete path takes that step.
 use super::{Bounds, Engine, Env, Ground, Issue, Relation, Status, Traversal, Value};
-use crate::{algebra::Step, types::Type};
+use crate::{algebra::Step, types::Type, view::View};
 use ebo_core::Iri;
 use ebo_modules::Result;
 use ebo_syntax::{Kind, Node};
@@ -33,7 +33,7 @@ pub(super) struct FieldContract {
     pub bounds: Bounds,
     pub shape: Option<Rc<Shape>>,
     ty: Option<Type>,
-    list: bool,
+    pub list: bool,
     site: String,
 }
 
@@ -199,7 +199,22 @@ impl Engine<'_> {
         key: &str,
         iri: Option<Iri>,
     ) -> Result<Value> {
-        if let Some(shape) = &path.shape {
+        let (relation, contract) =
+            self.selection(env, node, path.shape.as_ref(), Some(&path.view), key, iri)?;
+        self.follow(env, node, path, &relation, contract)
+    }
+
+    /// The relationship that one member name stands for on a path.
+    pub(super) fn selection(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        shape: Option<&Rc<Shape>>,
+        view: Option<&View>,
+        key: &str,
+        iri: Option<Iri>,
+    ) -> Result<(Rc<Relation>, Option<FieldContract>)> {
+        if let Some(shape) = shape {
             let resolved = if let Some(p) = &iri {
                 shape.fields.values().find(|f| f.predicate == *p)
             } else {
@@ -209,10 +224,11 @@ impl Engine<'_> {
                 let mut contract = shape.contract(self, field)?;
                 if let Some(Type::Class(class)) = &contract.ty
                     && !contract.list
-                    && let Some(schema) = &path.view.schema
+                    && let Some(view) = view
+                    && let Some(schema) = &view.schema
                 {
                     contract.shape = schema
-                        .for_class(&path.view, class)
+                        .for_class(view, class)
                         .map_err(|s| self.error(env, node, "G003", s))?;
                 }
                 let relation = if let Some(derived) = &field.derived {
@@ -221,7 +237,7 @@ impl Engine<'_> {
                 } else {
                     Rc::new(Relation::edge(field.predicate.clone(), [None, None]))
                 };
-                return self.follow(env, node, path, &relation, Some(contract));
+                return Ok((relation, Some(contract)));
             }
             if iri.is_none() {
                 return Err(self.error(env, node, "G003", format!("no field {key} in this shape")));
@@ -243,13 +259,7 @@ impl Engine<'_> {
                 .map_err(|e| self.error(env, node, "R002", e.to_string()))?
                 .into()
         };
-        self.follow(
-            env,
-            node,
-            path,
-            &Relation::edge(predicate, [None, None]),
-            None,
-        )
+        Ok((Rc::new(Relation::edge(predicate, [None, None])), None))
     }
 
     pub(super) fn check_endpoints(

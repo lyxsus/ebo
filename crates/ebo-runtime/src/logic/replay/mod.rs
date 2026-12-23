@@ -2,6 +2,7 @@
 //! with symbolic snapshots, which yields the exact question without running a
 //! rule or a query. A certificate then answers it in kernel steps.
 mod lower;
+mod path;
 mod scan;
 mod transcribe;
 
@@ -16,8 +17,9 @@ use crate::{
 };
 use ebo_core::Iri;
 use ebo_kernel::{Atom, MAX_STEPS, Step, Term, Theory};
-use lower::Lowered;
+use lower::{Lowered, Root};
 use oxrdf::GraphName;
+pub(crate) use path::{Path, Start};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::{
@@ -27,7 +29,7 @@ use std::{
 
 pub const FORMAT: &str = "ebo-proof/2";
 /// Operations that a certificate can replay, for messages.
-pub(crate) const OPERATIONS: &str = "graph |, snapshot, add, remove, asserted, derive, conclusions, match with a pattern, project, rows & | -, why and evidenceFor";
+pub(crate) const OPERATIONS: &str = "graph |, snapshot, add, remove, asserted, derive, conclusions, match with a pattern, project, rows & | -, paths, why and evidenceFor";
 
 thread_local! {
     /// Set when a symbolic evaluation depended on whether two values are equal.
@@ -45,6 +47,8 @@ pub(crate) struct Snapshot {
     profile: Regime,
     /// Predicates whose absence counts. None closes every predicate.
     complete: Option<BTreeSet<Iri>>,
+    /// The program selected a schema for paths in this snapshot.
+    shaped: bool,
 }
 
 pub(crate) struct Run {
@@ -74,6 +78,8 @@ enum Part {
     Snapshot(Rc<Snapshot>),
     Run(Rc<Run>),
     Rows(Rc<Answer>),
+    Path(Rc<Path>),
+    Reached(Rc<Path>),
     Why(Rc<Answer>, Key),
     Evidence(Rc<Run>, Row),
 }
@@ -90,7 +96,8 @@ impl Question {
             Part::Snapshot(_) => "snapshot",
             Part::Run(_) => "derivation",
             Part::Rows(_) => "rows",
-            Part::Why(..) => "explanation",
+            Part::Path(_) => "path",
+            Part::Why(..) | Part::Reached(_) => "explanation",
             Part::Evidence(..) => "evidence",
         }
     }
@@ -102,6 +109,9 @@ impl Question {
             (Part::Snapshot(a), Part::Snapshot(b)) => Rc::ptr_eq(a, b),
             (Part::Run(a), Part::Run(b)) => Rc::ptr_eq(a, b),
             (Part::Rows(a), Part::Rows(b)) => Rc::ptr_eq(a, b),
+            (Part::Path(a), Part::Path(b)) | (Part::Reached(a), Part::Reached(b)) => {
+                Rc::ptr_eq(a, b)
+            }
             (Part::Why(a, x), Part::Why(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Part::Evidence(a, x), Part::Evidence(b, y)) => Rc::ptr_eq(a, b) && x == y,
             _ => false,
@@ -120,6 +130,7 @@ impl Question {
         profile: Regime,
         name: GraphName,
         complete: Option<BTreeSet<Iri>>,
+        shaped: bool,
     ) -> Result<Self> {
         let Part::Graph(graph) = &self.0 else {
             return unsupported();
@@ -138,15 +149,19 @@ impl Question {
             graph,
             profile,
             complete,
+            shaped,
         }))))
     }
 
     /// Read a graph the way a query does when no snapshot was made.
     pub(crate) fn viewed(self) -> Result<Self> {
         match self.0 {
-            Part::Graph(_) => {
-                self.snapshot(Regime::None, GraphName::DefaultGraph, Some(BTreeSet::new()))
-            }
+            Part::Graph(_) => self.snapshot(
+                Regime::None,
+                GraphName::DefaultGraph,
+                Some(BTreeSet::new()),
+                false,
+            ),
             Part::Snapshot(_) => Ok(self),
             _ => Err(format!("expected a graph or snapshot, got {}", self.kind())),
         }
@@ -176,6 +191,7 @@ impl Question {
             graph: Rc::new(Graph::Raw(Rc::new(data), name.clone())),
             profile: view.profile,
             complete: view.complete.clone(),
+            shaped: view.shaped,
         }))))
     }
 
@@ -265,13 +281,19 @@ impl Question {
     /// certificate is checked before it is returned.
     pub fn issue(&self, value: &Value) -> Result<Vec<u8>> {
         let lowered = Lowered::new(self)?;
-        let proofs = transcribe::proofs(&lowered, self, value)?;
+        let (endpoints, proofs) = match (&lowered.root, path::evaluated(value)) {
+            (Root::Path(node), Some(path)) => {
+                path::proofs(&lowered, node, path)?.into_iter().unzip()
+            }
+            _ => (vec![], transcribe::proofs(&lowered, self, value)?),
+        };
         if proofs.is_empty() {
             return Err("no positive witness to replay".into());
         }
         let wire = serde_json::to_vec(&Certificate {
             format: FORMAT.into(),
             question: lowered.digest(),
+            endpoints,
             proofs,
         })
         .map_err(|e| e.to_string())?;
@@ -312,6 +334,9 @@ enum Instruction {
 struct Certificate {
     format: String,
     question: String,
+    /// For a path, the term that each proof reaches.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    endpoints: Vec<u32>,
     proofs: Vec<Vec<Instruction>>,
 }
 
@@ -376,18 +401,19 @@ impl Lowered {
         if cert.proofs.is_empty() || total > MAX_STEPS {
             return Err("missing evidence or proof budget exceeded".into());
         }
+        let goals = self.goals(&cert)?;
         let theory = Theory::new(&self.rules).map_err(|e| e.to_string())?;
         let mut seen = BTreeSet::new();
         let mut matches = Vec::new();
         let mut absences = 0;
-        for proof in &cert.proofs {
+        for (proof, goal) in cert.proofs.iter().zip(&goals) {
             let mut facts = Vec::new();
             let steps = proof
                 .iter()
                 .map(|op| self.admit(op, &mut facts))
                 .collect::<Result<Vec<_>>>()?;
             let trace = theory
-                .check(&facts, &self.goal, &steps)
+                .check(&facts, goal, &steps)
                 .map_err(|e| e.to_string())?;
             absences += proof
                 .iter()
@@ -405,7 +431,7 @@ impl Lowered {
                     .map(|atom| self.binding(&self.joins[&atom.relation], atom))
                     .collect::<Vec<_>>(),
             );
-            if !seen.insert(used) {
+            if !seen.insert((goal, used)) {
                 return Err("duplicate witness".into());
             }
         }
@@ -413,13 +439,37 @@ impl Lowered {
             "format": FORMAT, "question": cert.question, "steps": total,
             "proofs": cert.proofs.len(), "absences": absences,
         });
-        if self.columns.is_empty() {
+        if matches!(self.root, Root::Path(_)) {
+            receipt["endpoints"] = goals.iter().map(|g| self.text(&g.terms[0])).collect();
+            receipt["matches"] = json!(matches);
+        } else if self.columns.is_empty() {
             receipt["goal"] = self.goal.terms.iter().map(|t| self.text(t)).collect();
         } else {
             receipt["selected"] = self.binding(&self.columns, &self.goal);
             receipt["matches"] = json!(matches);
         }
         Ok(receipt)
+    }
+
+    /// What each proof has to establish. A path has a list of endpoints, and
+    /// every other question has one goal.
+    fn goals(&self, cert: &Certificate) -> Result<Vec<Atom>> {
+        if !matches!(self.root, Root::Path(_)) {
+            if !cert.endpoints.is_empty() {
+                return Err("only a path has endpoints".into());
+            }
+            return Ok(vec![self.goal.clone(); cert.proofs.len()]);
+        }
+        if cert.endpoints.len() != cert.proofs.len()
+            || cert
+                .endpoints
+                .iter()
+                .any(|&id| id as usize >= self.terms.len())
+        {
+            return Err("expected one known endpoint for each proof".into());
+        }
+        let goal = |&id| ground(self.goal.relation, &[id]);
+        Ok(cert.endpoints.iter().map(goal).collect())
     }
 
     fn text(&self, t: &Term) -> Json {
