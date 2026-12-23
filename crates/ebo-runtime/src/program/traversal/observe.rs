@@ -1,6 +1,7 @@
 use super::super::calls::Args;
 use super::{Engine, Env, Ground, Issue, Traversal, Value};
 use crate::datatype;
+use crate::exact::{Atom, parse_number};
 use ebo_modules::Result;
 use ebo_syntax::Node;
 use oxrdf::vocab::xsd;
@@ -17,10 +18,14 @@ pub(in crate::program) fn scalar(value: &Ground) -> Value {
         if dt == xsd::STRING {
             return Value::String(s.to_owned());
         }
-        if dt == xsd::INTEGER
-            && let Ok(n) = s.parse::<i64>()
+        if (dt == xsd::INTEGER || dt == xsd::DECIMAL)
+            && datatype::accepts(value, dt.as_str())
+            && let Ok(n) = parse_number(s.trim_start_matches('+'))
         {
-            return Value::Integer(n);
+            return Value::from_atom(match n {
+                Atom::Num(n) if dt == xsd::DECIMAL => Atom::Decimal(n, false),
+                n => n,
+            });
         }
         if dt == xsd::BOOLEAN {
             match s {

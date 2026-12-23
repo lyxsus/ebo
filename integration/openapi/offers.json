@@ -1,0 +1,5 @@
+[
+  { "sku": "cable", "price": 0.10, "currency": "EUR", "available": 0 },
+  { "sku": "hinge", "price": 12345678901234567.89, "currency": "USD", "available": null },
+  { "sku": "kit", "price": 20.50, "currency": "EUR", "available": 3, "weight": 1.5 }
+]

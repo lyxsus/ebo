@@ -1,0 +1,42 @@
+# Read the contract, plan one GET from it, then check and map the reply.
+...std::prelude.
+...std::text.
+...std::json.
+...std::encoding.
+{ plan, accept } = src::"./contract.ebo".
+{ mapping, unclear, fromJson, fromGraph, inStock } = src::"./offers.ebo".
+{ data } = src::"./stock.ebo".
+
+# A changed contract needs a new look at the mapping, so pin the one we read.
+pin = "b574f1b903d89c4358aba6267c59c63584e132aa2bea8146970f4a8e46d6e79e".
+
+pub request(shop) = (kind: "Read", key: "contract", state: (step: "plan", shop: shop, contract: "")).
+pub resume(state, reply) = if(state::step == "plan", prepare(state, reply::value), finish(state, reply::value)).
+
+stop(reasons) = (tag: "Refused", reasons: reasons).
+planned(contract, shop) = plan(parseJson(contract), "listOffers", (shop: shop, limit: 50)).
+prepare(state, contract) = if(sha256(toUtf8(contract)) != pin, stop(["the contract changed"]), {
+    next = planned(contract, state::shop).
+    if(next::tag == "Refused", next, {
+        gaps = unclear(parseJson(contract), next::schema, mapping).
+        if(count(gaps) > 0, stop(gaps), (
+            tag: "Request",
+            kind: "Get",
+            key: next::url,
+            state: (step: "read", shop: state::shop, contract: contract)
+        ))
+    })
+}).
+finish(state, body) = {
+    next = planned(state::contract, state::shop).
+    reply = accept(parseJson(state::contract), next, body).
+    if(reply::tag != "Valid", stop(reply::reasons), {
+        offers = fromJson(reply::value).
+        (
+            tag: "Done",
+            source: next::url,
+            inStock: map(o => (offer: o::code, amount: o::amount, currency: o::currency), inStock(offers, "EUR")),
+            sameAsRdf: offers == fromGraph(data)
+        )
+    })
+}.

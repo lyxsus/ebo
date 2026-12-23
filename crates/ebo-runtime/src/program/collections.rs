@@ -43,6 +43,16 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 .map(|(k, v)| record([("key", k.clone()), ("value", v.clone())]))
                 .collect(),
         )),
+        ("get", [Record(fields), Text(name)]) => Ok(match fields.get(name) {
+            Some(v) => record([("tag", Text("Some".into())), ("value", v.clone())]),
+            None => record([("tag", Text("None".into()))]),
+        }),
+        ("entries", [Record(fields)]) => Ok(List(
+            fields
+                .iter()
+                .map(|(k, v)| record([("key", Text(k.clone())), ("value", v.clone())]))
+                .collect(),
+        )),
         ("materializeCounts", [Value::Watch(w), Value::Iri(predicate)]) => {
             if w.incomplete() || w.unproven() {
                 return Err("unresolved watch obligations".into());

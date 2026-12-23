@@ -1,0 +1,107 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Parts shop",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://parts.example/v1"
+    }
+  ],
+  "paths": {
+    "/shops/{shop}/offers": {
+      "get": {
+        "operationId": "listOffers",
+        "summary": "Current offers of one shop",
+        "parameters": [
+          {
+            "name": "shop",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Offers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "$ref": "#/components/schemas/Offer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createOffer",
+        "responses": {
+          "201": {
+            "description": "Created"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Offer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sku",
+          "price",
+          "currency",
+          "available"
+        ],
+        "properties": {
+          "sku": {
+            "type": "string",
+            "minLength": 1
+          },
+          "price": {
+            "type": "number",
+            "minimum": 0
+          },
+          "currency": {
+            "enum": [
+              "EUR",
+              "USD"
+            ]
+          },
+          "available": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Null when the shop has not counted"
+          },
+          "weight": {
+            "type": "number",
+            "minimum": 0,
+            "description": "The contract gives no unit"
+          }
+        }
+      }
+    }
+  }
+}

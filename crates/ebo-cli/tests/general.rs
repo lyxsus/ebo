@@ -1131,3 +1131,111 @@ fn json_keeps_exact_numbers_and_null() {
     assert!(eval("r = toJson(x => x).", false).contains("function has no JSON form"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Answer one request with the sample offers and return the request line.
+fn shop() -> (String, std::thread::JoinHandle<String>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/offers", listener.local_addr().unwrap());
+    let reply = std::fs::read_to_string("../../integration/openapi/offers.json").unwrap();
+    let served = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        let first = lines.next().unwrap().unwrap();
+        while !lines.next().unwrap().unwrap().is_empty() {}
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+            reply.len()
+        )
+        .unwrap();
+        first
+    });
+    (address, served)
+}
+
+#[test]
+fn openapi_operation_reads_the_same_offers_as_rdf() {
+    let tests = run(&["test", "integration/openapi/tests.ebo"], true);
+    assert!(tests.contains("12/12 passed"), "{tests}");
+    let dir = std::env::temp_dir().join(format!("ebo-openapi-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("log.jsonl");
+    let log = log.to_str().unwrap();
+    let program = "integration/openapi/main.ebo";
+    let contract = "integration/openapi/shop.json";
+    let planned = "https://parts.example/v1/shops/tbilisi/offers?limit=50";
+    let (address, served) = shop();
+    let io = |shop: &str, rest: &[&str], ok: bool| {
+        run(&[&["app", "io", program, shop], rest].concat(), ok)
+    };
+    let read = ["--grant", "Read", "contract", contract];
+    let live = io(
+        "\"tbilisi\"",
+        &[
+            &read[..],
+            &["--grant", "Get", planned, &address, "--record", log],
+        ]
+        .concat(),
+        true,
+    );
+    assert_eq!(served.join().unwrap(), "GET /offers HTTP/1.1");
+    let last = live.lines().last().unwrap();
+    let done: serde_json::Value = serde_json::from_str(last).unwrap();
+    assert_eq!(
+        done["result"],
+        serde_json::json!({
+            "tag": "Done",
+            "source": planned,
+            "inStock": [{"offer": "kit", "amount": 20.5, "currency": "EUR"}],
+            "sameAsRdf": true
+        })
+    );
+    // The server has gone, so the replay can only use the recorded reply.
+    assert_eq!(io("\"tbilisi\"", &["--replay", log], true), live);
+    // A planned address without a grant stops before any connection.
+    assert!(io("\"batumi\"", &read, false).contains("grant mismatch"));
+    let refused = io("\"../admin\"", &read, true);
+    assert!(refused.contains("shop: unsupported characters"));
+    let changed = dir.join("shop.json");
+    let text = std::fs::read_to_string(format!("../../{contract}")).unwrap();
+    std::fs::write(&changed, text.replace("EUR", "GBP")).unwrap();
+    let edited = ["--grant", "Read", "contract", changed.to_str().unwrap()];
+    assert!(io("\"tbilisi\"", &edited, true).contains("the contract changed"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn host_results_keep_numbers_exact_or_refuse() {
+    let dir = std::env::temp_dir().join(format!("ebo-host-json-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("host.ebo");
+    let path = file.to_str().unwrap();
+    std::fs::write(
+        &file,
+        "...std::prelude. ...std::rdf::prelude. :: = <urn:p:>. \
+         pub read(text) = std::json::parseJson(text). \
+         pub echo(x) = x. \
+         data = snapshot(graph { a { price 0.10; size 9223372036854775808 }. }, complete: true). \
+         pub sum() = std::rdf::unique(data[::a]::price) + 0.2 == 0.3. \
+         pub next() = std::rdf::unique(data[::a]::size) + 1.",
+    )
+    .unwrap();
+    let read = |json: &str, ok: bool| {
+        let args = serde_json::to_string(&[json]).unwrap();
+        run(&["apply", path, "read", &args], ok)
+    };
+    assert_eq!(
+        read("[1.10,-0.05,null,18446744073709551615]", true),
+        "[1.1,-0.05,null,18446744073709551615]"
+    );
+    assert!(read("12345678901234567.89", false).contains("needs more digits"));
+    assert_eq!(run(&["apply", path, "echo", "[null]"], true), "null");
+    assert!(run(&["apply", path, "echo", "[0.1]"], false).contains("parseJson"));
+    assert_eq!(run(&["apply", path, "sum", "[]"], true), "true");
+    assert_eq!(
+        run(&["apply", path, "next", "[]"], true),
+        "9223372036854775809"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

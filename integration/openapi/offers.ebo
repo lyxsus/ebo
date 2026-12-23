@@ -1,0 +1,70 @@
+# One typed view of an offer, filled from a checked API reply or from RDF.
+...std::prelude.
+...std::rdf::prelude.
+...std::json.
+{ known, unique } = std::rdf.
+{ filter, has, resolve } = src::"./contract.ebo".
+shop:: = <urn:shop:>.
+sku:: = <urn:shop:sku:>.
+
+# The contract says that a price is a number. This says what it means.
+pub mapping = [
+    (field: "price", unit: "currency"),
+    (field: "available", unit: "item")
+].
+
+# A number needs a unit. It can name a required field of the same object or
+# be one of the fixed units below.
+fixed = ["item"].
+pub unclear(doc, schema, mapping) = {
+    row = resolve(doc, resolve(doc, schema)::items).
+    certain(name) = if(has(row::properties, name), name in row::required, false).
+    std::prelude::concat(
+        if(certain("sku"), [], ["sku: no required field to identify an offer"]),
+        map(
+            m => std::text::format(m::field, ": no unit in the contract or the mapping"),
+            filter(mapping, m => !if(m::unit in fixed, true, certain(m::unit)))
+        )
+    )
+}.
+
+pub counted(value) = (state: "Known", value: value).
+pub unknown = (state: "Unknown").
+offer(id, code, amount, currency, stock) = (id: id, code: code, amount: amount, currency: currency, stock: stock).
+pub fromJson(rows) = map(
+    r => offer(
+        sku::(r::sku),
+        r::sku,
+        r::price,
+        r::currency,
+        if(isNull(r::available), unknown, counted(r::available))
+    ),
+    rows
+).
+
+# RDF has no null, so an uncounted stock says so in its own words. An offer
+# with neither statement is an error, like a missing field in the reply.
+pub fromGraph(data) = {
+    view = snapshot(data, complete: true).
+    map(id => {
+        row = view[id].
+        stock = known(row::(shop::stock)).
+        offer(
+            id,
+            unique(row::(shop::code)),
+            unique(row::(shop::price)),
+            unique(row::(shop::currency)),
+            if {
+                count(stock) == 1 => counted(stock[0]);
+                known(row::(shop::stockState)) == [shop::Uncounted] => unknown;
+                else => require(false, unknown, message: "expected one stock statement")
+            }
+        )
+    }, known(subjects(view, shop::Offer)))
+}.
+
+# Works on the view and never asks where it came from.
+pub inStock(offers, currency) = filter(
+    offers,
+    o => if(o::currency == currency, if(o::stock::state == "Known", o::stock::value > 0, false), false)
+).

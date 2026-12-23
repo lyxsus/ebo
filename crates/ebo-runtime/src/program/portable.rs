@@ -12,8 +12,8 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "watchChanges" | "rowRecords" | "uniqueKeys" | "reverseDelta" => (1, &[]),
         "materializeCounts" | "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta" => (2, &[]),
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
-        | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "parseCsv" | "toCsv"
-        | "fileName" | "extension" => (1, &[]),
+        | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "jsonKind" | "parseCsv"
+        | "toCsv" | "fileName" | "extension" => (1, &[]),
         "split" | "join" | "matchesRegex" | "findRegex" | "gcd" | "lcm" => (2, &[]),
         "replace" => (3, &[]),
         _ => return None,
@@ -81,6 +81,7 @@ pub fn encode(v: Value) -> Result<Json> {
                 .map(|(k, v)| Ok((k, encode(v)?)))
                 .collect::<Result<_>>()?,
         ),
+        v @ Value::Exact(_) => super::json::portable(&v)?,
         _ => return Err("nonportable application result".into()),
     })
 }
@@ -176,6 +177,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         ("parseJson", [S(x)]) => return super::json::parse(x),
         ("toJson", [v]) => return super::json::serialize(v).map(S),
         ("null", []) => Value::Null,
+        ("jsonKind", [v]) => S(super::json::kind(v)?.into()),
         ("isNull", [v]) => Value::Bool(matches!(v, Value::Null)),
         ("parseCsv", [S(x)]) => {
             let mut rows = vec![];

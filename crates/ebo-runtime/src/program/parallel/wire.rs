@@ -52,6 +52,8 @@ impl Wire {
             }
             other => {
                 let json = encode(other)?;
+                // A fraction has a JSON form but would come back as an error.
+                decode(json.clone()).map_err(|e| format!("nonportable task value: {e}"))?;
                 if serde_json::to_vec(&json).map_err(|e| e.to_string())?.len() > 1 << 20 {
                     return Err("binding exceeds 1 MiB transfer limit".into());
                 }

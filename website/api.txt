@@ -17,6 +17,7 @@ matchesRegex(text, pattern) → Bool | Check whether a Rust regular expression m
 findRegex(text, pattern) → List | Find every match of a Rust regular expression in order. Each match has its text, the start and end counted in Unicode characters, and the text of its groups. A group without a match is an empty string. | scopes/logs
 parseJson(text) → Value | Decode JSON. Numbers keep their exact value, null is a value of its own and an object that repeats a key is an error. | scopes/logs
 toJson(value) → String | Encode null, booleans, exact numbers, strings, lists and records. A number without a finite decimal form, such as 1/3, is an error. | scopes/logs
+jsonKind(value) → String | Name the JSON Schema type of a value: null, boolean, integer, number, string, array or object. 2.0 is an integer. | scopes/logs
 null() → Value | The JSON null value. It differs from a missing field, zero and empty text. | scopes/logs
 isNull(value) → Bool | Check for the JSON null value. | scopes/logs
 parseXml(text) → Record | Read a UTF-8 element into name, attributes and ordered children. External entities and DTDs are rejected. | scopes/logs
@@ -33,8 +34,8 @@ remember(function) → function | Keep each answer and return it when the same a
 emptyMap() → Map | Start a persistent RDF-keyed map. | scopes/directory
 put(map, key, value) → Map | Replace one key in a new version. | scopes/directory
 drop(map, key) → Map | Drop a key and retain the original map. | scopes/directory
-get(map, key) → Record | Look up one key as Some or None. | scopes/directory
-entries(map) → List | Return all entries in RDF key order. | scopes/directory
+get(map, key) → Record | Look up one key of a map or one field of a record as Some or None. | scopes/directory
+entries(map) → List | Return all entries of a map in RDF key order, or the fields of a record by name. | scopes/directory
 compactDelta(before, after) → Record | Keep changed default graph triples and membership digests. | scopes/directory
 rowRecords(rows) → List | Expose each answer as fields and a witness count in key order. | scopes/directory
 materializeCounts(watch, predicate) → Graph | Emit a derived graph of distinct answer counts grouped by one IRI. | scopes/active
