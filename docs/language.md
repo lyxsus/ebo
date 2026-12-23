@@ -233,7 +233,7 @@ target/debug/ebo proof issue examples/review.ebo | target/debug/ebo proof verify
 
 A verifier reloads the request and raw assertions, reconstructs each binding
 and checks the selected row using a dependency-free Horn kernel. The same
-commands accept linked programs with rules, inference, `atLeast` and
+commands accept linked programs with rules, inference, paths, `atLeast` and
 exclusions. Add a name to choose one of several answers. See the
 [certificate format and trust boundary](proofs.md).
 

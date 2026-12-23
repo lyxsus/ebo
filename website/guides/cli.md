@@ -100,7 +100,7 @@ target/debug/ebo proof issue examples/review.ebo | target/debug/ebo proof verify
 target/debug/ebo proof compile examples/logic/scalar.ebo | target/debug/ebo proof verify-code examples/logic/scalar.ebo - --run
 ```
 
-The first pipeline checks evidence for a query. It also works on [larger programs](proofs.html#check-a-larger-program) with rules, inference and counts. Add a name when a program has several `why` answers. The second checks a compiled scalar program against its source, then runs it. The source passed to the checker is an independent input. See [proof replay](proofs.html) and [verified compilation](verified-compiler.html) for their different scopes.
+The first pipeline checks evidence for a query. It also works on [larger programs](proofs.html#check-a-larger-program) with rules, inference, paths and counts. Add a name when a program has several `why` answers. The second checks a compiled scalar program against its source, then runs it. The source passed to the checker is an independent input. See [proof replay](proofs.html) and [verified compilation](verified-compiler.html) for their different scopes.
 
 ## Generate a sequence
 
