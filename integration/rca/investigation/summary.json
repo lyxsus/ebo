@@ -1,0 +1,143 @@
+{
+  "status": "development qualification only",
+  "policy_sha256": "fb925b0f99b1cad8a01aa6069f1e1b57afde4ec209413177326f4521f5dfa6fb",
+  "graph_sha256": "24434b9fc1fe89435852327cff5ec9c2cd622410709cabd545dfde7c67b6f328",
+  "adapter_sha256": "c48a0702531ebfe326a145b874c31cad625dd0ebf7827e046f6cff7404b0a429",
+  "domains": {
+    "document": {
+      "episodes": 34,
+      "verified": 34,
+      "statuses": {
+        "consensus": 32,
+        "unresolved": 1,
+        "outside-model": 1
+      },
+      "controller_probes": 129,
+      "probe_length_counts": {
+        "0": 1,
+        "1": 1,
+        "4": 32
+      },
+      "tier_expanded": 33,
+      "actual_mean_cost": 15.176470588235293,
+      "canonical_trace_sha256": "e70e77f39e414c49c7ff5d7f2c5135393b0023ca6e27e310f12f78b6f42a707d"
+    },
+    "ux": {
+      "episodes": 10,
+      "verified": 10,
+      "statuses": {
+        "consensus": 9,
+        "outside-model": 1
+      },
+      "controller_probes": 19,
+      "probe_length_counts": {
+        "1": 1,
+        "2": 9
+      },
+      "tier_expanded": 10,
+      "actual_mean_cost": 5.7,
+      "canonical_trace_sha256": "fe2395c072a95521e53b8b3897c0ede738a45e9086f9ba06fd56962ab4859a0d"
+    },
+    "arc": {
+      "episodes": 38,
+      "verified": 38,
+      "statuses": {
+        "consensus": 38
+      },
+      "controller_probes": 46,
+      "probe_length_counts": {
+        "1": 34,
+        "2": 2,
+        "4": 2
+      },
+      "tier_expanded": 4,
+      "actual_mean_cost": 4.842105263157895,
+      "canonical_trace_sha256": "9fac2845c164d1a87ab9417282b59f042447347d2017121a9e1ff3ed08e04747"
+    }
+  },
+  "arc": {
+    "criterion": "first canonical simple non-reset action with at least one changed visible pixel, or none",
+    "game_count": 25,
+    "seeds": [
+      11,
+      12
+    ],
+    "candidate_episodes": 50,
+    "admitted_episodes": 38,
+    "excluded_episodes": 12,
+    "excluded_games": [
+      "ft09-0d8bbf25",
+      "lp85-305b61c3",
+      "r11l-495a7899",
+      "s5i5-18d95033",
+      "tn36-ef4dde99",
+      "vc33-5430563c"
+    ],
+    "scorer_post_stop_probes": 140,
+    "replayed_observation_values": 46,
+    "scored_answer_counts": {
+      "ACTION1": 28,
+      "ACTION3": 2,
+      "ACTION2": 2,
+      "ACTION5": 2,
+      "none": 4
+    },
+    "game_manifest_sha256": [
+      "37d93a3cc830201c5c37d335711a9409dc667cd2842764a937c5fc090e0a5036",
+      "d20b9d71bb337e0f45008fd1f4bdb4aae990b489faa6b3f2ef1dfb833bcebabe",
+      "a3b7477baa8dfe7760847adff473204522e4203edf637cc509d4377d2526b9f0"
+    ]
+  },
+  "document_independent_behavior_checks": 448,
+  "negative_controls": [
+    "read-before-unlock",
+    "wrong-action-id",
+    "wrong-scope",
+    "stale-revision",
+    "forecast-as-evidence",
+    "duplicate-receipt",
+    "duplicate-action",
+    "receipt-after-stop",
+    "over-budget",
+    "budget-refusal"
+  ],
+  "graph_roundtrip": {
+    "graphs": 82,
+    "linked_observations": 194
+  },
+  "trace_sha256": "c9f262585563a4e7c826e864c5433aff87197bde59c2acfc2fdbb0b51c0628c0",
+  "canonical_trace_sha256": "88185d513a007c8bbb49953212c94112388f28bf4059f729c04d314382bd79e4",
+  "scope_limitations": [
+    "public smoke and development adapters only, not E680\u2013E693 sealed closure",
+    "finite provided model catalogs and uniform deterministic outcomes",
+    "operational tier expansion, no new hypotheses synthesized",
+    "host-controlled offline observation dispatch; no cryptographic receipt authority",
+    "ARC reset-local visible action effect, not gameplay win/official score",
+    "synthetic document deterministic known parser; simulated UX participants",
+    "no trained neural operator, learning transfer, or recursive self-improvement"
+  ],
+  "trace_files": {
+    "synthetic_and_first_arc_cohort": "3e0e30a1a25de8353b3abc26234ba1bc1a604e3b67110d4a71f7c2b0b256cbe1",
+    "full_arc_panel": "f72b8a0784b44bc09b488e55fb07ffa12e6843d3d65eac3612ab6e6b26580a1f"
+  },
+  "independent_public_fixture": {
+    "trajectories": 320,
+    "scopes": 24,
+    "expected_objectives": {
+      "single-0-normal-0": "1/2",
+      "single-0-normal-1": "7/20",
+      "single-0-normal-2": "2/25",
+      "single-0-normal-3": "2/25",
+      "single-1-normal-0": "1/2",
+      "single-1-normal-1": "1/25",
+      "single-1-normal-2": "1/25",
+      "single-1-normal-3": "1/25",
+      "adaptive-0-normal-0": "1/2",
+      "adaptive-0-normal-1": "1/2",
+      "adaptive-0-normal-2": "2/25",
+      "adaptive-0-normal-3": "2/25"
+    },
+    "raw_trace_sha256": "a6c2f832e79f67f6d9377e39d953b2215a27fdf3359beb363ab7b50b90153fa7",
+    "receipt_controls": 10
+  }
+}

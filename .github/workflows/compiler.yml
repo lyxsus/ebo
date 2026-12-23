@@ -32,3 +32,11 @@ jobs:
               cargo build --release --locked -p ebo-cli -p ebo-code --bin ebo --bin ebo-verify --target-dir "$RUNNER_TEMP/$dir"
           done
           python3 scripts/check_release.py "$RUNNER_TEMP/first/release" "$RUNNER_TEMP/second/release"
+      - name: Check bounded investigation against an independent exact reference
+        run: |
+          EBO="$RUNNER_TEMP/first/release/ebo"
+          "$EBO" test integration/rca/tests.ebo
+          python3 integration/rca/investigation/verify_public.py --ebo "$EBO" --engine integration/rca/investigation/engine.ebo --out "$RUNNER_TEMP/rca-public.json"
+          python3 integration/rca/investigation/verify_receipts.py --ebo "$EBO" --engine integration/rca/investigation/engine.ebo
+          python3 integration/rca/investigation/adapters.py --ebo "$EBO" --output "$RUNNER_TEMP/rca-adapters.json"
+          python3 integration/rca/investigation/verify_graphs.py --ebo "$EBO" --engine integration/rca/investigation/graph.ebo --traces "$RUNNER_TEMP/rca-adapters.json"

@@ -101,3 +101,63 @@ private Python reference receipts were evaluated by Ebo:
   chosen action and observable event replayed. A typed RDF graph of
   the 52 observed native challenge transitions contains 51 corroborated
   predictions and one explicit refutation.
+
+## Shared finite investigation controller (development)
+
+The next stage in [integration/rca/investigation](../integration/rca/investigation)
+separates the decision procedure from the environment. A task describes
+candidate hypotheses, predicted typed observations, permissible actions,
+prerequisites, costs, and a bound on steps. The same Ebo function consumes
+this contract and the existing receipts in every domain.
+
+The exact finite policy uses backward induction over observation partitions.
+Each candidate action is valued by the sum of its immediate cost and the
+optimal continuation loss in the resulting partitions, without accessing
+the actual hidden world. In particular, it can choose a query that reveals
+no answer directly but makes a cheaper discriminating query legal. All
+calculations use integer hundredths of loss; no floating point is needed.
+
+Every accepted receipt is replayed against the action chosen by the
+controller, its scope, task revision and unique identifier. A contradictory
+observation eliminates incompatible hypotheses and may expand the active
+conjecture tier. A consensus requires all remaining models (including
+deferred ones) to imply the same answer. A task may explicitly permit a
+minimum-expected-risk guess; in safe mode unresolved or outside-model
+observations do not grant permission to make unsupported claims.
+
+The controller currently treats the provided finite catalog as closed.
+It does not create genuinely new hypotheses outside that catalog, verify
+arbitrary source authenticity, acquire new capabilities, or learn a policy.
+The trusted development adapter still owns observation acquisition and
+the independent behavioral scorer. This is a deterministic Q0/Q1
+development substrate, not closure of the registered G33 experiments.
+
+### Development evidence
+
+An independent exact scorer matched all 320 public reference trajectories
+(two opaque action orders, horizons 0–3, two decision targets and a
+conditional-source fixture). It checked every prefix's legal frontier,
+chosen action, posterior version space, integer-rational value, budget and
+final decision. The controller matched the public optimal objective of
+0.08 for two-stage adaptive source acquisition, including the case where
+the source must be chosen based on the first observation.
+
+The same controller then ran three bounded adapters:
+
+- Synthetic documents: 32/32 extracted executable policies independently
+  checked on 14 input combinations each; one budget refusal and one
+  outside-model refusal. A hidden document layout is revealed on request.
+- Mock user interaction: all 8 intent worlds plus one changed-goal rerun
+  solved; one refusal on declined evidence. No real user is contacted.
+- ARC-3: 25 public games, two fresh seeds (11/12); 38/38 admitted
+  game/seed cases identified the first simple public action with a visible
+  effect or correctly reported none. Twelve game/seed cases require
+  complex actions and are excluded. Forty-six selected probes and 140
+  independent post-stop action probes confirmed the answers, including
+  four cases requiring more than one experiment. No official game goals
+  or victory rates were tested.
+
+All 82 domain traces were projected to linked RDF task, capability,
+hypothesis, observation and decision resources; 194 observation links
+and graph counts were checked. Source data and selected observations
+remain evidence, not proof that the finite model catalog is complete.

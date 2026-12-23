@@ -39,3 +39,43 @@ game goals by themselves.
 [Read the engineering note](rca.html#notes) and
 [see how evidence is represented](proofs.html). This is not an ARC-AGI
 leaderboard entry or a demonstration of recursive self-improvement.
+
+## One policy, different sources of evidence
+
+The next development controller separates the investigation cycle from
+its domain:
+
+```txt
+Task + hypotheses → choose legal experiment → observe
+                          ↑                      ↓
+             stop or propose again ← update / refute
+```
+
+A document reader, a simulated user interaction and an ARC-3 environment
+provide observations through the same boundary. The native Ebo controller
+evaluates alternative actions by their expected decision loss plus cost,
+including the value of actions that unlock later evidence. It stops when
+all surviving hypotheses imply the same answer, or explicitly refuses
+when the available evidence and budget do not justify a decision.
+
+The finite catalog is provided to the controller, not discovered by it;
+the external host controls which observations are actually obtained.
+The independent public-fixture checker can be run with the release CLI:
+
+```sh
+python3 integration/rca/investigation/verify_public.py \
+  --ebo target/release/ebo \
+  --engine integration/rca/investigation/engine.ebo \
+  --out /tmp/ebo-public-investigation.json
+```
+
+[Shared controller and development adapters](https://github.com/lyxsus/ebo/tree/main/integration/rca/investigation).
+
+The first verification used 320 public exact-reference trajectories and
+82 domain episodes: 32 synthetic rule tasks plus two expected refusals,
+eight simulated intent worlds plus a goal revision and refusal, and
+38 admitted real ARC-3 game/seed observations (12 cases requiring complex
+actions excluded). Each episode produced a linked RDF evidence graph;
+all 194 observation receipts passed link and count checks. The ARC task
+was to identify the first simple action causing a visible change, not
+to solve the game's hidden objective.
