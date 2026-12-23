@@ -1,6 +1,7 @@
 use super::{Engine, Env, Value, names::same};
 use crate::{
     algebra::{Operator, Plan},
+    logic::replay::Question,
     view::Data,
 };
 use ebo_core::{Located, lower_body};
@@ -320,6 +321,17 @@ impl Engine<'_> {
                     (Value::Rows(l), Value::Rows(r)) => l
                         .combine(operator, r)
                         .map(|v| Value::Rows(Rc::new(v)))
+                        .map_err(err),
+                    (Value::Question(l), Value::Question(r)) => {
+                        l.combine(operator, r).map(Value::Question).map_err(err)
+                    }
+                    (Value::Question(l), Value::Graph(r)) => l
+                        .combine(operator, &Question::raw(r.clone()))
+                        .map(Value::Question)
+                        .map_err(err),
+                    (Value::Graph(l), Value::Question(r)) => Question::raw(l.clone())
+                        .combine(operator, r)
+                        .map(Value::Question)
                         .map_err(err),
                     (Value::Graph(l), Value::Graph(r)) if operator == Operator::Union => {
                         l.union(r).map(|v| Value::Graph(Rc::new(v))).map_err(err)

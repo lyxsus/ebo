@@ -364,7 +364,11 @@ def pipeline(binary, root):
     program = root / "pipeline.ebo"
     program.write_text("\n".join(lines))
     doc = request(binary, program)
-    assert len(doc["checks"]) == 2 * len(reference)
+    # Two checks at one place each, once per mask. A report lists the first 16
+    # successful checks of a place and names it when more succeeded.
+    listed = min(len(reference), 16)
+    assert len(doc["checks"]) == 2 * listed
+    assert len(doc.get("checksOmitted", [])) == (2 if len(reference) > listed else 0)
     assert all(c["status"] == "established" for c in doc["checks"])
     for mask, (people, oracle) in reference.items():
         rows = doc["values"][f"rows{mask}"]

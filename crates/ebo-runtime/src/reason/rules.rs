@@ -5,13 +5,13 @@ use crate::graph::Id;
 use oxrdf::{NamedNode, vocab::rdfs};
 
 #[derive(Copy, Clone, Debug)]
-pub(super) enum Slot {
+pub(crate) enum Slot {
     Var(usize),
     Fixed(Id),
 }
-pub(super) type Atom = [Slot; 3];
+pub(crate) type Atom = [Slot; 3];
 
-pub(super) struct Rule {
+pub(crate) struct Rule {
     pub name: &'static str,
     pub body: Vec<Atom>,
     pub head: Option<Atom>,
@@ -19,7 +19,7 @@ pub(super) struct Rule {
 
 pub const OWL: &str = "http://www.w3.org/2002/07/owl#";
 
-pub(super) fn table(g: &mut Graph, profile: Regime) -> Vec<Rule> {
+pub(crate) fn table(g: &mut Graph, profile: Regime) -> Vec<Rule> {
     use Slot::{Fixed as k, Var as v};
     let [x, y, z, p, q, c] = [v(0), v(1), v(2), v(3), v(4), v(5)];
     let ty = k(g.rdf_type);

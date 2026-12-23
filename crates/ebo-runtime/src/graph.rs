@@ -64,6 +64,9 @@ impl Terms {
     pub fn lookup(&self, term: &Ground) -> Option<Id> {
         self.ids.get(term).copied()
     }
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
     pub fn value(&self, id: Id) -> &Ground {
         &self.names[id as usize]
     }

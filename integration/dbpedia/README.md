@@ -1,8 +1,8 @@
 # Follow Berlin’s country link in DBpedia
 
-Which country does DBpedia associate with Berlin, and is Berlin also its capital? Start with two pinned triples. Then try a live lookup, save a fresh graph and join a local fact with a live one. See the [website walkthrough](https://lyxsus.github.io/ebo/dbpedia.html).
+Which country does DBpedia associate with Berlin, and is Berlin also its capital? Start with two pinned triples. Then try a live lookup, save a fresh graph and join a local fact with a live one. The [website walkthrough](https://lyxsus.github.io/ebo/dbpedia.html) uses the same external country query in a delivery-policy example.
 
-For a live browser lookup, [open the Ebo program](https://lyxsus.github.io/ebo/playground.html#dbpedia/live.ebo) and choose **Query DBpedia**. The [source](../../examples/dbpedia/live.ebo) matches an ordinary RDF pattern against an endpoint IRI. Ebo compiles the query and decodes the approved reply. Try Paris by editing the city. Replaying a checkpoint uses the saved reply. The [offline lesson](https://lyxsus.github.io/ebo/playground.html#lesson/dbpedia/1) only reads the two saved triples.
+For a live browser lookup, [open the Ebo program](https://lyxsus.github.io/ebo/playground.html#dbpedia/live.ebo) and choose **Query DBpedia**. The [source](../../examples/dbpedia/live.ebo) matches an ordinary RDF pattern against an endpoint IRI. Ebo compiles the query and decodes the approved reply, joins its country IRI to a fictional local warehouse policy, derives a proposed route, and checks its local proof. Try Paris by editing the city: its fictional warehouse is under maintenance, so the result requires manual review. Replaying a checkpoint uses the saved reply. The [offline lesson](https://lyxsus.github.io/ebo/playground.html#lesson/dbpedia/1) uses one saved country fact and fictional warehouse facts to isolate the local rule.
 
 Run the examples from the repository root in the same shell. Once the CLI is built, the first section works offline.
 

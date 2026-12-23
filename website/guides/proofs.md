@@ -30,8 +30,21 @@ target/debug/ebo proof issue examples/review.ebo |
 
 The receipt reports two bindings and 18 steps. The graph and program are read again by the verifier. Its input tells it which assertions and rule steps to check. The verifier gets its rules from the request and inference profile.
 
+## Check a larger program
+
+The same two commands work on programs with rules, inference, `atLeast` and exclusions. This one asks why Lee can take a repair job. Lee must have both skills and must not be busy.
+
+```sh
+target/debug/ebo proof issue examples/programs/dispatch.ebo |
+  target/debug/ebo proof verify examples/programs/dispatch.ebo -
+```
+
+The receipt shows the two skills that were counted and `"absences":1` for the check that Lee is not busy. The checker looks through the source facts for that part, because a missing fact has no proof steps of its own.
+
+A program with several `why` answers needs a name at the end of both commands. For a claim about a derived fact, name an `evidenceFor` result. A `why` over a path has no certificate yet. [The full list](#current-programs) names every supported operation.
+
 ## Read the promise precisely
 
 One valid witness can establish that a row belongs. A proof listing one witness cannot tell you there are no others. This distinction matters when a [score counts all applicable paths](neural.html).
 
-A source edit, even to a comment, changes the file identity. Check a new certificate against the new bytes. A matching digest alone tells you nothing about who produced it. The [file format](#wire-format) and [trust boundary](#authority) spell out the positive query fragment this checker accepts.
+For the review example, a source edit changes the file identity, even in a comment. For larger programs, only a change of the rules, facts or question counts. Either way, check a new certificate against the new source. A matching digest alone tells you nothing about who produced it. The [file format](#wire-format) and [trust boundary](#authority) spell out what this checker accepts.

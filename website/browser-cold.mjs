@@ -42,7 +42,7 @@ try {
     assert.equal(await p.inputValue('#mode'), 'checked')
     assert.equal(await p.inputValue('#host'), 'none')
     assert.equal(await p.inputValue('#select'), 'result')
-    assert.match(await p.textContent('#inspect'), /Germany"@en/)
+    assert.match(await p.textContent('#inspect'), /urn:delivery:berlinHub/)
     assert.match(await p.textContent('#inspect'), /http:\/\/dbpedia.org\/resource\/Germany/)
   }
   await check()

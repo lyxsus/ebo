@@ -421,22 +421,50 @@ const cityReply = (countries) => JSON.stringify({
 })
 const iri = (name) => ({ type: 'uri', value: 'http://dbpedia.org/resource/' + name })
 for (const edited of [false, true]) {
-  const names = ['First', 'Second']
+  const names = ['France', 'Germany']
   const state = await conversation('dbpedia/live', [cityReply(names.map(iri))], edited)
   const city = edited ? 'Paris' : 'Berlin'
-  assert.deepEqual(state.result, {
-    columns: ['?country'],
-    rows: names.map((name) => [{ iri: iri(name).value }]),
-  })
+  const report = state.result.record
+  assert.equal(report.decision, 'Manual review')
+  assert.deepEqual(report.observations.map(x => x.record.country.iri), names.map(name => iri(name).value))
+  const [france, germany] = report.observations.map(x => x.record)
+  assert.equal(germany.decision, 'Dispatch available')
+  assert.deepEqual(germany.routes, [{ record: { hub: { iri: 'urn:delivery:berlinHub' }, proofVerified: true } }])
+  assert.deepEqual(france.routes, [])
+  assert.equal(france.localFacts[0].record.status.iri, 'urn:delivery:Maintenance')
   const { channel, payload } = state.receipts[0].request
   assert.equal(channel, 'https://dbpedia.org/sparql')
   assert.equal(payload.edge.subject, iri(city).value)
   assert.equal(payload.select,
     `SELECT DISTINCT ?country WHERE { <${iri(city).value}> <http://dbpedia.org/ontology/country> ?country .  } LIMIT 5`)
 }
-assert.deepEqual((await conversation('dbpedia/live', [cityReply([])])).result.rows, [])
-assert.equal((await conversation('dbpedia/live', [cityReply([iri('A'), iri('A')])])).result.rows.length, 1)
+assert.deepEqual((await conversation('dbpedia/live', [cityReply([])])).result.record, { decision: 'Manual review', observations: [] })
+const duplicate = (await conversation('dbpedia/live', [cityReply([iri('Germany'), iri('Germany')])])).result.record
+assert.equal(duplicate.observations.length, 1)
+assert.equal(duplicate.decision, 'Dispatch available')
+const unknown = (await conversation('dbpedia/live', [cityReply([iri('A')])])).result.record
+assert.equal(unknown.decision, 'Manual review')
+assert.deepEqual(unknown.observations[0].record.localFacts, [])
+const france = (await conversation('dbpedia/live', [cityReply([iri('France')])])).result.record
+assert.equal(france.decision, 'Manual review')
 const liveDemo = demos['dbpedia/live.ebo']
+const revised = {
+  ...liveDemo,
+  source: liveDemo.source.replace('dbr::Berlin', 'dbr::Paris').replace('parisHub status Maintenance', 'parisHub status Active'),
+}
+const revisedStart = await execute(revised)
+const revisedRequest = JSON.parse(revisedStart.checkpoint).pending
+const revisedEnd = await execute({
+  ...revised, action: 'resume', checkpoint: revisedStart.checkpoint,
+  request: revisedRequest.id, permit: revisedRequest.channel, value: JSON.stringify(cityReply([iri('France')])),
+})
+const revisedState = JSON.parse(revisedEnd.checkpoint)
+assert.equal(revisedState.result.record.decision, 'Dispatch available')
+assert.deepEqual(revisedState.result.record.observations[0].record.routes, [
+  { record: { hub: { iri: 'urn:delivery:parisHub' }, proofVerified: true } },
+])
+const revisedReplay = await execute({ ...revised, action: 'replay', checkpoint: revisedEnd.checkpoint })
+assert.deepEqual(JSON.parse(revisedReplay.checkpoint).result, revisedState.result)
 assert.doesNotMatch(liveDemo.source, /SELECT|observe\(|parseJson|LIMIT/)
 const other = await execute({
   ...liveDemo,

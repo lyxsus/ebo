@@ -396,6 +396,14 @@ impl Engine<'_> {
                 value = self.bind_subject(env, &arg, value, key)?;
                 continue;
             }
+            if let Value::Question(q) = &value {
+                return Err(self.error(
+                    env,
+                    node,
+                    "K001",
+                    format!("a path from a {} has no proof replay yet", q.kind()),
+                ));
+            }
             value = index(&value, &key).map_err(|e| self.error(env, &arg, "B001", e))?;
         }
         Ok(value)

@@ -154,7 +154,11 @@ pub(crate) fn select<T: Clone>(values: &[T], positions: &[usize]) -> Vec<T> {
     positions.iter().map(|&i| values[i].clone()).collect()
 }
 
-fn schema(op: Operator, left: &[String], right: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn schema(
+    op: Operator,
+    left: &[String],
+    right: &[String],
+) -> Result<Vec<String>, String> {
     let mut out = left.to_vec();
     match op {
         Operator::Join => out.extend(right.iter().filter(|n| !left.contains(n)).cloned()),

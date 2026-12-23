@@ -90,17 +90,73 @@ impl Engine<'_> {
             instance,
             ..Env::default()
         };
-        if let Some(result) = self
+        let Some(result) = self
             .program
             .module(child)
             .statements
             .iter()
             .find(|n| n.kind() == Kind::ResultExpr)
+        else {
+            return Ok(Value::Module(instance));
+        };
+        let (forced, opened) = (self.forced.len(), self.opened.len());
+        let schemas = self.schemas.len();
+        self.open_blocks += 1;
+        let value = self.eval(&frame, &result.first_child().unwrap());
+        self.open_blocks -= 1;
+        // A tape releases its own blocks after it has read their numbers. An
+        // opening or a schema made here may be shared with an outer scope.
+        if let Ok(value) = &value
+            && self.tape.is_none()
+            && self.opened.len() == opened
+            && self.schemas.len() == schemas
         {
-            self.eval(&frame, &result.first_child().unwrap())
-        } else {
-            Ok(Value::Module(instance))
+            self.finish_block(instance, forced, value);
         }
+        if self.open_blocks == 0 {
+            self.forced.clear();
+        }
+        value
+    }
+
+    /// Forget the instances made since `start` that neither the block's
+    /// value nor an outer binding forced meanwhile can still reach.
+    fn finish_block(&mut self, start: Instance, forced: usize, value: &Value) {
+        let mut todo = Vec::new();
+        let mut reached = value.reach(&mut todo);
+        for key in self.forced[forced..].iter().filter(|key| key.0 < start) {
+            reached = reached.and_then(|()| self.cache.get(key)?.value.reach(&mut todo));
+        }
+        let mut kept = BTreeSet::new();
+        while let Some(i) = todo.pop() {
+            if i < start || !kept.insert(i) {
+                continue;
+            }
+            if let Some(env) = self.captures.get(&i) {
+                reached = reached.and_then(|()| env.reach(&mut todo));
+            }
+            for key in self.forced[forced..].iter().filter(|key| key.0 == i) {
+                reached = reached.and_then(|()| self.cache.get(key)?.value.reach(&mut todo));
+            }
+        }
+        if reached.is_none() {
+            return;
+        }
+        let gone = |i: Instance| i >= start && !kept.contains(&i);
+        for i in (start..self.instances.len()).filter(|&i| gone(i)) {
+            self.captures.remove(&i);
+            self.datasets.remove(&i);
+        }
+        let mut rest = self.forced.split_off(forced);
+        rest.retain(|key| {
+            if gone(key.0) {
+                self.cache.remove(key);
+            }
+            !gone(key.0)
+        });
+        self.forced.append(&mut rest);
+        self.instances
+            .truncate(kept.last().map_or(start, |last| last + 1));
     }
 
     // The same syntax node supplies all the bindings of one opening. Keep

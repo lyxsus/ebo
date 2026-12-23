@@ -60,7 +60,7 @@ export function tours(demos, files) {
       ...(next ? { link: 'playground.html#' + next[0], linkText: next[1] } : {}),
       title,
       ...(key === 'dbpedia/live.ebo'
-        ? { link: 'dbpedia.html', linkText: 'Try the offline graph' }
+        ? { link: 'dbpedia.html', linkText: 'Understand the delivery rule' }
         : {}),
       ...(key.startsWith('transformers/')
         ? { link: 'transformers.html', linkText: 'Run with local weights' }

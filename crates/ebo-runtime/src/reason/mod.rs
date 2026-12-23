@@ -2,7 +2,7 @@
 //! all input facts first. Every premise precedes its conclusion, including
 //! on cyclic inputs. The proof arena is immutable after saturation.
 mod reuse;
-mod rules;
+pub(crate) mod rules;
 mod saturate;
 
 use crate::{

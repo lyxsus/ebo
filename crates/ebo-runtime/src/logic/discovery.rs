@@ -268,6 +268,9 @@ pub struct RulePlan {
 }
 
 impl RulePlan {
+    pub(crate) fn base(&self) -> &Rc<Policy> {
+        &self.base
+    }
     fn admit(base: Rc<Policy>, proofs: impl IntoIterator<Item = Rc<RuleProof>>) -> Result<Self> {
         let mut symbols = Symbols::default();
         let mut known = symbols.rules(&base).into_iter().collect::<BTreeSet<_>>();
