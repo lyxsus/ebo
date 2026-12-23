@@ -93,23 +93,21 @@ claims, a tenth of them are disputed, and one more fact per order is inferred.
 
 | Current facts | Rebuild from the journal | Peak memory |
 | ---: | ---: | ---: |
-| 5,000 | 5 s | 1.0 GB |
-| 10,000 | 14 s | 2.0 GB |
-| 20,000 | 27 s | 3.9 GB |
+| 5,000 | 5 s | 80 MB |
+| 10,000 | 8 s | 140 MB |
+| 20,000 | 16 s | 280 MB |
 
-Around 21,000 facts it stops with an error, because an Ebo list expression is
-limited to 65,536 items and the dictionary needs three per fact. A query with one
+Around 21,000 facts it stops with `tensor slice out of bounds`. The dictionary
+needs three words per fact, and the `offsets` loop in `store.ebo` covers 65,536 of
+them. Ebo itself no longer has this limit, so a longer loop would lift it. A query with one
 pattern takes about 5 ms once the index is built, at 5,000 and at 15,000 facts.
 Each command rebuilds the index first. Joins cost about 2 ms per row.
 
+The largest rebuild used to need 3.9 GB. Ebo now shares lists instead of copying
+them, and releases a block's variables when it finishes.
+
 These changes to Ebo would help most, in this order.
 
-1. **Share lists instead of copying them.** Reading a list variable copies the
-   list. That is why the indexes are tensors and why there is so much care about
-   what a function captures.
-2. **Release a block's variables when it finishes.** Every evaluated `{ }` block
-   keeps its surroundings until the program ends.
-3. **Build a map from a list in one step.** Adding keys one at a time copies the
+1. **Build a map from a list in one step.** Adding keys one at a time copies the
    map each time, so the dictionary uses sorting and binary search.
-4. **Compare strings with `<`.** The dictionary sorts two-element lists instead.
-5. **Raise the 65,536-item limit** on list expressions.
+2. **Compare strings with `<`.** The dictionary sorts two-element lists instead.
