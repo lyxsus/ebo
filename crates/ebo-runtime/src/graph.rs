@@ -99,7 +99,7 @@ impl Terms {
 }
 
 pub(crate) enum Support {
-    Asserted(Box<Vec<usize>>),
+    Asserted(Vec<usize>),
     // A materialized view owns the arena with this fact and its premises.
     Fact(u32),
     // Fixed class. Follow shared successor links from the asserted type.
@@ -195,7 +195,7 @@ impl Index {
                 if let (Support::Asserted(old), Support::Asserted(more)) =
                     (&mut self.supports[*entry.get() as usize], support)
                 {
-                    old.extend(*more);
+                    old.extend(more);
                 }
             }
             Entry::Vacant(entry) => {
@@ -318,7 +318,7 @@ impl Graph {
             terms.intern(triple.predicate),
             terms.add(triple.object.into()),
         ];
-        let support = Support::Asserted(vec![self.occurrences.len()].into());
+        let support = Support::Asserted(vec![self.occurrences.len()]);
         self.index.insert(row, support);
         self.occurrences.push(row);
     }
@@ -354,7 +354,12 @@ mod tests {
             index.bucket(s, p, o).iter().map(|edge| edge.row).collect()
         };
         for p in 0..4 {
-            for (s, o) in [(None, None), (Some(5), None), (None, Some(9)), (Some(2), Some(9))] {
+            for (s, o) in [
+                (None, None),
+                (Some(5), None),
+                (None, Some(9)),
+                (Some(2), Some(9)),
+            ] {
                 assert_eq!(list(&early, s, p, o), list(&late, s, p, o));
             }
         }
@@ -368,7 +373,11 @@ mod tests {
             index.insert(row, Support::Fact(fact));
         }
         let facts = |index: &Index| -> Vec<_> {
-            index.bucket(None, 1, None).iter().map(|e| index.fact(e)).collect()
+            index
+                .bucket(None, 1, None)
+                .iter()
+                .map(|e| index.fact(e))
+                .collect()
         };
         assert_eq!(facts(&index), [0, 4, 2]);
     }

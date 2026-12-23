@@ -93,7 +93,7 @@ fn qualified(
     if disjoint {
         for (id, parent) in shapes.edges(None, &format!("{SH}property"), Some(n)) {
             dependency.push(id);
-            for (property_id, prop) in objects(shapes, &parent.triple[0], "property") {
+            for (property_id, prop) in objects(shapes, parent.triple[0], "property") {
                 budget.charge(1)?;
                 if let Some((sibling_id, other)) = one(shapes, &prop, "qualifiedValueShape")?
                     && other != shape

@@ -112,7 +112,7 @@ impl<'a> Writer<'a> {
     }
 
     fn id(&self, term: &Ground) -> Option<u32> {
-        self.lowered.terms.lookup(term).map(|i| i as u32)
+        self.lowered.terms.lookup(term)
     }
 
     fn triple(&self, t: [&Ground; 3]) -> Option<[u32; 3]> {

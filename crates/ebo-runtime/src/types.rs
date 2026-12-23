@@ -415,7 +415,7 @@ impl Type {
             for (_, fact) in values {
                 let (status, reason) = field.expected.test(
                     Some(view),
-                    Some(&fact.triple[2]),
+                    Some(fact.triple[2]),
                     "RDF term",
                     roots,
                     fuel,

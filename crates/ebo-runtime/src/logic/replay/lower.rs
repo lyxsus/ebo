@@ -156,7 +156,7 @@ struct Builder {
 
 impl Builder {
     fn id(&mut self, term: &Ground) -> u32 {
-        self.terms.add(term.clone()) as u32
+        self.terms.add(term.clone())
     }
 
     fn name(&mut self, iri: &Iri) -> Term {

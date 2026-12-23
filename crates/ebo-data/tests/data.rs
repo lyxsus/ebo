@@ -63,7 +63,7 @@ fn main_example_preserves_all_three_graphs_and_six_blanks() {
         panic!()
     };
     assert_eq!(object(g, bo.clone(), review("office")), home);
-    assert!(g.contains(&Triple::new(room.clone(), rdf::TYPE, review("Address"))));
+    assert!(g.contains(&Triple::new(room, rdf::TYPE, review("Address"))));
     let TermRef::BlankNode(address) = object(g, bo.clone(), review("address")) else {
         panic!()
     };
