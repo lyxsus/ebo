@@ -68,6 +68,23 @@ impl Value {
     }
 }
 
+/// Whole numbers that fit a machine word, with an answer that fits too.
+/// `None` leaves the step to exact arithmetic.
+fn small(op: &Op, a: i64, b: i64) -> Option<Value> {
+    Some(match op {
+        Op::Add => Value::Integer(a.checked_add(b)?),
+        Op::Sub => Value::Integer(a.checked_sub(b)?),
+        Op::Mul => Value::Integer(a.checked_mul(b)?),
+        Op::Eq => Value::Bool(a == b),
+        Op::Ne => Value::Bool(a != b),
+        Op::Lt => Value::Bool(a < b),
+        Op::Le => Value::Bool(a <= b),
+        Op::Gt => Value::Bool(a > b),
+        Op::Ge => Value::Bool(a >= b),
+        _ => return None,
+    })
+}
+
 impl Engine<'_> {
     pub(super) fn math_error(&self, env: &Env, n: &Node, e: exact::Error) -> Problem {
         self.error(env, n, e.code(), e.message)
@@ -171,6 +188,12 @@ impl Engine<'_> {
     }
 
     pub(super) fn math_op(&self, env: &Env, n: &Node, op: Op, values: &[Value]) -> Result<Value> {
+        if let [Value::Integer(a), Value::Integer(b)] = values
+            && self.demand != Demand::Trace
+            && let Some(answer) = small(&op, *a, *b)
+        {
+            return Ok(answer);
+        }
         if super::ad::tracked(values) {
             return super::ad::arithmetic(op, values).map_err(|e| self.error(env, n, "N003", e));
         }
