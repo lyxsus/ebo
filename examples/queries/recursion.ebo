@@ -1,6 +1,11 @@
 # A disconnected loop must not justify its own reachability.
 :: = <https://example.org/routes/>.
-roads = graph { a next b. b next c. c next b. d next d. }.
+roads = graph {
+    a next b.
+    b next c.
+    c next b.
+    d next d.
+}.
 step(nodes) = union(singleton(a), successors(roads, nodes, next)).
 reachable = fixpoint(step).
 solve(step(?nodes) == ?nodes).

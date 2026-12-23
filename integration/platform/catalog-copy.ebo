@@ -1,5 +1,13 @@
 ...std::prelude.
 pub request(key) = (kind: "Html", key: key, selector: "article h2", state: "read").
-pub resume(stage, response) = if(stage == "read",
-    (tag: "Request", kind: "Create", key: "summary", text: response::value[0], state: "write"),
-    (tag: "Done", value: response::value::created)).
+pub resume(stage, response) = if(
+    stage == "read",
+    (
+        tag: "Request",
+        kind: "Create",
+        key: "summary",
+        text: response::value[0],
+        state: "write"
+    ),
+    (tag: "Done", value: response::value::created)
+).

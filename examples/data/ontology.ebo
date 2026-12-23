@@ -16,5 +16,7 @@ graph checks {
         sh::property { sh::path employer; sh::minCount 1; sh::class Company }
     }.
 }.
-graph staff { bo: Employee. }.
+graph staff {
+    bo: Employee.
+}.
 # Expect an OWL existential obligation. No concrete employer edge appears in staff.

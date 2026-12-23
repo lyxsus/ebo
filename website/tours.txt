@@ -80,7 +80,7 @@ Two sources agree about a job and an editor records a dispute about a different 
 The directory and survey each assert the West job in a named graph. The claim records use `rdf::reifies` to refer to statements. The last record even refers to the act of describing another claim.
 Find both West assertions and the shared blank room. East appears inside a triple term. There is no standalone assertion that Bo works at East. The corrections graph is present and empty.
 Add the East job to corrections. The disputed claim stays intact and the dataset gains a separate assertion. A reader can now ask which graph backs that assertion.
-> graph corrections {} ~~ graph corrections { bo employer east. } ~~ 13 triples
+> graph corrections {}. ~~ graph corrections {\n    bo employer east.\n}. ~~ 13 triples
 
 ## expressions A definition can be a question
 Which integers square to nine? This file sketches several ways to talk about expressions. The playground selects `roots` so you can run one complete question in isolation.
@@ -220,7 +220,7 @@ Two copies of the review file disagree. One says b1 covers only graphs, the othe
 `map` asks the question once per snapshot. `intersectAll` keeps rows common to all the answers. In `keys` we hide the topic first. In `supports` the topic stays part of each row.
 Find Bo and b1 in `answers`, then look for them in `reasons`. The pair is certain across these two cases, but neither of its topics is. The two sets happen to have the same row count, so compare the actual rows.
 Make both copies retain only graphs for b1. Now the pair has a common explanation, and the number of shared topic rows rises from seven to eight.
-> onlyLogic = base - graph { b1 topic graphs. } ~~ onlyLogic = base - graph { b1 topic logic. } ~~ reasons · 8 rows
+> b1 topic graphs. ~~ b1 topic logic. ~~ reasons · 8 rows
 
 ## queries/closure Follow roads described in two vocabularies
 A map records roads but the traversal follows a property called next. How can the traversal find any destinations?
@@ -241,7 +241,7 @@ Cy opted in. Imagine the directory loses Cy’s Researcher record. Should the qu
 The first pattern promises a type for each person already selected by opt-in. `checkTypes` inspects that promise. The second pattern includes the type as a condition for selecting people in the first place.
 The first keeps four rows and reports Cy as unknown. The second has three rows. Losing proof of a type gives you no proof that the person is outside the class.
 Use the original snapshot as the trial. Both approaches now see four people. Compare Run checked on the original example to see how the host treats an unresolved promise.
-> trial = remove(ctx, graph { cy: Researcher. }) ~~ trial = ctx ~~ 4 rows
+> trial = remove(\n    ctx,\n    graph {\n        cy: Researcher.\n    }\n). ~~ trial = ctx. ~~ 4 rows
 
 ## queries/library Build a query out of small pieces
 Several screens need different views of the same papers. How do you share the definition of relevant work without committing to a particular file?
@@ -262,7 +262,7 @@ You’re at stop a. A shuttle loops between b and c. Another circles stop d with
 One step keeps the start a and follows one edge out of every known place. `fixpoint` builds the smallest set stable under this step. The last line asks for every set that would be stable.
 The smallest contains a, b and c. The solver also finds a larger stable set with d. Its self-loop explains how it can stay once included, but gives no route from a.
 Add a road from c to d. The smallest stable set now has all four places and the solver has only one solution.
-> c next b. ~~ c next b. c next d. ~~ reachable = {::a, ::b, ::c, ::d}
+> c next b. ~~ c next b.\n    c next d. ~~ reachable = {::a, ::b, ::c, ::d}
 
 ## queries/remote A missing policy is a real error
 The file points at a remote eligibility policy. What should a browser do if it cannot obtain the rules that decide who belongs on the list?
@@ -353,7 +353,7 @@ A directory requires an email for every Researcher. It initially passes the chec
 The policy selects people by class. The source has only an opt-in statement and a rule about who can opt in. The range rule adds Bo to the Researcher class when the view is materialized.
 The first report says zero targets. The second finds one person and one missing email. The email rule did not get stricter. The group it applies to became larger.
 Give Bo an email in the source. The raw check still selects nobody. The inferred check selects one person and reports no violation.
-> q optedIn bo. ~~ q optedIn bo. bo email "bo@example.org". ~~ 1 target · 0 violations
+> q optedIn bo. ~~ q optedIn bo.\n    bo email "bo@example.org". ~~ 1 target · 0 violations
 
 ## reasoning/variance Can a function replace another?
 A caller supplies records with one employer and accepts any result with at least one. What can a replacement function safely promise?
@@ -444,7 +444,7 @@ A controller keeps two small state numbers. For each event it returns a new stat
 Skip past the arrays to `kernel`. `advance` reads a state from each bank, and `order` joins the two instruction pairs. The last line probes one input. The helper for applying a whole instruction sequence is defined but unused.
 At state zero with event zero, look at the end of `test` for the next state [0, 1] and instructions [2, 3, 0, 3]. The two-bit states take 8 bytes, and the three-bit orders take 24.
 Keep the start state and request event one. The lookup now selects a different column. Compare the last two arrays to the first row of each bank.
-> kernel([0,0],0) ~~ kernel([0,0],1) ~~ [[1,0],[5,2,5,2]]
+> test = [shape, toList(identifiers), probeSeed, probeCount, kernel([0, 0], 0)]. ~~ test = [shape, toList(identifiers), probeSeed, probeCount, kernel([0, 0], 1)]. ~~ [[1,0],[5,2,5,2]]
 
 ## binary/tensors Fit a tiny picture in one byte
 Imagine a two-by-two icon with four shades of grey, from 0 for black to 3 for white. A display receives a single byte. Can you recover the bottom two pixels?
@@ -654,14 +654,14 @@ What does a compiled program look like before it becomes executable code? This p
 `parseSource` turns the quoted program into syntax. The imported compiler derives instruction facts. Three queries inspect operations and types, binary connections, and the result node. The last two lines independently check the assembled code against the text and run it.
 Find nine instruction rows, three rows of paired operands and a single result node. The checked calculation produces true. The quoted source appears twice because the verifier must know which program it should accept.
 Change the instruction query to return only the operation. Repeated operations collapse into fewer rows with multiple witnesses. The actual compiled code still has nine instructions.
-> instructions = match(code, pattern(?n, ?op, ?sort) ~~ instructions = match(code, pattern(?op) ~~ answer = true
+> pattern(?n, ?op, ?sort) { ~~ pattern(?op) { ~~ answer = true
 
 ## logic/rdfs Write a small inference library
 If a class is a subclass of another class, what exactly lets you move a person from the first class into the second?
 Each rule lists required triples and a conclusion. In `inherit`, the shared variable for the class connects the type fact to the subclass edge. Domain, range and property lifting follow the same format. A helper builds two transitivity rules.
 Inspect `subclass` for a theory containing just inheritance and `closure` for the larger set of six rules. This example defines a selected set of rules. It does not automatically apply them to a dataset.
 Supply a graph where a member of A should also be a member of B. The new derivation starts with two statements and gains the inherited type.
-> closure = theory(rules). ~~ closure = theory(rules).\ntrial = infer(std::rdf::snapshot(graph { <urn:bo>: <urn:A>. <urn:A> rdfs::subClassOf <urn:B>. })). ~~ "facts":3
+> pub closure = theory(rules). ~~ pub closure = theory(rules).\ntrial = infer(\n    std::rdf::snapshot(\n        graph {\n            <urn:bo>: <urn:A>.\n            <urn:A> rdfs::subClassOf <urn:B>.\n        }\n    )\n). ~~ "facts":3
 
 ## logic/rules Query a proof like a graph
 How can a query return seven distinct facts while one of them has two independent supports? Inspect the proof of a particular conclusion.
@@ -689,7 +689,7 @@ How could you teach a checker that adding two integers produces an integer and t
 The literal rules classify leaves of the syntax tree. References borrow the type of their target. A numeric rule needs both operands to be integers. Other rules detect an offending side and propagate the error toward the root.
 Read `rules` as the assembled list and `policy` as the theory ready to apply. Loading the definitions creates a checker for these operations. No input tree has been supplied yet.
 Analyze `true + 1.` and look for ExpectedInt in the derived graph. The checker represents the problem as a fact that another program can inspect.
-> policy = theory(rules). ~~ policy = theory(rules).\ntrial = snapshot(conclusions(analyze(parseSource("true + 1.")))).\nerrors = std::rdf::match(trial, pattern(?n) { ?n a::error a::ExpectedInt. }). ~~ errors · 1 row
+> pub policy = theory(rules). ~~ pub policy = theory(rules).\ntrial = snapshot(conclusions(analyze(parseSource("true + 1.")))).\nerrors = std::rdf::match(\n    trial,\n    pattern(?n) {\n        ?n a::error a::ExpectedInt.\n    }\n). ~~ errors · 1 row
 
 ## compiler/contract How much must a query read?
 For one fixed reviewer and work, eight yes or no facts can change the answer. Could you find the right result without asking about all of them every time?
@@ -738,7 +738,7 @@ Today’s question is simple. Does Bo have at most one employer? Tomorrow’s al
 With four possible employers, a fixed snapshot needs only pass or fail. Insertion must distinguish the empty set, each singleton and the already failing sets. With deletion, two failing sets can later produce opposite answers.
 Look for 2, 6 and 16 states. The collision shows that deleting West separates two sets that both failed initially. Further examples compare ways of treating aliases and average a decision over two possible inputs.
 Change the final mixture to equal weights. Only one branch passes after the shared deletion. Its expected answer rises from one third to one half.
-> [[one, 1/3], [both, 2/3]] ~~ [[one, 1/2], [both, 1/2]] ~~ expected = 1/2
+> expected = expectPlan(editable, [[one, 1 / 3], [both, 2 / 3]], dropWest). ~~ expected = expectPlan(editable, [[one, 1 / 2], [both, 1 / 2]], dropWest). ~~ expected = 1/2
 
 ## compiler/pipeline One policy, three ways to answer
 Can a direct read plan, a maintained index and a simulated deployment agree after data changes? Use Bo as a single test case and the live shortlist as context.
@@ -780,7 +780,7 @@ One record lists West and another lists East. Both pass a one-employer policy to
 The first substitution test asks only about the current check. The second also asks what happens after adding West. Graph union absorbs a duplicate assertion but preserves an assertion about a different employer.
 The current test passes and the future test fails. `distinguish` finds an insertion separating the records. Adding West leaves the first record unchanged and gives the second two employers.
 Make both records describe West. The later substitution test now succeeds too. Look at what the search reports when these two inputs no longer differ.
-> b = graph { bo employer east. } ~~ b = graph { bo employer west. } ~~ later = true
+> bo employer east. ~~ bo employer west. ~~ later = true
 
 ## compiler/represent Choose an index for a set
 If a customer only asks how many employers a person has, could a database keep just the count? First ask whether future edits are part of the promise.
@@ -808,14 +808,14 @@ A switch has two states and two signals. Two people recorded the same transition
 The pattern returns the previous state, event and next state. The record name stays hidden. The explicit domains tell the compiler to cover all four input combinations. The table answers lookups while the original rows still hold their evidence.
 Find four rows with five witnesses. Pressing the switch while it is off gives on. The table verifies, and the explanation for this case still names both source records. The reported byte counts the packed answers alone.
 Ask for a hold from off instead. The answer is off. The separate explanation at the bottom still refers to the original press transition because it names that event explicitly.
-> lookup(table,[off,press]) ~~ lookup(table,[off,hold]) ~~ toggle/off
+> answer = lookup(table, [off, press]). ~~ answer = lookup(table, [off, hold]). ~~ toggle/off
 
 ## binary/routes Fold three selections into one
 Can a sequence of three reorderings be replaced by a single selection, even if one step repeats an element and drops another?
 Each row of `bank` selects positions in the previous output. `discoverGather` composes the selections. The reference line still takes all three steps, providing an independent comparison. The second half packs a table with explicit input and output ranges.
 The route is [3, 0, 0, 2]. Both paths return [40, 10, 10, 30]. Position zero is used twice, so there is no unique way to invert this selection. The last table lookup returns [1, 6].
 Change the first input number from 10 to 7. The value at both repeated positions changes. The route and the equality check stay the same.
-> x = [10,20,30,40] ~~ x = [7,20,30,40] ~~ actual = [40, 7, 7, 30]
+> x = [10, 20, 30, 40]. ~~ x = [7, 20, 30, 40]. ~~ actual = [40, 7, 7, 30]
 
 ## skill Replay a verified skill
 A controller receives 24 events. At each step it changes two small numbers and rearranges a row of 16 bits. Would you spend 512 extra bytes to do the rearrangement in one pass?
@@ -1072,7 +1072,7 @@ Which services still ship the recalled parser after the calendar library is upda
 Reverse each dependency to find clients. Transitive reachability follows indirect dependencies and keeps one answer per client even when two routes reach it.
 Four components depend on the parser. Removing the calendar edge clears invoices too. Booking still depends on the parser through HTTP.
 Change the patch to remove the HTTP edge instead. Invoices stays affected and booking still has a route through calendar.
-> graph { calendar depends parser. } ~~ graph { http depends parser. } ~~ "after":["urn:build:booking","urn:build:calendar","urn:build:invoices"]
+>     calendar depends parser. ~~     http depends parser. ~~ "after":["urn:build:booking","urn:build:calendar","urn:build:invoices"]
 
 ## programs/supplier Compare delivered prices
 Which supplier offers the lowest cost for two units delivered on Friday?
@@ -1336,7 +1336,7 @@ How many department memberships are there?
 Match the graph and group distinct person and department pairs.
 Three memberships contribute to two teams.
 Add a fourth employee and see the total increase.
-> cy department design. ~~ cy department design. di department design. ~~ 4
+> cy department design. ~~ cy department design.\n    di department design. ~~ 4
 
 ## scopes/active Track open work
 Does removing one tag remove the underlying task?

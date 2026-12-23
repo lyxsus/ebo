@@ -16,16 +16,23 @@ pub sharedProducts = pattern(?product, ?parameter, ?argument) {
     ?r { ::op "parameter"; ::binder ?parameter; ::left ?argument }.
 }.
 pub dependencies = transitive(edge(::dependsOn)).
-resultPort = pattern(?node) { ?owner ::result ?node. }.
-ports = pattern(?node) { ?node ::op ?operation. }.
+resultPort = pattern(?node) {
+    ?owner ::result ?node.
+}.
+ports = pattern(?node) {
+    ?node ::op ?operation.
+}.
 projectNode(data, key) = {
     n = view(Node, data[key]).
     op = unique(n::op).
     leaf = op == "literal" | op == "input".
-    (index: unique(n::index), op: op,
-     number: if(leaf, unique(n::number), 0),
-     left: if(leaf, 0, unique(n::left::index)),
-     right: if(op == "add" | op == "mul", unique(n::right::index), 0))
+    (
+        index: unique(n::index),
+        op: op,
+        number: if(leaf, unique(n::number), 0),
+        left: if(leaf, 0, unique(n::left::index)),
+        right: if(op == "add" | op == "mul", unique(n::right::index), 0)
+    )
 }.
 
 # Emit scalar definitions without substituting text or copying shared terms.
@@ -40,10 +47,16 @@ emit(n) = if {
 stepFor(n, steps) = {
     x = steps[n::left]::value.
     y = steps[n::right]::value.
-    sum = if(y == 0, (law: "addZero", value: x),
-        (law: "sum", value: x + y)).
-    product = if(y == 1, (law: "mulOne", value: x),
-        (law: "product", value: x * y)).
+    sum = if(
+        y == 0,
+        (law: "addZero", value: x),
+        (law: "sum", value: x + y)
+    ).
+    product = if(
+        y == 1,
+        (law: "mulOne", value: x),
+        (law: "product", value: x * y)
+    ).
     if {
         n::op == "literal" => (law: "literal", value: n::number);
         n::op == "add" => sum;
@@ -69,14 +82,24 @@ pub optimize(input) = {
     step(acc, i) = {
         n = require(nodes[i]::index == i, nodes[i], message: "Noncontiguous node index").
         line = concat(reg(i), " = ", emit(n), ". ").
-        (code: concat(acc::code, line), proof: concat(acc::proof, [stepFor(n, acc::proof)]))
+        (
+            code: concat(acc::code, line),
+            proof: concat(acc::proof, [stepFor(n, acc::proof)])
+        )
     }.
     last = count(nodes) - 1.
     state = iterate((code: "", proof: []), count(nodes), step).
     original = concat(state::code, reg(last), ".").
     optimized = concat(toJson(state::proof[last]::value), ".").
-    toJson((steps: state::proof, original: original, optimized: optimized,
-        before: compiler::build(original), after: compiler::build(optimized)))
+    toJson(
+        (
+            steps: state::proof,
+            original: original,
+            optimized: optimized,
+            before: compiler::build(original),
+            after: compiler::build(optimized)
+        )
+    )
 }.
 
 # One traversal interpreted in two algebras. For a coordinate degree bound
@@ -105,7 +128,11 @@ interpret(nodes, degrees, point, axis) = {
 extendGrid(grid, bound) = {
     width = require(bound <= 32, bound + 1, message: "Degree budget exceeded").
     next(points, k) = concat(points, map(xs => concat(xs, [k]), grid)).
-    require(count(grid) * width <= 256, iterate([], width, next), message: "Grid budget exceeded")
+    require(
+        count(grid) * width <= 256,
+        iterate([], width, next),
+        message: "Grid budget exceeded"
+    )
 }.
 
 pub proveOpen(lhs, rhs, arity) = {
@@ -115,7 +142,11 @@ pub proveOpen(lhs, rhs, arity) = {
     degrees = iterate([], arity, bounds).
     extendByAxis(grid, i) = extendGrid(grid, degrees[i]).
     points = iterate([[]], arity, extendByAxis).
-    sample(pt) = (point: pt, lhs: interpret(a, false, pt, 0), rhs: interpret(b, false, pt, 0)).
+    sample(pt) = (
+        point: pt,
+        lhs: interpret(a, false, pt, 0),
+        rhs: interpret(b, false, pt, 0)
+    ).
     toJson((degrees: degrees, evaluations: map(sample, points)))
 }.
 
@@ -156,16 +187,26 @@ checkedNodes(input, arity) = {
         node = nodes[i].
         ok & node::index == i & (node::op == "input") == (i < arity)
     }.
-    require(size >= arity & iterate(true, size, aligned), nodes, message: "Invalid ordered inputs or indices")
+    require(
+        size >= arity & iterate(true, size, aligned),
+        nodes,
+        message: "Invalid ordered inputs or indices"
+    )
 }.
 
 # Capture the validated graph as data. Only the point changes between calls.
 pub functionFromGraph(input, arity) = {
     nodes = checkedNodes(input, arity).
-    evaluate(point) = require(count(point) == arity, interpret(nodes, false, point, 0),
-        message: "Wrong input dimension").
-    require(arity >= 1 & arity <= 8 & count(nodes) >= arity,
-        evaluate, message: "Expected one to eight inputs")
+    evaluate(point) = require(
+        count(point) == arity,
+        interpret(nodes, false, point, 0),
+        message: "Wrong input dimension"
+    ).
+    require(
+        arity >= 1 & arity <= 8 & count(nodes) >= arity,
+        evaluate,
+        message: "Expected one to eight inputs"
+    )
 }.
 
 pub rebuild(input) = {

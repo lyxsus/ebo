@@ -7,12 +7,14 @@ rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
 schema = src::"./rdfs.ebo".
 types = src::"./types.ebo".
 
-source = snapshot(graph {
-    wrote rdfs::subPropertyOf contributed.
-    contributed { rdfs::domain Author; rdfs::range Paper }.
-    Author rdfs::subClassOf Researcher.
-    bo wrote work.
-}).
+source = snapshot(
+    graph {
+        wrote rdfs::subPropertyOf contributed.
+        contributed { rdfs::domain Author; rdfs::range Paper }.
+        Author rdfs::subClassOf Researcher.
+        bo wrote work.
+    }
+).
 inferred = schema::infer(source).
 goal = [::bo, rdf::type, ::Researcher].
 reason = evidenceFor(inferred, goal).

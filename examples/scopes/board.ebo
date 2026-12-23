@@ -6,20 +6,39 @@ ada login "ada".
 bo login "bo".
 release: Project { title "Launch" }.
 review: Task { project release; code "R1"; title "Review changes"; owner ada; points 3 }.
-ship: Task { project release; code "S1"; title "Ship release"; owner bo; points 5; requires review }.
+ship: Task {
+    project release;
+    code "S1";
+    title "Ship release";
+    owner bo;
+    points 5;
+    requires review
+}.
 write: Task { project release; code "D1"; title "Write notes"; owner ada; points 2 }.
 data = dataset(self).
 TaskInfo = shape { code: String; title: String; points: Int }.
 User = shape { login: String }.
-owned = pattern(?task, ?person) { ?task: Task { owner ?person }. }.
+owned = pattern(?task, ?person) {
+    ?task: Task { owner ?person }.
+}.
 row(r) = {
     task = std::rdf::view(TaskInfo, data[r::fields::task]).
     user = std::rdf::view(User, data[r::fields::person]).
-    (id: unique(task::code), title: unique(task::title), points: unique(task::points), owner: unique(user::login))
+    (
+        id: unique(task::code),
+        title: unique(task::title),
+        points: unique(task::points),
+        owner: unique(user::login)
+    )
 }.
 # Return one card per distinct task ID, sorted by ID.
-pub cards() = map(pair => pair::value, indexByKey(map(row, rowRecords(match(snapshot(data), owned))), "id")).
-dependencies = pattern(?task, ?prior) { ?task requires ?prior. }.
+pub cards() = map(
+    pair => pair::value,
+    indexByKey(map(row, rowRecords(match(snapshot(data), owned))), "id")
+).
+dependencies = pattern(?task, ?prior) {
+    ?task requires ?prior.
+}.
 taskCode(resource) = unique(std::rdf::view(TaskInfo, data[resource])::code).
 # Check all direct prerequisites against completed task IDs.
 pub ready(id, done) = {
@@ -38,9 +57,21 @@ pub workload(done) = {
 }.
 # Start with no completed tasks.
 pub initial() = [].
-contains(xs, key) = { step(seen, i) = seen | xs[i] == key. iterate(false, count(xs), step) }.
+contains(xs, key) = {
+    step(seen, i) = seen | xs[i] == key.
+    iterate(false, count(xs), step)
+}.
 # Render the board from a revision of the completion list.
-pub view(done) = map(c => (id: c::id, title: c::title, owner: c::owner, points: c::points, closed: contains(done, c::id)), cards()).
+pub view(done) = map(
+    c => (
+        id: c::id,
+        title: c::title,
+        owner: c::owner,
+        points: c::points,
+        closed: contains(done, c::id)
+    ),
+    cards()
+).
 # Check the actor and prerequisites before closing a task.
 pub update(done, event) = {
     allowed(c) = c::owner == event::actor & c::id == event::id.

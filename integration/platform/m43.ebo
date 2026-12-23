@@ -6,19 +6,23 @@ directory = graph {
     bo department ops.
     cy department design.
 }.
-staff = pattern(?person, ?department) { ?person department ?department. }.
+staff = pattern(?person, ?department) {
+    ?person department ?department.
+}.
 pub employees() = map(r => r::fields, rowRecords(match(snapshot(directory), staff))).
 pub report() = map(g => count(g::items), groupByKey(employees(), "department")).
 pub test_groups() = sum(report()) == 3.
 pub test_unique() = count(uniqueKeys(map(p => p::department, employees()))) == 2.
 pub test_index() = count(indexByKey(employees(), "person")) == 3.
 pub test_patch() = {
-    changed = graph { ada department design. }.
+    changed = graph {
+        ada department design.
+    }.
     delta = graphDelta(directory, changed).
     isomorphic(applyDelta(applyDelta(directory, delta), reverseDelta(delta)), directory)
 }.
 
-pub test_product() = sum([x * y for x in [2,3] for y in [1,2] if x > y]) == 11.
+pub test_product() = sum([x * y for x in [2, 3] for y in [1, 2] if x > y]) == 11.
 pub test_map() = {
     a = put(emptyMap(), ::ada, 4).
     b = put(a, ::ada, 10).

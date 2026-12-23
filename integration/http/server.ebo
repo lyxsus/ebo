@@ -56,7 +56,8 @@ route(path) = if {
 dispatch(line) = {
     parts = split(line, " ").
     if {
-        !matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+ /[A-Za-z0-9/._~-]* HTTP/1[.]1$") => bad();
+        !matchesRegex(line, "^[!#$%&'*+.^_`|~A-Za-z0-9-]+ /[A-Za-z0-9/._~-]* HTTP/1[.]1$") =>
+            bad();
         !matchesRegex(parts[0], "^(GET|HEAD)$") =>
             response("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "405 Method Not Allowed\n");
         else => (op: "route", path: parts[1], head: parts[0] == "HEAD")
@@ -67,9 +68,7 @@ dispatch(line) = {
 # Reject unsupported framing, repeated fields and folded continuation lines.
 badFields = (valid: false, host: false, sized: false).
 
-validHost(line, parts) =
-    matchesRegex(line, "^[^:]+:[\\t ]*[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?[\\t ]*$") &
-    (count(parts) < 3 | parseInt(trim(parts[2])) < 65536).
+validHost(line, parts) = matchesRegex(line, "^[^:]+:[\\t ]*[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?[\\t ]*$") & (count(parts) < 3 | parseInt(trim(parts[2])) < 65536).
 
 field(state, line) = {
     parts = split(line, ":").

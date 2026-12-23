@@ -8,4 +8,10 @@ step(rate, p) = p - rate * g(p).
 after(rate) = loss(step(rate, p0)).
 sensitivity = gradient(after)(0).
 action = hvp(loss, p0, d).
-test = [loss(p0), toList(g(p0)), toList(H(p0)), toList(action), sensitivity].
+test = [
+    loss(p0),
+    toList(g(p0)),
+    toList(H(p0)),
+    toList(action),
+    sensitivity
+].

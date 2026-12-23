@@ -6,9 +6,13 @@ a:: = <urn:ebo:syntax:>.
 
 literal(kind, sort) = rule([[?n, a::kind, kind]], [?n, a::type, sort]).
 numeric(op) = rule(
-    [[?n, a::kind, op],
-     [?n, a::left, ?l], [?l, a::type, a::Int],
-     [?n, a::right, ?r], [?r, a::type, a::Int]],
+    [
+        [?n, a::kind, op],
+        [?n, a::left, ?l],
+        [?l, a::type, a::Int],
+        [?n, a::right, ?r],
+        [?r, a::type, a::Int]
+    ],
     [?n, a::type, a::Int]
 ).
 reference = rule(
@@ -16,9 +20,13 @@ reference = rule(
     [?n, a::type, ?t]
 ).
 equality = rule(
-    [[?n, a::kind, a::Equal],
-     [?n, a::left, ?l], [?l, a::type, ?lt],
-     [?n, a::right, ?r], [?r, a::type, ?rt]],
+    [
+        [?n, a::kind, a::Equal],
+        [?n, a::left, ?l],
+        [?l, a::type, ?lt],
+        [?n, a::right, ?r],
+        [?r, a::type, ?rt]
+    ],
     [?n, a::type, a::Bool]
 ).
 bad(op, side) = rule(
@@ -30,11 +38,19 @@ propagate(side) = rule(
     [?n, a::error, ?why]
 ).
 pub rules = [
-    literal(a::Integer, a::Int), literal(a::Boolean, a::Bool),
-    reference, numeric(a::Add), numeric(a::Multiply), equality,
-    bad(a::Add, a::left), bad(a::Add, a::right),
-    bad(a::Multiply, a::left), bad(a::Multiply, a::right),
-    propagate(a::target), propagate(a::left), propagate(a::right)
+    literal(a::Integer, a::Int),
+    literal(a::Boolean, a::Bool),
+    reference,
+    numeric(a::Add),
+    numeric(a::Multiply),
+    equality,
+    bad(a::Add, a::left),
+    bad(a::Add, a::right),
+    bad(a::Multiply, a::left),
+    bad(a::Multiply, a::right),
+    propagate(a::target),
+    propagate(a::left),
+    propagate(a::right)
 ].
 pub policy = theory(rules).
 pub analyze(tree: Syntax): Derivation = derive(snapshot(reflect(tree)), policy).

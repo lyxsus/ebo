@@ -2,7 +2,14 @@
 ...src::collections.
 pub dot(xs, ys) = {
     step(s, i) = s + xs[i] * ys[i].
-    require(count(xs) == count(ys), iterate(0, count(xs), step), message: "unequal vector lengths")
+    require(
+        count(xs) == count(ys),
+        iterate(0, count(xs), step),
+        message: "unequal vector lengths"
+    )
 }.
 pub matvec(rows, x) = map(row => dot(row, x), rows).
-pub polynomial(coefficients, x) = { step(v, c) = v * x + c. reduceRows(coefficients, 0, step) }.
+pub polynomial(coefficients, x) = {
+    step(v, c) = v * x + c.
+    reduceRows(coefficients, 0, step)
+}.

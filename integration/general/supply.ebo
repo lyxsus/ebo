@@ -4,9 +4,18 @@
 ...src::"./stdlib/relations.ebo".
 ...src::"./stdlib/numerics.ebo".
 :: = <urn:supply:>.
-orders = graph { a needs kit. b needs kit. c needs cable. d stocks kit. }.
-demand = pattern(?o, ?k) { ?o needs ?k. }.
-stock = pattern(?d, ?k) { ?d stocks ?k. }.
+orders = graph {
+    a needs kit.
+    b needs kit.
+    c needs cable.
+    d stocks kit.
+}.
+demand = pattern(?o, ?k) {
+    ?o needs ?k.
+}.
+stock = pattern(?d, ?k) {
+    ?d stocks ?k.
+}.
 rows(q) = rowRecords(match(snapshot(orders), q)).
 key(row) = row::fields::k.
 pub report() = {

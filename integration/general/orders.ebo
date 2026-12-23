@@ -3,26 +3,94 @@
 ...std::collections.
 :: = <urn:dispatch:>.
 
-units = pattern(?u) { ?u: Unit. }.
-held = pattern(?u) { ?u status reserved. }.
-sent = pattern(?u) { ?u status shipped. }.
+units = pattern(?u) {
+    ?u: Unit.
+}.
+held = pattern(?u) {
+    ?u status reserved.
+}.
+sent = pattern(?u) {
+    ?u status shipped.
+}.
 countRows(data, query) = count(rowRecords(match(snapshot(data), query))).
 pub stock(data, request) = {
     total = countRows(data, units).
     waiting = countRows(data, held).
     dispatched = countRows(data, sent).
     remaining = total - waiting - dispatched.
-    (available: remaining, reserved: waiting, shipped: dispatched, reorder: remaining < 2)
+    (
+        available: remaining,
+        reserved: waiting,
+        shipped: dispatched,
+        reorder: remaining < 2
+    )
 }.
 
 # Explicit SKU and unit catalog. Request strings never become executable syntax.
 catalog = [
-    (name: "kit1", item: pattern(?s) { kit1 status ?s. }, exists: pattern(?k) { kit1 sku ?k. },
-           hold: graph { kit1 status reserved. }, ship: graph { kit1 status shipped. }, ack: graph { kit1 delivery accepted. }, done: pattern(?x) { kit1 delivery ?x. }),
-    (name: "kit2", item: pattern(?s) { kit2 status ?s. }, exists: pattern(?k) { kit2 sku ?k. },
-           hold: graph { kit2 status reserved. }, ship: graph { kit2 status shipped. }, ack: graph { kit2 delivery accepted. }, done: pattern(?x) { kit2 delivery ?x. }),
-    (name: "cable1", item: pattern(?s) { cable1 status ?s. }, exists: pattern(?k) { cable1 sku ?k. },
-           hold: graph { cable1 status reserved. }, ship: graph { cable1 status shipped. }, ack: graph { cable1 delivery accepted. }, done: pattern(?x) { cable1 delivery ?x. })
+    (
+        name: "kit1",
+        item: pattern(?s) {
+            kit1 status ?s.
+        },
+        exists: pattern(?k) {
+            kit1 sku ?k.
+        },
+        hold: graph {
+            kit1 status reserved.
+        },
+        ship: graph {
+            kit1 status shipped.
+        },
+        ack: graph {
+            kit1 delivery accepted.
+        },
+        done: pattern(?x) {
+            kit1 delivery ?x.
+        }
+    ),
+    (
+        name: "kit2",
+        item: pattern(?s) {
+            kit2 status ?s.
+        },
+        exists: pattern(?k) {
+            kit2 sku ?k.
+        },
+        hold: graph {
+            kit2 status reserved.
+        },
+        ship: graph {
+            kit2 status shipped.
+        },
+        ack: graph {
+            kit2 delivery accepted.
+        },
+        done: pattern(?x) {
+            kit2 delivery ?x.
+        }
+    ),
+    (
+        name: "cable1",
+        item: pattern(?s) {
+            cable1 status ?s.
+        },
+        exists: pattern(?k) {
+            cable1 sku ?k.
+        },
+        hold: graph {
+            cable1 status reserved.
+        },
+        ship: graph {
+            cable1 status shipped.
+        },
+        ack: graph {
+            cable1 delivery accepted.
+        },
+        done: pattern(?x) {
+            cable1 delivery ?x.
+        }
+    )
 ].
 # An unknown name matches no entry. Selecting it as a field would be an error.
 lookup(request) = [u for u in catalog if u::name == request::unit].
@@ -39,7 +107,11 @@ reserveUnit(data, unit) = if {
 }.
 finish(data, request, ship) = {
     found = lookup(request).
-    if(count(found) == 1, finishUnit(data, found[0], ship), deny("unknown unit"))
+    if(
+        count(found) == 1,
+        finishUnit(data, found[0], ship),
+        deny("unknown unit")
+    )
 }.
 finishUnit(data, unit, ship) = {
     rows = rowRecords(match(snapshot(data), unit::item)).

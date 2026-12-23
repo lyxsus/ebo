@@ -2,8 +2,10 @@
 :: = <https://example.org/review/>.
 source = graph {
     bo { employer west, lab }.
-    west address office1. lab address office2.
-    office1 city tbilisi. office2 city batumi.
+    west address office1.
+    lab address office2.
+    office1 city tbilisi.
+    office2 city batumi.
 }.
 cities = pattern(?city) {
     bo employer ?org.

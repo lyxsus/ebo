@@ -3,8 +3,11 @@
 s:: = <urn:ebo:syntax:>.
 program = src::square.
 tree = snapshot(reflect(syntax(program))).
-functions = match(tree, pattern(?name) {
-    ?f { s::kind s::Definition; s::child ?p, ?id }.
-    ?p s::kind s::Parameters.
-    ?id { s::kind s::Name; s::text ?name }.
-}).
+functions = match(
+    tree,
+    pattern(?name) {
+        ?f { s::kind s::Definition; s::child ?p, ?id }.
+        ?p s::kind s::Parameters.
+        ?id { s::kind s::Name; s::text ?name }.
+    }
+).

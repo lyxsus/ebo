@@ -7,7 +7,12 @@ ctx = snapshot(load("../review.ttl"), infer: subclass).
 rule = atLeast(lib::works(::q), 2, by: ?r, distinct: ?w).
 qualifies(s) = match(s, rule).
 selected = selectCard(cards(ctx, rule, ::q), [::q, ::bo]).
-changed = remove(ctx, graph { b2 topic logic. }).
+changed = remove(
+    ctx,
+    graph {
+        b2 topic logic.
+    }
+).
 events = diff(qualifies(ctx), qualifies(changed)).
 decision = recheck(selected, changed).
 # Expect Bo removed from the two-work view, even though b1 still has two topics.

@@ -26,7 +26,10 @@ transitive(p: IRI): Clause = rule(
 ).
 pub subclass = theory([inherit]).
 pub rules = [
-    inherit, domain, range, lift,
+    inherit,
+    domain,
+    range,
+    lift,
     transitive(rdfs::subPropertyOf),
     transitive(rdfs::subClassOf)
 ].

@@ -4,7 +4,9 @@ sh:: = <http://www.w3.org/ns/shacl#>.
 g = graph {
     bo: Reviewer { employer west, lab; email "bo@example.org" }.
     cy: Reviewer { employer east; phone "555"; email "cy@example.org" }.
-    west: Company. east: Company. lab: University.
+    west: Company.
+    east: Company.
+    lab: University.
 }.
 policy = graph {
     reviewerCheck: sh::NodeShape {

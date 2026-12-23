@@ -9,7 +9,9 @@
 pine { delivers friday; price 24; freight 4 }.
 elm { delivers friday; price 21 }.
 oak { delivers monday; price 18; freight 1 }.
-eligible = pattern(?supplier) { ?supplier delivers friday. }.
+eligible = pattern(?supplier) {
+    ?supplier delivers friday.
+}.
 catalog = snapshot(self, complete: true).
 shops = subjects(catalog, eligible).
 costs = [::price, ::freight].

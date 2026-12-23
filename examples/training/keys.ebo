@@ -1,7 +1,12 @@
 # A relation defines logical row order. Lists give explicit feature order.
 :: = <urn:demo:>.
-g = graph { cy active yes. bo active yes. }.
-patternOfPeople = pattern(?person) { ?person active yes. }.
+g = graph {
+    cy active yes.
+    bo active yes.
+}.
+patternOfPeople = pattern(?person) {
+    ?person active yes.
+}.
 people = match(snapshot(g), patternOfPeople).
 features = [age, salary].
 hidden = [score].
@@ -14,6 +19,12 @@ larger = appendRows(X, [ada], Float32[[8, 9]]).
 rng = random(42).
 draws = normal(rng::init, [people, features]).
 again = normal(substream(rng, "init"), [[ada, cy, bo], features]).
-test = [first(people), X[bo,salary], Y[bo,score], Y[cy,score],
-        storageSlot(larger, 0, bo), larger[bo,salary],
-        draws[bo,salary] == again[bo,salary]].
+test = [
+    first(people),
+    X[bo, salary],
+    Y[bo, score],
+    Y[cy, score],
+    storageSlot(larger, 0, bo),
+    larger[bo, salary],
+    draws[bo, salary] == again[bo, salary]
+].

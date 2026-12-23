@@ -2,11 +2,18 @@
 :: = <https://example.org/review/>.
 nn:: = <https://example.org/neural/>.
 frame7: nn::Frame {
-    nn::version 1; nn::snapshot s7; nn::query q; nn::model scorerV2;
-    nn::revision weights3; nn::space topicCountsV2; nn::draw draw1;
+    nn::version 1;
+    nn::snapshot s7;
+    nn::query q;
+    nn::model scorerV2;
+    nn::revision weights3;
+    nn::space topicCountsV2;
+    nn::draw draw1;
     nn::axes [[bo, cy, di, eli], [graphs, logic]];
-    nn::dimensions [4, 2]; nn::mask [true, true, true, true];
-    nn::dtype nn::Int32; nn::values [[1, 2], [1, 1], [1, 1], [1, 1]];
+    nn::dimensions [4, 2];
+    nn::mask [true, true, true, true];
+    nn::dtype nn::Int32;
+    nn::values [[1, 2], [1, 1], [1, 1], [1, 1]];
     nn::returnPath backward7
 }.
 backward7: nn::GradientRoute { nn::forwardFrame frame7; nn::space topicCountsV2 }.

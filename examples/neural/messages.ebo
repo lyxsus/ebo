@@ -10,6 +10,8 @@ dw = values(parameterGradients(back)).
 
 # The candidate is quoted. No source expression grants assertion authority.
 proposal = propose(input, bo, employer, west).
-employed = pattern(?p, ?org) { ?p { employer ?org }. }.
+employed = pattern(?p, ?org) {
+    ?p { employer ?org }.
+}.
 assertions = match(snapshot(proposal), employed).
 # Expect scores [[5],[3],[3],[3]], dw [[10,11,10]] and zero employer assertions.

@@ -13,21 +13,32 @@ lookup = pattern(?country) {
 observed = match(dbpedia, lookup).
 
 # Our company's local delivery policy, not facts from DBpedia.
-local = snapshot(graph {
-    dbr::Germany warehouse berlinHub.
-    dbr::France warehouse parisHub.
-    dbr::Japan warehouse tokyoHub.
-    berlinHub status Active.
-    parisHub status Maintenance.
-    tokyoHub status Active.
-}).
-policy = theory([rule(pattern(?country, ?hub) {
-    ?country warehouse ?hub.
-    ?hub status Active.
-}, [?country, ::dispatchVia, ?hub])]).
+local = snapshot(
+    graph {
+        dbr::Germany warehouse berlinHub.
+        dbr::France warehouse parisHub.
+        dbr::Japan warehouse tokyoHub.
+        berlinHub status Active.
+        parisHub status Maintenance.
+        tokyoHub status Active.
+    }
+).
+policy = theory(
+    [
+        rule(
+            pattern(?country, ?hub) {
+                ?country warehouse ?hub.
+                ?hub status Active.
+            },
+            [?country, ::dispatchVia, ?hub]
+        )
+    ]
+).
 run = derive(local, policy).
 eligible = snapshot(conclusions(run)).
-routes(c) = pattern(?hub) { $c dispatchVia ?hub. }.
+routes(c) = pattern(?hub) {
+    $c dispatchVia ?hub.
+}.
 known(c) = pattern(?hub, ?status) {
     $c warehouse ?hub.
     ?hub status ?status.
@@ -35,18 +46,31 @@ known(c) = pattern(?hub, ?status) {
 explain(row) = {
     country = row::fields::country.
     found = rowRecords(match(eligible, routes(country))).
-    options = map(x => {
-        hub = x::fields::hub.
-        goal = [country, ::dispatchVia, hub].
-        (hub: hub, proofVerified: verifyEvidence(local, policy, goal, evidenceFor(run, goal)))
-    }, found).
+    options = map(
+        x => {
+            hub = x::fields::hub.
+            goal = [country, ::dispatchVia, hub].
+            (
+                hub: hub,
+                proofVerified: verifyEvidence(local, policy, goal, evidenceFor(run, goal))
+            )
+        },
+        found
+    ).
     localFacts = map(x => x::fields, rowRecords(match(local, known(country)))).
     proven = [x for x in options if x::proofVerified == true].
-    (country: country, decision: if(count(proven) == 0, "Manual review", "Dispatch available"),
-     localFacts: localFacts, routes: options)
+    (
+        country: country,
+        decision: if(count(proven) == 0, "Manual review", "Dispatch available"),
+        localFacts: localFacts,
+        routes: options
+    )
 }.
 assessments = map(explain, rowRecords(observed)).
 # Missing and ambiguous remote countries are never treated as approval.
-authority = if(count(assessments) == 1,
-    assessments[0]::decision, "Manual review").
+authority = if(
+    count(assessments) == 1,
+    assessments[0]::decision,
+    "Manual review"
+).
 result = (decision: authority, observations: assessments).

@@ -2,11 +2,15 @@
 :: = <https://example.org/review/>.
 nn:: = <https://example.org/neural/>.
 rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
-graph asserted { bo: Fellow. }.
+graph asserted {
+    bo: Fellow.
+}.
 graph suggested {
     guess: nn::Hypothesis {
         rdf::reifies <<(bo employer west)>>;
-        confidence 0.81; model scorerV2; base s7
+        confidence 0.81;
+        model scorerV2;
+        base s7
     }.
 }.
 graph approved {}.

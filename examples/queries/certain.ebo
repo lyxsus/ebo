@@ -1,9 +1,16 @@
 # One key survives in both graphs. Its supporting topic depends on the graph.
 :: = <https://example.org/review/>.
 base = load("../review.ttl").
-onlyGraphs = base - graph { b1 topic logic. }.
-onlyLogic = base - graph { b1 topic graphs. }.
-cases = [snapshot(onlyGraphs, infer: subclass), snapshot(onlyLogic, infer: subclass)].
+onlyGraphs = base - graph {
+    b1 topic logic.
+}.
+onlyLogic = base - graph {
+    b1 topic graphs.
+}.
+cases = [
+    snapshot(onlyGraphs, infer: subclass),
+    snapshot(onlyLogic, infer: subclass)
+].
 supports = pattern(?r, ?w, ?t) {
     q { optedIn ?r; topic ?t }.
     ?r: Researcher.

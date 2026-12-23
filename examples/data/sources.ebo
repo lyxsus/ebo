@@ -2,8 +2,12 @@
 :: = <https://example.org/review/>.
 rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 
-graph directory { bo { employer west; office _:room }. }.
-graph survey { bo { employer west; office _:room }. }.
+graph directory {
+    bo { employer west; office _:room }.
+}.
+graph survey {
+    bo { employer west; office _:room }.
+}.
 graph corrections {}.
 
 c1 { rdf::reifies <<(bo employer west)>>; source directory }.

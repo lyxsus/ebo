@@ -2,11 +2,13 @@
 ...std::tensor::prelude.
 ...std::rdf::prelude.
 :: = <urn:tasks:>.
-s = snapshot(graph {
-    t1 { owner ada; tag urgent, review }.
-    t2 { owner ada; tag review }.
-    t3 { owner bo; tag urgent }.
-}).
+s = snapshot(
+    graph {
+        t1 { owner ada; tag urgent, review }.
+        t2 { owner ada; tag review }.
+        t3 { owner bo; tag urgent }.
+    }
+).
 people = [::ada, ::bo].
 tasks = [::t1, ::t2, ::t3].
 tags = [::urgent, ::review].
@@ -16,6 +18,14 @@ pub work() = (assignment, labels).
 pub wrong() = (labels, labels).
 pub proof = contract(assignment, labels, Provenance).
 
-edited = remove(s, graph { t2 tag review. }).
-pub revised() = (transpose(incidence(edited, ::owner, tasks, people)), incidence(edited, ::tag, tasks, tags)).
+edited = remove(
+    s,
+    graph {
+        t2 tag review.
+    }
+).
+pub revised() = (
+    transpose(incidence(edited, ::owner, tasks, people)),
+    incidence(edited, ::tag, tasks, tags)
+).
 pub reversed() = (transpose(labels), transpose(assignment)).

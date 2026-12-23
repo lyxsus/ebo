@@ -4,7 +4,11 @@ pub choose(T: Type, a: T, b: T, left: Bool): T = if(left, a, b).
 pub identity(T: Type, value: T): T = value.
 pub amount(n: Int) = {
     Outcome = (Accepted: Int, Rejected: String).
-    if(n > 0, variant(Outcome, "Accepted", n), variant(Outcome, "Rejected", "positive amount required"))
+    if(
+        n > 0,
+        variant(Outcome, "Accepted", n),
+        variant(Outcome, "Rejected", "positive amount required")
+    )
 }.
 pub test_explicit() = identity(Int, 4) == 4.
 pub test_infer() = choose(2, 4, false) == 4.
@@ -23,9 +27,14 @@ pub test_recursive() = {
 }.
 pub forged() = checkRefinement(::positive, n => n > 0, (law: ::positive, value: -1)).
 
-pub status(people, active) = map(person => if(active,
-    (id: person, label: "active"),
-    (label: "inactive", id: person)), people).
+pub status(people, active) = map(
+    person => if(
+        active,
+        (id: person, label: "active"),
+        (label: "inactive", id: person)
+    ),
+    people
+).
 pub roster() = status([::ada, ::bo], true).
 pub inconsistent(flag) = if(flag, (id: ::ada, label: "ok"), (id: ::ada, count: 1)).
 pub test_roster() = roster()[0]::id == ::ada.

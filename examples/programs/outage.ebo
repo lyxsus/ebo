@@ -11,7 +11,9 @@ search depends index.
 
 clients = transitive(transpose(edge(::depends))).
 before = snapshot(self, complete: true).
-removedDependency = graph { calendar depends parser. }.
+removedDependency = graph {
+    calendar depends parser.
+}.
 after = remove(before, removedDependency).
 affected(revision) = clients(revision[::parser]).
 result = (before: known(affected(before)), after: known(affected(after))).

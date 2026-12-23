@@ -2,7 +2,10 @@
 :: = <https://example.org/review/>.
 rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
 sh:: = <http://www.w3.org/ns/shacl#>.
-g = graph { q optedIn bo. optedIn rdfs::range Researcher. }.
+g = graph {
+    q optedIn bo.
+    optedIn rdfs::range Researcher.
+}.
 policy = graph {
     contact: sh::NodeShape {
         sh::targetClass Researcher;

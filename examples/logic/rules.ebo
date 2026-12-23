@@ -16,18 +16,29 @@ credit = rule(shared, [?r, works, ?w]).
 policy: Theory = theory([inherit, credit]).
 source = snapshot(load("../review.ttl")).
 run: Derivation = derive(source, policy).
-answers = match(snapshot(conclusions(run)), pattern(?r, ?w) { ?r works ?w. }).
+answers = match(
+    snapshot(conclusions(run)),
+    pattern(?r, ?w) {
+        ?r works ?w.
+    }
+).
 goal = [bo, works, b1].
 support: Evidence = evidenceFor(run, goal).
 checked = verifyEvidence(source, policy, goal, support).
 proofGraph = snapshot(reflect(support)).
-roots = match(proofGraph, pattern(?path) {
-    ?proof meta::root ?goal.
-    ?goal meta::support ?path.
-}).
+roots = match(
+    proofGraph,
+    pattern(?path) {
+        ?proof meta::root ?goal.
+        ?goal meta::support ?path.
+    }
+).
 schema = snapshot(reflect(policy)).
-heads = match(schema, pattern(?p) {
-    ?clause meta::head ?h.
-    ?h meta::predicate ?p.
-}).
+heads = match(
+    schema,
+    pattern(?p) {
+        ?clause meta::head ?h.
+        ?h meta::predicate ?p.
+    }
+).
 # Expect seven answer keys and two direct supports for Bo's first work.

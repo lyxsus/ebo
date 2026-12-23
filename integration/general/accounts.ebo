@@ -1,6 +1,5 @@
 ...std::prelude.
 ...src::result.
 pub initial() = 10.
-pub update(balance: Int, change: Int) =
-    if(balance + change < 0, Err("overdraft"), Ok(balance + change)).
+pub update(balance: Int, change: Int) = if(balance + change < 0, Err("overdraft"), Ok(balance + change)).
 pub view(balance) = balance.

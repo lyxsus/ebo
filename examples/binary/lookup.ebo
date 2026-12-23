@@ -12,7 +12,7 @@ p = pattern(?before, ?event, ?after) {
 }.
 records = match(snapshot(facts), p).
 table: LookupTable = discoverTable(records, [[off, on], [press, hold]], [[off, on]]).
-answer = lookup(table,[off,press]).
+answer = lookup(table, [off, press]).
 checked = verifyTable(table, records).
 packed = toHex(tableBytes(table)).
 why(records, before: off, event: press, after: on).

@@ -1,11 +1,11 @@
 # Four labeled examples. Each update preserves the old parameters and moments.
-X = Float64[[-2,-1], [-1,-2], [1,2], [2,1]].
+X = Float64[[-2, -1], [-1, -2], [1, 2], [2, 1]].
 labels = Int64[0, 0, 1, 1].
-held = Float64[[-1,-1], [1,1]].
+held = Float64[[-1, -1], [1, 1]].
 predict(p, x) = x @ p[0] + p[1].
 loss(p) = crossEntropy(predict(p, X), labels).
-validation(p) = crossEntropy(predict(p, held), [0,1]).
-p0 = [Float64[[0,0],[0,0]], Float64[0,0]].
+validation(p) = crossEntropy(predict(p, held), [0, 1]).
+p0 = [Float64[[0, 0], [0, 0]], Float64[0, 0]].
 initial = adamw(p0, rate: 0.08, decay: 0.01, rng: random(42), data: [X, labels]).
 update(state, i) = adamw(state, gradient(loss, state::params)).
 mid = iterate(initial, 4, update).
@@ -13,5 +13,9 @@ saved = trainingCheckpoint(mid).
 restart = restoreTraining(initial, saved).
 resumed = iterate(restart, 4, update).
 full = iterate(initial, 8, update).
-test = [validation(p0), validation(full::params), resumed::step,
-        toBase64(trainingCheckpoint(resumed)) == toBase64(trainingCheckpoint(full))].
+test = [
+    validation(p0),
+    validation(full::params),
+    resumed::step,
+    toBase64(trainingCheckpoint(resumed)) == toBase64(trainingCheckpoint(full))
+].

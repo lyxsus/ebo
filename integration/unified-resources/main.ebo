@@ -22,10 +22,13 @@ form = editor(person).
 columns = numericFields(person).
 proposal = Researcher(id: ::cy, name: "Cy", age: 22, employer: people::lab).
 
-
 # Count shared employers in the requested order.
 pub colleagues(reverse) = {
-    keys = if(reverse, [people::lab, people::bo, people::ada], [people::ada, people::bo, people::lab]).
+    keys = if(
+        reverse,
+        [people::lab, people::bo, people::ada],
+        [people::ada, people::bo, people::lab]
+    ).
     matrix = incidence(data, people::employer, keys, [people::lab]).
     rowSums(contract(matrix, transpose(matrix), Natural))
 }.

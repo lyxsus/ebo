@@ -18,14 +18,40 @@ rotate(parts) = concatLast(-parts[1], parts[0]).
 rope(x) = x * c + rotate(chunk(x, 2)) * s.
 
 split(x, h) = reshape(x, [n, h, dim]).
-query(x, i) = rope(transpose(norm(split(project(x, i, "self_attn.q_proj"), heads), param(i, "self_attn.q_norm")), 0, 1)).
-key(x, i) = rope(transpose(norm(split(project(x, i, "self_attn.k_proj"), kvHeads), param(i, "self_attn.k_norm")), 0, 1)).
+query(x, i) = rope(
+    transpose(
+        norm(
+            split(project(x, i, "self_attn.q_proj"), heads),
+            param(i, "self_attn.q_norm")
+        ),
+        0,
+        1
+    )
+).
+key(x, i) = rope(
+    transpose(
+        norm(
+            split(project(x, i, "self_attn.k_proj"), kvHeads),
+            param(i, "self_attn.k_norm")
+        ),
+        0,
+        1
+    )
+).
 value(x, i) = transpose(split(project(x, i, "self_attn.v_proj"), kvHeads), 0, 1).
 expandHeads(x) = repeatAxis(x, heads / kvHeads, 0).
 attend(q, k, v) = softmax(causalMask((q @ transpose(expandHeads(k), 1, 2)) * (dim ^ -0.5))) @ expandHeads(v).
 mergeHeads(x) = reshape(transpose(x, 0, 1), [n, heads * dim]).
-mix(x, i) = project(mergeHeads(attend(query(x, i), key(x, i), value(x, i))), i, "self_attn.o_proj").
-mlp(x, i) = project(silu(project(x, i, "mlp.gate_proj")) * project(x, i, "mlp.up_proj"), i, "mlp.down_proj").
+mix(x, i) = project(
+    mergeHeads(attend(query(x, i), key(x, i), value(x, i))),
+    i,
+    "self_attn.o_proj"
+).
+mlp(x, i) = project(
+    silu(project(x, i, "mlp.gate_proj")) * project(x, i, "mlp.up_proj"),
+    i,
+    "mlp.down_proj"
+).
 finish(x, i) = x + mlp(norm(x, param(i, "post_attention_layernorm")), i).
 block(x, i) = finish(x + mix(norm(x, param(i, "input_layernorm")), i), i).
 embedded = gather(weights::("model.embed_tokens.weight"), tokens).

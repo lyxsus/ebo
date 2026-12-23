@@ -8,7 +8,9 @@
 compiler = src::"./compiler.ebo".
 
 TokenInfo = shape { start: Int; text: String }.
-tokens = pattern(?id) { ?id ::text ?body. }.
+tokens = pattern(?id) {
+    ?id ::text ?body.
+}.
 tokenInfo(g, id) = {
     t = view(TokenInfo, g[id]).
     (offset: unique(t::start), spelling: unique(t::text))
@@ -19,7 +21,11 @@ pub reconstruct(g) = {
     order = sortOrder(map(p => p::offset, parts)).
     text = join(map(i => parts[i]::spelling, order), "").
     tree = parseExpression(text).
-    require(isomorphic(g, reflect(tree)), tree, message: "Invalid or stale syntax graph")
+    require(
+        isomorphic(g, reflect(tree)),
+        tree,
+        message: "Invalid or stale syntax graph"
+    )
 }.
 
 # Only the independently verified, closed scalar fragment can run here.

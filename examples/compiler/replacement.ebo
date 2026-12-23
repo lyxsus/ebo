@@ -1,12 +1,17 @@
 # Ask for a distinguishing edit before authorizing a replacement.
 :: = <https://example.org/review/>.
-a = graph { bo employer west. }.
-b = graph { bo employer east. }.
+a = graph {
+    bo employer west.
+}.
+b = graph {
+    bo employer east.
+}.
 check(g) = count(objects(g, bo, employer)) <= 1.
-addWest(g) = g | graph { bo employer west. }.
+addWest(g) = g | graph {
+    bo employer west.
+}.
 after(g) = check(addWest(g)).
-replaces(candidate, original, tests) =
-    forall(tests, test => test(original) implies test(candidate)).
+replaces(candidate, original, tests) = forall(tests, test => test(original) implies test(candidate)).
 now = replaces(b, a, [check]).
 later = replaces(b, a, [check, after]).
 # Expect true now, false later. Inserting west twice is idempotent.

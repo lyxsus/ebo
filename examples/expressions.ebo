@@ -4,10 +4,14 @@ about(t: Topic) = pattern(?r: Researcher, ?w) {
 }.
 Employed = Researcher & { employer: Company+; email: String? }.
 AtLeast(n: Int)(x: Int) = x >= n.
-Square = pattern(?x, ?y) { ?y == ?x * ?x. }.
+Square = pattern(?x, ?y) {
+    ?y == ?x * ?x.
+}.
 roots = solve((?x in Int) & (?x ^ 2 == 9)).
 law = forall(Int, x => x + 0 == x).
 replaces(a, b, tests) = forall(tests, test => test(b) implies test(a)).
 Fellow <: Researcher.
 scores(w: Vector(Rational, Topics)) = A @ T @ w.
-trial = graph { bo: Fellow. }.
+trial = graph {
+    bo: Fellow.
+}.

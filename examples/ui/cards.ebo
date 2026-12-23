@@ -3,14 +3,22 @@
 ui:: = <https://example.org/ui/>.
 graph first {
     card7: ui::Card {
-        key [q, bo]; rank 2; score 0.72; base s7;
-        evidence [b1, b2]; action { intent select; key [q, bo]; base s7 }
+        key [q, bo];
+        rank 2;
+        score 0.72;
+        base s7;
+        evidence [b1, b2];
+        action { intent select; key [q, bo]; base s7 }
     }.
 }.
 graph second {
     card8: ui::Card {
-        key [q, bo]; rank 1; score 0.81; base s8;
-        evidence [b1, b2]; action { intent select; key [q, bo]; base s8 }
+        key [q, bo];
+        rank 1;
+        score 0.81;
+        base s8;
+        evidence [b1, b2];
+        action { intent select; key [q, bo]; base s8 }
     }.
 }.
 # Expect one logical row, two revisions. These scores are illustrative.

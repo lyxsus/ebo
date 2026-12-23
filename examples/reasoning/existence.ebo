@@ -13,7 +13,9 @@ g = graph {
 needsEdge = graph {
     s: sh::NodeShape { sh::targetNode bo; sh::property { sh::path employer; sh::minCount 1 } }.
 }.
-employers = pattern(?org) { bo employer ?org. }.
+employers = pattern(?org) {
+    bo employer ?org.
+}.
 validate(g, needsEdge).
 match(snapshot(g, infer: none), employers).
 # Expect a missing-value violation and no named result. An OWL model can give Bo

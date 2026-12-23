@@ -1,3 +1,5 @@
 :: = <urn:stock:>.
 unit: Item.
-graph audit { unit suppliedBy factory. }.
+graph audit {
+    unit suppliedBy factory.
+}.

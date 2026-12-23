@@ -1,9 +1,14 @@
 ...std::prelude.
 pub scan(key) = (tag: "Open", key: key, state: 0).
-pub resume(stage, reply) =
-    if(stage == 0, (tag: "ReadLine", handle: reply, state: 1),
-        if(stage == 1, (tag: "Close", handle: reply::handle, state: reply::line),
-            (tag: "Done", value: stage))).
+pub resume(stage, reply) = if(
+    stage == 0,
+    (tag: "ReadLine", handle: reply, state: 1),
+    if(
+        stage == 1,
+        (tag: "Close", handle: reply::handle, state: reply::line),
+        (tag: "Done", value: stage)
+    )
+).
 
 # Negative control for --prove-reader. Stage 1 expects an already consumed reply.
 pub badStart(resource) = (tag: "Open", key: resource, state: 1).

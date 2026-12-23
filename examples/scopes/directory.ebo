@@ -1,14 +1,25 @@
 ...std::prelude.
 ...std::collections.
 :: = <urn:staff:>.
-source = graph { ada department ops. bo department ops. cy department design. }.
-staff = pattern(?person, ?team) { ?person department ?team. }.
+source = graph {
+    ada department ops.
+    bo department ops.
+    cy department design.
+}.
+staff = pattern(?person, ?team) {
+    ?person department ?team.
+}.
 members = map(r => r::fields, rowRecords(match(snapshot(source), staff))).
 teams = uniqueKeys(map(m => m::team, members)).
 lookup = indexByKey(members, "person").
 sizes = map(g => count(g::items), groupByKey(members, "team")).
 result = sum(sizes).
-change = graphDelta(source, graph { ada department design. }).
+change = graphDelta(
+    source,
+    graph {
+        ada department design.
+    }
+).
 restored = applyDelta(applyDelta(source, change), reverseDelta(change)).
 
 rates = put(emptyMap(), ::ops, 5).
@@ -16,5 +27,10 @@ revised = put(rates, ::ops, 7).
 removed = drop(revised, ::ops).
 pairs = entries(rates).
 cost = sum([get(rates, m::team)::value for m in members if m::team == ::ops]).
-patch = compactDelta(source, graph { ada department design. }).
+patch = compactDelta(
+    source,
+    graph {
+        ada department design.
+    }
+).
 resumed = applyDelta(source, patch).

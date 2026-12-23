@@ -8,7 +8,7 @@ fallback = contract(q::A, q::T, Natural, optimize: false).
 # The fallback has one legal plan and no timing-dependent choice.
 
 # A left-to-right Float32 dot loses one unit in the middle.
-p = keyed(["a","b","c"], [16777216, 1, -16777216]).
+p = keyed(["a", "b", "c"], [16777216, 1, -16777216]).
 u = keyed(keys(p), [1, 1, 1]).
 strict = checkDot(p, u, Float32, absolute: 0).
 loose = checkDot(p, u, Float32, absolute: 1).

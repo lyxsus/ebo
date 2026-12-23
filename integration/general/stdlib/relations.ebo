@@ -14,5 +14,8 @@ pub without(left, right, lk, rk) = filter(left, l => any(right, r => lk(l) == rk
 pub common(xs, ys) = distinct(filter(xs, x => contains(ys, x))).
 pub delta(before, after) = {
     id(x) = x.
-    (added: without(distinct(after), before, id, id), removed: without(distinct(before), after, id, id))
+    (
+        added: without(distinct(after), before, id, id),
+        removed: without(distinct(before), after, id, id)
+    )
 }.

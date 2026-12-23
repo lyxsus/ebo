@@ -304,7 +304,7 @@ packed = toHex(tensorBytes(grid)).`,
       return {
         path: 'binary/lookup.ebo',
         source: files['binary/lookup.ebo']
-          .replace('lookup(table,[off,press])', `lookup(table,[${prior},${signal}])`)
+          .replace('lookup(table, [off, press])', `lookup(table, [${prior}, ${signal}])`)
           .replace(
             /why\(records,.*\)\./,
             `why(records, before: ${prior}, event: ${signal}, after: ${answer}).`,

@@ -12,4 +12,4 @@ pub test_regex() = std::text::matchesRegex("AB12", "^[A-Z]+[0-9]+$").
 pub test_math() = std::math::gcd(36, 12) == 12.
 pub test_path() = std::path::extension("data/records.csv") == "csv".
 pub test_xml() = std::xml::parseXml("<item>42</item>")::children[0] == "42".
-pub test_stability() = std::collections::sortOrder([2,1,2])[2] == 2.
+pub test_stability() = std::collections::sortOrder([2, 1, 2])[2] == 2.

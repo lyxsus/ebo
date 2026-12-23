@@ -6,7 +6,6 @@ OneEmployer <: SomeEmployer.
 (SomeEmployer -> OneEmployer) <: (OneEmployer -> SomeEmployer).
 
 accepts(t, record) = conforms(record, t).
-preservesInputs(candidate, original, records) =
-    forall(records, r => accepts(original, r) implies accepts(candidate, r)).
+preservesInputs(candidate, original, records) = forall(records, r => accepts(original, r) implies accepts(candidate, r)).
 # Expect a producer guaranteeing exactly one to meet the weaker result type.
 # An input checker tightened to exactly one rejects a former two-employer client.

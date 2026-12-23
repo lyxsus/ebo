@@ -3,5 +3,12 @@ ada login "ada".
 bo login "bo".
 release: Project { title "Launch" }.
 review: Task { project release; code "R1"; title "Review changes"; owner ada; points 3 }.
-ship: Task { project release; code "S1"; title "Ship release"; owner bo; points 5; requires review }.
+ship: Task {
+    project release;
+    code "S1";
+    title "Ship release";
+    owner bo;
+    points 5;
+    requires review
+}.
 write: Task { project release; code "D1"; title "Write notes"; owner ada; points 2 }.

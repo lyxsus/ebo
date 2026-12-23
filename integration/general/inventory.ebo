@@ -1,7 +1,9 @@
 ...std::prelude.
 ...src::result.
 pub initial() = 10.
-pub update(stock: Int, units: Int) =
-    if(units < 1, Err("expected positive units"),
-        if(units > stock, Err("out of stock"), Ok(stock - units))).
+pub update(stock: Int, units: Int) = if(
+    units < 1,
+    Err("expected positive units"),
+    if(units > stock, Err("out of stock"), Ok(stock - units))
+).
 pub view(stock) = (available: stock, reorder: stock < 4).

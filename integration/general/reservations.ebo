@@ -3,16 +3,34 @@
 ...std::collections.
 :: = <urn:stock:>.
 
-items = pattern(?i) { ?i: Item. }.
-held = pattern(?i, ?by) { ?i reservedBy ?by. }.
+items = pattern(?i) {
+    ?i: Item.
+}.
+held = pattern(?i, ?by) {
+    ?i reservedBy ?by.
+}.
 size(data, query) = count(rowRecords(match(snapshot(data), query))).
 pub available(data, request) = size(data, items) - size(data, held).
-pub reserve(data, request) =
-    if(available(data, request) == 1,
-        (commit: true, value: "reserved", delete: graph {}, insert: graph { unit reservedBy ada. }),
-        (commit: false, value: "sold out")).
-pub release(data, request) =
-    (commit: true, value: "released", delete: graph { unit reservedBy ada. }, insert: graph {}).
+pub reserve(data, request) = if(
+    available(data, request) == 1,
+    (
+        commit: true,
+        value: "reserved",
+        delete: graph {},
+        insert: graph {
+            unit reservedBy ada.
+        }
+    ),
+    (commit: false, value: "sold out")
+).
+pub release(data, request) = (
+    commit: true,
+    value: "released",
+    delete: graph {
+        unit reservedBy ada.
+    },
+    insert: graph {}
+).
 
 pub reorder(data, revision) = available(data, revision) == 0.
 pub forecast(data, revision) = if(reorder(data, revision), 10, 0).

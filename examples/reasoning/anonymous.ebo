@@ -2,8 +2,12 @@
 :: = <https://example.org/review/>.
 sh:: = <http://www.w3.org/ns/shacl#>.
 rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
-a = graph { bo { employer { rdf::type Company } }. }.
-b = graph { bo { employer { rdf::type Company }, { rdf::type Company } }. }.
+a = graph {
+    bo { employer { rdf::type Company } }.
+}.
+b = graph {
+    bo { employer { rdf::type Company }, { rdf::type Company } }.
+}.
 shape = graph {
     one: sh::NodeShape { sh::targetNode bo; sh::property { sh::path employer; sh::maxCount 1 } }.
 }.

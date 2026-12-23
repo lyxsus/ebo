@@ -5,12 +5,23 @@ width = config::("n_embd").
 dim = width / heads.
 eps = config::("layer_norm_epsilon").
 param(i, name) = weights::(format("h.", i, ".", name)).
-project(x, i, name) = addmm(param(i, format(name, ".bias")), x, param(i, format(name, ".weight"))).
-norm(x, i, name) = layerNorm(x, param(i, format(name, ".weight")), param(i, format(name, ".bias")), eps).
+project(x, i, name) = addmm(
+    param(i, format(name, ".bias")),
+    x,
+    param(i, format(name, ".weight"))
+).
+norm(x, i, name) = layerNorm(
+    x,
+    param(i, format(name, ".weight")),
+    param(i, format(name, ".bias")),
+    eps
+).
 splitHeads(x) = transpose(reshape(x, [n, heads, dim]), 0, 1).
 mergeHeads(x) = reshape(transpose(x, 0, 1), [n, width]).
 attend(q, k, v) = softmax(causalMask((q @ transpose(k, 1, 2)) * (1 / sqrt(dim)))) @ v.
-attention(parts) = mergeHeads(attend(splitHeads(parts[0]), splitHeads(parts[1]), splitHeads(parts[2]))).
+attention(parts) = mergeHeads(
+    attend(splitHeads(parts[0]), splitHeads(parts[1]), splitHeads(parts[2]))
+).
 mix(x, i) = project(attention(chunk(project(x, i, "attn.c_attn"), 3)), i, "attn.c_proj").
 mlp(x, i) = project(geluNew(project(x, i, "mlp.c_fc")), i, "mlp.c_proj").
 finish(x, i) = x + mlp(norm(x, i, "ln_2"), i).

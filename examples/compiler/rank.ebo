@@ -7,8 +7,8 @@ plan = discover(three, keys, view: "owlSameAs", sameAs: aliases, edits: "mutable
 # Expect 64 deterministic states, 6 bits and 42 nonconstant coordinates.
 
 # Both mixtures have identical marginal probabilities for every assertion.
-split = [[[a], 1/2], [[d, f], 1/2]].
-together = [[[a, d, f], 1/2], [[], 1/2]].
+split = [[[a], 1 / 2], [[d, f], 1 / 2]].
+together = [[[a, d, f], 1 / 2], [[], 1 / 2]].
 before = [expectPlan(plan, split, []), expectPlan(plan, together, [])].
 dropF = [["remove", f]].
 after = [expectPlan(plan, split, dropF), expectPlan(plan, together, dropF)].

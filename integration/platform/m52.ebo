@@ -2,8 +2,20 @@
 ...std::collections.
 ...std::rdf::prelude.
 :: = <urn:library:>.
-facts = snapshot(graph { ada borrows paper. bo borrows manual. }).
-loans = pattern(?reader, ?item) { ?reader borrows ?item. }.
+facts = snapshot(
+    graph {
+        ada borrows paper.
+        bo borrows manual.
+    }
+).
+loans = pattern(?reader, ?item) {
+    ?reader borrows ?item.
+}.
 pub start(batch) = (tag: "Yield", state: batch).
-pub advance(batch) = (tag: "Ask", key: "approved", type: "Bool", state: (batch: batch, loans: count(rowRecords(match(facts, loans))))).
+pub advance(batch) = (
+    tag: "Ask",
+    key: "approved",
+    type: "Bool",
+    state: (batch: batch, loans: count(rowRecords(match(facts, loans))))
+).
 pub resume(summary, approved) = if(approved, (tag: "Done", value: summary), (tag: "Failed", value: "denied")).

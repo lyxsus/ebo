@@ -17,8 +17,12 @@ after = runPlan(mutable, [west, lab], [["remove", west]]).
 
 # Two identical closures can diverge after deleting one assertion.
 editable = discover(employers, keys, view: "owlSameAs", sameAs: aliases, edits: "mutable").
-one = graph { bo employer west. }.
-both = graph { bo { employer west, lab }. }.
+one = graph {
+    bo employer west.
+}.
+both = graph {
+    bo { employer west, lab }.
+}.
 dropWest = [["remove", west]].
 separated = distinguish(editable, one, both).
 rechecked = [runPlan(editable, one, dropWest), runPlan(editable, both, dropWest)].
@@ -27,5 +31,5 @@ limited = discover(employers, keys, edits: "mutable", budget: 1).
 fallback = runPlan(limited, both, dropWest).
 
 # Apply the same public deletion to each branch of a normalized mixture.
-expected = expectPlan(editable, [[one, 1/3], [both, 2/3]], dropWest).
+expected = expectPlan(editable, [[one, 1 / 3], [both, 2 / 3]], dropWest).
 # Expect 1/3. The decoder gets only the updated linear coordinates.

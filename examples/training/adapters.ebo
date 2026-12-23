@@ -1,15 +1,15 @@
 # A difficult starting classifier. Only A and B are trainable on the first path.
-X = Float64[[-2,-1], [-1,-2], [1,2], [2,1]].
-labels = Int64[0,0,1,1].
-held = Float64[[-1,-1], [1,1]].
-W = Float64[[0.75,0.32], [-0.23,-0.92]].
+X = Float64[[-2, -1], [-1, -2], [1, 2], [2, 1]].
+labels = Int64[0, 0, 1, 1].
+held = Float64[[-1, -1], [1, 1]].
+W = Float64[[0.75, 0.32], [-0.23, -0.92]].
 base = freeze(quantize(W, Int4)).
 p0 = loraInit(base, rank: 1, rng: random(42)).
-predict(x,p) = lora(x, base, p[0], p[1], 1).
-loss(p) = crossEntropy(predict(X,p), labels).
-validation(p) = crossEntropy(predict(held,p), [0,1]).
-initial = adamw(p0, rate: 0.1, model: base, data: [X,labels]).
-step(s,i) = adamw(s, gradient(loss,s::params)).
+predict(x, p) = lora(x, base, p[0], p[1], 1).
+loss(p) = crossEntropy(predict(X, p), labels).
+validation(p) = crossEntropy(predict(held, p), [0, 1]).
+initial = adamw(p0, rate: 0.1, model: base, data: [X, labels]).
+step(s, i) = adamw(s, gradient(loss, s::params)).
 half = iterate(initial, 12, step).
 again = restoreTraining(initial, trainingCheckpoint(half)).
 final = iterate(again, 12, step).
@@ -19,9 +19,13 @@ merged = mergeLora(base, final::params[0], final::params[1], 1).
 # Quantization-aware training maintains a floating shadow.
 simulate(w) = fakeQuantize(w, Int4, backward: "straightThrough").
 qatLoss(w) = crossEntropy(linear(X, simulate(w)), labels).
-qatStep(s,i) = adamw(s, gradient(qatLoss,s::params)).
-trained = iterate(adamw(W,rate:0.1), 24, qatStep).
+qatStep(s, i) = adamw(s, gradient(qatLoss, s::params)).
+trained = iterate(adamw(W, rate: 0.1), 24, qatStep).
 deployed = quantize(trained::params, Int4).
-test = [validation(p0), validation(final::params), crossEntropy(linear(held,deployed),[0,1]),
-        toBase64(trainingCheckpoint(final)) == toBase64(trainingCheckpoint(whole)),
-        toHex(tensorBytes(base::codes))].
+test = [
+    validation(p0),
+    validation(final::params),
+    crossEntropy(linear(held, deployed), [0, 1]),
+    toBase64(trainingCheckpoint(final)) == toBase64(trainingCheckpoint(whole)),
+    toHex(tensorBytes(base::codes))
+].

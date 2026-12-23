@@ -1,8 +1,11 @@
 # One inert definition. Both argument positions refer to the same parameter.
 :: = <urn:ebo:expr:1:>.
 square: Function {
-    version "1"; parameters [arg]; body product;
-    requires <urn:ebo:capability:exact>; dependency kernel
+    version "1";
+    parameters [arg];
+    body product;
+    requires <urn:ebo:capability:exact>;
+    dependency kernel
 }.
 kernel: Dependency { module <urn:ebo:kernel:exact>; version "1" }.
 arg: Parameter { label "x"; domain Int }.
