@@ -124,7 +124,8 @@ The old snapshot remains usable. The `complete: [...]` list for exclusions
 is a promise about the selected view, including its inferred extensions.
 Check the coverage of contributing predicates before making that promise.
 
-The following table is the complete [implemented rule set](../crates/ebo-runtime/src/reason/rules.rs).
+The following table is the complete [implemented rule set](../crates/ebo-runtime/src/reason/rules.ebo),
+written in Ebo and run by the native join engine.
 Each row includes the earlier profiles. Rule labels follow the
 [RDFS entailment rules](https://www.w3.org/TR/rdf11-mt/#rdfs-entailment)
 and [OWL 2 RL/RDF rules](https://www.w3.org/TR/owl2-profiles/#Reasoning_in_OWL_2_RL_and_RDF_Graphs_Using_Rules).
@@ -198,6 +199,15 @@ preserves distinct lexical spellings. Dates, custom datatypes, regex,
 comparisons, closed shapes, recursion and SPARQL extensions are outside this
 fragment. Unsupported SHACL constraint parameters produce diagnostics.
 Unrecognized application vocabulary has no executable behavior.
+
+[`shacl.ebo`](../crates/ebo-runtime/src/validation/shacl.ebo) implements the
+same fragment in Ebo. `ebo_runtime::self_host::check_shapes` calls it, and
+[a differential test](../crates/ebo-runtime/tests/shacl_ebo.rs) holds its
+targets, violations and error codes to the Rust validator's. It is a few
+hundred times slower and keeps no proof traces, so `validate` stays native.
+One case differs on purpose. An ill-formed `xsd:integer` under
+`sh:minInclusive` is a violation in Ebo, while the native validator stops with
+`V002`.
 
 ## Reading an explanation
 

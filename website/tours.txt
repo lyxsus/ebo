@@ -362,6 +362,13 @@ The first report says zero targets. The second finds one person and one missing 
 Give Bo an email in the source. The raw check still selects nobody. The inferred check selects one person and reports no violation.
 > q optedIn bo. ~~ q optedIn bo.\n    bo email "bo@example.org". ~~ 1 target · 0 violations
 
+## reasoning/terms Read a graph as data
+A program has to check every fact about Bo, including facts it did not expect. How does it list them without naming the properties first?
+A pattern asks about properties that you name. `triples` hands over the whole graph as records, and `termInfo` takes one term apart.
+Look for four records. The age keeps its spelling `041`, and Cy has a blank node in place of a name of its own. `kinds` separates the three literals from that node.
+Give Bo a second name. One more record appears, and `properties` lists `name` once more.
+> name "Bo"@en; ~~ name "Bo"@en, "Robert"; ~~ Robert
+
 ## reasoning/variance Can a function replace another?
 A caller supplies records with one employer and accepts any result with at least one. What can a replacement function safely promise?
 `OneEmployer` is more specific than `SomeEmployer`. A replacement that accepts the broader input can handle every old call. A replacement returning exactly one company also satisfies the caller’s weaker demand on results.

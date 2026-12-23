@@ -25,6 +25,39 @@ fn digest(data: &crate::view::Data) -> Result<String> {
         &serde_json::to_vec(&triples).map_err(|e| e.to_string())?,
     ))
 }
+fn triple([s, p, o]: [Ground; 3]) -> Value {
+    let term = |t| Value::from_atom(Atom::Term(t));
+    record([("subject", term(s)), ("predicate", term(p)), ("object", term(o))])
+}
+/// The parts of an RDF term, for programs that check terms themselves.
+fn term_info(term: &Ground) -> Result<Value> {
+    let text = |s: &str| Value::String(s.to_owned());
+    let literal = crate::datatype::literal(term);
+    let kind = match term {
+        Ground::Iri(_) => "iri",
+        Ground::Other(_) if literal.is_some() => "literal",
+        Ground::Other(s) if s.starts_with("_:") => "blank",
+        Ground::Other(_) => "triple",
+    };
+    let (mut value, mut datatype, mut language, mut well_formed) =
+        (term.text().to_owned(), Value::Null, String::new(), true);
+    if let Some(l) = &literal {
+        let d = l.datatype();
+        value = l.value().to_owned();
+        datatype = Value::Iri(ebo_core::Iri::new(d.into_owned()));
+        language = l.language().unwrap_or_default().to_owned();
+        well_formed =
+            crate::datatype::supported(d.as_str()) && crate::datatype::accepts(term, d.as_str());
+    }
+    Ok(record([
+        ("kind", text(kind)),
+        ("text", text(term.text())),
+        ("value", text(&value)),
+        ("datatype", datatype),
+        ("language", text(&language)),
+        ("wellFormed", Value::Bool(well_formed)),
+    ]))
+}
 pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
     use Value::{Graph, List, Record, String as Text};
     match (op, args) {
@@ -122,6 +155,25 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 ]));
             }
             Ok(List(out.into()))
+        }
+        ("triples", [Graph(data)]) => {
+            if data.dataset.named_graphs().len() != 0 {
+                return Err("select a default graph".into());
+            }
+            let rows = data.dataset.default_graph().triples().map(|t| {
+                let s = oxrdf::Term::from(t.subject.into_owned());
+                let p = oxrdf::Term::from(t.predicate.into_owned());
+                triple([s.into(), p.into(), t.object.into_owned().into()])
+            });
+            Ok(List(rows.collect()))
+        }
+        ("triples", [Value::Snapshot(view)]) => Ok(List(
+            view.facts()
+                .map(|f| triple(f.triple.map(Ground::clone)))
+                .collect(),
+        )),
+        ("termInfo", [value]) => {
+            term_info(&value.as_ground().ok_or("expected an RDF term")?)
         }
         ("uniqueKeys", [List(items)]) => {
             let mut set = BTreeMap::new();

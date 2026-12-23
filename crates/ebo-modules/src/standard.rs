@@ -374,6 +374,8 @@ const HOMES: &[(&str, &[&str])] = &[
             "selectGraph",
             "snapshot",
             "syntax",
+            "termInfo",
+            "triples",
             "unique",
             "validate",
             "validators",

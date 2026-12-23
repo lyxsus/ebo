@@ -56,6 +56,8 @@ atLeast(pattern, minimum) → Pattern | Keep groups meeting a threshold. Both la
 intersectAll(cases) → Rows | Keep keys present in every result. Supply a nonempty list of row sets with matching columns. Project first if you need agreement on keys alone. | queries/certain
 why(result, …bindings) → explanation | Explain the selected answers. Supply column labels without the question marks. Leave out a column to explain every row that matches the others. For a supported calculation, call why(value) to inspect its reduction. | review
 whyNot(result, …bindings) → explanation | Ask why a requested key failed. Inspect exclusions, missing evidence or a missed threshold before changing the query. | queries/shortlist
+triples(data) → List | Read a default graph or a snapshot as records with subject, predicate and object. Use it when a program must work on the data as a whole. | reasoning/terms
+termInfo(term) → Record | Read the kind, spelling, datatype and language of an RDF term, and whether a literal is well formed. | reasoning/terms
 objects(data, subject, property) → set | Collect distinct objects of one property for one subject. A subject can have several objects. | objects
 isomorphic(left, right) → Bool | Compare datasets up to one consistent renaming of blank nodes. Text, comments and statement order can differ. | names/instances
 # Inference and validation | reasoning
