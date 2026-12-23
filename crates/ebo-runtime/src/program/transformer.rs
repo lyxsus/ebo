@@ -69,12 +69,14 @@ fn finite(data: &[f32]) -> bool {
 fn first_max(data: &[f32]) -> usize {
     let greater = |a: f32, b: f32| if b > a { b } else { a };
     let (blocks, tail) = data.as_chunks::<16>();
-    let lanes = blocks.iter().fold([f32::NEG_INFINITY; 16], |mut top, block| {
-        for (a, &b) in top.iter_mut().zip(block) {
-            *a = greater(*a, b)
-        }
-        top
-    });
+    let lanes = blocks
+        .iter()
+        .fold([f32::NEG_INFINITY; 16], |mut top, block| {
+            for (a, &b) in top.iter_mut().zip(block) {
+                *a = greater(*a, b)
+            }
+            top
+        });
     let top = lanes
         .iter()
         .chain(tail)
