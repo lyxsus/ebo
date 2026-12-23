@@ -15,7 +15,7 @@ impl Engine<'_> {
             Value::Iri(p) => {
                 edges.label = p.to_string();
                 for (id, f) in view.edges(None, p.as_str(), None) {
-                    let [s, _, o] = &f.triple;
+                    let [s, _, o] = f.triple;
                     edges
                         .outgoing
                         .entry(s.clone())

@@ -55,16 +55,16 @@ fn rules(proof: &Trace) -> BTreeSet<&'static str> {
     let mut seen = HashSet::new();
     let mut names = BTreeSet::new();
     for (id, f) in proof.steps() {
-        match &f.basis {
+        match f.basis() {
             Basis::Asserted(a) => {
-                assert_eq!(a.triple, f.triple);
+                assert_eq!(a.triple.each_ref(), f.triple);
                 assert!(!a.origins.is_empty());
                 assert!(!a.ranges.is_empty() || !a.events.is_empty());
             }
             Basis::Derived { rule, premises } => {
                 assert!(!premises.is_empty());
                 assert!(premises.iter().all(|p| *p < id && seen.contains(p)));
-                names.insert(*rule);
+                names.insert(rule);
             }
         }
         assert!(seen.insert(id));

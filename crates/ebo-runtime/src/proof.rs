@@ -184,7 +184,7 @@ impl Question {
         let pattern = self.request.pattern();
         let mut port = |p: &Port| match p {
             Port::Slot(v) => slot(*v),
-            Port::Constant(c) => Ok(Term::Constant(id(graph.terms.add(c.clone()))?)),
+            Port::Constant(c) => Ok(Term::Constant(id(graph.term(c.clone()))?)),
         };
         let mut body = vec![];
         for a in pattern.atoms() {
@@ -197,7 +197,7 @@ impl Question {
             .map(|(s, p, o)| {
                 Ok(triple(
                     s,
-                    Term::Constant(id(graph.terms.add(crate::Ground::Iri(p)))?),
+                    Term::Constant(id(graph.term(crate::Ground::Iri(p)))?),
                     o,
                 ))
             })
@@ -238,9 +238,9 @@ impl Question {
                 .selected()
                 .iter()
                 .map(|i| {
-                    Ok(Term::Constant(id(graph
-                        .terms
-                        .add(crate::Ground::Iri(i.clone())))?))
+                    Ok(Term::Constant(id(
+                        graph.term(crate::Ground::Iri(i.clone()))
+                    )?))
                 })
                 .collect::<Result<_, String>>()?,
         );

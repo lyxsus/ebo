@@ -335,7 +335,7 @@ pub(super) fn compile(shapes: &View, budget: &mut Budget) -> Result<Shapes> {
     let mut operators = HashMap::new();
     for (id, fact) in shapes.indexed_facts() {
         budget.charge(1)?;
-        let [s, p, o] = &fact.triple;
+        let [s, p, o] = fact.triple;
         if s.text().starts_with("_:") {
             // Path operators require a single outgoing arc. Index it once.
             operators

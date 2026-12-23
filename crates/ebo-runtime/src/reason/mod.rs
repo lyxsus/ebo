@@ -7,12 +7,13 @@ mod saturate;
 
 use crate::{
     Ground,
-    algebra::Assertion,
-    graph::{Graph, Support, Triple},
+    algebra::{Assertion, Origin},
+    graph::{Graph, Support, Terms, Triple},
     view::Data,
 };
 use ebo_core::Profile;
-use std::{collections::HashSet, rc::Rc};
+use oxrdf::GraphName;
+use std::{cell::OnceCell, collections::HashSet, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Regime {
@@ -70,19 +71,32 @@ impl std::fmt::Display for Fault {
 }
 impl std::error::Error for Fault {}
 
-#[derive(Debug)]
-pub enum Basis {
-    Asserted(Rc<Assertion>),
+pub enum Basis<'a> {
+    Asserted(&'a Rc<Assertion>),
     Derived {
         rule: &'static str,
-        premises: Vec<usize>,
+        premises: &'a [usize],
     },
 }
 
-#[derive(Debug)]
-pub struct Fact {
-    pub triple: [Ground; 3],
-    pub basis: Basis,
+/// One fact of a view. Its evidence is put together when someone asks.
+#[derive(Clone, Copy)]
+pub struct Fact<'a> {
+    pub triple: [&'a Ground; 3],
+    arena: &'a Arena,
+    id: usize,
+}
+
+impl<'a> Fact<'a> {
+    pub fn basis(self) -> Basis<'a> {
+        match self.arena.firing(self.id) {
+            Some((rule, premises)) => Basis::Derived { rule, premises },
+            None => Basis::Asserted(self.arena.assertion(self.id)),
+        }
+    }
+    pub fn is_derived(self) -> bool {
+        self.id >= self.arena.stated
+    }
 }
 
 /// A ground rule firing. IDs refer to the current view only. All direct
@@ -94,13 +108,30 @@ pub struct Derivation {
     pub premises: Vec<usize>,
 }
 
-#[derive(Debug, Default)]
+/// Where the assertions of a view come from.
+#[derive(Debug)]
+pub(crate) struct Input {
+    /// The complete input dataset, so evidence can be saved with its facts.
+    data: Rc<Data>,
+    name: GraphName,
+    label: Rc<str>,
+}
+
+/// A fact is a row of term numbers. An assertion is looked up in the dataset
+/// when someone asks for it, and every later request gets the same one.
+#[derive(Debug)]
 pub(crate) struct Arena {
-    facts: Vec<Fact>,
+    terms: Arc<Terms>,
+    rows: Vec<Triple>,
+    /// The first facts are the triples of the input graph in order.
+    stated: usize,
+    /// The rule of each derived fact and the end of its premises.
+    rules: Vec<(&'static str, usize)>,
+    premises: Vec<usize>,
     pub(crate) supports: Option<Vec<Derivation>>,
     pub(crate) reused: usize,
-    /// The complete input dataset, so evidence can be saved with its facts.
-    pub(crate) data: Option<Rc<Data>>,
+    input: Input,
+    assertions: OnceCell<Box<[OnceCell<Rc<Assertion>>]>>,
 }
 
 /// Fact IDs are local to this snapshot. A trace can keep several roots,
@@ -112,13 +143,13 @@ pub struct Trace {
 }
 
 impl Trace {
-    pub fn conclusions(&self) -> impl Iterator<Item = &Fact> {
-        self.roots.iter().map(|&id| &self.arena.facts[id])
+    pub fn conclusions(&self) -> impl Iterator<Item = Fact<'_>> {
+        self.roots.iter().map(|&id| self.arena.fact(id))
     }
 
     /// The dataset that supplied these facts.
-    pub(crate) fn data(&self) -> Option<&Rc<Data>> {
-        self.arena.data.as_ref()
+    pub(crate) fn data(&self) -> &Rc<Data> {
+        &self.arena.input.data
     }
 
     /// Fact numbers are unique only together with their arena.
@@ -131,34 +162,37 @@ impl Trace {
     }
 
     /// One postorder visit per fact. No recursion or expansion of shared subproofs.
-    pub fn steps(&self) -> Vec<(usize, &Fact)> {
-        self.arena.walk(&self.roots)
+    pub fn steps(&self) -> Vec<(usize, Fact<'_>)> {
+        let steps = self.arena.walk(&self.roots).into_iter();
+        steps.map(|id| (id, self.arena.fact(id))).collect()
     }
 
     pub fn assertions(&self) -> Vec<Rc<Assertion>> {
-        self.steps()
+        self.arena
+            .walk(&self.roots)
             .into_iter()
-            .filter_map(|(_, fact)| match &fact.basis {
-                Basis::Asserted(a) => Some(a.clone()),
-                _ => None,
-            })
+            .filter(|&id| id < self.arena.stated)
+            .map(|id| self.arena.assertion(id).clone())
             .collect()
     }
 }
 
 impl Arena {
-    pub fn seed(assertions: Vec<Rc<Assertion>>, track: bool) -> Self {
+    pub fn seed(data: Rc<Data>, name: GraphName, rows: Vec<Triple>, track: bool) -> Self {
         Self {
+            terms: Arc::default(),
+            stated: rows.len(),
+            rows,
+            rules: Vec::new(),
+            premises: Vec::new(),
             supports: track.then(Vec::new),
             reused: 0,
-            data: None,
-            facts: assertions
-                .into_iter()
-                .map(|a| Fact {
-                    triple: a.triple.clone(),
-                    basis: Basis::Asserted(a),
-                })
-                .collect(),
+            input: Input {
+                label: data.source.as_str().into(),
+                data,
+                name,
+            },
+            assertions: OnceCell::new(),
         }
     }
 
@@ -181,6 +215,7 @@ impl Arena {
             supports.sort_unstable();
             supports.dedup();
         }
+        self.terms = graph.terms.clone();
         Ok(())
     }
 
@@ -191,21 +226,78 @@ impl Arena {
         }
     }
 
-    pub fn facts(&self) -> &[Fact] {
-        &self.facts
+    pub fn len(&self) -> usize {
+        self.rows.len()
     }
 
-    fn walk(&self, roots: &[usize]) -> Vec<(usize, &Fact)> {
+    pub fn fact(&self, id: usize) -> Fact<'_> {
+        Fact {
+            triple: self.rows[id].map(|term| self.terms.value(term)),
+            arena: self,
+            id,
+        }
+    }
+
+    pub fn facts(&self) -> impl ExactSizeIterator<Item = Fact<'_>> {
+        (0..self.len()).map(|id| self.fact(id))
+    }
+
+    pub fn term(&self, fact: usize, position: usize) -> &Ground {
+        self.terms.value(self.rows[fact][position])
+    }
+
+    fn derive(&mut self, row: Triple, rule: &'static str, premises: &[usize]) {
+        self.rows.push(row);
+        self.premises.extend_from_slice(premises);
+        self.rules.push((rule, self.premises.len()));
+    }
+
+    /// The rule and the premises of a derived fact.
+    fn firing(&self, id: usize) -> Option<(&'static str, &[usize])> {
+        let at = id.checked_sub(self.stated)?;
+        let start = at.checked_sub(1).map_or(0, |before| self.rules[before].1);
+        let (rule, end) = self.rules[at];
+        Some((rule, &self.premises[start..end]))
+    }
+
+    fn origins(&self, id: usize) -> Vec<Rc<Origin>> {
+        let Input { data, name, label } = &self.input;
+        let graph = data.dataset.graph(name).expect("selected graph");
+        let row = graph.rows().nth(id).expect("asserted fact");
+        data.origins(name, graph, row, label)
+    }
+
+    fn assertion(&self, id: usize) -> &Rc<Assertion> {
+        let all = self
+            .assertions
+            .get_or_init(|| (0..self.stated).map(|_| OnceCell::new()).collect());
+        all[id].get_or_init(|| {
+            let origins = self.origins(id);
+            Rc::new(Assertion {
+                triple: self.fact(id).triple.map(Ground::clone),
+                events: origins
+                    .iter()
+                    .flat_map(|o| o.events.iter().copied())
+                    .collect(),
+                ranges: origins
+                    .iter()
+                    .flat_map(|o| o.ranges.iter().copied())
+                    .collect(),
+                origins,
+            })
+        })
+    }
+
+    fn walk(&self, roots: &[usize]) -> Vec<usize> {
         let mut visited = HashSet::new();
         let mut stack: Vec<_> = roots.iter().rev().map(|&k| (k, false)).collect();
         let mut out = Vec::new();
         while let Some((k, after)) = stack.pop() {
-            let fact = &self.facts[k];
             if after {
-                out.push((k, fact));
+                out.push(k);
             } else if visited.insert(k) {
                 stack.push((k, true));
-                if let Basis::Derived { premises, .. } = &fact.basis {
+                if let Some((_, premises)) = self.firing(k) {
                     stack.extend(premises.iter().rev().map(|&id| (id, false)));
                 }
             }
@@ -213,27 +305,22 @@ impl Arena {
         out
     }
 
-    fn conflict(&self, rule: &str, premises: &[usize]) -> Fault {
+    fn conflict(&self, terms: &Terms, rule: &str, premises: &[usize]) -> Fault {
         let mut fault = Fault::new("I001", format!("inconsistent owlRL view ({rule})"));
-        for (id, fact) in self.walk(premises) {
-            let why = match &fact.basis {
-                Basis::Asserted(a) => format!(
+        for id in self.walk(premises) {
+            let why = match self.firing(id) {
+                None => format!(
                     "asserted at {}",
-                    a.origins
+                    self.origins(id)
                         .iter()
                         .map(|s| s.source.as_ref())
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),
-                Basis::Derived { rule, premises } => format!("{rule} from {premises:?}"),
+                Some((rule, premises)) => format!("{rule} from {premises:?}"),
             };
-            let [s, p, o] = &fact.triple;
-            fault.notes.push(format!(
-                "#{id} {} {} {} ({why})",
-                s.text(),
-                p.text(),
-                o.text()
-            ));
+            let [s, p, o] = self.rows[id].map(|term| terms.value(term).text());
+            fault.notes.push(format!("#{id} {s} {p} {o} ({why})"));
         }
         fault.notes.push(format!(
             "{rule} from {premises:?}. Resolve the conflicting assertions or inspect the raw graph."

@@ -72,9 +72,9 @@ fn graph_keys(data: &Data) -> impl Iterator<Item = Key> + '_ {
                 GraphName::NamedNode(i) => row.push(Ground::Iri(Arc::new(i.clone()))),
                 GraphName::BlankNode(b) => row.push(Ground::from(Term::BlankNode(b.clone()))),
             }
-            row.push(Term::from(t.subject.clone()).into());
-            row.push(Ground::Iri(Arc::new(t.predicate.clone())));
-            row.push(t.object.clone().into());
+            row.push(Term::from(t.subject).into());
+            row.push(Ground::Iri(Arc::new(t.predicate.into_owned())));
+            row.push(t.object.into_owned().into());
             row
         })
     })

@@ -3,14 +3,16 @@
 //! A single bijection must match every slot in every record.
 use crate::Dataset;
 use indexmap::IndexSet;
-use oxrdf::{BlankNode, GraphName, Literal, NamedNode, NamedOrBlankNode, Term, Triple};
+use oxrdf::{
+    BlankNodeRef, GraphNameRef, LiteralRef, NamedNodeRef, NamedOrBlankNodeRef, TermRef, TripleRef,
+};
 use std::collections::HashMap;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Part<'a> {
     Default,
-    Iri(&'a NamedNode),
-    Value(&'a Literal),
+    Iri(NamedNodeRef<'a>),
+    Value(LiteralRef<'a>),
     Blank,
     Quote,
 }
@@ -25,24 +27,24 @@ struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    fn blank(&mut self, ids: &mut IndexSet<&'a BlankNode>, blank: &'a BlankNode) {
+    fn blank(&mut self, ids: &mut IndexSet<BlankNodeRef<'a>>, blank: BlankNodeRef<'a>) {
         self.shape.push(Part::Blank);
         self.slots.push(ids.insert_full(blank).0);
     }
 
-    fn triple(&mut self, ids: &mut IndexSet<&'a BlankNode>, triple: &'a Triple) {
-        match &triple.subject {
-            NamedOrBlankNode::NamedNode(n) => self.shape.push(Part::Iri(n)),
-            NamedOrBlankNode::BlankNode(b) => self.blank(ids, b),
+    fn triple(&mut self, ids: &mut IndexSet<BlankNodeRef<'a>>, triple: TripleRef<'a>) {
+        match triple.subject {
+            NamedOrBlankNodeRef::NamedNode(n) => self.shape.push(Part::Iri(n)),
+            NamedOrBlankNodeRef::BlankNode(b) => self.blank(ids, b),
         }
-        self.shape.push(Part::Iri(&triple.predicate));
-        match &triple.object {
-            Term::NamedNode(n) => self.shape.push(Part::Iri(n)),
-            Term::Literal(l) => self.shape.push(Part::Value(l)),
-            Term::BlankNode(b) => self.blank(ids, b),
-            Term::Triple(inner) => {
+        self.shape.push(Part::Iri(triple.predicate));
+        match triple.object {
+            TermRef::NamedNode(n) => self.shape.push(Part::Iri(n)),
+            TermRef::Literal(l) => self.shape.push(Part::Value(l)),
+            TermRef::BlankNode(b) => self.blank(ids, b),
+            TermRef::Triple(inner) => {
                 self.shape.push(Part::Quote);
-                self.triple(ids, inner);
+                self.triple(ids, inner.into());
             }
         }
     }
@@ -57,10 +59,10 @@ fn rows(dataset: &Dataset) -> Rows<'_> {
     let mut rows = Rows::new();
     for (name, graph) in dataset.graphs() {
         let mut header = Record::default();
-        match name {
-            GraphName::DefaultGraph => header.shape.push(Part::Default),
-            GraphName::NamedNode(n) => header.shape.push(Part::Iri(n)),
-            GraphName::BlankNode(b) => header.blank(&mut ids, b),
+        match name.as_ref() {
+            GraphNameRef::DefaultGraph => header.shape.push(Part::Default),
+            GraphNameRef::NamedNode(n) => header.shape.push(Part::Iri(n)),
+            GraphNameRef::BlankNode(b) => header.blank(&mut ids, b),
         }
         for t in graph.triples() {
             let mut row = header.clone();

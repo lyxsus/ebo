@@ -320,3 +320,30 @@ fn duplicate_occurrences_remain_inspectable_across_graph_edits() {
         assert_eq!(&text[start..end], "b");
     }
 }
+
+#[test]
+fn origins_survive_edits_that_drop_most_of_a_graph() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let main = put(
+        root,
+        "main.ebo",
+        r#"
+        :: = <urn:x:>.
+        few = snapshot(load("all.ttl") - load("most.ttl")).
+        edited = remove(add(few,graph { s1 p back. }),graph { s2990 p o2990. }).
+        found = pattern(?s,?o) { ?s p ?o. }.
+        rows = match(edited, found).
+        why(rows,s:s2999,o:o2999). why(rows,s:s1,o:back).
+    "#,
+    );
+    let fact = |i: usize| format!("<urn:x:s{i}> <urn:x:p> <urn:x:o{i}> .\n");
+    let all: String = (0..3000).chain([2999]).map(fact).collect();
+    put(root, "all.ttl", &all);
+    put(root, "most.ttl", &(0..2990).map(fact).collect::<String>());
+    let doc = report(root, &main, &["run", "--json"]);
+    let origin = |i: usize| &doc["observations"][i]["witnesses"][0][0]["origins"][0][0];
+    assert_eq!(doc["values"]["rows"]["witness_count"], 10);
+    assert_eq!(origin(0)["events"], json!([3000, 3001]));
+    assert_eq!(origin(1)["ranges"].as_array().unwrap().len(), 1);
+}

@@ -55,7 +55,7 @@ fn six_source_rules_match_the_native_closure_on_256_graphs() {
         };
         let expected: BTreeSet<_> = native
             .facts()
-            .map(|fact| fact.triple.each_ref().map(|t| t.text().to_string()))
+            .map(|fact| fact.triple.map(|t| t.text().to_string()))
             .collect();
         let actual: BTreeSet<_> = d
             .rows()

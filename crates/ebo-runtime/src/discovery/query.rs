@@ -8,7 +8,10 @@ use crate::{
     view::{Data, View},
 };
 use ebo_data::Dataset;
-use oxrdf::vocab::{rdf, rdfs};
+use oxrdf::{
+    TripleRef,
+    vocab::{rdf, rdfs},
+};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,7 +94,7 @@ pub(crate) fn dependencies(
         if let Some(edges) = parents.get(&id) {
             pending.extend_from_slice(edges);
         }
-        if let Basis::Asserted(a) = &tracked.fact(id).basis {
+        if let Basis::Asserted(a) = tracked.fact(id).basis() {
             let p = a.triple[1].text();
             let layer = if p == rdf::TYPE.as_str() {
                 1
@@ -113,7 +116,7 @@ pub(crate) fn dependencies(
     let mut triples = vec![];
     let mut bits = vec![];
     for (i, (_, _, id)) in positions.into_iter().enumerate() {
-        let Basis::Asserted(a) = &tracked.fact(id).basis else {
+        let Basis::Asserted(a) = tracked.fact(id).basis() else {
             return Err("expected assertion".into());
         };
         triples.push(
@@ -121,7 +124,7 @@ pub(crate) fn dependencies(
                 .triples()
                 .nth(id)
                 .ok_or("missing asserted triple")?
-                .clone(),
+                .into_owned(),
         );
         let origins:Vec<_>=a.origins.iter().map(|o|json!({"source":o.source.as_ref(),"events":o.events,
                 "ranges":o.ranges.iter().map(|r|[u32::from(r.start()),u32::from(r.end())]).collect::<Vec<_>>()})).collect();
@@ -137,7 +140,7 @@ impl Reference {
         let axes: std::collections::HashMap<_, _> = triples
             .iter()
             .enumerate()
-            .map(|(i, t)| (t, 1usize << i))
+            .map(|(i, t)| (t.as_ref(), 1usize << i))
             .collect();
         let data = view.asserted();
         let name = oxrdf::GraphName::DefaultGraph;
@@ -148,8 +151,8 @@ impl Reference {
         for mask in 0..1usize << n {
             let triples = graph
                 .triples()
-                .filter(|t| axes.get(*t).is_none_or(|bit| mask & bit != 0))
-                .cloned();
+                .filter(|t| axes.get(t).is_none_or(|bit| mask & bit != 0))
+                .map(TripleRef::into_owned);
             let source = Data::new(format!("audit/{mask}"), Dataset::from_triples(triples));
             let trial = view.trial(source, false).map_err(explain)?;
             let result = trial.evaluate(plan).map_err(explain)?;

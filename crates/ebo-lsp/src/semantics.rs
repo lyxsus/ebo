@@ -105,9 +105,9 @@ impl Insight {
 
     fn proof(mut self, session: &Session, t: &Trace) -> Self {
         for (_, fact) in t.steps().into_iter().take(32) {
-            match &fact.basis {
+            match fact.basis() {
                 Basis::Derived { rule, .. } => {
-                    let [s, _, o] = &fact.triple;
+                    let [s, _, o] = fact.triple;
                     write!(self.text, "\n{rule} · {} → {}", s.text(), o.text()).unwrap();
                 }
                 Basis::Asserted(a) => {

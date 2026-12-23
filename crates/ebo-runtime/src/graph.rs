@@ -6,9 +6,9 @@ use oxrdf::{
 use oxttl::TurtleParser;
 use std::{
     collections::{HashMap, hash_map::Entry},
-    hash::{BuildHasherDefault, Hasher},
+    hash::{BuildHasherDefault, Hash, Hasher},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 // Integer term identities never leave this snapshot. Four bytes per term
@@ -39,7 +39,7 @@ impl Hasher for Mixer {
 }
 pub(crate) type Map<K, V> = HashMap<K, V, BuildHasherDefault<Mixer>>;
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Terms {
     ids: HashMap<Ground, Id>,
     names: Vec<Ground>,
@@ -99,9 +99,9 @@ impl Terms {
 }
 
 pub(crate) enum Support {
-    Asserted(Vec<usize>),
+    Asserted(Box<Vec<usize>>),
     // A materialized view owns the arena with this fact and its premises.
-    Derived(usize),
+    Fact(u32),
     // Fixed class. Follow shared successor links from the asserted type.
     FromTarget { first: usize },
     // Variable class. Follow the final edge back to the preceding membership.
@@ -115,14 +115,76 @@ pub(crate) struct Edge {
     pub entry: u32,
 }
 
+/// The part of a pool that belongs to one bucket.
+#[derive(Clone, Copy, Default)]
+struct Span {
+    start: u32,
+    len: u32,
+    room: u32,
+}
+
+/// Rows grouped by a key, in insertion order. All buckets share one pool.
+struct Buckets<K> {
+    spans: Map<K, Span>,
+    pool: Vec<Edge>,
+}
+
+impl<K: Copy + Eq + Hash> Buckets<K> {
+    fn new(edges: &[Edge], key: impl Fn(&Triple) -> K) -> Self {
+        let mut spans = Map::<K, Span>::default();
+        for edge in edges {
+            spans.entry(key(&edge.row)).or_default().room += 1;
+        }
+        spans.shrink_to_fit();
+        let blank = Edge {
+            row: [0; 3],
+            entry: 0,
+        };
+        let mut pool = vec![blank; edges.len()];
+        let mut end = 0;
+        for edge in edges {
+            let span = spans.get_mut(&key(&edge.row)).expect("counted key");
+            if span.len == 0 {
+                span.start = end;
+                end += span.room;
+            }
+            pool[(span.start + span.len) as usize] = *edge;
+            span.len += 1;
+        }
+        Self { spans, pool }
+    }
+
+    /// A full bucket moves to the end of the pool and doubles its room.
+    fn push(&mut self, key: K, edge: Edge) {
+        let span = self.spans.entry(key).or_default();
+        if span.len == span.room {
+            let old = span.start as usize..(span.start + span.len) as usize;
+            let room = (2 * span.len).max(2);
+            span.start = u32::try_from(self.pool.len()).expect("fewer than 2^32 rows");
+            span.room = room;
+            self.pool.extend_from_within(old);
+            self.pool.resize((span.start + room) as usize, edge);
+        }
+        self.pool[(span.start + span.len) as usize] = edge;
+        span.len += 1;
+    }
+
+    fn get(&self, key: K) -> &[Edge] {
+        let span = self.spans.get(&key).copied().unwrap_or_default();
+        &self.pool[span.start as usize..][..span.len as usize]
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Index {
     edges: Vec<Edge>,
+    /// Empty while every row is the fact with its own number.
     supports: Vec<Support>,
     ids: Map<Triple, u32>,
-    predicate: Map<Id, Vec<Edge>>,
-    outgoing: Map<(Id, Id), Vec<Edge>>,
-    incoming: Map<(Id, Id), Vec<Edge>>,
+    // Built when a search first needs them.
+    predicate: OnceLock<Buckets<Id>>,
+    outgoing: OnceLock<Buckets<(Id, Id)>>,
+    incoming: OnceLock<Buckets<(Id, Id)>>,
 }
 
 impl Index {
@@ -133,19 +195,30 @@ impl Index {
                 if let (Support::Asserted(old), Support::Asserted(more)) =
                     (&mut self.supports[*entry.get() as usize], support)
                 {
-                    old.extend(more);
+                    old.extend(*more);
                 }
             }
             Entry::Vacant(entry) => {
                 let id = u32::try_from(self.edges.len()).expect("fewer than 2^32 facts");
                 entry.insert(id);
+                let plain = matches!(support, Support::Fact(fact) if fact == id);
+                if !plain || !self.supports.is_empty() {
+                    let known = self.supports.len() as u32;
+                    self.supports.extend((known..id).map(Support::Fact));
+                    self.supports.push(support);
+                }
                 let edge = Edge { row, entry: id };
                 self.edges.push(edge);
-                self.supports.push(support);
                 let [s, p, o] = row;
-                self.predicate.entry(p).or_default().push(edge);
-                self.outgoing.entry((s, p)).or_default().push(edge);
-                self.incoming.entry((p, o)).or_default().push(edge);
+                if let Some(buckets) = self.predicate.get_mut() {
+                    buckets.push(p, edge);
+                }
+                if let Some(buckets) = self.outgoing.get_mut() {
+                    buckets.push((s, p), edge);
+                }
+                if let Some(buckets) = self.incoming.get_mut() {
+                    buckets.push((p, o), edge);
+                }
             }
         }
     }
@@ -168,26 +241,37 @@ impl Index {
     }
 
     pub fn number(&self, entry: u32) -> u32 {
-        match &self.supports[entry as usize] {
-            Support::Asserted(ids) => ids[0] as u32,
-            Support::Derived(id) => *id as u32,
-            _ => unreachable!("streaming class paths do not occur in materialized views"),
+        match self.supports.get(entry as usize) {
+            None => entry,
+            Some(Support::Fact(id)) => *id,
+            Some(Support::Asserted(ids)) => ids[0] as u32,
+            Some(_) => unreachable!("streaming class paths do not occur in materialized views"),
         }
     }
 
     pub fn bucket(&self, s: Option<Id>, p: Id, o: Option<Id>) -> &[Edge] {
         match (s, o) {
-            (Some(a), Some(b)) => self.edge(&[a, p, b]).map(std::slice::from_ref),
-            (Some(a), None) => self.outgoing.get(&(a, p)).map(Vec::as_slice),
-            (None, Some(b)) => self.incoming.get(&(p, b)).map(Vec::as_slice),
-            (None, None) => self.predicate.get(&p).map(Vec::as_slice),
+            (Some(a), Some(b)) => self
+                .edge(&[a, p, b])
+                .map_or(&[], |edge| std::slice::from_ref(edge)),
+            (Some(a), None) => self
+                .outgoing
+                .get_or_init(|| Buckets::new(&self.edges, |&[s, p, _]| (s, p)))
+                .get((a, p)),
+            (None, Some(b)) => self
+                .incoming
+                .get_or_init(|| Buckets::new(&self.edges, |&[_, p, o]| (p, o)))
+                .get((p, b)),
+            (None, None) => self
+                .predicate
+                .get_or_init(|| Buckets::new(&self.edges, |&[_, p, _]| p))
+                .get(p),
         }
-        .unwrap_or_default()
     }
 }
 
 pub(crate) struct Graph {
-    pub terms: Terms,
+    pub terms: Arc<Terms>,
     pub occurrences: Vec<Triple>,
     pub index: Index,
     pub rdf_type: Id,
@@ -219,7 +303,7 @@ impl Graph {
         let rdf_type = terms.intern(rdf::TYPE.into_owned());
         let subclass = terms.intern(rdfs::SUB_CLASS_OF.into_owned());
         Self {
-            terms,
+            terms: Arc::new(terms),
             rdf_type,
             subclass,
             occurrences: Vec::new(),
@@ -228,19 +312,64 @@ impl Graph {
     }
 
     pub fn add(&mut self, triple: oxrdf::Triple) {
+        let terms = Arc::make_mut(&mut self.terms);
         let row = [
-            self.terms.add(Term::from(triple.subject).into()),
-            self.terms.intern(triple.predicate),
-            self.terms.add(triple.object.into()),
+            terms.add(Term::from(triple.subject).into()),
+            terms.intern(triple.predicate),
+            terms.add(triple.object.into()),
         ];
-        self.index
-            .insert(row, Support::Asserted(vec![self.occurrences.len()]));
+        let support = Support::Asserted(vec![self.occurrences.len()].into());
+        self.index.insert(row, support);
         self.occurrences.push(row);
+    }
+
+    /// Terms are shared with the evidence once a view is complete.
+    pub fn term(&mut self, value: Ground) -> Id {
+        Arc::make_mut(&mut self.terms).add(value)
     }
 
     pub fn occurrence(&self, index: usize) -> Option<[&Iri; 3]> {
         self.occurrences
             .get(index)
             .map(|row| row.map(|id| self.terms.name(id)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bucket_built_early_equals_one_built_late() {
+        let rows = (0..500u32).map(|i| [i % 7, i % 3, i]);
+        let (mut early, mut late) = (Index::default(), Index::default());
+        for (fact, row) in (0..).zip(rows) {
+            early.insert(row, Support::Fact(fact));
+            late.insert(row, Support::Fact(fact));
+            early.bucket(None, 0, None);
+            early.bucket(Some(0), 0, None);
+            early.bucket(None, 0, Some(0));
+        }
+        let list = |index: &Index, s, p, o| -> Vec<Triple> {
+            index.bucket(s, p, o).iter().map(|edge| edge.row).collect()
+        };
+        for p in 0..4 {
+            for (s, o) in [(None, None), (Some(5), None), (None, Some(9)), (Some(2), Some(9))] {
+                assert_eq!(list(&early, s, p, o), list(&late, s, p, o));
+            }
+        }
+        assert_eq!(list(&late, Some(5), 1, None)[..2], [[5, 1, 19], [5, 1, 40]]);
+    }
+
+    #[test]
+    fn a_fact_can_have_another_number_than_its_row() {
+        let mut index = Index::default();
+        for (row, fact) in [([0, 1, 2], 0), ([3, 1, 2], 4), ([5, 1, 2], 2)] {
+            index.insert(row, Support::Fact(fact));
+        }
+        let facts = |index: &Index| -> Vec<_> {
+            index.bucket(None, 1, None).iter().map(|e| index.fact(e)).collect()
+        };
+        assert_eq!(facts(&index), [0, 4, 2]);
     }
 }

@@ -3,7 +3,7 @@
 use super::{Dtype, Frame, Header, Result, Role, Route, frame::AXIS, invalid};
 use ebo_data::Dataset;
 use oxrdf::{
-    NamedNode, NamedOrBlankNode, Term,
+    NamedNode, Term,
     vocab::{rdf, xsd},
 };
 use std::collections::HashMap;
@@ -109,12 +109,9 @@ impl Frame {
         let mut root = None;
         let mut r = Reader::default();
         for t in data.default_graph().triples() {
-            let s = match &t.subject {
-                NamedOrBlankNode::NamedNode(x) => Term::NamedNode(x.clone()),
-                NamedOrBlankNode::BlankNode(x) => Term::BlankNode(x.clone()),
-            };
+            let s = Term::from(t.subject);
             if t.predicate == rdf::TYPE
-                && t.object == Term::NamedNode(nn("Frame"))
+                && t.object == nn("Frame").as_ref().into()
                 && root.replace(s.clone()).is_some()
             {
                 return Err(invalid("multiple feature frame roots"));
@@ -122,7 +119,7 @@ impl Frame {
             if r.0
                 .entry(s)
                 .or_default()
-                .insert(t.predicate.clone(), t.object.clone())
+                .insert(t.predicate.into_owned(), t.object.into_owned())
                 .is_some()
             {
                 return Err(invalid(format!("ambiguous frame property {}", t.predicate)));

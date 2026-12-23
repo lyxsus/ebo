@@ -3,37 +3,152 @@
 //! while graph membership and isomorphism ignore order and duplicate assertions.
 mod iso;
 mod lower;
+mod names;
 mod write;
 
+pub use names::{Name, Row};
 pub use write::{ExportError, Format, RdfVersion};
 
 use ebo_syntax::{Diagnostic, Entry, Parse, TextRange, parse};
 use indexmap::IndexMap;
-use oxrdf::{GraphName, Triple};
+use names::{Names, Ranges};
+use oxrdf::{GraphName, TermRef, Triple, TripleRef};
+use std::{collections::HashSet, sync::Arc};
 
 /// Exchange profile for this reader and writer. The host may pin this value
 /// without changing the Ebo document or interpreting a comment as metadata.
 pub const DATA_PROFILE: &str = "ebo-data/0.2";
 
 /// A set of triples with a separate occurrence list for each assertion.
+/// A copy shares its names and rows until one of the copies changes.
 #[derive(Clone, Default, Debug)]
 pub struct Graph {
-    assertions: IndexMap<Triple, Vec<TextRange>>,
+    names: Arc<Names>,
+    rows: Arc<IndexMap<Row, Ranges>>,
 }
 
 impl Graph {
-    pub fn triples(&self) -> impl ExactSizeIterator<Item = &Triple> {
-        self.assertions.keys()
+    pub fn triples(&self) -> impl ExactSizeIterator<Item = TripleRef<'_>> {
+        self.rows().map(|row| self.triple(row))
     }
 
-    pub fn contains(&self, triple: &Triple) -> bool {
-        self.assertions.contains_key(triple)
+    pub fn contains<'a>(&self, triple: impl Into<TripleRef<'a>>) -> bool {
+        self.row(triple).is_some()
     }
 
     /// Source byte ranges of the values that produced this triple. For
     /// generated list cells these point at the corresponding collection items.
-    pub fn origins(&self, triple: &Triple) -> &[TextRange] {
-        self.assertions.get(triple).map_or(&[], Vec::as_slice)
+    pub fn origins<'a>(&self, triple: impl Into<TripleRef<'a>>) -> &[TextRange] {
+        self.row(triple).map_or(&[], |row| self.ranges(row))
+    }
+
+    /// All triples as numbers, in the order of `triples`.
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = Row> {
+        self.rows.keys().copied()
+    }
+
+    /// The numbers of a triple that this graph contains.
+    pub fn row<'a>(&self, triple: impl Into<TripleRef<'a>>) -> Option<Row> {
+        let row = self.find(triple.into())?;
+        self.rows.contains_key(&row).then_some(row)
+    }
+
+    /// The place of a row in the order of `triples`.
+    pub fn position(&self, row: Row) -> Option<usize> {
+        self.rows.get_index_of(&row)
+    }
+
+    pub fn ranges(&self, row: Row) -> &[TextRange] {
+        self.rows.get(&row).map_or(&[], Ranges::as_slice)
+    }
+
+    /// The term behind a number in a row of this graph.
+    pub fn name(&self, id: u32) -> &Name {
+        self.names.get(id)
+    }
+
+    /// One more than the largest number in any row.
+    pub fn name_count(&self) -> usize {
+        self.names.len()
+    }
+
+    pub fn triple(&self, [s, p, o]: Row) -> TripleRef<'_> {
+        let subject = match self.name(s).term() {
+            TermRef::NamedNode(iri) => iri.into(),
+            TermRef::BlankNode(blank) => blank.into(),
+            _ => unreachable!("a subject is an IRI or a blank node"),
+        };
+        let TermRef::NamedNode(predicate) = self.name(p).term() else {
+            unreachable!("a predicate is an IRI");
+        };
+        TripleRef {
+            subject,
+            predicate,
+            object: self.name(o).term(),
+        }
+    }
+
+    fn find(&self, triple: TripleRef<'_>) -> Option<Row> {
+        Some([
+            self.names.find(triple.subject.into())?,
+            self.names.find(triple.predicate.into())?,
+            self.names.find(triple.object)?,
+        ])
+    }
+
+    /// Add one assertion and return the position of its triple.
+    fn insert(&mut self, triple: Triple, ranges: &[TextRange]) -> usize {
+        let names = Arc::make_mut(&mut self.names);
+        let row = [
+            names.intern(triple.subject.into()),
+            names.intern(triple.predicate.into()),
+            names.intern(triple.object),
+        ];
+        let entry = Arc::make_mut(&mut self.rows).entry(row);
+        let position = entry.index();
+        entry.or_default().extend(ranges);
+        position
+    }
+
+    /// The numbers that this graph uses for the names of `other`.
+    fn adopt(&mut self, other: &Self) -> Vec<u32> {
+        let mut numbers = vec![u32::MAX; other.names.len()];
+        let names = Arc::make_mut(&mut self.names);
+        for id in other.rows().flatten() {
+            let number = &mut numbers[id as usize];
+            if *number == u32::MAX {
+                *number = names.add(other.name(id).clone());
+            }
+        }
+        numbers
+    }
+
+    fn extend(&mut self, other: &Self) {
+        if self.rows.is_empty() {
+            *self = other.clone();
+            return;
+        }
+        let numbers = (!Arc::ptr_eq(&self.names, &other.names)).then(|| self.adopt(other));
+        let rows = Arc::make_mut(&mut self.rows);
+        for (&row, ranges) in &*other.rows {
+            let row = match &numbers {
+                Some(numbers) => row.map(|id| numbers[id as usize]),
+                None => row,
+            };
+            rows.entry(row).or_default().extend(ranges.as_slice());
+        }
+    }
+
+    fn subtract(&mut self, other: &Self) {
+        let gone: HashSet<Row> = other.triples().filter_map(|t| self.row(t)).collect();
+        if !gone.is_empty() {
+            Arc::make_mut(&mut self.rows).retain(|row, _| !gone.contains(row));
+        }
+    }
+
+    /// Whether most names belong to triples that were removed.
+    pub fn is_sparse(&self) -> bool {
+        self.names.len() > 1024 + 8 * self.rows.len()
     }
 }
 
@@ -97,7 +212,7 @@ impl Dataset {
 
     /// Count distinct graph/triple pairs. Quoted triples add no assertions.
     pub fn triple_count(&self) -> usize {
-        self.graphs.values().map(|g| g.assertions.len()).sum()
+        self.graphs.values().map(|g| g.rows.len()).sum()
     }
 
     /// Includes blank graph names, list cells and blanks inside triple terms.
@@ -112,14 +227,7 @@ impl Dataset {
     pub fn merge(&self, other: &Self) -> Self {
         let mut out = self.clone();
         for (name, graph) in &other.graphs {
-            let target = out.graphs.entry(name.clone()).or_default();
-            for (triple, ranges) in &graph.assertions {
-                target
-                    .assertions
-                    .entry(triple.clone())
-                    .or_default()
-                    .extend_from_slice(ranges);
-            }
+            out.graphs.entry(name.clone()).or_default().extend(graph);
         }
         out.recount_blanks();
         out
@@ -149,10 +257,7 @@ impl Dataset {
             return None;
         }
         let mut out = self.clone();
-        out.graphs
-            .get_mut(name)?
-            .assertions
-            .retain(|t, _| !other.default_graph().contains(t));
+        out.graphs.get_mut(name)?.subtract(other.default_graph());
         out.recount_blanks();
         Some(out)
     }
@@ -165,13 +270,7 @@ impl Dataset {
         }
         let mut out = self.clone();
         let graph = out.graphs.entry(name.clone()).or_default();
-        for (t, ranges) in &other.default_graph().assertions {
-            graph
-                .assertions
-                .entry(t.clone())
-                .or_default()
-                .extend_from_slice(ranges);
-        }
+        graph.extend(other.default_graph());
         out.recount_blanks();
         Some(out)
     }
@@ -189,9 +288,7 @@ impl Dataset {
             data.graphs
                 .entry(q.graph_name)
                 .or_default()
-                .assertions
-                .entry(Triple::new(q.subject, q.predicate, q.object))
-                .or_default();
+                .insert(Triple::new(q.subject, q.predicate, q.object), &[]);
         }
         data.recount_blanks();
         data
@@ -199,35 +296,54 @@ impl Dataset {
     /// Construct one default graph from already scoped RDF terms. No source
     /// ranges are invented for assertions supplied by a host or a Turtle reader.
     pub fn from_triples(triples: impl IntoIterator<Item = Triple>) -> Self {
+        Self::placed(triples).0
+    }
+
+    /// Like `from_triples`, with the position in the graph of each input.
+    pub fn placed(triples: impl IntoIterator<Item = Triple>) -> (Self, Vec<u32>) {
         let mut data = Dataset::default();
         let graph = &mut data.graphs[&GraphName::DefaultGraph];
-        for triple in triples {
-            graph.assertions.entry(triple).or_default();
-        }
+        let places = triples.into_iter().map(|t| graph.insert(t, &[]) as u32);
+        let places = places.collect();
         data.recount_blanks();
-        data
+        (data, places)
+    }
+
+    /// Forget the names of removed triples. The rows get new numbers.
+    pub fn compact(&mut self, name: &GraphName) {
+        if let Some(graph) = self.graphs.get_mut(name) {
+            let mut fresh = Graph::default();
+            let numbers = fresh.adopt(graph);
+            let rows = graph.rows.iter();
+            fresh.rows = Arc::new(
+                rows.map(|(row, ranges)| (row.map(|id| numbers[id as usize]), ranges.clone()))
+                    .collect(),
+            );
+            *graph = fresh;
+        }
     }
 
     fn recount_blanks(&mut self) {
-        use oxrdf::{NamedOrBlankNode, Term};
-        let mut blanks = std::collections::HashSet::new();
+        use oxrdf::NamedOrBlankNodeRef;
+        let mut blanks = HashSet::new();
         for (name, graph) in &self.graphs {
             if let GraphName::BlankNode(b) = name {
-                blanks.insert(b);
+                blanks.insert(b.as_ref());
             }
-            for mut t in graph.triples() {
-                loop {
-                    if let NamedOrBlankNode::BlankNode(b) = &t.subject {
+            let mut seen = vec![false; graph.names.len()];
+            for id in graph.rows().flatten() {
+                if std::mem::replace(&mut seen[id as usize], true) {
+                    continue;
+                }
+                let mut term = graph.name(id).term();
+                while let TermRef::Triple(inner) = term {
+                    if let NamedOrBlankNodeRef::BlankNode(b) = inner.subject.as_ref() {
                         blanks.insert(b);
                     }
-                    match &t.object {
-                        Term::Triple(inner) => t = inner,
-                        Term::BlankNode(b) => {
-                            blanks.insert(b);
-                            break;
-                        }
-                        _ => break,
-                    }
+                    term = inner.object.as_ref();
+                }
+                if let TermRef::BlankNode(b) = term {
+                    blanks.insert(b);
                 }
             }
         }

@@ -26,7 +26,7 @@ fn term(g: &Ground) -> Result<Term> {
     }
 }
 
-fn terms(triple: &[Ground; 3]) -> Result<[Term; 3]> {
+fn terms(triple: [&Ground; 3]) -> Result<[Term; 3]> {
     let [s, p, o] = triple;
     Ok([term(s)?, term(p)?, term(o)?])
 }
@@ -178,17 +178,15 @@ impl<'g> Explainer<'g> {
         let mut roots = Vec::new();
         for trace in traces {
             let owner = trace.owner();
-            if let Some(data) = trace.data() {
-                self.source(data);
-            }
+            self.source(trace.data());
             for (id, fact) in trace.steps() {
                 if self.facts.contains_key(&(owner, id)) {
                     continue;
                 }
-                let node = match &fact.basis {
+                let node = match fact.basis() {
                     Basis::Asserted(a) => self.assertion(a, id)?,
                     Basis::Derived { rule, premises } => {
-                        let triple = terms(&fact.triple)?;
+                        let triple = terms(fact.triple)?;
                         let node = self.graph.fact(&triple);
                         let support = self.graph.node("Application");
                         self.graph.push(&node, "support", support.clone());
@@ -228,7 +226,7 @@ impl<'g> Explainer<'g> {
                 nodes.push(node.clone());
                 continue;
             }
-            let triple = terms(&fact.triple)?;
+            let triple = terms(fact.triple.each_ref())?;
             let node = self.graph.fact(&triple);
             if fact.sources.is_empty() {
                 self.derived.push(triple);

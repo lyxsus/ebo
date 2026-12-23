@@ -57,15 +57,13 @@ pub(crate) fn digest<'a>(proofs: impl IntoIterator<Item = &'a [Step]>) -> String
                             let mut rules: Vec<_> = facts
                                 .values()
                                 .filter_map(|f| {
-                                    if let Basis::Derived { rule, premises } = &f.basis {
+                                    if let Basis::Derived { rule, premises } = f.basis() {
                                         Some((
                                             rule,
-                                            f.triple.each_ref().map(Ground::text),
+                                            f.triple.map(Ground::text),
                                             premises
                                                 .iter()
-                                                .map(|p| {
-                                                    facts[p].triple.each_ref().map(Ground::text)
-                                                })
+                                                .map(|p| facts[p].triple.map(Ground::text))
                                                 .collect::<Vec<_>>(),
                                         ))
                                     } else {

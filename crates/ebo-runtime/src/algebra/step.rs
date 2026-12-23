@@ -178,7 +178,7 @@ impl<'a> Match<'a> {
                 .iter()
                 .map(|(name, atom, position)| {
                     let fact = facts[self.row * shape.atoms + atom] as usize;
-                    let term = &shape.arena.facts()[fact].triple[*position];
+                    let term = shape.arena.term(fact, *position);
                     (name.as_str(), term)
                 })
                 .collect(),

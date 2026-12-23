@@ -3,7 +3,7 @@ use ebo_data::{
     RdfVersion::{V11, V12},
 };
 use oxrdf::{
-    Dataset as Quads, GraphName, Literal, NamedNode, Term, Triple,
+    Dataset as Quads, GraphName, Literal, NamedNode, TermRef, Triple,
     dataset::CanonicalizationAlgorithm, vocab::xsd,
 };
 use oxttl::{NQuadsParser, NTriplesParser, TriGParser, TurtleParser};
@@ -38,7 +38,7 @@ fn check_standard(dataset: &Dataset, target: Format) {
         .flat_map(|(name, graph)| {
             graph
                 .triples()
-                .map(|triple| triple.clone().in_graph(name.clone()))
+                .map(|triple| triple.into_owned().in_graph(name.clone()))
         })
         .collect();
     let text = dataset.export(target).unwrap();
@@ -191,7 +191,7 @@ fn shared_list_tails_and_cycles_are_preserved_as_explicit_triples() {
     assert_eq!(
         d.default_graph()
             .triples()
-            .filter(|t| matches!(t.object, Term::BlankNode(_)))
+            .filter(|t| matches!(t.object, TermRef::BlankNode(_)))
             .count(),
         4
     );

@@ -8,7 +8,7 @@ use crate::{
     view::Data,
 };
 use ebo_data::Dataset;
-use oxrdf::{GraphName, Literal, NamedNode, NamedOrBlankNode, Term, Triple};
+use oxrdf::{GraphName, Literal, NamedNode, NamedOrBlankNode, Term, Triple, TripleRef};
 use std::rc::Rc;
 
 pub const CONCLUSIONS: &str = "urn:ebo:logic:conclusions";
@@ -63,7 +63,7 @@ impl Archive {
         };
         let triples: Vec<_> = proofs
             .triples()
-            .cloned()
+            .map(TripleRef::into_owned)
             .map(|mut t| {
                 let label = t.predicate.as_str().strip_prefix("urn:ebo:logic:");
                 if matches!(label, Some("snapshot" | "pattern" | "reason"))
@@ -78,7 +78,7 @@ impl Archive {
             .dataset
             .graphs()
             .filter(|(name, _)| **name != self.proofs)
-            .flat_map(|(name, g)| g.triples().map(|t| t.clone().in_graph(name.clone())))
+            .flat_map(|(name, g)| g.triples().map(|t| t.into_owned().in_graph(name.clone())))
             .chain(triples.into_iter().map(|t| t.in_graph(self.proofs.clone())));
         let names = self.dataset.graphs().map(|(name, _)| name.clone());
         self.dataset = Dataset::from_quads(names, quads);

@@ -33,8 +33,8 @@ fn grouped(items: &BTreeMap<Ground, Vec<Proof>>) -> Vec<Json> {
 
 fn trace(t: &Trace) -> Json {
     let steps:Vec<_>=t.steps().into_iter().map(|(id,f)|{
-        let triple=key(&f.triple);
-        match &f.basis {
+        let triple=key(f.triple);
+        match f.basis() {
             // A rule program put this fact into the graph that was queried.
             Basis::Asserted(a) if logic::is_derived(a) => json!({"id":id,"triple":triple,"rule":"derived",
                 "lineage":logic::lineage_report(a)}),
@@ -496,7 +496,7 @@ impl Render<'_> {
             if !seen.insert(id) {
                 continue;
             }
-            let [s, p, o] = &f.triple;
+            let [s, p, o] = f.triple;
             write!(
                 text,
                 "{indent}#{id} {} {} {}.",
@@ -505,7 +505,7 @@ impl Render<'_> {
                 self.term(o)
             )
             .unwrap();
-            match &f.basis {
+            match f.basis() {
                 Basis::Asserted(a) if logic::is_derived(a) => {
                     text.push_str(" derived by rules\n");
                     self.lineage(text, a, &format!("{indent}  "));

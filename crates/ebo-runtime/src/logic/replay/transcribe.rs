@@ -115,7 +115,7 @@ impl<'a> Writer<'a> {
         self.lowered.terms.lookup(term).map(|i| i as u32)
     }
 
-    fn triple(&self, t: &[Ground; 3]) -> Option<[u32; 3]> {
+    fn triple(&self, t: [&Ground; 3]) -> Option<[u32; 3]> {
         let [s, p, o] = t;
         Some([self.id(s)?, self.id(p)?, self.id(o)?])
     }
@@ -188,7 +188,7 @@ impl<'a> Writer<'a> {
     }
 
     fn stated(&mut self, node: &GraphNode, a: &Assertion) -> Option<u32> {
-        let row = self.triple(&a.triple)?;
+        let row = self.triple(a.triple.each_ref())?;
         if let Some(&step) = self.known.get(&(node.relation, row.to_vec())) {
             return Some(step);
         }
@@ -248,7 +248,7 @@ impl<'a> Writer<'a> {
     fn visible(&mut self, view: &ViewNode, trace: &Trace) -> Option<u32> {
         let mut steps = HashMap::new();
         for (id, fact) in trace.steps() {
-            let step = match &fact.basis {
+            let step = match fact.basis() {
                 Basis::Asserted(a) => {
                     let step = self.stated(&view.graph, a)?;
                     match view.lift {
@@ -257,12 +257,12 @@ impl<'a> Writer<'a> {
                     }
                 }
                 Basis::Derived { rule, premises } => {
-                    let row = self.triple(&fact.triple)?.to_vec();
+                    let row = self.triple(fact.triple)?.to_vec();
                     let inputs: Vec<_> = premises.iter().map(|p| steps[p]).collect();
                     // Some rules of the table share one name.
                     view.rules
                         .iter()
-                        .filter(|(name, _)| name == rule)
+                        .filter(|(name, _)| *name == rule)
                         .find_map(|(_, r)| {
                             let step = self.apply(*r, inputs.clone())?;
                             (self.steps[step as usize].1.1 == row).then_some(step)

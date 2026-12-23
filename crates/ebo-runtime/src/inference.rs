@@ -131,7 +131,7 @@ impl Paths {
                     path.reverse();
                     return path;
                 }
-                Support::Derived(_) => unreachable!("materialized views use the proof arena"),
+                Support::Fact(_) => unreachable!("materialized views use the proof arena"),
                 Support::FromSubject { edge } => {
                     path.push(*edge);
                     row[2] = graph.occurrences[*edge][0];

@@ -18,7 +18,7 @@ fn digest(data: &crate::view::Data) -> Result<String> {
         .dataset
         .default_graph()
         .triples()
-        .map(ToString::to_string)
+        .map(|t| t.to_string())
         .collect::<Vec<_>>();
     triples.sort();
     Ok(ebo_modules::content_id(
@@ -159,8 +159,8 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                     .dataset
                     .default_graph()
                     .triples()
-                    .filter(|t| !right.dataset.default_graph().contains(t))
-                    .cloned();
+                    .filter(|t| !right.dataset.default_graph().contains(*t))
+                    .map(oxrdf::TripleRef::into_owned);
                 Graph(Rc::new(crate::view::Data::new(
                     left.source.clone(),
                     ebo_data::Dataset::from_triples(keep),

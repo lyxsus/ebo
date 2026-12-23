@@ -105,7 +105,7 @@ impl Derivation {
         if id >= self.result.given {
             return None;
         }
-        match &self.view.fact(id).basis {
+        match self.view.fact(id).basis() {
             Basis::Asserted(a) => Some(a),
             Basis::Derived { .. } => unreachable!("rules start from a raw snapshot"),
         }

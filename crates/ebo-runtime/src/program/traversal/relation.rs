@@ -255,7 +255,7 @@ impl Relation {
                 }
                 let matches = Rc::new(matches);
                 for (row, (_, fact)) in (0..).zip(edges) {
-                    let [s, _, o] = &fact.triple;
+                    let [s, _, o] = fact.triple;
                     let step = Step::Body {
                         matches: matches.clone(),
                         row,

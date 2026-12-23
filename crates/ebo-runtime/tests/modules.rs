@@ -257,7 +257,7 @@ fn shared_imports_keep_identity_and_instantiation_allocates_fresh_blanks() {
             .next()
             .unwrap()
             .object
-            .clone()
+            .into_owned()
     };
     assert_ne!(blank(&a), blank(&fresh));
 }

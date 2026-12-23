@@ -141,7 +141,7 @@ fn changes(plan: &Representation, edits: &[Value]) -> Result<Vec<Edit>> {
                 let bit = query
                     .axes()
                     .iter()
-                    .position(|a| a == t)
+                    .position(|a| a.as_ref() == t)
                     .ok_or("edit outside variable assertion domain")?;
                 out.push(Edit { bit, present });
             }

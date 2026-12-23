@@ -24,7 +24,7 @@ fn entails(data: &View, query: &View) -> Result<bool, Fault> {
     let mut budget = 1usize << 20;
     let mut choices = Vec::new();
     for f in query.facts() {
-        let [s, p, o] = &f.triple;
+        let [s, p, o] = f.triple;
         let mut edges = data.edges((!blank(s)).then_some(s), p.text(), (!blank(o)).then_some(o));
         if !blank(s) && !blank(o) {
             if edges.next().is_none() {
@@ -62,7 +62,7 @@ fn entails(data: &View, query: &View) -> Result<bool, Fault> {
         };
         *next += 1;
         budget = budget.checked_sub(1).ok_or_else(limit)?;
-        let [a, _, b] = &data.fact(id).triple;
+        let [a, _, b] = data.fact(id).triple;
         if [(*s, a), (*o, b)].into_iter().all(|(key, val)| {
             if !blank(key) {
                 return key == val;

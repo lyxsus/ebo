@@ -31,10 +31,7 @@ fn version(view: &View) -> String {
             hash((dataset.to_ebo(), slot, view.coverage(),))
         );
     }
-    let mut facts: Vec<_> = view
-        .facts()
-        .map(|f| f.triple.each_ref().map(Ground::text))
-        .collect();
+    let mut facts: Vec<_> = view.facts().map(|f| f.triple.map(Ground::text)).collect();
     facts.sort();
     let coverage = view.coverage_key();
     format!(

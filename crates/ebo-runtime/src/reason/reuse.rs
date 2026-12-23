@@ -1,30 +1,33 @@
 //! Rebase a proof graph by reachability from surviving assertions.
 //! Counting direct justifications alone would let cycles support themselves.
 //! No rule joins are necessary among retained facts.
-use super::{Arena, Basis, Derivation, Fact, Graph, Support};
-use std::collections::{HashMap, VecDeque};
+use super::{Arena, Derivation, Graph, Support, fact_id};
+use std::collections::VecDeque;
 
 impl Arena {
     pub(super) fn reuse(&mut self, graph: &mut Graph, old: &Self) -> Vec<bool> {
         let rules = old.supports.as_ref().unwrap();
         let mut needed: Vec<_> = rules.iter().map(|d| d.premises.len()).collect();
-        let mut depends = vec![Vec::new(); old.facts.len()];
+        let mut depends = vec![Vec::new(); old.rows.len()];
         for (i, d) in rules.iter().enumerate() {
             for &p in &d.premises {
                 depends[p].push(i);
             }
         }
-        let old_index: HashMap<_, _> = old
-            .facts
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (&f.triple, i))
-            .collect();
-        let mut mapping = vec![None; old.facts.len()];
-        let mut stable = vec![false; self.facts.len()];
+        // The old fact with the same triple, for each new assertion.
+        let mut priors = vec![None; self.rows.len()];
+        for (prior, fact) in old.facts().enumerate() {
+            if let [Some(s), Some(p), Some(o)] = fact.triple.map(|t| graph.terms.lookup(t))
+                && let Some(id) = fact_id(graph, &[s, p, o])
+            {
+                priors[id] = Some(prior);
+            }
+        }
+        let mut mapping = vec![None; old.rows.len()];
+        let mut stable = vec![false; self.rows.len()];
         let mut ready = VecDeque::new();
-        for (id, f) in self.facts.iter().enumerate() {
-            if let Some(&prior) = old_index.get(&f.triple) {
+        for (id, prior) in priors.into_iter().enumerate() {
+            if let Some(prior) = prior {
                 mapping[prior] = Some(id);
                 stable[id] = true;
                 ready.push_back(prior);
@@ -42,19 +45,11 @@ impl Arena {
                 let conclusion = if let Some(id) = mapping[d.conclusion] {
                     id
                 } else {
-                    let id = self.facts.len();
-                    let triple = old.facts[d.conclusion].triple.clone();
-                    graph.index.insert(
-                        triple.each_ref().map(|g| graph.terms.add(g.clone())),
-                        Support::Derived(id),
-                    );
-                    self.facts.push(Fact {
-                        triple,
-                        basis: Basis::Derived {
-                            rule,
-                            premises: premises.clone(),
-                        },
-                    });
+                    let id = self.rows.len();
+                    let triple = old.fact(d.conclusion).triple;
+                    let row = triple.map(|term| graph.term(term.clone()));
+                    graph.index.insert(row, Support::Fact(id as u32));
+                    self.derive(row, rule, &premises);
                     mapping[d.conclusion] = Some(id);
                     stable.push(true);
                     ready.push_back(d.conclusion);

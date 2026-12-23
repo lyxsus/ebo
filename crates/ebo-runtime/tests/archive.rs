@@ -116,7 +116,7 @@ fn reflected_answers_share_facts_and_link_each_to_its_statement() {
         g.dataset
             .default_graph()
             .triples()
-            .any(|t| t.object == want)
+            .any(|t| t.object == want.as_ref())
     };
     assert!(has("counted", "Count") && has("absent", "Unknown"));
     assert!(!has("empty", "Explanation") && !has("absent", "Witness"));
@@ -146,10 +146,10 @@ fn a_saved_derivation_keeps_every_quad_and_can_be_derived_again() {
     let conclusions = archive.dataset.graph(&archive.conclusions).unwrap();
     assert_eq!(conclusions.triples().len(), 1);
     let proofs = archive.dataset.graph(&archive.proofs).unwrap();
-    let reified = |t: &oxrdf::Triple| {
+    let reified = |t: oxrdf::TripleRef| {
         proofs
             .triples()
-            .any(|p| p.predicate == rdf::REIFIES && p.object == Term::from(t.clone()))
+            .any(|p| p.predicate == rdf::REIFIES && p.object == Term::from(t).as_ref())
     };
     let mut facts = source
         .dataset
@@ -208,7 +208,7 @@ fn a_saved_answer_keeps_named_graphs_quotes_blanks_and_inferred_facts() {
             .dataset
             .graphs()
             .filter(|(n, _)| **n != archive.conclusions && **n != archive.proofs)
-            .flat_map(|(n, g)| g.triples().map(|t| t.clone().in_graph(n.clone()))),
+            .flat_map(|(n, g)| g.triples().map(|t| t.into_owned().in_graph(n.clone()))),
     );
     assert!(kept.is_isomorphic_to(&original));
     let conclusions = archive.dataset.graph(&archive.conclusions).unwrap();
@@ -251,7 +251,7 @@ fn lineage_of(v: &Value) -> serde_json::Value {
         .unwrap()
         .derivations();
     let steps = derivations[0].steps();
-    let Basis::Asserted(a) = &steps[0].1.basis else {
+    let Basis::Asserted(a) = steps[0].1.basis() else {
         panic!()
     };
     assert!(logic::is_derived(a));

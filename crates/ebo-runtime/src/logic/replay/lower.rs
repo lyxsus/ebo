@@ -189,9 +189,9 @@ impl Builder {
             .triples()
             .map(|t| {
                 [
-                    oxrdf::Term::from(t.subject.clone()).into(),
-                    oxrdf::Term::from(t.predicate.clone()).into(),
-                    t.object.clone().into(),
+                    oxrdf::Term::from(t.subject).into(),
+                    oxrdf::Term::from(t.predicate).into(),
+                    t.object.into_owned().into(),
                 ]
                 .map(|g: Ground| self.id(&g))
             })

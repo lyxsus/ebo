@@ -2,13 +2,14 @@
 //! their dependents. Neither arena numbering nor the chosen display proof is
 //! part of the comparison.
 use super::{Result, Row, View, err};
-use crate::reason::Basis;
+use crate::{Ground, reason::Basis};
 use std::{
     cell::OnceCell,
     collections::{BTreeSet, HashMap, VecDeque},
     rc::{Rc, Weak},
 };
-type Rule<'a> = (&'static str, Vec<&'a Row>);
+type Key<'a> = [&'a Ground; 3];
+type Rule<'a> = (&'static str, Vec<Key<'a>>);
 
 struct Supports<'a> {
     origins: Option<&'a [std::rc::Rc<crate::algebra::Origin>]>,
@@ -48,17 +49,17 @@ impl SharedDelta {
 
 fn index<'a>(
     view: &'a View,
-    dependents: &mut HashMap<&'a Row, Vec<&'a Row>>,
-) -> HashMap<&'a Row, Supports<'a>> {
+    dependents: &mut HashMap<Key<'a>, Vec<Key<'a>>>,
+) -> HashMap<Key<'a>, Supports<'a>> {
     let mut facts: HashMap<_, _> = view
         .facts()
         .map(|f| {
-            let origins = match &f.basis {
+            let origins = match f.basis() {
                 Basis::Asserted(a) => Some(a.origins.as_slice()),
                 _ => None,
             };
             (
-                &f.triple,
+                f.triple,
                 Supports {
                     origins,
                     rules: BTreeSet::new(),
@@ -67,17 +68,17 @@ fn index<'a>(
         })
         .collect();
     for d in view.supports().unwrap() {
-        let head = &view.fact(d.conclusion).triple;
+        let head = view.fact(d.conclusion).triple;
         let body = d
             .premises
             .iter()
             .map(|&p| {
-                let p = &view.fact(p).triple;
+                let p = view.fact(p).triple;
                 dependents.entry(p).or_default().push(head);
                 p
             })
             .collect();
-        facts.get_mut(head).unwrap().rules.insert((d.rule, body));
+        facts.get_mut(&head).unwrap().rules.insert((d.rule, body));
     }
     facts
 }
@@ -108,9 +109,9 @@ impl Delta {
         let mut delta = Self::default();
         let mut changed = VecDeque::new();
         for (&key, prior) in &old {
-            match new.get(key) {
+            match new.get(&key) {
                 None => {
-                    delta.deleted.insert(key.clone());
+                    delta.deleted.insert(key.map(Ground::clone));
                 }
                 Some(next) if prior.origins != next.origins || prior.rules != next.rules => {
                     changed.push_back(key);
@@ -119,20 +120,20 @@ impl Delta {
             }
         }
         for &key in new.keys() {
-            if !old.contains_key(key) {
-                delta.inserted.insert(key.clone());
+            if !old.contains_key(&key) {
+                delta.inserted.insert(key.map(Ground::clone));
             }
         }
         while let Some(key) = changed.pop_front() {
-            if !delta.evidence.insert(key.clone()) {
+            if !delta.evidence.insert(key.map(Ground::clone)) {
                 continue;
             }
-            if let Some(edges) = dependents.get(key) {
+            if let Some(edges) = dependents.get(&key) {
                 changed.extend(
                     edges
                         .iter()
                         .copied()
-                        .filter(|k| old.contains_key(*k) && new.contains_key(*k)),
+                        .filter(|k| old.contains_key(k) && new.contains_key(k)),
                 );
             }
         }

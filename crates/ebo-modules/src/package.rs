@@ -42,9 +42,9 @@ impl Document {
             };
             if graph.origins(t).len() != 1
                 || triples
-                    .entry(t.subject.clone())
+                    .entry(t.subject.into_owned())
                     .or_default()
-                    .insert(key.into(), t.object.clone())
+                    .insert(key.into(), t.object.into_owned())
                     .is_some()
             {
                 return Err(format!("duplicate property {} on {}", key, t.subject));
