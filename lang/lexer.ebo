@@ -1,0 +1,156 @@
+# Source text to tokens, as ebo-syntax's lexer makes them. One regular
+# expression finds every token at once, so the scan itself runs natively.
+...std::prelude.
+...std::collections.
+...std::text.
+
+# Alternation is ordered, so an earlier rule wins. Each group is one rule.
+NAME = "[[\\p{Alphabetic}\\p{N}_]--[0-9]][\\p{Alphabetic}\\p{N}_]*".
+VALID = "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4}))*\"".
+TAG = "(?:@[A-Za-z]+(?:-[A-Za-z0-9]+)*(?:--(?:ltr|rtl))?)?".
+BROKEN = "\"(?:[^\"\\\\\\r\\n]|\\\\(?s:.)?)*\"?".
+QUOTED = join([VALID, TAG, "|", BROKEN], "").
+
+rule(parts) = join(["(", join(parts, ""), ")"], "").
+
+PATTERN = join(
+    [
+        rule(["[ \\r\\n\\t\\x0c]+"]),
+        rule(["#[^\\r\\n]*"]),
+        rule(["(?:base64|hex)(?:", QUOTED, ")"]),
+        rule([QUOTED]),
+        rule(["_:[\\p{Alphabetic}\\p{N}_]+"]),
+        rule(["\\?", NAME]),
+        rule(["\\$", NAME]),
+        rule(["(?:", NAME, ")?(?:::", NAME, ")+"]),
+        rule([NAME]),
+        rule(["[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"]),
+        rule(["<[A-Za-z][A-Za-z0-9+.\\-]*:[^\\x00-\\x20<>\"{}|^\\\\]*>"]),
+        rule(["<<\\(|\\)>>|<<|>>|::|\\^\\^|==|!=|<=|>=|<:|\\.\\.\\.|\\.\\.|=>|->"]),
+        rule(["(?s:.)"])
+    ],
+    "|"
+).
+
+validString(text) = matchesRegex(text, join(["^", VALID, "$"], "")).
+
+validLocalized(text) = matchesRegex(text, join(["^", VALID, TAG, "$"], "")).
+
+stringKind(text) = if {
+    !validLocalized(text) => "Invalid";
+    validString(text) => "StringLit";
+    else => "Localized"
+}.
+
+# A byte literal is a plain string after its prefix.
+byteKind(text) = if(
+    validString(replaceRegex(text, "^(?:base64|hex)", "")),
+    "ByteLiteral",
+    "Invalid"
+).
+
+word(text) = if {
+    text == "true" | text == "false" => "Bool";
+    text == "namespace" => "NamespaceKw";
+    text == "import" => "ImportKw";
+    text == "as" => "As";
+    text == "from" => "From";
+    text == "graph" => "GraphKw";
+    text == "pattern" => "PatternKw";
+    text == "in" => "In";
+    text == "implies" => "Implies";
+    else => "Name"
+}.
+
+punct(text) = if {
+    text == "<<(" => "QuoteOpen";
+    text == ")>>" => "QuoteClose";
+    text == "<<" => "ExpressionOpen";
+    text == ">>" => "ExpressionClose";
+    text == "::" => "Scope";
+    text == "^^" => "Datatype";
+    text == "==" | text == "!=" | text == "<=" | text == ">=" | text == "<:" => "Compare";
+    text == "..." => "Ellipsis";
+    text == ".." => "Range";
+    text == "=>" => "FatArrow";
+    text == "->" => "Arrow";
+    text == "(" => "LParen";
+    text == ")" => "RParen";
+    text == "{" => "LBrace";
+    text == "}" => "RBrace";
+    text == "[" => "LBracket";
+    text == "]" => "RBracket";
+    text == "," => "Comma";
+    text == ";" => "Semi";
+    text == ":" => "Colon";
+    text == "." => "Dot";
+    text == "=" => "Equal";
+    text == "<" | text == ">" => "Compare";
+    text == "!" => "Bang";
+    text == "+" => "Plus";
+    text == "-" => "Minus";
+    text == "*" => "Star";
+    text == "/" => "Slash";
+    text == "@" => "At";
+    text == "^" => "Caret";
+    text == "|" => "Pipe";
+    text == "&" => "Amp";
+    text == "?" => "Question";
+    else => "Invalid"
+}.
+
+kindOf(m) = {
+    g = m::groups.
+    t = m::text.
+    if {
+        g[0] != "" => "Space";
+        g[1] != "" => "Comment";
+        g[2] != "" => byteKind(t);
+        g[3] != "" => stringKind(t);
+        g[4] != "" => "Blank";
+        g[5] != "" => "Var";
+        g[6] != "" => "Capture";
+        g[7] != "" => "Path";
+        g[8] != "" => word(t);
+        g[9] != "" => "Number";
+        g[10] != "" => "Iri";
+        else => punct(t)
+    }
+}.
+
+token(kind, text, start, end) = (kind: kind, text: text, start: start, end: end).
+
+# `)>>` closes a quoted statement, except inside `<<` where it closes a
+# parenthesis first.
+step(state, t) = if {
+    t::kind == "QuoteClose" & count(state::open) > 0 & state::open[count(state::open) - 1] == "ExpressionOpen" => (
+        open: take(state::open, count(state::open) - 1),
+        out: concat(
+            state::out,
+            [
+                token("RParen", ")", t::start, t::start + 1),
+                token("ExpressionClose", ">>", t::start + 1, t::end)
+            ]
+        )
+    );
+    t::kind == "QuoteOpen" | t::kind == "ExpressionOpen" =>
+        (open: concat(state::open, [t::kind]), out: concat(state::out, [t]));
+    (t::kind == "QuoteClose" | t::kind == "ExpressionClose") & count(state::open) > 0 => (
+        open: take(state::open, count(state::open) - 1),
+        out: concat(state::out, [t])
+    );
+    else => (open: state::open, out: concat(state::out, [t]))
+}.
+
+balance(tokens) = {
+    at(state, i) = step(state, tokens[i]).
+    iterate((open: [], out: []), count(tokens), at)::out
+}.
+
+pub lex(source) = {
+    tokens = [
+        token(kindOf(m), m::text, m::start, m::end) for m in findRegex(source, PATTERN)
+    ].
+    quoted = count([1 for t in tokens if t::kind == "QuoteClose"]) > 0.
+    if(quoted, balance(tokens), tokens)
+}.

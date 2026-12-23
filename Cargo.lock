@@ -782,6 +782,7 @@ dependencies = [
  "oxrdf",
  "pdf-extract",
  "redb",
+ "rowan",
  "scraper",
  "semver",
  "serde",

@@ -53,3 +53,6 @@ required-features = ["decoder-profile"]
 name = "ebo_ffi"
 path = "src/ffi.rs"
 crate-type = ["cdylib", "rlib"]
+
+[dev-dependencies]
+rowan = "0.16"

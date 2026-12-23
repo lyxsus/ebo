@@ -1,0 +1,1085 @@
+# The parser of ebo-syntax. It builds the same tree from the same tokens and
+# reports the same first failure in each statement.
+#
+# A tree node is (node: kind, at: 0, kids: [..]). A token is (node: "", at: i,
+# kids: []) with i the position among the significant tokens. Spaces and
+# comments are left out: each belongs to the innermost node around it, so the
+# token list restores them. The text inside << >> is the one exception, a leaf
+# (node: "QuotedText", at: from, kids: [to]) over all tokens.
+...std::prelude.
+...std::collections.
+...std::text.
+lexer = src::lexer.
+
+leaf(i) = (node: "", at: i, kids: []).
+
+node(kind, kids) = (node: kind, at: 0, kids: kids).
+
+# The state: where we are, what the current node holds, whether the statement
+# still stands, what went wrong and how deep we are.
+state(c, at, out, ok, diags, depth, patterns) = (
+    c: c,
+    at: at,
+    out: out,
+    ok: ok,
+    diags: diags,
+    depth: depth,
+    patterns: patterns
+).
+
+moved(s, at, out) = state(s::c, at, out, s::ok, s::diags, s::depth, s::patterns).
+
+withOut(s, out) = moved(s, s::at, out).
+
+withOk(s, ok) = state(s::c, s::at, s::out, ok, s::diags, s::depth, s::patterns).
+
+withDepth(s, depth) = state(s::c, s::at, s::out, s::ok, s::diags, depth, s::patterns).
+
+withPatterns(s, n) = state(s::c, s::at, s::out, s::ok, s::diags, s::depth, n).
+
+# The context holds the tokens. `c::sig` has the significant ones and ends
+# with Eof. `c::raw` maps each to its position among all tokens.
+kindAt(s, i) = if(i < count(s::c::sig), s::c::sig[i]::kind, "Eof").
+
+nth(s, n) = kindAt(s, s::at + n).
+
+kind(s) = nth(s, 0).
+
+at(s, k) = kind(s) == k.
+
+textAt(s, i) = if(i < count(s::c::sig), s::c::sig[i]::text, "").
+
+text(s) = textAt(s, s::at).
+
+then(s, f) = if(s::ok, f(s), s).
+
+steps(s, fs) = {
+    one(x, i) = then(x, fs[i]).
+    iterate(s, count(fs), one)
+}.
+
+report(s, message) = state(
+    s::c,
+    s::at,
+    s::out,
+    s::ok,
+    concat(s::diags, [(code: "S001", token: s::at, message: message)]),
+    s::depth,
+    s::patterns
+).
+
+fail(s, message) = withOk(report(s, message), false).
+
+bump(s) = moved(s, s::at + 1, concat(s::out, [leaf(s::at)])).
+
+eat(s, k) = if(at(s, k), bump(s), s).
+
+expected(k) = if {
+    k == "Dot" => "'.'";
+    k == "RBrace" => "'}'";
+    k == "LBrace" => "'{'";
+    k == "RParen" => "')'";
+    k == "LParen" => "'('";
+    k == "RBracket" => "']'";
+    k == "Colon" => "':'";
+    k == "Equal" => "'='";
+    k == "QuoteClose" => "')>>'";
+    k == "Iri" => "an absolute IRI";
+    k == "Name" => "a local name";
+    k == "StringLit" => "a quoted string";
+    k == "Number" => "a number";
+    k == "As" => "'as'";
+    k == "From" => "'from'";
+    else => "another token"
+}.
+
+expect(s, k) = if(
+    at(s, k),
+    bump(s),
+    fail(s, join(["expected ", expected(k)], ""))
+).
+
+want(k) = s => expect(s, k).
+
+# Run `f` one level deeper, unless the tree is already too deep.
+nested(s, f) = if {
+    s::depth >= 96 => fail(s, "syntax nesting limit exceeded");
+    else => {
+        inner = f(withDepth(s, s::depth + 1)).
+        withDepth(inner, s::depth)
+    }
+}.
+
+# Run `f` with an empty node and close it as `k`, failed or not.
+within(s, k, f) = {
+    inner = f(withOut(s, [])).
+    withOut(inner, concat(s::out, [node(k, inner::out)]))
+}.
+
+open(s, k, f) = within(s, k, x => nested(x, f)).
+
+commaRest(s, item) = if(s::ok & at(s, "Comma"), commaRest(item(bump(s)), item), s).
+
+commaList(s, end, item) = {
+    body = if(at(s, end), s, commaRest(item(s), item)).
+    then(body, want(end))
+}.
+
+# Names already bound in one list.
+bind(s, names, k, label) = if {
+    kind(s) != k => (
+        s: fail(
+            s,
+            if(
+                k == "Var",
+                "expected an output variable",
+                "expected a local name in a definition. Use == for a constraint."
+            )
+        ),
+        names: names
+    );
+    text(s) in names => (
+        s: bump(report(s, join(["duplicate ", label, " ", text(s)], ""))),
+        names: names
+    );
+    else => (s: bump(s), names: concat(names, [text(s)]))
+}.
+
+# ---- Lookahead ----
+
+isOpen(k) = k in ["LBrace", "LParen", "LBracket"].
+
+isClose(k) = k in ["RBrace", "RParen", "RBracket"].
+
+definitionScan(s, i, depth) = {
+    k = kindAt(s, i).
+    if {
+        i >= count(s::c::sig) => false;
+        isOpen(k) => definitionScan(s, i + 1, depth + 1);
+        isClose(k) & depth == 0 => false;
+        isClose(k) => definitionScan(s, i + 1, depth - 1);
+        k == "Equal" & depth == 0 => true;
+        k == "Dot" & depth == 0 => false;
+        else => definitionScan(s, i + 1, depth)
+    }
+}.
+
+hasDefinitionHead(s) = at(s, "Name") & nth(s, 1) in ["LParen", "Colon", "Equal"] & definitionScan(s, s::at, 0).
+
+choiceScan(s, i, depth) = {
+    k = kindAt(s, i).
+    if {
+        k == "Eof" => false;
+        isOpen(k) => choiceScan(s, i + 1, depth + 1);
+        isClose(k) & depth == 0 => false;
+        isClose(k) => choiceScan(s, i + 1, depth - 1);
+        k == "FatArrow" & depth == 0 => true;
+        else => choiceScan(s, i + 1, depth)
+    }
+}.
+
+startsChoice(s) = at(s, "Name") & nth(s, 1) == "LBrace" & text(s) == "if" & choiceScan(s, s::at + 2, 0).
+
+shapeScan(s, i, depth) = {
+    k = kindAt(s, i).
+    if {
+        i >= count(s::c::sig) => true;
+        isOpen(k) => shapeScan(s, i + 1, depth + 1);
+        isClose(k) & depth == 0 => true;
+        isClose(k) => shapeScan(s, i + 1, depth - 1);
+        (k == "Dot" | k == "Equal") & depth == 0 => false;
+        k == "Semi" & depth == 0 => true;
+        else => shapeScan(s, i + 1, depth)
+    }
+}.
+
+isShape(s) = nth(s, 1) in ["Name", "Path", "Iri"] & nth(s, 2) == "Colon" & shapeScan(s, s::at + 1, 0).
+
+publicModifier(s) = at(s, "Name") & text(s) == "pub" & if {
+    nth(s, 1) == "Ellipsis" => true;
+    nth(s, 1) == "LBrace" => nth(s, 2) == "Name" & nth(s, 3) in ["Comma", "RBrace"];
+    nth(s, 1) == "Name" => nth(s, 2) in ["LParen", "Colon", "Equal", "Scope"];
+    else => false
+}.
+
+startsDeclaration(s) = at(s, "Ellipsis") | publicModifier(s) | (
+    at(s, "LBrace") & nth(s, 1) == "Name" & (nth(s, 2) == "Comma" | (nth(s, 2) == "RBrace" & nth(s, 3) == "Equal"))
+).
+
+startsFact(s, inPattern) = (
+    kind(s) in ["Name", "Path", "Iri", "Blank"] | (inPattern & kind(s) in ["Var", "Capture"])
+) & (
+    nth(s, 1) in ["Colon", "LBrace", "Name", "Path", "Iri"] | (inPattern & nth(s, 1) in ["Var", "Capture"])
+) & !startsChoice(s).
+
+# ---- RDF data ----
+
+reference(s, inPattern, blank) = open(
+    s,
+    "Reference",
+    x => if {
+        kind(x) in ["Name", "Iri", "Path"] | (blank & at(x, "Blank")) | (inPattern & kind(x) in ["Var", "Capture"]) =>
+            bump(x);
+        else => fail(x, "expected an RDF reference")
+    }
+).
+
+graphItems(s, allowSpread) = if {
+    !s::ok | kind(s) in ["RBrace", "Eof"] => s;
+    else => {
+        item = if(allowSpread & at(s, "Ellipsis"), spread(s), fact(s, false)).
+        graphItems(then(item, want("Dot")), allowSpread)
+    }
+}.
+
+graphBody(s, allowSpread) = open(
+    s,
+    "GraphBody",
+    x => then(graphItems(expect(x, "LBrace"), allowSpread), want("RBrace"))
+).
+
+classList(s, inPattern) = if(
+    s::ok & at(s, "Comma"),
+    classList(reference(bump(s), inPattern, false), inPattern),
+    s
+).
+
+factBody(s, inPattern) = if {
+    at(s, "Colon") => {
+        classes = then(reference(bump(s), inPattern, false), x => classList(x, inPattern)).
+        then(classes, x => if(at(x, "LBrace"), fields(x, inPattern, false), x))
+    };
+    at(s, "LBrace") => fields(s, inPattern, false);
+    else => then(
+        reference(s, inPattern, false),
+        x => if(
+            at(x, "LBrace"),
+            fail(
+                x,
+                "expected an object. Insert ':' before a class or put a blank object inside a field"
+            ),
+            object(x, inPattern, false, false)
+        )
+    )
+}.
+
+fact(s, inPattern) = open(
+    s,
+    "Fact",
+    x => then(reference(x, inPattern, true), y => factBody(y, inPattern))
+).
+
+factOrExpr(s, inPattern) = if(startsFact(s, inPattern), fact(s, inPattern), expr(s, 0)).
+
+objectRest(s, inPattern) = if(
+    s::ok & at(s, "Comma"),
+    objectRest(object(bump(s), inPattern, true, false), inPattern),
+    s
+).
+
+field(s, inPattern) = open(
+    s,
+    "Field",
+    x => then(
+        reference(x, inPattern, false),
+        y => then(object(y, inPattern, true, false), z => objectRest(z, inPattern))
+    )
+).
+
+fieldItems(s, inPattern) = {
+    x = field(s, inPattern).
+    if(x::ok & at(x, "Semi"), fieldItems(bump(x), inPattern), x)
+}.
+
+fields(s, inPattern, anonymous) = open(
+    s,
+    if(anonymous, "Anonymous", "Fields"),
+    start => {
+        x = bump(start).
+        if(
+            anonymous & at(x, "RBrace"),
+            bump(x),
+            then(
+                fieldItems(x, inPattern),
+                y => if(
+                    at(y, "RBrace"),
+                    bump(y),
+                    fail(y, "expected ',' between values, ';' between properties or '}'")
+                )
+            )
+        )
+    }
+).
+
+object(s, inPattern, anonymous, quoted) = if {
+    at(s, "LBrace") & anonymous => fields(s, inPattern, true);
+    at(s, "LBracket") & !quoted => open(
+        s,
+        "Collection",
+        x => commaList(bump(x), "RBracket", y => object(y, inPattern, true, false))
+    );
+    at(s, "QuoteOpen") => triple(s, inPattern);
+    kind(s) in ["StringLit", "Localized", "Number", "Bool", "Plus", "Minus"] => literal(s);
+    else => reference(s, inPattern, true)
+}.
+
+triple(s, inPattern) = open(
+    s,
+    "Triple",
+    x => steps(
+        bump(x),
+        [
+            y => reference(y, inPattern, true),
+            y => reference(y, inPattern, false),
+            y => object(y, inPattern, false, true),
+            want("QuoteClose")
+        ]
+    )
+).
+
+literal(s) = open(
+    s,
+    "Literal",
+    start => {
+        k = kind(start).
+        x = bump(start).
+        typed = if(
+            k == "StringLit" & at(x, "Datatype"),
+            reference(bump(x), false, false),
+            x
+        ).
+        then(typed, y => if(k == "Plus" | k == "Minus", expect(y, "Number"), y))
+    }
+).
+
+# ---- Expressions ----
+
+# Equal left and right binding powers associate to the right.
+binding(k) = if {
+    k == "Arrow" => [2, 2];
+    k == "Implies" => [3, 3];
+    k == "Pipe" => [4, 5];
+    k == "Amp" => [5, 6];
+    k == "Compare" | k == "In" => [6, 7];
+    k == "Range" => [7, 8];
+    k == "Plus" | k == "Minus" => [8, 9];
+    k == "Star" | k == "Slash" | k == "At" => [9, 10];
+    k == "Caret" => [11, 10];
+    else => []
+}.
+
+expr(s, min) = nested(s, x => pratt(x, min)).
+
+# Everything in `s::out` is the left operand. `previous` is the last power.
+operators(s, min, previous) = {
+    power = binding(kind(s)).
+    if {
+        !s::ok => s;
+        count(power) == 0 => s;
+        power[0] < min => s;
+        (power[0] == 6 | power[0] == 7) & previous == power[0] => fail(
+            s,
+            "comparisons and intervals cannot be chained. Group the operands explicitly"
+        );
+        else => {
+            right = expr(bump(s), power[1]).
+            joined = withOut(right, [node("Binary", right::out)]).
+            operators(joined, min, power[0])
+        }
+    }
+}.
+
+pratt(s, min) = if {
+    min == 0 & at(s, "Name") & nth(s, 1) == "FatArrow" =>
+        open(s, "Lambda", x => expr(bump(bump(x)), 0));
+    else => {
+        head = withOut(s, []).
+        first = if(
+            kind(head) in ["Bang", "Minus", "Plus"],
+            open(head, "Unary", x => expr(bump(x), 10)),
+            postfix(head)
+        ).
+        all = then(first, x => operators(x, min, 0)).
+        withOut(all, concat(s::out, all::out))
+    }
+}.
+
+attachedPath(s) = at(s, "Path") & matchesRegex(text(s), "^::").
+
+# Each suffix wraps everything read so far.
+wrap(s, k) = withOut(s, [node(k, s::out)]).
+
+suffixes(s) = if {
+    !s::ok => s;
+    at(s, "Scope") | attachedPath(s) => {
+        projection = at(s, "Scope") & nth(s, 1) == "LBrace".
+        x = if {
+            attachedPath(s) => bump(s);
+            projection => projectionFields(bump(s));
+            else => selector(bump(s))
+        }.
+        suffixes(wrap(x, if(projection, "Projection", "Select")))
+    };
+    else => {
+        optional = at(s, "Question") & nth(s, 1) == "LBracket".
+        if {
+            !optional & !(kind(s) in ["LParen", "LBracket"]) => s;
+            optional | at(s, "LBracket") => {
+                x = bump(if(optional, bump(s), s)).
+                y = if(
+                    at(x, "RBracket"),
+                    fail(x, "expected an index"),
+                    commaList(x, "RBracket", z => expr(z, 0))
+                ).
+                suffixes(wrap(y, "Index"))
+            };
+            else => suffixes(wrap(commaList(bump(s), "RParen", argument), "Call"))
+        }
+    }
+}.
+
+argument(s) = if {
+    at(s, "Ellipsis") => spread(s);
+    at(s, "Name") & nth(s, 1) == "Colon" =>
+        open(s, "NamedArgument", x => expr(bump(bump(x)), 0));
+    else => expr(s, 0)
+}.
+
+postfix(s) = {
+    head = atom(withOut(s, [])).
+    all = then(head, suffixes).
+    withOut(all, concat(s::out, all::out))
+}.
+
+single(s, k) = open(s, k, bump).
+
+atom(s) = {
+    k = kind(s).
+    if {
+        k == "Name" & nth(s, 1) == "LBrace" & text(s) == "shape" => structure(s, true);
+        k == "Name" & startsChoice(s) => choice(s);
+        (k == "Name" | k == "Path") & nth(s, 1) == "Scope" & nth(s, 2) != "LBrace" =>
+            open(s, "Lookup", x => selector(bump(bump(x))));
+        k == "Capture" & s::patterns == 0 => fail(s, "a $capture belongs inside a pattern");
+        k in ["Name", "Path", "Iri", "Blank", "Capture", "Var", "Scope"] =>
+            single(s, "Reference");
+        k == "ByteLiteral" => single(s, "Literal");
+        k in ["StringLit", "Localized", "Bool", "Number"] => literal(s);
+        k == "QuoteOpen" => triple(s, false);
+        k == "ExpressionOpen" => open(s, "Quotation", quotation);
+        k == "LParen" => product(s);
+        k == "LBracket" => open(s, "List", listBody);
+        k == "LBrace" => if(isShape(s), structure(s, false), block(s));
+        k == "GraphKw" => open(s, "Graph", x => graphBody(bump(x), true));
+        k == "ImportKw" => open(
+            s,
+            "Import",
+            x => steps(
+                bump(x),
+                [
+                    want("LParen"),
+                    y => expr(y, 0),
+                    want("RParen")
+                ]
+            )
+        );
+        k == "PatternKw" => {
+            x = open(withPatterns(s, s::patterns + 1), "Pattern", patternBody).
+            withPatterns(x, s::patterns)
+        };
+        k == "Invalid" => fail(s, "invalid character or malformed string");
+        else => fail(s, "expected an expression")
+    }
+}.
+
+# Check the quoted expression, but keep its text and not its tree.
+quotation(start) = {
+    s = bump(start).
+    first = s::c::raw[s::at - 1] + 1.
+    inner = expr(withPatterns(withOut(s, []), 0), 0).
+    to = s::c::raw[inner::at].
+    quoted = (node: "QuotedText", at: first, kids: [to]).
+    after = withPatterns(withOut(inner, concat(s::out, [quoted])), s::patterns).
+    then(after, want("ExpressionClose"))
+}.
+
+startsWord(s, w) = s::at < count(s::c::sig) & text(s) == w.
+
+generators(s, names) = if {
+    !s::ok | !startsWord(s, "for") => s;
+    else => {
+        inner = open(
+            s,
+            "Generator",
+            x => {
+                bound = bind(bump(x), names, "Name", "generator").
+                then(then(bound::s, want("In")), y => expr(y, 0))
+            }
+        ).
+        generators(inner, concat(names, [textAt(s, s::at + 1)]))
+    }
+}.
+
+moreItems(s) = if(s::ok & at(s, "Comma"), moreItems(expr(bump(s), 0)), s).
+
+listBody(start) = {
+    s = bump(start).
+    if(
+        at(s, "RBracket"),
+        bump(s),
+        {
+            first = expr(s, 0).
+            body = then(
+                first,
+                x => if(
+                    startsWord(x, "for"),
+                    {
+                        made = generators(x, []).
+                        then(
+                            made,
+                            y => if(
+                                startsWord(y, "if"),
+                                open(y, "Guard", z => expr(bump(z), 0)),
+                                y
+                            )
+                        )
+                    },
+                    moreItems(x)
+                )
+            ).
+            then(body, want("RBracket"))
+        }
+    )
+}.
+
+# `if { test => value; else => value }`. Each later arm is the third child of
+# the one before it.
+choice(s) = within(
+    s,
+    "Choice",
+    start => {
+        x = choiceArms(bump(bump(start)), true, 1).
+        then(x, y => expect(eat(y, "Semi"), "RBrace"))
+    }
+).
+
+# Read arms into one node and return with any further arms nested inside it.
+choiceArms(s, first, depth) = if {
+    at(s, "Name") & nth(s, 1) == "FatArrow" & text(s) == "else" => if(
+        first,
+        fail(s, "expected a condition before else"),
+        expr(bump(bump(s)), 0)
+    );
+    !first & at(s, "RBrace") => fail(s, "expected a final arm, else => value");
+    !first & depth == 64 => fail(s, "a choice accepts at most 64 conditions");
+    !first => within(s, "Choice", x => oneArm(x, depth + 1));
+    else => oneArm(s, depth)
+}.
+
+oneArm(s, depth) = {
+    test = expr(s, 1).
+    arrow = then(
+        test,
+        x => if(at(x, "FatArrow"), bump(x), fail(x, "expected '=>' after a condition"))
+    ).
+    value = then(arrow, x => expr(x, 0)).
+    semi = then(
+        value,
+        x => if(
+            at(x, "Semi"),
+            bump(x),
+            fail(x, "expected ';' and a final arm, else => value")
+        )
+    ).
+    then(semi, x => choiceArms(x, false, depth))
+}.
+
+shapeFields(s, named) = {
+    x = open(
+        s,
+        "ShapeField",
+        start => steps(
+            start,
+            [
+                y => reference(y, false, false),
+                want("Colon"),
+                postfix,
+                y => if(kind(y) in ["Question", "Star", "Plus"], bump(y), y),
+                y => if(named & at(y, "Equal"), expr(bump(y), 0), y)
+            ]
+        )
+    ).
+    if(x::ok & at(x, "Semi"), shapeFields(bump(x), named), x)
+}.
+
+structure(s, named) = open(
+    s,
+    if(named, "Shape", "Structure"),
+    start => {
+        a = if(named & !at(start, "LBrace"), bump(start), start).
+        then(shapeFields(bump(a), named), want("RBrace"))
+    }
+).
+
+patternBody(start) = {
+    a = expect(bump(start), "LParen").
+    b = then(a, x => outputs(x)).
+    c = then(b, want("LBrace")).
+    d = then(c, clauses).
+    then(d, want("RBrace"))
+}.
+
+output(s, names) = {
+    x = open(
+        s,
+        "Output",
+        y => {
+            bound = bind(y, names, "Var", "output").
+            then(bound::s, annotation)
+        }
+    ).
+    seen = if(at(s, "Var"), concat(names, [text(s)]), names).
+    if(x::ok & at(x, "Comma"), output(bump(x), seen), x)
+}.
+
+outputs(s) = {
+    body = if(at(s, "RParen"), s, output(s, [])).
+    then(body, want("RParen"))
+}.
+
+clauses(s) = if {
+    !s::ok | kind(s) in ["RBrace", "Eof"] => s;
+    else => clauses(then(factOrExpr(s, true), want("Dot")))
+}.
+
+# ---- Declarations ----
+
+vocabularyBody(start) = {
+    legacy = at(start, "NamespaceKw").
+    a = eat(eat(start, "NamespaceKw"), "Name").
+    if(
+        legacy,
+        expect(a, "StringLit"),
+        steps(a, [want("Scope"), want("Equal"), want("Iri")])
+    )
+}.
+
+vocabulary(s) = open(s, "Namespace", vocabularyBody).
+
+nameRest(s) = if(s::ok & at(s, "Comma"), nameRest(expect(bump(s), "Name")), s).
+
+importBody(start) = {
+    s = bump(start).
+    if(
+        at(s, "LBrace"),
+        steps(
+            bump(s),
+            [
+                want("Name"),
+                nameRest,
+                want("RBrace"),
+                want("From"),
+                want("StringLit")
+            ]
+        ),
+        steps(s, [want("StringLit"), want("As"), want("Name")])
+    )
+}.
+
+importStatement(s) = open(s, "Import", importBody).
+
+annotation(s) = if(at(s, "Colon"), open(s, "Annotation", x => expr(bump(x), 0)), s).
+
+parameter(s, names) = {
+    x = open(
+        s,
+        "Parameter",
+        y => {
+            bound = bind(y, names, "Name", "parameter").
+            then(bound::s, annotation)
+        }
+    ).
+    seen = if(at(s, "Name"), concat(names, [text(s)]), names).
+    (s: x, names: seen)
+}.
+
+parameterRest(p) = if(
+    p::s::ok & at(p::s, "Comma"),
+    parameterRest(parameter(bump(p::s), p::names)),
+    p
+).
+
+parameters(s, names) = if {
+    !s::ok | !at(s, "LParen") => s;
+    else => {
+        x = open(
+            s,
+            "Parameters",
+            start => {
+                a = bump(start).
+                if(
+                    at(a, "RParen"),
+                    bump(a),
+                    then(parameterRest(parameter(a, names))::s, want("RParen"))
+                )
+            }
+        ).
+        parameters(x, boundNames(x, names))
+    }
+}.
+
+# The names that the last parameter list added.
+boundNames(s, names) = {
+    list = s::out[count(s::out) - 1]::kids.
+    added = [
+        textAt(s, k::kids[0]::at) for k in list if k::node == "Parameter" & count(k::kids) > 0
+    ].
+    concat(names, added)
+}.
+
+definition(s) = open(
+    s,
+    "Definition",
+    start => steps(
+        start,
+        [
+            want("Name"),
+            x => parameters(x, []),
+            annotation,
+            want("Equal"),
+            x => expr(x, 0)
+        ]
+    )
+).
+
+projectionItem(s, labels) = open(
+    s,
+    "ProjectionItem",
+    start => {
+        bound = bind(start, labels, "Name", "selector").
+        renamed = then(
+            bound::s,
+            x => if(
+                at(x, "Colon"),
+                {
+                    y = bump(x).
+                    if(
+                        kind(y) in ["Name", "Path"],
+                        bump(y),
+                        fail(y, "expected a relative projection path")
+                    )
+                },
+                x
+            )
+        ).
+        then(
+            renamed,
+            x => if(
+                at(x, "Scope"),
+                open(bump(x), "ProjectionFields", projectionFields),
+                x
+            )
+        )
+    }
+).
+
+projectionRest(s, labels) = {
+    x = projectionItem(s, labels).
+    seen = if(at(s, "Name"), concat(labels, [text(s)]), labels).
+    if(x::ok & at(x, "Comma"), projectionRest(bump(x), seen), x)
+}.
+
+projectionFields(s) = then(
+    then(expect(s, "LBrace"), x => projectionRest(x, [])),
+    want("RBrace")
+).
+
+labelRest(s, labels) = {
+    bound = bind(s, labels, "Name", "selector").
+    x = bound::s.
+    if(x::ok & at(x, "Comma"), labelRest(bump(x), bound::names), x)
+}.
+
+labelList(s) = then(then(expect(s, "LBrace"), x => labelRest(x, [])), want("RBrace")).
+
+selector(s) = if {
+    at(s, "StringLit") => open(s, "Literal", want("StringLit"));
+    at(s, "Iri") => reference(s, false, false);
+    else => steps(s, [want("LParen"), x => expr(x, 0), want("RParen")])
+}.
+
+spread(s) = open(s, "Spread", x => expr(bump(x), 0)).
+
+# Skip to the first '}' and look at what follows it.
+closingBrace(s, i) = if {
+    i >= count(s::c::sig) => i;
+    kindAt(s, i) == "RBrace" => i;
+    else => closingBrace(s, i + 1)
+}.
+
+declaration(s) = {
+    public = publicModifier(s).
+    a = if(
+        public,
+        moved(s, s::at + 1, concat(s::out, [(node: "PubKw", at: s::at, kids: [])])),
+        s
+    ).
+    if {
+        at(a, "Ellipsis") => open(a, "Open", x => expr(bump(x), 0));
+        at(a, "LBrace") => {
+            after = closingBrace(a, a::at) + 1.
+            expose = public & after < count(a::c::sig) & kindAt(a, after) != "Equal".
+            open(
+                a,
+                if(expose, "Expose", "Destructure"),
+                x => {
+                    y = labelList(x).
+                    if(expose, y, steps(y, [want("Equal"), z => expr(z, 0)]))
+                }
+            )
+        };
+        at(a, "Name") & nth(a, 1) == "Scope" & nth(a, 2) == "Equal" => vocabulary(a);
+        else => definition(a)
+    }
+}.
+
+# Read a product's items. The flags say what kinds of item it has seen.
+productItems(s, seen, labels) = if {
+    !s::ok | at(s, "RParen") => (s: s, seen: seen);
+    else => {
+        item = if {
+            at(s, "Ellipsis") => (s: spread(s), kind: "spread", labels: labels);
+            at(s, "Name") & nth(s, 1) == "Colon" => (
+                s: open(
+                    s,
+                    "NamedArgument",
+                    start => {
+                        bound = bind(start, labels, "Name", "field").
+                        then(then(bound::s, want("Colon")), x => expr(x, 0))
+                    }
+                ),
+                kind: "named",
+                labels: concat(labels, [text(s)])
+            );
+            else => (s: expr(s, 0), kind: "positional", labels: labels)
+        }.
+        x = item::s.
+        now = concat(seen, [item::kind]).
+        if {
+            !x::ok => (s: x, seen: now);
+            "named" in now & "positional" in now =>
+                (s: fail(x, "cannot mix named and positional fields in one product"), seen: now);
+            at(x, "Comma") => productItems(bump(x), concat(now, ["comma"]), item::labels);
+            else => (s: x, seen: now)
+        }
+    }
+}.
+
+product(s) = {
+    start = bump(withOut(s, [])).
+    items = productItems(start, [], []).
+    closed = then(items::s, want("RParen")).
+    seen = items::seen.
+    k = if {
+        "named" in seen => "Record";
+        "positional" in seen & !("comma" in seen) & !("spread" in seen) => "Group";
+        else => "Tuple"
+    }.
+    withOut(
+        closed,
+        concat(s::out, if(closed::ok, [node(k, closed::out)], closed::out))
+    )
+}.
+
+blockStatement(s) = startsDeclaration(s) | hasDefinitionHead(s) | startsFact(s, false) | (kind(s) == "NamespaceKw") | (kind(s) == "Scope" & nth(s, 1) == "Equal") | (kind(s) == "ImportKw" & nth(s, 1) in ["LBrace", "StringLit"]) | (kind(s) == "GraphKw" & nth(s, 1) in ["Name", "Path", "Iri", "Blank"]) | (at(s, "Name") & nth(s, 1) == "Scope" & nth(s, 2) == "Equal").
+
+blockItems(s, public) = if {
+    !s::ok | kind(s) in ["RBrace", "Eof"] => s;
+    else => {
+        now = public | publicModifier(s).
+        if {
+            blockStatement(s) => blockItems(then(statement(s, "Program"), want("Dot")), now);
+            now => fail(s, "a public namespace cannot also return an expression");
+            else => {
+                x = open(s, "ResultExpr", y => expr(y, 0)).
+                then(
+                    x,
+                    y => if(
+                        at(y, "Dot"),
+                        fail(y, "remove the period after the block result"),
+                        y
+                    )
+                )
+            }
+        }
+    }
+}.
+
+block(s) = open(
+    s,
+    "Block",
+    x => then(blockItems(expect(x, "LBrace"), false), want("RBrace"))
+).
+
+namedGraph(s) = open(
+    s,
+    "NamedGraph",
+    x => then(reference(bump(x), false, true), y => graphBody(y, false))
+).
+
+targetShape(s) = open(
+    s,
+    "TargetShape",
+    start => then(
+        reference(bump(start), false, false),
+        x => if(
+            at(x, "Equal"),
+            expr(bump(x), 0),
+            structure(x, true)
+        )
+    )
+).
+
+statement(s, entry) = {
+    k = kind(s).
+    if {
+        entry == "Program" & k == "Name" & text(s) == "shape" & nth(s, 1) in ["Name", "Path", "Iri"] & nth(s, 2) in ["LBrace", "Equal"] =>
+            targetShape(s);
+        entry == "Program" & startsDeclaration(s) => declaration(s);
+        k == "NamespaceKw" | (k == "Scope" & nth(s, 1) == "Equal") => vocabulary(s);
+        k == "Name" & nth(s, 1) == "Scope" & nth(s, 2) == "Equal" => vocabulary(s);
+        k == "GraphKw" & nth(s, 1) in ["Name", "Iri", "Path", "Blank"] => namedGraph(s);
+        entry == "Dataset" => fact(s, false);
+        k == "ImportKw" & nth(s, 1) in ["LBrace", "StringLit"] => importStatement(s);
+        hasDefinitionHead(s) => definition(s);
+        else => factOrExpr(s, false)
+    }
+}.
+
+# ---- A whole file ----
+
+# Keep the partial tree and resume on the next statement.
+skip(s) = if(kind(s) in ["Dot", "Eof"], s, skip(bump(s))).
+
+# Returns the top-level nodes and what failed.
+topStatement(s, entry) = {
+    start = withOut(s, []).
+    result = then(statement(start, entry), want("Dot")).
+    if(
+        result::ok,
+        withOut(result, concat(s::out, result::out)),
+        {
+            rest = eat(skip(result), "Dot").
+            recovered = withOk(rest, true).
+            withOut(recovered, concat(s::out, [node("Error", recovered::out)]))
+        }
+    )
+}.
+
+# One statement for each step, so a long file does not grow the stack.
+file(s, entry) = {
+    one(x, i) = if(at(x, "Eof"), x, topStatement(x, entry)).
+    iterate(s, count(s::c::sig), one)
+}.
+
+discard(s) = if(
+    at(s, "Eof"),
+    s,
+    withOut(s, concat(s::out, [node("Error", rest(withOut(s, []))::out)]))
+).
+
+rest(s) = if(at(s, "Eof"), s, rest(bump(s))).
+
+expression(s) = {
+    x = expr(s, 0).
+    checked = if(x::ok & !at(x, "Eof"), report(x, "expected end of expression"), x).
+    discard(withOk(checked, true))
+}.
+
+# ---- Names bound twice ----
+
+bindable = ["Namespace", "Definition", "Import", "Destructure"].
+
+# The names that one statement binds, each with the token that spells it.
+namesOf(c, item) = {
+    names = [k::at for k in item::kids if k::node == "" & c::sig[k::at]::kind == "Name"].
+    if {
+        count(names) == 0 => if(
+            item::node == "Namespace" & count(item::kids) > 0,
+            [(name: "::", token: firstToken(item), node: true)],
+            []
+        );
+        item::node == "Import" | item::node == "Destructure" =>
+            [(name: c::sig[i]::text, token: i, node: false) for i in names];
+        else => [(name: c::sig[names[0]]::text, token: names[0], node: false)]
+    }
+}.
+
+firstToken(n) = if(n::node == "", n::at, firstToken(n::kids[0])).
+
+checkScope(c, scope) = {
+    items = [k for k in scope::kids if k::node in bindable].
+    add(acc, i) = {
+        found = namesOf(c, items[i]).
+        each(a, j) = {
+            b = found[j].
+            if(
+                b::name in a::names,
+                (
+                    names: a::names,
+                    diags: concat(
+                        a::diags,
+                        [
+                            (
+                                code: "S002",
+                                token: b::token,
+                                message: join(["duplicate definition of ", b::name], "")
+                            )
+                        ]
+                    )
+                ),
+                (names: concat(a::names, [b::name]), diags: a::diags)
+            )
+        }.
+        iterate(acc, count(found), each)
+    }.
+    iterate((names: [], diags: []), count(items), add)::diags
+}.
+
+# Scopes in the order that a walk from the root meets them.
+checkTree(c, n) = {
+    here = if(n::node == "Root" | n::node == "Block", checkScope(c, n), []).
+    down(acc, i) = if(
+        n::kids[i]::node in ["", "QuotedText", "PubKw"],
+        acc,
+        concat(acc, checkTree(c, n::kids[i]))
+    ).
+    iterate(here, count(n::kids), down)
+}.
+
+pub parse(source, entry) = {
+    tokens = lexer::lex(source).
+    number(acc, i) = if(
+        tokens[i]::kind == "Space" | tokens[i]::kind == "Comment",
+        acc,
+        concat(acc, [i])
+    ).
+    body = iterate([], count(tokens), number).
+    raw = concat(body, [count(tokens)]).
+    sig = concat(
+        [tokens[i] for i in body],
+        [(kind: "Eof", text: "", start: 0, end: 0)]
+    ).
+    c = (sig: sig, raw: raw).
+    start = state(c, 0, [], true, [], 0, 0).
+    done = if(entry == "Expression", expression(start), file(start, entry)).
+    root = node("Root", done::out).
+    all = concat(done::diags, checkTree(c, root)).
+    order = sortOrder([d::token for d in all]).
+    (
+        root: root,
+        tokens: tokens,
+        raw: raw,
+        diagnostics: [all[i] for i in order]
+    )
+}.
