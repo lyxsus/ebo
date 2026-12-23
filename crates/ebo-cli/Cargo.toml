@@ -38,6 +38,7 @@ spargebra = { version = "0.4", features = ["sparql-12", "sep-0002", "sep-0006"] 
 sparesults = { version = "0.3", features = ["sparql-12"] }
 
 [dev-dependencies]
+rowan = "0.16"
 oxigraph = { version = "0.5", default-features = false, features = ["rdf-12"] }
 
 [[bin]]
@@ -55,6 +56,3 @@ required-features = ["decoder-profile"]
 name = "ebo_ffi"
 path = "src/ffi.rs"
 crate-type = ["cdylib", "rlib"]
-
-[dev-dependencies]
-rowan = "0.16"
