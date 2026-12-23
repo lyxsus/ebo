@@ -10,6 +10,13 @@ use ebo_modules::{Result, string};
 use ebo_syntax::{Diagnostic, Kind, Node};
 use std::{collections::HashMap, rc::Rc};
 
+pub(super) fn infix(node: &Node) -> ebo_syntax::Token {
+    node.children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| !matches!(t.kind(), Kind::Space | Kind::Comment))
+        .unwrap()
+}
+
 impl Engine<'_> {
     fn constant(&mut self, env: &Env, node: &Node) -> Result<crate::Ground> {
         if matches!(node.kind(), Kind::Literal | Kind::Triple) {
@@ -153,11 +160,10 @@ impl Engine<'_> {
                 self.math_op(env, node, op, &[v])
             }
             Kind::Binary => {
-                let op = node
-                    .children_with_tokens()
-                    .filter_map(|e| e.into_token())
-                    .find(|t| !matches!(t.kind(), Kind::Space | Kind::Comment))
-                    .unwrap();
+                let op = infix(node);
+                if let Some(value) = self.fuse(env, node, &op)? {
+                    return Ok(value);
+                }
                 if op.kind() == Kind::Arrow
                     || (matches!(op.kind(), Kind::Amp | Kind::Pipe)
                         && node
@@ -200,148 +206,7 @@ impl Engine<'_> {
                 } else {
                     self.eval(env, &rhs)?
                 };
-                if op.kind() == Kind::Amp
-                    && let (Value::Shape(a), Value::Shape(b)) = (&left, &right)
-                {
-                    return a
-                        .conjoin(b)
-                        .map(|s| Value::Shape(Rc::new(s)))
-                        .map_err(|msg| self.error(env, node, "G003", msg));
-                }
-                if op.kind() == Kind::At
-                    && (matches!(left, Value::Relationship(_) | Value::Pattern(_))
-                        || matches!(right, Value::Relationship(_) | Value::Pattern(_)))
-                {
-                    let a = self.relationship(env, node, left)?;
-                    let b = self.relationship(env, node, right)?;
-                    return a
-                        .then(&b)
-                        .map(Value::Relationship)
-                        .map_err(|e| self.error(env, node, "G002", e));
-                }
-                if op.kind() == Kind::At
-                    && let (Value::Tensor(a), Value::Tensor(b)) = (&left, &right)
-                {
-                    if a.algebra() != b.algebra() {
-                        return Err(self.error(
-                            env,
-                            node,
-                            "A001",
-                            "@ requires equal element algebras. Convert explicitly",
-                        ));
-                    }
-                    return a
-                        .contract(b, a.algebra(), crate::tensor::Permission::Exact)
-                        .map(|t| Value::Tensor(t.into()))
-                        .map_err(|e| self.fault(env, node, e));
-                }
-                if (matches!(
-                    op.kind(),
-                    Kind::In
-                        | Kind::Range
-                        | Kind::At
-                        | Kind::Implies
-                        | Kind::Star
-                        | Kind::Slash
-                        | Kind::Caret
-                        | Kind::Plus
-                ) || matches!(left, Value::Residual(_) | Value::Exact(_) | Value::Fixed(_))
-                    || matches!(
-                        right,
-                        Value::Residual(_) | Value::Exact(_) | Value::Fixed(_)
-                    )
-                    || (op.kind() == Kind::Minus
-                        && (matches!(left, Value::Dense(_) | Value::Labeled(_))
-                            || matches!(right, Value::Dense(_) | Value::Labeled(_))))
-                    || super::numeric::floating(&left)
-                    || super::numeric::floating(&right)
-                    || (matches!(left, Value::Integer(_)) && matches!(right, Value::Integer(_)))
-                    || (matches!(left, Value::Bool(_)) && gate)
-                    || (op.kind() == Kind::Compare && !matches!(op.text(), "==" | "!=")))
-                    && let Some(operation) = crate::exact::binary(op.text())
-                {
-                    return self.math_op(env, node, operation, &[left, right]);
-                }
-                let invalid = || {
-                    self.error(
-                        env,
-                        node,
-                        "P001",
-                        format!(
-                            "unsupported operation {} {} {}",
-                            left.kind(),
-                            op.text(),
-                            right.kind()
-                        ),
-                    )
-                };
-                if op.kind() == Kind::Compare && matches!(op.text(), "==" | "!=") {
-                    if matches!(left, Value::Function(..) | Value::Partial(_))
-                        && matches!(right, Value::Function(..) | Value::Partial(_))
-                    {
-                        return self.finite_equality(env, node, &left, &right, op.text() == "==");
-                    }
-                    let equal = match (&left, &right) {
-                        (Value::Graph(a), Value::Graph(b)) => super::ordered::graph_eq(a, b),
-                        (Value::Rows(a), Value::Rows(b)) => {
-                            a.columns == b.columns && a.keys.keys().eq(b.keys.keys())
-                        }
-                        _ => same(&left, &right),
-                    };
-                    return Ok(Value::Bool(equal == (op.text() == "==")));
-                }
-                let operator = match op.kind() {
-                    Kind::Amp => Operator::Join,
-                    Kind::Pipe => Operator::Union,
-                    Kind::Minus => Operator::Minus,
-                    _ => return Err(invalid()),
-                };
-                let err = |text| self.error(env, node, "P001", text);
-                match (&left, &right) {
-                    (
-                        Value::Type(_) | Value::Iri(_) | Value::Record(_),
-                        Value::Type(_) | Value::Iri(_) | Value::Record(_),
-                    ) if operator != Operator::Minus => {
-                        let a = self.as_type(env, node, left)?.into();
-                        let b = self.as_type(env, node, right)?.into();
-                        let ty = if operator == Operator::Union {
-                            crate::types::Type::Either(a, b)
-                        } else {
-                            crate::types::Type::Both(a, b)
-                        };
-                        ty.bounded()
-                            .map(Value::Type)
-                            .map_err(|f| self.fault(env, node, f))
-                    }
-                    (Value::Pattern(l), Value::Pattern(r)) => l
-                        .clone()
-                        .combine(operator, r.clone())
-                        .map(Value::Pattern)
-                        .map_err(err),
-                    (Value::Rows(l), Value::Rows(r)) => l
-                        .combine(operator, r)
-                        .map(|v| Value::Rows(Rc::new(v)))
-                        .map_err(err),
-                    (Value::Question(l), Value::Question(r)) => {
-                        l.combine(operator, r).map(Value::Question).map_err(err)
-                    }
-                    (Value::Question(l), Value::Graph(r)) => l
-                        .combine(operator, &Question::raw(r.clone()))
-                        .map(Value::Question)
-                        .map_err(err),
-                    (Value::Graph(l), Value::Question(r)) => Question::raw(l.clone())
-                        .combine(operator, r)
-                        .map(Value::Question)
-                        .map_err(err),
-                    (Value::Graph(l), Value::Graph(r)) if operator == Operator::Union => {
-                        l.union(r).map(|v| Value::Graph(Rc::new(v))).map_err(err)
-                    }
-                    (Value::Graph(l), Value::Graph(r)) if operator == Operator::Minus => l
-                        .difference(r)
-                        .map(|v| Value::Graph(Rc::new(v)))
-                        .map_err(err),
-                    _ => Err(invalid()),
-                }
+                self.combine(env, node, left, right)
             }
             _ => Err(self.error(
                 env,
@@ -349,6 +214,161 @@ impl Engine<'_> {
                 "R001",
                 format!("unsupported expression {:?}", node.kind()),
             )),
+        }
+    }
+
+    /// Apply an infix operator to two values. The gates that can skip the
+    /// right operand have already been decided.
+    pub(super) fn combine(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        left: Value,
+        right: Value,
+    ) -> Result<Value> {
+        let op = infix(node);
+        let gate = matches!(op.kind(), Kind::Amp | Kind::Pipe | Kind::Implies);
+        if op.kind() == Kind::Amp
+            && let (Value::Shape(a), Value::Shape(b)) = (&left, &right)
+        {
+            return a
+                .conjoin(b)
+                .map(|s| Value::Shape(Rc::new(s)))
+                .map_err(|msg| self.error(env, node, "G003", msg));
+        }
+        if op.kind() == Kind::At
+            && (matches!(left, Value::Relationship(_) | Value::Pattern(_))
+                || matches!(right, Value::Relationship(_) | Value::Pattern(_)))
+        {
+            let a = self.relationship(env, node, left)?;
+            let b = self.relationship(env, node, right)?;
+            return a
+                .then(&b)
+                .map(Value::Relationship)
+                .map_err(|e| self.error(env, node, "G002", e));
+        }
+        if op.kind() == Kind::At
+            && let (Value::Tensor(a), Value::Tensor(b)) = (&left, &right)
+        {
+            if a.algebra() != b.algebra() {
+                return Err(self.error(
+                    env,
+                    node,
+                    "A001",
+                    "@ requires equal element algebras. Convert explicitly",
+                ));
+            }
+            return a
+                .contract(b, a.algebra(), crate::tensor::Permission::Exact)
+                .map(|t| Value::Tensor(t.into()))
+                .map_err(|e| self.fault(env, node, e));
+        }
+        if (matches!(
+            op.kind(),
+            Kind::In
+                | Kind::Range
+                | Kind::At
+                | Kind::Implies
+                | Kind::Star
+                | Kind::Slash
+                | Kind::Caret
+                | Kind::Plus
+        ) || matches!(left, Value::Residual(_) | Value::Exact(_) | Value::Fixed(_))
+            || matches!(
+                right,
+                Value::Residual(_) | Value::Exact(_) | Value::Fixed(_)
+            )
+            || (op.kind() == Kind::Minus
+                && (matches!(left, Value::Dense(_) | Value::Labeled(_))
+                    || matches!(right, Value::Dense(_) | Value::Labeled(_))))
+            || super::numeric::floating(&left)
+            || super::numeric::floating(&right)
+            || (matches!(left, Value::Integer(_)) && matches!(right, Value::Integer(_)))
+            || (matches!(left, Value::Bool(_)) && gate)
+            || (op.kind() == Kind::Compare && !matches!(op.text(), "==" | "!=")))
+            && let Some(operation) = crate::exact::binary(op.text())
+        {
+            return self.math_op(env, node, operation, &[left, right]);
+        }
+        let invalid = || {
+            self.error(
+                env,
+                node,
+                "P001",
+                format!(
+                    "unsupported operation {} {} {}",
+                    left.kind(),
+                    op.text(),
+                    right.kind()
+                ),
+            )
+        };
+        if op.kind() == Kind::Compare && matches!(op.text(), "==" | "!=") {
+            if matches!(left, Value::Function(..) | Value::Partial(_))
+                && matches!(right, Value::Function(..) | Value::Partial(_))
+            {
+                return self.finite_equality(env, node, &left, &right, op.text() == "==");
+            }
+            let equal = match (&left, &right) {
+                (Value::Graph(a), Value::Graph(b)) => super::ordered::graph_eq(a, b),
+                (Value::Rows(a), Value::Rows(b)) => {
+                    a.columns == b.columns && a.keys.keys().eq(b.keys.keys())
+                }
+                _ => same(&left, &right),
+            };
+            return Ok(Value::Bool(equal == (op.text() == "==")));
+        }
+        let operator = match op.kind() {
+            Kind::Amp => Operator::Join,
+            Kind::Pipe => Operator::Union,
+            Kind::Minus => Operator::Minus,
+            _ => return Err(invalid()),
+        };
+        let err = |text| self.error(env, node, "P001", text);
+        match (&left, &right) {
+            (
+                Value::Type(_) | Value::Iri(_) | Value::Record(_),
+                Value::Type(_) | Value::Iri(_) | Value::Record(_),
+            ) if operator != Operator::Minus => {
+                let a = self.as_type(env, node, left)?.into();
+                let b = self.as_type(env, node, right)?.into();
+                let ty = if operator == Operator::Union {
+                    crate::types::Type::Either(a, b)
+                } else {
+                    crate::types::Type::Both(a, b)
+                };
+                ty.bounded()
+                    .map(Value::Type)
+                    .map_err(|f| self.fault(env, node, f))
+            }
+            (Value::Pattern(l), Value::Pattern(r)) => l
+                .clone()
+                .combine(operator, r.clone())
+                .map(Value::Pattern)
+                .map_err(err),
+            (Value::Rows(l), Value::Rows(r)) => l
+                .combine(operator, r)
+                .map(|v| Value::Rows(Rc::new(v)))
+                .map_err(err),
+            (Value::Question(l), Value::Question(r)) => {
+                l.combine(operator, r).map(Value::Question).map_err(err)
+            }
+            (Value::Question(l), Value::Graph(r)) => l
+                .combine(operator, &Question::raw(r.clone()))
+                .map(Value::Question)
+                .map_err(err),
+            (Value::Graph(l), Value::Question(r)) => Question::raw(l.clone())
+                .combine(operator, r)
+                .map(Value::Question)
+                .map_err(err),
+            (Value::Graph(l), Value::Graph(r)) if operator == Operator::Union => {
+                l.union(r).map(|v| Value::Graph(Rc::new(v))).map_err(err)
+            }
+            (Value::Graph(l), Value::Graph(r)) if operator == Operator::Minus => l
+                .difference(r)
+                .map(|v| Value::Graph(Rc::new(v)))
+                .map_err(err),
+            _ => Err(invalid()),
         }
     }
 

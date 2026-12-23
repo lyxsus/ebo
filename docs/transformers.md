@@ -256,6 +256,18 @@ target, then scratch size, allowing at least one row. Metal keeps a whole
 head per dispatch pair. These are local choices using shapes and the requested
 device. They do not estimate device latency or change accumulation order.
 
+Nested arithmetic such as `a * b + c` runs in one pass over blocks of 512
+elements, without an array for each step. `--plan` counts these passes as
+`array-steps`. Every step still rounds to its dtype and must stay finite.
+A failure reruns the separate steps, so the diagnostic is the same.
+`--no-fusion` always runs them separately. Keyed axes, automatic
+differentiation and calls inside a right operand keep separate steps.
+
+CPU products use vector instructions and several threads. Each output still
+adds its terms from left to right, without fused multiply-add, so the bits do
+not depend on the vector width or thread count. Set `RAYON_NUM_THREADS` to
+use fewer threads.
+
 ## Python reference runner
 
 The [Python tensor runner](../tensor_run.py) parses the same model source

@@ -48,6 +48,8 @@ whole = sum(toFloat32(numbers) * 2).
 
 With 100,000 numbers, the list took 0.46 seconds and the tensor 0.04. A Float32 total is rounded. Keep a list when you need exact integers.
 
+Write a longer formula as one expression. Ebo runs `a * b + c` in a single pass, without building an array for `a * b` first. With a million Float32 numbers in each array, that takes about 1 millisecond on the machine below. Multiplying two 1,024 × 1,024 matrices takes about 25. Both use all the processor’s cores and give the same digits on every machine.
+
 ## Ask a database for less
 
 `load` reads a whole file each time a program starts. For a larger graph, commit it once and ask for the part you need. These commands assume your data is in `facts.ebo` and a SPARQL question is in `question.rq`.

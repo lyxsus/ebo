@@ -2,6 +2,8 @@
 //! multiple output coordinates can depend on the same input coordinate.
 use super::{
     Value,
+    dense::{Matrix, product},
+    fuse,
     labeled::{self, Axes},
     tensor,
 };
@@ -9,7 +11,7 @@ use crate::{
     exact::Op,
     tensor::{Float, Precision},
 };
-use ebo_binary::{Scalar, Tensor, elements};
+use ebo_binary::{Tensor, elements};
 use std::rc::Rc;
 pub(super) type Result<T> = std::result::Result<T, String>;
 
@@ -103,20 +105,19 @@ impl Layout {
                 labeled::permutation(&src.axes[i], &to.axes[i])?
             });
         }
-        Ok((0..to.len())
-            .map(|mut index| {
-                let (mut stride, mut id) = (1, 0);
-                for i in (0..to.rank()).rev() {
-                    let k = index % to.shape[i];
-                    index /= to.shape[i];
-                    if src.shape[i] > 1 {
-                        id += stride * maps[i].as_ref().map_or(k, |ids| ids[k])
-                    }
-                    stride *= src.shape[i];
-                }
-                id
-            })
-            .collect())
+        let mut stride = src.len();
+        let mut ids = vec![0];
+        for (i, &d) in to.shape.iter().enumerate() {
+            let n = src.shape[i];
+            stride /= n.max(1);
+            let step = |k: usize| match &maps[i] {
+                _ if n <= 1 => 0,
+                Some(map) => map[k] * stride,
+                None => k * stride,
+            };
+            ids = expand(&ids, d, step);
+        }
+        Ok(ids)
     }
     pub fn transpose(&self, i: usize, j: usize) -> Result<(Self, Vec<usize>)> {
         if i >= self.rank() || j >= self.rank() {
@@ -130,18 +131,22 @@ impl Layout {
             strides[k - 1] = strides[k] * self.shape[k]
         }
         strides.swap(i, j);
-        let ids = (0..self.len())
-            .map(|mut index| {
-                let mut id = 0;
-                for k in (0..self.rank()).rev() {
-                    id += index % out.shape[k] * strides[k];
-                    index /= out.shape[k];
-                }
-                id
-            })
-            .collect();
+        let mut ids = vec![0; self.len().min(1)];
+        for (&d, &stride) in out.shape.iter().zip(&strides) {
+            ids = expand(&ids, d, |k| k * stride)
+        }
         Ok((out, ids))
     }
+}
+
+/// Append one row-major axis to a list of storage offsets.
+fn expand(ids: &[usize], n: usize, step: impl Fn(usize) -> usize) -> Vec<usize> {
+    let steps: Vec<_> = (0..n).map(step).collect();
+    let mut out = Vec::with_capacity(ids.len() * n);
+    for &id in ids {
+        out.extend(steps.iter().map(|s| id + s))
+    }
+    out
 }
 
 #[derive(Clone)]
@@ -182,9 +187,26 @@ impl Array {
             }
         };
         let layout = Layout::new(t.shape().to_vec(), axes, labeled::precision(t)?)?;
-        let data = (0..t.len())
-            .map(|i| labeled::read(t, i))
-            .collect::<Result<_>>()?;
+        let bytes = t.bytes();
+        let data: Vec<f64> = match layout.p {
+            Precision::Float32 => bytes
+                .as_slice()
+                .as_chunks()
+                .0
+                .iter()
+                .map(|b| f64::from(f32::from_le_bytes(*b)))
+                .collect(),
+            Precision::Float64 => bytes
+                .as_slice()
+                .as_chunks()
+                .0
+                .iter()
+                .map(|b| f64::from_le_bytes(*b))
+                .collect(),
+        };
+        if data.iter().any(|x| !x.is_finite()) {
+            return Err("expected finite floating elements".into());
+        }
         Self::new(layout, data)
     }
     pub fn value(&self) -> Result<Value> {
@@ -193,18 +215,13 @@ impl Array {
                 .map(Value::Float)
                 .map_err(|e| e.message);
         }
-        let dtype = match self.layout.p {
-            Precision::Float32 => "Float32",
-            Precision::Float64 => "Float64",
+        // Every element is finite and already rounded to this precision.
+        let (dtype, bytes) = match self.layout.p {
+            Precision::Float32 => ("Float32", encode(&self.data, |v| (v as f32).to_le_bytes())),
+            Precision::Float64 => ("Float64", encode(&self.data, f64::to_le_bytes)),
         };
-        let scalars = self
-            .data
-            .iter()
-            .copied()
-            .map(Scalar::Float)
-            .collect::<Vec<_>>();
         labeled::wrap(
-            Tensor::from_values(dtype.parse()?, self.layout.shape.clone(), &scalars)?,
+            Tensor::new(dtype.parse()?, self.layout.shape.clone(), bytes.into())?,
             self.layout.axes.clone(),
         )
     }
@@ -257,6 +274,14 @@ impl Array {
             .collect::<Result<_>>()?;
         Self::new(target, values)
     }
+}
+
+fn encode<const N: usize>(data: &[f64], f: impl Fn(f64) -> [u8; N]) -> Vec<u8> {
+    let mut bytes = vec![0; data.len() * N];
+    for (out, &v) in bytes.as_chunks_mut().0.iter_mut().zip(data) {
+        *out = f(v)
+    }
+    bytes
 }
 
 pub(super) fn precision(xs: &[Value]) -> Result<Precision> {
@@ -356,8 +381,15 @@ impl Product {
         })
     }
     pub fn apply(self, x: &Array, y: &Array) -> Result<Array> {
-        let a = x.gather(self.a, &self.left)?;
-        let b = y.gather(self.b, &self.right)?;
+        let pick = |v: &Array, to: Layout, ids: &[usize]| {
+            if v.layout == to {
+                Ok(v.clone())
+            } else {
+                v.gather(to, ids)
+            }
+        };
+        let a = pick(x, self.a, &self.left)?;
+        let b = pick(y, self.b, &self.right)?;
         multiply(&a, &b, self.output)
     }
 }
@@ -378,18 +410,45 @@ pub(super) fn multiply(a: &Array, b: &Array, out: Layout) -> Result<Array> {
         b.layout.shape[r - 1],
     );
     let mut data = vec![0.; out.len()];
-    if !data.is_empty() {
-        for (batch, rows) in data.chunks_exact_mut(m * n).enumerate() {
-            for i in 0..m {
-                for h in 0..k {
-                    let x = a.data[(batch * m + i) * k + h];
-                    for j in 0..n {
-                        let z = &mut rows[i * n + j];
-                        *z = out
-                            .p
-                            .round(*z + out.p.round(x * b.data[(batch * k + h) * n + j]));
-                    }
-                }
+    if data.is_empty() || k == 0 {
+        return Array::new(out, data);
+    }
+    // Rounding an FP32 product or sum through binary64 gives the FP32 result,
+    // so both precisions can run in their own width.
+    match out.p {
+        Precision::Float64 => {
+            for ((x, w), z) in a
+                .data
+                .chunks_exact(m * k)
+                .zip(b.data.chunks_exact(k * n))
+                .zip(data.chunks_exact_mut(m * n))
+            {
+                let cells = Matrix {
+                    cells: w,
+                    k,
+                    transposed: false,
+                };
+                product(x, cells, z)
+            }
+        }
+        Precision::Float32 => {
+            let narrow = |v: &[f64]| v.iter().map(|&x| x as f32).collect::<Vec<_>>();
+            let mut row_block = vec![0f32; m * n];
+            for ((x, w), z) in a
+                .data
+                .chunks_exact(m * k)
+                .zip(b.data.chunks_exact(k * n))
+                .zip(data.chunks_exact_mut(m * n))
+            {
+                let cells = Matrix {
+                    cells: &narrow(w),
+                    k,
+                    transposed: false,
+                };
+                product(&narrow(x), cells, &mut row_block);
+                z.iter_mut()
+                    .zip(&row_block)
+                    .for_each(|(z, &v)| *z = v.into())
             }
         }
     }
@@ -397,6 +456,17 @@ pub(super) fn multiply(a: &Array, b: &Array, out: Layout) -> Result<Array> {
 }
 
 pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {
+    if args
+        .iter()
+        .any(|v| matches!(v, Value::Dense(t) if t.dtype().bits() == 64))
+        && !args.iter().any(|v| matches!(v, Value::Labeled(_)))
+        && let Some(t) = fuse::single::<f64>(op, args)
+        && !t.shape().is_empty()
+        && t.shape().len() <= 64
+        && t.len() <= super::tensor_cells()
+    {
+        return Ok(Value::Dense(t));
+    }
     let p = precision(args)?;
     let x = Array::read(&args[0], p)?;
     let out = match (op, args) {

@@ -1,6 +1,13 @@
 //! Native dense operations. Inputs may have compact storage. Computation and
 //! intermediate tensors use FP32, independently of keyed relation algebras.
-use super::{Engine, Env, Value, binary::integer, calls::Args, weights::ModelCache};
+use super::{
+    Engine, Env, Value,
+    binary::integer,
+    calls::Args,
+    dense::{Matrix, product},
+    fuse,
+    weights::ModelCache,
+};
 use crate::{
     exact::Op,
     tensor::{Float, Precision},
@@ -104,7 +111,10 @@ impl Array {
         self.encode()
     }
     fn encode(self) -> Result<Value> {
-        let bytes: Vec<_> = self.data.into_iter().flat_map(f32::to_le_bytes).collect();
+        let mut bytes = vec![0; self.data.len() * 4];
+        for (out, v) in bytes.as_chunks_mut().0.iter_mut().zip(&self.data) {
+            *out = v.to_le_bytes()
+        }
         Tensor::new("Float32".parse()?, self.shape, bytes.into()).map(Value::Dense)
     }
     fn last(&self) -> Result<usize> {
@@ -253,18 +263,68 @@ fn matmul(a: &Array, b: &Array, metal: bool) -> Result<Array> {
             dense(left, right, z, *k, false)?;
             continue;
         }
-        for (coeffs, row) in left.chunks_exact(*k).zip(z.chunks_exact_mut(*n)) {
-            for (&c, weights) in coeffs.iter().zip(right.chunks_exact(*n)) {
-                for (slot, w) in row.iter_mut().zip(weights) {
-                    *slot += c * w
-                }
-            }
-        }
+        product(
+            left,
+            Matrix {
+                cells: right,
+                k: *k,
+                transposed: false,
+            },
+            z,
+        );
     }
     Ok(Array { shape, data })
 }
 
+/// x @ w on CPU for every row of x, reading stored FP32 or BF16 in place.
+/// None leaves other dtypes, and all shape errors, to the general product.
+fn stored(x: &Array, w: &Tensor, transposed: bool) -> Result<Option<Array>> {
+    let (&[rows, cols], Some((&last, batch))) = (w.shape(), x.shape.split_last()) else {
+        return Ok(None);
+    };
+    let (k, n) = if transposed {
+        (cols, rows)
+    } else {
+        (rows, cols)
+    };
+    if batch.is_empty() || last != k {
+        return Ok(None);
+    }
+    size(w.shape())?;
+    let shape = [batch, &[n]].concat();
+    let mut data = vec![0.; size(&shape)?];
+    let raw = w.bytes();
+    let raw = raw.as_slice();
+    match w.dtype().to_string().as_str() {
+        "Float32" => {
+            let cells = raw.as_chunks::<4>().0;
+            let w = Matrix {
+                cells,
+                k,
+                transposed,
+            };
+            product(&x.data, w, &mut data)
+        }
+        "BFloat16" => {
+            let cells = raw.as_chunks::<2>().0;
+            let w = Matrix {
+                cells,
+                k,
+                transposed,
+            };
+            product(&x.data, w, &mut data)
+        }
+        _ => return Ok(None),
+    }
+    Ok(Some(Array { shape, data }))
+}
+
 pub(super) fn arithmetic(op: &Op, args: &[Value], metal: bool) -> Result<Value> {
+    if *op != Op::Dot
+        && let Some(t) = fuse::single::<f32>(op, args)
+    {
+        return Ok(Value::Dense(t));
+    }
     if let [v] = args {
         let mut a = Array::read(v)?;
         match op {
@@ -278,6 +338,13 @@ pub(super) fn arithmetic(op: &Op, args: &[Value], metal: bool) -> Result<Value> 
         return Err("expected two dense operands".into());
     };
     let a = Array::input(x)?;
+    if *op == Op::Dot
+        && !metal
+        && let Value::Dense(w) = y
+        && let Some(z) = stored(&a, w, false)?
+    {
+        return z.output();
+    }
     let b = Array::input(y)?;
     if *op == Op::Dot {
         return matmul(&a, &b, metal)?.output();
@@ -377,10 +444,7 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
         ("matmul", [_, _]) => arithmetic(&Op::Dot, xs, metal),
         ("addmm", [bias, x, w]) => arithmetic(
             &Op::Add,
-            &[
-                matmul(&Array::read(x)?, &Array::read(w)?, metal)?.output()?,
-                bias.clone(),
-            ],
+            &[weighted(x, w, metal, None)?.output()?, bias.clone()],
             metal,
         ),
         ("layerNorm", [x, w, b, e]) => norm(
@@ -694,8 +758,8 @@ impl Engine<'_> {
     }
 }
 
-// x @ transpose(w, 0, 1) occurs in every Qwen projection. Decode a single
-// contiguous weight row at a time, retaining the same accumulation order.
+// x @ transpose(w, 0, 1) occurs in every Qwen projection. Read the stored
+// rows directly, retaining the same accumulation order.
 fn project(input: &Value, w: &Tensor, metal: bool, files: Option<&ModelCache>) -> Result<Value> {
     #[cfg(feature = "decoder-profile")]
     let _project = crate::decoder_profile::span("project", 0);
@@ -710,8 +774,9 @@ fn project(input: &Value, w: &Tensor, metal: bool, files: Option<&ModelCache>) -
         return Err("incompatible projection dimensions".into());
     }
     *shape.last_mut().unwrap() = *n;
-    let mut data = vec![0.; size(&shape)?];
+    size(&shape)?;
     if metal {
+        let mut data = vec![0.; size(&shape)?];
         if let Some(files) = files
             && files.project(w, &x.data, &mut data, true)?
         {
@@ -721,27 +786,9 @@ fn project(input: &Value, w: &Tensor, metal: bool, files: Option<&ModelCache>) -
         dense(&x.data, &weights.data, &mut data, *k, true)?;
         return Array { data, shape }.output();
     }
-    let bytes = w.bytes();
-    let mut scratch = vec![0f32; *k];
-    let width = w.dtype().bits() / 8;
-    for (col, raw) in bytes.as_slice().chunks_exact(width * k).enumerate() {
-        if width == 4 {
-            for (v, r) in scratch.iter_mut().zip(raw.chunks_exact(4)) {
-                *v = f32::from_le_bytes(r.try_into().unwrap())
-            }
-        } else {
-            for (v, r) in scratch.iter_mut().zip(raw.chunks_exact(2)) {
-                *v = f32::from_le_bytes([0, 0, r[0], r[1]])
-            }
-        }
-        for (row, z) in x.data.chunks_exact(*k).zip(data.chunks_exact_mut(*n)) {
-            z[col] = row
-                .iter()
-                .zip(&scratch)
-                .fold(0.0, |acc, (a, b)| acc + a * b)
-        }
-    }
-    Array { data, shape }.output()
+    stored(&x, w, true)?
+        .ok_or("incompatible projection dimensions")?
+        .output()
 }
 impl Engine<'_> {
     pub(super) fn project_transposed(
@@ -924,18 +971,20 @@ impl KvCache {
                 let dispatch = metal && count.saturating_mul(cols).saturating_mul(d) >= DISPATCH;
                 if dispatch {
                     dense(query, &k.data[base..end], &mut scores.data, d, true)?;
+                } else if !metal {
+                    let keys = Matrix {
+                        cells: &k.data[base..end],
+                        k: d,
+                        transposed: true,
+                    };
+                    product(query, keys, &mut scores.data);
                 }
                 for (i, row) in scores.data.chunks_mut(cols).enumerate() {
                     let visible = start + first + i + 1;
                     for (j, s) in row[..visible].iter_mut().enumerate() {
-                        if !dispatch {
+                        if metal && !dispatch {
                             let y = base + j * d;
-                            let (a, b) = (&query[i * d..(i + 1) * d], &k.data[y..y + d]);
-                            *s = if metal {
-                                lanes(a, b)
-                            } else {
-                                a.iter().zip(b).fold(0., |a, (b, c)| a + b * c)
-                            };
+                            *s = lanes(&query[i * d..(i + 1) * d], &k.data[y..y + d]);
                         }
                         *s *= scale;
                     }
@@ -944,6 +993,15 @@ impl KvCache {
                 scores.softmax()?;
                 if dispatch {
                     dense(&scores.data, &v.data[base..end], output, cols, false)?;
+                    continue;
+                }
+                if !metal {
+                    let values = Matrix {
+                        cells: &v.data[base..end],
+                        k: cols,
+                        transposed: false,
+                    };
+                    product(&scores.data, values, output);
                     continue;
                 }
                 for (result, row) in output.chunks_mut(d).zip(scores.data.chunks(cols)) {
@@ -1221,13 +1279,15 @@ fn int8_linear(mut x: Array, w: &Tensor, s: Array) -> Result<Value> {
     *x.shape.last_mut().unwrap() = out;
     let mut data = vec![0.; size(&x.shape)?];
     let bytes = w.bytes();
-    for (row, y) in x.data.chunks(k).zip(data.chunks_mut(out)) {
-        for ((z, col), scale) in y.iter_mut().zip(bytes.as_slice().chunks(k)).zip(&s.data) {
-            *z = row
-                .iter()
-                .zip(col)
-                .fold(0., |a, (v, b)| a + v * (*b as i8 as f32))
-                * scale;
+    let weights = Matrix {
+        cells: bytes.as_slice().as_chunks::<1>().0,
+        k,
+        transposed: true,
+    };
+    product(&x.data, weights, &mut data);
+    for y in data.chunks_exact_mut(out) {
+        for (z, scale) in y.iter_mut().zip(&s.data) {
+            *z *= scale
         }
     }
     Array {
@@ -1344,7 +1404,7 @@ impl Engine<'_> {
     pub fn set_fusion(&mut self, enabled: bool) {
         self.fusion = enabled
     }
-    fn record_plan(&mut self, name: &str) {
+    pub(super) fn record_plan(&mut self, name: &str) {
         *self.dense_plans.entry(name.into()).or_default() += 1;
     }
     pub fn dense_plans(&self) -> &std::collections::BTreeMap<String, usize> {
@@ -1378,6 +1438,11 @@ fn weighted(x: &Value, w: &Value, metal: bool, files: Option<&ModelCache>) -> Re
         if files.project(t, &x.data, &mut data, false)? {
             return Ok(Array { shape, data });
         }
+    }
+    if let (false, Value::Dense(t)) = (metal, w)
+        && let Some(z) = stored(&x, t, false)?
+    {
+        return Ok(z);
     }
     matmul(&x, &Array::read(w)?, metal)
 }
