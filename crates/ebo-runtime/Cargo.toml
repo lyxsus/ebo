@@ -33,6 +33,10 @@ csv = "1"
 regex = "1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+cranelift = "0.138"
+cranelift-jit = "0.138"
+cranelift-module = "0.138"
+cranelift-native = "0.138"
 stacker = "0.1"
 
 [target.'cfg(unix)'.dependencies]

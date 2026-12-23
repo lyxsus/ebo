@@ -613,7 +613,7 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "inspect vm",
-        "FILE FUNCTION JSON_ARRAY [--trace]",
+        "FILE FUNCTION JSON_ARRAY [--trace | --jit]",
         "Call a function on the virtual machine",
     ),
     cmd(
@@ -651,6 +651,11 @@ const COMMANDS: &[Command] = &[
         "device native",
         "FILE DEST [FUNCTION]",
         "Compile a scalar file or one numeric function to a native program",
+    ),
+    cmd(
+        "device jit",
+        "FILE FUNCTION [--check]",
+        "Answer rows of inputs from standard input with machine code",
     ),
     cmd(
         "device compare",

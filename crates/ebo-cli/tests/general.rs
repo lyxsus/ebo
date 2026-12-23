@@ -946,6 +946,63 @@ fn native_function_takes_inputs() {
     }
 }
 
+#[test]
+fn hot_functions_run_as_machine_code() {
+    use std::io::Write;
+    let receipt = run(
+        &[
+            "device",
+            "jit",
+            "examples/math/score.ebo",
+            "score",
+            "--check",
+        ],
+        true,
+    );
+    let receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+    assert_eq!(receipt["compared"]["rows"], 512);
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cube.ebo");
+    std::fs::write(
+        &file,
+        "{ Int } = std::prelude.\ncube(n: Int): Int = n * n * n.\ncubes(xs) = [cube(x) for x in xs].\n",
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .args(["device", "jit", file, "cube"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"3\n9223372036854775807\nx\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines = text.lines().collect::<Vec<_>>();
+    assert_eq!(
+        lines[..2],
+        [
+            "27",
+            "784637716923335095224261902710254454442933591094742482943"
+        ]
+    );
+    assert!(lines[2].starts_with("error n must be Int"));
+    let report = String::from_utf8(out.stderr).unwrap();
+    assert!(report.contains(r#""nativeRows":1"#) && report.contains(r#""vmRows":1"#));
+
+    let numbers = serde_json::json!([(0..40).collect::<Vec<_>>()]).to_string();
+    let hybrid = run(&["inspect", "vm", file, "cubes", &numbers, "--jit"], true);
+    assert!(hybrid.contains(r#""compiled":["cube(Int)"]"#) && hybrid.contains("59319"));
+}
+
 /// Publishing compares values and failures with the virtual machine, so each
 /// receipt here also states that both agree on every row.
 #[test]

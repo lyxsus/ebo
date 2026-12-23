@@ -8,22 +8,22 @@ use std::io::{BufRead, Write};
 use std::sync::OnceLock as Once;
 
 #[derive(Clone, Copy, Debug)]
-struct Fault(&'static str, &'static str, &'static str);
+struct Fault(usize, &'static str, &'static str);
 type R<T> = Result<T, Fault>;
 impl std::fmt::Display for Fault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} [{}] {}", self.0, self.1, self.2)
+        write!(f, "{} [{}] {}", SITES[self.0], self.1, self.2)
     }
 }
 
-fn finite(x: f64, site: &'static str) -> R<f64> {
+fn finite(x: f64, site: usize) -> R<f64> {
     if x.is_finite() {
         Ok(x)
     } else {
         Err(Fault(site, "A002", "floating operation produced a nonfinite value"))
     }
 }
-fn divide(a: f64, b: f64, site: &'static str) -> R<f64> {
+fn divide(a: f64, b: f64, site: usize) -> R<f64> {
     if b == 0.0 {
         return Err(Fault(site, "N003", "division by zero"));
     }
@@ -31,16 +31,16 @@ fn divide(a: f64, b: f64, site: &'static str) -> R<f64> {
 }
 // The evaluator calls the platform's function on a value the compiler cannot
 // see. Hide it here too, or a constant could be rounded at compile time.
-fn power(a: f64, b: f64, site: &'static str) -> R<f64> {
+fn power(a: f64, b: f64, site: usize) -> R<f64> {
     if b.fract() != 0.0 || b.abs() > 4096.0 {
         return Err(Fault(site, "N003", "unsupported floating or derivative operation"));
     }
     finite(black_box(a).powi(black_box(b as i32)), site)
 }
-fn exp(x: f64, site: &'static str) -> R<f64> {
+fn exp(x: f64, site: usize) -> R<f64> {
     finite(black_box(x).exp(), site)
 }
-fn log(x: f64, site: &'static str) -> R<f64> {
+fn log(x: f64, site: usize) -> R<f64> {
     if x > 0.0 {
         finite(black_box(x).ln(), site)
     } else {
@@ -53,7 +53,7 @@ fn larger(a: f64, b: f64) -> f64 {
 fn smaller(a: f64, b: f64) -> f64 {
     if a <= b { a } else { b }
 }
-fn whole(n: Option<i128>, site: &'static str) -> R<i128> {
+fn whole(n: Option<i128>, site: usize) -> R<i128> {
     n.ok_or(Fault(site, "C002", RANGE))
 }
 const RANGE: &str = "integer needs more than 128 bits. Use the virtual machine";

@@ -1,0 +1,237 @@
+//! Machine code against the virtual machine.
+use ebo_modules::{Program, Source};
+use ebo_runtime::program::{
+    Value,
+    native::{
+        self, Input, Type,
+        jit::{Compiled, Outcome},
+    },
+    vm::Prepared,
+};
+
+fn link(text: &str) -> Program {
+    Program::link(Source::new("main.ebo", text), |_, p| {
+        panic!("unexpected module {p}")
+    })
+    .unwrap()
+}
+
+/// SplitMix64.
+struct Random(u64);
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[(self.next() % items.len() as u64) as usize]
+    }
+
+    /// An expression of a type over inputs a, b: Float64, m, n: Int, p: Bool
+    /// and the block definitions x: Float64, k: Int and q: Bool.
+    fn expression(&mut self, ty: Type, depth: usize, names: bool) -> String {
+        use Type::{Bool, Float64, Int};
+        if depth == 0 {
+            return match (ty, names) {
+                (Float64, true) => self.pick(&["a", "b", "x", "Float64(m)", "Float64(0.1)"]),
+                (Float64, false) => self.pick(&["a", "b", "Float64(-0.0)", "Float64(3)"]),
+                (Int, true) => self.pick(&["m", "n", "k", "2", "-1"]),
+                (Int, false) => self.pick(&["m", "n", "7", "0"]),
+                (Bool, true) => self.pick(&["p", "q", "true"]),
+                (Bool, false) => self.pick(&["p", "false"]),
+            }
+            .into();
+        }
+        let d = depth - 1;
+        let mut of = |ty| self.expression(ty, d, names);
+        let (a, b, i, j, p, q) = (
+            of(Float64),
+            of(Float64),
+            of(Int),
+            of(Int),
+            of(Bool),
+            of(Bool),
+        );
+        let form = self.next() % 10;
+        let sign = self.pick(&["+", "-", "*", "/", "+", "*"]);
+        let whole = self.pick(&["+", "-", "*"]);
+        let test = self.pick(&["<", "<=", ">", ">=", "==", "!="]);
+        let gate = self.pick(&["&", "|", "implies"]);
+        match (ty, form) {
+            (Float64, 0) => format!("max({a}, {b})"),
+            (Float64, 1) => format!("min({a}, {i})"),
+            (Float64, 2) => format!("if({p}, {a}, {b})"),
+            (Float64, 3) => format!("exp({a})"),
+            (Float64, 4) => format!("log({a})"),
+            (Float64, 5) => format!("(({a}) ^ 3)"),
+            (Float64, 6) => format!("(-({a}) {sign} {i})"),
+            (Float64, 7) => format!("(0.3 {sign} ({a}))"),
+            (Float64, _) => format!("(({a}) {sign} ({b}))"),
+            (Int, 0) => format!("max({i}, {j})"),
+            (Int, 1) => format!("min({i}, {j})"),
+            (Int, 2 | 3) => format!("if({p}, {i}, {j})"),
+            (Int, 4) => format!("-({i})"),
+            (Int, 5) => format!("({i} * 1 + ({j})) ^ 2"),
+            (Int, _) => format!("(({i}) {whole} ({j}))"),
+            (Bool, 0) => format!("!({p})"),
+            (Bool, 1) => format!("signbit({a})"),
+            (Bool, 2) => format!("(({p}) == ({q}))"),
+            (Bool, 3 | 4) => format!("(({i}) {test} ({j}))"),
+            (Bool, 5 | 6) => format!("(({a}) {test} ({b}))"),
+            (Bool, 7) => format!("if({p}, {q}, {p})"),
+            (Bool, _) => format!("(({p}) {gate} ({q}))"),
+        }
+    }
+
+    fn input(&mut self, ty: Type) -> Input {
+        let bits = self.next();
+        let unit = (bits >> 11) as f64 / (1_u64 << 53) as f64;
+        let edges = [0.0, -0.0, 1.0, 1e300, 5e-324, -f64::MAX];
+        match (ty, bits % 8) {
+            (Type::Bool, n) => Input::Bool(n & 1 == 1),
+            (Type::Int, 0) => Input::Int(i64::MIN),
+            (Type::Int, 1) => Input::Int(self.next() as i64),
+            (Type::Int, _) => Input::Int((self.next() % 21) as i64 - 10),
+            (Type::Float64, 0..3) => Input::Float64(edges[(bits >> 3) as usize % edges.len()]),
+            (Type::Float64, _) => Input::Float64((unit - 0.5) * 8.0),
+        }
+    }
+}
+
+const INPUTS: [Type; 5] = [
+    Type::Float64,
+    Type::Float64,
+    Type::Int,
+    Type::Int,
+    Type::Bool,
+];
+
+#[test]
+fn generated_functions_agree() {
+    let mut random = Random(5);
+    let (mut values, mut errors, mut outgrown, mut refused) = (0, 0, 0, 0);
+    for round in 0..300 {
+        let ty = [Type::Float64, Type::Int, Type::Bool][round % 3];
+        let depth = 1 + round % 4;
+        let program = format!(
+            "...std::prelude.\n...std::math.
+f(a: Float64, b: Float64, m: Int, n: Int, p: Bool): {} = {{
+    x = {}.
+    k = if(q, m, {}).
+    q = {}.
+    {}
+}}.",
+            ty.name(),
+            random.expression(Type::Float64, depth.min(2), false),
+            random.expression(Type::Int, depth.min(2), false),
+            random.expression(Type::Bool, depth.min(2), false),
+            random.expression(ty, depth, true),
+        );
+        let linked = link(&program);
+        // Constant parts can be undefined, such as a power of zero over zero.
+        let Ok(f) = native::lower(&linked, "f") else {
+            refused += 1;
+            continue;
+        };
+        let mut code = Compiled::new(&f).unwrap();
+        let mut vm = Prepared::new(&linked);
+        for _ in 0..12 {
+            let row = INPUTS.map(|t| random.input(t));
+            let expected = native::reference(&mut vm, "f", &row);
+            match (code.call(&row).unwrap(), expected) {
+                (Outcome::Value(x), Ok(y)) if x.to_string() == y => values += 1,
+                (Outcome::Error(x), Err(y)) if x == y => errors += 1,
+                (Outcome::Outgrown, _) => outgrown += 1,
+                (x, y) => panic!("{x:?} is not {y:?} for {row:?} in\n{program}"),
+            }
+        }
+    }
+    println!("{values} values, {errors} errors, {outgrown} outgrown, {refused} refused");
+    assert!(values > 1500 && errors > 100 && outgrown > 20 && refused < 60);
+}
+
+#[test]
+fn hot_calls_switch_to_machine_code() {
+    let program = link(
+        "...std::prelude.
+square(x) = x * x.
+cube(n: Int): Int = n * n * n.
+half(n: Int): Rational = n / 2.
+inverse(x: Float64): Float64 = 1 / x.
+squares(xs) = [square(x) for x in xs].
+cubes(xs) = [cube(x) for x in xs].
+halves(xs) = [half(x) for x in xs].
+inverses(xs) = [inverse(x) for x in xs].
+",
+    );
+    let mut plain = Prepared::new(&program);
+    let mut fast = Prepared::new(&program);
+    fast.enable_jit();
+    let whole = (0..60).map(Value::Integer).collect::<Vec<_>>();
+    let mut large = whole.clone();
+    large.push(Value::Integer(i64::MAX));
+    let float = |x: f64| {
+        Value::Float(
+            ebo_runtime::tensor::Float::new(ebo_runtime::tensor::Precision::Float64, x).unwrap(),
+        )
+    };
+    let real = (0..60)
+        .map(|i| float(f64::from(i) + 0.5))
+        .collect::<Vec<_>>();
+    let mut zero = real.clone();
+    zero.push(float(0.0));
+    let mut both = |name: &str, xs: &[Value]| {
+        let run = |vm: &mut Prepared<'_>| {
+            let args = vec![Value::List(xs.iter().cloned().collect())];
+            match vm.call(name, args) {
+                Ok((Value::List(ys), _)) => Ok(ys
+                    .iter()
+                    .map(|y| format!("{:?}", y.kind()) + &text(y))
+                    .collect::<Vec<_>>()),
+                Ok(_) => panic!("expected a list"),
+                Err(e) => Err(e.to_string()),
+            }
+        };
+        let expected = run(&mut plain);
+        assert_eq!(run(&mut fast), expected, "{name}");
+        expected
+    };
+    both("squares", &whole).unwrap();
+    both("squares", &real).unwrap();
+    both("cubes", &large).unwrap();
+    both("halves", &whole).unwrap();
+    // The failure keeps the evaluator's full explanation.
+    assert!(
+        both("inverses", &zero)
+            .unwrap_err()
+            .contains("calling inverse")
+    );
+
+    let report = fast.jit_report().unwrap();
+    let compiled = report["compiled"].to_string();
+    assert!(report["nativeCalls"].as_u64().unwrap() > 150, "{report}");
+    assert_eq!(report["returnedToVm"], 2, "{report}");
+    assert!(
+        compiled.contains("square(Float64)\",\"square(Int)")
+            && compiled.contains("cube(Int)")
+            && compiled.contains("inverse(Float64)")
+    );
+    assert!(
+        report["refused"]["half(Int)"]
+            .as_str()
+            .unwrap()
+            .contains("exact fraction")
+    );
+}
+
+fn text(value: &Value) -> String {
+    match value {
+        Value::Float(x) => format!("{:?}", x.value()),
+        Value::Integer(n) => n.to_string(),
+        Value::Exact(a) => a.to_string(),
+        _ => panic!("expected a number"),
+    }
+}

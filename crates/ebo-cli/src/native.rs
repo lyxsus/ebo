@@ -1,8 +1,12 @@
 //! Generate native executables: a scalar program from independently verified
-//! registers, or one numeric function that takes its inputs when it runs.
+//! registers, or one numeric function that takes its inputs when it runs. The
+//! same functions also run as machine code in this process.
 use crate::app::Result;
 use ebo_runtime::program::{
-    native::{self, Function, Input, Type},
+    native::{
+        self, Function, Input, Type,
+        jit::{Compiled, Outcome},
+    },
     vm::Prepared,
 };
 use std::{
@@ -94,13 +98,35 @@ fn function(file: &str, dest: &str, name: &str) -> Result<bool> {
     let f = native::lower(&program, name).map_err(|e| e.to_string())?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let path = dir.path().join("function");
-    compile(&f.source, &path)?;
+    compile(&f.rust(), &path)?;
 
     let rows = samples(&f);
     let answers = answers(&path, &rows)?;
-    let mut vm = Prepared::new(&program);
+    let compared = compare(&program, name, &rows, &answers)?;
+    publish(&path, dest)?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "function": f.name,
+            "parameters": f.parameters.iter().map(|(n, t)| serde_json::json!({"name":n,"type":t.name()})).collect::<Vec<_>>(),
+            "result": f.result.name(),
+            "compared": compared,
+        })
+    );
+    Ok(true)
+}
+
+/// Every answer must match the virtual machine's, bit for bit, and so must
+/// every failure. Only a whole number too large for the backend is set apart.
+fn compare(
+    program: &ebo_modules::Program,
+    name: &str,
+    rows: &[Vec<Input>],
+    answers: &[std::result::Result<String, String>],
+) -> Result<serde_json::Value> {
+    let mut vm = Prepared::new(program);
     let (mut values, mut errors, mut outside) = (0, 0, 0);
-    for (row, actual) in rows.iter().zip(&answers) {
+    for (row, actual) in rows.iter().zip(answers) {
         let expected = native::reference(&mut vm, name, row);
         match (&expected, actual) {
             (_, Err(e)) if e.ends_with(native::RANGE) => outside += 1,
@@ -119,17 +145,95 @@ fn function(file: &str, dest: &str, name: &str) -> Result<bool> {
             }
         }
     }
-    publish(&path, dest)?;
-    println!(
+    Ok(
+        serde_json::json!({"rows":rows.len(),"sameValue":values,"sameError":errors,"outsideNativeIntegers":outside}),
+    )
+}
+
+/// Answer rows of inputs from standard input with machine code. Rows that it
+/// cannot answer, or a function that cannot be compiled, use the virtual
+/// machine, and the report on standard error says so.
+pub fn jit(args: Vec<String>) -> Result<bool> {
+    let (file, name, check) = match args.as_slice() {
+        [file, name] => (file, name, false),
+        [file, name, flag] if flag == "--check" => (file, name, true),
+        _ => return Err(crate::USAGE.into()),
+    };
+    let program = crate::app::link(file)?;
+    let f = native::lower(&program, name).map_err(|e| e.to_string())?;
+    let mut code = Compiled::new(&f);
+    if check {
+        let mut code = code?;
+        let rows = samples(&f);
+        let answers = rows
+            .iter()
+            .map(|row| {
+                Ok(match code.call(row)? {
+                    Outcome::Value(x) => Ok(x.to_string()),
+                    Outcome::Error(e) => Err(e),
+                    Outcome::Outgrown => Err(native::RANGE.into()),
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let compared = compare(&program, name, &rows, &answers)?;
+        println!(
+            "{}",
+            serde_json::json!({"function":f.name,"result":f.result.name(),"compared":compared})
+        );
+        return Ok(true);
+    }
+    let mut vm = Prepared::new(&program);
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let (mut fast, mut slow, mut good) = (0_u64, 0_u64, true);
+    for line in std::io::stdin().lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        let answer = read(&f, &line).and_then(|row| {
+            if let Ok(code) = &mut code {
+                match code.call(&row)? {
+                    Outcome::Outgrown => (),
+                    outcome => {
+                        fast += 1;
+                        return match outcome {
+                            Outcome::Value(x) => Ok(x.to_string()),
+                            Outcome::Error(e) => Err(e),
+                            Outcome::Outgrown => unreachable!(),
+                        };
+                    }
+                }
+            }
+            slow += 1;
+            native::reference(&mut vm, name, &row)
+        });
+        match answer {
+            Ok(x) => writeln!(out, "{x}"),
+            Err(e) => {
+                good = false;
+                writeln!(out, "error {e}")
+            }
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    eprintln!(
         "{}",
-        serde_json::json!({
-            "function": f.name,
-            "parameters": f.parameters.iter().map(|(n, t)| serde_json::json!({"name":n,"type":t.name()})).collect::<Vec<_>>(),
-            "result": f.result.name(),
-            "compared": {"rows":rows.len(),"sameValue":values,"sameError":errors,"outsideNativeIntegers":outside},
-        })
+        serde_json::json!({"function":f.name,"nativeRows":fast,"vmRows":slow,"refused":code.err()})
     );
-    Ok(true)
+    Ok(good)
+}
+
+fn read(f: &Function, line: &str) -> Result<Vec<Input>> {
+    let words = line.split_whitespace().collect::<Vec<_>>();
+    if words.len() != f.parameters.len() {
+        return Err(format!("{} takes {} inputs", f.name, f.parameters.len()));
+    }
+    f.parameters
+        .iter()
+        .zip(words)
+        .map(|((name, ty), word)| {
+            Input::parse(*ty, word)
+                .ok_or_else(|| format!("{name} must be {}, got {word}", ty.name()))
+        })
+        .collect()
 }
 
 /// Run every row in one process.

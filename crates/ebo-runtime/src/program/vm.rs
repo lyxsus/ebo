@@ -48,6 +48,9 @@ pub(super) struct Vm {
     events: Vec<serde_json::Value>,
     observer: Option<Observer>,
     trace: bool,
+    /// Machine code for hot numeric functions, when a caller asked for it.
+    #[cfg(not(target_family = "wasm"))]
+    jit: Option<super::native::jit::Cache>,
 }
 fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
     match node.kind() {
@@ -127,6 +130,41 @@ fn compile_branch(
     code[jump] = Code::Jump(code.len());
 }
 impl Engine<'_> {
+    /// Answer a call from machine code. The arguments already satisfy the
+    /// parameter types. `None` leaves the call to the ordinary path, which
+    /// also explains any failure.
+    pub(super) fn compiled(
+        &mut self,
+        env: &Env,
+        id: ebo_modules::BindingId,
+        params: &Node,
+    ) -> Option<Value> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let program = self.program;
+            let vm = self.vm.as_mut()?;
+            if vm.trace
+                || vm.observer.is_some()
+                || self.demand != Demand::Value
+                || self.differentiating
+                || self.symbolic
+                || self.tape.is_some()
+                || self.suspended != 0
+                || !self.inputs.is_empty()
+            {
+                return None;
+            }
+            let arguments = params
+                .children()
+                .filter_map(|p| env.locals.get(p.first_token()?.text()));
+            vm.jit.as_mut()?.call(program, id, arguments)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (env, id, params);
+            None
+        }
+    }
     pub(super) fn bytecode(&mut self, env: &Env, node: &Node) -> Result<Value> {
         let module = self.module_of(env.instance);
         let key = (module, node.text_range());
@@ -273,6 +311,17 @@ impl<'a> Prepared<'a> {
         self.dense_metal = true;
         Ok(())
     }
+    /// Run hot numeric functions as machine code from now on. Answers and
+    /// failures stay those of the virtual machine.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn enable_jit(&mut self) {
+        self.vm.jit.get_or_insert_default();
+    }
+    /// What was compiled, what was refused and why.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn jit_report(&self) -> Option<serde_json::Value> {
+        Some(self.vm.jit.as_ref()?.report(self.program))
+    }
     pub fn install_contract(&mut self, kernel: ContractKernel) {
         self.vm.kernel = Some(kernel);
     }
@@ -288,6 +337,8 @@ impl<'a> Prepared<'a> {
         engine.vm = Some(Vm {
             cache: std::mem::take(&mut self.vm.cache),
             kernel: self.vm.kernel.take(),
+            #[cfg(not(target_family = "wasm"))]
+            jit: self.vm.jit.take(),
             ..Vm::default()
         });
         let value = engine.skill_call(name, values);

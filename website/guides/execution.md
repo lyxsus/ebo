@@ -388,6 +388,19 @@ Parameters need a `Float64`, `Int` or `Bool` annotation, and the result has one 
 
 Before creating the file, the command runs 512 fixed rows through both the virtual machine and the native program. They cover edge values, the numbers written in the function and their neighbours. Every value must have the same bits and every failure the same place, code and message. The receipt counts both. This is a test, not a proof. The one permitted difference is an integer that needs more than 128 bits: the virtual machine continues exactly and the native program stops with C002. `exp` and `log` come from the platform's math library, so compile on the kind of machine that will run the program.
 
+### Run hot functions as machine code
+
+The same functions can run as machine code inside Ebo, without rustc.
+
+```sh
+printf '0.8 3 1 true\n0.2 40 0 false\n' | ebo device jit examples/math/score.ebo score
+ebo device jit examples/math/score.ebo score --check
+```
+
+The first command answers one row per line. The second compares the 512 fixed rows with the virtual machine. Whole numbers take 64 bits here. A row that needs more runs in the virtual machine, so its answer stays exact, and the report on standard error counts such rows.
+
+`ebo inspect vm FILE FUNCTION JSON_ARRAY --jit` lets the virtual machine choose. After 16 calls with the same argument types, a function is compiled for those types. That also covers parameters without an annotation. A function that cannot be compiled keeps running in the virtual machine, and the report gives the reason. When machine code meets a failure, the virtual machine repeats the call and explains it as usual.
+
 ## Reusing accelerator sessions
 
 Run `ebo device compute integration/general/dispatch.ebo totals - xla-cpu < integration/general/products.jsonl`. A dash accepts one argument array per line and flushes one response per call. The process retains the linked program, compiled blocks and selected Metal or XLA worker across calls. Replace the target with `metal`, `cuda` or `tpu` on a host with that backend. Ebo verifies every product and resets per-call counters. Device failure stops the stream. Input lines are limited to 1 MiB. EOF releases the session.

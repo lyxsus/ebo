@@ -1,9 +1,14 @@
-//! Lower one pure numeric function to Rust source that takes its inputs when
-//! it runs. The virtual machine stays the reference. A construct whose meaning
-//! could differ in machine code is refused here with a reason.
+//! Lower one pure numeric function to a small typed program that several
+//! machine backends share. The virtual machine stays the reference. A construct
+//! whose meaning could differ in machine code is refused here with a reason.
 //!
 //! Exact arithmetic on constants happens now, in the exact kernel. Values that
-//! depend on an input are Float64, Bool, or an integer kept in 128 bits.
+//! depend on an input are Float64, Bool or whole numbers. A whole number that
+//! outgrows the machine is a failure of the backend, never a wrong answer.
+#[cfg(not(target_family = "wasm"))]
+pub mod jit;
+mod rust;
+
 use super::{Value, expr::infix, tensor::cast, vm::Prepared};
 use crate::{
     exact::{Atom, Expr, Op, binary, parse_number},
@@ -11,10 +16,7 @@ use crate::{
 };
 use ebo_modules::{BindingId, KindOfBinding, ModuleId, Problem, Program, Target, standard::Native};
 use ebo_syntax::{Kind, Node};
-use std::{
-    collections::{BTreeMap, HashMap},
-    fmt::Write,
-};
+use std::collections::{BTreeMap, HashMap};
 
 type Result<T> = std::result::Result<T, Problem>;
 
@@ -47,13 +49,6 @@ impl Type {
             Self::Bool => "Bool",
         }
     }
-    fn rust(self) -> &'static str {
-        match self {
-            Self::Float64 => "f64",
-            Self::Int => "i128",
-            Self::Bool => "bool",
-        }
-    }
 }
 
 /// One argument of the compiled function.
@@ -64,6 +59,21 @@ pub enum Input {
     Bool(bool),
 }
 impl Input {
+    pub fn ty(self) -> Type {
+        match self {
+            Self::Float64(_) => Type::Float64,
+            Self::Int(_) => Type::Int,
+            Self::Bool(_) => Type::Bool,
+        }
+    }
+    /// Read a value the way the compiled program does.
+    pub fn parse(ty: Type, text: &str) -> Option<Self> {
+        Some(match ty {
+            Type::Float64 => Self::Float64(text.parse().ok().filter(|x: &f64| x.is_finite())?),
+            Type::Int => Self::Int(text.parse().ok()?),
+            Type::Bool => Self::Bool(text.parse().ok()?),
+        })
+    }
     fn value(self) -> std::result::Result<Value, String> {
         Ok(match self {
             Self::Float64(x) => {
@@ -85,14 +95,63 @@ impl std::fmt::Display for Input {
     }
 }
 
+/// An expression over machine values. Operands run from left to right.
+#[derive(Clone, Debug)]
+enum Ir {
+    Float(f64),
+    Int(i128),
+    Bool(bool),
+    Param(usize),
+    /// A block definition. Its body runs once, when something first reads it.
+    Local(usize),
+    /// A module definition that depends on no input. It also runs once.
+    Global(usize),
+    Call(usize, Vec<Ir>),
+    If(Box<[Ir; 3]>),
+    Unary(Unary, Box<Ir>, usize),
+    Binary(Op, Type, Box<[Ir; 2]>, usize),
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Unary {
+    Round,
+    Not,
+    Negative,
+    Sign,
+    Exp,
+    Log,
+    Minus,
+    Power(u32),
+}
+
+/// A function or module definition after lowering.
+struct Routine {
+    name: String,
+    parameters: Vec<Type>,
+    result: Type,
+    /// Each one reads only those before it.
+    locals: Vec<(Type, Ir)>,
+    body: Ir,
+}
+
+/// A lowered function with everything that it calls.
 pub struct Function {
     pub name: String,
     pub parameters: Vec<(String, Type)>,
     pub result: Type,
-    /// A complete Rust program.
-    pub source: String,
     /// Numbers written in the function. Its branches usually turn on them.
     pub constants: Vec<f64>,
+    /// Callees come first.
+    routines: Vec<Routine>,
+    globals: Vec<Routine>,
+    entry: usize,
+    /// Places in the source that a failure can name.
+    sites: Vec<String>,
+}
+impl Function {
+    /// A complete Rust program that reads the inputs when it runs.
+    pub fn rust(&self) -> String {
+        rust::emit(self)
+    }
 }
 
 /// What the virtual machine answers, as the compiled program prints it.
@@ -120,19 +179,17 @@ pub fn reference(
 enum Code {
     /// Known now. It keeps its exact value until an operation rounds it.
     Exact(Atom),
-    /// A Rust expression. It may leave the enclosing function with `?`.
-    Run(Type, String),
+    /// Computed when the program runs.
+    Run(Type, Ir),
     /// Arms of different kinds. Only an operation that converts its operands
     /// to Float64 can use one, because that converts whichever arm ran.
-    Either(String, Box<Code>, Box<Code>),
+    Either(Ir, Box<Code>, Box<Code>),
 }
 
 /// Names visible at one level: a function body or a block inside it.
 struct Frame {
     module: ModuleId,
     names: HashMap<String, Code>,
-    /// Block definitions, each after the ones it needs.
-    lets: Vec<String>,
     open: Vec<String>,
 }
 
@@ -145,18 +202,20 @@ enum Argument {
 struct Lowering<'a> {
     program: &'a Program,
     frames: Vec<Frame>,
-    functions: HashMap<(BindingId, Vec<Argument>), (Type, String)>,
+    functions: HashMap<(BindingId, Vec<Argument>), (Type, usize)>,
     globals: HashMap<BindingId, Code>,
     active: Vec<BindingId>,
-    items: String,
+    /// Block definitions of the routine being lowered.
+    locals: Vec<(Type, Ir)>,
+    routines: Vec<Routine>,
+    module_values: Vec<Routine>,
+    sites: Vec<String>,
     constants: Vec<f64>,
-    next: usize,
     nodes: usize,
     depth: usize,
 }
 
-const PRELUDE: &str = include_str!("native_prelude.rs");
-
+/// Lower a function of the entry module by name.
 pub fn lower(program: &Program, name: &str) -> Result<Function> {
     let entry = program.module(0);
     let fail = |node: &Node, message: String| program.error(0, node, "C001", message);
@@ -167,85 +226,71 @@ pub fn lower(program: &Program, name: &str) -> Result<Function> {
     if b.kind != KindOfBinding::Function {
         return Err(fail(&b.statement, format!("{name} is not a function")));
     }
+    lower_binding(program, id, None)
+}
+
+/// `types` gives the argument types of one call. Parameters without an
+/// annotation take them, and annotated ones have to agree.
+fn lower_binding(program: &Program, id: BindingId, types: Option<&[Type]>) -> Result<Function> {
+    let b = program.binding(id);
+    if program.module(b.owner).parent.is_some() {
+        return Err(program.error(
+            b.owner,
+            &b.statement,
+            "C001",
+            "cannot compile natively: a function defined inside a block",
+        ));
+    }
     let mut lowering = Lowering {
         program,
         frames: vec![],
         functions: HashMap::new(),
         globals: HashMap::new(),
         active: vec![],
-        items: String::new(),
+        locals: vec![],
+        routines: vec![],
+        module_values: vec![],
+        sites: vec![],
         constants: vec![],
-        next: 0,
         nodes: 0,
         depth: 0,
     };
     let mut parameters = vec![];
-    for p in lowering.parameters(id)? {
+    for (i, p) in lowering.parameters(id)?.iter().enumerate() {
         let label = p.first_token().unwrap().text().to_owned();
-        let ty = lowering
-            .annotation(0, p.first_child().as_ref())?
-            .ok_or_else(|| {
-                fail(
-                    &p,
-                    format!("{label} needs a Float64, Int or Bool annotation"),
-                )
-            })?;
+        let given = types.and_then(|t| t.get(i)).copied();
+        let written = lowering.annotation(b.owner, p.first_child().as_ref())?;
+        let fail = |message| Err(program.error(b.owner, p, "C001", message));
+        let ty = match (written, given) {
+            (Some(a), Some(b)) if a != b => {
+                return fail(format!("{label} needs {}, not {}", a.name(), b.name()));
+            }
+            (Some(ty), _) | (None, Some(ty)) => ty,
+            (None, None) => {
+                return fail(format!("{label} needs a Float64, Int or Bool annotation"));
+            }
+        };
         parameters.push((label, ty));
     }
     let arguments = parameters
         .iter()
         .map(|(_, t)| Argument::Input(*t))
         .collect();
-    let (result, target) = lowering.function(id, arguments, &b.statement)?;
-
-    let mut source = format!("{PRELUDE}\n{}\nconst USAGE: &str = ", lowering.items);
-    let usage = parameters
-        .iter()
-        .map(|(n, t)| format!("{n}:{}", t.name()))
-        .collect::<Vec<_>>();
-    writeln!(
-        source,
-        "{:?};\nconst ARITY: usize = {};",
-        format!(
-            "{name} takes {}",
-            if usage.is_empty() {
-                "no arguments".into()
-            } else {
-                usage.join(" ")
-            }
-        ),
-        parameters.len()
-    )
-    .unwrap();
-    source.push_str("fn row(args: &[&str]) -> Result<String, String> {\n");
-    for (i, (label, ty)) in parameters.iter().enumerate() {
-        let read = ty.name().to_lowercase();
-        writeln!(source, "    let a{i} = read_{read}({label:?}, args[{i}])?;").unwrap();
-    }
-    let args = (0..parameters.len())
-        .map(|i| format!("a{i}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    writeln!(
-        source,
-        "    {target}({args}).map(|v| format!(\"{{v:?}}\")).map_err(|e| e.to_string())\n}}"
-    )
-    .unwrap();
+    let (result, entry) = lowering.function(id, arguments, &b.statement)?;
     lowering.constants.sort_by(f64::total_cmp);
     lowering
         .constants
         .dedup_by(|a, b| a.to_bits() == b.to_bits());
     Ok(Function {
-        name: name.into(),
+        name: b.name.text().into(),
         parameters,
         result,
-        source,
         constants: lowering.constants,
+        routines: lowering.routines,
+        globals: lowering.module_values,
+        entry,
+        sites: lowering.sites,
     })
-}
-
-fn float(x: f64) -> String {
-    format!("({x:?}f64)")
 }
 
 impl Lowering<'_> {
@@ -261,13 +306,13 @@ impl Lowering<'_> {
         ))
     }
     /// The place of a run-time failure, written like the evaluator's.
-    fn site(&self, node: &Node) -> String {
+    fn site(&mut self, node: &Node) -> usize {
         let m = self.program.module(self.module());
-        format!("{:?}", m.source.site(node.text_range()))
-    }
-    fn fresh(&mut self, prefix: &str) -> String {
-        self.next += 1;
-        format!("{prefix}{}", self.next)
+        let site = m.source.site(node.text_range());
+        if self.sites.last() != Some(&site) {
+            self.sites.push(site);
+        }
+        self.sites.len() - 1
     }
 
     /// The parameters of a function that takes one group of them.
@@ -316,25 +361,24 @@ impl Lowering<'_> {
         id: BindingId,
         args: Vec<Argument>,
         call: &Node,
-    ) -> Result<(Type, String)> {
+    ) -> Result<(Type, usize)> {
         let key = (id, args);
         if let Some(done) = self.functions.get(&key) {
-            return Ok(done.clone());
+            return Ok(*done);
         }
         let program = self.program;
         let b = program.binding(id);
         if self.active.contains(&id) {
             return self.refuse(call, format!("recursive function {}", b.name.text()));
         }
-        let label = self.fresh("f");
         let mut names = HashMap::new();
         let mut signature = vec![];
-        for (i, (param, arg)) in self.parameters(id)?.iter().zip(&key.1).enumerate() {
+        for (param, arg) in self.parameters(id)?.iter().zip(&key.1) {
             let code = match arg {
                 Argument::Known(atom) => Code::Exact(atom.clone()),
                 Argument::Input(ty) => {
-                    signature.push(format!("p{i}: {}", ty.rust()));
-                    Code::Run(*ty, format!("p{i}"))
+                    signature.push(*ty);
+                    Code::Run(*ty, Ir::Param(signature.len() - 1))
                 }
             };
             names.insert(param.first_token().unwrap().text().to_owned(), code);
@@ -342,10 +386,10 @@ impl Lowering<'_> {
         let frame = Frame {
             module: b.owner,
             names,
-            lets: vec![],
             open: vec![],
         };
         let outer = std::mem::replace(&mut self.frames, vec![frame]);
+        let locals = std::mem::take(&mut self.locals);
         self.active.push(id);
         let body = b.body().unwrap();
         let code = self.expression(&body)?;
@@ -365,26 +409,27 @@ impl Lowering<'_> {
         }
         self.active.pop();
         self.frames = outer;
-        writeln!(
-            self.items,
-            "/// {}\nfn {label}({}) -> R<{}> {{\n    Ok({code})\n}}",
-            b.name.text(),
-            signature.join(", "),
-            ty.rust()
-        )
-        .unwrap();
-        self.functions.insert(key, (ty, label.clone()));
-        Ok((ty, label))
+        let locals = std::mem::replace(&mut self.locals, locals);
+        self.routines.push(Routine {
+            name: b.name.text().into(),
+            parameters: signature,
+            result: ty,
+            locals,
+            body: code,
+        });
+        let index = self.routines.len() - 1;
+        self.functions.insert(key, (ty, index));
+        Ok((ty, index))
     }
 
     /// Give a value one machine type.
-    fn settle(&self, node: &Node, code: Code) -> Result<(Type, String)> {
+    fn settle(&self, node: &Node, code: Code) -> Result<(Type, Ir)> {
         match code {
             Code::Run(ty, code) => Ok((ty, code)),
-            Code::Exact(Atom::Bool(b)) => Ok((Type::Bool, b.to_string())),
+            Code::Exact(Atom::Bool(b)) => Ok((Type::Bool, Ir::Bool(b))),
             Code::Exact(Atom::Num(n)) if n.is_integer() => match i128::try_from(n.numer()) {
                 // The most negative value has no literal of its own.
-                Ok(n) if n > i128::MIN => Ok((Type::Int, format!("({n}i128)"))),
+                Ok(n) if n > i128::MIN => Ok((Type::Int, Ir::Int(n))),
                 _ => self.refuse(node, "an integer outside 128 bits"),
             },
             Code::Exact(a) => self.refuse(
@@ -398,29 +443,29 @@ impl Lowering<'_> {
         }
     }
 
-    fn rounded(&mut self, node: &Node, code: Code) -> Result<String> {
+    fn rounded(&mut self, node: &Node, code: Code) -> Result<Ir> {
         Ok(match code {
             Code::Run(Type::Float64, code) => code,
-            Code::Run(Type::Int, code) => format!("({code} as f64)"),
+            Code::Run(Type::Int, code) => Ir::Unary(Unary::Round, code.into(), 0),
             Code::Run(Type::Bool, _) | Code::Exact(Atom::Bool(_)) => {
                 return self.refuse(node, "a Boolean used as a number");
             }
             Code::Exact(a) => match cast(&Value::from_atom(a), Precision::Float64) {
                 Ok(x) => {
                     self.constants.push(x.value());
-                    float(x.value())
+                    Ir::Float(x.value())
                 }
                 Err(e) => return self.refuse(node, e.message),
             },
             Code::Either(test, a, b) => {
                 let a = self.rounded(node, *a)?;
                 let b = self.rounded(node, *b)?;
-                format!("(if {test} {{ {a} }} else {{ {b} }})")
+                Ir::If([test, a, b].into())
             }
         })
     }
 
-    fn boolean(&self, node: &Node, code: Code) -> Result<String> {
+    fn boolean(&self, node: &Node, code: Code) -> Result<Ir> {
         match self.settle(node, code)? {
             (Type::Bool, code) => Ok(code),
             (ty, _) => self.refuse(node, format!("{} used as a condition", ty.name())),
@@ -527,12 +572,8 @@ impl Lowering<'_> {
                 return self.refuse(&body, format!("{name} is {}", ty.name()));
             }
             if !matches!(code, Code::Exact(_)) {
-                let label = self.fresh("v");
-                self.frames[level].lets.push(format!(
-                    "let {label} = Lazy::new(|| -> R<{}> {{ Ok({text}) }});",
-                    ty.rust()
-                ));
-                code = Code::Run(ty, format!("(*{label})?"));
+                self.locals.push((ty, text));
+                code = Code::Run(ty, Ir::Local(self.locals.len() - 1));
             }
         }
         let frame = &mut self.frames[level];
@@ -559,13 +600,14 @@ impl Lowering<'_> {
         let frame = Frame {
             module: b.owner,
             names: HashMap::new(),
-            lets: vec![],
             open: vec![],
         };
         let outer = std::mem::replace(&mut self.frames, vec![frame]);
+        let locals = std::mem::take(&mut self.locals);
         self.active.push(id);
         let body = b.body().unwrap();
         let mut code = self.expression(&body)?;
+        let mut body_code = None;
         let want = self.annotation(b.owner, b.annotation().as_ref())?;
         if !matches!(code, Code::Exact(_)) || want.is_some() {
             let (ty, text) = self.settle(&body, code.clone())?;
@@ -573,18 +615,22 @@ impl Lowering<'_> {
                 return self.refuse(&body, format!("{name} is {}", ty.name()));
             }
             if !matches!(code, Code::Exact(_)) {
-                let label = self.fresh("g");
-                writeln!(
-                    self.items,
-                    "/// {name}\nfn {label}() -> R<{0}> {{\n    static VALUE: Once<R<{0}>> = Once::new();\n    *VALUE.get_or_init(|| Ok({text}))\n}}",
-                    ty.rust()
-                )
-                .unwrap();
-                code = Code::Run(ty, format!("{label}()?"));
+                body_code = Some((ty, text));
+                code = Code::Run(ty, Ir::Global(self.module_values.len()));
             }
         }
         self.active.pop();
         self.frames = outer;
+        let locals = std::mem::replace(&mut self.locals, locals);
+        if let Some((result, body)) = body_code {
+            self.module_values.push(Routine {
+                name: name.into(),
+                parameters: vec![],
+                result,
+                locals,
+                body,
+            });
+        }
         self.globals.insert(id, code.clone());
         Ok(code)
     }
@@ -604,7 +650,6 @@ impl Lowering<'_> {
         self.frames.push(Frame {
             module,
             names: HashMap::new(),
-            lets: vec![],
             open: vec![],
         });
         let code = self.expression(&result)?;
@@ -613,8 +658,8 @@ impl Lowering<'_> {
             return Ok(code);
         }
         let (ty, text) = self.settle(&result, code)?;
-        let lets = self.frames.pop().unwrap().lets.join(" ");
-        Ok(Code::Run(ty, format!("{{ {lets} {text} }}")))
+        self.frames.pop();
+        Ok(Code::Run(ty, text))
     }
 
     /// `&`, `|` and `implies` skip the right side when the left one decides.
@@ -634,7 +679,11 @@ impl Lowering<'_> {
         let right = self.boolean(&b, right)?;
         Ok(Code::Run(
             Type::Bool,
-            format!("(if {left} == {decisive} {{ {answer} }} else {{ {right} }})"),
+            Ir::If(if decisive {
+                [left, Ir::Bool(answer), right].into()
+            } else {
+                [left, right, Ir::Bool(answer)].into()
+            }),
         ))
     }
 
@@ -660,10 +709,7 @@ impl Lowering<'_> {
             (Some(x), Some(y)) if x == y => {
                 let (ty, a) = self.settle(yes, a)?;
                 let (_, b) = self.settle(no, b)?;
-                Ok(Code::Run(
-                    ty,
-                    format!("(if {test} {{ {a} }} else {{ {b} }})"),
-                ))
+                Ok(Code::Run(ty, Ir::If([test, a, b].into())))
             }
             _ => Ok(Code::Either(test, a.into(), b.into())),
         }
@@ -761,7 +807,7 @@ impl Lowering<'_> {
             key.push(Argument::Input(ty));
         }
         let (ty, label) = self.function(id, key, node)?;
-        Ok(Code::Run(ty, format!("{label}({})?", texts.join(", "))))
+        Ok(Code::Run(ty, Ir::Call(label, texts)))
     }
 
     fn builtin(&mut self, node: &Node, name: &str, args: &[Node]) -> Result<Code> {
@@ -794,7 +840,8 @@ impl Lowering<'_> {
         Ok(Code::Run(
             Type::Float64,
             match name {
-                "exp" | "log" => format!("{name}({x}, {site})?"),
+                "exp" => Ir::Unary(Unary::Exp, x.into(), site),
+                "log" => Ir::Unary(Unary::Log, x.into(), site),
                 _ => x,
             },
         ))
@@ -826,7 +873,7 @@ impl Lowering<'_> {
         {
             return Ok(Code::Run(
                 Type::Bool,
-                format!("(!{})", self.boolean(n, code.clone())?),
+                Ir::Unary(Unary::Not, self.boolean(n, code.clone())?.into(), 0),
             ));
         }
         let mut texts = vec![];
@@ -856,40 +903,23 @@ impl Lowering<'_> {
             texts.push(text);
             types.push(ty);
         }
-        let compare = match op {
-            Op::Eq => "==",
-            Op::Ne => "!=",
-            Op::Lt => "<",
-            Op::Le => "<=",
-            Op::Gt => ">",
-            Op::Ge => ">=",
-            _ => "",
-        };
+        let compare = matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge);
         if types.iter().any(|t| *t != types[0]) {
             return self.refuse(node, "an operation on a number and a Boolean");
         }
-        if !compare.is_empty() && (types[0] == Type::Int || matches!(op, Op::Eq | Op::Ne)) {
-            let text = format!("({} {compare} {})", texts[0], texts[1]);
-            return Ok(Code::Run(Type::Bool, text));
+        let ty = types[0];
+        let site = self.site(node);
+        if compare && (ty == Type::Int || matches!(op, Op::Eq | Op::Ne)) {
+            return Ok(Code::Run(Type::Bool, pair(op, ty, texts, site)));
         }
-        if types[0] == Type::Bool {
+        if ty == Type::Bool {
             return self.refuse(node, format!("{} on Booleans", op.label()));
         }
-        let site = self.site(node);
-        let checked = |call: String| format!("whole({call}, {site})?");
-        let text = match op {
+        let code = match op {
             Op::Pos => texts.remove(0),
-            Op::Neg => checked(format!("i128::checked_neg({})", texts[0])),
-            Op::Add => checked(format!("i128::checked_add({}, {})", texts[0], texts[1])),
-            Op::Sub => checked(format!("i128::checked_sub({}, {})", texts[0], texts[1])),
-            Op::Mul => checked(format!("i128::checked_mul({}, {})", texts[0], texts[1])),
-            Op::Pow => checked(format!(
-                "i128::checked_pow({}, {})",
-                texts[0],
-                power.unwrap()
-            )),
-            Op::Max => format!("i128::max({}, {})", texts[0], texts[1]),
-            Op::Min => format!("i128::min({}, {})", texts[0], texts[1]),
+            Op::Neg => Ir::Unary(Unary::Minus, texts.remove(0).into(), site),
+            Op::Pow => Ir::Unary(Unary::Power(power.unwrap()), texts.remove(0).into(), site),
+            Op::Add | Op::Sub | Op::Mul | Op::Max | Op::Min => pair(op, ty, texts, site),
             Op::Div => {
                 return self.refuse(
                     node,
@@ -898,7 +928,7 @@ impl Lowering<'_> {
             }
             _ => return self.refuse(node, format!("{} on integers", op.label())),
         };
-        Ok(Code::Run(Type::Int, text))
+        Ok(Code::Run(Type::Int, code))
     }
 
     /// One Float64 operand makes the operation floating. The others round first.
@@ -908,31 +938,27 @@ impl Lowering<'_> {
             x.push(self.rounded(&n, code)?);
         }
         let site = self.site(node);
-        let compare = |sign: &str| Ok(Code::Run(Type::Bool, format!("({} {sign} {})", x[0], x[1])));
-        let text = match op {
-            Op::Pos => x[0].clone(),
-            Op::Neg => format!("(-{})", x[0]),
-            Op::Sign => {
-                return Ok(Code::Run(
-                    Type::Bool,
-                    format!("f64::is_sign_negative({})", x[0]),
-                ));
+        let (ty, code) = match op {
+            Op::Pos => (Type::Float64, x.remove(0)),
+            Op::Neg => (
+                Type::Float64,
+                Ir::Unary(Unary::Negative, x.remove(0).into(), site),
+            ),
+            Op::Sign => (Type::Bool, Ir::Unary(Unary::Sign, x.remove(0).into(), site)),
+            Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                (Type::Bool, pair(op, Type::Float64, x, site))
             }
-            Op::Add => format!("finite({} + {}, {site})?", x[0], x[1]),
-            Op::Sub => format!("finite({} - {}, {site})?", x[0], x[1]),
-            Op::Mul => format!("finite({} * {}, {site})?", x[0], x[1]),
-            Op::Div => format!("divide({}, {}, {site})?", x[0], x[1]),
-            Op::Pow => format!("power({}, {}, {site})?", x[0], x[1]),
-            Op::Max => format!("larger({}, {})", x[0], x[1]),
-            Op::Min => format!("smaller({}, {})", x[0], x[1]),
-            Op::Eq => return compare("=="),
-            Op::Ne => return compare("!="),
-            Op::Lt => return compare("<"),
-            Op::Le => return compare("<="),
-            Op::Gt => return compare(">"),
-            Op::Ge => return compare(">="),
+            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Max | Op::Min => {
+                (Type::Float64, pair(op, Type::Float64, x, site))
+            }
             _ => return self.refuse(node, format!("{} on Float64", op.label())),
         };
-        Ok(Code::Run(Type::Float64, text))
+        Ok(Code::Run(ty, code))
     }
+}
+
+/// `ty` is the type of both operands.
+fn pair(op: &Op, ty: Type, operands: Vec<Ir>, site: usize) -> Ir {
+    let operands: Box<[Ir; 2]> = operands.try_into().expect("two operands");
+    Ir::Binary(op.clone(), ty, operands, site)
 }

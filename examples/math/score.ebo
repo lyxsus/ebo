@@ -15,3 +15,5 @@ score(match: Float64, days: Int, reports: Int, saved: Bool): Float64 = {
     lost = penalty * Float64(min(reports, 4)).
     if(saved, max(base, 0.5), base) - lost
 }.
+
+result = score(Float64(0.8), 3, 1, true).
