@@ -24,11 +24,16 @@ out=$(mktemp -d)
     export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,-S"
   fi
   for dir in first second; do
-    cargo build --release --locked -p ebo-cli -p ebo-code --bin ebo --bin ebo-verify --target-dir "$out/$dir"
+    RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$out/$dir=/ebo-target" \
+      cargo build --release --locked -p ebo-cli -p ebo-code --bin ebo --bin ebo-verify --target-dir "$out/$dir"
   done
 )
 python3 scripts/check_release.py "$out/first/release" "$out/second/release"
 ```
+
+Cranelift, which runs [hot functions as machine code](website/guides/execution.md#run-hot-functions-as-machine-code),
+includes generated source from the target directory, and its panic messages
+carry that path. `--remap-path-prefix` gives both builds the same one.
 
 The macOS flag omits debug information at link time for these release
 checks. On Apple silicon with Rust 1.97.1 and Apple ld 1267, default
