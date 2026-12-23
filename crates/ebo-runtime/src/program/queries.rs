@@ -377,6 +377,9 @@ impl Engine<'_> {
                     .evaluate(&pattern)
                     .map_err(|f| self.fault(env, node, f))?;
                 self.check_output(env, node, &rows)?;
+                if rows.keys.is_empty() {
+                    self.explain_empty(env, node, &view, &pattern)
+                }
                 Ok(Value::Rows(Rc::new(rows)))
             }
             "project" => {

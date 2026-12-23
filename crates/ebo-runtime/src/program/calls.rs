@@ -414,25 +414,25 @@ impl Engine<'_> {
             let mut remaining = 100_000;
             loop {
                 let body = b.body().unwrap();
-                if body.kind() != Kind::Call
-                    || self
-                        .native_name(&frame, &body.first_child().unwrap())
-                        .as_deref()
-                        != Some("if")
-                    || body.children().count() != 4
-                    || body
-                        .children()
-                        .skip(1)
-                        .any(|n| matches!(n.kind(), Kind::NamedArgument | Kind::Spread))
-                    || frame
-                        .locals
-                        .values()
-                        .any(|v| matches!(v, Value::Residual(_)))
+                let Some(parts) = self.arms(&frame, &body) else {
+                    break;
+                };
+                if frame
+                    .locals
+                    .values()
+                    .any(|v| matches!(v, Value::Residual(_)))
                 {
                     break;
                 }
-                let parts: Vec<_> = body.children().skip(1).collect();
-                if !parts[1..].iter().any(|arm| {
+                let mut arms = Vec::new();
+                let mut open = parts[1..].to_vec();
+                while let Some(arm) = open.pop() {
+                    match self.arms(&frame, &arm) {
+                        Some(inner) => open.extend_from_slice(&inner[1..]),
+                        None => arms.push(arm),
+                    }
+                }
+                if !arms.iter().any(|arm| {
                     arm.kind() == Kind::Call
                         && arm.first_child().is_some_and(|h| {
                             if h.kind() != Kind::Reference {
@@ -457,11 +457,22 @@ impl Engine<'_> {
                 }) {
                     break;
                 }
-                let branch = match self.eval(&frame, &parts[0])? {
-                    Value::Bool(true) => &parts[1],
-                    Value::Bool(false) => &parts[2],
-                    other => return self.conditional_value(&frame, &body, &parts, other),
+                let mut site = body.clone();
+                let mut parts = parts;
+                let branch = loop {
+                    let next = match self.eval(&frame, &parts[0])? {
+                        Value::Bool(yes) => parts.swap_remove(if yes { 1 } else { 2 }),
+                        other => return self.conditional_value(&frame, &site, &parts, other),
+                    };
+                    match self.arms(&frame, &next) {
+                        Some(inner) => {
+                            site = next;
+                            parts = inner;
+                        }
+                        None => break next,
+                    }
                 };
+                let branch = &branch;
                 if branch.kind() == Kind::Call
                     && let Some(h) = branch.first_child()
                     && h.kind() == Kind::Reference
@@ -536,6 +547,23 @@ impl Engine<'_> {
                 ));
                 e
             })
+    }
+
+    /// The test, value and remainder of a choice, or of its form if(a, b, c).
+    fn arms(&self, env: &Env, node: &Node) -> Option<Vec<Node>> {
+        let mut parts: Vec<_> = node.children().collect();
+        let choice = match node.kind() {
+            Kind::Choice => true,
+            Kind::Call if parts.len() == 4 => {
+                let head = parts.remove(0);
+                !parts
+                    .iter()
+                    .any(|n| matches!(n.kind(), Kind::NamedArgument | Kind::Spread))
+                    && self.native_name(env, &head).as_deref() == Some("if")
+            }
+            _ => false,
+        };
+        choice.then_some(parts)
     }
 
     pub(super) fn signature(

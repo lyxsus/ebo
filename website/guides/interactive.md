@@ -16,8 +16,8 @@ The user should be able to keep reading Bo’s explanation after a move. If the 
 :: = <https://example.org/review/>.
 lib = src::"./queries/library.ebo".
 s = snapshot(load("./review.ttl"), infer: subclass).
-rule = atLeast(lib::works(q), 2, by: ?r, distinct: ?w).
-choice = selectCard(cards(s, rule, q), [q, bo]).
+rule = atLeast(lib::works(::q), 2, by: ?r, distinct: ?w).
+choice = selectCard(cards(s, rule, ::q), [::q, ::bo]).
 later = remove(s, graph { b2 topic logic. }).
 decision = recheck(choice, later).
 ```

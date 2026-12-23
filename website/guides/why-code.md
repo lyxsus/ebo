@@ -36,7 +36,7 @@ books = match(snapshot(library), by(music)).
 
 `topic` names a property. `?book` asks the matcher to bind a value. `$subject` brings a known parameter into the pattern. Change `$subject` to `?subject` and call `by(maps)`. The argument stops constraining the match.
 
-Explicit capture adds a character. It prevents an unrelated new local binding from silently turning a fact into a parameter reference. If a bare RDF name collides with a definition, write `::name` for the identifier. [Explore shadowing](playground.html#names/shadow.ebo).
+Explicit capture adds a character. It prevents an unrelated new local binding from silently turning a fact into a parameter reference. In an expression, write `::name` for the identifier. A bare name there always refers to a definition, so a typing mistake cannot become a new identifier. [Explore shadowing](playground.html#names/shadow.ebo).
 
 ## Why two equals signs?
 

@@ -47,7 +47,7 @@ raise(note, steps) = if(note + steps < 12, note + steps, note + steps - 12).
 top(counts) = sortOrder([-n for n in counts])[0].
 
 # Five to twelve notes. The path never becomes Ebo source.
-valid(path: String) = std::regex::matchesRegex(
+valid(path: String) = std::text::matchesRegex(
     path,
     "^([CDEFGAB]|[DEGAB]b)(-([CDEFGAB]|[DEGAB]b)){4,11}$"
 ).

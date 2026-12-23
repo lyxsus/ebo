@@ -200,6 +200,13 @@ impl Types {
                     _ => Err("incorrect argument count".into()),
                 }
             }
+            Kind::Choice => {
+                let parts = children.iter().map(&mut sub).collect::<Result<Vec<_>>>()?;
+                let boolean = self.make("Bool", vec![]);
+                self.unify(parts[0], boolean)?;
+                self.unify(parts[1], parts[2])?;
+                Ok(parts[1])
+            }
             Kind::List | Kind::Tuple | Kind::Call => {
                 let items = children.iter().map(&mut sub).collect::<Result<Vec<_>>>()?;
                 if n.kind() == Kind::Tuple {

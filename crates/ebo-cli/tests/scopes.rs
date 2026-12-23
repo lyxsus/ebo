@@ -385,7 +385,7 @@ fn explicit_calls_stay_bound_to_declarations_across_prelude_upgrades() {
             );
             assert!(
                 !out.status.success()
-                    && err.contains("unbound")
+                    && (err.contains("unbound type") || err.contains("unknown function"))
                     && err.contains(missing.trim_end_matches(", ")),
                 "{err}"
             );

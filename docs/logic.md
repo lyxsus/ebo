@@ -96,7 +96,7 @@ rule or construct verified evidence.
 
 ### Answers to `why`
 
-`why(rows)` explains every row, and `why(rows, r: bo)` explains every row
+`why(rows)` explains every row, and `why(rows, r: ::bo)` explains every row
 that agrees with the given columns. Naming every column selects one row and
 also reports why a missing row is absent. `whyNot` always needs every column.
 Rows, cards and a watch work the same way.

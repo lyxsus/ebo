@@ -817,11 +817,11 @@ fn tiled_shared_axis() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("tiles.ebo");
     let keys = (1..=257)
-        .map(|n| format!("o{n}"))
+        .map(|n| format!("::o{n}"))
         .collect::<Vec<_>>()
         .join(",");
     let src = include_str!("../../../integration/general/dispatch.ebo")
-        .replace("[o1, o2, o3]", &format!("[{keys}]"))
+        .replace("[::o1, ::o2, ::o3]", &format!("[{keys}]"))
         .replace("o3 {", "o257 {");
     std::fs::write(&file, src).unwrap();
     let result = run(
@@ -983,17 +983,17 @@ fn shipment_outbox() {
 }
 
 #[test]
-fn split_serves_text_and_streams_and_old_names_are_gone() {
+fn split_divides_text_and_substream_derives_streams() {
     let dir = std::env::temp_dir().join(format!("ebo-names-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("names.ebo");
     let path = file.to_str().unwrap();
     std::fs::write(
         &file,
-        "...std::prelude. ...std::text. ...std::random. ...std::tensor.
+        "...std::prelude. ...std::text. ...std::random. ...std::tensor::prelude.
          parts = split(lower(\"A B\"), \" \").
          key = random(7).
-         result = [join(parts, \"-\"), split(key, 1) == split(key, 1), split(key, 1) == split(key, 2)].",
+         result = [join(parts, \"-\"), substream(key, 1) == substream(key, 1), substream(key, 1) == substream(key, 2)].",
     )
     .unwrap();
     assert_eq!(
@@ -1024,7 +1024,7 @@ fn min_mirrors_max_and_count_measures_lists_and_tensors() {
     let eval = |source: &str, ok: bool| {
         std::fs::write(
             &file,
-            format!("...std::prelude. ...std::nn. ...std::diff. {source}"),
+            format!("...std::prelude. ...std::nn::prelude. ...std::diff. {source}"),
         )
         .unwrap();
         run(&["run", "--checked", "--select", "r", path], ok)

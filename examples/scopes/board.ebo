@@ -26,7 +26,7 @@ pub ready(id, done) = {
     links = rowRecords(match(snapshot(data), dependencies)).
     step(ok, i) = {
         link = links[i]::fields.
-        if(ok, if(taskCode(link::task) == id, contains(done, taskCode(link::prior)), true), false)
+        ok & (taskCode(link::task) != id | contains(done, taskCode(link::prior)))
     }.
     iterate(true, count(links), step)
 }.
@@ -38,18 +38,22 @@ pub workload(done) = {
 }.
 # Start with no completed tasks.
 pub initial() = [].
-contains(xs, key) = { step(seen, i) = if(seen, true, xs[i] == key). iterate(false, count(xs), step) }.
+contains(xs, key) = { step(seen, i) = seen | xs[i] == key. iterate(false, count(xs), step) }.
 # Render the board from a revision of the completion list.
 pub view(done) = map(c => (id: c::id, title: c::title, owner: c::owner, points: c::points, closed: contains(done, c::id)), cards()).
 # Check the actor and prerequisites before closing a task.
 pub update(done, event) = {
-    allowed(c) = if(c::owner == event::actor, c::id == event::id, false).
+    allowed(c) = c::owner == event::actor & c::id == event::id.
     items = cards().
-    step(found, i) = if(found, true, allowed(items[i])).
+    step(found, i) = found | allowed(items[i]).
     ok = iterate(false, count(items), step).
     reject(reason) = (tag: "Err", value: reason).
-    if(ok, if(ready(event::id, done), if(contains(done, event::id), reject("already closed"),
-        (tag: "Ok", value: concat(done, [event::id]))), reject("unfinished prerequisite")), reject("owner required"))
+    if {
+        !ok => reject("owner required");
+        !ready(event::id, done) => reject("unfinished prerequisite");
+        contains(done, event::id) => reject("already closed");
+        else => (tag: "Ok", value: concat(done, [event::id]))
+    }
 }.
 completed = ["R1"].
 summary = workload(completed).

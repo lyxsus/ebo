@@ -47,7 +47,7 @@ class NamespaceTests(unittest.TestCase):
         for node in ("import_value", "lookup", "default_namespace"):
             self.assertEqual(len(list(tree.find_data(node))), 1)
         self.assertEqual(parse("ns::(name)", "expression"), parse("ns :: ( name )", "expression"))
-        parse("std::math::linear::inverse(A)", "expression")
+        parse("std::tensor::inverse(A)", "expression")
         parse("v:: = <urn:v:>. v::bo v::p v::graph.", "dataset")
         parse("square(x) = x*x.")
 

@@ -4,6 +4,6 @@
 :: = <urn:library:>.
 
 # Everyone who joined a branch gets a card.
-card = rule([[?person, joined, ?branch]], [?person, has, libraryCard]).
+card = rule([[?person, ::joined, ?branch]], [?person, ::has, ::libraryCard]).
 pub policy = theory([card]).
 pub cards = derive(snapshot(load("./members.ebo")), policy).

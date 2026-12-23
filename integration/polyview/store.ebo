@@ -7,7 +7,7 @@
 # copied, which would make every probe cost as much as a full scan.
 ...std::prelude.
 ...std::collections.
-...std::binary.
+...std::binary::prelude.
 ...std::text.
 ...std::encoding.
 

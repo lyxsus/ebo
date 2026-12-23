@@ -146,6 +146,7 @@ impl Engine<'_> {
                 )))
             }
             Kind::Call => self.call(env, node),
+            Kind::Choice => self.conditional(env, node, &node.children().collect::<Vec<_>>()),
             Kind::Lambda => Ok(Value::Lambda(Rc::new(super::Lambda {
                 frame: env.clone(),
                 syntax: node.clone(),

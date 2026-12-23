@@ -14,7 +14,7 @@ shelf = graph {
 about(t) = pattern(?book) {
     ?book { topic $t }.
 }.
-match(snapshot(shelf), about(maps)).
+match(snapshot(shelf), about(::maps)).
 ```
 
 `shelf` contains facts. `about` constructs a question from a topic. The last line asks it and returns the atlas. Try `music` instead. A reader likes it, but no book in this graph has that topic.
@@ -23,9 +23,9 @@ match(snapshot(shelf), about(maps)).
 
 | Form | Read it as |
 | --- | --- |
-| `:: = <urn:books:>.` | Use this vocabulary for bare RDF names. |
+| `:: = <urn:books:>.` | Use this vocabulary for bare names in facts and patterns. |
 | `org:: = <urn:org:>.` | Bind a second vocabulary. |
-| `::ada`, `org::lab` | Select a literal name. A path such as `a::b::c` is one qualified token. |
+| `::ada`, `org::lab` | Select a literal name. An expression needs this spelling for an RDF term. A path such as `a::b::c` is one qualified token. |
 | `ns::(name)` | Evaluate the name before selection. |
 | `...std::prelude.` | Open the common definitions in this scope. |
 | `lib = src::library.` | Bind a source-relative module. A quoted selector chooses an exact file. |
@@ -83,6 +83,8 @@ See [facts and graphs](data.html) for working records and both export formats.
 | `square(x: Int): Int = x * x.` | A function with parameter and result annotations. |
 | `by(n)(x) = x * n.` | Supply arguments in stages. |
 | `x => x + 1` | An unnamed function, also called a lambda. |
+| `if(ready, 1, 2)` | One condition and two values. |
+| `if { a => 1; b => 2; else => 3 }` | The value of the first condition that holds. [See an example](#choose-between-several-cases). |
 | `pattern(?a) { ?a likes ?t. }` | Return a column named a. Keep the topic as a witness. |
 | `?x`, `$t` | Bind an unknown, or capture an outer value in a pattern. |
 | `shape { email: String?; employer: Company+ }` | An RDF shape. No suffix means one, `?` at most one, `+` one or more and `*` any number. |
@@ -91,6 +93,38 @@ See [facts and graphs](data.html) for working records and both export formats.
 | `hex"ff"`, `base64"/w=="` | Two spellings of the same byte. |
 
 In a class header `:` asserts membership. In a definition or output annotation it expresses a promise. In a call such as `snapshot(g, infer: subclass)` it labels an argument. [Compare a type promise with a filter](reasoning.html).
+
+## Choose between several cases
+
+List the conditions in order, each with its value. Ebo takes the first one that holds, and does not evaluate the rest. `else` covers everything that is left, so it is always the last line.
+
+```ebo
+...std::prelude.
+delivery(cents, express) = if {
+    express => 900;
+    cents >= 5000 => 0;
+    cents < 0 | cents > 100000 => require(false, 0, message: "check the total");
+    else => 450
+}.
+prices = [delivery(1200, false), delivery(5000, false), delivery(1200, true)].
+```
+
+The prices are 450, 0 and 900. `|` between two conditions means *or*, `&` means *and*, and `!` means *not*. Like the choice itself, `|` and `&` skip the right side when the left side already decides. `&` binds tighter than `|`.
+
+With a single condition, `if(ready, 1, 2)` is shorter. Both forms can be used anywhere a value can.
+
+## Bare names
+
+In a fact, a pattern or a type, a bare name such as `maps` is an RDF term. In an expression a bare name must be something you defined or imported. To use an RDF term there, write `::maps`. A typing mistake is then an error instead of a new identifier.
+
+```text
+...std::prelude.
+:: = <urn:desk:>.
+status = "open".
+open = statsu == "open".
+```
+
+Ebo answers `unknown name statsu. Did you mean status? Write ::statsu for the RDF term`.
 
 ## Operator precedence
 
@@ -105,11 +139,11 @@ From tightest to loosest, operators in the same row share precedence. Parenthesi
 | `+`, `-` | addition and subtraction, also difference where defined |
 | `..` | range |
 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `<:`, `in` | comparison, subtyping or membership |
-| `&` | conjunction, intersection or join |
-| `\|` | alternatives or union |
+| `&` | logical and, intersection or join |
+| `\|` | logical or, alternatives or union |
 | `implies` | implication, grouped to the right |
 | `->` | function type, grouped to the right |
-| `=>` | lambda body |
+| `=>` | lambda body, or the value of a case in `if { }` |
 
 You cannot chain comparisons. Write both tests explicitly. The following leaves two possible integers.
 
@@ -136,4 +170,4 @@ The results are 42 and 120. Pass a JSON array of positional arguments. The porta
 
 Open [the checked variant example](https://github.com/lyxsus/ebo/blob/main/examples/scopes/variants.ebo). The record `(Success: Int, Failure: String)` is the complete alternative set. `variant(Outcome, "Success", 21)` checks the payload. `caseOf(Outcome, item, (Success: double, Failure: recover))` validates it again and calls only the selected handler. The checker reports missing and extra labels when both records resolve statically. Computed records are checked at the call.
 
-[Generic functions and recursion](https://github.com/lyxsus/ebo/blob/main/integration/general/generic.ebo) uses `identity(T: Type, value: T): T`. The checker specializes explicit scalar type arguments and the evaluator enforces contracts on actual values. Direct positional self calls without a result annotation in the tail of an ordinary `if` replace the current frame for up to 100,000 iterations. Symbolic branches, captures in curried calls and differentiation use the ordinary evaluation budget.
+[Generic functions and recursion](https://github.com/lyxsus/ebo/blob/main/integration/general/generic.ebo) uses `identity(T: Type, value: T): T`. The checker specializes explicit scalar type arguments and the evaluator enforces contracts on actual values. Direct positional self calls without a result annotation in the last position of an `if`, in either form, replace the current frame for up to 100,000 iterations. Symbolic branches, captures in curried calls and differentiation use the ordinary evaluation budget.

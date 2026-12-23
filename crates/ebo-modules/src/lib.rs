@@ -3,6 +3,7 @@
 mod docs;
 mod exports;
 mod link;
+mod names;
 pub mod package;
 mod resolve;
 mod resources;
@@ -22,6 +23,7 @@ use std::{
 
 pub use exports::Candidate;
 pub use link::import_path;
+pub use names::{nearest, supplied};
 
 pub type ModuleId = usize;
 pub type BindingId = usize;

@@ -10,7 +10,7 @@ import torch
 from safetensors.torch import save_file
 
 SOURCE = """
-{ toList } = std::binary.
+{ toList } = std::tensor.
 { lora, quantizedWeight } = std::nn.
 { vjp } = std::diff.
 m = src::"./projection.safetensors".
@@ -85,7 +85,7 @@ def second_order(binary, device, words, s, b, w, x, a, r, dy, rng):
     h = torch.autograd.grad(g, point, direction)
     source = """
     ...std::prelude.
-    ...std::nn.
+    ...std::nn::prelude.
     ...std::diff.
     ...std::math::{square}.
     m=src::"./projection.safetensors".

@@ -432,7 +432,7 @@ features = vec([3, 4]).
 score = math::norm(features).
 calculate(math, x, y) = math::add(x, y).
 select(ns, key) = ns::(key).
-invert(A) = std::math::linear::inverse(A).
+invert(A) = std::tensor::inverse(A).
 ```
 
 The [namespace examples](../examples/names/overview.ebo) separate three ideas.
@@ -496,6 +496,12 @@ weights = solve((M @ ?w) == target).
   The [output policy](foundations.md#one-expression-language-different-questions)
   keeps candidates visible during inspection and requires evidence before
   returning a fully checked result.
+- In an expression a bare name refers to a definition, a parameter or an import.
+  Write `::name` for an RDF term. Facts, patterns and types read a bare name as a
+  term. An unbound name in an expression is error M003, with the closest spelling.
+- `if { test => value; else => value }` returns the value of the first test that
+  holds. The `else` arm is required. `if(test, yes, no)` covers a single test.
+  `&`, `|` and `!` combine tests, and skip a right side that cannot matter.
 - `?x` is a logical variable. `$t` captures a lexical value inside a pattern.
   A pattern signature lists its projected variables. Other witnesses stay local.
 - In an expression, a structural type uses `{ property: Type }`. The proposed
@@ -526,14 +532,15 @@ weights = solve((M @ ?w) == target).
 | `x => body` | One-argument lambda, right |
 
 Write `(A & B) == A` for inclusion by intersection. `A & B == A` compares B
-with A first. Use `implies` for implication and reserve `=>` for lambdas.
+with A first. Use `implies` for implication. `=>` begins the body of a lambda or the value of a
+case in `if { }`.
 
 ### Lexical rules and limits
 
 Names use Unicode word characters and cannot begin with a decimal digit.
 The reserved unqualified words are `namespace`, `import`, `as`, `from`, `graph`,
 `pattern`, `in`, `implies`, `true` and `false`. Use a qualified name or an
-absolute IRI for other spellings. `pub` and `shape` are contextual.
+absolute IRI for other spellings. `pub`, `shape`, `if` and `else` are contextual.
 `#` starts a line comment outside tokens.
 Strings use double quotes and JSON-style escapes. Language tags attach directly
 as in `"Bo"@en`. For matrix multiplication following a string, separate `@`

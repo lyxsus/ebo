@@ -1,5 +1,5 @@
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 { square } = std::math.
 { hvp } = std::diff.
 layer(x) = tanh(square(x) + x).

@@ -54,7 +54,7 @@ picks = pattern(?book) {
     ?book topic ?topic.
 }.
 books = match(snapshot(shelf), picks).
-why(books, book: atlas).
+why(books, book: ::atlas).
 ```
 
 **Two books, three witnesses.** A witness is one way to fill in the pattern. The atlas has a match through maps and another through music. The songbook has just music. Ebo keeps both reasons for the atlas even though the book appears once.

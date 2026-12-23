@@ -3,17 +3,17 @@
 ...std::ui::prelude.
 :: = <https://example.org/review/>.
 policy = src::"../queries/shortlist.ebo".
-pub allowed = policy::eligible(q, 2).
+pub allowed = policy::eligible(::q, 2).
 features = pattern(?r, ?t) {
     ?w { author ?r; topic ?t }.
 }.
-show(pool, counts) = rankCards(cards(pool, q), counts, [graphs, logic]).
+show(pool, counts) = rankCards(cards(pool, ::q), counts, [::graphs, ::logic]).
 
 pub s0 = snapshot(
     load("../review.ttl"),
     infer: subclass,
     incremental: true,
-    complete: [author, employer]
+    complete: [::author, ::employer]
 ).
 pub s1 = remove(
     s0,
@@ -71,12 +71,12 @@ pub history = [
     show(w5, f5)
 ].
 changes = diffByKey(first, next).
-selected = selectCard(first, [q, bo]).
+selected = selectCard(first, [::q, ::bo]).
 stale = recheck(selected, s2).
-why(w1, r: bo).
-whyNot(w2, r: bo).
-whyNot(w4, r: bo).
-whyNot(w5, r: cy).
-whyNot(w5, r: di).
+why(w1, r: ::bo).
+whyNot(w2, r: ::bo).
+whyNot(w4, r: ::bo).
+whyNot(w5, r: ::cy).
+whyNot(w5, r: ::di).
 # Bo stays through s1 with a new proof and feature row. Only Eli remains
 # at s2 and s4. With --live-ranker, Bo's score goes from -1 to 0 at s1.

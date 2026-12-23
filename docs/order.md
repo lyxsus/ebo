@@ -42,11 +42,11 @@ The keyed Float32 and Float64 CPU kernels support rank-two contractions via `@` 
 ```ebo
 rng = random(42).
 init = normal(rng::init,[people,features]).
-order = shuffle(split(rng,["epoch",0]),people).
-mask = bernoulli(split(rng,["layer",3]),0.9,shapeOf(X)).
+order = shuffle(substream(rng,["epoch",0]),people).
+mask = bernoulli(substream(rng,["layer",3]),0.9,shapeOf(X)).
 ```
 
-`ebo-stream/1` hashes the unsigned seed and domain-separated, length-delimited RDF terms or tuples. `rng::init` is shorthand for `split(rng,"init")`. Using the same stream twice repeats the draw. Include a step or semantic key for fresh draws. No global mutable counter is advanced by evaluation or replay.
+`ebo-stream/1` hashes the unsigned seed and domain-separated, length-delimited RDF terms or tuples. `rng::init` is shorthand for `substream(rng,"init")`. Using the same stream twice repeats the draw. Include a step or semantic key for fresh draws. No global mutable counter is advanced by evaluation or replay.
 
 `uniform(stream,shape)` uses the high 24 bits of SplitMix64 for Float32 in [0,1). `normal` uses Box–Muller with libm. `bernoulli` produces a Float32 mask and `shuffle` uses Fisher–Yates with rejection sampling. With keyed shapes each draw is addressed by its own axis keys and positional indices. Inserting or permuting other rows leaves that draw unchanged. Passing only `shapeOf` drops keys, while `axesOf` preserves them. The one-argument `uniform(list)` still constructs a distribution.
 

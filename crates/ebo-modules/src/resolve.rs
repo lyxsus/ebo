@@ -424,7 +424,17 @@ impl Program {
             }
             Target::Standard(Native::Namespace(ns)) => standard::resolve(&ns, name)
                 .map(Target::Standard)
-                .ok_or_else(missing),
+                .ok_or_else(|| {
+                    let mut error = missing();
+                    if let Some(home) = standard::home(name) {
+                        error.message = format!("{ns} has no {name}. It is in {home}");
+                    } else if let Some(near) = standard::members(&ns)
+                        .and_then(|m| crate::nearest(name, m.keys().map(String::as_str)))
+                    {
+                        error.message = format!("{ns} has no {name}. Did you mean {near}?");
+                    }
+                    error
+                }),
             Target::Resources(m, root) => self
                 .module(m)
                 .resources

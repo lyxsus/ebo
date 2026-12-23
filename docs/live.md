@@ -77,13 +77,13 @@ the [example](../examples/ui/live.ebo), a single edit can be written as
 :: = <https://example.org/review/>.
 policy = src::"../queries/shortlist.ebo".
 s = snapshot(load("../review.ttl"), infer: subclass, incremental: true,
-             complete: [author, employer]).
-allowed = policy::eligible(q, 2).
+             complete: [::author, ::employer]).
+allowed = policy::eligible(::q, 2).
 w = watch(s, allowed).
 next = remove(s, graph { b1 topic logic. }).
 changed = advance(w, next).
-why(changed, r: bo).
-whyNot(changed, r: cy).
+why(changed, r: ::bo).
+whyNot(changed, r: ::cy).
 verifyWatch(changed).
 ```
 
@@ -94,7 +94,7 @@ verifyWatch(changed).
   graph name and inference profile. A changed completeness declaration
   rechecks every existing policy group. In Rust, pass another tracked view
   with the revised declarations.
-- `why(w, r: bo)` and `whyNot(w, r: cy)` accept a watch or card set.
+- `why(w, r: ::bo)` and `whyNot(w, r: ::cy)` accept a watch or card set.
   When a watch has no materialized rows, a direct explanation only resolves
   its requested key. `current(w)` explicitly requests all rows. One
   top-level witness can contain a group with several works and several
@@ -140,7 +140,7 @@ A watch can also signal new support for an unchanged displayed derivation.
 ```text
 features = pattern(?r, ?t) { ?w { author ?r; topic ?t }. }.
 f = watch(s, features).
-ranked = rankCards(cards(w, q), f, [graphs, logic]).
+ranked = rankCards(cards(w, ::q), f, [::graphs, ::logic]).
 ```
 
 Pass the same snapshot instance to both watches. Two equal graphs loaded

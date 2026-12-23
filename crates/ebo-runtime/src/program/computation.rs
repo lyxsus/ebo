@@ -379,7 +379,7 @@ impl Engine<'_> {
         };
         Err(self.error(env, guard, "T001", decision.reason()))
     }
-    fn conditional(&mut self, env: &Env, n: &Node, args: &[Node]) -> Result<Value> {
+    pub(super) fn conditional(&mut self, env: &Env, n: &Node, args: &[Node]) -> Result<Value> {
         let value = self.eval(env, &args[0])?;
         self.conditional_value(env, n, args, value)
     }
@@ -401,7 +401,7 @@ impl Engine<'_> {
                 let (a, b) = branches?;
                 self.math_op(env, n, Op::If, &[g, a, b])
             }
-            _ => Err(self.error(env, &args[0], "K001", "if expects a Boolean condition")),
+            _ => Err(self.error(env, &args[0], "K001", "a condition must be a Boolean")),
         }
     }
 

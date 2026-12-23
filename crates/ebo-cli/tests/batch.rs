@@ -73,11 +73,11 @@ fn keyed_rows_align_before_slicing() {
     let tmp = tempfile::tempdir().unwrap();
     let src = r#"
     ...std::prelude.
-    ...std::diff.
+    ...std::diff::prelude.
     ...std::math::{square}.
     :: = <urn:example:>.
-    x:Float64[[a,b,c]]=[2,5,9].
-    y:Float64[[b,c,a]]=[10,18,4].
+    x:Float64[[::a,::b,::c]]=[2,5,9].
+    y:Float64[[::b,::c,::a]]=[10,18,4].
     loss(t,d)=mean(square(t*d::x-d::y)).
     f(t)=batchMean(loss,t,(x:x,y:y),chunkSize:2).
     test=[f(2),gradient(f,2),hvp(f,2,1)].
@@ -87,7 +87,11 @@ fn keyed_rows_align_before_slicing() {
     close(&x[0], 0.);
     close(&x[1], 0.);
     close(&x[2], 220. / 3.);
-    let bad = put(tmp.path(), "bad.ebo", &src.replace("b,c,a", "b,c,other"));
+    let bad = put(
+        tmp.path(),
+        "bad.ebo",
+        &src.replace("::b,::c,::a", "::b,::c,::other"),
+    );
     failure(
         invoke(tmp.path(), &bad, &["run", "--select", "test"]),
         "missing axis key",
@@ -96,8 +100,8 @@ fn keyed_rows_align_before_slicing() {
 
 const CONTROL: &str = r#"
 ...std::prelude.
-...std::nn.
-...std::diff.
+...std::nn::prelude.
+...std::diff::prelude.
 ...std::math::{square}.
 loss(p,d)={y=linear(d,p). mean(square(y))/2}.
 p=Float32[[2,-1]].
@@ -228,7 +232,7 @@ fn an_imported_loss_preserves_lexical_helpers_and_detached_parameters() {
         "loss.ebo",
         r#"
         ...std::prelude.
-        ...std::diff.
+        ...std::diff::prelude.
         score(p,x)=mean(x)*p[0]*stopGradient(p[1]).
         pub objective(p,x)={a=score(p,x). a}.
     "#,
@@ -237,7 +241,7 @@ fn an_imported_loss_preserves_lexical_helpers_and_detached_parameters() {
         root.path(),
         r#"
         ...std::prelude.
-        ...std::diff.
+        ...std::diff::prelude.
         reduction=std::diff::batchMean.
         imported=src::loss::objective.
         d=Float64[1,2,3].
@@ -257,7 +261,7 @@ fn activation_replay_reduces_peak_and_preserves_gradient() {
     let tmp = tempfile::tempdir().unwrap();
     let code = r#"
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 {square}=std::math.
 layer(x)=tanh(square(x)+x).
 step(x,i)=recompute(layer,x).

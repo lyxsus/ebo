@@ -21,8 +21,8 @@ $bin run --checked examples/neural/merge.ebo
 ## Select the observation
 
 ```ebo
-pair = compileQuery(ctx, works, [bo, b1], rounds: 8).
-support = compileQuery(ctx, works, [bo, b1], observe: "witnesses").
+pair = compileQuery(ctx, works, [::bo, ::b1], rounds: 8).
+support = compileQuery(ctx, works, [::bo, ::b1], observe: "witnesses").
 currentPair = execute(pair, one).
 present = answer(currentPair).
 checked = verifyExecution(pair, one, currentPair).

@@ -1,4 +1,5 @@
 //! Text functions, through the executable.
+#[allow(dead_code)]
 mod common;
 use common::{failure, invoke, put, report};
 use serde_json::json;

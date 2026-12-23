@@ -2,7 +2,7 @@
 # round with everything known, so an old combination is not derived again.
 ...std::prelude.
 ...std::collections.
-...std::binary.
+...std::binary::prelude.
 ...std::text.
 store = src::store.
 query = src::query.
@@ -75,7 +75,7 @@ fire(db, rule, k, round) = {
 }.
 
 # RDF allows a literal only as an object.
-legal(f) = !std::regex::matchesRegex(f::s, "^\"").
+legal(f) = !std::text::matchesRegex(f::s, "^\"").
 
 close(facts, rules, round) = {
     db = (

@@ -99,7 +99,7 @@ fn direct_feature_specialization_matches_ordinary_calls_after_renaming() {
         :: = <urn:t:>. b age 7. a age 4.
         people = subjects(self,[::b,::a]).
         columns = src::f::{years, score}.
-        X: Float64[people,[score,years]] = featurize(people,columns).
+        X: Float64[people,[::score,::years]] = featurize(people,columns).
         evidence = cellEvidence(X,::b,::years)."#;
     let program = Program::link(Source::new("main", text), |_, _| {
         Ok(Source::new(

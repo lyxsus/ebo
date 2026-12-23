@@ -6,7 +6,6 @@
 ...std::prelude.
 ...std::collections.
 ...std::text.
-{ matchesRegex } = std::regex.
 
 triple(row) = (s: row[0], p: row[1], o: row[2]).
 

@@ -134,9 +134,9 @@ fn streams_are_replayable_and_reduction_order_is_explicit() {
     let d = tmp.path();
     let src = r#"r = random(42).
         x = uniform(r,[4]).
-        y = shuffle(split(r,[0,"examples"]),[1,2,3,4,5]).
+        y = shuffle(substream(r,[0,"examples"]),[1,2,3,4,5]).
         t = Float32[16777216,1,-16777216].
-        test = [toHex(tensorBytes(x)),x==uniform(r,[4]),normal(r,[4])==normal(split(r,1),[4]),
+        test = [toHex(tensorBytes(x)),x==uniform(r,[4]),normal(r,[4])==normal(substream(r,1),[4]),
                 toList(bernoulli(r,1,[2])), y, reduceSum(t,"left"),reduceSum(t,"wide"),reduceSum(t,"pairwise")]."#;
     let result = value(d, src);
     assert_eq!(result, value(d, src));

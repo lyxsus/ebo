@@ -14,7 +14,7 @@ source = snapshot(graph {
     bo wrote work.
 }).
 inferred = schema::infer(source).
-goal = [bo, rdf::type, Researcher].
+goal = [::bo, rdf::type, ::Researcher].
 reason = evidenceFor(inferred, goal).
 verified = verifyEvidence(source, schema::closure, goal, reason).
 

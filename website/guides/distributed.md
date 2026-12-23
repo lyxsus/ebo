@@ -8,12 +8,12 @@ The review policy allows eight particular facts to vary. Three workers can each 
 { place, preview, answer } = std::discovery.
 :: = <https://example.org/review/>.
 plans = src::"./compiler/execute.ebo".
-sites = [[east, 63, 6, 2, 2],
-         [west, 255, 6, 5, 1],
-         [north, 255, 6, 4, 2]].
+sites = [[::east, 63, 6, 2, 2],
+         [::west, 255, 6, 5, 1],
+         [::north, 255, 6, 4, 2]].
 plan = place(plans::decide, sites, replicas: 2, failures: 1).
 allOnline = preview(plan, plans::ctx).
-oneOffline = preview(plan, plans::ctx, offline: [west]).
+oneOffline = preview(plan, plans::ctx, offline: [::west]).
 answerSame = answer(allOnline) == answer(oneOffline).
 ```
 

@@ -138,7 +138,7 @@ fn static_demand_follows_prelude_aliases_without_guessing_by_spelling() {
         Ok(match req {
             "project::prelude" => Source::new(
                 "prelude",
-                "pub readData = std::rdf::dataset. pub {subjects} = std::rdf.",
+                "pub readData = std::rdf::dataset. pub { subjects } = std::relations.",
             ),
             "src::people" => Source::new("people", MIXED),
             _ => panic!("unwanted dependency {req}"),

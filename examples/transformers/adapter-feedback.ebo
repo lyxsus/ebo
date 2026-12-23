@@ -1,7 +1,7 @@
 # An interactive last-layer Q/V update over a frozen decoder.
 # p = [query A, query B, value A, value B]. Label indices start at 0.
 ...std::prelude.
-...std::nn.
+...std::nn::prelude.
 ...std::diff.
 
 pub feedback(net, table, ids, p, scale, rate) = {

@@ -50,12 +50,12 @@ for (const [k] of w.pages) assert(html.includes(k + '.html'))
 for (const [query, target] of [
   ['std::diff', 'std.html#std-diff'],
   ['std::nn::prelude', 'std.html#std-nn'],
-  ['std::math::linear', 'std.html#std-tensor'],
+  ['std::tensor', 'std.html#std-tensor'],
   ['std::types::UInt45', 'std.html#std-types'],
   ['std::nn::linear', 'functions.html#fn-linear'],
   ['std::diff::prelude::gradient()', 'functions.html#fn-gradient'],
   ['std::rdf::project', 'functions.html#fn-project'],
-  ['std::math::linear::matmul', 'functions.html#fn-matmul'],
+  ['std::tensor::matmul', 'functions.html#fn-matmul'],
   ['CPU model', 'playground.html#models'],
   ['Scorer + gradients', 'playground.html#models'],
   ['Live ranker', 'playground.html#models'],
@@ -82,7 +82,7 @@ console.log(api.length + ' function and language form entries checked')
 const { scopes, revision } = await execute({ mode: 'standard', source: '', files: {} })
 assert(read('std.html').includes(revision))
 assert.equal(scopes.std.host, undefined)
-assert.equal(scopes['std::math'].linear.scope, 'std::tensor')
+assert(!scopes['std::nn'].exp && scopes['std::nn::prelude'].exp)
 async function checkImports(declarations, expression = '42') {
   const result = await execute({
     mode: 'checked',

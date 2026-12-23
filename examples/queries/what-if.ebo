@@ -5,11 +5,11 @@ lib = src::"./library.ebo".
 ctx = snapshot(load("../review.ttl"), infer: subclass).
 once = remove(ctx, graph { b1 topic logic. }).
 twice = remove(once, graph { b1 topic graphs. }).
-before = match(ctx, lib::works(q)).
-middle = match(once, lib::works(q)).
-after = match(twice, lib::works(q)).
+before = match(ctx, lib::works(::q)).
+middle = match(once, lib::works(::q)).
+after = match(twice, lib::works(::q)).
 agreement = before & after.
 changed = (before | after) - agreement.
-why(middle, r: bo, w: b1).
+why(middle, r: ::bo, w: ::b1).
 # Expect 7, 7, 6 pairs. Only (bo, b1) disappears. The middle witness is graphs.
 # The original snapshot remains available.

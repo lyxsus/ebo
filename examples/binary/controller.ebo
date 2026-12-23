@@ -1,6 +1,6 @@
 # Same behavior as E183 run 20261221T223200Z-d74849. Bank supplied by the caller.
 { UInt2, UInt3, UInt16 } = std::types.
-{ toList } = std::binary.
+{ toList } = std::tensor.
 { concat } = std::prelude.
 pub states: UInt2[2,4,4] = [
     [[0, 1, 0, 0], [2, 3, 1, 0], [0, 1, 2, 0], [2, 3, 3, 0]],

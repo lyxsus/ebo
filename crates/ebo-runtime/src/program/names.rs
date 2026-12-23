@@ -338,7 +338,7 @@ impl Engine<'_> {
                 }
                 Value::Stream(stream) => {
                     let child = stream
-                        .split(&Value::String(name.into()))
+                        .substream(&Value::String(name.into()))
                         .map_err(|e| self.error(env, node, "O002", e))?;
                     add(&mut out, Value::Stream(child), stream.id());
                 }
@@ -505,17 +505,17 @@ impl Engine<'_> {
             Value::Exact(crate::exact::Atom::Domain(d))
         } else if !rdf
             && m.explicit()
-            && !m.declared_default
+            && !capture
+            && parts.peek().is_none()
             && !m
                 .declarations(name)
                 .any(|id| self.program.binding(id).kind == ebo_modules::KindOfBinding::Rdf)
         {
-            return Err(self.error(
-                env,
-                node,
-                "M003",
-                format!("unbound name {base} in explicit mode"),
-            ));
+            // An RDF term is spelled ::name in an expression. A bare name that
+            // no scope binds is a mistake even when it would make a valid IRI.
+            let owner = self.module_of(env.instance);
+            let message = self.program.unknown_name(owner, node, name);
+            return Err(self.error(env, node, "M003", message));
         } else if capture {
             return Err(self.error(env, node, "R002", format!("unbound capture {base}")));
         } else if parts.peek().is_some() {

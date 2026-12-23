@@ -35,7 +35,7 @@ s = snapshot(graph { cafe street park. shop street hill. }).
 on(streetName) = pattern(?place) {
     ?place street $streetName.
 }.
-places = match(s, on(park)).
+places = match(s, on(::park)).
 ```
 
 The answer is **cafe**. `?place` asks the graph for a value. `$streetName` uses the function argument. A bare `streetName` in a fact could mean a vocabulary term, so Ebo requires you to [make the capture explicit](why-code.html#why-three-kinds-of-name).

@@ -1,5 +1,5 @@
 ...std::rdf::prelude.
-...std::relations::{transpose, transitive, closure}.
+...std::relations::prelude::{transpose, transitive, closure}.
 :: = <https://example.org/>.
 
 pub parentEdge = edge(::parent).

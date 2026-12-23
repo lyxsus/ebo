@@ -21,13 +21,21 @@ If a blue label such as `: Snapshot` seems to be in the way, toggle **Types**. I
 
 ## A name cannot be resolved
 
-Check the vocabulary base and the file being imported. A named module exposes specific exports. A misspelling in a vocabulary can create a perfectly valid new identifier and later produce an empty result. [Inspect the assembled names](playground.html#names/defaults.ebo).
+`M003` means that nothing in scope has this name. When a similar name exists, the message suggests it. When a library declares the name, the message says where. For example `std::nn has no exp. It is in std::math`. If you meant an RDF term, write `::name`.
+
+Check the vocabulary base and the file being imported. A named module exposes specific exports. A misspelling in a fact or a pattern can still create a perfectly valid new identifier and later produce an empty result. [Inspect the assembled names](playground.html#names/defaults.ebo).
 
 The browser reads the bundled project. Open **Project files** and check the relative path from your entry file. The [offline import example](playground.html#queries/remote.ebo) fails on purpose. A missing policy cannot decide that zero people qualify.
 
 For an ambiguous name, use [candidates](functions.html#fn-candidates) to see the competing origins. For a cycle, try [selecting a single grounded binding](playground.html#names/cycle-a.ebo).
 
 ## A match returns no rows
+
+If the pattern needs a property that no fact uses, and one with a similar spelling exists, Ebo prints a warning next to the empty result.
+
+```text
+[W001] no fact in this graph has the property topc. Did you mean topic?
+```
 
 Start from a known fact and add conditions one at a time. This example deliberately spells the same number two ways.
 

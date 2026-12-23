@@ -1,6 +1,6 @@
 //! Canonical identities shared by linking, execution, static analysis and tools.
-//! A name can occur in several preludes. Its implementation and calling
-//! convention are always selected by the same canonical identifier.
+//! One namespace declares each name. Preludes open the names that programs use
+//! together, so the same declaration can occur in several of them.
 use std::{collections::BTreeMap, sync::OnceLock};
 
 pub const REVISION: &str = "ebo-std/1";
@@ -11,92 +11,86 @@ pub enum Native {
     Declaration(String),
 }
 
-const TABLE: &[(&str, &[&str])] = &[
-    ("path", &["fileName", "extension"]),
+/// The one namespace that declares each name.
+const HOMES: &[(&str, &[&str])] = &[
+    ("path", &["extension", "fileName"]),
     ("xml", &["parseXml", "toXml"]),
     ("csv", &["parseCsv", "toCsv"]),
     ("json", &["parseJson", "toJson"]),
-    ("regex", &["matchesRegex"]),
-    ("encoding", &["toUtf8", "fromUtf8", "sha256"]),
+    ("encoding", &["fromUtf8", "sha256", "toUtf8"]),
     (
         "text",
         &[
-            "trim",
-            "upper",
-            "lower",
-            "words",
-            "lines",
-            "split",
-            "join",
-            "replace",
-            "parseInt",
             "codepoints",
             "findRegex",
             "format",
+            "join",
+            "lines",
+            "lower",
+            "matchesRegex",
+            "parseInt",
+            "replace",
+            "split",
+            "trim",
+            "upper",
+            "words",
         ],
     ),
     (
         "binary",
         &[
-            "fromBase64",
             "binaryResource",
             "byteLength",
-            "dtype",
-            "gather",
+            "fromBase64",
             "fromHex",
-            "reshape",
-            "shapeOf",
-            "slice",
-            "tensor",
             "tensorBytes",
             "toBase64",
             "toHex",
-            "toList",
         ],
     ),
     (
         "collections",
         &[
-            "sortOrder",
-            "first",
-            "minimum",
-            "orderCapabilities",
+            "applyDelta",
+            "at",
             "compactDelta",
-            "emptyMap",
-            "put",
+            "concat",
+            "count",
             "drop",
-            "get",
+            "emptyMap",
             "entries",
-            "rowRecords",
-            "materializeCounts",
-            "watchChanges",
+            "first",
+            "get",
+            "graphDelta",
             "groupByKey",
             "indexByKey",
-            "uniqueKeys",
-            "graphDelta",
-            "applyDelta",
-            "reverseDelta",
+            "iterate",
+            "map",
+            "materializeCounts",
+            "minimum",
+            "orderCapabilities",
             "ordered",
             "position",
+            "put",
+            "reverseDelta",
+            "rowRecords",
+            "sortOrder",
             "take",
+            "uniqueKeys",
+            "watchChanges",
         ],
     ),
     (
         "diff",
         &[
             "batchMean",
-            "recompute",
-            "causalSoftmax",
-            "erf",
             "gradient",
             "hessian",
             "hvp",
             "jacobian",
             "jvp",
-            "relu",
-            "sigmoid",
+            "recompute",
             "stopGradient",
-            "tanh",
             "valueAndGrad",
             "vjp",
         ],
@@ -140,19 +134,6 @@ const TABLE: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "host",
-        &[
-            "framePullback",
-            "graphPullback",
-            "load",
-            "observe",
-            "scoreFrame",
-            "scoreGraph",
-            "trainFrame",
-            "trainGraph",
-        ],
-    ),
-    (
         "logic",
         &[
             "assembleCode",
@@ -165,12 +146,12 @@ const TABLE: &[(&str, &[&str])] = &[
             "extend",
             "parseExpression",
             "parseSource",
-            "syntaxText",
             "proveRule",
             "reflect",
             "rule",
             "ruleResults",
             "syntaxRoot",
+            "syntaxText",
             "theory",
             "verifyCode",
             "verifyEvidence",
@@ -180,29 +161,27 @@ const TABLE: &[(&str, &[&str])] = &[
     (
         "math",
         &[
-            "gcd",
-            "lcm",
-            "GF",
-            "at",
             "cholesky",
             "cos",
-            "count",
             "decode",
             "diag",
             "dropRows",
             "eigen",
             "encode",
+            "erf",
             "exists",
             "exp",
-            "forall",
-            "if",
             "fixpoint",
+            "forall",
+            "gcd",
+            "GF",
+            "lcm",
             "leastSquares",
             "log",
             "matrix",
             "max",
-            "min",
             "mean",
+            "min",
             "norm",
             "objects",
             "onesLike",
@@ -235,18 +214,10 @@ const TABLE: &[(&str, &[&str])] = &[
     (
         "nn",
         &[
-            "Float32",
-            "Float64",
             "adamw",
             "addmm",
             "arange",
             "argmax",
-            "batchMean",
-            "recompute",
-            "keyedScores",
-            "modelBundle",
-            "modelInfo",
-            "restoreModel",
             "cachedAttention",
             "causalAttention",
             "causalMask",
@@ -255,133 +226,65 @@ const TABLE: &[(&str, &[&str])] = &[
             "chunk",
             "concatLast",
             "continueTraining",
-            "cos",
             "crossEntropy",
             "dequantize",
-            "dtype",
-            "exp",
             "expectation",
             "fakeQuantize",
             "featureGradients",
-            "toFloat32",
-            "iterate",
             "frame",
             "framePullback",
             "freeze",
-            "gather",
             "gelu",
             "geluNew",
-            "gradient",
             "graphPullback",
             "int8Linear",
-            "jvp",
+            "keyedScores",
             "layerNorm",
-            "count",
             "linear",
-            "log",
             "lora",
             "loraInit",
             "lossAfter",
             "lossBefore",
-            "matmul",
-            "mean",
             "meanLast",
             "mergeLora",
+            "modelBundle",
+            "modelInfo",
             "parameterGradients",
             "propose",
             "quantize",
             "quantizedWeight",
             "relu",
             "repeatAxis",
-            "reshape",
+            "restoreModel",
             "restoreTraining",
             "rmsNorm",
             "rope",
-            "rsqrt",
             "sampleToken",
             "scatterAdd",
             "scoreFrame",
             "scoreGraph",
             "sgd",
-            "shapeOf",
             "shard",
             "sigmoid",
             "silu",
-            "sin",
-            "slice",
             "softmax",
-            "sqrt",
-            "stopGradient",
-            "sum",
-            "tanh",
-            "tensor",
-            "toList",
+            "toFloat32",
             "topByScore",
             "trainFrame",
             "trainGraph",
             "trainingCheckpoint",
-            "transpose",
-            "uniform",
             "updatedScores",
-            "valueAndGrad",
-            "vjp",
         ],
     ),
     (
         "prelude",
         &[
-            "Bool",
-            "Bytes",
-            "Float32",
-            "Float64",
-            "Graph",
-            "IRI",
-            "Int",
-            "List",
-            "Pattern",
-            "Rational",
-            "Snapshot",
-            "String",
-            "Tensor",
-            "Term",
-            "Type",
-            "candidates",
-            "refine",
-            "checkRefinement",
             "caseOf",
-            "variant",
-            "concat",
-            "count",
-            "dataset",
-            "exists",
-            "exports",
-            "first",
-            "iterate",
-            "forall",
+            "checkRefinement",
             "if",
-            "instantiate",
-            "isomorphic",
-            "map",
-            "match",
-            "max",
-            "min",
-            "mean",
-            "mergeExports",
-            "moduleOf",
-            "moduleRevision",
-            "observe",
-            "ordered",
-            "reduce",
+            "refine",
             "require",
-            "sameInstance",
-            "snapshot",
-            "sum",
-            "syntax",
-            "take",
-            "validate",
-            "vocabulary",
-            "why",
-            "whyNot",
+            "variant",
         ],
     ),
     (
@@ -391,79 +294,58 @@ const TABLE: &[(&str, &[&str])] = &[
             "normal",
             "random",
             "shuffle",
-            "split",
+            "substream",
             "uniform",
         ],
     ),
-    (
-        "relations",
-        &["transpose", "edge", "transitive", "closure", "subjects"],
-    ),
+    ("relations", &["closure", "edge", "subjects", "transitive"]),
     (
         "rdf",
         &[
-            "String",
-            "Int",
-            "Bool",
-            "IRI",
-            "Term",
-            "List",
-            "Cardinality",
-            "identity",
-            "location",
-            "properties",
-            "validators",
-            "describe",
-            "editor",
-            "numericFields",
-            "schema",
-            "shapeOf",
-            "at",
-            "view",
-            "subjects",
-            "edge",
-            "known",
-            "complete",
-            "exists",
-            "count",
-            "unique",
-            "otherwise",
             "add",
             "advance",
             "asserted",
             "atLeast",
             "candidates",
             "canonicalize",
-            "cards",
+            "Cardinality",
             "checkTypes",
-            "concat",
+            "complete",
             "conforms",
             "current",
             "dataset",
+            "describe",
+            "editor",
             "equivalent",
             "exports",
+            "identity",
             "instantiate",
             "intersectAll",
             "isomorphic",
+            "known",
             "load",
-            "map",
+            "location",
             "match",
             "materialize",
-            "max",
-            "min",
             "mergeExports",
             "moduleOf",
             "moduleRevision",
-            "observe",
+            "numericFields",
+            "otherwise",
             "project",
+            "properties",
             "remove",
             "reportGraph",
             "sameInstance",
+            "schema",
             "selectGraph",
             "snapshot",
             "syntax",
+            "unique",
             "validate",
+            "validators",
             "verifyWatch",
+            "view",
             "vocabulary",
             "watch",
             "why",
@@ -474,18 +356,6 @@ const TABLE: &[(&str, &[&str])] = &[
     (
         "tensor",
         &[
-            "Bool",
-            "present",
-            "fill",
-            "completeRows",
-            "resolveCells",
-            "cellEvidence",
-            "featurize",
-            "categorical",
-            "refreshFeatures",
-            "featureChanges",
-            "Float32",
-            "Float64",
             "adjoint",
             "align",
             "anyOver",
@@ -494,12 +364,18 @@ const TABLE: &[(&str, &[&str])] = &[
             "asNat",
             "axesOf",
             "axis",
+            "categorical",
+            "cellEvidence",
             "checkDot",
             "columnKeys",
             "comparePlans",
+            "completeRows",
             "contract",
             "dot",
             "dtype",
+            "featureChanges",
+            "featurize",
+            "fill",
             "gather",
             "incidence",
             "inner",
@@ -507,17 +383,20 @@ const TABLE: &[(&str, &[&str])] = &[
             "keyed",
             "keys",
             "linearAlgebra",
-            "tabulate",
             "matmul",
             "positional",
+            "present",
             "pullback",
             "reduceSum",
+            "refreshFeatures",
             "reorder",
             "reshape",
+            "resolveCells",
             "rowSums",
             "shapeOf",
             "slice",
             "storageSlot",
+            "tabulate",
             "tensor",
             "toList",
             "transpose",
@@ -538,22 +417,22 @@ const TABLE: &[(&str, &[&str])] = &[
             "Complex",
             "Derivation",
             "Evidence",
+            "FeatureCells",
             "Float16",
             "Float32",
             "Float64",
             "Graph",
-            "IRI",
             "Int",
+            "IRI",
             "Iri",
             "List",
             "LookupTable",
-            "Pattern",
-            "Path",
+            "Matrix",
             "Optimizer",
-            "FeatureCells",
+            "Path",
+            "Pattern",
             "Rational",
             "Real",
-            "Matrix",
             "Rows",
             "RuleDiscovery",
             "RulePlan",
@@ -576,51 +455,170 @@ const TABLE: &[(&str, &[&str])] = &[
             "diff",
             "diffByKey",
             "rankCards",
-            "scoreCards",
             "recheck",
+            "scoreCards",
             "selectCard",
         ],
     ),
 ];
-type Library = BTreeMap<String, BTreeMap<String, Native>>;
+
+/// What a prelude opens besides the names of its own namespace.
+const BUNDLES: &[(&str, &[&str])] = &[
+    (
+        "binary",
+        &[
+            "dtype", "gather", "reshape", "shapeOf", "slice", "tensor", "toList",
+        ],
+    ),
+    ("diff", &["causalSoftmax", "erf", "relu", "sigmoid", "tanh"]),
+    ("math", &["at", "count", "if"]),
+    (
+        "nn",
+        &[
+            "batchMean",
+            "cos",
+            "count",
+            "dtype",
+            "exp",
+            "Float32",
+            "Float64",
+            "gather",
+            "gradient",
+            "iterate",
+            "jvp",
+            "log",
+            "matmul",
+            "mean",
+            "recompute",
+            "reshape",
+            "rsqrt",
+            "shapeOf",
+            "sin",
+            "slice",
+            "sqrt",
+            "stopGradient",
+            "sum",
+            "tanh",
+            "tensor",
+            "toList",
+            "transpose",
+            "uniform",
+            "valueAndGrad",
+            "vjp",
+        ],
+    ),
+    (
+        "prelude",
+        &[
+            "Bool",
+            "Bytes",
+            "candidates",
+            "concat",
+            "count",
+            "dataset",
+            "exists",
+            "exports",
+            "first",
+            "Float32",
+            "Float64",
+            "forall",
+            "Graph",
+            "instantiate",
+            "Int",
+            "IRI",
+            "isomorphic",
+            "iterate",
+            "List",
+            "map",
+            "match",
+            "max",
+            "mean",
+            "mergeExports",
+            "min",
+            "moduleOf",
+            "moduleRevision",
+            "observe",
+            "ordered",
+            "Pattern",
+            "Rational",
+            "reduce",
+            "sameInstance",
+            "Snapshot",
+            "snapshot",
+            "String",
+            "sum",
+            "syntax",
+            "take",
+            "Tensor",
+            "Term",
+            "Type",
+            "validate",
+            "vocabulary",
+            "why",
+            "whyNot",
+        ],
+    ),
+    ("relations", &["transpose"]),
+    (
+        "rdf",
+        &[
+            "at", "Bool", "cards", "concat", "count", "edge", "exists", "Int", "IRI", "List",
+            "map", "max", "min", "observe", "shapeOf", "String", "subjects", "Term",
+        ],
+    ),
+    ("tensor", &["Bool", "Float32", "Float64"]),
+];
+
+/// Requests that a host answers.
+const HOST: &[&str] = &[
+    "framePullback",
+    "graphPullback",
+    "load",
+    "observe",
+    "scoreFrame",
+    "scoreGraph",
+    "trainFrame",
+    "trainGraph",
+];
+type Members = BTreeMap<String, Native>;
+type Library = BTreeMap<String, Members>;
+fn declare(names: &[&str]) -> impl Iterator<Item = (String, Native)> {
+    names
+        .iter()
+        .map(|n| (n.to_string(), Native::Declaration(n.to_string())))
+}
 fn library() -> &'static Library {
     static INDEX: OnceLock<Library> = OnceLock::new();
     INDEX.get_or_init(|| {
         let mut index = Library::new();
-        for &(group, names) in TABLE {
-            let ns = if group == "host" {
-                "host".into()
-            } else {
-                format!("std::{group}")
-            };
-            let mut exports = BTreeMap::new();
-            for name in names {
-                exports.insert(name.to_string(), Native::Declaration(name.to_string()));
-            }
+        index.insert("host".into(), declare(HOST).collect());
+        for &(group, names) in HOMES {
+            let ns = format!("std::{group}");
+            let mut exports: Members = declare(names).collect();
+            let bundle = BUNDLES
+                .iter()
+                .find(|b| b.0 == group)
+                .map_or(&[][..], |b| b.1);
             if group == "types" {
                 for i in 1..=64 {
-                    for name in [format!("UInt{i}"), format!("Int{i}")] {
-                        exports.insert(name.clone(), Native::Declaration(name));
-                    }
+                    exports.extend(declare(&[&format!("UInt{i}"), &format!("Int{i}")]));
                 }
             }
-            if group != "host" {
-                index
-                    .entry("std".into())
-                    .or_default()
-                    .insert(group.into(), Native::Namespace(ns.clone()));
-                if !matches!(group, "prelude" | "types") {
-                    let prelude = format!("{ns}::prelude");
-                    index.insert(prelude.clone(), exports.clone());
-                    exports.insert("prelude".into(), Native::Namespace(prelude));
-                }
+            if group == "prelude" {
+                exports.extend(declare(bundle));
+            } else if group != "types" {
+                let prelude = format!("{ns}::prelude");
+                let mut opened = exports.clone();
+                opened.extend(declare(bundle));
+                index.insert(prelude.clone(), opened);
+                exports.insert("prelude".into(), Native::Namespace(prelude));
             }
+            index
+                .entry("std".into())
+                .or_default()
+                .insert(group.into(), Native::Namespace(ns.clone()));
             index.insert(ns, exports);
         }
-        index
-            .get_mut("std::math")
-            .unwrap()
-            .insert("linear".into(), Native::Namespace("std::tensor".into()));
         index
     })
 }
@@ -633,6 +631,23 @@ pub fn resolve(namespace: &str, name: &str) -> Option<Native> {
     members(namespace)?.get(name).cloned()
 }
 
+/// The namespace that declares a name.
+pub fn home(name: &str) -> Option<&'static str> {
+    let (group, _) = HOMES.iter().find(|(_, names)| names.contains(&name))?;
+    library()
+        .keys()
+        .find(|ns| ns.strip_prefix("std::") == Some(group))
+        .map(String::as_str)
+}
+
+/// Where to import a name that is missing from the scope.
+pub fn source(name: &str) -> Option<&'static str> {
+    if resolve("std::prelude", name).is_some() {
+        return Some("std::prelude");
+    }
+    home(name)
+}
+
 pub fn is_type(name: &str) -> bool {
     members("std::types").is_some_and(|ns| ns.contains_key(name))
 }
@@ -641,4 +656,35 @@ pub fn is_builtin(name: &str) -> bool {
     library()
         .values()
         .any(|ns| matches!(ns.get(name), Some(Native::Declaration(_))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_name_has_one_home() {
+        let mut homes = BTreeMap::new();
+        for (group, names) in HOMES {
+            for name in *names {
+                let before = homes.insert(name, group);
+                assert_eq!(before, None, "{name} is declared twice");
+            }
+        }
+        for (group, names) in BUNDLES {
+            for name in *names {
+                let home = homes
+                    .get(name)
+                    .unwrap_or_else(|| panic!("{name} has no home"));
+                assert_ne!(home, &group, "{name} is already part of {group}");
+            }
+        }
+        for name in HOST {
+            assert!(homes.contains_key(name), "{name} has no home");
+        }
+        assert_eq!(home("exp"), Some("std::math"));
+        assert_eq!(source("sum"), Some("std::prelude"));
+        assert!(resolve("std::nn", "exp").is_none());
+        assert!(resolve("std::nn::prelude", "exp").is_some());
+    }
 }

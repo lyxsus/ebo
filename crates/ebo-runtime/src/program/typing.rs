@@ -135,6 +135,20 @@ impl Engine<'_> {
                 if let Some(ty) = self.primitive(env, node) {
                     return Ok(ty);
                 }
+                // A colon or type operator already says that a class follows.
+                let token = node.first_token().unwrap();
+                let owner = self.module_of(env.instance);
+                let m = self.program.module(owner);
+                if m.explicit()
+                    && m.declared_default
+                    && token.kind() == Kind::Name
+                    && !env.locals.contains_key(token.text())
+                    && self.program.lexical(owner, token.text(), node)?.is_none()
+                {
+                    return self
+                        .rdf(env, node)
+                        .and_then(|i| Type::named(i).map_err(|f| self.fault(env, node, f)));
+                }
             }
             Kind::Call
             | Kind::Lookup

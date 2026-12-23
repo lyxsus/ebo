@@ -71,7 +71,7 @@ def fixture(file, seed):
     x = rng.standard_normal((2, width), dtype=np.float32)
     program = f"""
     ...std::prelude.
-    ...std::nn.
+    ...std::nn::prelude.
     ...std::diff.
     m=src::"./model.safetensors".
     x=observe("input",Float32[2,{width}]).

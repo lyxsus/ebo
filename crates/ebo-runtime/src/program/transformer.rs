@@ -507,10 +507,11 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
             }
             .output()
         }
-        ("sqrt", [v]) if !matches!(v, Value::Dense(_)) => {
-            Float::new(Precision::Float32, scalar(v)?.sqrt() as f64)
-                .map(Value::Float)
-                .map_err(|_| "invalid square root".into())
+        // A plain number keeps its own precision. Exact numbers use Float64.
+        ("sqrt" | "rsqrt" | "sin" | "cos" | "silu" | "gelu" | "geluNew", [v])
+            if !matches!(v, Value::Dense(_)) =>
+        {
+            super::ad::apply(name, xs)
         }
         ("repeatAxis", [Value::Dense(t), count, axis]) => {
             let a = integer(axis)?;

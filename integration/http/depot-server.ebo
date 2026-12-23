@@ -1,7 +1,6 @@
 # Ordinary Ebo decides which requests need the single granted compute operation.
 ...std::prelude.
 ...std::text.
-...std::regex.
 http = src::"./server.ebo".
 depot = src::"./depot.ebo".
 
@@ -38,19 +37,12 @@ checked(state, receipt) = if(
     ),
     problem("500 Internal Server Error", "reference mismatch", state::head)
 ).
-pub resume(state, event, receipt) = if(
-    event == "ok",
-    checked(state, receipt),
-    if(
-        event == "timeout",
-        problem("504 Gateway Timeout", "compute timeout", state::head),
-        if(
-            event == "busy",
-            problem("503 Service Unavailable", "worker busy", state::head),
-            problem("503 Service Unavailable", "compute failed", state::head)
-        )
-    )
-).
+pub resume(state, event, receipt) = if {
+    event == "ok" => checked(state, receipt);
+    event == "timeout" => problem("504 Gateway Timeout", "compute timeout", state::head);
+    event == "busy" => problem("503 Service Unavailable", "worker busy", state::head);
+    else => problem("503 Service Unavailable", "compute failed", state::head)
+}.
 
 pub test_submit() = route("/depot/a", false)::value == "a".
 pub test_invalid() = route("/depot/c", false)::op == "write_close".

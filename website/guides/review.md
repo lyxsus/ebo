@@ -37,24 +37,24 @@ Turning off inference instead removes **both** of Bo’s papers. The facts about
 | Di | 2 | 2 | Shares Ada’s employer |
 | Eli | 2 | 2 | Eligible |
 
-The library below packages the first query as `works(q)`. Read the definition of `enough` first. It requires two **distinct** paper identifiers for each reviewer.
+The library below packages the first query as `works(::q)`. Read the definition of `enough` first. It requires two **distinct** paper identifiers for each reviewer.
 
 ```ebo
 ...std::rdf::prelude.
 :: = <https://example.org/review/>.
 lib = src::"./queries/library.ebo".
 s = snapshot(load("./review.ttl"),
-    infer: subclass, complete: [author, employer]).
-enough = atLeast(lib::works(q), 2, by: ?r, distinct: ?w).
+    infer: subclass, complete: [::author, ::employer]).
+enough = atLeast(lib::works(::q), 2, by: ?r, distinct: ?w).
 colleague = pattern(?r) {
     q author ?a.
     ?a employer ?org.
     ?r employer ?org.
 }.
 authors = pattern(?r) { q author ?r. }.
-rows = match(s, (lib::pool(q) & enough) - colleague - authors).
-whyNot(rows, r: cy).
-whyNot(rows, r: di).
+rows = match(s, (lib::pool(::q) & enough) - colleague - authors).
+whyNot(rows, r: ::cy).
+whyNot(rows, r: ::di).
 ```
 
 **Bo and Eli** remain. Look at the two rejection explanations. Cy misses the threshold. Di meets the threshold and fails the employer check.
@@ -63,6 +63,6 @@ whyNot(rows, r: di).
 
 ## State the assumption
 
-`complete: [author, employer]` says the author and employer lists are complete for this decision. It’s a promise from the caller. Ebo cannot discover a missing employer by looking at the file alone. [Why absence needs a boundary](why-evidence.html#when-does-absence-count).
+`complete: [::author, ::employer]` says the author and employer lists are complete for this decision. It’s a promise from the caller. Ebo cannot discover a missing employer by looking at the file alone. [Why absence needs a boundary](why-evidence.html#when-does-absence-count).
 
 Follow this query through [incremental edits](exchange.html) and then [rank only the eligible people](live.html).

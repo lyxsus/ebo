@@ -123,7 +123,7 @@ fn permissions_precision_and_stale_axes_are_checked() {
         ("1 / 32", "0", "learning rate"),
         (
             "keys(prediction), [2",
-            "keys(updatedScores(trainGraph(ctx, features, s7, upstream, 1/32))), [2",
+            "keys(updatedScores(trainGraph(ctx, features, ::s7, upstream, 1/32))), [2",
             "ordered keys",
         ),
         (
@@ -159,9 +159,9 @@ fn same_counts_are_insufficient_to_retarget_a_cotangent() {
         b = snapshot(graph { w {author bo; writer bo; topic graphs}. bo: Reviewer. }).
         p = pattern(?r,?t) { ?w { author ?r; topic ?t }. }.
         q = pattern(?r,?t) { ?w { writer ?r; topic ?t }. }.
-        y = scoreGraph(a,p,s7).
+        y = scoreGraph(a,p,::s7).
         u = keyed(keys(y), [1,2,3,4]).
-        z = graphPullback(a,p,s7,u).
+        z = graphPullback(a,p,::s7,u).
     "#;
     let file = put(dir, "same.ebo", source);
     let out = report(dir, &file, &args);
