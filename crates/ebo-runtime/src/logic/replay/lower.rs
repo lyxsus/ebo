@@ -627,7 +627,9 @@ impl Lowered {
             for t in &a.terms {
                 match t {
                     Term::Constant(c) => number(out, *c as usize),
-                    Term::Slot(s) => number(out, *s as usize + (1 << 40)),
+                    // The wire namespace is 64-bit even on wasm32.
+                    // Keep the original eight bytes and avoid a usize shift.
+                    Term::Slot(s) => out.extend(slot_digest_bytes(*s as u64)),
                 }
             }
         }
@@ -689,4 +691,22 @@ fn anonymous(text: &str, seen: &mut HashMap<String, usize>) -> String {
         out.push_str(&format!("_:{id}{}", &part[end..]));
     }
     out
+}
+
+
+// Slots occupy a separate namespace above every u32 constant ID.
+fn slot_digest_bytes(slot: u64) -> [u8; 8] {
+    (slot + (1_u64 << 40)).to_le_bytes()
+}
+
+#[cfg(test)]
+mod digest_tests {
+    use super::slot_digest_bytes;
+
+    #[test]
+    fn slot_digest_uses_fixed_width_namespace() {
+        assert_eq!(slot_digest_bytes(0), [0, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!(slot_digest_bytes(257), [1, 1, 0, 0, 0, 1, 0, 0]);
+        assert_ne!(slot_digest_bytes(0), (u32::MAX as u64).to_le_bytes());
+    }
 }
