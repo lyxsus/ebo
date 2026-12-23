@@ -62,7 +62,7 @@ impl Lowered {
     fn visible(&self, view: &ViewNode, p: u32, out: &mut Vec<[u32; 3]>) -> Result<()> {
         let safe = match view.profile {
             Regime::None => true,
-            Regime::Subclass => self.terms.value(p as usize).text() != rdf::TYPE.as_str(),
+            Regime::Subclass => self.terms.value(p).text() != rdf::TYPE.as_str(),
             Regime::Rdfs | Regime::OwlRl => false,
         };
         if !safe {
@@ -74,7 +74,7 @@ impl Lowered {
     fn derivable(&self, p: u32) -> String {
         format!(
             "cannot replay an exclusion on {}, because a rule or profile may add such facts",
-            self.terms.value(p as usize).text()
+            self.terms.value(p).text()
         )
     }
 

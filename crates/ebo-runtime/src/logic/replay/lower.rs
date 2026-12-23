@@ -637,7 +637,7 @@ impl Lowered {
         let mut blanks = HashMap::new();
         number(&mut out, self.terms.len());
         for id in 0..self.terms.len() {
-            let term = self.terms.value(id);
+            let term = self.terms.value(id as u32);
             let (tag, text) = match term {
                 Ground::Iri(i) => (0, i.as_str().to_owned()),
                 Ground::Other(s) if s.starts_with("_:") || s.starts_with("<<") => {
@@ -692,7 +692,6 @@ fn anonymous(text: &str, seen: &mut HashMap<String, usize>) -> String {
     }
     out
 }
-
 
 // Slots occupy a separate namespace above every u32 constant ID.
 fn slot_digest_bytes(slot: u64) -> [u8; 8] {

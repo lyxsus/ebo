@@ -424,7 +424,7 @@ impl Lowered {
 
     fn text(&self, t: &Term) -> Json {
         match t {
-            Term::Constant(id) => json!(self.terms.value(*id as usize).text()),
+            Term::Constant(id) => json!(self.terms.value(*id).text()),
             Term::Slot(_) => unreachable!("replayed atoms are ground"),
         }
     }
@@ -445,7 +445,7 @@ impl Lowered {
             return Ok(());
         };
         let term = |i: usize| match atom.terms[i] {
-            Term::Constant(id) => self.terms.value(id as usize),
+            Term::Constant(id) => self.terms.value(id),
             Term::Slot(_) => unreachable!("replayed atoms are ground"),
         };
         let iri = |i| matches!(term(i), Ground::Iri(_));
