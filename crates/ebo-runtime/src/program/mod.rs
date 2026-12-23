@@ -434,12 +434,14 @@ struct Cached {
 
 type Natives = std::collections::HashMap<(ModuleId, Node), Option<String>>;
 type Tails = std::collections::HashMap<(ModuleId, Node), bool>;
+type Sites = std::collections::HashMap<(ModuleId, ebo_syntax::TextRange), String>;
 
 /// What the source alone decides. A prepared program keeps it between calls.
 #[derive(Default)]
 struct Lookups {
     natives: Natives,
     tails: Tails,
+    sites: Sites,
 }
 
 pub struct Engine<'p> {
@@ -477,6 +479,8 @@ pub struct Engine<'p> {
     natives: std::cell::RefCell<Natives>,
     /// Whether each function body can end in a jump.
     tails: std::cell::RefCell<Tails>,
+    /// Places in the source as text. Finding a line reads the file up to it.
+    sites: std::cell::RefCell<Sites>,
     /// Bytes of stack added so far for deep recursion.
     stack: usize,
     // Steps one loop may take before it stops with an error.
@@ -532,6 +536,7 @@ impl<'p> Engine<'p> {
             depth: 0,
             natives: Default::default(),
             tails: Default::default(),
+            sites: Default::default(),
             stack: 0,
             loop_limit: usize::MAX,
             differentiating: false,
@@ -590,10 +595,13 @@ impl<'p> Engine<'p> {
     }
 
     fn site(&self, env: &Env, node: &Node) -> String {
-        self.program
-            .module(self.module_of(env.instance))
-            .source
-            .site(node.text_range())
+        let module = self.module_of(env.instance);
+        let range = node.text_range();
+        self.sites
+            .borrow_mut()
+            .entry((module, range))
+            .or_insert_with(|| self.program.module(module).source.site(range))
+            .clone()
     }
 
     /// Force just one root export. Other exports and all top-level queries
@@ -852,6 +860,7 @@ impl Engine<'_> {
     fn swap_lookups(&mut self, kept: &mut Lookups) {
         std::mem::swap(self.natives.get_mut(), &mut kept.natives);
         std::mem::swap(self.tails.get_mut(), &mut kept.tails);
+        std::mem::swap(self.sites.get_mut(), &mut kept.sites);
     }
     pub(crate) fn prepare_skill(&mut self) -> Result<()> {
         self.strict = true;
