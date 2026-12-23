@@ -1,0 +1,376 @@
+# The formatter of ebo-syntax. It decides block breaks before it writes any
+# whitespace, so formatting twice gives the same text.
+...std::prelude.
+...std::collections.
+...std::text.
+parser = src::parser.
+
+flatten(lists) = {
+    add(all, i) = concat(all, lists[i]).
+    iterate([], count(lists), add)
+}.
+
+lookup(map, key, otherwise) = {
+    found = get(map, key).
+    if(found::tag == "Some", found::value, otherwise)
+}.
+
+last(xs) = xs[count(xs) - 1].
+
+pop(xs) = take(xs, count(xs) - 1).
+
+# The tokens of a tree in order, each with the kind of the node around it.
+leaves(n) = flatten(
+    [
+        if {
+            k::node == "" => [(at: k::at, parent: n::node, until: -1)];
+            k::node == "PubKw" => [(at: k::at, parent: n::node, until: -1)];
+            k::node == "QuotedText" => [(at: k::at, parent: n::node, until: k::kids[0])];
+            else => leaves(k)
+        } for k in n::kids
+    ]
+).
+
+breaksIn(text) = count(findRegex(text, "\r\n|\r|\n")).
+
+quotedText(tokens, first, until) = join([tokens[i]::text for i in std::nn::arange(first, until, 1)], "").
+
+widthOf(text) = count(codepoints(text)).
+
+# ---- Items ----
+
+# One step for every token, spaces included. `spots` maps a position among all
+# tokens to the node around it.
+collect(parsed, spots, quotes) = {
+    tokens = parsed::tokens.
+    total = count(tokens).
+    step(s, i) = {
+        t = tokens[i].
+        inQuote = i >= s::skip.
+        if {
+            !inQuote => s;
+            t::kind == "Space" & lookup(quotes, i, -1) < 0 => (
+                items: s::items,
+                expanded: s::expanded,
+                opens: s::opens,
+                breaks: s::breaks + breaksIn(t::text),
+                width: s::width,
+                crlf: s::crlf | matchesRegex(t::text, "\r\n"),
+                skip: s::skip
+            );
+            else => token(s, spots, quotes, t, i)
+        }
+    }.
+    none = (
+        items: [],
+        expanded: emptyMap(),
+        opens: [],
+        breaks: 0,
+        width: 0,
+        crlf: false,
+        skip: 0
+    ).
+    iterate(none, total, step)
+}.
+
+token(s, spots, quotes, t, i) = {
+    until = lookup(quotes, i, -1).
+    quoted = until >= 0.
+    kind = if(quoted, "QuotedText", t::kind).
+    text = if(quoted, quotedText(spots::tokens, i, until), t::text).
+    parent = if(kind == "Comment", "", lookup(spots::parents, i, "")).
+    above = if(
+        s::breaks > 0 & count(s::opens) > 0,
+        put(s::expanded, last(s::opens)::item, true),
+        s::expanded
+    ).
+    here = count(s::items).
+    opening = kind in ["LBrace", "LBracket", "LParen"].
+    closing = kind in ["RBrace", "RBracket", "RParen"].
+    open = if(closing, last(s::opens), (item: 0, width: 0)).
+    broken = closing & open::item + 1 < here & (
+        lookup(above, open::item, false) | s::width - open::width > 88 | (kind == "RBrace" & parent in ["Pattern", "GraphBody", "Block", "Choice"])
+    ).
+    opens = if {
+        opening => concat(s::opens, [(item: here, width: s::width)]);
+        closing => pop(s::opens);
+        else => s::opens
+    }.
+    closed = if(closing, put(above, open::item, broken), above).
+    spread = if(
+        broken & count(opens) > 0,
+        put(closed, last(opens)::item, true),
+        closed
+    ).
+    (
+        items: concat(
+            s::items,
+            [(kind: kind, text: text, parent: parent, breaks: s::breaks, at: i)]
+        ),
+        expanded: if(broken, put(spread, here, true), spread),
+        opens: opens,
+        breaks: 0,
+        width: s::width + widthOf(text) + 1,
+        crlf: s::crlf,
+        skip: if(quoted, until, s::skip)
+    )
+}.
+
+# An opening token and the one that closes it share the decision.
+expandedAt(state, i) = lookup(state::expanded, i, false).
+
+# Whether `item` follows `before` without a space.
+attaches(item, before) = {
+    k = item::kind.
+    parent = item::parent.
+    j = before::kind.
+    above = before::parent.
+    if {
+        parent == "Quotation" & above == "Quotation" => true;
+        k in [
+            "Dot",
+            "Comma",
+            "Semi",
+            "Colon",
+            "RParen",
+            "RBracket",
+            "QuoteClose",
+            "Datatype"
+        ] => true;
+        k == "RBrace" => j == "LBrace" | parent in ["Projection", "ProjectionFields"];
+        k == "Path" & parent == "Select" => true;
+        k == "Scope" & parent in ["Projection", "ProjectionItem", "Select"] => true;
+        k in ["LBracket", "Question"] & parent == "Index" => true;
+        k == "LParen" & parent in ["Call", "Parameters", "Pattern", "Lookup", "Import"] => true;
+        k == "Scope" & parent in ["Namespace", "Lookup"] & j in ["Name", "Path"] => true;
+        k in ["Star", "Plus", "Question"] & parent == "ShapeField" => true;
+        j in ["LParen", "LBracket", "QuoteOpen", "Datatype", "Ellipsis"] => true;
+        j == "Scope" & above in ["Projection", "ProjectionItem", "Select", "Lookup"] => true;
+        j == "LBrace" & above in ["Projection", "ProjectionFields"] => true;
+        j in ["Plus", "Minus", "Bang"] => above in ["Literal", "Unary"];
+        else => false
+    }
+}.
+
+# ---- Long arms of a choice ----
+
+# A long arm puts its value below the condition. A value that already spans
+# several lines stays next to the arrow.
+wrapArms(state) = {
+    items = state::items.
+    gap(start, j) = if(j > start & !attaches(items[j], items[j - 1]), 1, 0).
+    measure(start, end) = sum(
+        [
+            widthOf(items[j]::text) + gap(start, j) for j in std::nn::arange(start, end, 1)
+        ]
+    ).
+    flat(start, end) = count(
+        [
+            1 for j in std::nn::arange(start, end, 1) if expandedAt(state, j) | items[j]::kind == "Comment"
+        ]
+    ) == 0.
+    step(s, i) = {
+        k = items[i]::kind.
+        choice = items[i]::parent == "Choice".
+        ends = choice & k in ["RBrace", "Semi"].
+        popped = ends & count(s::arms) > 0.
+        arm = if(popped, last(s::arms), (start: 0, arrow: -1)).
+        arms = if(popped, pop(s::arms), s::arms).
+        wrapped = if(
+            popped & arm::arrow >= 0,
+            put(s::wrapped, arm::arrow, flat(arm::start, i) & measure(arm::start, i) > 88),
+            s::wrapped
+        ).
+        next = if {
+            choice & k in ["LBrace", "Semi"] => concat(arms, [(start: i + 1, arrow: -1)]);
+            choice & k == "FatArrow" => concat(pop(arms), [(start: last(arms)::start, arrow: i)]);
+            else => arms
+        }.
+        (arms: next, wrapped: wrapped)
+    }.
+    iterate((arms: [], wrapped: emptyMap()), count(items), step)::wrapped
+}.
+
+# ---- Paragraphs ----
+
+structuralKinds = ["TargetShape", "NamedGraph", "Graph", "Pattern"].
+defines = ["Parameters", "Block", "Choice", "GraphBody", "Pattern", "Shape"].
+
+holds(n, kinds) = n::node in kinds | holdsBelow(n, kinds, 0).
+
+holdsBelow(n, kinds, i) = if {
+    i >= count(n::kids) => false;
+    !(n::kids[i]::node in ["", "QuotedText", "PubKw"]) & holds(n::kids[i], kinds) => true;
+    else => holdsBelow(n, kinds, i + 1)
+}.
+
+structural(n) = n::node in structuralKinds | (n::node == "Definition" & holdsBelow(n, defines, 0)).
+
+firstAt(n) = if(n::node in ["", "PubKw", "QuotedText"], n::at, firstAt(n::kids[0])).
+
+lastAt(n) = if {
+    n::node in ["", "PubKw"] => n::at;
+    n::node == "QuotedText" => n::at;
+    else => lastAt(n::kids[count(n::kids) - 1])
+}.
+
+# Leave one empty line around structural declarations. A leading comment
+# belongs to the following group. The result maps item numbers to true.
+paragraphs(parsed, items) = {
+    number(map, i) = put(map, items[i]::at, i).
+    itemOf = iterate(emptyMap(), count(items), number).
+    raw = parsed::raw.
+    children = [
+        k for k in parsed::root::kids if !(k::node in ["", "PubKw"]) & count(k::kids) > 0
+    ].
+    ownLine(j) = items[j]::kind == "Comment" & items[j]::breaks > 0.
+    step(blank, i) = {
+        previous = children[i].
+        next = children[i + 1].
+        if(
+            !structural(previous) & !structural(next),
+            blank,
+            {
+                low = lookup(itemOf, raw[lastAt(previous)], 0) + 1.
+                high = lookup(itemOf, raw[firstAt(next)], 0).
+                comments = [j for j in std::nn::arange(low, high, 1) if ownLine(j)].
+                put(blank, if(count(comments) > 0, comments[0], high), true)
+            }
+        )
+    }.
+    iterate(emptyMap(), max(count(children) - 1, 0), step)
+}.
+
+# ---- Layout ----
+
+indent(n) = join(["    " for i in std::nn::arange(0, n, 1)], "").
+
+layout(parsed) = {
+    tokens = parsed::tokens.
+    spans = leaves(parsed::root).
+    # The quoted text already counts among all tokens.
+    rawOf(span) = if(span::until >= 0, span::at, parsed::raw[span::at]).
+    place(map, i) = put(map, rawOf(spans[i]), spans[i]::parent).
+    parents = iterate(emptyMap(), count(spans), place).
+    quote(map, i) = if(
+        spans[i]::until >= 0,
+        put(map, spans[i]::at, spans[i]::until),
+        map
+    ).
+    quotes = iterate(emptyMap(), count(spans), quote).
+    spots = (parents: parents, tokens: tokens).
+    state = collect(parsed, spots, quotes).
+    items = state::items.
+    newline = if(state::crlf, "\r\n", "\n").
+    wrapped = wrapArms(state).
+    blank = paragraphs(parsed, items).
+    step(s, i) = {
+        item = items[i].
+        k = item::kind.
+        closing = k in ["RBrace", "RBracket", "RParen"].
+        groups = if(closing, pop(s::groups), s::groups).
+        depth = if(closing & expandedAt(state, i), s::depth - 1, s::depth).
+        gap = if(
+            i == 0,
+            "",
+            {
+                before = items[i - 1].
+                group = if(count(groups) > 0, last(groups), (kind: "", expanded: false)).
+                separator = !closing & group::expanded & (
+                    (before::kind == "Semi" & group::kind == "LBrace") | (before::kind == "Comma" & group::kind in ["LParen", "LBracket"])
+                ).
+                opened = before::kind in ["LBrace", "LBracket", "LParen"] & expandedAt(state, i - 1).
+                line = if(
+                    k == "Comment",
+                    item::breaks > 0 | before::kind == "Comment",
+                    before::kind in ["Comment", "Dot"] | (closing & expandedAt(state, i)) | opened | separator | lookup(wrapped, i - 1, false)
+                ).
+                if {
+                    line => join(
+                        [
+                            newline,
+                            if(
+                                lookup(blank, i, false) | (item::breaks > 1 & before::kind in ["Dot", "Comment"] & !closing),
+                                newline,
+                                ""
+                            ),
+                            indent(depth + if(lookup(wrapped, i - 1, false), 1, 0))
+                        ],
+                        ""
+                    );
+                    k == "Comment" | !attaches(item, before) => " ";
+                    else => ""
+                }
+            }
+        ).
+        opening = k in ["LBrace", "LBracket", "LParen"].
+        (
+            out: concat(s::out, [gap, item::text]),
+            groups: if(
+                opening,
+                concat(groups, [(kind: k, expanded: expandedAt(state, i))]),
+                groups
+            ),
+            depth: if(opening & expandedAt(state, i), depth + 1, depth)
+        )
+    }.
+    pieces = iterate((out: [], groups: [], depth: 0), count(items), step)::out.
+    if(count(pieces) == 0, "", join(concat(pieces, [newline]), ""))
+}.
+
+# ---- The check ----
+
+# Everything that formatting must keep: the tree without spaces, and where the
+# comments stand among its tokens.
+shape(parsed, n) = if {
+    n::node in ["", "PubKw"] => [parsed::tokens[parsed::raw[n::at]]::text];
+    n::node == "QuotedText" => [quotedText(parsed::tokens, n::at, n::kids[0])];
+    else => flatten(
+        [[n::node, "("], flatten([shape(parsed, k) for k in n::kids]), [")"]]
+    )
+}.
+
+comments(parsed) = {
+    tokens = parsed::tokens.
+    step(s, i) = {
+        t = tokens[i].
+        if {
+            t::kind == "Comment" =>
+                (seen: s::seen, found: concat(s::found, [(at: s::seen, text: t::text)]));
+            t::kind == "Space" => s;
+            else => (seen: s::seen + 1, found: s::found)
+        }
+    }.
+    iterate((seen: 0, found: []), count(tokens), step)::found
+}.
+
+# The formatted source, or the first reason why there is none.
+pub formatted(source, entry) = {
+    before = parser::parse(source, entry).
+    if(
+        count(before::diagnostics) > 0,
+        (
+            ok: false,
+            text: "",
+            code: before::diagnostics[0]::code,
+            token: before::diagnostics[0]::token,
+            message: before::diagnostics[0]::message
+        ),
+        {
+            out = layout(before).
+            after = parser::parse(out, entry).
+            same = count(after::diagnostics) == 0 & shape(before, before::root) == shape(after, after::root) & comments(before) == comments(after).
+            if(
+                same,
+                (ok: true, text: out, code: "", token: 0, message: ""),
+                (
+                    ok: false,
+                    text: "",
+                    code: "F001",
+                    token: 0,
+                    message: "formatting would change the syntax tree"
+                )
+            )
+        }
+    )
+}.

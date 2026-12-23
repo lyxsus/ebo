@@ -222,11 +222,97 @@ fn compare(cases: Vec<(String, String, Entry)>) {
     );
 }
 
+fn rust_format(source: &str) -> String {
+    match ebo_syntax::format(&ebo_syntax::parse(source, Entry::Program)) {
+        Ok(text) => text,
+        Err(d) => format!("{} {}", d.code, d.message),
+    }
+}
+
+fn formats_alike(cases: Vec<(String, String)>) {
+    let program = program("format.ebo");
+    let mut failures = vec![];
+    offline_calls(&program, |call| {
+        for (name, source) in &cases {
+            let found = call(
+                "formatted",
+                vec![
+                    Value::String(source.clone()),
+                    Value::String("Program".into()),
+                ],
+            )
+            .unwrap_or_else(|e| panic!("{e}\non {name}:\n{source}"));
+            let got = if matches!(field(&found, "ok"), Value::Bool(true)) {
+                text(field(&found, "text")).to_string()
+            } else {
+                format!(
+                    "{} {}",
+                    text(field(&found, "code")),
+                    text(field(&found, "message"))
+                )
+            };
+            let want = rust_format(source);
+            if want != got {
+                failures.push(format!(
+                    "{name}\nSource:\n{source}\nRust:\n{want}\nEbo:\n{got}"
+                ));
+            }
+        }
+    })
+    .unwrap();
+    assert!(
+        failures.is_empty(),
+        "{} of {} differ\n{}",
+        failures.len(),
+        cases.len(),
+        failures[..failures.len().min(3)].join("\n\n")
+    );
+}
+
+/// Sources as written, and pushed onto one line or onto many, so that the
+/// formatter has breaks to decide.
+fn layouts(keep: impl Fn(&Path) -> bool) -> Vec<(String, String)> {
+    let mut cases = vec![];
+    for (path, source) in sources().into_iter().filter(|(p, _)| keep(p)) {
+        let name = path.display().to_string();
+        let tokens: Vec<String> = ebo_syntax::parse(&source, Entry::Program)
+            .root()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() != Kind::Space)
+            .map(|t| {
+                if t.kind() == Kind::Comment {
+                    format!("{}\n", t.text())
+                } else {
+                    t.text().to_string()
+                }
+            })
+            .collect();
+        cases.push((format!("{name} joined"), tokens.join(" ")));
+        cases.push((format!("{name} split"), tokens.join("\r\n")));
+        cases.push((name, source));
+    }
+    cases
+}
+
+#[test]
+fn short_sources_format_alike() {
+    formats_alike(layouts(|p| p.metadata().is_ok_and(|m| m.len() < 600)));
+}
+
+/// Every source in three layouts. Takes several minutes.
+#[test]
+#[ignore]
+fn repository_sources_format_alike() {
+    formats_alike(layouts(|_| true));
+}
+
 #[test]
 fn small_inputs_parse_alike() {
     let inputs = [
         "",
         "x = 1.",
+        "x = f(y)::a.\nz = f(y) ::a.\nw = m# c\n::b.",
         "x = .\ny = 2.",
         "a: B { c d, e; f [g, <<( h i j )>>] }.",
         "f(x, x) = x.\nf = 2.",

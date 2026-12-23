@@ -404,8 +404,10 @@ pratt(s, min) = if {
     }
 }.
 
-attachedPath(s) = at(s, "Path") & matchesRegex(text(s), "^::").
-
+# A path such as ::name selects only when nothing separates it from what it
+# follows.
+attachedPath(s) = at(s, "Path") & matchesRegex(text(s), "^::")
+    & s::c::raw[s::at] == s::c::raw[s::at - 1] + 1.
 # Each suffix wraps everything read so far.
 wrap(s, k) = withOut(s, [node(k, s::out)]).
 
