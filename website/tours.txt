@@ -963,6 +963,13 @@ Bo’s score is 32 and Cy’s is 54. After adding Ada, Bo still occupies slot ze
 Double the salary weight. Check that Bo’s score rises to 62 while his stored salary stays at 3.
 > [[10], [1]] ~~ [[20], [1]] ~~ 62.0
 
+## ref/routes Count the routes across a grid
+A robot moves one step left or down at a time. How many routes bring it home from the far corner of a 6 by 6 grid?
+Each square adds the routes of its two neighbours. Many routes cross the same square, so `remember` keeps the answer for each one.
+There are 924 routes, but only 48 distinct squares to work out.
+Shrink the grid to 2 by 2. You can draw all six routes by hand.
+> ways(6, 6) ~~ ways(2, 2) ~~ 6
+
 ## ref/roster Who opens the shop?
 Bo and Cy are ready for work. Who comes first on the official roster?
 The snapshot declares that everyone ready is listed. Compare the alphabetical list with a shuffled rotation.

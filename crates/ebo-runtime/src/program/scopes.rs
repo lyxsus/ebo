@@ -31,7 +31,17 @@ impl Engine<'_> {
                 None
             };
         }
-        self.program.native(self.module_of(env.instance), node)
+        // The answer depends only on the source, so each place asks once.
+        let place = (self.module_of(env.instance), node.clone());
+        if let Some(name) = self.natives.borrow().get(&place) {
+            return name.clone();
+        }
+        let name = self.program.native(place.0, node);
+        let mut natives = self.natives.borrow_mut();
+        if natives.len() < 1 << 16 {
+            natives.insert(place, name.clone());
+        }
+        name
     }
 
     pub(super) fn lexical_value(

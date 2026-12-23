@@ -457,6 +457,8 @@ pub struct Engine<'p> {
     evidence: Evidence,
     next_check: usize,
     depth: usize,
+    /// The standard function that each place in the source names, if any.
+    natives: std::cell::RefCell<std::collections::HashMap<(ModuleId, Node), Option<String>>>,
     /// Bytes of stack added so far for deep recursion.
     stack: usize,
     // Steps one loop may take before it stops with an error.
@@ -510,6 +512,7 @@ impl<'p> Engine<'p> {
             evidence: Evidence::default(),
             next_check: 0,
             depth: 0,
+            natives: Default::default(),
             stack: 0,
             loop_limit: usize::MAX,
             differentiating: false,

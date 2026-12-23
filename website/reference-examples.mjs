@@ -21,6 +21,12 @@ initial = sgd(x, rate: 0.1).
 updated = sgd(initial, gradient(loss,x)).
 test = [toList(scores),toList(jacobian(f,x)),toList(updated::params)].`,
     ),
+    routes: make(
+      'Count the routes across a grid',
+      `ways = remember(arrive).
+arrive(x, y) = if(x == 0 | y == 0, 1, ways(x - 1, y) + ways(x, y - 1)).
+routes = ways(6, 6).`,
+    ),
     curves: make(
       'Shape a sensor reading',
       `reading = Float64[-2, 0, 2].

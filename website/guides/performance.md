@@ -32,7 +32,7 @@ called = sumTo(1000, 0).
 repeated = iterate(0, 1001, add).
 ```
 
-Both give **500500**. In `sumTo` the recursive call is the last thing that happens, so Ebo reuses the same frame for as many steps as it takes. A call with work left to do, such as `n + sumTo(n - 1)`, keeps every caller waiting. Ordinary recursion like that goes tens of thousands of calls deep before it stops with `M008`. [iterate](functions.html#fn-iterate) also takes any number of steps. Press Ctrl+C to stop a loop that never ends, or start it with `ebo inspect limit` to give it a deadline. The editor stops each loop after 100,000 steps.
+Both give **500500**. In `sumTo` the recursive call is the last thing that happens, so Ebo reuses the same frame for as many steps as it takes. A call with work left to do, such as `n + sumTo(n - 1)`, keeps every caller waiting. Ordinary recursion like that goes tens of thousands of calls deep before it stops with `M008`. In the browser it stops after about 25. [iterate](functions.html#fn-iterate) also takes any number of steps. Press Ctrl+C to stop a loop that never ends, or start it with `ebo inspect limit` to give it a deadline. The editor stops each loop after 100,000 steps.
 
 ## Remember answers
 
@@ -42,10 +42,10 @@ A pure function gives the same answer for the same arguments. When a slow one is
 { if } = std::prelude.
 { remember } = std::collections.
 ways = remember(n => if(n < 2, 1, ways(n - 1) + ways(n - 2))).
-answer = ways(80).
+answer = ways(15).
 ```
 
-This gives **37889062373143906** after 81 calculations. Without [remember](functions.html#fn-remember) it would take more than 10^16. The answers stay in memory as long as the function does, so use it where arguments repeat. Arguments can be exact numbers, text, booleans, names, and lists or tuples of these. An answer that contains a function is computed again each time.
+This gives **987** after 16 calculations. Without [remember](functions.html#fn-remember) it takes 1,973, and each step up adds more than half again. The answers stay in memory as long as the function does, so use it where arguments repeat. Arguments can be exact numbers, text, booleans, names, and lists or tuples of these. An answer that contains a function is computed again each time.
 
 ## Compute on a whole array
 
@@ -83,8 +83,8 @@ One Linux machine with 4 Intel Xeon cores at 2.3 GHz, 15 GB of memory and no GPU
 | Work | Time | Peak memory |
 | --- | --- | --- |
 | Start, print a number and exit | under 0.01 s | under 15 MB |
-| One million loop steps without types | 3.0 s | 16 MB |
-| The same loop with `Int` on its arguments and result | 11 s | 16 MB |
+| One million loop steps without types | 1.4 s | 14 MB |
+| The same loop with `Int` on its arguments and result | 6.0 s | 15 MB |
 | Read 100,000 triples and export N-Quads | 0.27 s | 66 MB |
 | Read them and match 50 papers | 0.3 s | 66 MB |
 | Read them and match all 50,000 papers | 0.3 s | 66 MB |
@@ -93,6 +93,8 @@ One Linux machine with 4 Intel Xeon cores at 2.3 GHz, 15 GB of memory and no GPU
 | Replace one triple in that database | under 0.01 s | under 30 MB |
 | Build a million pairs from 1,000 readers and 1,000 books | 0.5 s | 95 MB |
 | Put 4,096 keys in a persistent map, one by one | 0.03 s | under 30 MB |
+| Append 64,000 items to a list, one by one | 0.23 s | under 30 MB |
+| Recurse 10,000 calls deep | 0.17 s | 265 MB |
 
 Your machine will give other numbers, so compare the ratios. Matching is quick here because Ebo stores each name once and builds the evidence for a row only when you ask for it. A type on a function inside a hot loop is checked at every call. Put it on the function that starts the loop instead. A map made with `put` or `drop` shares every unchanged part with the one it came from.
 
