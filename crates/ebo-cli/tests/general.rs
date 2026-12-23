@@ -924,6 +924,100 @@ fn native_scalar() {
 }
 
 #[test]
+fn native_function_takes_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("score");
+    let args = [
+        "device",
+        "native",
+        "examples/math/score.ebo",
+        path.to_str().unwrap(),
+        "score",
+    ];
+    let receipt: serde_json::Value = serde_json::from_str(&run(&args, true)).unwrap();
+    assert_eq!(receipt["compared"]["rows"], 512);
+    assert!(run(&args, false).contains("File exists"));
+    let one = |args: &[&str]| Command::new(&path).args(args).output().unwrap();
+    let out = one(&["0.8", "3", "1", "true"]);
+    assert_eq!(out.stdout, b"0.6264512254107879\n");
+    for bad in [&["0.8", "3", "1"][..], &["inf", "3", "1", "true"]] {
+        let out = one(bad);
+        assert!(!out.status.success() && out.stdout.is_empty());
+    }
+}
+
+/// Publishing compares values and failures with the virtual machine, so each
+/// receipt here also states that both agree on every row.
+#[test]
+fn native_functions_agree_with_the_virtual_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cases.ebo");
+    std::fs::write(
+        &file,
+        "...std::prelude.
+...std::math.
+w = 0.1 + 0.2.
+g: Float64 = exp(Float64(1)) * 2.
+sq(x) = x * x.
+lazy(a: Float64): Float64 = { t = u * a. u = a + 1. unused = 1 / (a - a). u / t }.
+gates(a: Float64, b: Bool): Bool = a > 0 & (b | 1 / a < 0.5) | !b.
+whole(a: Int, b: Int): Int = a * b * a - max(a, 3) ^ 3 + -b.
+power(a: Float64, n: Int): Float64 = a ^ n + log(a) * g.
+mixed(a: Float64, n: Int): Float64 = a * if(n > 3, 0.25, 0) + sq(a) + sq(3) + n * 2 + w.
+arms(a: Float64): Float64 = if { a > 1 => a; a < 0 => 0 - a; else => Float64(0) }.
+fraction(a: Int): Rational = a / 2.
+kinds(a: Float64): Float64 = if(a > 1, a, 1).
+loop(a: Float64): Float64 = loop(a).
+decimal(a: Int): Float64 = 0.5 * a.
+open(a) = a.
+items(a: Float64): Float64 = [a][0].
+",
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    let dir = &dir;
+    let compile = &|name: &str, ok| {
+        let path = dir.path().join(name);
+        run(
+            &["device", "native", file, path.to_str().unwrap(), name],
+            ok,
+        )
+    };
+    std::thread::scope(|scope| {
+        for name in ["lazy", "gates", "whole", "power", "mixed", "arms"] {
+            scope.spawn(move || {
+                let receipt: serde_json::Value =
+                    serde_json::from_str(&compile(name, true)).unwrap();
+                let compared = &receipt["compared"];
+                let outside = compared["outsideNativeIntegers"].as_u64().unwrap();
+                assert_eq!(outside > 0, name == "whole", "{name}");
+                assert!(compared["sameValue"].as_u64().unwrap() > 300, "{name}");
+                let errors = compared["sameError"].as_u64().unwrap();
+                assert_eq!(errors > 0, name != "whole" && name != "arms", "{name}");
+            });
+        }
+    });
+    let out = Command::new(dir.path().join("whole"))
+        .args(["9223372036854775807", "9223372036854775807"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8(out.stderr).unwrap().contains("[C002]"));
+    for (name, reason) in [
+        ("fraction", "exact fraction"),
+        ("kinds", "different types"),
+        ("loop", "recursive"),
+        ("decimal", "exact decimal"),
+        ("open", "annotation"),
+        ("items", "not a scalar"),
+        ("missing", "no function named"),
+    ] {
+        assert!(compile(name, false).contains(reason), "{name}");
+        assert!(!dir.path().join(name).exists());
+    }
+}
+
+#[test]
 fn persistent_compute() {
     let out = Command::new(env!("CARGO_BIN_EXE_ebo"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))

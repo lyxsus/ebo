@@ -1,17 +1,26 @@
-//! Generate a native scalar executable only from independently verified registers.
+//! Generate native executables: a scalar program from independently verified
+//! registers, or one numeric function that takes its inputs when it runs.
 use crate::app::Result;
-use std::{fs, io::Write, process::Command};
+use ebo_runtime::program::{
+    native::{self, Function, Input, Type},
+    vm::Prepared,
+};
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
 
 pub fn run(args: Vec<String>) -> Result<bool> {
-    let [file, dest] = args.as_slice() else {
-        return Err(crate::USAGE.into());
-    };
-    let source = ebo_code::command::read_source(file)?;
-    let wire = ebo_runtime::compiler::compile(&source)?;
-    let verified = ebo_code::verify(&source, wire.as_bytes())?;
-    let reference = verified.execute()?;
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let path = dir.path().join("scalar");
+    match args.as_slice() {
+        [file, dest] => scalar(file, dest),
+        [file, dest, name] => function(file, dest, name),
+        _ => Err(crate::USAGE.into()),
+    }
+}
+
+fn compile(source: &str, path: &Path) -> Result<()> {
     let mut child = Command::new("rustc")
         .args([
             "--edition=2021",
@@ -23,20 +32,44 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             "-",
             "-o",
         ])
-        .arg(&path)
-        .stdin(std::process::Stdio::piped())
+        .arg(path)
+        .stdin(Stdio::piped())
         .spawn()
-        .map_err(|e| e.to_string())?;
-    let sent = child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(verified.native_source().as_bytes());
+        .map_err(|e| format!("cannot run rustc: {e}"))?;
+    let sent = child.stdin.take().unwrap().write_all(source.as_bytes());
     let status = child.wait().map_err(|e| e.to_string())?;
     sent.map_err(|e| e.to_string())?;
     if !status.success() {
         return Err("native compile failed".into());
     }
+    Ok(())
+}
+
+/// Move a checked program into place. An existing file is never replaced.
+fn publish(path: &Path, dest: &str) -> Result<()> {
+    let dest = Path::new(dest);
+    let mut temp = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(Path::new(".")))
+        .map_err(|e| e.to_string())?;
+    std::io::copy(
+        &mut fs::File::open(path).map_err(|e| e.to_string())?,
+        &mut temp,
+    )
+    .map_err(|e| e.to_string())?;
+    temp.as_file()
+        .set_permissions(fs::metadata(path).map_err(|e| e.to_string())?.permissions())
+        .map_err(|e| e.to_string())?;
+    temp.persist_noclobber(dest).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn scalar(file: &str, dest: &str) -> Result<bool> {
+    let source = ebo_code::command::read_source(file)?;
+    let wire = ebo_runtime::compiler::compile(&source)?;
+    let verified = ebo_code::verify(&source, wire.as_bytes())?;
+    let reference = verified.execute()?;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("scalar");
+    compile(&verified.native_source(), &path)?;
     let out = Command::new(&path).output().map_err(|e| e.to_string())?;
     let expected = reference
         .as_str()
@@ -45,26 +78,149 @@ pub fn run(args: Vec<String>) -> Result<bool> {
     if !out.status.success() || out.stdout != format!("{expected}\n").as_bytes() {
         return Err("native overflow or mismatch".into());
     }
-    let dest = std::path::Path::new(dest);
-    let mut temp =
-        tempfile::NamedTempFile::new_in(dest.parent().unwrap_or_else(|| std::path::Path::new(".")))
-            .map_err(|e| e.to_string())?;
-    std::io::copy(
-        &mut fs::File::open(&path).map_err(|e| e.to_string())?,
-        &mut temp,
-    )
-    .map_err(|e| e.to_string())?;
-    temp.as_file()
-        .set_permissions(
-            fs::metadata(&path)
-                .map_err(|e| e.to_string())?
-                .permissions(),
-        )
-        .map_err(|e| e.to_string())?;
-    temp.persist_noclobber(dest).map_err(|e| e.to_string())?;
+    publish(&path, dest)?;
     println!(
         "{}",
         serde_json::json!({"receipt":verified.receipt(),"value":reference})
     );
     Ok(true)
+}
+
+/// Rows compared with the virtual machine before a function is published.
+const ROWS: usize = 512;
+
+fn function(file: &str, dest: &str, name: &str) -> Result<bool> {
+    let program = crate::app::link(file)?;
+    let f = native::lower(&program, name).map_err(|e| e.to_string())?;
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("function");
+    compile(&f.source, &path)?;
+
+    let rows = samples(&f);
+    let answers = answers(&path, &rows)?;
+    let mut vm = Prepared::new(&program);
+    let (mut values, mut errors, mut outside) = (0, 0, 0);
+    for (row, actual) in rows.iter().zip(&answers) {
+        let expected = native::reference(&mut vm, name, row);
+        match (&expected, actual) {
+            (_, Err(e)) if e.ends_with(native::RANGE) => outside += 1,
+            (Ok(a), Ok(b)) if a == b => values += 1,
+            (Err(a), Err(b)) if a == b => errors += 1,
+            _ => {
+                return Err(format!(
+                    "native result differs from the virtual machine for {name}({})\n  virtual machine: {}\n  native: {}",
+                    row.iter()
+                        .map(Input::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    expected.unwrap_or_else(|e| e),
+                    actual.clone().unwrap_or_else(|e| e),
+                ));
+            }
+        }
+    }
+    publish(&path, dest)?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "function": f.name,
+            "parameters": f.parameters.iter().map(|(n, t)| serde_json::json!({"name":n,"type":t.name()})).collect::<Vec<_>>(),
+            "result": f.result.name(),
+            "compared": {"rows":rows.len(),"sameValue":values,"sameError":errors,"outsideNativeIntegers":outside},
+        })
+    );
+    Ok(true)
+}
+
+/// Run every row in one process.
+fn answers(path: &Path, rows: &[Vec<Input>]) -> Result<Vec<std::result::Result<String, String>>> {
+    let mut input = tempfile::tempfile().map_err(|e| e.to_string())?;
+    for row in rows {
+        let line = row.iter().map(Input::to_string).collect::<Vec<_>>();
+        writeln!(input, "{}", line.join(" ")).map_err(|e| e.to_string())?;
+    }
+    std::io::Seek::rewind(&mut input).map_err(|e| e.to_string())?;
+    let out = Command::new(path)
+        .arg("-")
+        .stdin(input)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
+    let answers = text
+        .lines()
+        .map(|line| match line.strip_prefix("error ") {
+            Some(e) => Err(e.to_owned()),
+            None => Ok(line.to_owned()),
+        })
+        .collect::<Vec<_>>();
+    if answers.len() != rows.len() {
+        return Err("the native program stopped early".into());
+    }
+    Ok(answers)
+}
+
+/// The same rows on every run: edge values, the numbers written in the function
+/// with their neighbours, and pseudorandom values.
+fn samples(f: &Function) -> Vec<Vec<Input>> {
+    if f.parameters.is_empty() {
+        return vec![vec![]];
+    }
+    let mut floats = vec![
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        0.5,
+        0.1,
+        5e-324,
+        1e-300,
+        1e300,
+        f64::MAX,
+        f64::MIN,
+    ];
+    let mut ints = vec![0, 1, -1, 2, 10, i64::MAX, i64::MIN];
+    for &x in &f.constants {
+        floats.extend(
+            [x.next_down(), x, x.next_up()]
+                .into_iter()
+                .filter(|x| x.is_finite()),
+        );
+        if x.fract() == 0.0 && x.abs() < 1e15 {
+            ints.extend([x as i64 - 1, x as i64, x as i64 + 1]);
+        }
+    }
+    // SplitMix64.
+    let mut state = 0_u64;
+    let mut random = || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    };
+    let mut pick = |ty: Type, ordinary: bool| {
+        let (kind, bits) = (random() % 4, random());
+        let unit = (bits >> 11) as f64 / (1_u64 << 53) as f64;
+        match ty {
+            Type::Bool => Input::Bool(bits & 1 == 1),
+            Type::Int if ordinary || kind == 0 => Input::Int((bits % 201) as i64 - 100),
+            Type::Int if kind == 1 => Input::Int(bits as i64),
+            Type::Int => Input::Int(ints[(bits % ints.len() as u64) as usize]),
+            Type::Float64 if ordinary || kind == 0 => Input::Float64(unit),
+            Type::Float64 if kind == 1 => Input::Float64((unit - 0.5) * 200.0),
+            Type::Float64 if kind == 2 && f64::from_bits(bits).is_finite() => {
+                Input::Float64(f64::from_bits(bits))
+            }
+            Type::Float64 => Input::Float64(floats[(bits % floats.len() as u64) as usize]),
+        }
+    };
+    // Extreme values soon overflow, so half of the rows stay ordinary.
+    (0..ROWS)
+        .map(|i| {
+            f.parameters
+                .iter()
+                .map(|(_, ty)| pick(*ty, i % 2 == 0))
+                .collect()
+        })
+        .collect()
 }

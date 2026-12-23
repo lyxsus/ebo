@@ -644,8 +644,8 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "device native",
-        "FILE DEST",
-        "Compile a function to a native program",
+        "FILE DEST [FUNCTION]",
+        "Compile a scalar file or one numeric function to a native program",
     ),
     cmd(
         "device compare",

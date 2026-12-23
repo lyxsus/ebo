@@ -370,7 +370,23 @@ Run `ebo app actors integration/general/supply.ebo quote 3 integration/general/m
 
 ## Native scalar executables
 
-Run `ebo device native integration/general/native.ebo ./cost` with a trusted local rustc, then run `./cost`. The scalar example fixes the two counts from the supply join and prints 14. Rebuild if those inputs change. The compiler checks its register proof against source, lowers demanded registers to Rust and tests the resulting executable against the exact interpreter before creating a new output file. Existing paths are never overwritten. This backend covers closed scalar loads, copies, equality, sums and products with checked signed 128-bit intermediates. Graph queries and dynamic inputs stay in the runtime.
+Run `ebo device native integration/general/native.ebo ./cost` with a trusted local rustc, then run `./cost`. The scalar example fixes the two counts from the supply join and prints 14. Rebuild if those inputs change. The compiler checks its register proof against source, lowers demanded registers to Rust and tests the resulting executable against the exact interpreter before creating a new output file. Existing paths are never overwritten. This backend covers closed scalar loads, copies, equality, sums and products with checked signed 128-bit intermediates. Graph queries stay in the runtime.
+
+### Compile one function with inputs
+
+Add a function name to compile it alone. The program takes the inputs when it runs, so new inputs need no rebuild.
+
+```sh
+ebo device native examples/math/score.ebo ./score score
+./score 0.8 3 1 true
+printf '0.8 3 1 true\n0.2 40 0 false\n' | ./score -
+```
+
+The first run prints 0.6264512254107879, the value the virtual machine gives. With `-` the program reads one row of inputs per line and prints one answer per line. A row that fails prints `error` and the reason, the other rows still run, and the exit status is 1.
+
+Parameters need a `Float64`, `Int` or `Bool` annotation, and the result has one of these types. The body can use arithmetic, comparisons, `&`, `|`, `implies`, `!`, `min`, `max`, `exp`, `log`, `signbit`, both forms of `if`, blocks, constants of the module and calls to other functions that do not call themselves. Anything else is refused with its place in the source. Two refusals are common. Dividing two integers gives an exact fraction, so write `Float64(n) / 10`. Multiplying an integer input by a decimal is exact too, so write `Float64(0.1) * n`.
+
+Before creating the file, the command runs 512 fixed rows through both the virtual machine and the native program. They cover edge values, the numbers written in the function and their neighbours. Every value must have the same bits and every failure the same place, code and message. The receipt counts both. This is a test, not a proof. The one permitted difference is an integer that needs more than 128 bits: the virtual machine continues exactly and the native program stops with C002. `exp` and `log` come from the platform's math library, so compile on the kind of machine that will run the program.
 
 ## Reusing accelerator sessions
 
