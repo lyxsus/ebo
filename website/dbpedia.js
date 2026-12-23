@@ -95,11 +95,27 @@ export function dbpedia(root, send, panel, result, meta) {
     if (!pending) {
       result.textContent = replay ? 'Replay verified' : 'Live reply'
       meta.textContent = (replay ? 'Recorded response · ' : 'HTTP 200 · ') + received
+      const assessment = state.result?.record
+      const observations = assessment?.observations
       const rows = state.result?.rows
-      const lines = Array.isArray(rows)
+      const term = (value) => value?.iri ?? JSON.stringify(value)
+      const isAssessment = typeof assessment?.decision === 'string' && Array.isArray(observations) &&
+        observations.every((row) => { const item = row?.record; return item?.country && Array.isArray(item.localFacts) &&
+          item.localFacts.every((fact) => fact?.record?.hub && fact.record.status) && Array.isArray(item.routes) &&
+          item.routes.every((route) => route?.record?.hub && typeof route.record.proofVerified === 'boolean') })
+      const lines = isAssessment
+        ? [assessment.decision, ...observations.flatMap(({ record: item }) => [
+          'Observed country: ' + term(item.country),
+          ...(item.localFacts.length ? item.localFacts.map(({ record: fact }) =>
+            'Local fact: ' + term(fact.hub) + ' · ' + term(fact.status)) : ['No matching local warehouse facts']),
+          ...item.routes.map(({ record: route }) =>
+            'Route: ' + term(route.hub) + ' · local proof verified: ' + String(route.proofVerified)),
+        ]), ...(observations.length ? [] : ['No bindings returned'])].join('\n')
+        : Array.isArray(rows)
         ? rows.map((row) => row.map((term) => term.iri).join(' · ')).join('\n') || 'No bindings returned'
         : JSON.stringify(state.result, null, 2)
       add('strong', lines, 'dbpedia-result')
+      panel(box, 'Ebo decision record', JSON.stringify(state.result, null, 2))
       panel(box, 'Raw SPARQL response', state.receipts[0].value)
       add('button', 'Replay checkpoint').onclick = () => send({ action: 'replay', checkpoint })
       panel(box, 'Inspect checkpoint', checkpoint)
@@ -153,7 +169,7 @@ export function dbpedia(root, send, panel, result, meta) {
           ? 'DBpedia took more than 30 seconds. Try again later.'
           : cancelled
             ? 'Request cancelled.'
-            : 'Request failed. ' + e.message + ' Retry or use the offline lesson.'
+            : 'Request failed. ' + e.message + ' Retry when the endpoint is available.'
         cancel.hidden = true
         button.disabled = false
       } finally {

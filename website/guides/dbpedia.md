@@ -1,123 +1,105 @@
-# Query DBpedia with Ebo
+# Decide a delivery route with live RDF
 
-Which country does DBpedia list for Berlin today? [Open the live query in the Playground](playground.html#dbpedia/live.ebo).
+Can we route a shipment to Berlin through an active warehouse? The destination's country comes from DBpedia. Warehouse assignments and availability are our own local business facts. Ebo joins them by RDF identity, applies a rule and verifies the evidence for a route.
 
-## Ask DBpedia from the browser
+[Open the live delivery scenario in the Playground](playground.html#dbpedia/live.ebo).
 
-1. Check the city under **Result**. Expand **Generated SPARQL** if you want to see the translation. Opening the program and choosing **Run** only prepare the request.
-2. Choose **Query DBpedia** to send it once to [the public endpoint](https://dbpedia.org/sparql). DBpedia sees the query and your IP address. The browser omits credentials and the referring URL.
-3. Compare the country IRI with **Raw SPARQL response**. Choose **Replay checkpoint** to recompute using the recorded reply without another request.
-4. Choose **Walkthrough → Apply edit and run** for Paris, or replace `dbr::Berlin` with `dbr::Tokyo` and choose **Run**. Review the new query before sending it.
+## Run the scenario
 
-The [Ebo program](https://github.com/lyxsus/ebo/blob/main/examples/dbpedia/live.ebo) uses the same `pattern` and `match` as the saved graph below. The first argument to `match` is the endpoint IRI. The runtime compiles the pattern with the same translator as `ebo db sparql translate`, adds a five-row limit and pauses the session for approval. DBpedia evaluates the generated query. Ebo decodes the reply into distinct RDF rows.
+1. Open the example. **Generated SPARQL** shows the query that Ebo compiled from its pattern. No network request is sent yet.
+2. Choose **Query DBpedia**. This sends one approved read-only query to [the public endpoint](https://dbpedia.org/sparql). DBpedia sees the query and your IP address; the browser sends no credentials or referring URL.
+3. Inspect the country observed, local warehouse facts, proposed route and proof check. Berlin is expected to lead to Germany and an active Berlin warehouse.
+4. Choose **Replay checkpoint**. The recorded response is evaluated again without contacting DBpedia.
 
-The browser grants only one country edge for Berlin, Paris or Tokyo per approval. Other endpoints and predicates remain blocked. The runtime supports positive untyped patterns, projections, joins and unions with fully bound IRI outputs in this session path. The returned rows describe the bounded reply. They cannot establish completeness or recover DBpedia’s underlying proofs.
+## External facts, local policy
 
-Each request asks for up to five distinct country IRIs. The browser refuses redirects and replies over 32 KiB and stops waiting after 30 seconds. An empty response table means no bindings were returned. An endpoint error, browser restriction or timeout leaves the question unanswered. Retry later or try the offline example below. A live answer can change or be incomplete.
+The [whole Ebo program](https://github.com/lyxsus/ebo/blob/main/examples/dbpedia/live.ebo) keeps the data sources distinct. Its first stage asks an external question using ordinary Ebo matching:
 
-<a id="follow-the-link-in-your-browser"></a>
+```text
+dbpedia = <https://dbpedia.org/sparql>.
+lookup = pattern(?country) {
+    dbr::Berlin dbo::country ?country.
+}.
+observed = match(dbpedia, lookup).
+```
 
-## Offline example with two saved triples
+The runtime compiles the pattern to SPARQL and resumes the session with typed RDF rows. The second stage describes the company's fictional warehouses, including an inactive warehouse in France:
 
-Use the saved facts to see how an RDF join works even without a network connection. Choose **Run**. This example uses a [two-triple fixture](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/berlin.nq) from DBpedia. This example never contacts DBpedia.
+```text
+...std::rdf::prelude.
+dbr:: = <http://dbpedia.org/resource/>.
+:: = <urn:delivery:>.
+local = snapshot(graph {
+    dbr::Germany warehouse berlinHub.
+    dbr::France warehouse parisHub.
+    dbr::Japan warehouse tokyoHub.
+    berlinHub status Active.
+    parisHub status Maintenance.
+    tokyoHub status Active.
+}).
+```
+
+This is local policy data, not a claim about real warehouses. Ebo derives routes from these facts using a declared rule:
+
+```text
+policy = theory([rule(pattern(?country, ?hub) {
+    ?country warehouse ?hub.
+    ?hub status Active.
+}, [?country, dispatchVia, ?hub])]).
+run = derive(local, policy).
+eligible = snapshot(conclusions(run)).
+routes(c) = pattern(?hub) { $c dispatchVia ?hub. }.
+```
+
+The observed country becomes the parameter `c`; matching against the derived local graph joins by the exact country IRI. For each resulting route, Ebo obtains the rule evidence with `evidenceFor` and checks it using `verifyEvidence`. The program returns the local premises as well as the checked route.
+
+## Change the destination or policy
+
+In the Playground use **Walkthrough → Apply edit and run** to change Berlin to Paris. Approve the new query.
+
+| Destination | Expected country | Local warehouse | Decision |
+| --- | --- | --- | --- |
+| Berlin | Germany | Active | Dispatch available |
+| Paris | France | Maintenance | Manual review |
+| Tokyo | Japan | Active | Dispatch available |
+
+These are expected results based on the current remote reply, not hard-coded remote facts. Change `parisHub status Maintenance` to `parisHub status Active` in the Ebo source and run the Paris request again. The observed country stays the same but the local rule and verified conclusion now allow dispatch. This change needs a new checkpoint because the program changed.
+
+No or multiple distinct observed countries result in manual review; a country with no matching verified local route also results in manual review. A network error leaves the session waiting, rather than manufacturing an answer.
+
+## Reproduce the local decision without a network
+
+This small offline control uses the saved Berlin → Germany fact instead of making a request. It joins that fixture with the same fictional warehouse policy. It is not a live DBpedia result.
 
 ```ebo checked none result
+...std::rdf::prelude.
+...std::logic::prelude.
 dbr:: = <http://dbpedia.org/resource/>.
 dbo:: = <http://dbpedia.org/ontology/>.
-rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
-
-places = graph {
+:: = <urn:delivery:>.
+source = snapshot(graph {
     dbr::Berlin dbo::country dbr::Germany.
-    dbr::Germany rdfs::label "Germany"@en.
-}.
-lookup = pattern(?country, ?name) {
+    dbr::Germany warehouse berlinHub.
+    berlinHub status Active.
+}).
+policy = theory([rule(pattern(?country, ?hub) {
+    ?country warehouse ?hub.
+    ?hub status Active.
+}, [?country, dispatchVia, ?hub])]).
+run = derive(source, policy).
+routes = pattern(?country, ?hub) {
     dbr::Berlin dbo::country ?country.
-    ?country rdfs::label ?name.
+    ?country dispatchVia ?hub.
 }.
-result = match(snapshot(places), lookup).
+result = match(snapshot(conclusions(run) | asserted(source)), routes).
 ```
 
-The first fact takes you from [Berlin](http://dbpedia.org/resource/Berlin) to the IRI for [Germany](http://dbpedia.org/resource/Germany). The second supplies the English label. Both clauses must agree on `?country`. Change just the label to `"Deutschland"@de` and run again. The name changes while the IRI stays the same.
+Change `berlinHub status Active` to `berlinHub status Maintenance`. The derived match disappears. This control isolates the local rule from network availability. The saved city fact is from [DBpedia and Wikipedia contributors](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/README.md#fixture-attribution).
 
-## Query the saved graph offline
+## What the proof means
 
-From a [local checkout](install.html#build-the-command-line-tool), run the following in a Unix shell. Keep the same terminal for the next steps. The fixture and [query files](https://github.com/lyxsus/ebo/tree/main/integration/dbpedia) come with the repository.
+A verified route establishes that the local rule follows from the local snapshot. The checkpoint preserves the exact external query and response used for the country join. It does **not** prove that DBpedia's answer is complete, current or true, and cannot recover its underlying derivation. Nothing here actually books or dispatches a shipment.
 
-```sh
-cargo build --locked -p ebo-cli
-ebo=./target/debug/ebo
-q=integration/dbpedia
-tmp=$(mktemp -d)
-"$ebo" db sparql import "$tmp/saved.db" 0 "$q/berlin.nq"
-"$ebo" db sparql query "$tmp/saved.db" 1 "$q/local.rq"
-```
+This example's browser grant is deliberately narrow: one country edge for Berlin, Paris or Tokyo, at most five distinct IRIs, 32 KiB response, 30-second timeout, no redirects. Other endpoints and predicates are blocked. The browser's job is transport and presentation; the decision and proof check run in Ebo.
 
-Importing into a fresh database at base `0` creates revision `1`. [local.rq](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/local.rq) joins the two statements and filters for an English label. Look in the JSON under `results.bindings` for one row.
-
-| Variable | RDF value |
-| --- | --- |
-| city | `http://dbpedia.org/resource/Berlin` |
-| country | `http://dbpedia.org/resource/Germany` |
-| name | `"Germany"@en` |
-
-To return only the city and country, use the [Ebo pattern](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/country.ebo). Inspect the generated SPARQL before running it on the same revision.
-
-```sh
-"$ebo" db sparql translate "$q/country.ebo"
-"$ebo" db sparql query "$tmp/saved.db" 1 "$q/country.ebo"
-```
-
-The pattern translates to `SELECT DISTINCT`. If source rows repeat, ordinary SPARQL `SELECT` can return duplicates. The Ebo pattern returns distinct pairs.
-
-## Ask DBpedia directly
-
-[DBpedia’s public endpoint](https://www.dbpedia.org/resources/sparql/) is shared. The live examples pin a subject or a country and request at most five bindings per remote query. Run them individually. A timeout can produce partial data, and results may change. You can always return to the saved graph.
-
-[The first query](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/country.rq) asks for Berlin’s country without fetching its label.
-
-```sparql
-PREFIX dbo: <http://dbpedia.org/ontology/>
-PREFIX dbr: <http://dbpedia.org/resource/>
-
-SELECT ?country WHERE {
-  dbr:Berlin dbo:country ?country .
-}
-LIMIT 5
-```
-
-```sh
-endpoint=https://dbpedia.org/sparql
-"$ebo" db sparql client "$endpoint" "$q/country.rq"
-```
-
-Look for `http://dbpedia.org/resource/Germany`. Keep the `http:` spelling of these RDF identifiers even though the endpoint uses HTTPS. Changing the scheme changes the term.
-
-## Save a live graph
-
-[berlin.rq](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/berlin.rq) asks DBpedia for the country and its English label inside a `SERVICE` clause. Ebo builds the two connected statements locally with `CONSTRUCT`. This keeps graph serialization under Ebo’s control when a remote server prefers JSON.
-
-```sh
-"$ebo" db commit "$tmp/query.db" 0 examples/quickstart/server-data.ebo
-"$ebo" db sparql query "$tmp/query.db" 1 "$q/berlin.rq" "$endpoint" > "$tmp/berlin.nt" &&
-  test -s "$tmp/berlin.nt" &&
-  "$ebo" db sparql import "$tmp/live.db" 0 "$tmp/berlin.nt" &&
-  "$ebo" db sparql query "$tmp/live.db" 1 "$q/local.rq"
-```
-
-The empty database gives the local query a starting revision. The final URL argument on the query grants access to the exact remote endpoint for this invocation. The last command runs offline against the new revision. A failed or empty fetch skips the import and leaves `saved.db` untouched. Use a new scratch directory for another run.
-
-## Join local facts with a live capital
-
-[The federated query](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/federated.rq) reads the city and country from `saved.db`. Its remote subquery asks only for Germany’s capital. The shared `?country` joins the rows by IRI.
-
-```sh
-"$ebo" db sparql query "$tmp/saved.db" 1 "$q/federated.rq" "$endpoint"
-```
-
-A matching row has Berlin as both `city` and `capital`, with Germany between them. The local revision stays fixed. The remote answer can change and is never written back by this query.
-
-Try omitting the URL. Ebo reports that the service is unsupported because this invocation lacks a grant. A `SERVICE` clause alone cannot authorize network access. Review the remote pattern before granting access because it can send query terms to the endpoint.
-
-The [fixture attribution](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/README.md#fixture-attribution) credits DBpedia and Wikipedia contributors under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
-
-For another local example, [query a pinned library snapshot](execution.html#query-a-pinned-rdf-snapshot).
+For direct SPARQL, local import and federated query commands, see the [integration fixtures and CLI notes](https://github.com/lyxsus/ebo/tree/main/integration/dbpedia) and [command-line reference](cli.html).
