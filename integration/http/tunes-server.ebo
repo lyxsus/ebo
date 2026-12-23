@@ -1,4 +1,4 @@
-# GET /tune/E-E-F-G-G-F-E-D names the melody. Every request gets its own worker.
+# GET /tune/E-E-F-G-G-F-E-D-C-C-D names the melody. Every request gets its own worker.
 ...std::prelude.
 ...std::text.
 ...std::regex.
@@ -11,7 +11,7 @@ problem(status, reason, head) = http::jsonReply(status, (error: reason), head).
 submit(notes, head) = if(
     tunes::valid(notes),
     (op: "compute", value: notes, state: head),
-    problem("400 Bad Request", "send 5 to 12 notes such as E-E-F-G-G", head)
+    problem("400 Bad Request", "send 10 to 12 notes such as E-E-F-G-G-F-E-D-C-C", head)
 ).
 route(path, head) = if(
     matchesRegex(path, "^/tune/[^/]+$"),
@@ -25,8 +25,8 @@ pub step(buffer, event, chunk) = {
     if(action::op == "route", route(action::path, action::head), action)
 }.
 
-# Three notes in four must agree before we name a tune.
-named(found) = 4 * found::matched >= 3 * found::notes.
+# Two slips in twelve notes is the most we accept before we name a tune.
+named(found) = 6 * found::matched >= 5 * found::notes.
 reply(receipt, head) = {
     found = receipt::value.
     work = (
@@ -55,7 +55,7 @@ pub resume(head, event, receipt) = if(
     )
 ).
 
-pub test_submit() = route("/tune/E-E-F-G-G", false)::value == "E-E-F-G-G".
+pub test_submit() = route("/tune/E-E-F-G-G-F-E-D-C-C", false)::value == "E-E-F-G-G-F-E-D-C-C".
 pub test_invalid() = route("/tune/hello", false)::op == "write_close".
 pub test_health() = route("/health", false)::op == "write_close".
-pub test_threshold() = [named((matched: n, notes: 8)) for n in [5, 6]] == [false, true].
+pub test_threshold() = [named((matched: n, notes: 12)) for n in [9, 10]] == [false, true].

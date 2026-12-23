@@ -34,8 +34,10 @@ impl Code {
 }
 pub type Observer = Box<dyn FnMut(&serde_json::Value) -> bool>;
 use crate::tensor::Relation;
+/// Return row-major match counts for two binary matrices, or `None` to leave
+/// the contraction to the CPU. The evaluator verifies every count it receives.
 pub type ContractKernel =
-    Box<dyn FnMut(&Relation, &Relation, &Relation) -> std::result::Result<Relation, String>>;
+    Box<dyn FnMut(&Relation, &Relation) -> std::result::Result<Option<Vec<u32>>, String>>;
 #[derive(Default)]
 pub(super) struct Vm {
     pub(super) kernel: Option<ContractKernel>,
@@ -241,13 +243,22 @@ pub fn observe(
 pub struct Prepared<'a> {
     program: &'a Program,
     vm: Vm,
+    dense_metal: bool,
 }
 impl<'a> Prepared<'a> {
     pub fn new(program: &'a Program) -> Self {
         Self {
             program,
             vm: Vm::default(),
+            dense_metal: false,
         }
+    }
+    /// Run dense Float32 products on Metal from now on. Fail if there is none.
+    pub fn enable_dense_metal(&mut self) -> std::result::Result<(), String> {
+        let mut deny = |_: &str, _: &str| Err("bytecode cannot read graphs".into());
+        Engine::new(self.program, &mut deny).enable_dense_metal()?;
+        self.dense_metal = true;
+        Ok(())
     }
     pub fn install_contract(&mut self, kernel: ContractKernel) {
         self.vm.kernel = Some(kernel);
@@ -256,6 +267,10 @@ impl<'a> Prepared<'a> {
         let mut deny = |_: &str, _: &str| Err("bytecode cannot read graphs".into());
         let mut engine = Engine::new(self.program, &mut deny);
         engine.prepare_skill()?;
+        if self.dense_metal {
+            engine.dense_metal = true;
+            engine.kernels.enable_metal();
+        }
         let before = self.vm.cache.len();
         engine.vm = Some(Vm {
             cache: std::mem::take(&mut self.vm.cache),
