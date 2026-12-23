@@ -72,13 +72,12 @@ pub(super) fn emit(f: &Function) -> Result<String, String> {
     for (i, g) in f.globals.iter().enumerate() {
         routine(
             &mut out,
-            &format!("g{i}"),
             g,
             &format!("{} g{i}(thread bool& bad)", name(g.result)),
         );
     }
     for (i, r) in f.routines.iter().enumerate() {
-        routine(&mut out, &format!("f{i}"), r, &header(i, r));
+        routine(&mut out, r, &header(i, r));
     }
     out.push_str(
         "kernel void ebo_rows(device const ulong* input [[buffer(0)]],\n    device ulong* output [[buffer(1)]],\n    device uchar* flags [[buffer(2)]],\n    uint row [[thread_position_in_grid]]) {\n    bool bad = false;\n",
@@ -116,62 +115,40 @@ fn header(i: usize, r: &Routine) -> String {
     format!("{} f{i}({})", name(r.result), parameters.join(", "))
 }
 
-/// Block definitions run once, on first use. Each becomes a function over a
-/// frame that holds the arguments and the values computed so far.
-fn routine(out: &mut String, label: &str, r: &Routine, signature: &str) {
-    let framed = !r.locals.is_empty();
-    if framed {
-        writeln!(out, "struct frame_{label} {{").unwrap();
-        for (i, ty) in r.parameters.iter().enumerate() {
-            writeln!(out, "    {} p{i};", name(*ty)).unwrap();
-        }
-        for (i, (ty, _)) in r.locals.iter().enumerate() {
-            writeln!(out, "    {} v{i};\n    bool k{i};", name(*ty)).unwrap();
-        }
-        out.push_str("};\n");
-        for (i, (ty, code)) in r.locals.iter().enumerate() {
-            writeln!(
-                out,
-                "static {} {label}_{i}(thread frame_{label}& s, thread bool& bad) {{\n    if (!s.k{i}) {{\n        s.v{i} = {};\n        s.k{i} = true;\n    }}\n    return s.v{i};\n}}",
-                name(*ty),
-                expression(code, label, true)
-            )
-            .unwrap();
-        }
-    }
+/// A block definition is a variable with a flag of its own, which a row only
+/// takes over where it reads the variable. So a definition that is never read
+/// cannot send a row to the virtual machine. Each definition is printed once:
+/// as functions that run on first use, Metal would inline one into every
+/// reader and take exponentially long to compile.
+fn routine(out: &mut String, r: &Routine, signature: &str) {
     writeln!(out, "static {signature} {{").unwrap();
-    if framed {
-        writeln!(out, "    frame_{label} s;").unwrap();
-        for i in 0..r.parameters.len() {
-            writeln!(out, "    s.p{i} = p{i};").unwrap();
-        }
-        for i in 0..r.locals.len() {
-            writeln!(out, "    s.k{i} = false;").unwrap();
-        }
+    for (i, (ty, code)) in r.locals.iter().enumerate() {
+        writeln!(
+            out,
+            "    bool bad{i} = false;\n    {} v{i} = {};",
+            name(*ty),
+            expression(code, &format!("bad{i}"))
+        )
+        .unwrap();
     }
-    writeln!(
-        out,
-        "    return {};\n}}",
-        expression(&r.body, label, framed)
-    )
-    .unwrap();
+    writeln!(out, "    return {};\n}}", expression(&r.body, "bad")).unwrap();
 }
 
-fn expression(code: &Ir, label: &str, framed: bool) -> String {
-    let inner = |code: &Ir| expression(code, label, framed);
+/// `flag` names the variable that a failure in this expression raises.
+fn expression(code: &Ir, flag: &str) -> String {
+    let inner = |code: &Ir| expression(code, flag);
     match code {
         // The bits, so that no decimal text is rounded on the way.
         Ir::Float(_, x) => format!("as_type<float>({}u)", (*x as f32).to_bits()),
         Ir::Int(n) if *n == i128::from(i64::MIN) => "(-9223372036854775807L - 1L)".into(),
         Ir::Int(n) => format!("({n}L)"),
         Ir::Bool(b) => b.to_string(),
-        Ir::Param(i) if framed => format!("s.p{i}"),
         Ir::Param(i) => format!("p{i}"),
-        Ir::Local(i) => format!("{label}_{i}(s, bad)"),
-        Ir::Global(i) => format!("g{i}(bad)"),
+        Ir::Local(i) => format!("held(v{i}, bad{i}, {flag})"),
+        Ir::Global(i) => format!("g{i}({flag})"),
         Ir::Call(f, args) => {
             let mut args = args.iter().map(inner).collect::<Vec<_>>();
-            args.push("bad".into());
+            args.push(flag.into());
             format!("f{f}({})", args.join(", "))
         }
         Ir::If(parts) => {
@@ -181,12 +158,12 @@ fn expression(code: &Ir, label: &str, framed: bool) -> String {
         Ir::Unary(op, x, _) => {
             let x = inner(x);
             match op {
-                Unary::Convert(Type::Int, Type::Float32) => format!("single_of({x}, bad)"),
+                Unary::Convert(Type::Int, Type::Float32) => format!("single_of({x}, {flag})"),
                 Unary::Not => format!("(!{x})"),
                 Unary::Negative(_) => format!("(-{x})"),
                 Unary::Sign(_) => format!("((as_type<uint>({x}) >> 31) != 0u)"),
-                Unary::Minus => format!("negate({x}, bad)"),
-                Unary::Power(n) => format!("power({x}, {n}u, bad)"),
+                Unary::Minus => format!("negate({x}, {flag})"),
+                Unary::Power(n) => format!("power({x}, {n}u, {flag})"),
                 Unary::Convert(..) | Unary::Exp(_) | Unary::Log(_) => {
                     unreachable!("refused before printing")
                 }
@@ -195,7 +172,7 @@ fn expression(code: &Ir, label: &str, framed: bool) -> String {
         Ir::Binary(op, ty, operands, _) => {
             let [a, b] = &**operands;
             let (a, b) = (inner(a), inner(b));
-            let call = |f: &str| format!("{f}({a}, {b}, bad)");
+            let call = |f: &str| format!("{f}({a}, {b}, {flag})");
             match (op, ty) {
                 (Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge, _) => {
                     format!("({a} {} {b})", op.label())

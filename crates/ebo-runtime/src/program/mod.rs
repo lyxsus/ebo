@@ -432,6 +432,16 @@ struct Cached {
     evidence: Evidence,
 }
 
+type Natives = std::collections::HashMap<(ModuleId, Node), Option<String>>;
+type Tails = std::collections::HashMap<(ModuleId, Node), bool>;
+
+/// What the source alone decides. A prepared program keeps it between calls.
+#[derive(Default)]
+struct Lookups {
+    natives: Natives,
+    tails: Tails,
+}
+
 pub struct Engine<'p> {
     vm: Option<vm::Vm>,
     program: &'p Program,
@@ -464,9 +474,9 @@ pub struct Engine<'p> {
     next_check: usize,
     depth: usize,
     /// The standard function that each place in the source names, if any.
-    natives: std::cell::RefCell<std::collections::HashMap<(ModuleId, Node), Option<String>>>,
+    natives: std::cell::RefCell<Natives>,
     /// Whether each function body can end in a jump.
-    tails: std::cell::RefCell<std::collections::HashMap<(ModuleId, Node), bool>>,
+    tails: std::cell::RefCell<Tails>,
     /// Bytes of stack added so far for deep recursion.
     stack: usize,
     // Steps one loop may take before it stops with an error.
@@ -839,6 +849,10 @@ pub fn offline_calls<T>(program: &Program, work: impl FnOnce(&mut Caller<'_>) ->
 // One prepared session can replay a finite domain without reparsing the
 // program or rechecking every unused definition on each transition.
 impl Engine<'_> {
+    fn swap_lookups(&mut self, kept: &mut Lookups) {
+        std::mem::swap(self.natives.get_mut(), &mut kept.natives);
+        std::mem::swap(self.tails.get_mut(), &mut kept.tails);
+    }
     pub(crate) fn prepare_skill(&mut self) -> Result<()> {
         self.strict = true;
         self.preflight(&Env::default())

@@ -85,12 +85,16 @@ pub(super) fn emit(f: &Function) -> String {
     out
 }
 
+/// A block definition is computed where it stands and keeps its failure,
+/// which counts only where the definition is read. Definitions that run on
+/// first use would be inlined into every reader, and rustc would take
+/// exponentially long over a chain of them.
 fn body(r: &Routine) -> String {
     let mut out = String::new();
     for (i, (ty, code)) in r.locals.iter().enumerate() {
         writeln!(
             out,
-            "    let v{i} = Lazy::new(|| -> R<{}> {{ Ok({}) }});",
+            "    let v{i} = (|| -> R<{}> {{ Ok({}) }})();",
             name(*ty),
             expression(code)
         )
@@ -107,7 +111,7 @@ fn expression(code: &Ir) -> String {
         Ir::Int(n) => format!("({n}i128)"),
         Ir::Bool(b) => b.to_string(),
         Ir::Param(i) => format!("p{i}"),
-        Ir::Local(i) => format!("(*v{i})?"),
+        Ir::Local(i) => format!("v{i}?"),
         Ir::Global(i) => format!("g{i}()?"),
         Ir::Call(f, args) => {
             let args = args.iter().map(expression).collect::<Vec<_>>();

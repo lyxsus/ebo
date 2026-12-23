@@ -321,6 +321,28 @@ fn generated_kernels_agree() {
         source += &format!("namespace k{} {{\n{kernel}\n}}\n", programs.len());
         programs.push(linked);
     }
+    // A long chain of definitions, each reading the one before three times,
+    // and a failing one that only some rows read.
+    let mut chain = String::from(
+        "...std::prelude.
+f(a: Float32, b: Float32, m: Int, n: Int, p: Bool): Float32 = {
+    broken = a / 0.
+    x0 = a.
+",
+    );
+    for i in 1..12 {
+        let x = format!("x{}", i - 1);
+        chain += &format!("    x{i} = max({x} * 0.5 + b, min({x}, 1)) - {x} / 3.\n");
+    }
+    chain += "    if(p, broken, x11)\n}.";
+    let guarded = programs.len();
+    let linked = link(&chain);
+    let kernel = native::lower(&linked, "f").unwrap().metal().unwrap();
+    let kernel = kernel
+        .replace("#include <metal_stdlib>", "")
+        .replace("using namespace metal;", "");
+    source += &format!("namespace k{guarded} {{\n{kernel}\n}}\n");
+    programs.push(linked);
     source += "int main() {
     ulong which, in[5], out;
     uchar flag;
@@ -366,9 +388,13 @@ fn generated_kernels_agree() {
         .unwrap();
     assert!(out.status.success());
     let out = String::from_utf8(out.stdout).unwrap();
-    let (mut same, mut flagged) = (0, 0);
+    let (mut same, mut flagged, mut skipped) = (0, 0, 0);
     for ((i, row), line) in rows.iter().zip(out.lines()) {
         let (value, flag) = line.split_once(' ').unwrap();
+        // Not reading the failing definition must not cost the row its place.
+        if *i == guarded && row[4] == Input::Bool(false) && flag == "0" {
+            skipped += 1;
+        }
         if flag != "0" {
             flagged += 1;
             continue;
@@ -390,5 +416,6 @@ fn generated_kernels_agree() {
     }
     println!("{same} values, {flagged} flagged");
     assert_eq!(same + flagged, rows.len());
+    assert!(skipped > 0);
     assert!(same > 700, "{same} values, {flagged} flagged");
 }

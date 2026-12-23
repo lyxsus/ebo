@@ -7,6 +7,13 @@ static bool subnormal(float x) {
     return (bits & 0x7f800000u) == 0u && (bits & 0x007fffffu) != 0u;
 }
 // Infinity, NaN or a subnormal value.
+// The value of a block definition, with the failure that reading it brings.
+template <class T>
+static T held(T value, bool failed, thread bool& bad) {
+    bad = bad || failed;
+    return value;
+}
+
 static float checked(float x, thread bool& bad) {
     if ((as_type<uint>(x) & 0x7f800000u) == 0x7f800000u || subnormal(x)) {
         bad = true;

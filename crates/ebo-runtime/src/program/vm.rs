@@ -295,6 +295,11 @@ pub struct Prepared<'a> {
     program: &'a Program,
     vm: Vm,
     dense_metal: bool,
+    /// The program passed the checks before its first call. It cannot change
+    /// while borrowed here, so later calls skip them.
+    checked: bool,
+    /// Facts about the source that every call would otherwise work out again.
+    lookups: Lookups,
 }
 impl<'a> Prepared<'a> {
     pub fn new(program: &'a Program) -> Self {
@@ -302,6 +307,8 @@ impl<'a> Prepared<'a> {
             program,
             vm: Vm::default(),
             dense_metal: false,
+            checked: false,
+            lookups: Lookups::default(),
         }
     }
     /// Run dense Float32 products on Metal from now on. Fail if there is none.
@@ -328,11 +335,17 @@ impl<'a> Prepared<'a> {
     pub fn call(&mut self, name: &str, values: Vec<Value>) -> Result<(Value, usize)> {
         let mut deny = |_: &str, _: &str| Err("bytecode cannot read graphs".into());
         let mut engine = Engine::new(self.program, &mut deny);
-        engine.prepare_skill()?;
+        if self.checked {
+            engine.strict = true;
+        } else {
+            engine.prepare_skill()?;
+            self.checked = true;
+        }
         if self.dense_metal {
             engine.dense_metal = true;
             engine.kernels.enable_metal();
         }
+        engine.swap_lookups(&mut self.lookups);
         let before = self.vm.cache.len();
         engine.vm = Some(Vm {
             cache: std::mem::take(&mut self.vm.cache),
@@ -343,6 +356,7 @@ impl<'a> Prepared<'a> {
         });
         let value = engine.skill_call(name, values);
         self.vm = engine.vm.take().unwrap();
+        engine.swap_lookups(&mut self.lookups);
         Ok((value?, self.vm.cache.len() - before))
     }
 }
