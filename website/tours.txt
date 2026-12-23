@@ -47,6 +47,13 @@ The dataset has 27 triples, two named graphs and six blank nodes. Compare the tw
 Give the pending graph its first fact. Its triple count increases by one while the number of named graphs stays at two.
 > graph pending {} ~~ graph pending { bo topic music. } ~~ 28 triples
 
+## binary/columns Work on a whole column at once
+Three purchases are kept as one column of shops and one of prices. How much did each shop take, without a loop over the purchases?
+`sortIndex` orders the rows by shop and then price. `equalRange` finds where each shop starts and ends, and `rangeSums` adds the prices inside bounds written out for three shops. The later lines look up and test texts stored end to end.
+The first list of the answer holds the totals 0, 12 and 35 for shops 0, 1 and 2. The other lists are the positions of prices above 10, two text searches, two texts read back and two tests.
+Raise the third price from 5 to 15. The total for shop 2 grows by ten and the third position joins the list of large prices.
+> [30, 12, 5] ~~ [30, 12, 15] ~~ [0, 12, 45]
+
 ## data/identity When are two values the same?
 An office and a meeting place might be the same room. Two other rooms might simply share a floor. How do you say which is which?
 Using `_:room` twice links two fields to one unnamed resource. Each inline record creates a fresh resource, even when both have `floor 2`. Literal identity also includes spelling, language and datatype.

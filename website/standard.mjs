@@ -13,6 +13,7 @@ const topics = {
   types: 'Named types and integer widths',
   binary: 'Read, reshape and encode bytes and tensors',
   collections: 'Order, take and locate values',
+  columns: 'Whole-column arithmetic, sorting, ranges and stored texts',
   diff: 'Derivatives, Jacobians and Hessian actions',
   discovery: 'Discover, place and verify execution plans',
   logic: 'Inference rules, evidence and checked code',

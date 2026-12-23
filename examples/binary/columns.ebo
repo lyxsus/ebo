@@ -1,4 +1,7 @@
 ...std::columns.
+{ count } = std::prelude.
+{ replaceRegex } = std::text.
+{ floor } = std::math.
 { toUtf8 } = std::encoding.
 ...std::binary::prelude.
 
@@ -32,4 +35,16 @@ tested = matchTexts(
     "app"
 ).
 
-answer = [toList(spent), toList(large), toList(found), read, toList(tested)].
+# Halves round down, and a pattern tidies a name.
+half = floor(7 / 2).
+plural = replaceRegex("cherry", "y$", "ies").
+
+answer = [
+    toList(spent),
+    toList(large),
+    toList(found),
+    read,
+    toList(tested),
+    half,
+    plural
+].
