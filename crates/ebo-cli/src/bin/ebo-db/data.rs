@@ -2,13 +2,15 @@
 //! The indexes themselves are built by `integration/database/store.ebo`.
 use crate::R;
 use ebo_binary::{Archive, Bytes, Tensor};
-use ebo_runtime::program::Value;
+use ebo_runtime::program::{Texts, Value, pack_texts, prefixes};
 use oxigraph::io::{RdfFormat, RdfParser};
 use oxrdf::{BlankNode, GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term, vocab::xsd};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     fs::{self, File},
     io::{BufReader, Read, Write},
+    ops::Range,
     path::Path,
 };
 
@@ -21,8 +23,10 @@ const WIDEST: i64 = 1_000_000_000_000;
 pub const NONE: i64 = -1;
 
 const FILE: &str = "data.safetensors";
-const FORMAT: &str = "ebo.database.1";
+const FORMAT: &str = "ebo.database.2";
 const ORDERS: [&str; 4] = ["spo", "pos", "osp", "gspo"];
+/// The columns about terms, the text index among them.
+const TERM_COLUMNS: [&str; 6] = ["starts", "numbers", "classes", "grams", "ends", "postings"];
 
 /// The text that stands for a term in the dictionary. Keys sort by kind, then
 /// by the text people read, so plain strings are in codepoint order.
@@ -243,7 +247,7 @@ impl Data {
                 (0..4).map(|k| column(name, k)).collect()
             })
         };
-        let mut fields: Vec<(String, Value)> = ["starts", "numbers", "classes"]
+        let mut fields: Vec<(String, Value)> = TERM_COLUMNS
             .iter()
             .map(|n| ((*n).to_owned(), Value::Dense(self.0[*n].clone())))
             .collect();
@@ -273,7 +277,7 @@ impl Data {
                 out.insert(format!("{name}{k}"), t.clone());
             }
         }
-        for name in ["starts", "numbers", "classes"] {
+        for name in TERM_COLUMNS {
             let Some(Value::Dense(t)) = record.remove(name) else {
                 return Err("build lost a term column".into());
             };
@@ -286,26 +290,30 @@ impl Data {
         out.insert("heap".into(), heap);
         Ok(Self(out))
     }
-    pub fn reader(&self) -> Reader {
-        Reader {
-            heap: self.0["heap"].bytes(),
+    pub fn reader(&self) -> R<Reader> {
+        let heap = self.0["heap"].bytes();
+        Ok(Reader {
+            prefixes: prefixes(heap.as_slice())?,
+            heap,
             starts: self.0["starts"].bytes(),
             extra: vec![],
-        }
+        })
     }
 }
 
 /// Turns the identifiers of an answer back into terms.
 pub struct Reader {
+    prefixes: Vec<Range<usize>>,
     heap: Bytes,
     starts: Bytes,
     pub extra: Vec<String>,
 }
 impl Reader {
-    fn text(&self, id: usize) -> &str {
+    fn text(&self, id: usize) -> Cow<'_, str> {
         let starts = self.starts.as_slice().as_chunks().0;
-        let at = |k: usize| i64::from_le_bytes(starts[k]) as usize;
-        std::str::from_utf8(&self.heap.as_slice()[at(id)..at(id + 1)]).unwrap_or_default()
+        Texts::with(self.heap.as_slice(), starts, &self.prefixes)
+            .get(id)
+            .unwrap_or_default()
     }
     pub fn term(&self, id: i64) -> Option<Term> {
         if id < 0 {
@@ -315,7 +323,7 @@ impl Reader {
         } else if id > INTEGER - WIDEST {
             Some(Literal::from(id - INTEGER).into())
         } else {
-            Some(unkey(self.text(id as usize)))
+            Some(unkey(&self.text(id as usize)))
         }
     }
 }
@@ -329,19 +337,19 @@ pub struct Loader {
     last: [Option<(Term, i64)>; 2],
 }
 impl Loader {
-    pub fn from_data(data: &Data) -> Self {
-        let reader = data.reader();
+    pub fn from_data(data: &Data) -> R<Self> {
+        let reader = data.reader()?;
         let ids = (0..data.terms())
-            .map(|i| (reader.text(i).into(), i as i64))
+            .map(|i| (reader.text(i).as_ref().into(), i as i64))
             .collect();
         let columns: Vec<Vec<i64>> = (0..4).map(|k| cells(&data.0[&format!("spo{k}")])).collect();
-        Self {
+        Ok(Self {
             ids,
             rows: (0..data.quads())
                 .map(|i| [0, 1, 2, 3].map(|k| columns[k][i]))
                 .collect(),
             last: [None, None],
-        }
+        })
     }
     fn id(&mut self, term: &Term) -> R<i64> {
         if let Some(n) = whole(term) {
@@ -474,22 +482,19 @@ impl Loader {
             .collect();
         terms.sort_unstable();
         let mut rank = vec![NONE; used.len()];
-        let mut heap = Vec::with_capacity(terms.iter().map(|t| t.0.len()).sum::<usize>() + 1);
-        let mut starts = Vec::with_capacity(terms.len() + 2);
         let (mut classes, mut numbers) = (vec![], vec![]);
         for (i, (key, id)) in terms.iter().enumerate() {
             rank[*id as usize] = i as i64;
-            starts.push(heap.len() as i64);
-            heap.extend_from_slice(key.as_bytes());
             let (class, number) = describe(key);
             classes.push(class);
             numbers.push(number);
         }
-        drop(terms);
         // One entry after the last term, read for identifiers outside it.
-        starts.push(heap.len() as i64);
-        heap.push(b'~');
-        starts.push(heap.len() as i64);
+        let mut texts: Vec<&str> = terms.iter().map(|t| &*t.0).collect();
+        texts.push("~");
+        let (heap, starts) = pack_texts(&texts);
+        drop(texts);
+        drop(terms);
         classes.push(12);
         numbers.push(f64::NAN);
         let renamed = |id: i64| {

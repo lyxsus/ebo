@@ -121,9 +121,12 @@ equalRange(sorted, wanted, low, high) → Record | For each wanted number, the r
 expandRanges(low, high) → Record | Every position of every range as at, with the number of its range as parent. | binary/columns
 runningSum(values) → Tensor | The sums before each cell and, last, the total. | binary/columns
 rangeSums(values, bounds) → Tensor | The sum of the cells between each bound and the next. | binary/columns
-findText(heap, starts, texts) → Tensor | The position of each text among sorted texts that lie one after another in the heap, or -1. | binary/columns
+packTexts(texts) → Record | Store sorted texts as a heap and starts, keeping each shared IRI prefix once. | binary/columns
+findText(heap, starts, texts) → Tensor | The position of each text in a packed store of sorted texts, or -1. | binary/columns
 textsAt(heap, starts, rows) → List | Read the texts at these positions. | binary/columns
-matchTexts(heap, starts, rows, mode, pattern) → Tensor | Test stored string literals for "contains", "starts", "ends", "regex" or "language". A text that is not a string gives -1. | binary/columns
+matchTexts(heap, starts, rows, mode, pattern) → Tensor | Test stored string literals for "contains", "starts", "ends", "regex" or "language". A text that is not a string gives -1, unless the mode begins with "str:". | binary/columns
+textIndex(heap, starts) → Record | For every run of three bytes, the string literals that hold it, as grams, ends and postings. | binary/columns
+searchTexts(heap, starts, grams, ends, postings, mode, pattern) → Tensor | The positions of the string literals that pass "contains", "starts" or "ends", using the index to read only likely ones. | binary/columns
 
 # Typed observations | sessions
 observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payload) → typed reply | Pause a session for a host reply. A binding annotation can supply the type so the second argument can carry a payload. Choose Resumable session and enter the target binding in the playground. | training/session

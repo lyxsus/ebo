@@ -54,7 +54,12 @@ pub build(raw) = {
     osp = arrange([o, s, p, g]).
     named = total(combine(">=", g, 0)) > 0.
     gspo = if(named, arrange([g, s, p, o]), [g, s, p, o]).
+    # Which string literals hold each run of three bytes.
+    index = textIndex(raw::heap, raw::starts).
     (
+        grams: index::grams,
+        ends: index::ends,
+        postings: index::postings,
         heap: raw::heap,
         starts: raw::starts,
         numbers: raw::numbers,

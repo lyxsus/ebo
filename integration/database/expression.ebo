@@ -223,25 +223,77 @@ found(value) = (tag: "Some", value: value).
 missed = (tag: "None", value: 0).
 TESTS = ["CONTAINS", "STRSTARTS", "STRENDS", "REGEX"].
 MODES = ["contains", "starts", "ends", "regex"].
-stored(ctx, t, name) = {
-    at = table::column(t, name).
-    inside = store::both(combine(">=", at, 0), combine("<", at, store::INTEGER - store::WIDEST)).
-    (at: at, all: store::total(store::negate(inside)) == 0)
-}.
-textTest(ctx, t, mode, variable, constants) = {
-    x = stored(ctx, t, variable::name).
+# Strings are looked up in the text index, or read where they are stored. Only
+# whole numbers, whose text is not stored, are evaluated one by one, and only
+# under STR.
+textTest(ctx, t, call, mode, variable, constants) = {
+    db = ctx::db.
+    at = table::column(t, variable::name).
     wanted = [terms::parse(c::key) for c in constants].
     plain = count([1 for w in wanted if w::k != "S"]) == 0.
+    computed = store::total(combine(">=", at, store::EXTRA)) > 0.
+    if(
+        !plain | computed,
+        missed,
+        found(tested(ctx, t, call, mode, variable::str, at, wanted))
+    )
+}.
+tested(ctx, t, call, mode, str, at, wanted) = {
+    db = ctx::db.
     sought = if(
         mode == "regex",
         terms::expression(concat([wanted[0]], wanted), 2),
         wanted[0]::x
     ).
-    if(
-        x::all & plain,
-        found(matchTexts(ctx::db::heap, ctx::db::starts, x::at, mode, sought)),
-        missed
-    )
+    inside = store::both(combine(">=", at, 0), combine("<", at, store::INTEGER - store::WIDEST)).
+    whole = store::isWhole(at).
+    # A row outside the dictionary reads the entry after the last term.
+    spare = count(db::classes) - 1.
+    match(mask, how) = matchTexts(db::heap, db::starts, choose(mask, at, spare), how, sought).
+    direct = if {
+        mode == "regex" | mode == "language" => match(inside, format(if(str, "str:", ""), mode));
+        else => {
+            hits = searchTexts(db::heap, db::starts, db::grams, db::ends, db::postings, mode, sought).
+            c = store::classes(db, at).
+            string = store::both(
+                inside,
+                store::either(combine("==", c, store::TAGGED), combine("==", c, store::PLAIN))
+            ).
+            span = equalRange(hits, at, 0, count(hits)).
+            strings = choose(string, combine("<", span::low, span::high), -1).
+            other = store::both(inside, store::negate(string)).
+            if(
+                str & store::total(other) > 0,
+                choose(other, match(other, format("str:", mode)), strings),
+                strings
+            )
+        }
+    }.
+    if {
+        store::total(whole) == 0 => direct;
+        # A whole number has no language.
+        mode == "language" => choose(whole, if(sought == "", 1, 0), direct);
+        !str => choose(whole, -1, direct);
+        else => {
+            rows = whereTrue(whole).
+            part = table::make(t, count(rows), [(name: "a", at: gather(at, rows))]).
+            x = perCombination(
+                ctx,
+                part,
+                ["a"],
+                row => terms::holds(scalar(ctx, call, [(name: call::vars[0], term: row[0]::term)]))
+            ).
+            others = gather(ints(x::results), x::group).
+            choose(
+                whole,
+                gather(
+                    others,
+                    combine("min", slice(runningSum(whole), 0, t::size), count(rows) - 1)
+                ),
+                direct
+            )
+        }
+    }
 }.
 kindTest(ctx, t, name, variable) = {
     c = store::classes(ctx::db, table::column(t, variable::name)).
@@ -254,23 +306,41 @@ kindTest(ctx, t, name, variable) = {
 }.
 constant(e) = e::op == "Constant".
 variable(e) = e::op == "Variable".
+# ?x, or STR(?x), as the column a text test reads.
+read(e) = if {
+    variable(e) => found((name: e::name, str: false));
+    e::op == "Call" => if(
+        e::name == "STR",
+        if(
+            variable(e::args[0]),
+            found((name: e::args[0]::name, str: true)),
+            missed
+        ),
+        missed
+    );
+    else => missed
+}.
 quick(ctx, t, e) = if {
     e::op == "Call" & e::name in ["isIRI", "isBlank", "isLiteral"] => if(
         variable(e::args[0]),
         kindTest(ctx, t, e::name, e::args[0]),
         missed
     );
-    e::op == "Call" & e::name in TESTS => if(
-        variable(e::args[0]) & count([a for a in e::args if constant(a)]) == count(e::args) - 1,
-        textTest(
-            ctx,
-            t,
-            [MODES[i] for i in arange(count(TESTS)) if TESTS[i] == e::name][0],
-            e::args[0],
-            [e::args[i] for i in arange(1, count(e::args), 1)]
-        ),
-        missed
-    );
+    e::op == "Call" & e::name in TESTS => {
+        x = read(e::args[0]).
+        if(
+            x::tag == "Some" & count([a for a in e::args if constant(a)]) == count(e::args) - 1,
+            textTest(
+                ctx,
+                t,
+                e,
+                [MODES[i] for i in arange(count(TESTS)) if TESTS[i] == e::name][0],
+                x::value,
+                [e::args[i] for i in arange(1, count(e::args), 1)]
+            ),
+            missed
+        )
+    };
     # LANG(?x) = "tag"
     e::op == "Equal" => {
         call = e::args[0].
@@ -278,7 +348,14 @@ quick(ctx, t, e) = if {
             call::op == "Call" & constant(e::args[1]),
             if(
                 call::name == "LANG" & variable(call::args[0]),
-                textTest(ctx, t, "language", call::args[0], [e::args[1]]),
+                textTest(
+                    ctx,
+                    t,
+                    e,
+                    "language",
+                    (name: call::args[0]::name, str: false),
+                    [e::args[1]]
+                ),
                 missed
             ),
             missed

@@ -2,7 +2,6 @@
 { count } = std::prelude.
 { replaceRegex } = std::text.
 { floor } = std::math.
-{ toUtf8 } = std::encoding.
 ...std::binary::prelude.
 
 # Three purchases, one column for each property.
@@ -19,21 +18,17 @@ large = whereTrue(combine(">", price, 10)).
 labels = choose(combine(">", price, 10), repeated(1, 3), 0).
 before = runningSum(labels).
 
-# Sorted texts stored one after another, with the start of each.
-heap = toUtf8("applecherrymelon").
-starts = tensor("Int64", [0, 5, 11, 16]).
-found = findText(heap, starts, ["cherry", "plum"]).
+# Sorted texts stored one after another. A string is S, U+0001 and its text.
+stored = packTexts(["S\u0001apple", "S\u0001cherry", "S\u0001melon"]).
+heap = stored::heap.
+starts = stored::starts.
+found = findText(heap, starts, ["S\u0001cherry", "S\u0001plum"]).
 read = textsAt(heap, starts, tensor("Int64", [2, 0])).
+tested = matchTexts(heap, starts, tensor("Int64", [0, 1]), "contains", "app").
 
-# A string is stored as S and U+0001 before its text.
-words = toUtf8("S\u0001appleS\u0001melon").
-tested = matchTexts(
-    words,
-    tensor("Int64", [0, 7, 14]),
-    tensor("Int64", [0, 1]),
-    "contains",
-    "app"
-).
+# The index finds the strings that hold a pattern without reading the rest.
+index = textIndex(heap, starts).
+hits = searchTexts(heap, starts, index::grams, index::ends, index::postings, "contains", "err").
 
 # Halves round down, and a pattern tidies a name.
 half = floor(7 / 2).

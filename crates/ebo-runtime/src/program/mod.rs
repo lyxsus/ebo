@@ -34,6 +34,8 @@ mod cards;
 mod checks;
 mod collections;
 mod columns;
+mod texts;
+pub use texts::{Texts, pack_texts, prefixes};
 mod computation;
 mod dense;
 mod discovery;

@@ -298,7 +298,7 @@ fn apply(
     let mut loader;
     match operation {
         U::InsertData { data } => {
-            loader = Loader::from_data(&version.data);
+            loader = Loader::from_data(&version.data)?;
             // Blank nodes of the request are new ones.
             let mut fresh: HashMap<BlankNode, BlankNode> = HashMap::new();
             let mut renamed = |b: BlankNode| fresh.entry(b).or_default().clone();
@@ -316,7 +316,7 @@ fn apply(
             }
         }
         U::DeleteData { data } => {
-            loader = Loader::from_data(&version.data);
+            loader = Loader::from_data(&version.data)?;
             let gone = data
                 .into_iter()
                 .map(|q| {
@@ -374,14 +374,14 @@ fn apply(
             if gone.is_empty() && new.is_empty() {
                 return Ok(());
             }
-            loader = Loader::from_data(&version.data);
+            loader = Loader::from_data(&version.data)?;
             loader.remove(gone)?;
             for q in new {
                 loader.insert(q)?;
             }
         }
         U::Clear { graph, .. } | U::Drop { graph, .. } => {
-            loader = Loader::from_data(&version.data);
+            loader = Loader::from_data(&version.data)?;
             loader.clear(|g| hit(&graph, g));
         }
         // Only graphs that hold a triple are kept.

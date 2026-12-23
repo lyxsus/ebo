@@ -141,7 +141,11 @@ fn import(args: &Args, code: &Code, dir: &Path, files: &[String]) -> R<()> {
     } else {
         Data::open(dir)?
     };
-    let mut loader = old.as_ref().map_or_else(Loader::default, Loader::from_data);
+    let mut loader = old
+        .as_ref()
+        .map(Loader::from_data)
+        .transpose()?
+        .unwrap_or_default();
     for file in files {
         loader.read_file(Path::new(file), graph.as_ref())?;
     }

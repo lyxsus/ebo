@@ -116,7 +116,7 @@ impl Session<'_, '_> {
             Some(Value::Integer(n)) => usize::try_from(*n)?,
             _ => return Err(bad().into()),
         };
-        let mut reader = version.data.reader();
+        let mut reader = version.data.reader()?;
         let Some(Value::List(extra)) = answer.remove("extra") else {
             return Err(bad().into());
         };

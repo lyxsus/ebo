@@ -52,9 +52,16 @@ of numbers are handled by `std::columns`, which was added for this database.
 
 Joins, scans and counting work on whole columns. A filter or function that has
 no column form is evaluated in Ebo once for each distinct input, at roughly 0.3
-milliseconds each, so it dominates a query over many distinct values. String
-tests with a constant (`CONTAINS`, `STRSTARTS`, `STRENDS`, `REGEX`,
-`LANG(?x) = "en"`) have a column form.
+milliseconds each, so it dominates a query over many distinct values.
+
+String tests with a constant have a column form, on `?x` and on `STR(?x)`:
+`CONTAINS`, `STRSTARTS`, `STRENDS`, `REGEX`, and `LANG(?x) = "en"`. A trigram
+index over string literals serves `CONTAINS`, `STRSTARTS` and `STRENDS` with a
+pattern of three bytes or more. It does not serve `REGEX`, case folding such as
+`CONTAINS(LCASE(?x), "a")`, or IRI text under `STR`, which are read row by row.
+
+The store keeps each shared IRI prefix once. A database written by an earlier
+version has to be imported again.
 
 A first measurement on generated data with one million quads, on a few cloud
 CPU cores: import 1.8 s, a subject lookup 2 ms, a two-pattern join with a
