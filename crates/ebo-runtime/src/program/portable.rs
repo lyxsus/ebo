@@ -5,15 +5,15 @@ type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "remember" => (1, &[]),
-        "emptyMap" => (0, &[]),
+        "emptyMap" | "null" => (0, &[]),
         "parseXml" | "toXml" | "sortOrder" | "entries" => (1, &[]),
         "compactDelta" | "drop" | "get" => (2, &[]),
         "put" => (3, &[]),
         "watchChanges" | "rowRecords" | "uniqueKeys" | "reverseDelta" => (1, &[]),
         "materializeCounts" | "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta" => (2, &[]),
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
-        | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "parseCsv" | "toCsv" | "fileName"
-        | "extension" => (1, &[]),
+        | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "parseCsv" | "toCsv"
+        | "fileName" | "extension" => (1, &[]),
         "split" | "join" | "matchesRegex" | "findRegex" | "gcd" | "lcm" => (2, &[]),
         "replace" => (3, &[]),
         _ => return None,
@@ -56,18 +56,22 @@ pub fn decode(j: Json) -> Result<Value> {
     Ok(match j {
         Json::Bool(b) => Value::Bool(b),
         Json::String(s) => Value::String(s),
-        Json::Number(n) => Value::Integer(n.as_i64().ok_or("expected signed integer")?),
+        Json::Number(n) => Value::Integer(
+            n.as_i64()
+                .ok_or("expected signed integer (parseJson reads other numbers from text)")?,
+        ),
         Json::Array(a) => Value::List(a.into_iter().map(decode).collect::<Result<_>>()?),
         Json::Object(o) => Value::Record(
             o.into_iter()
                 .map(|(k, v)| Ok((k, decode(v)?)))
                 .collect::<Result<_>>()?,
         ),
-        Json::Null => return Err("use a tagged alternative for null".into()),
+        Json::Null => Value::Null,
     })
 }
 pub fn encode(v: Value) -> Result<Json> {
     Ok(match v {
+        Value::Null => Json::Null,
         Value::Bool(b) => b.into(),
         Value::Integer(i) => i.into(),
         Value::String(s) => s.into(),
@@ -169,8 +173,10 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             Value::Bool(regex::Regex::new(p).map_err(|e| e.to_string())?.is_match(x))
         }
         ("findRegex", [S(x), S(p)]) => find(x, p)?,
-        ("parseJson", [S(x)]) => decode(serde_json::from_str(x).map_err(|e| e.to_string())?)?,
-        ("toJson", [v]) => S(encode(v.clone())?.to_string()),
+        ("parseJson", [S(x)]) => return super::json::parse(x),
+        ("toJson", [v]) => return super::json::serialize(v).map(S),
+        ("null", []) => Value::Null,
+        ("isNull", [v]) => Value::Bool(matches!(v, Value::Null)),
         ("parseCsv", [S(x)]) => {
             let mut rows = vec![];
             for r in csv::ReaderBuilder::new()

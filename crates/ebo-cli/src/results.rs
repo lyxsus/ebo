@@ -173,6 +173,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Quantized(q) => q.describe(),
         Value::Optimizer(s) => s.describe(),
         Value::Bytes(b) => b.preview(32),
+        Value::Null => serde_json::Value::Null,
         Value::Bool(b) => json!(b),
         Value::Integer(n) => json!(n),
         Value::Frame(f) => {

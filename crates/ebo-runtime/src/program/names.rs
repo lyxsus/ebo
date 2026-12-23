@@ -605,6 +605,7 @@ fn same_parts(a: &Value, b: &Value) -> bool {
                     .is_ok_and(|v| b.positional().is_ok_and(|w| v == w))
         }
         (Value::String(a), Value::String(b)) => a == b,
+        (Value::Null, Value::Null) => true,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Exact(a), Value::Exact(b)) => a == b,
         (Value::Residual(a), Value::Residual(b)) => a.id() == b.id(),

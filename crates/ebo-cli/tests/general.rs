@@ -1067,3 +1067,67 @@ fn min_mirrors_max_and_count_measures_lists_and_tensors() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn json_keeps_exact_numbers_and_null() {
+    let dir = std::env::temp_dir().join(format!("ebo-json-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("json.ebo");
+    let path = file.to_str().unwrap();
+    let eval = |source: &str, ok: bool| {
+        std::fs::write(&file, format!("...std::prelude. ...std::json. {source}")).unwrap();
+        run(&["run", "--checked", "--select", "r", path], ok)
+    };
+    let text = |json: &str| serde_json::to_string(json).unwrap();
+    // Text that is already in canonical form comes back unchanged.
+    for json in [
+        "null",
+        "[]",
+        "{}",
+        "[1.1,-0.05,-0.0,2.0,2,9223372036854775808,-9223372036854775809]",
+        r#"{"a":[{"b":null},"x,]}\"\\\n é"],"c":{"d":true,"e":false}}"#,
+        "0.1000000000000000055511151231257827",
+    ] {
+        let source = format!("r = toJson(parseJson({0})) == {0}.", text(json));
+        assert_eq!(eval(&source, true), "r = true", "{json}");
+    }
+    let spaced = text(" { \"a\" : [ 1.10 , 25e-1, 1E2 ] , \"b\" : -0 } ");
+    assert_eq!(
+        eval(&format!("r = toJson(parseJson({spaced}))."), true),
+        r#"r = "{\"a\":[1.1,2.5,100.0],\"b\":0}""#
+    );
+    // Sums stay exact, and null equals only itself.
+    let sum = text("[0.1,0.2]");
+    let offer = text(r#"{"price":null}"#);
+    assert_eq!(
+        eval(
+            &format!(
+                "n = parseJson({sum}). price = parseJson({offer})::price. \
+                 r = [n[0] + n[1] == 0.3, isNull(price), price == null(), isNull(0), isNull(\"\")]."
+            ),
+            true
+        ),
+        "r = [true, true, true, false, false]"
+    );
+    assert!(eval(&format!("r = parseJson({offer})::cost."), false).contains("cost"));
+    for (json, message) in [
+        (r#"{"id":1,"id":2}"#, "repeats the key"),
+        (r#"[{"a":1,"\u0061":2}]"#, "repeats the key"),
+        ("01", "invalid number"),
+        ("[1,]", "expected value"),
+        ("1 2", "trailing characters"),
+        ("NaN", "expected"),
+        ("1e999999", "exponent is too large"),
+        (&"[".repeat(200), "EOF"),
+        (
+            &format!("{}{}", "[".repeat(200), "]".repeat(200)),
+            "nested too deeply",
+        ),
+    ] {
+        let shown = eval(&format!("r = parseJson({}).", text(json)), false);
+        assert!(shown.contains(message), "{json}: {shown}");
+    }
+    assert!(eval("r = toJson(1/3).", false).contains("no finite decimal form"));
+    assert!(eval("r = toJson(x => x).", false).contains("function has no JSON form"));
+    std::fs::remove_dir_all(dir).unwrap();
+}

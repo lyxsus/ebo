@@ -21,7 +21,7 @@ See [runnable applications](integration/general/README.md). M1 through M30 are l
 | M35 | [Activation replay](docs/higher.md#m35--activation-replay) for first-order derivatives of a pure unary tensor function | Nested derivatives and `batchMean` use the ordinary tape. Records and several active inputs need an ordinary call |
 | M36 | [Local evidence selection](integration/investigation/README.md#m36--local-evidence-selection) over PDF, text and HTML with native chat tokenizers | PDFs need a text layer. The recorded development question still gets a wrong answer |
 | M37 | Closed variant dispatch, explicit scalar generic arguments, conditional self-tail calls and checked calls | Named calls and complex generic relationships need explicit type arguments. M44 adds opt-in inference and M55 adds mutual tail jumps |
-| M38 | Embedded Ebo source libraries, text, regex, math, paths, CSV, JSON and JSONL | Wider OS support and arbitrary JSON numbers |
+| M38 | Embedded Ebo source libraries, text, regex, math, paths, CSV, JSON with exact numbers and null, and JSONL | Wider OS support. Fractions passed between the host and a function need JSON text |
 | M39 | Transitive effect reports, ordered task groups, cancellation and single-use file handles | Static ownership proofs beyond the staged readers of M46, and preemption inside native calls |
 | M40 | Register plans, branch and closure bytecode, evaluator parity, traces and slot allocation metrics | Specialized kernels still delegate and native heap allocations are outside the counters |
 | M41 | Durable transactions across named stores, subscriptions, loopback service and versioned C ABI | Cross-directory coordination and remote subscriptions |

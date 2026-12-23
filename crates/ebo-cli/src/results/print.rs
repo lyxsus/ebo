@@ -313,6 +313,7 @@ impl Render<'_> {
             Value::Term(t) => text(self.value_term(t)),
             Value::Vocabulary(i) => text(i.to_string()),
             Value::String(s) => text(quoted(s)),
+            Value::Null => text("null".into()),
             Value::Bool(b) => text(b.to_string()),
             Value::Integer(n) => text(n.to_string()),
             Value::Float(x) => {

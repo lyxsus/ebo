@@ -16,7 +16,7 @@ const HOMES: &[(&str, &[&str])] = &[
     ("path", &["extension", "fileName"]),
     ("xml", &["parseXml", "toXml"]),
     ("csv", &["parseCsv", "toCsv"]),
-    ("json", &["parseJson", "toJson"]),
+    ("json", &["isNull", "null", "parseJson", "toJson"]),
     ("encoding", &["fromUtf8", "sha256", "toUtf8"]),
     (
         "text",

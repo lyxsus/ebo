@@ -329,6 +329,7 @@ pub(super) fn wire(v: &Value) -> Checked<Json> {
         }
         Value::Stream(s) => json!({"stream":s.id()}),
         Value::Integer(n) => json!(n),
+        Value::Null => Json::Null,
         Value::Bool(b) => json!(b),
         Value::String(s) => json!(s),
         Value::Iri(i) => json!({"iri":i.as_str()}),

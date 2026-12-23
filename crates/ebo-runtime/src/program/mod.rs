@@ -37,6 +37,7 @@ mod computation;
 mod dense;
 mod discovery;
 mod fuse;
+mod json;
 mod linalg;
 mod remember;
 mod scopes;
@@ -173,6 +174,8 @@ pub enum Value {
         subject: Rc<Value>,
         reductions: Vec<Rc<crate::exact::Reduction>>,
     },
+    /// JSON null. A missing field has no value at all.
+    Null,
     Bool(bool),
     List(Items),
     Tuple(Items),
@@ -280,6 +283,7 @@ impl Value {
             Self::Rule(_) => "rule",
             Self::Partial(_) | Self::Remembered(_) => "function",
             Self::Calculation { .. } => "explanation",
+            Self::Null => "null",
             Self::Bool(_) => "boolean",
             Self::List(_) => "list",
             Self::Tuple(_) => "tuple",
