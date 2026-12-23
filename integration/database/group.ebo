@@ -1,0 +1,242 @@
+# Sorting, grouping and aggregates.
+...std::prelude.
+...std::collections.
+...std::columns.
+...std::binary::prelude.
+...std::text.
+store = src::store.
+table = src::table.
+terms = src::terms.
+expression = src::expression.
+ints = store::ints.
+{ arange } = std::nn.
+
+# Columns that sort identifiers the way ORDER BY needs. No value comes first,
+# then blank nodes, IRIs, numbers, times and texts. Computed texts have no
+# place in the dictionary's order, so such a column is ranked by its texts.
+rank(c) = choose(
+    combine("<=", c, store::IRI),
+    c,
+    choose(
+        store::both(combine(">=", c, store::BOOLEAN), combine("<=", c, store::FLOAT)),
+        2,
+        choose(
+            store::both(combine(">=", c, store::MOMENT), combine("<=", c, store::DATE)),
+            3,
+            4
+        )
+    )
+).
+level(term) = {
+    n = terms::number(term).
+    m = terms::moment(term).
+    if {
+        term::k == "E" => (rank: -1, n: 0);
+        term::k == "B" => (rank: 0, n: 0);
+        term::k == "I" => (rank: 1, n: 0);
+        n::rank >= 0 => (rank: 2, n: n::n);
+        term::k == "T" & terms::holds(term) >= 0 & !(n::rank >= 0) & term::q == format(terms::XSD, "boolean") =>
+            (rank: 2, n: terms::holds(term));
+        m::ok => (rank: 3, n: m::at);
+        else => (rank: 4, n: 0)
+    }
+}.
+pub order(ctx, t, at) = {
+    c = store::classes(ctx::db, at).
+    r = rank(c).
+    computed = store::total(combine(">=", at, store::EXTRA)) > 0.
+    ordered = store::both(combine(">=", r, 2), combine("<=", r, 3)).
+    g = table::grouping([at], count(at)).
+    values = expression::decode(ctx, t, gather(at, g::first)).
+    levels = map(level, values).
+    texts = ints(sortOrder(sortOrder([format(v::x, "\u0001", v::q) for v in values]))).
+    if(
+        computed,
+        [
+            gather(ints([l::rank for l in levels]), g::group),
+            gather(tensor("Float64", [l::n for l in levels]), g::group),
+            gather(texts, g::group)
+        ],
+        [
+            r,
+            choose(ordered, store::numbers(ctx::db, at), repeated(0, count(at))),
+            at
+        ]
+    )
+}.
+pub sorted(ctx, t, keys) = {
+    collect(state, i) = {
+        x = expression::value(ctx, state::table, keys[i]::expression).
+        columns = order(ctx, x::table, x::at).
+        (
+            table: x::table,
+            columns: concat(
+                state::columns,
+                if(keys[i]::down, [combine("-", 0, c) for c in columns], columns)
+            )
+        )
+    }.
+    done = iterate((table: t, columns: []), count(keys), collect).
+    table::rows(done::table, sortIndex(done::columns))
+}.
+
+# Rows sorted by group. `bounds` has the start of each group and the end.
+ends(marks, n) = concat(whereTrue(marks), ints([n])).
+sizes(bounds) = combine(
+    "-",
+    slice(bounds, 1, count(bounds)),
+    slice(bounds, 0, count(bounds) - 1)
+).
+
+wholes(at) = store::total(store::negate(store::isWhole(at))) == 0.
+number(n) = terms::typed(format(n), "integer").
+
+# Exact totals take each distinct value once, times how often it occurs.
+exactSums(ctx, t, group, at, size) = {
+    order = sortIndex([group, at]).
+    g = gather(group, order).
+    v = gather(at, order).
+    marks = store::changed([g, v]).
+    each = sizes(ends(marks, count(at))).
+    first = whereTrue(marks).
+    owner = gather(g, first).
+    values = expression::decode(ctx, t, gather(v, first)).
+    parts = equalRange(owner, series(size), 0, count(owner)).
+    add(sum, i) = terms::calculate("Add", sum, terms::calculate("Multiply", values[i], number(each[i]))).
+    sum(k) = {
+        step(all, i) = add(all, parts::low[k] + i).
+        iterate(number(0), parts::high[k] - parts::low[k], step)
+    }.
+    map(sum, arange(size))
+}.
+sums(ctx, t, group, at, bounds) = {
+    size = count(bounds) - 1.
+    classes = store::classes(ctx::db, at).
+    numbers = store::numbers(ctx::db, at).
+    doubles = count(at) > 0 & store::total(combine("!=", classes, store::DOUBLE)) == 0.
+    if {
+        wholes(at) => [
+            number(n) for n in expression::cells(rangeSums(combine("-", at, store::INTEGER), bounds))
+        ];
+        doubles => [terms::show(3, n) for n in expression::cells(rangeSums(numbers, bounds))];
+        else => exactSums(ctx, t, group, at, size)
+    }
+}.
+counted(ns) = combine("+", ns, store::INTEGER).
+
+# One aggregate over (group, value) rows that are sorted by group.
+aggregate(ctx, state, a, group, bounds) = {
+    t = state::table.
+    size = count(bounds) - 1.
+    x = if(
+        a::fn == "CountRows",
+        (at: series(t::size), table: t),
+        expression::value(ctx, t, a::expression)
+    ).
+    good = combine(">=", x::at, 0).
+    broken = combine("!=", rangeSums(store::negate(good), bounds), 0).
+    rows = whereTrue(good).
+    unique = {
+        g = table::grouping([gather(group, rows), gather(x::at, rows)], count(rows))::first.
+        gather(rows, gather(g, sortIndex([g])))
+    }.
+    distinctRows = {
+        named = [c::at for c in t::columns if !(c::name in ["#group"])].
+        g = table::grouping(concat([group], named), t::size)::first.
+        gather(g, sortIndex([g]))
+    }.
+    used = if {
+        !a::distinct => rows;
+        a::fn == "CountRows" => distinctRows;
+        else => unique
+    }.
+    g = gather(group, used).
+    at = gather(x::at, used).
+    span = equalRange(g, series(size), 0, count(g)).
+    edges = concat(span::low, ints([count(g)])).
+    n = combine("-", span::high, span::low).
+    finish(at) = (at: at, table: x::table).
+    made(values) = {
+        done = expression::intern(ctx, x::table, values).
+        (at: choose(broken, -1, done::at), table: done::table)
+    }.
+    extreme(last) = {
+        keys = order(ctx, x::table, at).
+        by = sortIndex(concat([g], keys)).
+        pick = if(last, combine("-", span::high, 1), span::low).
+        empty = combine("==", n, 0).
+        some = gather(at, by).
+        finish(
+            if(
+                count(at) == 0,
+                repeated(-1, size),
+                choose(empty, -1, gather(some, choose(empty, 0, pick)))
+            )
+        )
+    }.
+    if {
+        a::fn in ["CountRows", "Count"] => finish(counted(n));
+        a::fn == "Sum" => made(sums(ctx, x::table, g, at, edges));
+        a::fn == "Avg" => {
+            all = sums(ctx, x::table, g, at, edges).
+            made(
+                [
+                    if(
+                        n[k] == 0,
+                        number(0),
+                        terms::calculate("Divide", all[k], number(n[k]))
+                    ) for k in arange(size)
+                ]
+            )
+        };
+        a::fn == "Min" => extreme(false);
+        a::fn == "Max" => extreme(true);
+        a::fn == "Sample" => {
+            empty = combine("==", n, 0).
+            finish(
+                if(
+                    count(at) == 0,
+                    repeated(-1, size),
+                    choose(empty, -1, gather(at, choose(empty, 0, span::low)))
+                )
+            )
+        };
+        else => {
+            words = map(
+                v => if(v::k in ["S", "L", "T"], v::x, ""),
+                expression::decode(ctx, x::table, at)
+            ).
+            made(
+                [
+                    terms::text(
+                        join(
+                            [words[i] for i in arange(span::low[k], span::high[k], 1)],
+                            a::separator
+                        )
+                    ) for k in arange(size)
+                ]
+            )
+        }
+    }
+}.
+
+pub grouped(ctx, t, names, aggregates) = {
+    keys = [table::column(t, n) for n in names].
+    sorted = if(count(keys) == 0, t, table::rows(t, sortIndex(keys))).
+    marks = store::changed([table::column(sorted, n) for n in names]).
+    bounds = if(count(keys) == 0, ints([0, t::size]), ends(marks, t::size)).
+    size = count(bounds) - 1.
+    group = expandRanges(slice(bounds, 0, size), slice(bounds, 1, size + 1))::parent.
+    first = slice(bounds, 0, size).
+    heads = [(name: n, at: gather(table::column(sorted, n), first)) for n in names].
+    step(state, i) = {
+        a = aggregates[i].
+        x = aggregate(ctx, state, a, group, bounds).
+        (
+            table: x::table,
+            columns: concat(state::columns, [(name: a::name, at: x::at)])
+        )
+    }.
+    done = iterate((table: sorted, columns: heads), count(aggregates), step).
+    table::make(done::table, size, done::columns)
+}.

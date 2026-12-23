@@ -1,0 +1,494 @@
+# One RDF term at a time, for work that cannot be done on whole columns. A value
+# has a kind, a qualifier and a text.
+#   I iri, B blank label, S plain text, L text with q its language,
+#   T typed text with q its datatype, E an error or no value
+...std::prelude.
+...std::collections.
+...std::text.
+...std::math.
+...std::tensor.
+...std::json.
+...std::encoding.
+
+pub XSD = "http://www.w3.org/2001/XMLSchema#".
+v(k, q, x) = (k: k, q: q, x: x).
+pub fail = v("E", "", "").
+pub iri(x) = v("I", "", x).
+pub text(x) = v("S", "", x).
+pub tagged(x, tag) = v("L", tag, x).
+pub typed(x, name) = v("T", format(XSD, name), x).
+pub truth(b) = typed(if(b, "true", "false"), "boolean").
+
+# The spelling the host uses in the dictionary. Fields are split by U+0001.
+MARK = "\u0001".
+tail(parts, low, high) = join([parts[i] for i in std::nn::arange(low, high, 1)], MARK).
+pub parse(key) = {
+    p = split(key, MARK).
+    n = count(p).
+    if {
+        p[0] == "L" => v("L", p[n - 1], tail(p, 1, n - 1));
+        p[0] == "T" => v("T", p[1], tail(p, 2, n));
+        else => v(p[0], "", tail(p, 1, n))
+    }
+}.
+pub spell(t) = if {
+    t::k == "L" => join(["L", t::x, t::q], MARK);
+    t::k == "T" & t::q == format(XSD, "string") => join(["S", t::x], MARK);
+    t::k == "T" => join(["T", t::q, t::x], MARK);
+    else => join([t::k, t::x], MARK)
+}.
+
+literal(t) = t::k in ["S", "L", "T"].
+textual(t) = t::k in ["S", "L"].
+like(x, t) = if(t::k == "L", tagged(x, t::q), text(x)).
+
+# Numbers. Whole and decimal arithmetic is exact, the others round like Float64.
+wholes = [
+    format(XSD, n) for n in [
+        "integer",
+        "long",
+        "int",
+        "short",
+        "byte",
+        "nonNegativeInteger",
+        "positiveInteger",
+        "nonPositiveInteger",
+        "negativeInteger",
+        "unsignedLong",
+        "unsignedInt",
+        "unsignedShort",
+        "unsignedByte"
+    ]
+].
+ranks = ["integer", "decimal", "float", "double"].
+rankOf(q) = if {
+    q in wholes => 0;
+    q == format(XSD, "decimal") => 1;
+    q == format(XSD, "float") => 2;
+    q == format(XSD, "double") => 3;
+    else => -1
+}.
+shapes = [
+    "^([+-]?)0*([0-9]+)()()$",
+    "^([+-]?)0*([0-9]*)\\.?([0-9]*)()$",
+    "^([+-]?)0*([0-9]*)\\.?([0-9]*)(?:[eE]([+-]?[0-9]{1,3}))?$",
+    "^([+-]?)0*([0-9]*)\\.?([0-9]*)(?:[eE]([+-]?[0-9]{1,3}))?$"
+].
+or(x, other) = if(x == "", other, x).
+real(n, rank) = tensor(if(rank == 2, "Float32", "Float64"), [n])[0].
+none = (rank: -1, n: 0).
+read(x, rank) = {
+    m = findRegex(x, shapes[rank]).
+    g = m[0]::groups.
+    power = parseInt(or(g[3], "0")).
+    n = parseJson(
+        format(
+            if(g[0] == "-", "-", ""),
+            or(g[1], "0"),
+            ".",
+            or(g[2], "0"),
+            "e",
+            power
+        )
+    ).
+    if {
+        count(m) == 0 => none;
+        # Zeros before the point are not captured, so look for any digit.
+        !matchesRegex(x, "^[^eE]*[0-9]") => none;
+        power > 307 | power < -320 => none;
+        rank < 2 => (rank: rank, n: n);
+        else => (rank: rank, n: real(n, rank))
+    }
+}.
+pub number(t) = {
+    rank = if(t::k == "T", rankOf(t::q), -1).
+    if(rank < 0, none, read(t::x, rank))
+}.
+# Decimals keep 18 digits after the point.
+PLACES = 10 ^ 18.
+cut(n) = if(n < 0, 0 - floor((0 - n) * PLACES) / PLACES, floor(n * PLACES) / PLACES).
+pub show(rank, n) = typed(
+    if {
+        rank == 0 => format(floor(n));
+        rank == 1 => replaceRegex(format(cut(n)), "\\.0$", "");
+        else => format(real(n, rank))
+    },
+    ranks[rank]
+).
+pub calculate(op, a, b) = {
+    x = number(a).
+    y = number(b).
+    rank = max(max(x::rank, y::rank), if(op == "Divide", 1, 0)).
+    p = if(rank > 1, real(x::n, rank), x::n).
+    q = if(rank > 1, real(y::n, rank), y::n).
+    if {
+        x::rank < 0 | y::rank < 0 => fail;
+        op == "Add" => show(rank, p + q);
+        op == "Subtract" => show(rank, p - q);
+        op == "Multiply" => show(rank, p * q);
+        q == 0 => fail;
+        else => show(rank, p / q)
+    }
+}.
+rounded(t, f) = {
+    x = number(t).
+    if(x::rank < 0, fail, show(x::rank, f(x::n)))
+}.
+
+# Dates and times as seconds since 1970, with or without a time zone.
+clock = "^(-?[0-9]{4,})-([0-9]{2})-([0-9]{2})(?:T([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\\.[0-9]+)?))?(Z|[+-][0-9]{2}:[0-9]{2})?$".
+int(x) = parseInt(x).
+days(year, month, date) = {
+    marched = if(month < 3, year - 1, year).
+    era = floor(marched / 400).
+    part = marched - era * 400.
+    within = floor((153 * (if(month > 2, month - 3, month + 9)) + 2) / 5) + date - 1.
+    era * 146097 + part * 365 + floor(part / 4) - floor(part / 100) + within - 719468
+}.
+offset(z) = if {
+    z == "" | z == "Z" => 0;
+    else => {
+        g = findRegex(z, "^([+-])([0-9]{2}):([0-9]{2})$")[0]::groups.
+        s = int(g[1]) * 3600 + int(g[2]) * 60.
+        if(g[0] == "-", 0 - s, s)
+    }
+}.
+dated = [format(XSD, "dateTime"), format(XSD, "date")].
+pub moment(t) = {
+    m = if(t::k == "T" & t::q in dated, findRegex(t::x, clock), []).
+    g = m[0]::groups.
+    second = read(or(g[5], "0"), 1)::n.
+    if(
+        count(m) == 0,
+        (ok: false),
+        (
+            ok: true,
+            kind: t::q,
+            zoned: g[6] != "",
+            parts: g,
+            at: days(int(g[0]), int(g[1]), int(g[2])) * 86400 + int(or(g[3], "0")) * 3600 + int(or(g[4], "0")) * 60 + second - offset(g[6])
+        )
+    )
+}.
+field(t, i) = {
+    m = moment(t).
+    if(
+        m::ok,
+        if(m::parts[i] == "", fail, typed(format(int(m::parts[i])), "integer")),
+        fail
+    )
+}.
+zone(t) = {
+    m = moment(t).
+    s = offset(m::parts[6]).
+    size = if(s < 0, 0 - s, s).
+    hours = floor(size / 3600).
+    minutes = floor((size - hours * 3600) / 60).
+    if {
+        !m::ok => fail;
+        !m::zoned => fail;
+        s == 0 => typed("PT0S", "dayTimeDuration");
+        else => typed(
+            format(
+                if(s < 0, "-PT", "PT"),
+                if(hours > 0, format(hours, "H"), ""),
+                if(minutes > 0, format(minutes, "M"), "")
+            ),
+            "dayTimeDuration"
+        )
+    }
+}.
+
+flag(t) = if {
+    t::k != "T" | t::q != format(XSD, "boolean") => -1;
+    t::x in ["true", "1"] => 1;
+    t::x in ["false", "0"] => 0;
+    else => -1
+}.
+# The effective boolean value. 1 true, 0 false, -1 an error.
+pub holds(t) = {
+    x = number(t).
+    if {
+        t::k == "S" => if(t::x == "", 0, 1);
+        flag(t) >= 0 => flag(t);
+        x::rank >= 0 => if(x::n == 0, 0, 1);
+        t::k == "T" & (rankOf(t::q) >= 0 | t::q == format(XSD, "boolean")) => 0;
+        else => -1
+    }
+}.
+
+pub less(a, b) = a != b & sortOrder([a, b])[0] == 0.
+sign(a, b) = if {
+    a < b => -1;
+    a == b => 0;
+    else => 1
+}.
+texts(a, b) = if {
+    a == b => 0;
+    less(a, b) => -1;
+    else => 1
+}.
+# -1, 0 or 1, and 2 when the two values have no order.
+pub order(a, b) = {
+    x = number(a).
+    y = number(b).
+    s = moment(a).
+    t = moment(b).
+    if {
+        a::k == "S" & b::k == "S" => texts(a::x, b::x);
+        a::k == "L" & b::k == "L" => if(a::q == b::q, texts(a::x, b::x), 2);
+        x::rank >= 0 & y::rank >= 0 => {
+            rank = max(x::rank, y::rank).
+            if(
+                rank > 1,
+                sign(real(x::n, rank), real(y::n, rank)),
+                sign(x::n, y::n)
+            )
+        };
+        flag(a) >= 0 & flag(b) >= 0 => sign(flag(a), flag(b));
+        !s::ok => 2;
+        !t::ok => 2;
+        s::kind == t::kind & s::zoned == t::zoned => sign(s::at, t::at);
+        else => 2
+    }
+}.
+known(t) = number(t)::rank >= 0 | flag(t) >= 0 | moment(t)::ok.
+pub same(a, b) = a::k == b::k & a::q == b::q & a::x == b::x.
+# 1 equal, 0 different, -1 when an unknown datatype leaves it open.
+pub equal(a, b) = {
+    o = order(a, b).
+    if {
+        a::k == "E" | b::k == "E" => -1;
+        same(a, b) => 1;
+        a::k != "T" & b::k != "T" => 0;
+        a::k in ["I", "B", "L"] | b::k in ["I", "B", "L"] => 0;
+        o != 2 => if(o == 0, 1, 0);
+        (a::k == "S" | known(a)) & (b::k == "S" | known(b)) => 0;
+        else => -1
+    }
+}.
+pub answer(n) = if(n < 0, fail, truth(n == 1)).
+pub compare(op, a, b) = {
+    o = order(a, b).
+    if {
+        op == "Equal" => equal(a, b);
+        a::k == "E" | b::k == "E" | o == 2 => -1;
+        op == "Less" => if(o < 0, 1, 0);
+        op == "LessOrEqual" => if(o < 1, 1, 0);
+        op == "Greater" => if(o > 0, 1, 0);
+        else => if(o > -1, 1, 0)
+    }
+}.
+
+letters(x) = [m::text for m in findRegex(x, "(?s).")].
+size(x) = count(codepoints(x)).
+number1(n) = typed(format(n), "integer").
+bare(t) = t::x.
+compatible(a, b) = textual(a) & textual(b) & (b::k == "S" | (a::k == "L" & a::q == b::q)).
+quoted(x) = replaceRegex(x, "([\\\\.+*?()|\\[\\]{}^$#&~-])", "\\$1").
+starts(x, y) = matchesRegex(x, format("(?s)^", quoted(y))).
+ends(x, y) = matchesRegex(x, format("(?s)", quoted(y), "$")).
+contains(x, y) = matchesRegex(x, quoted(y)).
+safe(c) = if(
+    matchesRegex(c, "^[A-Za-z0-9_.~-]$"),
+    c,
+    join(
+        [
+            format("%", upper(h::text)) for h in findRegex(std::binary::toHex(toUtf8(c)), "..")
+        ],
+        ""
+    )
+).
+part(x, low, high) = {
+    all = letters(x).
+    n = count(all).
+    join(
+        [
+            all[i] for i in std::nn::arange(
+                min(max(low, 0), n),
+                max(min(max(low, 0), n), min(high, n)),
+                1
+            )
+        ],
+        ""
+    )
+}.
+half(n) = floor(n + 1 / 2).
+substring(xs) = {
+    low = number(xs[1]).
+    size = if(count(xs) == 3, number(xs[2]), (rank: 0, n: 16777216)).
+    first = half(low::n) - 1.
+    if(
+        !textual(xs[0]) | low::rank < 0 | size::rank < 0,
+        fail,
+        like(part(xs[0]::x, first, first + half(size::n)), xs[0])
+    )
+}.
+before(a, b) = if {
+    !compatible(a, b) => fail;
+    b::x == "" => like("", a);
+    contains(a::x, b::x) => like(split(a::x, b::x)[0], a);
+    else => text("")
+}.
+after(a, b) = {
+    p = split(a::x, b::x).
+    if {
+        !compatible(a, b) => fail;
+        b::x == "" => a;
+        count(p) > 1 => like(join([p[i] for i in std::nn::arange(1, count(p), 1)], b::x), a);
+        else => text("")
+    }
+}.
+# SPARQL flags become inline flags, and q makes the pattern literal.
+pub expression(xs, at) = {
+    flags = if(count(xs) > at, xs[at]::x, "").
+    inline = join([f for f in letters(flags) if f in ["i", "s", "m", "x"]], "").
+    format(
+        if(inline == "", "", format("(?", inline, ")")),
+        if(contains(flags, "q"), quoted(xs[1]::x), xs[1]::x)
+    )
+}.
+ranges(tag, wanted) = {
+    t = lower(tag).
+    w = lower(wanted).
+    if(w == "*", t != "", t == w | starts(t, format(w, "-")))
+}.
+glue(xs) = {
+    tags = [x::q for x in xs if x::k == "L"].
+    body = join(map(bare, xs), "").
+    if {
+        count([x for x in xs if !textual(x)]) > 0 => fail;
+        count(xs) > 0 & count(tags) == count(xs) & count([t for t in tags if t != tags[0]]) == 0 =>
+            tagged(body, tags[0]);
+        else => text(body)
+    }
+}.
+
+trimmed(x) = trim(x).
+cast(name, t) = {
+    x = trimmed(t::x).
+    low = number(t).
+    b = flag(t).
+    if {
+        t::k == "E" | t::k == "B" => fail;
+        name == "string" => text(t::x);
+        t::k == "I" | t::k == "L" => fail;
+        name == "boolean" => if {
+            low::rank >= 0 => truth(low::n != 0);
+            x in ["true", "1"] => truth(true);
+            x in ["false", "0"] => truth(false);
+            else => fail
+        };
+        name in ["dateTime", "date"] => {
+            m = findRegex(x, clock).
+            g = m[0]::groups.
+            day = join([g[0], g[1], g[2]], "-").
+            if {
+                count(m) == 0 => fail;
+                name == "date" => typed(format(day, g[6]), "date");
+                g[3] == "" => if(t::k == "S", fail, typed(format(day, "T00:00:00", g[6]), "dateTime"));
+                else => typed(x, "dateTime")
+            }
+        };
+        !(name in ranks) => fail;
+        b >= 0 => show(position(name), b);
+        else => {
+            rank = position(name).
+            n = if(low::rank >= 0, low, read(x, rank)).
+            whole = if(n::n < 0, 0 - floor(0 - n::n), floor(n::n)).
+            if(
+                n::rank < 0,
+                fail,
+                show(rank, exact(if(rank == 0, whole, n::n), n::rank))
+            )
+        }
+    }
+}.
+position(name) = [i for i in [0, 1, 2, 3] if ranks[i] == name][0].
+# A rounded number written out exactly, so that it can become a decimal.
+exact(n, rank) = if(rank > 1, parseJson(format(n)), n).
+
+pub call(ctx, name, xs) = {
+    a = xs[0].
+    b = xs[1].
+    strings = compatible(a, b).
+    if {
+        name == "isIRI" => if(a::k == "E", fail, truth(a::k == "I"));
+        name == "isBlank" => if(a::k == "E", fail, truth(a::k == "B"));
+        name == "isLiteral" => if(a::k == "E", fail, truth(literal(a)));
+        name == "isNumeric" => if(a::k == "E", fail, truth(number(a)::rank >= 0));
+        count([x for x in xs if x::k == "E"]) > 0 => fail;
+        name == "STR" => if(a::k == "B", fail, text(a::x));
+        name == "LANG" => if(literal(a), text(if(a::k == "L", a::q, "")), fail);
+        name == "LANGMATCHES" => if(a::k == "S" & b::k == "S", truth(ranges(a::x, b::x)), fail);
+        name == "DATATYPE" => if {
+            a::k == "S" => iri(format(XSD, "string"));
+            a::k == "L" => iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#langString");
+            a::k == "T" => iri(a::q);
+            else => fail
+        };
+        name == "IRI" => if {
+            a::k == "I" => a;
+            a::k != "S" => fail;
+            matchesRegex(a::x, "^[A-Za-z][A-Za-z0-9+.-]*:[^\\x00-\\x20<>\"{}|\\\\^`]*$") =>
+                iri(a::x);
+            else => fail
+        };
+        name == "STRLEN" => if(textual(a), number1(size(a::x)), fail);
+        name == "UCASE" => if(textual(a), like(upper(a::x), a), fail);
+        name == "LCASE" => if(textual(a), like(lower(a::x), a), fail);
+        name == "SUBSTR" => substring(xs);
+        name == "CONCAT" => glue(xs);
+        name == "CONTAINS" => if(strings, truth(contains(a::x, b::x)), fail);
+        name == "STRSTARTS" => if(strings, truth(starts(a::x, b::x)), fail);
+        name == "STRENDS" => if(strings, truth(ends(a::x, b::x)), fail);
+        name == "STRBEFORE" => before(a, b);
+        name == "STRAFTER" => after(a, b);
+        name == "REGEX" => if(
+            textual(a) & b::k == "S",
+            truth(matchesRegex(a::x, expression(xs, 2))),
+            fail
+        );
+        name == "REPLACE" => if(
+            textual(a) & b::k == "S" & xs[2]::k == "S",
+            like(
+                replaceRegex(
+                    a::x,
+                    expression(xs, 3),
+                    replaceRegex(xs[2]::x, "\\$([0-9]+)", "$${$1}")
+                ),
+                a
+            ),
+            fail
+        );
+        name == "ENCODE_FOR_URI" =>
+            if(textual(a), text(join(map(safe, letters(a::x)), "")), fail);
+        name == "STRLANG" => if(a::k == "S" & b::k == "S", tagged(a::x, lower(b::x)), fail);
+        name == "STRDT" => if(a::k == "S" & b::k == "I", v("T", b::x, a::x), fail);
+        name == "ABS" => rounded(a, n => if(n < 0, 0 - n, n));
+        name == "CEIL" => rounded(a, n => 0 - floor(0 - n));
+        name == "FLOOR" => rounded(a, floor);
+        name == "ROUND" => rounded(a, half);
+        name == "YEAR" => field(a, 0);
+        name == "MONTH" => field(a, 1);
+        name == "DAY" => field(a, 2);
+        name == "HOURS" => field(a, 3);
+        name == "MINUTES" => field(a, 4);
+        name == "SECONDS" => {
+            m = moment(a).
+            if(
+                m::ok,
+                if(m::parts[5] == "", fail, show(1, read(m::parts[5], 1)::n)),
+                fail
+            )
+        };
+        name == "TIMEZONE" => zone(a);
+        name == "TZ" => {
+            m = moment(a).
+            if(m::ok, text(m::parts[6]), fail)
+        };
+        name == "SHA256" => if(a::k == "S", text(sha256(toUtf8(a::x))), fail);
+        starts(name, XSD) => cast(split(name, "#")[1], a);
+        else => fail
+    }
+}.

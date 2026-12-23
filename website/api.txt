@@ -7,6 +7,8 @@ lines(text) → List | Split LF and CRLF lines. | scopes/logs
 split(text, separator) → List | Split text at a nonempty literal separator. | scopes/logs
 join(items, separator) → String | Join a list of strings. | scopes/logs
 replace(text, before, after) → String | Replace literal occurrences. | scopes/logs
+replaceRegex(text, pattern, with) → String | Replace every match of a Rust regular expression. $1 in the replacement stands for the first group. | scopes/logs
+floor(value) → Int | The greatest whole number that is not above the value. | numbers
 format(…pieces) → String | Join one or more text and integer pieces. Useful for building a checkpoint key from a layer number. | heads
 parseInt(text) → Int | Parse a signed base-ten integer. | scopes/logs
 codepoints(text) → List | Read Unicode scalar values as integers. | scopes/logs
@@ -106,6 +108,21 @@ resolveCells(table, channel) → table | In a session, request typed replies for
 categorical(value, keys) → Int | Encode a category by position in a stable vocabulary. Set unknown: to a fallback key or request an error. | features/gradients
 refreshFeatures(previous, subjects, columns) → table | Recompute changed features at the new snapshot and refresh evidence. Recompute dependent reductions separately. | features/edits
 featureChanges(table) → report | Inspect which feature cells were recalculated during a refresh. | features/edits
+
+# Whole columns | expressions
+series(n) → Tensor | The numbers from 0 to n - 1. | data/columns
+repeated(value, n) → Tensor | One number, n times. | data/columns
+combine(op, left, right) → Tensor | Apply + - * min max or a comparison cell by cell. Either side may be one number. A comparison gives 1 or 0. | data/columns
+choose(mask, yes, no) → Tensor | Take each cell from yes where the mask is nonzero and from no elsewhere. | data/columns
+whereTrue(mask) → Tensor | The positions of the nonzero cells. | data/columns
+sortIndex(columns) → Tensor | The stable order that sorts rows by the first column, then the next. Missing numbers sort last. | data/columns
+equalRange(sorted, wanted, low, high) → Record | For each wanted number, the range low to high of the cells that equal it inside the given part of a sorted column. | data/columns
+expandRanges(low, high) → Record | Every position of every range as at, with the number of its range as parent. | data/columns
+runningSum(values) → Tensor | The sums before each cell and, last, the total. | data/columns
+rangeSums(values, bounds) → Tensor | The sum of the cells between each bound and the next. | data/columns
+findText(heap, starts, texts) → Tensor | The position of each text among sorted texts that lie one after another in the heap, or -1. | data/columns
+textsAt(heap, starts, rows) → List | Read the texts at these positions. | data/columns
+matchTexts(heap, starts, rows, mode, pattern) → Tensor | Test stored string literals for "contains", "starts", "ends", "regex" or "language". A text that is not a string gives -1. | data/columns
 
 # Typed observations | sessions
 observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payload) → typed reply | Pause a session for a host reply. A binding annotation can supply the type so the second argument can carry a payload. Choose Resumable session and enter the target binding in the playground. | training/session

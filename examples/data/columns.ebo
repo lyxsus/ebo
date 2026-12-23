@@ -1,0 +1,35 @@
+...std::columns.
+{ toUtf8 } = std::encoding.
+...std::binary::prelude.
+
+# Three purchases, one column for each property.
+shop = tensor("Int64", [2, 1, 2]).
+price = tensor("Int64", [30, 12, 5]).
+
+order = sortIndex([shop, price]).
+shops = gather(shop, order).
+ranges = equalRange(shops, series(3), 0, count(shops)).
+pairs = expandRanges(ranges::low, ranges::high).
+spent = rangeSums(gather(price, order), tensor("Int64", [0, 0, 1, 3])).
+
+large = whereTrue(combine(">", price, 10)).
+labels = choose(combine(">", price, 10), repeated(1, 3), 0).
+before = runningSum(labels).
+
+# Sorted texts stored one after another, with the start of each.
+heap = toUtf8("applecherrymelon").
+starts = tensor("Int64", [0, 5, 11, 16]).
+found = findText(heap, starts, ["cherry", "plum"]).
+read = textsAt(heap, starts, tensor("Int64", [2, 0])).
+
+# A string is stored as S and U+0001 before its text.
+words = toUtf8("S\u0001appleS\u0001melon").
+tested = matchTexts(
+    words,
+    tensor("Int64", [0, 7, 14]),
+    tensor("Int64", [0, 1]),
+    "contains",
+    "app"
+).
+
+answer = [toList(spent), toList(large), toList(found), read, toList(tested)].

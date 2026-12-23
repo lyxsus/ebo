@@ -1,0 +1,459 @@
+# SPARQL expressions over a table. Comparisons and logic run on whole columns.
+# Anything else is computed once for each distinct combination of its inputs.
+...std::prelude.
+...std::collections.
+...std::columns.
+...std::binary::prelude.
+...std::text.
+store = src::store.
+table = src::table.
+terms = src::terms.
+ints = store::ints.
+{ arange } = std::nn.
+
+# Truth columns hold 1 for true, 0 for false and -1 for an error.
+allOf(a, b) = choose(combine("==", combine("*", a, b), 0), 0, combine("min", a, b)).
+anyOf(a, b) = choose(combine("==", combine("max", a, b), 1), 1, combine("min", a, b)).
+flip(a) = choose(combine("<", a, 0), -1, combine("-", 1, a)).
+
+# Read identifiers as terms. A list may hold up to a million items at once.
+BLOCK = 65536.
+blocks(n) = [
+    (low: i * BLOCK, high: min((i + 1) * BLOCK, n)) for i in arange(std::math::floor((n + BLOCK - 1) / BLOCK))
+].
+one(t, id, key) = if {
+    id < 0 => terms::fail;
+    id >= store::EXTRA => terms::parse(t::texts::extra[id - store::EXTRA]);
+    id >= store::INTEGER - store::WIDEST =>
+        terms::typed(format(id - store::INTEGER), "integer");
+    else => terms::parse(key)
+}.
+pub decode(ctx, t, ids) = [
+    term for b in blocks(count(ids)) for part in [slice(ids, b::low, b::high)] for keys in [store::keys(ctx::db, part)] for i in arange(b::high - b::low) for term in [one(t, part[i], keys[i])]
+].
+
+# Number computed terms. A text the dictionary has keeps its identifier there,
+# so equal terms always have equal identifiers.
+small(t) = t::k == "T" & t::q == format(terms::XSD, "integer") & matchesRegex(t::x, "^(0|-?[1-9][0-9]{0,11})$").
+push(state, id) = (extra: state::extra, known: state::known, ids: concat(state::ids, [id])).
+remember(state, key) = {
+    seen = get(state::known, key).
+    n = count(state::extra).
+    if(
+        seen::tag == "Some",
+        push(state, seen::value),
+        (
+            extra: concat(state::extra, [key]),
+            known: put(state::known, key, store::EXTRA + n),
+            ids: concat(state::ids, [store::EXTRA + n])
+        )
+    )
+}.
+place(state, term, key, found) = if {
+    term::k == "E" => push(state, -1);
+    small(term) => push(state, store::INTEGER + parseInt(term::x));
+    found >= 0 => push(state, found);
+    else => remember(state, key)
+}.
+pub intern(ctx, t, values) = {
+    keys = map(terms::spell, values).
+    found = findText(ctx::db::heap, ctx::db::starts, keys).
+    step(state, i) = place(state, values[i], keys[i], found[i]).
+    done = iterate(
+        (extra: t::texts::extra, known: t::texts::known, ids: []),
+        count(values),
+        step
+    ).
+    (
+        at: ints(done::ids),
+        table: table::carry(t, (texts: (extra: done::extra, known: done::known)))
+    )
+}.
+
+# Evaluate one expression for one row of terms.
+lookup(row, name) = {
+    found = [c::term for c in row if c::name == name].
+    if(count(found) == 0, terms::fail, found[0])
+}.
+firstGood(ctx, xs, row, i) = {
+    x = scalar(ctx, xs[i], row).
+    if {
+        i == count(xs) => terms::fail;
+        x::k != "E" => x;
+        else => firstGood(ctx, xs, row, i + 1)
+    }
+}.
+member(ctx, x, xs) = {
+    hits = [terms::equal(x, y) for y in xs].
+    if {
+        1 in hits => 1;
+        -1 in hits => -1;
+        x::k == "E" => -1;
+        else => 0
+    }
+}.
+scalar(ctx, e, row) = {
+    arg(i) = scalar(ctx, e::args[i], row).
+    test(i) = terms::holds(arg(i)).
+    if {
+        e::op == "Variable" => lookup(row, e::name);
+        e::op == "Constant" => terms::parse(e::key);
+        e::op == "Call" => terms::call(ctx, e::name, [scalar(ctx, x, row) for x in e::args]);
+        e::op == "Now" => ctx::now;
+        e::op == "Bound" => terms::truth(lookup(row, e::name)::k != "E");
+        e::op == "If" => if {
+            test(0) < 0 => terms::fail;
+            test(0) == 1 => arg(1);
+            else => arg(2)
+        };
+        e::op == "Coalesce" => firstGood(ctx, e::args, row, 0);
+        e::op == "And" => {
+            x = test(0).
+            y = test(1).
+            terms::answer(if(x * y == 0, 0, min(x, y)))
+        };
+        e::op == "Or" => {
+            x = test(0).
+            y = test(1).
+            terms::answer(if(max(x, y) == 1, 1, min(x, y)))
+        };
+        e::op == "Not" => {
+            x = test(0).
+            terms::answer(if(x < 0, x, 1 - x))
+        };
+        e::op == "SameTerm" => {
+            x = arg(0).
+            y = arg(1).
+            if(x::k == "E" | y::k == "E", terms::fail, terms::truth(terms::same(x, y)))
+        };
+        e::op == "In" => terms::answer(
+            member(
+                ctx,
+                arg(0),
+                [scalar(ctx, e::args[i], row) for i in arange(1, count(e::args), 1)]
+            )
+        );
+        e::op == "Negate" => terms::calculate("Subtract", terms::typed("0", "integer"), arg(0));
+        e::op == "Plus" => terms::calculate("Add", terms::typed("0", "integer"), arg(0));
+        e::op in ["Add", "Subtract", "Multiply", "Divide"] =>
+            terms::calculate(e::op, arg(0), arg(1));
+        e::op == "Exists" => require(
+            false,
+            terms::fail,
+            message: "EXISTS is only supported in a filter or joined with &&, || and !"
+        );
+        else => terms::answer(terms::compare(e::op, arg(0), arg(1)))
+    }
+}.
+
+# Run f on every distinct combination of the columns an expression reads.
+perCombination(ctx, t, names, f) = {
+    used = [n for n in names if n in table::names(t)].
+    g = table::grouping([table::column(t, n) for n in used], t::size).
+    lists = [
+        (name: n, terms: decode(ctx, t, gather(table::column(t, n), g::first))) for n in used
+    ].
+    results = [
+        f([(name: c::name, term: c::terms[i]) for c in lists]) for b in blocks(count(g::first)) for i in arange(b::low, b::high, 1)
+    ].
+    (results: results, group: g::group)
+}.
+
+whole(at) = store::total(store::negate(store::isWhole(at))) == 0.
+symbols = [
+    (op: "Add", sign: "+"),
+    (op: "Subtract", sign: "-"),
+    (op: "Equal", sign: "=="),
+    (op: "Less", sign: "<"),
+    (op: "LessOrEqual", sign: "<="),
+    (op: "Greater", sign: ">"),
+    (op: "GreaterOrEqual", sign: ">=")
+].
+symbol(op) = [s::sign for s in symbols if s::op == op][0].
+comparisons = ["Equal", "Less", "LessOrEqual", "Greater", "GreaterOrEqual"].
+logical = concat(["And", "Or", "Not", "Bound", "Exists", "In", "SameTerm"], comparisons).
+
+# The identifiers of an expression, one per row, and the table with any new texts.
+pub value(ctx, t, e) = {
+    general = {
+        x = perCombination(ctx, t, e::vars, row => scalar(ctx, e, row)).
+        made = intern(ctx, t, x::results).
+        (at: gather(made::at, x::group), table: made::table)
+    }.
+    if {
+        e::op == "Variable" => (at: table::column(t, e::name), table: t);
+        e::op == "Constant" => {
+            made = intern(ctx, t, [terms::parse(e::key)]).
+            (at: repeated(made::at[0], t::size), table: made::table)
+        };
+        e::op in logical => {
+            m = truth(ctx, t, e).
+            made = intern(ctx, t, [terms::truth(false), terms::truth(true)]).
+            (
+                at: choose(combine("<", m, 0), -1, choose(m, made::at[1], made::at[0])),
+                table: made::table
+            )
+        };
+        e::op in ["Add", "Subtract"] => {
+            a = value(ctx, t, e::args[0]).
+            b = value(ctx, a::table, e::args[1]).
+            sum = combine(
+                symbol(e::op),
+                combine("-", a::at, store::INTEGER),
+                combine("-", b::at, store::INTEGER)
+            ).
+            fits = store::both(combine(">", sum, 0 - store::WIDEST), combine("<", sum, store::WIDEST)).
+            if(
+                whole(a::at) & whole(b::at),
+                if(
+                    store::total(store::negate(fits)) == 0,
+                    (at: combine("+", sum, store::INTEGER), table: b::table),
+                    general
+                ),
+                general
+            )
+        };
+        else => general
+    }
+}.
+
+# Tests that need no term per row. Strings are read where they are stored.
+# The tag is "None" where the general way has to be taken.
+found(value) = (tag: "Some", value: value).
+missed = (tag: "None", value: 0).
+TESTS = ["CONTAINS", "STRSTARTS", "STRENDS", "REGEX"].
+MODES = ["contains", "starts", "ends", "regex"].
+stored(ctx, t, name) = {
+    at = table::column(t, name).
+    inside = store::both(combine(">=", at, 0), combine("<", at, store::INTEGER - store::WIDEST)).
+    (at: at, all: store::total(store::negate(inside)) == 0)
+}.
+textTest(ctx, t, mode, variable, constants) = {
+    x = stored(ctx, t, variable::name).
+    wanted = [terms::parse(c::key) for c in constants].
+    plain = count([1 for w in wanted if w::k != "S"]) == 0.
+    sought = if(
+        mode == "regex",
+        terms::expression(concat([wanted[0]], wanted), 2),
+        wanted[0]::x
+    ).
+    if(
+        x::all & plain,
+        found(matchTexts(ctx::db::heap, ctx::db::starts, x::at, mode, sought)),
+        missed
+    )
+}.
+kindTest(ctx, t, name, variable) = {
+    c = store::classes(ctx::db, table::column(t, variable::name)).
+    hit = if {
+        name == "isIRI" => combine("==", c, store::IRI);
+        name == "isBlank" => combine("==", c, store::BLANK);
+        else => combine(">=", c, store::TAGGED)
+    }.
+    found(choose(combine("<", c, 0), -1, hit))
+}.
+constant(e) = e::op == "Constant".
+variable(e) = e::op == "Variable".
+quick(ctx, t, e) = if {
+    e::op == "Call" & e::name in ["isIRI", "isBlank", "isLiteral"] => if(
+        variable(e::args[0]),
+        kindTest(ctx, t, e::name, e::args[0]),
+        missed
+    );
+    e::op == "Call" & e::name in TESTS => if(
+        variable(e::args[0]) & count([a for a in e::args if constant(a)]) == count(e::args) - 1,
+        textTest(
+            ctx,
+            t,
+            [MODES[i] for i in arange(count(TESTS)) if TESTS[i] == e::name][0],
+            e::args[0],
+            [e::args[i] for i in arange(1, count(e::args), 1)]
+        ),
+        missed
+    );
+    # LANG(?x) = "tag"
+    e::op == "Equal" => {
+        call = e::args[0].
+        if(
+            call::op == "Call" & constant(e::args[1]),
+            if(
+                call::name == "LANG" & variable(call::args[0]),
+                textTest(ctx, t, "language", call::args[0], [e::args[1]]),
+                missed
+            ),
+            missed
+        )
+    };
+    else => missed
+}.
+
+# The kind of each identifier, computed terms included.
+kindOf(key) = {
+    k = split(key, "\u0001")[0].
+    if {
+        k == "B" => store::BLANK;
+        k == "I" => store::IRI;
+        k == "L" => store::TAGGED;
+        k == "S" => store::PLAIN;
+        else => store::OTHER
+    }
+}.
+kinds(ctx, t, at) = {
+    c = store::classes(ctx::db, at).
+    n = count(t::texts::extra).
+    computed = combine(">=", at, store::EXTRA).
+    made = ints(concat(map(kindOf, t::texts::extra), [store::OTHER])).
+    if(
+        n == 0,
+        c,
+        choose(
+            computed,
+            gather(made, choose(computed, combine("-", at, store::EXTRA), n)),
+            c
+        )
+    )
+}.
+
+# Compare two identifier columns. Numbers, times, plain texts, IRIs and blank
+# nodes need no text. The remaining rows are compared term by term.
+numeric(c) = store::both(combine(">=", c, store::WHOLE), combine("<=", c, store::FLOAT)).
+compared(ctx, t, op, a, b) = {
+    db = ctx::db.
+    ca = kinds(ctx, t, a).
+    cb = kinds(ctx, t, b).
+    alike = combine("==", ca, cb).
+    is(k) = combine("==", ca, k).
+    scale = store::either(
+        store::both(numeric(ca), numeric(cb)),
+        store::both(
+            alike,
+            store::either(
+                is(store::BOOLEAN),
+                store::both(combine(">=", ca, store::MOMENT), combine("<=", ca, store::DATE))
+            )
+        )
+    ).
+    # Only the dictionary's own texts are numbered in order.
+    ordered = store::both(combine("<", a, store::EXTRA), combine("<", b, store::EXTRA)).
+    plain = store::both(store::both(alike, is(store::PLAIN)), ordered).
+    sign = symbol(op).
+    byValue = combine(sign, store::numbers(db, a), store::numbers(db, b)).
+    byRank = combine(sign, a, b).
+    missing = store::either(combine("<", a, 0), combine("<", b, 0)).
+    # Two terms the dictionary knows well enough are equal only as one term.
+    simple(c) = combine("<=", c, store::PLAIN).
+    settled = if(
+        op == "Equal",
+        store::either(
+            store::both(simple(ca), simple(cb)),
+            store::either(
+                store::both(
+                    combine("<=", ca, store::TAGGED),
+                    store::both(combine("!=", cb, store::OTHER), combine("!=", ca, -1))
+                ),
+                combine("==", a, b)
+            )
+        ),
+        plain
+    ).
+    fast = choose(missing, -1, choose(scale, byValue, choose(settled, byRank, 2))).
+    slow = whereTrue(combine("==", fast, 2)).
+    rest = table::make(
+        t,
+        count(slow),
+        [(name: "a", at: gather(a, slow)), (name: "b", at: gather(b, slow))]
+    ).
+    x = perCombination(
+        ctx,
+        rest,
+        ["a", "b"],
+        row => terms::compare(op, row[0]::term, row[1]::term)
+    ).
+    found = gather(ints(x::results), x::group).
+    where = combine("-", runningSum(combine("==", fast, 2)), 1).
+    if(
+        count(slow) == 0,
+        fast,
+        choose(
+            combine("==", fast, 2),
+            gather(found, combine("max", slice(where, 1, t::size + 1), 0)),
+            fast
+        )
+    )
+}.
+
+meaning(ctx, t, at) = {
+    c = store::classes(ctx::db, at).
+    n = store::numbers(ctx::db, at).
+    counted = store::either(numeric(c), combine("==", c, store::BOOLEAN)).
+    odd = store::either(combine("==", c, store::PLAIN), combine("==", c, store::OTHER)).
+    x = perCombination(
+        ctx,
+        table::make(t, t::size, [(name: "a", at: choose(odd, at, -1))]),
+        ["a"],
+        row => terms::holds(row[0]::term)
+    ).
+    choose(
+        counted,
+        store::both(combine("!=", n, 0), combine("==", n, n)),
+        if(
+            store::total(odd) == 0,
+            repeated(-1, t::size),
+            gather(ints(x::results), x::group)
+        )
+    )
+}.
+
+pub truth(ctx, t, e) = {
+    arg(i) = truth(ctx, t, e::args[i]).
+    pair(i, j) = {
+        a = value(ctx, t, e::args[i]).
+        b = value(ctx, a::table, e::args[j]).
+        (a: a::at, b: b::at, table: b::table)
+    }.
+    fast = quick(ctx, t, e).
+    if {
+        fast::tag == "Some" => fast::value;
+        e::op == "And" => allOf(arg(0), arg(1));
+        e::op == "Or" => anyOf(arg(0), arg(1));
+        e::op == "Not" => flip(arg(0));
+        e::op == "Bound" => combine(">=", table::column(t, e::name), 0);
+        e::op == "Exists" => ctx::exists(ctx, t, e::inner);
+        e::op == "SameTerm" => {
+            p = pair(0, 1).
+            choose(
+                store::either(combine("<", p::a, 0), combine("<", p::b, 0)),
+                -1,
+                combine("==", p::a, p::b)
+            )
+        };
+        e::op in comparisons => {
+            p = pair(0, 1).
+            compared(ctx, p::table, e::op, p::a, p::b)
+        };
+        e::op == "In" => {
+            step(m, i) = {
+                p = pair(0, i + 1).
+                anyOf(m, compared(ctx, p::table, "Equal", p::a, p::b))
+            }.
+            unbound = combine("<", value(ctx, t, e::args[0])::at, 0).
+            iterate(choose(unbound, -1, 0), count(e::args) - 1, step)
+        };
+        e::op in ["Variable", "Constant", "If", "Coalesce"] => {
+            x = value(ctx, t, e).
+            meaning(ctx, x::table, x::at)
+        };
+        else => {
+            x = perCombination(ctx, t, e::vars, row => terms::holds(scalar(ctx, e, row))).
+            if(t::size == 0, ints([]), gather(ints(x::results), x::group))
+        }
+    }
+}.
+
+only(ctx, tests)(t, i) = table::keep(t, combine("==", truth(ctx, t, tests[i]), 1)).
+pub filter(ctx, t, tests) = iterate(t, count(tests), only(ctx, tests)).
+
+# The cells of a column as a list, however long it is.
+pub cells(at) = [
+    x for b in blocks(count(at)) for x in toList(slice(at, b::low, b::high))
+].

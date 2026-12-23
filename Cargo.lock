@@ -571,6 +571,7 @@ dependencies = [
  "ebo-runtime",
  "ebo-skill",
  "ebo-syntax",
+ "flate2",
  "minijinja",
  "minijinja-contrib",
  "oxigraph",

@@ -1,0 +1,4 @@
+# The database that ebo-db serves. `build` turns numbered quads into the store
+# and `answer` runs one query on it. See README.md for what the host does.
+pub build = src::store::build.
+pub answer = src::sparql::answer.

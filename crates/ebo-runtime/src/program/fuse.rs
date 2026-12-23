@@ -15,6 +15,9 @@ enum Term {
     Step { op: Op, node: Node, args: Vec<Term> },
 }
 
+/// Deepest nesting at which arithmetic is still fused.
+const DEPTH: usize = 72;
+
 impl Engine<'_> {
     /// Evaluate nested arithmetic. None leaves a node that has no nested
     /// arithmetic, or a mode that observes every step, to the caller.
@@ -22,6 +25,9 @@ impl Engine<'_> {
         if arithmetic(op.kind()).is_none()
             || !node.children().any(|n| operator(&inner(n)).is_some())
             || !self.fusion
+            // Past this depth `term` evaluates a node instead of fusing it,
+            // which would come straight back here.
+            || self.depth >= DEPTH
             || self.tape.is_some()
             || self.suspended > 0
             || self.demand != super::Demand::Value
@@ -34,7 +40,7 @@ impl Engine<'_> {
 
     fn term(&mut self, env: &Env, node: &Node) -> Result<Term> {
         let node = inner(node.clone());
-        let Some(op) = operator(&node).filter(|_| self.depth < 72) else {
+        let Some(op) = operator(&node).filter(|_| self.depth < DEPTH) else {
             return self.eval(env, &node).map(Term::Value);
         };
         self.depth += 1;

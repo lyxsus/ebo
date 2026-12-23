@@ -91,3 +91,14 @@ fn a_closure_can_be_carried_through_a_loop() {
     assert_eq!(int(&v, "r"), 66);
     assert_eq!(int(&v, "s"), 26);
 }
+
+#[test]
+fn arithmetic_deep_in_a_call_chain_is_evaluated() {
+    let v = run("
+        ...std::prelude.
+        sum(n) = n * 100 + n * 10 - n.
+        down(k, n) = if(k == 0, sum(n), down(k - 1, n) + 0).
+        a = down(200, 3).
+    ");
+    assert_eq!(int(&v, "a"), 327);
+}

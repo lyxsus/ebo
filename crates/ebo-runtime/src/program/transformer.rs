@@ -490,7 +490,16 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
                 match x {
                     Value::String(s) => text.push_str(s),
                     Value::Integer(i) => text.push_str(&i.to_string()),
-                    _ => return Err("format expects strings and integers".into()),
+                    // The shortest digits that read back as the same number.
+                    Value::Float(f) if f.precision() == Precision::Float32 => {
+                        text.push_str(&format!("{:?}", f.value() as f32));
+                    }
+                    Value::Float(f) => text.push_str(&format!("{:?}", f.value())),
+                    Value::Exact(_) => text.push_str(
+                        &super::json::serialize(x)
+                            .map_err(|_| "format expects strings and finite decimal numbers")?,
+                    ),
+                    _ => return Err("format expects strings and numbers".into()),
                 }
             }
             Ok(Value::String(text))

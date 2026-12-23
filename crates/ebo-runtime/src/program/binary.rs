@@ -186,6 +186,11 @@ fn to_list(t: &Tensor) -> Checked<Value> {
 }
 
 pub(super) fn gather(x: &Value, route: &Value, axis: usize) -> Checked<Value> {
+    if axis == 0
+        && let Some(rows) = super::columns::gather(x, route)
+    {
+        return rows;
+    }
     let ids = indices(route)?;
     match x {
         Value::Quantized(q) if axis == 0 => q.gather(&ids),

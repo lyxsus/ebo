@@ -33,6 +33,7 @@ mod capabilities;
 mod cards;
 mod checks;
 mod collections;
+mod columns;
 mod computation;
 mod dense;
 mod discovery;
@@ -820,6 +821,18 @@ pub fn offline_call(program: &Program, name: &str, values: Vec<Value>) -> Result
         named: BTreeMap::new(),
     };
     engine.invoke(&env, &site, target, &args, Some(values))
+}
+
+/// One exported function of a prepared program.
+pub type Caller<'a> = dyn FnMut(&str, Vec<Value>) -> Result<Value> + 'a;
+
+/// Check a program once and call its functions many times, with the same
+/// limits as `offline_call`. For servers, whose requests are short.
+pub fn offline_calls<T>(program: &Program, work: impl FnOnce(&mut Caller<'_>) -> T) -> Result<T> {
+    let mut deny = |_: &str, _: &str| Err("offline transformation cannot read graphs".into());
+    let mut engine = Engine::new(program, &mut deny);
+    engine.prepare_skill()?;
+    Ok(work(&mut |name, values| engine.skill_call(name, values)))
 }
 
 // One prepared session can replay a finite domain without reparsing the

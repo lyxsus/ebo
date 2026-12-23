@@ -1,0 +1,148 @@
+# A quad store in sorted columns. The host reads files and numbers the distinct
+# terms in text order. Everything after that is here: the four sorted orders and
+# the range lookup that answers a pattern with any positions bound.
+#
+# A term is an Int64 identifier.
+#   -1               no value, or the default graph in a graph column
+#   0 .. size - 1    a term in the dictionary
+#   INTEGER + n      the whole number n, written without leading zeros
+#   EXTRA + k        text k that a query computed and the dictionary lacks
+...std::prelude.
+...std::collections.
+...std::columns.
+...std::binary::prelude.
+...std::text.
+
+pub NONE = -1.
+pub ABSENT = -2.
+pub INTEGER = 2305843009213693952.
+pub EXTRA = 4611686018427387904.
+pub WIDEST = 1000000000000.
+
+pub ints(xs) = tensor("Int64", xs).
+pub both(a, b) = combine("min", a, b).
+pub either(a, b) = combine("max", a, b).
+pub negate(mask) = combine("-", 1, mask).
+and(masks)(m, i) = both(m, masks[i + 1]).
+pub all(masks) = iterate(masks[0], count(masks) - 1, and(masks)).
+pub total(xs) = runningSum(xs)[count(xs)].
+
+# One where a row differs from the row before it. The first row always does.
+differs(c) = combine("!=", slice(c, 1, count(c)), slice(c, 0, count(c) - 1)).
+pub changed(columns) = {
+    n = count(columns[0]).
+    marks = map(differs, columns).
+    or(m, i) = either(m, marks[i + 1]).
+    any = iterate(marks[0], count(marks) - 1, or).
+    if(n == 0, columns[0], concat(ints([1]), any))
+}.
+
+pick(columns, rows) = [gather(c, rows) for c in columns].
+arrange(columns) = pick(columns, sortIndex(columns)).
+
+# Sort the quads, drop repeats and keep the other orders. The graph order is
+# only worth its memory when there are named graphs.
+pub build(raw) = {
+    sorted = arrange([raw::s, raw::p, raw::o, raw::g]).
+    fresh = whereTrue(changed(sorted)).
+    spo = pick(sorted, fresh).
+    s = spo[0].
+    p = spo[1].
+    o = spo[2].
+    g = spo[3].
+    pos = arrange([p, o, s, g]).
+    osp = arrange([o, s, p, g]).
+    named = total(combine(">=", g, 0)) > 0.
+    gspo = if(named, arrange([g, s, p, o]), [g, s, p, o]).
+    (
+        heap: raw::heap,
+        starts: raw::starts,
+        numbers: raw::numbers,
+        classes: raw::classes,
+        spo: spo,
+        pos: pos,
+        osp: osp,
+        gspo: gspo,
+        named: named
+    )
+}.
+
+# The dictionary identifier of a constant that the host spelled as a key.
+pub idOf(db, term) = {
+    found = findText(db::heap, db::starts, [term::key])[0].
+    if {
+        term::whole => INTEGER + term::number;
+        found < 0 => ABSENT;
+        else => found
+    }
+}.
+
+# Each order lists its columns first to last, and where s, p, o and g sit in it.
+orders(db) = (
+    spo: (columns: db::spo, s: 0, p: 1, o: 2, g: 3),
+    pos: (columns: db::pos, s: 2, p: 0, o: 1, g: 3),
+    osp: (columns: db::osp, s: 1, p: 2, o: 0, g: 3),
+    gspo: (columns: db::gspo, s: 1, p: 2, o: 3, g: 0)
+).
+
+narrow(columns, keys)(span, k) = equalRange(columns[k], keys[k], span::low, span::high).
+range(order, keys) = {
+    whole = (low: ints([0]), high: ints([count(order::columns[0])])).
+    span = if(
+        count(keys) == 0,
+        whole,
+        iterate(
+            (low: 0, high: count(order::columns[0])),
+            count(keys),
+            narrow(order::columns, keys)
+        )
+    ).
+    (order: order, low: span::low, high: span::high)
+}.
+
+# Find the quads whose bound positions match. A bound position holds one
+# identifier or a column of them. The result has one range for each row.
+pub locate(db, s, p, o, g) = {
+    at = orders(db).
+    keys(xs) = [x::at for x in xs].
+    if {
+        s::bound & p::bound => range(at::spo, keys([x for x in [s, p, o] if x::bound]));
+        p::bound => range(at::pos, keys([x for x in [p, o] if x::bound]));
+        o::bound => range(at::osp, keys([x for x in [o, s] if x::bound]));
+        g::bound & db::named => range(at::gspo, keys([x for x in [g, s] if x::bound]));
+        else => range(at::spo, keys([x for x in [s] if x::bound]))
+    }
+}.
+
+inDictionary(db, ids) = both(combine(">=", ids, 0), combine("<", ids, INTEGER - WIDEST)).
+pub isWhole(ids) = both(combine(">", ids, INTEGER - WIDEST), combine("<", ids, EXTRA)).
+# A position that is safe to read for every identifier. The last entry of
+# each per-term column stands for terms outside the dictionary.
+place(db, ids) = choose(inDictionary(db, ids), ids, count(db::classes) - 1).
+
+# What kind of term each identifier is. The host's codes are listed in the README.
+pub BLANK = 0.
+pub IRI = 1.
+pub TAGGED = 2.
+pub PLAIN = 3.
+pub BOOLEAN = 4.
+pub WHOLE = 5.
+pub DECIMAL = 6.
+pub DOUBLE = 7.
+pub FLOAT = 8.
+pub MOMENT = 9.
+pub LOCAL = 10.
+pub DATE = 11.
+pub OTHER = 12.
+pub classes(db, ids) = choose(
+    combine("<", ids, 0),
+    -1,
+    choose(isWhole(ids), WHOLE, gather(db::classes, place(db, ids)))
+).
+pub numbers(db, ids) = choose(
+    isWhole(ids),
+    combine("-", ids, INTEGER),
+    gather(db::numbers, place(db, ids))
+).
+# The stored text of each dictionary term. Other identifiers read as "~".
+pub keys(db, ids) = textsAt(db::heap, db::starts, place(db, ids)).

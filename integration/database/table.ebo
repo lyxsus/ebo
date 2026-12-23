@@ -1,0 +1,167 @@
+# Solutions as a table of named identifier columns. `texts` holds what this
+# query computed: `extra` lists the texts and `known` finds one of them again.
+...std::prelude.
+...std::collections.
+...std::columns.
+...std::binary::prelude.
+...std::text.
+store = src::store.
+
+# `open` is set inside EXISTS, where a pattern may use every outer variable.
+pub unit = (
+    size: 1,
+    columns: [],
+    texts: (extra: [], known: emptyMap()),
+    open: false
+).
+# The same query state with other rows.
+pub make(t, size, columns) = (size: size, columns: columns, texts: t::texts, open: t::open).
+pub carry(t, newer) = (size: t::size, columns: t::columns, texts: newer::texts, open: t::open).
+pub opened(t, open) = (size: t::size, columns: t::columns, texts: t::texts, open: open).
+# An empty start that keeps the texts already numbered.
+pub fresh(t) = opened(make(t, 1, []), false).
+
+pub names(t) = [c::name for c in t::columns].
+pub column(t, name) = {
+    found = [c::at for c in t::columns if c::name == name].
+    if(count(found) > 0, found[0], repeated(store::NONE, t::size))
+}.
+pub without(t, name) = make(t, t::size, [c for c in t::columns if c::name != name]).
+pub with(t, name, at) = make(
+    t,
+    t::size,
+    concat([c for c in t::columns if c::name != name], [(name: name, at: at)])
+).
+pub rows(t, at) = make(
+    t,
+    count(at),
+    [(name: c::name, at: gather(c::at, at)) for c in t::columns]
+).
+pub keep(t, mask) = rows(t, whereTrue(mask)).
+pub span(t, low, high) = make(
+    t,
+    high - low,
+    [(name: c::name, at: slice(c::at, low, high)) for c in t::columns]
+).
+pub choosing(t, wanted) = make(t, t::size, [(name: n, at: column(t, n)) for n in wanted]).
+pub bound(at) = store::total(combine("<", at, 0)) == 0.
+
+# Number equal rows alike. `first` holds the earliest row of each group and
+# `group` the group of every row.
+pub grouping(columns, size) = {
+    order = sortIndex(columns).
+    marks = store::changed([gather(c, order) for c in columns]).
+    group = combine("-", slice(runningSum(marks), 1, size + 1), 1).
+    if(
+        count(columns) == 0,
+        (
+            first: ints([i for i in arange(min(size, 1))]),
+            group: repeated(0, size)
+        ),
+        (
+            first: gather(order, whereTrue(marks)),
+            group: gather(group, sortIndex([order]))
+        )
+    )
+}.
+ints = store::ints.
+{ arange } = std::nn.
+
+# Keep the first of equal rows, in the order they came.
+pub distinct(t) = {
+    first = grouping([c::at for c in t::columns], t::size)::first.
+    rows(t, gather(first, sortIndex([first])))
+}.
+
+pub append(a, b) = {
+    all = concat(names(a), [n for n in names(b) if !(n in names(a))]).
+    make(
+        b,
+        a::size + b::size,
+        [(name: n, at: concat(column(a, n), column(b, n))) for n in all]
+    )
+}.
+
+# Pair the rows of two tables that agree on every shared column. An unbound
+# value agrees with anything, so columns with one are compared after pairing.
+pub pairs(a, b) = {
+    shared = [n for n in names(a) if n in names(b)].
+    solid(n) = bound(column(a, n)) & bound(column(b, n)).
+    firm = [n for n in shared if solid(n)].
+    loose = [n for n in shared if !(n in firm)].
+    order = if(
+        count(firm) == 0,
+        series(b::size),
+        sortIndex([column(b, n) for n in firm])
+    ).
+    narrow(found, k) = equalRange(
+        gather(column(b, firm[k]), order),
+        column(a, firm[k]),
+        found::low,
+        found::high
+    ).
+    start = (low: repeated(0, a::size), high: repeated(b::size, a::size)).
+    found = iterate(start, count(firm), narrow).
+    x = expandRanges(found::low, found::high).
+    left = x::parent.
+    right = gather(order, x::at).
+    agree(n) = {
+        l = gather(column(a, n), left).
+        r = gather(column(b, n), right).
+        store::either(
+            combine("==", l, r),
+            store::either(combine("<", l, 0), combine("<", r, 0))
+        )
+    }.
+    met(n) = store::both(
+        combine(">=", gather(column(a, n), left), 0),
+        combine(">=", gather(column(b, n), right), 0)
+    ).
+    ok = if(
+        count(loose) == 0,
+        series(count(left)),
+        whereTrue(store::all(map(agree, loose)))
+    ).
+    touching = if {
+        count(firm) > 0 => ok;
+        count(loose) == 0 => ints([]);
+        else => whereTrue(
+            store::both(
+                store::all(map(agree, loose)),
+                store::negate(store::all([store::negate(met(n)) for n in loose]))
+            )
+        )
+    }.
+    (
+        left: gather(left, ok),
+        right: gather(right, ok),
+        loose: loose,
+        touching: gather(left, touching)
+    )
+}.
+
+# b was computed after a, so its texts include those of a.
+pub join(a, b) = {
+    p = pairs(a, b).
+    l = rows(a, p::left).
+    r = rows(b, p::right).
+    merged(n) = {
+        x = column(l, n).
+        if(n in p::loose, choose(combine("<", x, 0), column(r, n), x), x)
+    }.
+    all = concat(names(a), [n for n in names(b) if !(n in names(a))]).
+    make(
+        r,
+        count(p::left),
+        [
+            (name: n, at: if(n in names(a), merged(n), column(r, n))) for n in all
+        ]
+    )
+}.
+
+# One for each row number below size that occurs in at.
+pub marked(at, size) = {
+    sorted = gather(at, sortIndex([at])).
+    found = equalRange(sorted, series(size), 0, count(sorted)).
+    combine("<", found::low, found::high)
+}.

@@ -67,6 +67,7 @@ pub(crate) fn builtin_signature(
                 .or_else(|| super::labeled::signature(name))
                 .or_else(|| super::transformer::signature(name, positional))
                 .or_else(|| super::binary::signature(name, positional))
+                .or_else(|| super::columns::signature(name))
                 .or_else(|| super::logic::signature(name))
                 .or_else(|| super::discovery::signature(name))
                 .or_else(|| super::cards::signature(name))
@@ -748,6 +749,14 @@ impl Engine<'_> {
         }
         if super::binary::signature(name, args.positional.len()).is_some() {
             return self.binary_builtin(env, node, name, args);
+        }
+        if super::columns::signature(name).is_some() {
+            let xs = args
+                .positional
+                .iter()
+                .map(|n| self.eval(env, n))
+                .collect::<Result<Vec<_>>>()?;
+            return super::columns::apply(name, &xs).map_err(|e| self.error(env, node, "B001", e));
         }
         if super::logic::signature(name).is_some() {
             return self.logic(env, node, name, args);

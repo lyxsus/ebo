@@ -15,13 +15,43 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "parseCsv" | "toCsv"
         | "fileName" | "extension" => (1, &[]),
         "split" | "join" | "matchesRegex" | "findRegex" | "gcd" | "lcm" => (2, &[]),
-        "replace" => (3, &[]),
+        "floor" => (1, &[]),
+        "replace" | "replaceRegex" => (3, &[]),
         _ => return None,
     })
 }
+/// A program tends to test many texts against few patterns, and compiling one
+/// takes far longer than a match.
+pub(super) fn regex(pattern: &str) -> Result<regex::Regex> {
+    const KEPT: usize = 64;
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<String, regex::Regex>> =
+            std::cell::RefCell::default();
+    }
+    if let Some(known) = SEEN.with_borrow(|seen| seen.get(pattern).cloned()) {
+        return Ok(known);
+    }
+    let made = regex::Regex::new(pattern).map_err(|e| e.to_string())?;
+    SEEN.with_borrow_mut(|seen| {
+        if seen.len() >= KEPT {
+            seen.clear();
+        }
+        seen.insert(pattern.to_owned(), made.clone());
+    });
+    Ok(made)
+}
+fn floor(v: &Value) -> Result<Value> {
+    if let Value::Float(x) = v {
+        return crate::tensor::Float::new(x.precision(), x.value().floor())
+            .map(Value::Float)
+            .map_err(|e| e.message);
+    }
+    let n = super::tensor::number(v).map_err(|_| "expected a number")?;
+    Ok(Value::from_atom(crate::exact::Atom::Num(n.floor())))
+}
 /// Every match in order. Positions count Unicode characters, like `codepoints`.
 fn find(text: &str, pattern: &str) -> Result<Value> {
-    let regex = regex::Regex::new(pattern).map_err(|e| e.to_string())?;
+    let regex = regex(pattern)?;
     let (mut byte, mut position) = (0, 0);
     let mut advance = |to: usize| {
         position += text[byte..to].chars().count();
@@ -169,8 +199,14 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             .map_err(|e| e.to_string())?
             .into()),
         ("sha256", [Value::Bytes(b)]) => S(b.sha256()),
-        ("matchesRegex", [S(x), S(p)]) => {
-            Value::Bool(regex::Regex::new(p).map_err(|e| e.to_string())?.is_match(x))
+        ("matchesRegex", [S(x), S(p)]) => Value::Bool(regex(p)?.is_match(x)),
+        ("floor", [x]) => floor(x)?,
+        ("replaceRegex", [S(x), S(p), S(with)]) => {
+            let regex = regex(p)?;
+            if (regex.find_iter(x).count()).saturating_mul(with.len()) > 16 << 20 {
+                return Err("replacement exceeds 16 MiB".into());
+            }
+            S(regex.replace_all(x, with.as_str()).into_owned())
         }
         ("findRegex", [S(x), S(p)]) => find(x, p)?,
         ("parseJson", [S(x)]) => return super::json::parse(x),

@@ -245,6 +245,16 @@ impl Tensor {
                 .checked_add(p.shape[0])
                 .ok_or("concatenated length overflow")?;
         }
+        // Whole bytes can be copied. Packed fields have to be shifted.
+        if first.dtype.bits().is_multiple_of(8) {
+            let mut out = Vec::new();
+            out.try_reserve_exact(first.dtype.byte_len(elements(&shape)?)?)
+                .map_err(|_| "tensor allocation too large")?;
+            for p in parts {
+                out.extend_from_slice(p.bytes().as_slice());
+            }
+            return Self::new(first.dtype, shape, out.into());
+        }
         let mut out = allocate(first.dtype.byte_len(elements(&shape)?)?)?;
         let mut bit = 0;
         for p in parts {
