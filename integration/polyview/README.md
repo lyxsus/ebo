@@ -108,8 +108,7 @@ Each command rebuilds the index first. Joins cost about 2 ms per row.
 A rebuild of 20,000 facts used to need 3.9 GB. Ebo now shares lists instead of copying
 them, and releases a block's variables when it finishes.
 
-These changes to Ebo would help most, in this order.
-
-1. **Build a map from a list in one step.** Adding keys one at a time copies the
-   map each time, so the dictionary uses sorting and binary search.
-2. **Compare strings with `<`.** The dictionary sorts two-element lists instead.
+Adding a key to a map used to copy the whole map, so the dictionary uses sorting
+and binary search. A map now shares its unchanged parts, which makes a simpler
+dictionary possible. Comparing strings with `<` would help too. The dictionary
+sorts two-element lists instead.

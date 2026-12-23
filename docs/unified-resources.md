@@ -125,6 +125,6 @@ ebo device compute integration/unified-resources/main.ebo colleagues '[false]' c
 ebo device compute integration/unified-resources/main.ebo colleagues '[true]' metal
 ```
 
-The matrix contains an employer edge for Ada and Bo. The lab has no employer. Each person shares the lab with two subjects including themselves. In Ada, Bo, lab order the counts are `[2, 2, 0]`. Reversing the keys gives `[0, 2, 2]`. Change the backend to `xla-cpu`, `cuda` or `tpu` when the matching JAX device is installed. Ebo checks the contraction against the CPU result. The device receives numerical buffers. RDF identity, inference and validation remain on the host.
+The matrix contains an employer edge for Ada and Bo. The lab has no employer. Each person shares the lab with two subjects including themselves. In Ada, Bo, lab order the counts are `[2, 2, 0]`. Reversing the keys gives `[0, 2, 2]`. Change the backend to `xla-cpu`, `cuda` or `tpu` when the matching JAX device is installed. Ebo verifies the counts with a cheap randomized check instead of repeating the product on the CPU. The device receives numerical buffers. RDF identity, inference and validation remain on the host.
 
 Run `cargo test --locked -p ebo-cli --test unified` for the two-module example, constructor errors, policy edits and each individual deletion in the 45-triple fixture. The deletion test checks target counts, violation counts and malformed paths. It does not measure update latency.
