@@ -10,5 +10,5 @@ __pycache__/
 /editors/vscode/node_modules/
 
 **/.ebo/cache/
-
 /lean/.lake/
+/temp/
