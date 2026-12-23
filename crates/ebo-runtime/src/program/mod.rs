@@ -35,7 +35,7 @@ mod checks;
 mod collections;
 mod columns;
 mod texts;
-pub use texts::{Texts, pack_texts, prefixes};
+pub use texts::{Packed, Texts, pack_texts, prefixes};
 mod computation;
 mod dense;
 mod discovery;

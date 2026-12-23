@@ -22,13 +22,23 @@ before = runningSum(labels).
 stored = packTexts(["S\u0001apple", "S\u0001cherry", "S\u0001melon"]).
 heap = stored::heap.
 starts = stored::starts.
-found = findText(heap, starts, ["S\u0001cherry", "S\u0001plum"]).
-read = textsAt(heap, starts, tensor("Int64", [2, 0])).
-tested = matchTexts(heap, starts, tensor("Int64", [0, 1]), "contains", "app").
+prefixes = stored::prefixes.
+found = findText(heap, starts, prefixes, ["S\u0001cherry", "S\u0001plum"]).
+read = textsAt(heap, starts, prefixes, tensor("Int64", [2, 0])).
+tested = matchTexts(heap, starts, prefixes, tensor("Int64", [0, 1]), "contains", "app").
 
 # The index finds the strings that hold a pattern without reading the rest.
-index = textIndex(heap, starts).
-hits = searchTexts(heap, starts, index::grams, index::ends, index::postings, "contains", "err").
+index = textIndex(heap, starts, prefixes).
+hits = searchTexts(
+    heap,
+    starts,
+    prefixes,
+    index::grams,
+    index::ends,
+    index::postings,
+    "contains",
+    "err"
+).
 
 # Halves round down, and a pattern tidies a name.
 half = floor(7 / 2).

@@ -25,6 +25,8 @@ pub const NONE: i64 = -1;
 const FILE: &str = "data.safetensors";
 const FORMAT: &str = "ebo.database.2";
 const ORDERS: [&str; 4] = ["spo", "pos", "osp", "gspo"];
+/// The columns of bytes: the term texts and the prefixes they share.
+const BYTE_COLUMNS: [&str; 2] = ["heap", "prefixes"];
 /// The columns about terms, the text index among them.
 const TERM_COLUMNS: [&str; 6] = ["starts", "numbers", "classes", "grams", "ends", "postings"];
 
@@ -251,7 +253,9 @@ impl Data {
             .iter()
             .map(|n| ((*n).to_owned(), Value::Dense(self.0[*n].clone())))
             .collect();
-        fields.push(("heap".into(), Value::Bytes(self.0["heap"].bytes())));
+        for name in BYTE_COLUMNS {
+            fields.push((name.into(), Value::Bytes(self.0[name].bytes())));
+        }
         fields.push(("named".into(), Value::Bool(self.0.contains_key("gspo0"))));
         fields.extend(ORDERS.map(|n| (n.to_owned(), order(n))));
         Ok(Value::Record(fields.into_iter().collect()))
@@ -283,17 +287,21 @@ impl Data {
             };
             out.insert(name.into(), t);
         }
-        let Some(Value::Bytes(heap)) = record.remove("heap") else {
-            return Err("build lost the term texts".into());
-        };
-        let heap = Tensor::new("UInt8".parse()?, vec![heap.len()], heap)?;
-        out.insert("heap".into(), heap);
+        for name in BYTE_COLUMNS {
+            let Some(Value::Bytes(bytes)) = record.remove(name) else {
+                return Err("build lost the term texts".into());
+            };
+            let bytes = Tensor::new("UInt8".parse()?, vec![bytes.len()], bytes)?;
+            out.insert(name.into(), bytes);
+        }
         Ok(Self(out))
     }
     pub fn reader(&self) -> R<Reader> {
         let heap = self.0["heap"].bytes();
+        let table = self.0["prefixes"].bytes();
         Ok(Reader {
-            prefixes: prefixes(heap.as_slice())?,
+            prefixes: prefixes(table.as_slice())?,
+            table,
             heap,
             starts: self.0["starts"].bytes(),
             extra: vec![],
@@ -303,6 +311,7 @@ impl Data {
 
 /// Turns the identifiers of an answer back into terms.
 pub struct Reader {
+    table: Bytes,
     prefixes: Vec<Range<usize>>,
     heap: Bytes,
     starts: Bytes,
@@ -311,9 +320,14 @@ pub struct Reader {
 impl Reader {
     fn text(&self, id: usize) -> Cow<'_, str> {
         let starts = self.starts.as_slice().as_chunks().0;
-        Texts::with(self.heap.as_slice(), starts, &self.prefixes)
-            .get(id)
-            .unwrap_or_default()
+        Texts::with(
+            self.heap.as_slice(),
+            starts,
+            self.table.as_slice(),
+            &self.prefixes,
+        )
+        .get(id)
+        .unwrap_or_default()
     }
     pub fn term(&self, id: i64) -> Option<Term> {
         if id < 0 {
@@ -492,7 +506,7 @@ impl Loader {
         // One entry after the last term, read for identifiers outside it.
         let mut texts: Vec<&str> = terms.iter().map(|t| &*t.0).collect();
         texts.push("~");
-        let (heap, starts) = pack_texts(&texts);
+        let packed = pack_texts(&texts);
         drop(texts);
         drop(terms);
         classes.push(12);
@@ -513,8 +527,9 @@ impl Loader {
             ("p", column(1)?),
             ("o", column(2)?),
             ("g", column(3)?),
-            ("heap", Value::Bytes(heap.into())),
-            ("starts", Value::Dense(ints(starts)?)),
+            ("heap", Value::Bytes(packed.heap.into())),
+            ("prefixes", Value::Bytes(packed.prefixes.into())),
+            ("starts", Value::Dense(ints(packed.starts)?)),
             ("classes", Value::Dense(ints(classes)?)),
             (
                 "numbers",

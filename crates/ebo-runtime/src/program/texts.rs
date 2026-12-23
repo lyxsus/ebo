@@ -1,8 +1,8 @@
 //! Term texts stored end to end, with each shared prefix kept once, and a
 //! trigram index over the string literals among them.
 //!
-//! A heap starts with the number of prefixes, then each as a length and its
-//! bytes. Text `i` runs from `starts[i]` to `starts[i + 1]` and begins with the
+//! The prefix table is its own column: the number of prefixes, then each as a
+//! length and its bytes. In the heap, text `i` runs from `starts[i]` to `starts[i + 1]` and begins with the
 //! number of its prefix, counted from one, or zero for none.
 //!
 //! A string literal is stored as "S", U+0001 and the string, or as "L", U+0001,
@@ -33,9 +33,16 @@ fn prefix(text: &str) -> &str {
         .unwrap_or(0)]
 }
 
-/// Store texts in the order given. Returns the heap and where each starts,
-/// with one more for the end.
-pub fn pack_texts<S: AsRef<str>>(texts: &[S]) -> (Vec<u8>, Vec<i64>) {
+/// Texts stored end to end.
+pub struct Packed {
+    pub heap: Vec<u8>,
+    /// Where each text starts, with one more for the end.
+    pub starts: Vec<i64>,
+    pub prefixes: Vec<u8>,
+}
+
+/// Store texts in the order given.
+pub fn pack_texts<S: AsRef<str>>(texts: &[S]) -> Packed {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for t in texts {
         *counts.entry(prefix(t.as_ref())).or_default() += 1;
@@ -46,13 +53,14 @@ pub fn pack_texts<S: AsRef<str>>(texts: &[S]) -> (Vec<u8>, Vec<i64>) {
         .collect();
     shared.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     shared.truncate(usize::from(u16::MAX));
-    let mut heap = (shared.len() as u32).to_le_bytes().to_vec();
+    let mut prefixes = (shared.len() as u32).to_le_bytes().to_vec();
     let mut codes = HashMap::new();
     for (i, (p, _)) in shared.iter().enumerate() {
-        heap.extend_from_slice(&(p.len() as u16).to_le_bytes());
-        heap.extend_from_slice(p.as_bytes());
+        prefixes.extend_from_slice(&(p.len() as u16).to_le_bytes());
+        prefixes.extend_from_slice(p.as_bytes());
         codes.insert(*p, i as u16 + 1);
     }
+    let mut heap = vec![];
     let mut starts = Vec::with_capacity(texts.len() + 1);
     for t in texts {
         let t = t.as_ref();
@@ -64,13 +72,17 @@ pub fn pack_texts<S: AsRef<str>>(texts: &[S]) -> (Vec<u8>, Vec<i64>) {
         heap.extend_from_slice(rest.as_bytes());
     }
     starts.push(heap.len() as i64);
-    (heap, starts)
+    Packed {
+        heap,
+        starts,
+        prefixes,
+    }
 }
 
-/// Where each shared prefix of a heap lies.
-pub fn prefixes(heap: &[u8]) -> Checked<Vec<Range<usize>>> {
-    let bad = || "not a text heap".to_string();
-    let count = heap.first_chunk().ok_or_else(bad)?;
+/// Where each prefix lies in a prefix table.
+pub fn prefixes(table: &[u8]) -> Checked<Vec<Range<usize>>> {
+    let bad = || "not a prefix table".to_string();
+    let count = table.first_chunk().ok_or_else(bad)?;
     let count = u32::from_le_bytes(*count);
     if count > u32::from(u16::MAX) {
         return Err(bad());
@@ -78,13 +90,13 @@ pub fn prefixes(heap: &[u8]) -> Checked<Vec<Range<usize>>> {
     let mut at = 4;
     let mut found = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        let size = heap
+        let size = table
             .get(at..)
             .and_then(|h| h.first_chunk())
             .ok_or_else(bad)?;
         at += 2;
         let end = at + usize::from(u16::from_le_bytes(*size));
-        if end > heap.len() {
+        if end > table.len() {
             return Err(bad());
         }
         found.push(at..end);
@@ -97,22 +109,30 @@ pub fn prefixes(heap: &[u8]) -> Checked<Vec<Range<usize>>> {
 pub struct Texts<'a> {
     heap: &'a [u8],
     starts: &'a [[u8; 8]],
+    table: &'a [u8],
     prefixes: Cow<'a, [Range<usize>]>,
 }
 impl<'a> Texts<'a> {
-    pub fn new(heap: &'a [u8], starts: &'a [[u8; 8]]) -> Checked<Self> {
+    pub fn new(heap: &'a [u8], starts: &'a [[u8; 8]], table: &'a [u8]) -> Checked<Self> {
         Ok(Self {
             heap,
             starts,
-            prefixes: Cow::Owned(prefixes(heap)?),
+            table,
+            prefixes: Cow::Owned(prefixes(table)?),
         })
     }
-    /// Open a heap whose prefixes were already read, to avoid reading them
+    /// Open a heap whose prefix table was already read, to avoid reading it
     /// again for every text.
-    pub fn with(heap: &'a [u8], starts: &'a [[u8; 8]], prefixes: &'a [Range<usize>]) -> Self {
+    pub fn with(
+        heap: &'a [u8],
+        starts: &'a [[u8; 8]],
+        table: &'a [u8],
+        prefixes: &'a [Range<usize>],
+    ) -> Self {
         Self {
             heap,
             starts,
+            table,
             prefixes: Cow::Borrowed(prefixes),
         }
     }
@@ -137,7 +157,7 @@ impl<'a> Texts<'a> {
                 let prefix = match u16::from_le_bytes(*c) {
                     0 => &[][..],
                     n => self
-                        .heap
+                        .table
                         .get(self.prefixes.get(usize::from(n) - 1)?.clone())?,
                 };
                 Some((prefix, rest))
@@ -399,10 +419,14 @@ mod tests {
             .collect();
         texts.push("I\u{1}http://example.org/thing".into());
         texts.sort();
-        let (heap, starts) = pack_texts(&texts);
+        let Packed {
+            heap,
+            starts,
+            prefixes,
+        } = pack_texts(&texts);
         assert!(heap.len() < texts.iter().map(String::len).sum::<usize>() * 3 / 4);
         let starts = cells(&starts);
-        let stored = Texts::new(&heap, &starts).unwrap();
+        let stored = Texts::new(&heap, &starts, &prefixes).unwrap();
         for (i, t) in texts.iter().enumerate() {
             assert_eq!(stored.get(i).unwrap(), t.as_str());
             assert_eq!(stored.find(t).unwrap(), Some(i));

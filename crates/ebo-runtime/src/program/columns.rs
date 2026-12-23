@@ -17,11 +17,12 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "series" | "whereTrue" | "sortIndex" | "runningSum" => (1, &[]),
         "repeated" | "expandRanges" | "rangeSums" => (2, &[]),
         "packTexts" => (1, &[]),
-        "textIndex" => (2, &[]),
-        "combine" | "choose" | "findText" | "textsAt" => (3, &[]),
+        "textIndex" => (3, &[]),
+        "combine" | "choose" => (3, &[]),
+        "findText" | "textsAt" => (4, &[]),
         "equalRange" => (4, &[]),
-        "matchTexts" => (5, &[]),
-        "searchTexts" => (7, &[]),
+        "matchTexts" => (6, &[]),
+        "searchTexts" => (8, &[]),
         _ => return None,
     })
 }
@@ -513,15 +514,20 @@ pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
                     _ => Err("expected a list of strings".to_string()),
                 })
                 .collect::<Checked<Vec<_>>>()?;
-            let (heap, starts) = pack_texts(&texts);
+            let packed = pack_texts(&texts);
             Ok(record([
-                ("heap", Value::Bytes(heap.into())),
-                ("starts", ids(starts)?),
+                ("heap", Value::Bytes(packed.heap.into())),
+                ("starts", ids(packed.starts)?),
+                ("prefixes", Value::Bytes(packed.prefixes.into())),
             ]))
         }
-        ("textIndex", [Value::Bytes(heap), starts]) => {
+        ("textIndex", [Value::Bytes(heap), starts, Value::Bytes(table)]) => {
             let starts = ints(starts)?;
-            let index = index_texts(&Texts::new(heap.as_slice(), starts.raw())?)?;
+            let index = index_texts(&Texts::new(
+                heap.as_slice(),
+                starts.raw(),
+                table.as_slice(),
+            )?)?;
             let size = index.postings.len();
             let kind = "UInt8".parse().map_err(|_| "no byte type")?;
             let postings = Tensor::new(kind, vec![size], index.postings.into());
@@ -539,6 +545,7 @@ pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
             [
                 Value::Bytes(heap),
                 starts,
+                Value::Bytes(table),
                 grams,
                 ends,
                 Value::Dense(postings),
@@ -547,15 +554,23 @@ pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
             ],
         ) => {
             let (starts, grams, ends) = (ints(starts)?, ints(grams)?, ints(ends)?);
-            let texts = Texts::new(heap.as_slice(), starts.raw())?;
+            let texts = Texts::new(heap.as_slice(), starts.raw(), table.as_slice())?;
             let postings = postings.bytes();
             let index = (grams.raw(), ends.raw(), postings.as_slice());
             ids(search_texts(&texts, index, &Test::new(mode, p)?)?)
         }
-        ("findText", [Value::Bytes(heap), starts, Value::List(wanted)]) => {
+        (
+            "findText",
+            [
+                Value::Bytes(heap),
+                starts,
+                Value::Bytes(table),
+                Value::List(wanted),
+            ],
+        ) => {
             let starts = ints(starts)?;
             find_text(
-                &Texts::new(heap.as_slice(), starts.raw())?,
+                &Texts::new(heap.as_slice(), starts.raw(), table.as_slice())?,
                 wanted.as_slice(),
             )
         }
@@ -564,19 +579,20 @@ pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
             [
                 Value::Bytes(heap),
                 starts,
+                Value::Bytes(table),
                 rows,
                 Value::String(mode),
                 Value::String(p),
             ],
         ) => {
             let (starts, rows) = (ints(starts)?, ints(rows)?);
-            let texts = Texts::new(heap.as_slice(), starts.raw())?;
+            let texts = Texts::new(heap.as_slice(), starts.raw(), table.as_slice())?;
             room(rows.raw().len())?;
             ids(match_texts(&texts, rows.raw(), &Test::new(mode, p)?)?)
         }
-        ("textsAt", [Value::Bytes(heap), starts, rows]) => {
+        ("textsAt", [Value::Bytes(heap), starts, Value::Bytes(table), rows]) => {
             let (starts, rows) = (ints(starts)?, ints(rows)?);
-            let texts = Texts::new(heap.as_slice(), starts.raw())?;
+            let texts = Texts::new(heap.as_slice(), starts.raw(), table.as_slice())?;
             room(rows.raw().len().saturating_mul(16))?;
             let read = |c: &[u8; 8]| {
                 let i = usize::try_from(int(c)).map_err(|_| "negative text position")?;
@@ -730,17 +746,23 @@ mod tests {
         let Value::Record(mut packed) = packed.unwrap() else {
             panic!()
         };
-        let (heap, starts) = (
+        let (heap, starts, table) = (
             packed.remove("heap").unwrap(),
             packed.remove("starts").unwrap(),
+            packed.remove("prefixes").unwrap(),
         );
         let wanted = list(&["S\u{1}banana", "I\u{1}a", "S\u{1}ban"]);
-        let found = apply("findText", &[heap.clone(), starts.clone(), wanted]).unwrap();
+        let found = apply(
+            "findText",
+            &[heap.clone(), starts.clone(), table.clone(), wanted],
+        )
+        .unwrap();
         assert_eq!(read(&found), [2, 0, -1]);
         let test = |mode: &str, pattern: &str| {
             let args = [
                 heap.clone(),
                 starts.clone(),
+                table.clone(),
                 dense(&[0, 1, 2]),
                 Value::String(mode.into()),
                 Value::String(pattern.into()),
@@ -751,14 +773,16 @@ mod tests {
         assert_eq!(test("regex", "d$"), [-1, 1, 0]);
         assert_eq!(test("language", "en"), [-1, 1, 0]);
         assert_eq!(test("str:starts", "a"), [1, 0, 0]);
-        let Value::List(back) =
-            apply("textsAt", &[heap.clone(), starts.clone(), dense(&[2, 0])]).unwrap()
-        else {
+        let Value::List(back) = apply(
+            "textsAt",
+            &[heap.clone(), starts.clone(), table.clone(), dense(&[2, 0])],
+        )
+        .unwrap() else {
             panic!()
         };
         assert!(
             matches!(back.as_slice(), [Value::String(a), Value::String(b)] if *a == *"S\u{1}banana" && *b == *"I\u{1}a")
         );
-        assert!(apply("textsAt", &[heap, starts, dense(&[3])]).is_err());
+        assert!(apply("textsAt", &[heap, starts, table, dense(&[3])]).is_err());
     }
 }

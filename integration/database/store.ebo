@@ -55,12 +55,13 @@ pub build(raw) = {
     named = total(combine(">=", g, 0)) > 0.
     gspo = if(named, arrange([g, s, p, o]), [g, s, p, o]).
     # Which string literals hold each run of three bytes.
-    index = textIndex(raw::heap, raw::starts).
+    index = textIndex(raw::heap, raw::starts, raw::prefixes).
     (
         grams: index::grams,
         ends: index::ends,
         postings: index::postings,
         heap: raw::heap,
+        prefixes: raw::prefixes,
         starts: raw::starts,
         numbers: raw::numbers,
         classes: raw::classes,
@@ -74,7 +75,7 @@ pub build(raw) = {
 
 # The dictionary identifier of a constant that the host spelled as a key.
 pub idOf(db, term) = {
-    found = findText(db::heap, db::starts, [term::key])[0].
+    found = findText(db::heap, db::starts, db::prefixes, [term::key])[0].
     if {
         term::whole => INTEGER + term::number;
         found < 0 => ABSENT;
@@ -150,4 +151,4 @@ pub numbers(db, ids) = choose(
     gather(db::numbers, place(db, ids))
 ).
 # The stored text of each dictionary term. Other identifiers read as "~".
-pub keys(db, ids) = textsAt(db::heap, db::starts, place(db, ids)).
+pub keys(db, ids) = textsAt(db::heap, db::starts, db::prefixes, place(db, ids)).

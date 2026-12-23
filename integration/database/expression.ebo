@@ -57,7 +57,7 @@ place(state, term, key, found) = if {
 }.
 pub intern(ctx, t, values) = {
     keys = map(terms::spell, values).
-    found = findText(ctx::db::heap, ctx::db::starts, keys).
+    found = findText(ctx::db::heap, ctx::db::starts, ctx::db::prefixes, keys).
     step(state, i) = place(state, values[i], keys[i], found[i]).
     done = iterate(
         (extra: t::texts::extra, known: t::texts::known, ids: []),
@@ -249,11 +249,20 @@ tested(ctx, t, call, mode, str, at, wanted) = {
     whole = store::isWhole(at).
     # A row outside the dictionary reads the entry after the last term.
     spare = count(db::classes) - 1.
-    match(mask, how) = matchTexts(db::heap, db::starts, choose(mask, at, spare), how, sought).
+    match(mask, how) = matchTexts(db::heap, db::starts, db::prefixes, choose(mask, at, spare), how, sought).
     direct = if {
         mode == "regex" | mode == "language" => match(inside, format(if(str, "str:", ""), mode));
         else => {
-            hits = searchTexts(db::heap, db::starts, db::grams, db::ends, db::postings, mode, sought).
+            hits = searchTexts(
+                db::heap,
+                db::starts,
+                db::prefixes,
+                db::grams,
+                db::ends,
+                db::postings,
+                mode,
+                sought
+            ).
             c = store::classes(db, at).
             string = store::both(
                 inside,
