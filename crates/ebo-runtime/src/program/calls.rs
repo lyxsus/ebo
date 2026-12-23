@@ -1,5 +1,6 @@
 use super::{Engine, Env, Value};
-use ebo_modules::Result;
+use crate::types::Type;
+use ebo_modules::{BindingId, ModuleId, Result};
 use ebo_syntax::{Kind, Node};
 use oxrdf::NamedNode;
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
@@ -74,6 +75,29 @@ pub(crate) fn builtin_signature(
                 .or_else(|| super::neural::signature(name));
         }
     })
+}
+
+/// How the last step of a function ends.
+enum Tail {
+    Done(Value),
+    /// Continue with this function in this frame.
+    Jump(BindingId, Env),
+}
+
+fn arms(node: &Node, is_if: impl Fn(&Node) -> bool) -> Option<Vec<Node>> {
+    let mut parts: Vec<_> = node.children().collect();
+    let choice = match node.kind() {
+        Kind::Choice => true,
+        Kind::Call if parts.len() == 4 => {
+            let head = parts.remove(0);
+            !parts
+                .iter()
+                .any(|n| matches!(n.kind(), Kind::NamedArgument | Kind::Spread))
+                && is_if(&head)
+        }
+        _ => false,
+    };
+    choice.then_some(parts)
 }
 
 impl Engine<'_> {
@@ -411,125 +435,34 @@ impl Engine<'_> {
             && self.tape.is_none()
             && self.suspended == 0
             && (b.annotation().is_none() || common.is_some())
+            && common != Some(Type::Primitive("Type"))
         {
             let mut remaining = self.loop_limit;
             loop {
                 let body = b.body().unwrap();
-                let Some(parts) = self.arms(&frame, &body) else {
-                    break;
-                };
-                if frame
-                    .locals
-                    .values()
-                    .any(|v| matches!(v, Value::Residual(_)))
+                if !self.jumps(b.owner, &body)
+                    || frame
+                        .locals
+                        .values()
+                        .any(|v| matches!(v, Value::Residual(_)))
                 {
                     break;
                 }
-                let mut arms = Vec::new();
-                let mut open = parts[1..].to_vec();
-                while let Some(arm) = open.pop() {
-                    match self.arms(&frame, &arm) {
-                        Some(inner) => open.extend_from_slice(&inner[1..]),
-                        None => arms.push(arm),
-                    }
-                }
-                if !arms.iter().any(|arm| {
-                    arm.kind() == Kind::Call
-                        && arm.first_child().is_some_and(|h| {
-                            if h.kind() != Kind::Reference {
-                                return false;
-                            }
-                            let token = h.first_token().unwrap();
-                            !frame.locals.contains_key(token.text())
-                                && self
-                                    .program
-                                    .lexical(b.owner, token.text(), arm)
-                                    .ok()
-                                    .flatten()
-                                    .is_some_and(|id| {
-                                        let target = self.program.binding(id);
-                                        target.owner == b.owner
-                                            && target
-                                                .statement
-                                                .children()
-                                                .any(|n| n.kind() == Kind::Parameters)
-                                    })
-                        })
-                }) {
-                    break;
-                }
-                let mut site = body.clone();
-                let mut parts = parts;
-                let branch = loop {
-                    let next = match self.eval(&frame, &parts[0])? {
-                        Value::Bool(yes) => parts.swap_remove(if yes { 1 } else { 2 }),
-                        other => return self.conditional_value(&frame, &site, &parts, other),
-                    };
-                    match self.arms(&frame, &next) {
-                        Some(inner) => {
-                            site = next;
-                            parts = inner;
-                        }
-                        None => break next,
-                    }
-                };
-                let branch = &branch;
-                if branch.kind() == Kind::Call
-                    && let Some(h) = branch.first_child()
-                    && h.kind() == Kind::Reference
-                    && !frame.locals.contains_key(h.first_token().unwrap().text())
-                    && branch
-                        .children()
-                        .skip(1)
-                        .all(|a| !matches!(a.kind(), Kind::Spread | Kind::NamedArgument))
-                    && let Some(target) =
-                        self.program
-                            .lexical(b.owner, h.first_token().unwrap().text(), branch)?
-                    && let callee = self.program.binding(target)
-                    && callee.owner == b.owner
-                    && (callee.annotation().is_none() && common.is_none()
-                        || common.is_some()
-                            && callee.annotation().is_some_and(|a| {
-                                a.first_child().and_then(|n| self.primitive(&frame, &n)) == common
-                            }))
-                    && let Some(params) = callee
-                        .statement
-                        .children()
-                        .find(|n| n.kind() == Kind::Parameters)
-                    && callee
-                        .statement
-                        .children()
-                        .filter(|n| n.kind() == Kind::Parameters)
-                        .count()
-                        == 1
-                    && branch.children().count() == params.children().count() + 1
-                {
-                    if remaining == 0 {
+                match self.tail(&frame, &frame, &body, &common)? {
+                    Tail::Jump(..) if remaining == 0 => {
                         return Err(self.error(env, node, "M008", "tail call budget exhausted"));
                     }
-                    remaining -= 1;
-                    let mut next = Env {
-                        instance: frame.instance,
-                        ..Env::default()
-                    };
-                    for (param, arg) in params.children().zip(branch.children().skip(1)) {
-                        let token = param.first_token().unwrap();
-                        let ann = param.first_child();
-                        let mut v = self.argument(&frame, &arg, &next, ann.as_ref())?;
-                        if let Some(a) = ann {
-                            self.enforce(&next, &a, &mut v, token.text())?;
+                    Tail::Jump(callee, next) => {
+                        remaining -= 1;
+                        b = self.program.binding(callee);
+                        frame = next;
+                    }
+                    Tail::Done(mut result) => {
+                        if let Some(a) = b.annotation() {
+                            self.enforce(&frame, &a, &mut result, b.name.text())?
                         }
-                        next.locals.insert(token.text().to_owned(), v);
+                        return self.preserve_contracts(&frame, &body, result.label(b.name.text()));
                     }
-                    b = callee;
-                    frame = next;
-                } else {
-                    let mut result =
-                        self.argument(&frame, branch, &frame, b.annotation().as_ref())?;
-                    if let Some(a) = b.annotation() {
-                        self.enforce(&frame, &a, &mut result, b.name.text())?
-                    }
-                    return self.preserve_contracts(&frame, &body, result.label(b.name.text()));
                 }
             }
         }
@@ -555,21 +488,164 @@ impl Engine<'_> {
             })
     }
 
+    /// Whether a function body can end in a call to a function of its module.
+    fn jumps(&self, owner: ModuleId, body: &Node) -> bool {
+        let place = (owner, body.clone());
+        if let Some(&known) = self.tails.borrow().get(&place) {
+            return known;
+        }
+        let mut found = false;
+        let mut open = vec![place.clone()];
+        while let Some((scope, node)) = open.pop() {
+            let is_if = |head: &Node| self.program.native(scope, head).as_deref() == Some("if");
+            if let Some(parts) = arms(&node, is_if) {
+                open.extend(parts.into_iter().skip(1).map(|arm| (scope, arm)));
+            } else if node.kind() == Kind::Block {
+                let child = self.program.module(scope).blocks[&node.text_range()];
+                open.extend(self.block_result(child).map(|result| (child, result)));
+            } else if node.kind() == Kind::Call {
+                found |= self.jump_target(scope, owner, &node).is_some();
+            }
+        }
+        self.tails.borrow_mut().insert(place, found);
+        found
+    }
+
+    /// The function that a call names, when it belongs to module `owner` and
+    /// takes one group of parameters.
+    fn jump_target(&self, scope: ModuleId, owner: ModuleId, call: &Node) -> Option<BindingId> {
+        let head = call.first_child()?;
+        if head.kind() != Kind::Reference {
+            return None;
+        }
+        let id = self
+            .program
+            .lexical(scope, head.first_token()?.text(), call)
+            .ok()??;
+        let callee = self.program.binding(id);
+        let groups = callee.statement.children();
+        let groups = groups.filter(|n| n.kind() == Kind::Parameters).count();
+        (callee.owner == owner && groups == 1).then_some(id)
+    }
+
+    /// Evaluate `node`, the last step of the function that runs in `home`.
+    /// `env` is `home` or a block inside it.
+    fn tail(&mut self, home: &Env, env: &Env, node: &Node, common: &Option<Type>) -> Result<Tail> {
+        if let Some(mut parts) = self.arms(env, node) {
+            return match self.eval(env, &parts[0])? {
+                Value::Bool(yes) => {
+                    let arm = parts.swap_remove(if yes { 1 } else { 2 });
+                    self.tail(home, env, &arm, common)
+                }
+                other => self
+                    .conditional_value(env, node, &parts, other)
+                    .map(Tail::Done),
+            };
+        }
+        if node.kind() == Kind::Block {
+            let child =
+                self.program.module(self.module_of(env.instance)).blocks[&node.text_range()];
+            if self.block_result(child).is_some() {
+                return self.block_with(
+                    env,
+                    node,
+                    |engine, inside, result| engine.tail(home, inside, result, common),
+                    |step, out| match step {
+                        Tail::Done(value) => value.reach(out),
+                        Tail::Jump(_, next) => next.reach(out),
+                    },
+                );
+            }
+        }
+        if node.kind() == Kind::Call
+            && let Some((callee, args)) = self.jump_arguments(home, env, node, common)
+        {
+            let mut next = Env {
+                instance: home.instance,
+                ..Env::default()
+            };
+            for (param, arg) in args {
+                let token = param.first_token().unwrap();
+                let ann = param.first_child();
+                let mut v = self.argument(env, &arg, &next, ann.as_ref())?;
+                if let Some(a) = ann {
+                    self.enforce(&next, &a, &mut v, token.text())?;
+                }
+                next.locals.insert(token.text().to_owned(), v);
+            }
+            return Ok(Tail::Jump(callee, next));
+        }
+        self.eval(env, node).map(Tail::Done)
+    }
+
+    /// The callee and its arguments by parameter, or `None` to make an
+    /// ordinary call, which also reports any mistake in the arguments.
+    fn jump_arguments(
+        &self,
+        home: &Env,
+        env: &Env,
+        call: &Node,
+        common: &Option<Type>,
+    ) -> Option<(BindingId, Vec<(Node, Node)>)> {
+        let owner = self.module_of(home.instance);
+        let id = self.jump_target(self.module_of(env.instance), owner, call)?;
+        let head = call.first_child()?.first_token()?;
+        // A parameter with the same name hides the function.
+        let mut scope = env;
+        loop {
+            if scope.locals.contains_key(head.text()) {
+                return None;
+            }
+            if scope.instance == home.instance {
+                break;
+            }
+            scope = self.captures.get(&scope.instance)?;
+        }
+        let callee = self.program.binding(id);
+        let result = callee.annotation();
+        let same = match common {
+            None => result.is_none(),
+            Some(_) => result.and_then(|a| self.primitive(home, &a.first_child()?)) == *common,
+        };
+        if !same {
+            return None;
+        }
+        let params = callee
+            .statement
+            .children()
+            .find(|n| n.kind() == Kind::Parameters)?;
+        let mut args: Vec<_> = call.children().skip(1).collect();
+        let count = params.children().count();
+        if args.len() != count || args.iter().any(|a| a.kind() == Kind::Spread) {
+            return None;
+        }
+        let first = args
+            .iter()
+            .position(|a| a.kind() == Kind::NamedArgument)
+            .unwrap_or(count);
+        let mut named = args.split_off(first);
+        let mut pairs = Vec::with_capacity(count);
+        for (i, param) in params.children().enumerate() {
+            let arg = if i < first {
+                args[i].clone()
+            } else {
+                let name = param.first_token()?;
+                let at = named.iter().position(|a| {
+                    a.kind() == Kind::NamedArgument
+                        && a.first_token().is_some_and(|t| t.text() == name.text())
+                })?;
+                named.swap_remove(at).first_child()?
+            };
+            pairs.push((param, arg));
+        }
+        Some((id, pairs))
+    }
+
     /// The test, value and remainder of a choice, or of its form if(a, b, c).
     fn arms(&self, env: &Env, node: &Node) -> Option<Vec<Node>> {
-        let mut parts: Vec<_> = node.children().collect();
-        let choice = match node.kind() {
-            Kind::Choice => true,
-            Kind::Call if parts.len() == 4 => {
-                let head = parts.remove(0);
-                !parts
-                    .iter()
-                    .any(|n| matches!(n.kind(), Kind::NamedArgument | Kind::Spread))
-                    && self.native_name(env, &head).as_deref() == Some("if")
-            }
-            _ => false,
-        };
-        choice.then_some(parts)
+        arms(node, |head| {
+            self.native_name(env, head).as_deref() == Some("if")
+        })
     }
 
     pub(super) fn signature(
@@ -876,8 +952,8 @@ impl Engine<'_> {
     }
 }
 
-fn infer_type(v: &Value) -> Option<crate::types::Type> {
-    use crate::types::Type;
+fn infer_type(v: &Value) -> Option<Type> {
+    use Type;
     Some(match v {
         Value::Bool(_) => Type::Primitive("Bool"),
         Value::Integer(_) => Type::Primitive("Int"),

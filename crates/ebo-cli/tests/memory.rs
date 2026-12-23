@@ -231,3 +231,29 @@ fn the_differentiation_limit_can_change() {
     assert!(String::from_utf8_lossy(&small.stderr).contains("--gradient-cells"));
     assert!(run("100000000").status.success());
 }
+
+#[test]
+fn a_last_call_reuses_its_frame_in_blocks_and_with_names() {
+    let dir = tempdir().unwrap();
+    let source = "
+        ...std::prelude.
+        inside(n, a) = { m = n - 1. if(n == 0, a, inside(m, a + 1)) }.
+        arm(n, a) = if(n == 0, a, { m = n - 1. b = a + 1. arm(m, b) }).
+        named(n, a) = if(n == 0, a, named(a: a + n, n: n - 1)).
+        steps = 20000.
+        double(x) = x * 2.
+        hidden(double) = { m = 5. if(m == 5, double(m), 0) }.
+        local(n) = { go(k, a) = if(k == 0, a + n, { j = k - 1. go(j, a + 1) }). go(n, 0) }.
+        keep(n, f) = if(n == 0, f(1), { m = n. keep(n - 1, x => f(x) + m) }).
+        all = [
+            inside(steps, 0), arm(steps, 0), named(steps, 0),
+            hidden(x => x + 1), local(steps), keep(5, x => x)
+        ].
+    ";
+    let file = put(dir.path(), "last.ebo", source);
+    let all = report(dir.path(), &file, &["run", "--json", "--select", "all"]);
+    assert_eq!(
+        all["values"]["all"],
+        serde_json::json!([20000, 20000, 200_010_000, 6, 40000, 16])
+    );
+}

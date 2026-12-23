@@ -87,32 +87,53 @@ impl Engine<'_> {
         })
     }
 
+    /// The expression that gives a block its value.
+    pub(super) fn block_result(&self, block: ebo_modules::ModuleId) -> Option<Node> {
+        let mut statements = self.program.module(block).statements.iter();
+        statements
+            .find(|n| n.kind() == Kind::ResultExpr)
+            .map(|n| n.first_child().unwrap())
+    }
+
     pub(super) fn block(&mut self, env: &Env, node: &Node) -> Result<Value> {
-        let owner = self.module_of(env.instance);
-        let child = self.program.module(owner).blocks[&node.text_range()];
+        let child = self.program.module(self.module_of(env.instance)).blocks[&node.text_range()];
+        if self.block_result(child).is_none() {
+            return Ok(Value::Module(self.open_block(env, child)));
+        }
+        self.block_with(env, node, Self::eval, Value::reach)
+    }
+
+    fn open_block(&mut self, env: &Env, child: ebo_modules::ModuleId) -> Instance {
         let instance = self.instances.len();
         self.instances.push(child);
         if self.tape.is_some() {
             self.ad_frames.push(instance);
         }
         self.captures.insert(instance, env.clone());
+        instance
+    }
+
+    /// Run the last expression of a block with `run`, then free the block.
+    /// `reach` lists the instances that the outcome still needs.
+    pub(super) fn block_with<T>(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        run: impl FnOnce(&mut Self, &Env, &Node) -> Result<T>,
+        reach: impl FnOnce(&T, &mut Vec<Instance>) -> super::values::Reach,
+    ) -> Result<T> {
+        let owner = self.module_of(env.instance);
+        let child = self.program.module(owner).blocks[&node.text_range()];
+        let instance = self.open_block(env, child);
         let frame = Env {
             instance,
             ..Env::default()
         };
-        let Some(result) = self
-            .program
-            .module(child)
-            .statements
-            .iter()
-            .find(|n| n.kind() == Kind::ResultExpr)
-        else {
-            return Ok(Value::Module(instance));
-        };
+        let result = self.block_result(child).expect("a block with a value");
         let (forced, opened) = (self.forced.len(), self.opened.len());
         let schemas = self.schemas.len();
         self.open_blocks += 1;
-        let value = self.eval(&frame, &result.first_child().unwrap());
+        let value = run(self, &frame, &result);
         self.open_blocks -= 1;
         // A tape releases its own blocks after it has read their numbers. An
         // opening or a schema made here may be shared with an outer scope.
@@ -121,7 +142,9 @@ impl Engine<'_> {
             && self.opened.len() == opened
             && self.schemas.len() == schemas
         {
-            self.finish_block(instance, forced, value);
+            let mut todo = Vec::new();
+            let reached = reach(value, &mut todo);
+            self.finish_block(instance, forced, todo, reached);
         }
         if self.open_blocks == 0 {
             self.forced.clear();
@@ -131,9 +154,13 @@ impl Engine<'_> {
 
     /// Forget the instances made since `start` that neither the block's
     /// value nor an outer binding forced meanwhile can still reach.
-    fn finish_block(&mut self, start: Instance, forced: usize, value: &Value) {
-        let mut todo = Vec::new();
-        let mut reached = value.reach(&mut todo);
+    fn finish_block(
+        &mut self,
+        start: Instance,
+        forced: usize,
+        mut todo: Vec<Instance>,
+        mut reached: super::values::Reach,
+    ) {
         for key in self.forced[forced..].iter().filter(|key| key.0 < start) {
             reached = reached.and_then(|()| self.cache.get(key)?.value.reach(&mut todo));
         }
