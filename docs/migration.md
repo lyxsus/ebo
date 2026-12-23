@@ -146,7 +146,7 @@ name prints its new one. Arguments are unchanged unless the table says so.
 | `store init DIR FILE` | `db commit --journal DIR 0 FILE` |
 | `store head`, `store show`, `store watch` | `db head`, `db show`, `db watch` |
 | `store apply DIR BASE NAME --remove OLD --add NEW` | `db patch DIR BASE OLD NEW --name NAME`, with `-` for a missing file |
-| `dataset …`, `sparql …` | `db …`, `db sparql …` |
+| `dataset …` | `db …` |
 | `export`, `extract`, `roundtrip`, `exchange` | `data …` |
 | `fetch`, `link`, `build`, `invoke`, `release`, `publish`, `std` | `package …` |
 | `serve`, `state`, `transaction`, `subscribe`, `stream`, `actors`, `io`, `process`, `session`, `ui`, `cluster` | `app …` |

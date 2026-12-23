@@ -5,8 +5,8 @@ use crate::{
     engine::{Engine, Rows, Session, Version},
     load::{Delta, Loader},
 };
-use oxigraph::io::{RdfFormat, RdfSerializer};
 use oxrdf::{BlankNode, GraphName, NamedOrBlankNode, Quad, Term, Triple, Variable};
+use oxrdfio::{RdfFormat, RdfSerializer};
 use sparesults::{QueryResultsFormat, QueryResultsSerializer};
 use spargebra::{
     GraphUpdateOperation, Query, SparqlParser,

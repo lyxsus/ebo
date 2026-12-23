@@ -31,7 +31,6 @@ const GROUPS: &[(&str, &str)] = &[
     ("device", "Run on a chosen device and compare devices"),
 ];
 const SUBGROUPS: &[(&str, &str)] = &[
-    ("db sparql", "Query and update with SPARQL"),
     ("data exchange", "Send expressions as RDF"),
     ("app process", "Run a durable process from a log"),
     ("app session", "Run a program that waits for replies"),
@@ -210,20 +209,6 @@ const COMMANDS: &[Command] = &[
         "db serve",
         "PATH FILE PORT ACCESS_FILE",
         "Serve queries and edits over HTTP",
-    ),
-    cmd("db sparql import", "PATH BASE RDF", "Commit an RDF file"),
-    cmd(
-        "db sparql query",
-        "PATH REVISION FILE [SERVICE_URL ...]",
-        "Query a revision",
-    ),
-    cmd("db sparql update", "PATH BASE FILE", "Commit an update"),
-    cmd("db sparql translate", "FILE", "Print a pattern as SPARQL"),
-    cmd("db sparql client", "URL FILE", "Query a remote endpoint"),
-    cmd(
-        "db sparql serve",
-        "PATH REVISION PORT [--updates TOKEN_FILE]",
-        "Serve a SPARQL endpoint",
     ),
     // data
     cmd(

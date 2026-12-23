@@ -5,7 +5,7 @@ use crate::{
     engine::{Code, Engine},
     exec,
 };
-use oxigraph::io::RdfFormat;
+use oxrdfio::RdfFormat;
 use sparesults::QueryResultsFormat;
 use spargebra::{Query, algebra::QueryDataset};
 use std::{

@@ -5,8 +5,8 @@ use crate::{
 };
 use ebo_binary::{Archive, Bytes, Tensor};
 use ebo_runtime::program::Stores;
-use oxigraph::io::{RdfFormat, RdfParser};
 use oxrdf::{GraphName, NamedNode, NamedOrBlankNode, Quad, Term};
+use oxrdfio::{RdfFormat, RdfParser};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},

@@ -39,7 +39,6 @@ mod run;
 mod save;
 mod session;
 mod skill;
-mod sparql;
 mod state;
 mod store;
 mod synthesize;
@@ -139,7 +138,6 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("", "lsp") if args.is_empty() => ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string()),
         ("", "lsp") => Err(USAGE.into()),
         ("db", _) => db::run(subcommand(args)),
-        ("db sparql", _) => sparql::run(subcommand(args)),
         ("data exchange", _) => exchange::run(subcommand(args)),
         ("package", "build" | "invoke") => bundle::run(args, op == "build"),
         ("package", "release") => project::release(args),

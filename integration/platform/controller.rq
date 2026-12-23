@@ -1,1 +1,0 @@
-SELECT ?before ?action WHERE { ?t <urn:ebo:controller/from> ?before ; <urn:ebo:controller/action> ?action ; <urn:ebo:controller/to> <urn:ledger:empty> }

@@ -94,7 +94,7 @@ routes = pattern(?country, ?hub) {
 result = match(snapshot(conclusions(run) | asserted(source)), routes).
 ```
 
-Change `berlinHub status Active` to `berlinHub status Maintenance`. The derived match disappears. This control isolates the local rule from network availability. The saved city fact is from [DBpedia and Wikipedia contributors](https://github.com/lyxsus/ebo/blob/main/integration/dbpedia/README.md#fixture-attribution).
+Change `berlinHub status Active` to `berlinHub status Maintenance`. The derived match disappears. This control isolates the local rule from network availability. The saved city fact is from [DBpedia](https://www.dbpedia.org/about/), derived from Wikipedia contributors’ work on [Berlin](https://en.wikipedia.org/wiki/Berlin), and is used under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 
 ## What the proof means
 
@@ -102,4 +102,4 @@ A verified route establishes that the local rule follows from the local snapshot
 
 This example's browser grant is deliberately narrow: one country edge for Berlin, Paris or Tokyo, at most five distinct IRIs, 32 KiB response, 30-second timeout, no redirects. Other endpoints and predicates are blocked. The browser's job is transport and presentation; the decision and proof check run in Ebo.
 
-For direct SPARQL, local import and federated query commands, see the [integration fixtures and CLI notes](https://github.com/lyxsus/ebo/tree/main/integration/dbpedia) and [command-line reference](cli.html).
+See the [command-line reference](cli.html) for the other commands.

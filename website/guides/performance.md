@@ -66,15 +66,14 @@ Write a longer formula as one expression. Ebo runs `a * b + c` in a single pass,
 
 ## Ask a database for less
 
-`load` reads a whole file each time a program starts. For a larger graph, commit it once and ask for the part you need. These commands assume your data is in `facts.ebo` and a SPARQL question is in `question.rq`.
+`load` reads a whole file each time a program starts. For a larger graph, commit it once and ask for the part you need. These commands assume your data is in `facts.ebo`.
 
 ```sh
 target/debug/ebo db commit facts.db 0 facts.ebo
 target/debug/ebo db find facts.db s '<urn:p:s7>'
-target/debug/ebo db sparql query facts.db 1 question.rq
 ```
 
-`db find` reads an index and returns the triples about one subject. `db sparql query` runs a whole SPARQL question on the stored data. Use `match` when you want to ask [why](review.html). To give an Ebo function only the matching rows, use [an indexed decision](execution.html#indexed-decisions).
+`db find` reads an index and returns the triples about one subject. Use `match` when you want to ask [why](review.html). To give an Ebo function only the matching rows, use [an indexed decision](execution.html#indexed-decisions).
 
 ## What we measured
 
@@ -88,7 +87,6 @@ One Linux machine with 4 Intel Xeon cores at 2.3 GHz, 15 GB of memory and no GPU
 | Read 100,000 triples and export N-Quads | 0.27 s | 66 MB |
 | Read them and match 50 papers | 0.3 s | 66 MB |
 | Read them and match all 50,000 papers | 0.3 s | 66 MB |
-| The same 50,000 rows with SPARQL from a database | 0.6 s | 66 MB |
 | Commit 100,000 triples to a new database | 1.3 s | 117 MB |
 | Replace one triple in that database | under 0.01 s | under 30 MB |
 | Build a million pairs from 1,000 readers and 1,000 books | 0.5 s | 95 MB |

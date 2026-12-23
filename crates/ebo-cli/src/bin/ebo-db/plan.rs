@@ -456,7 +456,7 @@ impl Planner {
                     .with("aggregates", list(made))
             }
             G::Service { .. } => return Err("SERVICE is not supported".into()),
-            #[allow(unreachable_patterns)] // LATERAL, when oxigraph enables it
+            #[allow(unreachable_patterns)] // LATERAL, from the sep-0006 feature of spargebra
             _ => return Err("LATERAL is not supported".into()),
         };
         Ok(node)

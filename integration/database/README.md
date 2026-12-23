@@ -2,7 +2,6 @@
 
 `ebo-db` is a SPARQL server whose store and query engine are the Ebo files in
 this directory. Use it to see what Ebo can do as a database on your own data.
-It is separate from `ebo db sparql`, which hands queries to Oxigraph.
 
 ## Run it
 

@@ -90,12 +90,12 @@ An Ebo program asks for a read or proposes a change. The host decides what is
 allowed, and can record and replay it.
 
 - **Pause and resume.** [Answer typed questions from a program](docs/sessions.md) and replay the session, or [keep a longer process in a journal](website/guides/execution.md#resume-a-loan-review).
-- **Store graphs.** [Commit, patch and restore revisions](website/guides/execution.md#versioned-rdf-database), [query them with SPARQL](website/guides/execution.md#query-a-pinned-rdf-snapshot) and [let an Ebo function propose the next change](website/guides/execution.md#commit-an-ebo-decision-against-an-rdf-revision).
+- **Store graphs.** [Commit, patch and restore revisions](website/guides/execution.md#versioned-rdf-database) and [let an Ebo function propose the next change](website/guides/execution.md#commit-an-ebo-decision-against-an-rdf-revision).
 - **Keep every claim.** A [claims database written in Ebo](integration/polyview/README.md), storage included, settles conflicting sources, explains its answers and undoes changes.
 - **Serve SPARQL from Ebo.** An [RDF database whose engine is written in Ebo](integration/database/README.md) imports your files and answers over HTTP.
 - **Look back.** [Evaluate past revisions in parallel](website/guides/execution.md#watch-a-bounded-rdf-history-in-parallel) and [reuse compiled code across them](website/guides/execution.md#reuse-bytecode-across-snapshots).
 - **Serve.** Run an [HTTP server written in Ebo](docs/http-server.md) or a [local warehouse application](website/guides/execution.md#serve-a-local-inventory-application).
-- **Reach outside.** [Query DBpedia](https://lyxsus.github.io/ebo/dbpedia.html) ([offline files](integration/dbpedia/README.md)), [read files and pages through grants](website/guides/execution.md#read-a-catalog-through-typed-providers) and [replay a feed offline](website/guides/execution.md#replay-a-feed-without-credentials).
+- **Reach outside.** [Query DBpedia](https://lyxsus.github.io/ebo/dbpedia.html), [read files and pages through grants](website/guides/execution.md#read-a-catalog-through-typed-providers) and [replay a feed offline](website/guides/execution.md#replay-a-feed-without-credentials).
 - **Show and update.** [Inspect views and approve actions](docs/interactive.md), [keep keyed results current](website/guides/live.md#maintain-keyed-computations), [store local state](website/guides/live.md#local-transactional-inventory) and [stream ordered records](website/guides/execution.md#ordered-streams-and-explicit-replies).
 
 ## Choosing how work runs

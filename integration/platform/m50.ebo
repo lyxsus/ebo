@@ -1,2 +1,0 @@
-...std::prelude.
-pub query() = "SELECT ?reader ?title WHERE { ?reader <urn:library:borrows> ?book . ?book <urn:library:title> ?title . VALUES ?copy { 1 2 } }".

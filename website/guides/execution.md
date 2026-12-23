@@ -125,33 +125,6 @@ Patch takes a checked base, a deletion dataset and an insertion dataset. Use `-`
 
 Patched revisions keep the two deltas. Historical lookup and show reconstruct from the preceding full snapshot, preserving empty named graphs. Restore commits a new full snapshot and retains all previous revisions.
 
-## Query a pinned RDF snapshot
-
-For an example with public data, [query DBpedia about Berlin](dbpedia.html), import the result and query the saved graph locally.
-
-Use the library from the database example. The Ebo function returns SPARQL text. A `VALUES` clause deliberately produces two rows for one borrower. The engine keeps both.
-
-```sh
-ebo db sparql query library.db 1 integration/platform/m50.ebo
-ebo db sparql serve library.db 1 8080
-```
-
-In another terminal run `ebo db sparql client http://127.0.0.1:8080/sparql integration/platform/m50.ebo`. The client uses SPARQL JSON for SELECT and ASK. The loopback server accepts GET query parameters and raw SPARQL POST, returning N-Triples for graph queries. It loads the chosen snapshot once and rejects updates. Use a trusted local environment. Query costs and response sizes can be large.
-
-Local `query` accepts a plain query file or an Ebo `query()` entry. Append an exact endpoint URL for each permitted SERVICE target. The server has no such grants. Federated requests can share query terms with the named endpoints. Oxigraph translates queries over an in-memory copy of the selected revision. Keep RDF term identity and result multiplicity separate when consuming rows.
-
-### Translate patterns and commit SPARQL updates
-
-```sh
-ebo db sparql translate integration/platform/loans.ebo
-ebo db sparql update library.db 3 integration/platform/transfer.ru
-ebo db sparql query library.db 4 integration/platform/loans.ebo
-```
-
-These commands follow the restore example. Positive untyped patterns, joins, projections and unions use SELECT DISTINCT at each boundary. Raw SELECT retains bags. The client also accepts N-Triples graph results. `ebo db sparql import DB BASE FILE.ttl` replaces a snapshot using the RDF format indicated by its extension. Imports and updates materialize Oxigraph terms, which can normalize typed literals. Keep the original source revision for lexical evidence.
-
-For trusted local writers append `--updates TOKEN_FILE` to serve. Supply a private random token of at least 32 characters. POST `application/sparql-update` with a matching Bearer token and `If-Match: "1"` for revision one. The server validates the candidate dataset and commits against the pinned base before switching snapshots. Failed and stale requests leave the previous view in place. Reads remain accessible to local clients.
-
 ## Read a catalog through typed providers
 
 The program requests a logical key. The host selects one provider and one exact target. A different request fails before access. The two headings in the local fixture are Transactions and Inference.
@@ -236,7 +209,7 @@ Store the synthesized transition graph as data and ask which edits return to the
 ```sh
 ebo learn synthesize integration/platform/m54.ebo cpu --rdf > controller.ebo
 ebo db commit controller.db 0 controller.ebo
-ebo db sparql query controller.db 1 integration/platform/controller.rq
+ebo db find controller.db o '<urn:ledger:empty>'
 ```
 
 Choose `metal` for Apple GPUs or `xla-cpu`, `cuda` or `tpu` for JAX execution. The device projects transition incidence onto the discovered classes. A randomized check covers every cell without repeating the product. Synthesis and graph evaluation run on CPU. Requested hardware must be available.
