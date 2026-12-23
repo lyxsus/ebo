@@ -1004,14 +1004,11 @@ fn hot_functions_run_as_machine_code() {
 }
 
 #[test]
-fn gpu_refuses_what_metal_cannot_compute_exactly() {
-    let args = ["device", "gpu", "examples/math/score.ebo", "score"];
-    assert!(run(&args, false).contains("no Float64"));
-    // Without a GPU the function still has to lower to a kernel.
-    #[cfg(not(target_os = "macos"))]
-    {
-        let args = ["device", "gpu", "examples/math/rank.ebo", "rank"];
-        assert!(run(&args, false).contains("Metal needs macOS"));
+fn gpu_refuses_what_a_shader_cannot_compute_exactly() {
+    for flags in [&[][..], &["--webgpu"]] {
+        let mut args = vec!["device", "gpu", "examples/math/score.ebo", "score"];
+        args.extend(flags);
+        assert!(run(&args, false).contains("no Float64"));
     }
 }
 

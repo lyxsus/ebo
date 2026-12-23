@@ -419,3 +419,222 @@ f(a: Float32, b: Float32, m: Int, n: Int, p: Bool): Float32 = {
     assert!(skipped > 0);
     assert!(same > 700, "{same} values, {flagged} flagged");
 }
+
+/// Every generated shader has to be valid WGSL, with a GPU or without one.
+#[test]
+fn generated_shaders_are_valid() {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+    let mut random = Random(11, true);
+    let mut checked = 0;
+    for round in 0..120 {
+        let linked = link(&random.program(round, Type::Float32));
+        let Ok(f) = native::lower(&linked, "f") else {
+            continue;
+        };
+        let shader = f.wgsl().unwrap();
+        let module = naga::front::wgsl::parse_str(&shader)
+            .unwrap_or_else(|e| panic!("{}\n{shader}", e.emit_to_string(&shader)));
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{e:?}\n{shader}"));
+        checked += 1;
+    }
+    assert!(checked > 80);
+}
+
+/// A kernel, or nothing on a machine without a WebGPU device.
+fn webgpu(f: &native::Function) -> Option<native::webgpu::Kernel> {
+    match native::webgpu::Kernel::new(f) {
+        Ok(kernel) => Some(kernel),
+        Err(e) if e.starts_with("no WebGPU device") => {
+            eprintln!("skipped: {e}");
+            None
+        }
+        Err(e) => panic!("{e}"),
+    }
+}
+
+/// The shader's own Float32 arithmetic against the processor's: the same bits
+/// on every row, and a flag only where a value leaves the normal range.
+#[test]
+fn webgpu_single_arithmetic_rounds_like_the_processor() {
+    type Operation = fn(f32, f32) -> f32;
+    let operations: [(&str, Operation); 4] = [
+        ("a + b", |a, b| a + b),
+        ("a - b", |a, b| a - b),
+        ("a * b", |a, b| a * b),
+        ("a / b", |a, b| a / b),
+    ];
+    let ordinary = |x: f32| x == 0.0 || x.is_normal();
+    let mut random = Random(23, true);
+    for (text, operation) in operations {
+        let linked = link(&format!(
+            "...std::prelude.\nf(a: Float32, b: Float32): Float32 = {text}."
+        ));
+        let Some(kernel) = webgpu(&native::lower(&linked, "f").unwrap()) else {
+            return;
+        };
+        let rows = (0..1 << 17)
+            .map(|i| {
+                let bits = random.next();
+                let a = f32::from_bits(bits as u32);
+                // Operands of nearby size reach cancellation and ties.
+                let b = match i % 4 {
+                    0 => f32::from_bits((bits >> 32) as u32),
+                    1 => f32::from_bits(bits as u32 ^ ((bits >> 40) as u32 & 0x80ff_ffff)),
+                    2 => -f32::from_bits((bits as u32).wrapping_add((bits >> 60) as u32)),
+                    _ => f32::from_bits(
+                        (bits as u32 & 0x807f_ffff) | (((bits >> 33) as u32 & 0x7f) + 64) << 23,
+                    ),
+                };
+                vec![Input::Float32(a), Input::Float32(b)]
+            })
+            .collect::<Vec<_>>();
+        let found = kernel.run(&rows).unwrap();
+        for (row, found) in rows.iter().zip(found.values) {
+            let [Input::Float32(a), Input::Float32(b)] = row[..] else {
+                unreachable!()
+            };
+            let y = operation(a, b);
+            // A zero from two numbers that should not give one is a loss.
+            let lost = y == 0.0
+                && match text {
+                    "a * b" => a != 0.0 && b != 0.0,
+                    "a / b" => a != 0.0,
+                    _ => false,
+                };
+            let answers = ordinary(a) && ordinary(b) && ordinary(y) && y.is_finite() && !lost;
+            match found {
+                Some(Input::Float32(x)) => assert!(
+                    answers && x.to_bits() == y.to_bits(),
+                    "{a:?}, {b:?}, {text}: {x:?} is not {y:?}"
+                ),
+                Some(other) => panic!("{other:?}"),
+                // A result that rounds up to the smallest normal number may
+                // also be left to the virtual machine.
+                None => assert!(
+                    !answers || y.abs() == f32::MIN_POSITIVE,
+                    "{a:?}, {b:?}, {text}: flagged, but {y:?}"
+                ),
+            }
+        }
+    }
+}
+
+/// The shader's two-word whole numbers against the processor's.
+#[test]
+fn webgpu_whole_arithmetic_agrees() {
+    type Operation = fn(i64, i64) -> Option<i64>;
+    let operations: [(&str, Operation); 6] = [
+        ("m + n", i64::checked_add),
+        ("m - n", i64::checked_sub),
+        ("m * n", i64::checked_mul),
+        ("max(m, n)", |a, b| Some(a.max(b))),
+        ("min(m, -n)", |a, b| Some(a.min(b.checked_neg()?))),
+        ("if(m < n, m ^ 3, n ^ 2)", |a, b| {
+            if a < b {
+                a.checked_pow(3)
+            } else {
+                b.checked_pow(2)
+            }
+        }),
+    ];
+    let mut random = Random(29, true);
+    for (text, operation) in operations {
+        let linked = link(&format!(
+            "...std::prelude.\nf(m: Int, n: Int): Int = {text}."
+        ));
+        let Some(kernel) = webgpu(&native::lower(&linked, "f").unwrap()) else {
+            return;
+        };
+        let rows = (0..1 << 15)
+            .map(|_| {
+                let mut number = || {
+                    let bits = random.next();
+                    // Every size, so that products land on both sides of 64 bits.
+                    (random.next() as i64) >> (bits % 64)
+                };
+                let (a, b) = (number(), number());
+                vec![Input::Int(a), Input::Int(b)]
+            })
+            .chain(
+                [i64::MIN, i64::MIN + 1, -1, 0, 1, 1 << 31, 1 << 32, i64::MAX]
+                    .into_iter()
+                    .flat_map(|a| {
+                        [i64::MIN, -(1 << 32), -2, -1, 0, 1, 2, 1 << 31, i64::MAX]
+                            .map(|b| vec![Input::Int(a), Input::Int(b)])
+                    }),
+            )
+            .collect::<Vec<_>>();
+        let found = kernel.run(&rows).unwrap();
+        for (row, found) in rows.iter().zip(found.values) {
+            let [Input::Int(a), Input::Int(b)] = row[..] else {
+                unreachable!()
+            };
+            assert_eq!(found, operation(a, b).map(Input::Int), "{a}, {b}, {text}");
+        }
+    }
+}
+
+/// Comparisons, conversions and whole programs against the virtual machine.
+#[test]
+fn webgpu_functions_agree() {
+    let inputs = [
+        Type::Float32,
+        Type::Float32,
+        Type::Int,
+        Type::Int,
+        Type::Bool,
+    ];
+    let mut random = Random(11, true);
+    let mut programs = (0..36)
+        .map(|round| random.program(round, Type::Float32))
+        .collect::<Vec<_>>();
+    for (result, body) in [
+        ("Float32", "Float32(m) + Float32(n)"),
+        ("Float32", "max(a, b) / min(a, 1)"),
+        ("Bool", "if(p, a < b, a == b) | (a >= b & signbit(a))"),
+        ("Bool", "(m <= n) == (a > b) | m != n"),
+        // A definition that fails must not cost a row that never reads it.
+        ("Float32", "{\n    broken = a / 0.\n    if(p, broken, b)\n}"),
+        (
+            "Int",
+            "if(p, 9223372036854775807, -9223372036854775808) + m",
+        ),
+    ] {
+        programs.push(format!(
+            "...std::prelude.\nf(a: Float32, b: Float32, m: Int, n: Int, p: Bool): {result} = {body}."
+        ));
+    }
+    let (mut same, mut flagged) = (0, 0);
+    for program in &programs {
+        let linked = link(program);
+        let Ok(f) = native::lower(&linked, "f") else {
+            continue;
+        };
+        let Some(kernel) = webgpu(&f) else {
+            return;
+        };
+        let rows = (0..48)
+            .map(|_| inputs.map(|t| random.input(t)).to_vec())
+            .collect::<Vec<_>>();
+        let found = kernel.run(&rows).unwrap();
+        let mut vm = Prepared::new(&linked);
+        for (row, found) in rows.iter().zip(found.values) {
+            if program.contains("broken") && row[4] == Input::Bool(false) {
+                // A subnormal input flags its row whether it is read or not.
+                let subnormal = |x| matches!(x, Input::Float32(x) if x.is_subnormal());
+                assert!(found.is_some() || subnormal(row[0]) || subnormal(row[1]));
+            }
+            let Some(x) = found else {
+                flagged += 1;
+                continue;
+            };
+            let expected = native::reference(&mut vm, "f", row);
+            assert_eq!(Ok(x.to_string()), expected, "{row:?} in\n{program}");
+            same += 1;
+        }
+    }
+    println!("{same} values, {flagged} flagged");
+    assert!(same > 1200, "{same} values, {flagged} flagged");
+}

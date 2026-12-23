@@ -1,7 +1,6 @@
-//! Run a compiled function over many rows in one Metal kernel launch.
-#[cfg(target_os = "macos")]
-use super::Type;
-use super::{Function, Input};
+//! Run a compiled function over many rows in one Metal kernel launch. The
+//! answers of a launch also describe those of WebGPU.
+use super::{Function, Input, Type};
 
 /// The answers of one launch. `None` marks a row for the virtual machine.
 pub struct Answers {
@@ -27,8 +26,7 @@ impl Kernel {
 }
 
 /// One row is one word per parameter.
-#[cfg(target_os = "macos")]
-fn word(input: Input) -> u64 {
+pub(super) fn word(input: Input) -> u64 {
     match input {
         Input::Float32(x) => x.to_bits().into(),
         Input::Float64(x) => x.to_bits(),
@@ -37,9 +35,19 @@ fn word(input: Input) -> u64 {
     }
 }
 
+/// The value of a kernel's answer word.
+pub(super) fn answer(ty: Type, word: u64) -> Input {
+    match ty {
+        Type::Float32 => Input::Float32(f32::from_bits(word as u32)),
+        Type::Float64 => Input::Float64(f64::from_bits(word)),
+        Type::Int => Input::Int(word as i64),
+        Type::Bool => Input::Bool(word != 0),
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod metal {
-    use super::{Answers, Function, Input, Type, word};
+    use super::{Answers, Function, Input, Type, answer, word};
     use objc2::{
         rc::{Retained, autoreleasepool},
         runtime::ProtocolObject,
@@ -193,14 +201,7 @@ mod metal {
                 let values = output
                     .iter()
                     .zip(flags)
-                    .map(|(&word, &flag)| {
-                        (flag == 0).then(|| match self.result {
-                            Type::Float32 => Input::Float32(f32::from_bits(word as u32)),
-                            Type::Float64 => Input::Float64(f64::from_bits(word)),
-                            Type::Int => Input::Int(word as i64),
-                            Type::Bool => Input::Bool(word != 0),
-                        })
-                    })
+                    .map(|(&word, &flag)| (flag == 0).then(|| answer(self.result, word)))
                     .collect();
                 Ok(Answers { values, device })
             })

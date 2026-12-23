@@ -7,6 +7,7 @@ use ebo_runtime::program::{
     native::{
         self, Function, Input, Type, gpu,
         jit::{Compiled, Outcome},
+        webgpu,
     },
     vm::Prepared,
 };
@@ -281,9 +282,39 @@ pub fn jit(args: Vec<String>) -> Result<bool> {
     Ok(good)
 }
 
-/// Answer all rows of standard input with one Metal launch. Rows that the
-/// kernel flags, such as failures, are computed by the virtual machine.
-pub fn gpu(args: Vec<String>) -> Result<bool> {
+/// Metal or WebGPU.
+enum Gpu {
+    Metal(gpu::Kernel),
+    WebGpu(webgpu::Kernel),
+}
+impl Gpu {
+    fn new(f: &Function, portable: bool) -> Result<Self> {
+        Ok(if portable || !cfg!(target_os = "macos") {
+            Self::WebGpu(webgpu::Kernel::new(f)?)
+        } else {
+            Self::Metal(gpu::Kernel::new(f)?)
+        })
+    }
+    fn run(&self, rows: &[Vec<Input>]) -> Result<gpu::Answers> {
+        Ok(match self {
+            Self::Metal(k) => k.run(rows)?,
+            Self::WebGpu(k) => k.run(rows)?,
+        })
+    }
+    fn launches(&self, rows: usize) -> usize {
+        match self {
+            Self::Metal(_) => usize::from(rows > 0),
+            Self::WebGpu(k) => k.launches(rows),
+        }
+    }
+}
+
+/// Answer all rows of standard input on a GPU: with Metal on macOS and WebGPU
+/// elsewhere, or WebGPU anywhere with `--webgpu`. Rows that the kernel flags,
+/// such as failures, are computed by the virtual machine.
+pub fn gpu(mut args: Vec<String>) -> Result<bool> {
+    let portable = args.iter().any(|a| a == "--webgpu");
+    args.retain(|a| a != "--webgpu");
     let (file, name, check) = match args.as_slice() {
         [file, name] => (file, name, false),
         [file, name, flag] if flag == "--check" => (file, name, true),
@@ -291,7 +322,7 @@ pub fn gpu(args: Vec<String>) -> Result<bool> {
     };
     let program = crate::app::link(file)?;
     let f = native::lower(&program, name).map_err(|e| e.to_string())?;
-    let kernel = gpu::Kernel::new(&f)?;
+    let kernel = Gpu::new(&f, portable)?;
     let mut vm = Prepared::new(&program);
     if check {
         let rows = (0..64)
@@ -313,7 +344,7 @@ pub fn gpu(args: Vec<String>) -> Result<bool> {
         let compared = compare(&program, name, &rows, &answers)?;
         println!(
             "{}",
-            serde_json::json!({"function":f.name,"device":found.device,"launches":1,"flaggedForVm":flagged,"compared":compared})
+            serde_json::json!({"function":f.name,"device":found.device,"launches":kernel.launches(rows.len()),"flaggedForVm":flagged,"compared":compared})
         );
         return Ok(true);
     }
@@ -353,7 +384,7 @@ pub fn gpu(args: Vec<String>) -> Result<bool> {
     out.flush().map_err(|e| e.to_string())?;
     eprintln!(
         "{}",
-        serde_json::json!({"function":f.name,"device":found.device,"launches":u8::from(!rows.is_empty()),"gpuRows":fast,"vmRows":slow})
+        serde_json::json!({"function":f.name,"device":found.device,"launches":kernel.launches(rows.len()),"gpuRows":fast,"vmRows":slow})
     );
     Ok(good)
 }

@@ -5,7 +5,7 @@
 //!
 //! Metal guarantees correctly rounded `+ - * /` but may flush subnormal values
 //! to zero, so a row with a subnormal input or result is flagged too.
-use super::{Function, Ir, Op, Routine, Type, Unary};
+use super::{Function, Ir, Op, Refusal, Routine, Type, Unary};
 use std::fmt::Write;
 
 const PRELUDE: &str = include_str!("prelude.metal");
@@ -19,45 +19,16 @@ fn name(ty: Type) -> &'static str {
     }
 }
 
-/// Why Metal cannot run this function with the virtual machine's results.
-fn refusal(f: &Function) -> Option<&'static str> {
-    fn visit(code: &Ir) -> Option<&'static str> {
-        match code {
-            Ir::Float(Type::Float64, _) => Some("Apple GPUs have no Float64. Use Float32"),
-            Ir::Int(n) if i64::try_from(*n).is_err() => Some("a constant needs more than 64 bits"),
-            Ir::Float(..) | Ir::Int(_) | Ir::Bool(_) | Ir::Param(_) => None,
-            Ir::Local(_) | Ir::Global(_) => None,
-            Ir::Call(_, args) => args.iter().find_map(visit),
-            Ir::If(parts) => parts.iter().find_map(visit),
-            Ir::Unary(Unary::Exp(_) | Unary::Log(_), ..) => Some(
-                "Metal's exp and log are only approximate, so their results would differ from the virtual machine",
-            ),
-            Ir::Unary(_, x, _) => visit(x),
-            Ir::Binary(Op::Pow, Type::Float32 | Type::Float64, ..) => {
-                Some("a floating power. Write the multiplications")
-            }
-            Ir::Binary(_, Type::Float64, ..) => Some("Apple GPUs have no Float64. Use Float32"),
-            Ir::Binary(_, _, operands, _) => operands.iter().find_map(visit),
-        }
-    }
-    let types = f.routines.iter().chain(&f.globals).flat_map(|r| {
-        r.parameters
-            .iter()
-            .chain([&r.result])
-            .chain(r.locals.iter().map(|(t, _)| t))
-    });
-    if types.clone().any(|t| *t == Type::Float64) {
-        return Some("Apple GPUs have no Float64. Use Float32");
-    }
-    f.routines
-        .iter()
-        .chain(&f.globals)
-        .flat_map(|r| r.locals.iter().map(|(_, c)| c).chain([&r.body]))
-        .find_map(visit)
-}
-
 pub(super) fn emit(f: &Function) -> Result<String, String> {
-    if let Some(reason) = refusal(f) {
+    if let Some(reason) = f.gpu_refusal() {
+        let reason = match reason {
+            Refusal::Float64 => "Apple GPUs have no Float64. Use Float32",
+            Refusal::WideConstant => "a constant needs more than 64 bits",
+            Refusal::Transcendental => {
+                "Metal's exp and log are only approximate, so their results would differ from the virtual machine"
+            }
+            Refusal::Power => "a floating power. Write the multiplications",
+        };
         return Err(format!("cannot run {} on Metal: {reason}", f.name));
     }
     let mut out = String::from(PRELUDE);

@@ -386,16 +386,19 @@ The report counts functions that compile as written and functions that would com
 
 ### Run many rows in one GPU kernel
 
-On a Mac, one Metal kernel can compute a `Float32` function for many rows at once.
+One GPU kernel can compute a `Float32` function for many rows at once. It uses Metal on macOS and WebGPU on Linux and Windows. `--webgpu` uses WebGPU on a Mac too.
 
 ```sh
 printf '0.8 3 1 true\n0.2 40 0 false\n' | ebo device gpu examples/math/rank.ebo rank
 ebo device gpu examples/math/rank.ebo rank --check
+ebo device gpu examples/math/rank.ebo rank --check --webgpu
 ```
 
-All rows of the input share one dispatch, up to 4194304 rows. Apple GPUs have no `Float64`, so a function that uses it is refused. `exp`, `log` and floating powers are refused too, because Metal only approximates them.
+With Metal all rows of the input share one dispatch, up to 4194304 rows. WebGPU splits them into launches of at most 1048576 rows, and the report counts the launches. Neither shader language has `Float64` on every GPU, so a function that uses it is refused. `exp`, `log` and floating powers are refused too, because both only approximate them.
 
-The kernel marks each row it cannot answer exactly: a whole number beyond 64 bits, a result that is infinite, not a number or below the smallest normal `Float32`, or a failure. The virtual machine computes the marked rows, and the report on standard error counts both kinds. `--check` compares 32768 fixed rows with the virtual machine in one launch. Sums, products and quotients still rely on the GPU rounding them as IEEE arithmetic requires, so run `--check` on the Mac you will use.
+The kernel marks each row it cannot answer exactly: a whole number beyond 64 bits, a result that is infinite, not a number or below the smallest normal `Float32`, or a failure. The virtual machine computes the marked rows, and the report on standard error counts both kinds. `--check` compares 32768 fixed rows with the virtual machine in one launch. Metal's sums, products and quotients still rely on the GPU rounding them as IEEE arithmetic requires, so run `--check` on the Mac you will use.
+
+WebGPU names no rounding mode, lets a driver reorder operations and allows inexact division. So its shader does not use the GPU's floating numbers at all. It keeps each `Float32` as bits and computes with whole numbers, rounding to nearest as the virtual machine does. That costs more instructions for each operation than Metal does.
 
 ### Ship a program as one file
 

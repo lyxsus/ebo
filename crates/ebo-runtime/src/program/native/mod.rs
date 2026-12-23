@@ -10,6 +10,9 @@ pub mod gpu;
 pub mod jit;
 mod msl;
 mod rust;
+#[cfg(not(target_family = "wasm"))]
+pub mod webgpu;
+mod wgsl;
 
 use super::{Value, expr::infix, tensor::cast, vm::Prepared};
 use crate::{
@@ -188,6 +191,51 @@ impl Function {
     pub fn metal(&self) -> std::result::Result<String, String> {
         msl::emit(self)
     }
+    /// A WebGPU shader over many rows, or why WebGPU cannot run the function.
+    pub fn wgsl(&self) -> std::result::Result<String, String> {
+        wgsl::emit(self)
+    }
+
+    /// What no GPU shader can compute with the virtual machine's results.
+    fn gpu_refusal(&self) -> Option<Refusal> {
+        fn visit(code: &Ir) -> Option<Refusal> {
+            match code {
+                Ir::Float(Type::Float64, _) => Some(Refusal::Float64),
+                Ir::Int(n) if i64::try_from(*n).is_err() => Some(Refusal::WideConstant),
+                Ir::Float(..) | Ir::Int(_) | Ir::Bool(_) | Ir::Param(_) => None,
+                Ir::Local(_) | Ir::Global(_) => None,
+                Ir::Call(_, args) => args.iter().find_map(visit),
+                Ir::If(parts) => parts.iter().find_map(visit),
+                Ir::Unary(Unary::Exp(_) | Unary::Log(_), ..) => Some(Refusal::Transcendental),
+                Ir::Unary(_, x, _) => visit(x),
+                Ir::Binary(Op::Pow, Type::Float32 | Type::Float64, ..) => Some(Refusal::Power),
+                Ir::Binary(_, Type::Float64, ..) => Some(Refusal::Float64),
+                Ir::Binary(_, _, operands, _) => operands.iter().find_map(visit),
+            }
+        }
+        let routines = || self.routines.iter().chain(&self.globals);
+        let mut types = routines().flat_map(|r| {
+            r.parameters
+                .iter()
+                .chain([&r.result])
+                .chain(r.locals.iter().map(|(t, _)| t))
+        });
+        if types.any(|t| *t == Type::Float64) {
+            return Some(Refusal::Float64);
+        }
+        routines()
+            .flat_map(|r| r.locals.iter().map(|(_, c)| c).chain([&r.body]))
+            .find_map(visit)
+    }
+}
+
+/// Why a function has no GPU shader.
+#[derive(Clone, Copy)]
+enum Refusal {
+    Float64,
+    WideConstant,
+    Transcendental,
+    Power,
 }
 
 /// The machine type written for each parameter of a function of the entry

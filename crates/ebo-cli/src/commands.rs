@@ -644,8 +644,8 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "device gpu",
-        "FILE FUNCTION [--check]",
-        "Answer all rows from standard input with one Metal kernel",
+        "FILE FUNCTION [--check] [--webgpu]",
+        "Answer all rows from standard input on a GPU, with Metal or WebGPU",
     ),
     cmd(
         "device coverage",
