@@ -78,6 +78,8 @@ use std::{
 /// A source is read relative to the module which declared the load.
 pub type Reader<'a> = dyn FnMut(&str, &str) -> std::result::Result<Source, String> + 'a;
 pub type Instance = usize;
+/// Elements one list expression may produce.
+const LIST_LIMIT: usize = 1 << 24;
 
 #[derive(Clone)]
 pub struct Candidate {
@@ -438,6 +440,8 @@ pub struct Engine<'p> {
     evidence: Evidence,
     next_check: usize,
     depth: usize,
+    // Steps one loop may take before it stops with an error.
+    loop_limit: usize,
     differentiating: bool,
     tape: Option<ad::Tape>,
     ad_depth: usize,
@@ -487,6 +491,7 @@ impl<'p> Engine<'p> {
             evidence: Evidence::default(),
             next_check: 0,
             depth: 0,
+            loop_limit: usize::MAX,
             differentiating: false,
             tape: None,
             ad_depth: 0,
@@ -501,6 +506,13 @@ impl<'p> Engine<'p> {
             suspended: 0,
             demand: Demand::Value,
         }
+    }
+
+    /// Stop any single loop after a number of steps. An editor evaluates
+    /// unfinished programs, where nobody is there to interrupt one.
+    pub fn limit_loops(mut self, steps: usize) -> Self {
+        self.loop_limit = steps;
+        self
     }
 
     /// One evaluation of a graph expression allocates one scope. References

@@ -115,7 +115,7 @@ fn bad_shapes_and_invalid_values_refuse() {
         ("rope(Float32[[1]],100,0)", "even"),
         ("layerNorm(Float32[1],Float32[1],Float32[1],0)", "epsilon"),
         (r#"softmax(tensor("Float32",[]))"#, "nonempty"),
-        ("iterate(0,4097,bad)", "4096"),
+        ("iterate(0,3,1)", "binary function"),
         ("chunk(Float32[1,2],3)", "divisible"),
     ] {
         let p = put(

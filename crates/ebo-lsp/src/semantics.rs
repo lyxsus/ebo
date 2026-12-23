@@ -327,7 +327,10 @@ impl Session {
                 .ok_or_else(|| format!("open {location} to inspect graph evidence"))?;
             Ok(Source::new(uri.as_str(), doc.analysis(&uri).source()))
         };
-        match Engine::new(&program, &mut reader).run(None) {
+        match Engine::new(&program, &mut reader)
+            .limit_loops(100_000)
+            .run(None)
+        {
             // Host grants are intentionally absent in this process. A
             // missing scorer is an execution requirement, not a type error.
             Err(problem)

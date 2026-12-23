@@ -415,7 +415,7 @@ impl Engine<'_> {
             return Err(self.error(env, node, "P001", "too many generators"));
         }
         let mut out = vec![];
-        let mut budget = 65536;
+        let mut budget = super::LIST_LIMIT;
         self.generate(env, &body, &clauses, &mut out, &mut budget)?;
         Ok(Value::List(out.into()))
     }

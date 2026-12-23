@@ -411,7 +411,7 @@ impl Engine<'_> {
             && self.suspended == 0
             && (b.annotation().is_none() || common.is_some())
         {
-            let mut remaining = 100_000;
+            let mut remaining = self.loop_limit;
             loop {
                 let body = b.body().unwrap();
                 let Some(parts) = self.arms(&frame, &body) else {
@@ -729,22 +729,22 @@ impl Engine<'_> {
                 super::binary::concat(parts).map_err(|e| self.error(env, node, "B001", e))
             }
             ("concat", parts) if matches!(parts.first(), Some(Value::List(_))) => {
-                let mut joined = Vec::new();
+                let mut lists = Vec::with_capacity(parts.len());
                 for part in parts {
                     let Value::List(values) = part else {
                         return Err(self.error(env, node, "M007", "expected only lists"));
                     };
-                    if joined.len() + values.len() > 65536 {
-                        return Err(self.error(
-                            env,
-                            node,
-                            "M007",
-                            "list concatenation exceeds 65536 elements",
-                        ));
-                    }
-                    joined.extend_from_slice(values);
+                    lists.push(values);
                 }
-                Ok(Value::List(joined.into()))
+                if lists.iter().map(|xs| xs.len()).sum::<usize>() > super::LIST_LIMIT {
+                    return Err(self.error(
+                        env,
+                        node,
+                        "M007",
+                        format!("list concatenation exceeds {} elements", super::LIST_LIMIT),
+                    ));
+                }
+                Ok(Value::List(lists[0].clone().followed_by(&lists[1..])))
             }
             ("concat", parts) if matches!(parts.first(), Some(Value::Shard(_))) => {
                 let mut joined = vec![];

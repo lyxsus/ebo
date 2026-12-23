@@ -32,7 +32,7 @@ called = sumTo(1000, 0).
 repeated = iterate(0, 1001, add).
 ```
 
-Both give **500500**. In `sumTo` the recursive call is the last thing that happens, so Ebo reuses the same frame, up to 100,000 times. A call with work left to do, such as `n + sumTo(n - 1)`, keeps every caller waiting. Ordinary recursion like that stops with `M008` after about 25 levels. [iterate](functions.html#fn-iterate) takes up to 4,096 steps.
+Both give **500500**. In `sumTo` the recursive call is the last thing that happens, so Ebo reuses the same frame for as many steps as it takes. A call with work left to do, such as `n + sumTo(n - 1)`, keeps every caller waiting. Ordinary recursion like that stops with `M008` after about 25 levels. [iterate](functions.html#fn-iterate) also takes any number of steps. Press Ctrl+C to stop a loop that never ends, or start it with [`ebo limit`](cli.html) to give it a deadline. The editor stops each loop after 100,000 steps.
 
 ## Compute on a whole array
 

@@ -107,3 +107,25 @@ fn malformed_limits_are_refused() {
         failure(limited(&args[2..], Some(bad)), "EBO_MEMORY_LIMIT");
     }
 }
+
+#[test]
+fn loops_and_lists_grow_past_their_old_limits() {
+    let dir = tempdir().unwrap();
+    let source = "
+        ...std::prelude.
+        push(xs, i) = concat(xs, [i]).
+        long = iterate([], 70000, push).
+        size = count(long).
+        last = long[69999].
+        halves = [concat(long, long)[n] for n in [69999, 70000]].
+        down(n, acc) = if(n == 0, acc, down(n - 1, acc + 1)).
+        jumps = down(150000, 0).
+    ";
+    let file = put(dir.path(), "grow.ebo", source);
+    let run = |name| report(dir.path(), &file, &["run", "--json", "--select", name]);
+    let values = ["size", "last", "halves", "jumps"].map(|n| run(n)["values"][n].clone());
+    assert_eq!(
+        serde_json::json!(values),
+        serde_json::json!([70000, 69999, [69999, 0], 150000])
+    );
+}

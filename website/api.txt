@@ -282,7 +282,7 @@ tableBytes(table) → Bytes | Read the packed record bytes. Keep the domain and 
 discoverGather(bank, actions) → Tensor | Compose a sequence of indexed selections into a single route. Repeating an index can discard information and is allowed. | binary/routes
 # Dense models | transformers
 arange(end) / arange(start, end, step) → List | Generate increasing nonnegative integer positions up to but excluding end. The step must be positive. | heads
-iterate(initial, steps, update) → value | Repeatedly call update with the previous value and a zero-based index. Zero steps returns initial. The limit is 4,096 steps. | transformers/greedy
+iterate(initial, steps, update) → value | Repeatedly call update with the previous value and a zero-based index. Zero steps returns initial. | transformers/greedy
 toFloat32(value) → Tensor | Convert a numerical list or tensor to a Float32 tensor. For one scalar, use capitalized Float32. | heads
 matmul(left, right) → Tensor | Multiply the last two axes as matrices and broadcast any leading axes. The dense form of @. | heads
 addmm(bias, input, weights) → Tensor | Add a broadcast bias to a matrix product. Dense layer weights here have input rows and output columns. | heads

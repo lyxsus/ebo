@@ -61,8 +61,7 @@ stream split by the completed step count. Split it again for named uses.
 Re-reading the same state gives the same draws. A restarted loop's local
 index begins at zero, so use `state::step` for absolute scheduling.
 `iterate(batches, initial, update)` with a list and optimizer supplies each
-item as the second argument in list order. Either form accepts at most
-4,096 steps per call. For derivatives through an update, express the
+item as the second argument in list order. For derivatives through an update, express the
 step as [arithmetic on tracked values](higher.md). Optimizer storage
 itself requires concrete values.
 

@@ -2,47 +2,124 @@
 //! copies one pointer. The first change to a shared one copies its elements.
 use super::{Instance, Value};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, RefCell, UnsafeCell},
     collections::BTreeMap,
     ops::{Deref, DerefMut},
     rc::Rc,
 };
 
 /// The elements of a list or tuple.
-#[derive(Clone, Default)]
-pub struct Items(Rc<Shared>);
-
-#[derive(Clone, Default)]
-struct Shared {
-    items: Vec<Value>,
-    // Known to hold no function or module. Unset again by any change.
-    plain: Cell<bool>,
+///
+/// Lists that grew out of one another share a buffer, and each sees its own
+/// length of it. Appending to the longest fills spare room that no other list
+/// can see, so building a list one element at a time takes linear time while
+/// every earlier version stays as it was.
+#[derive(Clone)]
+pub struct Items {
+    buffer: Rc<Buffer>,
+    len: usize,
 }
 
+struct Buffer {
+    // Invariant: elements below the vector's length are never written or
+    // moved while the buffer is shared. `append` only adds past the end, and
+    // only within the capacity.
+    items: UnsafeCell<Vec<Value>>,
+    // How many leading elements are known to hold no function or module.
+    plain: Cell<usize>,
+}
+
+impl Items {
+    fn append(&mut self, more: impl ExactSizeIterator<Item = Value>) {
+        // Collect first: an iterator could itself read or extend this buffer.
+        let more: Vec<_> = more.collect();
+        let items = self.buffer.items.get();
+        // SAFETY: a single thread owns the buffer (Rc), and no reference to
+        // the vector itself outlives a method. The writes go to spare
+        // capacity, which no slice handed out by `deref` covers.
+        unsafe {
+            let used = (*items).len();
+            if used == self.len && (*items).capacity() - used >= more.len() {
+                let end = (*items).as_mut_ptr().add(used);
+                let n = more.len();
+                for (i, v) in more.into_iter().enumerate() {
+                    end.add(i).write(v);
+                }
+                (*items).set_len(used + n);
+                self.len += n;
+                return;
+            }
+        }
+        let plain = self.buffer.plain.get().min(self.len);
+        let mut grown = Vec::with_capacity((self.len + more.len()).max(2 * self.len));
+        grown.extend_from_slice(self);
+        grown.extend(more);
+        *self = grown.into();
+        self.buffer.plain.set(plain);
+    }
+
+    pub fn as_slice(&self) -> &[Value] {
+        self
+    }
+
+    /// This list followed by the others.
+    pub(super) fn followed_by(mut self, rest: &[&Items]) -> Self {
+        for part in rest {
+            if self.is_empty() {
+                self = (*part).clone();
+            } else if !part.is_empty() {
+                self.append(part.iter().cloned());
+            }
+        }
+        self
+    }
+}
+impl Default for Items {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
 impl Deref for Items {
-    type Target = Vec<Value>;
-    fn deref(&self) -> &Vec<Value> {
-        &self.0.items
+    type Target = [Value];
+    fn deref(&self) -> &[Value] {
+        // SAFETY: the first `len` elements exist and stay in place for as
+        // long as `self` keeps the buffer. See the invariant above.
+        unsafe { std::slice::from_raw_parts((*self.buffer.items.get()).as_ptr(), self.len) }
     }
 }
 impl DerefMut for Items {
-    fn deref_mut(&mut self) -> &mut Vec<Value> {
-        let shared = Rc::make_mut(&mut self.0);
-        shared.plain.set(false);
-        &mut shared.items
+    fn deref_mut(&mut self) -> &mut [Value] {
+        if Rc::get_mut(&mut self.buffer).is_none() {
+            *self = self.to_vec().into();
+        }
+        let len = self.len;
+        let buffer = Rc::get_mut(&mut self.buffer).unwrap();
+        buffer.plain.set(0);
+        &mut buffer.items.get_mut()[..len]
     }
 }
 impl From<Vec<Value>> for Items {
     fn from(items: Vec<Value>) -> Self {
-        Self(Rc::new(Shared {
-            items,
-            plain: Cell::new(false),
-        }))
+        Self {
+            len: items.len(),
+            buffer: Rc::new(Buffer {
+                items: UnsafeCell::new(items),
+                plain: Cell::new(0),
+            }),
+        }
     }
 }
 impl From<Items> for Vec<Value> {
     fn from(items: Items) -> Self {
-        Rc::unwrap_or_clone(items.0).items
+        let len = items.len;
+        match Rc::try_unwrap(items.buffer) {
+            Ok(buffer) => {
+                let mut all = buffer.items.into_inner();
+                all.truncate(len);
+                all
+            }
+            Err(buffer) => Items { buffer, len }.to_vec(),
+        }
     }
 }
 impl FromIterator<Value> for Items {
@@ -61,7 +138,7 @@ impl<'a> IntoIterator for &'a Items {
     type Item = &'a Value;
     type IntoIter = std::slice::Iter<'a, Value>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.items.iter()
+        self.iter()
     }
 }
 
@@ -286,7 +363,16 @@ impl Value {
             Self::Function(i, _) | Self::Module(i) | Self::ResourceRoot(i, _) => out.push(*i),
             Self::Partial(p) => p.frame.reach(out)?,
             Self::Lambda(l) => l.frame.reach(out)?,
-            Self::List(xs) | Self::Tuple(xs) => all(xs, &xs.0.plain, out)?,
+            Self::List(xs) | Self::Tuple(xs) => {
+                let plain = &xs.buffer.plain;
+                for (i, v) in xs.iter().enumerate().skip(plain.get()) {
+                    let before = out.len();
+                    v.reach(out)?;
+                    if out.len() == before && plain.get() == i {
+                        plain.set(i + 1);
+                    }
+                }
+            }
             Self::Record(r) => all(r.values(), &r.0.plain, out)?,
             Self::Map(m) => {
                 for (_, v) in m.values() {
@@ -332,5 +418,58 @@ impl Value {
             _ => return None,
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ints(xs: &Items) -> Vec<i64> {
+        let int = |v: &Value| match v {
+            Value::Integer(n) => *n,
+            _ => unreachable!(),
+        };
+        xs.iter().map(int).collect()
+    }
+    fn list(xs: impl IntoIterator<Item = i64>) -> Items {
+        xs.into_iter().map(Value::Integer).collect()
+    }
+
+    #[test]
+    fn versions_of_a_growing_list_stay_independent() {
+        let mut versions = vec![list([])];
+        for i in 0..200 {
+            let next = versions[i as usize].clone().followed_by(&[&list([i])]);
+            versions.push(next);
+        }
+        for (n, xs) in versions.iter().enumerate() {
+            assert_eq!(ints(xs), (0..n as i64).collect::<Vec<_>>());
+        }
+        // Two different continuations of one version cannot share its end.
+        let base = versions[150].clone();
+        let (a, b) = (
+            base.clone().followed_by(&[&list([-1, -2])]),
+            base.clone().followed_by(&[&list([-3])]),
+        );
+        assert_eq!(ints(&a)[149..], [149, -1, -2]);
+        assert_eq!(ints(&b)[149..], [149, -3]);
+        assert_eq!(ints(&versions[200])[150], 150);
+    }
+
+    #[test]
+    fn a_list_can_follow_itself_and_changes_stay_private() {
+        let xs = list(0..3);
+        let mut twice = xs.clone().followed_by(&[&xs, &xs]);
+        assert_eq!(ints(&twice), [0, 1, 2, 0, 1, 2, 0, 1, 2]);
+        let kept = twice.clone();
+        twice[0] = Value::Integer(9);
+        assert_eq!((ints(&kept)[0], ints(&twice)[0]), (0, 9));
+        // A shorter version drops what only a longer one could see.
+        let mut short = list(0..2);
+        drop(short.clone().followed_by(&[&list([5])]));
+        short[1] = Value::Integer(7);
+        assert_eq!(ints(&short), [0, 7]);
+        assert_eq!(Vec::from(short).len(), 2);
     }
 }
