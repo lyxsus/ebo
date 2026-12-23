@@ -1,6 +1,7 @@
+use ebo_runtime::lang::format;
 use ebo_syntax::{
     Entry::{self, *},
-    Kind, format, parse,
+    Kind, parse,
 };
 
 fn checked(source: &str, entry: Entry) -> String {
@@ -158,4 +159,14 @@ fn top_level_blocks_breathe_without_detaching_comments() {
         checked(&source.replace('\n', "\r\n"), Program),
         expected.replace('\n', "\r\n")
     );
+}
+
+#[test]
+fn shared_scope_cases_format_the_same_twice() {
+    for row in include_str!("../../../scope-cases.tsv").lines() {
+        let (mode, source) = row.split_once('\t').unwrap();
+        if mode != "no" {
+            checked(source, Program);
+        }
+    }
 }

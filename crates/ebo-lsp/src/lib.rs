@@ -188,7 +188,7 @@ impl Session {
             if !file.parse.diagnostics.is_empty() {
                 return Response::new_ok(req.id, Value::Null);
             }
-            let text = match ebo_syntax::format(&file.parse) {
+            let text = match ebo_runtime::lang::format(&file.parse) {
                 Ok(text) => text,
                 Err(d) => {
                     return Response::new_err(req.id, ErrorCode::InternalError as i32, d.message);

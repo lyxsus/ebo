@@ -403,7 +403,7 @@ fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool,
         "roundtrip" | "export" if ok => return data::execute(&path, analysis, target, check),
         "fmt" if ok => {
             let formatted =
-                ebo_syntax::format(parsed).map_err(|d| diagnostic(&path, analysis, &d))?;
+                ebo_runtime::lang::format(parsed).map_err(|d| diagnostic(&path, analysis, &d))?;
             if !check {
                 return write_stdout(&formatted);
             }

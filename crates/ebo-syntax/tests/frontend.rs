@@ -171,19 +171,10 @@ fn incomplete_definitions_do_not_reserve_a_name() {
     assert_eq!(usize::from(parsed.diagnostics[1].range.start()), 13);
 }
 #[test]
-fn shared_scope_cases_and_formatting() {
+fn shared_scope_cases() {
     for row in include_str!("../../../scope-cases.tsv").lines() {
         let (mode, source) = row.split_once('\t').unwrap();
         check(source, Program, mode != "no");
         check(source, Dataset, mode == "data");
-        if mode != "no" {
-            let output = ebo_syntax::format(&parse(source, Program))
-                .unwrap_or_else(|e| panic!("{source}: {e:?}"));
-            assert_eq!(
-                ebo_syntax::format(&parse(&output, Program)).unwrap(),
-                output,
-                "{source}"
-            );
-        }
     }
 }

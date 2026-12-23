@@ -18,6 +18,7 @@ pub mod incremental;
 mod inference;
 pub mod interactive;
 mod join;
+pub mod lang;
 pub mod logic;
 pub mod memory;
 pub mod neural;

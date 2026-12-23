@@ -61,7 +61,7 @@ fn find(text: &str, pattern: &str) -> Result<Value> {
     };
     let mut found = vec![];
     for captures in regex.captures_iter(text) {
-        if found.len() == 65536 {
+        if found.len() == 1 << 22 {
             return Err("too many matches".into());
         }
         let whole = captures.get(0).unwrap();

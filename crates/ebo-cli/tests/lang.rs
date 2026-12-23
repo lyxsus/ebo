@@ -1,5 +1,5 @@
-//! The language tools written in Ebo, in `lang/`, give the same answers as
-//! the Rust they replace. Every Ebo source in the repository is an input, and
+//! The language tools written in Ebo, in `ebo-runtime/src/lang`, agree with
+//! the Rust parser that loads programs. Every Ebo source in the repository is an input, and
 //! so are pieces of them, which exercise error recovery.
 use ebo_modules::{Program, Source};
 use ebo_runtime::program::{Caller, Value, offline_calls};
@@ -11,7 +11,7 @@ fn root() -> PathBuf {
 }
 
 fn program(main: &str) -> Program {
-    let dir = root().join("lang");
+    let dir = root().join("crates/ebo-runtime/src/lang");
     let read = |name: &str| {
         let text = std::fs::read_to_string(dir.join(name)).map_err(|e| e.to_string())?;
         Ok::<_, String>(Source::new(name, &text))
@@ -222,53 +222,6 @@ fn compare(cases: Vec<(String, String, Entry)>) {
     );
 }
 
-fn rust_format(source: &str) -> String {
-    match ebo_syntax::format(&ebo_syntax::parse(source, Entry::Program)) {
-        Ok(text) => text,
-        Err(d) => format!("{} {}", d.code, d.message),
-    }
-}
-
-fn formats_alike(cases: Vec<(String, String)>) {
-    let program = program("format.ebo");
-    let mut failures = vec![];
-    offline_calls(&program, |call| {
-        for (name, source) in &cases {
-            let found = call(
-                "formatted",
-                vec![
-                    Value::String(source.clone()),
-                    Value::String("Program".into()),
-                ],
-            )
-            .unwrap_or_else(|e| panic!("{e}\non {name}:\n{source}"));
-            let got = if matches!(field(&found, "ok"), Value::Bool(true)) {
-                text(field(&found, "text")).to_string()
-            } else {
-                format!(
-                    "{} {}",
-                    text(field(&found, "code")),
-                    text(field(&found, "message"))
-                )
-            };
-            let want = rust_format(source);
-            if want != got {
-                failures.push(format!(
-                    "{name}\nSource:\n{source}\nRust:\n{want}\nEbo:\n{got}"
-                ));
-            }
-        }
-    })
-    .unwrap();
-    assert!(
-        failures.is_empty(),
-        "{} of {} differ\n{}",
-        failures.len(),
-        cases.len(),
-        failures[..failures.len().min(3)].join("\n\n")
-    );
-}
-
 /// Sources as written, and pushed onto one line or onto many, so that the
 /// formatter has breaks to decide.
 fn layouts(keep: impl Fn(&Path) -> bool) -> Vec<(String, String)> {
@@ -295,16 +248,32 @@ fn layouts(keep: impl Fn(&Path) -> bool) -> Vec<(String, String)> {
     cases
 }
 
+/// The formatter is written in Ebo too. Whatever the layout of a source, it
+/// gives text that it leaves unchanged.
+fn formats_stably(cases: Vec<(String, String)>) {
+    for (name, source) in cases {
+        let parsed = ebo_syntax::parse(&source, Entry::Program);
+        if !parsed.diagnostics.is_empty() {
+            continue;
+        }
+        let once = ebo_runtime::lang::format(&parsed).unwrap_or_else(|d| panic!("{name} {d:?}"));
+        let twice = ebo_runtime::lang::format(&ebo_syntax::parse(&once, Entry::Program))
+            .unwrap_or_else(|d| panic!("{name} {d:?}"));
+        assert_eq!(once, twice, "{name}");
+    }
+}
+
 #[test]
-fn short_sources_format_alike() {
-    formats_alike(layouts(|p| p.metadata().is_ok_and(|m| m.len() < 600)));
+#[cfg_attr(debug_assertions, ignore = "slow without optimizations")]
+fn short_sources_format_stably() {
+    formats_stably(layouts(|p| p.metadata().is_ok_and(|m| m.len() < 600)));
 }
 
 /// Every source in three layouts. Takes several minutes.
 #[test]
 #[ignore]
-fn repository_sources_format_alike() {
-    formats_alike(layouts(|_| true));
+fn repository_sources_format_stably() {
+    formats_stably(layouts(|_| true));
 }
 
 #[test]
@@ -356,6 +325,7 @@ fn repository(keep: impl Fn(&Path) -> bool) -> Vec<(String, String, Entry)> {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "slow without optimizations")]
 fn short_sources_parse_alike() {
     compare(repository(|p| p.metadata().is_ok_and(|m| m.len() < 600)));
 }

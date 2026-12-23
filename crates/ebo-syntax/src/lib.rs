@@ -1,8 +1,6 @@
 //! Lossless Ebo source trees. Parsing performs no I/O or evaluation.
-mod format;
 mod lexer;
 mod parser;
-pub use format::format;
 pub use parser::parse;
 pub use rowan::{TextRange, TextSize};
 

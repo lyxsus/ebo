@@ -35,8 +35,6 @@ breaksIn(text) = count(findRegex(text, "\r\n|\r|\n")).
 
 quotedText(tokens, first, until) = join([tokens[i]::text for i in std::nn::arange(first, until, 1)], "").
 
-widthOf(text) = count(codepoints(text)).
-
 # ---- Items ----
 
 # One step for every token, spaces included. `spots` maps a position among all
@@ -78,6 +76,8 @@ token(s, spots, quotes, t, i) = {
     quoted = until >= 0.
     kind = if(quoted, "QuotedText", t::kind).
     text = if(quoted, quotedText(spots::tokens, i, until), t::text).
+    end = if(quoted, spots::tokens[until - 1]::end, t::end).
+    size = end - t::start.
     parent = if(kind == "Comment", "", lookup(spots::parents, i, "")).
     above = if(
         s::breaks > 0 & count(s::opens) > 0,
@@ -105,12 +105,21 @@ token(s, spots, quotes, t, i) = {
     (
         items: concat(
             s::items,
-            [(kind: kind, text: text, parent: parent, breaks: s::breaks, at: i)]
+            [
+                (
+                    kind: kind,
+                    text: text,
+                    size: size,
+                    parent: parent,
+                    breaks: s::breaks,
+                    at: i
+                )
+            ]
         ),
         expanded: if(broken, put(spread, here, true), spread),
         opens: opens,
         breaks: 0,
-        width: s::width + widthOf(text) + 1,
+        width: s::width + size + 1,
         crlf: s::crlf,
         skip: if(quoted, until, s::skip)
     )
@@ -161,7 +170,7 @@ wrapArms(state) = {
     gap(start, j) = if(j > start & !attaches(items[j], items[j - 1]), 1, 0).
     measure(start, end) = sum(
         [
-            widthOf(items[j]::text) + gap(start, j) for j in std::nn::arange(start, end, 1)
+            items[j]::size + gap(start, j) for j in std::nn::arange(start, end, 1)
         ]
     ).
     flat(start, end) = count(
