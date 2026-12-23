@@ -634,7 +634,7 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "device native",
-        "FILE DEST [FUNCTION]",
+        "FILE DEST [FUNCTION [--backend rustc|cranelift]]",
         "Compile a scalar file or one numeric function to a native program",
     ),
     cmd(

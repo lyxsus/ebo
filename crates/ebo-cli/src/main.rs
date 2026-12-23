@@ -105,8 +105,11 @@ fn budgets(args: &mut Vec<String>) -> Result<(), String> {
 fn run() -> Result<bool, String> {
     let mut args: Vec<_> = env::args().skip(1).collect();
     budgets(&mut args)?;
-    if let Some(program) = executable::embedded()? {
-        return executable::serve(&program, args);
+    if let Some(carried) = executable::embedded()? {
+        return match carried.function {
+            Some(name) => native::serve(&carried.program, &name, args),
+            None => executable::serve(&carried.program, args),
+        };
     }
     match commands::parse(args)? {
         Request::Help(text) => write_stdout(&text),

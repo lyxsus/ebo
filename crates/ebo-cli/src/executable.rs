@@ -24,6 +24,9 @@ use std::{
 /// Ends a packaged executable, after the bundle, its digest and its length.
 /// Only a signature can follow it.
 const MAGIC: &[u8; 8] = b"EBOAPP01";
+/// The same, for a file that runs one function. The payload is then the
+/// function's name, a line break and the bundle.
+const FUNCTION: &[u8; 8] = b"EBOFN001";
 const DIGEST: usize = 64;
 const TRAILER: usize = DIGEST + 8 + MAGIC.len();
 const LARGEST: u64 = 64 << 20;
@@ -36,22 +39,13 @@ pub(super) fn build(path: &str, out: &str) -> Result<bool> {
     let bundle = crate::bundle::collect(path)?;
     bundle.link()?;
     let payload = serde_json::to_vec(&bundle).map_err(err)?;
-    if payload.len() as u64 > LARGEST {
-        return Err("the program is larger than 64 MiB".into());
-    }
     let out = Path::new(out);
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
-    let mut file = tempfile::NamedTempFile::new_in(parent.unwrap_or(".".as_ref())).map_err(err)?;
-    let runtime = std::env::current_exe().map_err(err)?;
-    std::io::copy(&mut File::open(&runtime).map_err(err)?, &mut file).map_err(err)?;
-    let mut tail = payload.clone();
-    tail.extend_from_slice(content_id(&payload).as_bytes());
-    tail.extend_from_slice(&(payload.len() as u64).to_le_bytes());
-    tail.extend_from_slice(MAGIC);
-    let permissions = std::fs::metadata(&runtime).map_err(err)?.permissions();
-    file.as_file().set_permissions(permissions).map_err(err)?;
-    let file = file.into_temp_path();
-    attach(&file, &tail, out)?;
+    let dir = tempfile::tempdir_in(parent.unwrap_or(".".as_ref())).map_err(err)?;
+    let file = dir
+        .path()
+        .join(out.file_name().ok_or("the output needs a file name")?);
+    write(&payload, MAGIC, &file)?;
     // Start it once before publishing. A system can refuse a changed binary.
     let started = Command::new(std::path::absolute(&file).map_err(err)?)
         .stdout(Stdio::null())
@@ -60,7 +54,7 @@ pub(super) fn build(path: &str, out: &str) -> Result<bool> {
     if !started.success() {
         return Err(format!("the packaged executable does not start: {started}"));
     }
-    file.persist_noclobber(out).map_err(err)?;
+    std::fs::hard_link(&file, out).map_err(err)?;
     println!(
         "{}",
         serde_json::json!({"sources":bundle.units.len(),"sha256":content_id(&payload)})
@@ -68,8 +62,34 @@ pub(super) fn build(path: &str, out: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Write an executable at `file` that runs one function of a program. Return
+/// the program as the file carries it, which names sources as a bundle does.
+pub(super) fn function(path: &str, name: &str, file: &Path) -> Result<Program> {
+    let bundle = crate::bundle::collect(path)?;
+    let program = bundle.link()?;
+    let mut payload = format!("{name}\n").into_bytes();
+    serde_json::to_writer(&mut payload, &bundle).map_err(err)?;
+    write(&payload, FUNCTION, file)?;
+    Ok(program)
+}
+
+/// Copy this executable to `file` and add the payload to the copy.
+fn write(payload: &[u8], magic: &[u8; 8], file: &Path) -> Result<()> {
+    if payload.len() as u64 > LARGEST {
+        return Err("the program is larger than 64 MiB".into());
+    }
+    let runtime = std::env::current_exe().map_err(err)?;
+    // This also copies the permissions.
+    std::fs::copy(&runtime, file).map_err(err)?;
+    let mut tail = payload.to_vec();
+    tail.extend_from_slice(content_id(payload).as_bytes());
+    tail.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    tail.extend_from_slice(magic);
+    attach(file, &tail)
+}
+
 /// Add the program to the copy of the runtime at `file`.
-fn attach(file: &Path, tail: &[u8], out: &Path) -> Result<()> {
+fn attach(file: &Path, tail: &[u8]) -> Result<()> {
     let mut magic = [0; 4];
     File::open(file)
         .and_then(|mut f| f.read_exact(&mut magic))
@@ -85,7 +105,7 @@ fn attach(file: &Path, tail: &[u8], out: &Path) -> Result<()> {
     let mut image = std::fs::read(file).map_err(err)?;
     macho::append(&mut image, tail)?;
     std::fs::write(file, image).map_err(err)?;
-    let name = out.file_name().ok_or("the output needs a file name")?;
+    let name = file.file_name().ok_or("the output needs a file name")?;
     let sign = ["--sign", "-", "--identifier"].map(OsStr::new);
     codesign(&[sign[0], sign[1], sign[2], name], file)
 }
@@ -103,8 +123,15 @@ fn codesign(args: &[&OsStr], file: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What a packaged executable carries.
+pub(super) struct Carried {
+    pub program: Program,
+    /// The one function that the file runs.
+    pub function: Option<String>,
+}
+
 /// The program carried by the running executable, if it is a packaged one.
-pub(super) fn embedded() -> Result<Option<Program>> {
+pub(super) fn embedded() -> Result<Option<Carried>> {
     let Ok(mut file) = std::env::current_exe().and_then(File::open) else {
         return Ok(None);
     };
@@ -119,7 +146,8 @@ pub(super) fn embedded() -> Result<Option<Program>> {
     file.seek(SeekFrom::Start(size - TRAILER as u64))
         .map_err(err)?;
     file.read_exact(&mut trailer).map_err(err)?;
-    if &trailer[DIGEST + 8..] != MAGIC {
+    let kind = &trailer[DIGEST + 8..];
+    if kind != MAGIC && kind != FUNCTION {
         return Ok(None);
     }
     let damaged = || "the packaged program is damaged".to_string();
@@ -134,7 +162,18 @@ pub(super) fn embedded() -> Result<Option<Program>> {
     if content_id(&payload).as_bytes() != &trailer[..DIGEST] {
         return Err(damaged());
     }
-    ebo_runtime::artifact::load(&payload[..]).map(Some)
+    let mut bundle = &payload[..];
+    let mut function = None;
+    if kind == FUNCTION {
+        let end = payload
+            .iter()
+            .position(|&b| b == b'\n')
+            .ok_or_else(damaged)?;
+        function = Some(String::from_utf8(payload[..end].to_vec()).map_err(err)?);
+        bundle = &payload[end + 1..];
+    }
+    let program = ebo_runtime::artifact::load(bundle)?;
+    Ok(Some(Carried { program, function }))
 }
 
 fn usage(program: &Program) -> String {

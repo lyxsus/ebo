@@ -21,7 +21,10 @@ use std::{
 pub fn run(args: Vec<String>) -> Result<bool> {
     match args.as_slice() {
         [file, dest] => scalar(file, dest),
-        [file, dest, name] => function(file, dest, name),
+        [file, dest, name] => function(file, dest, name, None),
+        [file, dest, name, flag, backend] if flag == "--backend" => {
+            function(file, dest, name, Some(backend))
+        }
         _ => Err(crate::USAGE.into()),
     }
 }
@@ -95,27 +98,83 @@ fn scalar(file: &str, dest: &str) -> Result<bool> {
 /// Rows compared with the virtual machine before a function is published.
 const ROWS: usize = 512;
 
-fn function(file: &str, dest: &str, name: &str) -> Result<bool> {
+/// Without a named backend, `rustc` builds the smaller and faster program
+/// where it is installed, and Cranelift builds one where it is not.
+fn function(file: &str, dest: &str, name: &str, backend: Option<&str>) -> Result<bool> {
+    let backend = match backend {
+        Some(known @ ("rustc" | "cranelift")) => known,
+        Some(other) => return Err(format!("expected rustc or cranelift, got {other}")),
+        None if Command::new("rustc").arg("--version").output().is_ok() => "rustc",
+        None => "cranelift",
+    };
     let program = crate::app::link(file)?;
     let f = native::lower(&program, name).map_err(|e| e.to_string())?;
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let path = dir.path().join("function");
-    compile(&f.rust(), &path)?;
+    let path = dir.path().join(
+        Path::new(dest)
+            .file_name()
+            .ok_or("the output needs a file name")?,
+    );
+    let carried = if backend == "cranelift" {
+        // Fail here, before publishing, if the machine code cannot be built.
+        Compiled::new(&f)?;
+        Some(crate::executable::function(file, name, &path)?)
+    } else {
+        compile(&f.rust(), &path)?;
+        None
+    };
 
     let rows = samples(&f);
     let answers = answers(&path, &rows)?;
-    let compared = compare(&program, name, &rows, &answers)?;
+    let compared = compare(carried.as_ref().unwrap_or(&program), name, &rows, &answers)?;
     publish(&path, dest)?;
     println!(
         "{}",
         serde_json::json!({
             "function": f.name,
+            "backend": backend,
             "parameters": f.parameters.iter().map(|(n, t)| serde_json::json!({"name":n,"type":t.name()})).collect::<Vec<_>>(),
             "result": f.result.name(),
             "compared": compared,
         })
     );
     Ok(true)
+}
+
+/// Run an executable that Cranelift built, the way the ones from `rustc` run:
+/// one row from the arguments, or with `-` one row per line.
+pub fn serve(program: &ebo_modules::Program, name: &str, args: Vec<String>) -> Result<bool> {
+    let f = native::lower(program, name).map_err(|e| e.to_string())?;
+    let mut code = Compiled::new(&f)?;
+    let mut vm = Prepared::new(program);
+    let mut answer = |words: &[&str]| {
+        let row = values(&f, words)?;
+        match code.call(&row)? {
+            Outcome::Value(x) => Ok(x.to_string()),
+            Outcome::Error(e) => Err(e),
+            // Whole numbers beyond 64 bits stay exact in the virtual machine.
+            Outcome::Outgrown => native::reference(&mut vm, name, &row),
+        }
+    };
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    if args != ["-"] {
+        return crate::write_stdout(&format!("{}\n", answer(&args)?));
+    }
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut good = true;
+    for line in std::io::stdin().lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        match answer(&line.split_whitespace().collect::<Vec<_>>()) {
+            Ok(x) => writeln!(out, "{x}"),
+            Err(e) => {
+                good = false;
+                writeln!(out, "error {e}")
+            }
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    Ok(good)
 }
 
 /// Every answer must match the virtual machine's, bit for bit, and so must
@@ -390,7 +449,10 @@ pub fn gpu(mut args: Vec<String>) -> Result<bool> {
 }
 
 fn read(f: &Function, line: &str) -> Result<Vec<Input>> {
-    let words = line.split_whitespace().collect::<Vec<_>>();
+    values(f, &line.split_whitespace().collect::<Vec<_>>())
+}
+
+fn values(f: &Function, words: &[&str]) -> Result<Vec<Input>> {
     if words.len() != f.parameters.len() {
         return Err(format!("{} takes {} inputs", f.name, f.parameters.len()));
     }

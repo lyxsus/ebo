@@ -1153,6 +1153,25 @@ items(a: Float64): Float64 = [a][0].
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8(out.stderr).unwrap().contains("[C002]"));
+
+    // The same functions built without rustc. Whole numbers beyond the
+    // machine's are answered exactly by the virtual machine instead.
+    for name in ["lazy", "gates", "whole", "power", "mixed", "arms"] {
+        let path = dir.path().join(format!("{name}-cranelift"));
+        let args = ["device", "native", file, path.to_str().unwrap(), name];
+        let receipt = run(&[&args[..], &["--backend", "cranelift"]].concat(), true);
+        let receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+        assert_eq!(receipt["backend"], "cranelift");
+        assert_eq!(receipt["compared"]["outsideNativeIntegers"], 0, "{name}");
+        if name == "whole" {
+            let out = Command::new(&path)
+                .args(["9223372036854775807", "9223372036854775807"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
     for (name, reason) in [
         ("fraction", "exact fraction"),
         ("kinds", "different types"),
