@@ -676,6 +676,7 @@ dependencies = [
  "oxrdf",
  "oxttl",
  "quick-xml",
+ "rayon",
  "regex",
  "serde",
  "serde_json",
