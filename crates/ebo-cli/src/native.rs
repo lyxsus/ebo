@@ -4,7 +4,7 @@
 use crate::app::Result;
 use ebo_runtime::program::{
     native::{
-        self, Function, Input, Type,
+        self, Function, Input, Type, gpu,
         jit::{Compiled, Outcome},
     },
     vm::Prepared,
@@ -221,6 +221,83 @@ pub fn jit(args: Vec<String>) -> Result<bool> {
     Ok(good)
 }
 
+/// Answer all rows of standard input with one Metal launch. Rows that the
+/// kernel flags, such as failures, are computed by the virtual machine.
+pub fn gpu(args: Vec<String>) -> Result<bool> {
+    let (file, name, check) = match args.as_slice() {
+        [file, name] => (file, name, false),
+        [file, name, flag] if flag == "--check" => (file, name, true),
+        _ => return Err(crate::USAGE.into()),
+    };
+    let program = crate::app::link(file)?;
+    let f = native::lower(&program, name).map_err(|e| e.to_string())?;
+    let kernel = gpu::Kernel::new(&f)?;
+    let mut vm = Prepared::new(&program);
+    if check {
+        let rows = (0..64)
+            .flat_map(|i| samples_from(&f, i))
+            .collect::<Vec<_>>();
+        let found = kernel.run(&rows)?;
+        let mut flagged = 0;
+        let answers = rows
+            .iter()
+            .zip(&found.values)
+            .map(|(row, value)| match value {
+                Some(x) => Ok(x.to_string()),
+                None => {
+                    flagged += 1;
+                    native::reference(&mut vm, name, row)
+                }
+            })
+            .collect::<Vec<_>>();
+        let compared = compare(&program, name, &rows, &answers)?;
+        println!(
+            "{}",
+            serde_json::json!({"function":f.name,"device":found.device,"launches":1,"flaggedForVm":flagged,"compared":compared})
+        );
+        return Ok(true);
+    }
+    let lines = std::io::stdin()
+        .lines()
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    let parsed = lines.iter().map(|l| read(&f, l)).collect::<Vec<_>>();
+    let rows = parsed
+        .iter()
+        .filter_map(|r| r.as_ref().ok().cloned())
+        .collect::<Vec<_>>();
+    let found = kernel.run(&rows)?;
+    let mut values = found.values.into_iter();
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let (mut fast, mut slow, mut good) = (0_u64, 0_u64, true);
+    for row in parsed {
+        let answer = row.and_then(|row| match values.next().flatten() {
+            Some(x) => {
+                fast += 1;
+                Ok(x.to_string())
+            }
+            None => {
+                slow += 1;
+                native::reference(&mut vm, name, &row)
+            }
+        });
+        match answer {
+            Ok(x) => writeln!(out, "{x}"),
+            Err(e) => {
+                good = false;
+                writeln!(out, "error {e}")
+            }
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    eprintln!(
+        "{}",
+        serde_json::json!({"function":f.name,"device":found.device,"launches":u8::from(!rows.is_empty()),"gpuRows":fast,"vmRows":slow})
+    );
+    Ok(good)
+}
+
 fn read(f: &Function, line: &str) -> Result<Vec<Input>> {
     let words = line.split_whitespace().collect::<Vec<_>>();
     if words.len() != f.parameters.len() {
@@ -266,6 +343,10 @@ fn answers(path: &Path, rows: &[Vec<Input>]) -> Result<Vec<std::result::Result<S
 /// The same rows on every run: edge values, the numbers written in the function
 /// with their neighbours, and pseudorandom values.
 fn samples(f: &Function) -> Vec<Vec<Input>> {
+    samples_from(f, 0)
+}
+
+fn samples_from(f: &Function, seed: u64) -> Vec<Vec<Input>> {
     if f.parameters.is_empty() {
         return vec![vec![]];
     }
@@ -294,7 +375,7 @@ fn samples(f: &Function) -> Vec<Vec<Input>> {
         }
     }
     // SplitMix64.
-    let mut state = 0_u64;
+    let mut state = seed << 32;
     let mut random = || {
         state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = state;
@@ -302,6 +383,27 @@ fn samples(f: &Function) -> Vec<Vec<Input>> {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     };
+    let mut singles = vec![
+        0.0_f32,
+        -0.0,
+        1.0,
+        -1.0,
+        0.5,
+        0.1,
+        1e-45,
+        1e-38,
+        1e38,
+        f32::MAX,
+        f32::MIN,
+    ];
+    for &x in &f.constants {
+        let x = x as f32;
+        singles.extend(
+            [x.next_down(), x, x.next_up()]
+                .into_iter()
+                .filter(|x| x.is_finite()),
+        );
+    }
     let mut pick = |ty: Type, ordinary: bool| {
         let (kind, bits) = (random() % 4, random());
         let unit = (bits >> 11) as f64 / (1_u64 << 53) as f64;
@@ -310,6 +412,12 @@ fn samples(f: &Function) -> Vec<Vec<Input>> {
             Type::Int if ordinary || kind == 0 => Input::Int((bits % 201) as i64 - 100),
             Type::Int if kind == 1 => Input::Int(bits as i64),
             Type::Int => Input::Int(ints[(bits % ints.len() as u64) as usize]),
+            Type::Float32 if ordinary || kind == 0 => Input::Float32(unit as f32),
+            Type::Float32 if kind == 1 => Input::Float32((unit as f32 - 0.5) * 200.0),
+            Type::Float32 if kind == 2 && f32::from_bits(bits as u32).is_finite() => {
+                Input::Float32(f32::from_bits(bits as u32))
+            }
+            Type::Float32 => Input::Float32(singles[(bits % singles.len() as u64) as usize]),
             Type::Float64 if ordinary || kind == 0 => Input::Float64(unit),
             Type::Float64 if kind == 1 => Input::Float64((unit - 0.5) * 200.0),
             Type::Float64 if kind == 2 && f64::from_bits(bits).is_finite() => {

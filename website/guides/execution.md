@@ -384,7 +384,7 @@ printf '0.8 3 1 true\n0.2 40 0 false\n' | ./score -
 
 The first run prints 0.6264512254107879, the value the virtual machine gives. With `-` the program reads one row of inputs per line and prints one answer per line. A row that fails prints `error` and the reason, the other rows still run, and the exit status is 1.
 
-Parameters need a `Float64`, `Int` or `Bool` annotation, and the result has one of these types. The body can use arithmetic, comparisons, `&`, `|`, `implies`, `!`, `min`, `max`, `exp`, `log`, `signbit`, both forms of `if`, blocks, constants of the module and calls to other functions that do not call themselves. Anything else is refused with its place in the source. Two refusals are common. Dividing two integers gives an exact fraction, so write `Float64(n) / 10`. Multiplying an integer input by a decimal is exact too, so write `Float64(0.1) * n`.
+Parameters need a `Float64`, `Float32`, `Int` or `Bool` annotation, and the result has one of these types. The body can use arithmetic, comparisons, `&`, `|`, `implies`, `!`, `min`, `max`, `Float32`, `Float64`, `exp`, `log`, `signbit`, both forms of `if`, blocks, constants of the module and calls to other functions that do not call themselves. Anything else is refused with its place in the source. Two refusals are common. Dividing two integers gives an exact fraction, so write `Float64(n) / 10`. Multiplying an integer input by a decimal is exact too, so write `Float64(0.1) * n`.
 
 Before creating the file, the command runs 512 fixed rows through both the virtual machine and the native program. They cover edge values, the numbers written in the function and their neighbours. Every value must have the same bits and every failure the same place, code and message. The receipt counts both. This is a test, not a proof. The one permitted difference is an integer that needs more than 128 bits: the virtual machine continues exactly and the native program stops with C002. `exp` and `log` come from the platform's math library, so compile on the kind of machine that will run the program.
 
@@ -400,6 +400,19 @@ ebo device jit examples/math/score.ebo score --check
 The first command answers one row per line. The second compares the 512 fixed rows with the virtual machine. Whole numbers take 64 bits here. A row that needs more runs in the virtual machine, so its answer stays exact, and the report on standard error counts such rows.
 
 `ebo inspect vm FILE FUNCTION JSON_ARRAY --jit` lets the virtual machine choose. After 16 calls with the same argument types, a function is compiled for those types. That also covers parameters without an annotation. A function that cannot be compiled keeps running in the virtual machine, and the report gives the reason. When machine code meets a failure, the virtual machine repeats the call and explains it as usual.
+
+### Run many rows in one GPU kernel
+
+On a Mac, one Metal kernel can compute a `Float32` function for many rows at once.
+
+```sh
+printf '0.8 3 1 true\n0.2 40 0 false\n' | ebo device gpu examples/math/rank.ebo rank
+ebo device gpu examples/math/rank.ebo rank --check
+```
+
+All rows of the input share one dispatch, up to 4194304 rows. Apple GPUs have no `Float64`, so a function that uses it is refused. `exp`, `log` and floating powers are refused too, because Metal only approximates them.
+
+The kernel marks each row it cannot answer exactly: a whole number beyond 64 bits, a result that is infinite, not a number or below the smallest normal `Float32`, or a failure. The virtual machine computes the marked rows, and the report on standard error counts both kinds. `--check` compares 32768 fixed rows with the virtual machine in one launch. Sums, products and quotients still rely on the GPU rounding them as IEEE arithmetic requires, so run `--check` on the Mac you will use.
 
 ### Ship a program as one file
 

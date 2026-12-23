@@ -658,6 +658,11 @@ const COMMANDS: &[Command] = &[
         "Answer rows of inputs from standard input with machine code",
     ),
     cmd(
+        "device gpu",
+        "FILE FUNCTION [--check]",
+        "Answer all rows from standard input with one Metal kernel",
+    ),
+    cmd(
         "device compare",
         "FILE FUNCTION DEVICES COUNT",
         "Compare results across devices",

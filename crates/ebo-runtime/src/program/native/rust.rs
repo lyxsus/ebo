@@ -7,9 +7,19 @@ const PRELUDE: &str = include_str!("prelude.rs");
 
 fn name(ty: Type) -> &'static str {
     match ty {
+        Type::Float32 => "f32",
         Type::Float64 => "f64",
         Type::Int => "i128",
         Type::Bool => "bool",
+    }
+}
+
+/// The module of the prelude that holds a floating type's operations.
+fn helpers(ty: Type) -> &'static str {
+    if ty == Type::Float32 {
+        "single"
+    } else {
+        "double"
     }
 }
 
@@ -92,7 +102,8 @@ fn body(r: &Routine) -> String {
 
 fn expression(code: &Ir) -> String {
     match code {
-        Ir::Float(x) => format!("({x:?}f64)"),
+        Ir::Float(Type::Float32, x) => format!("({:?}f32)", *x as f32),
+        Ir::Float(_, x) => format!("({x:?}f64)"),
         Ir::Int(n) => format!("({n}i128)"),
         Ir::Bool(b) => b.to_string(),
         Ir::Param(i) => format!("p{i}"),
@@ -114,12 +125,17 @@ fn expression(code: &Ir) -> String {
         Ir::Unary(op, x, site) => {
             let x = expression(x);
             match op {
-                Unary::Round => format!("({x} as f64)"),
+                // The evaluator rounds a whole number to Float64 on the way.
+                Unary::Convert(Type::Int, Type::Float32) => format!("(({x} as f64) as f32)"),
+                Unary::Convert(Type::Float64, Type::Float32) => {
+                    format!("single::finite({x} as f32, {site})?")
+                }
+                Unary::Convert(_, to) => format!("({x} as {})", name(*to)),
                 Unary::Not => format!("(!{x})"),
-                Unary::Negative => format!("(-{x})"),
-                Unary::Sign => format!("f64::is_sign_negative({x})"),
-                Unary::Exp => format!("exp({x}, {site})?"),
-                Unary::Log => format!("log({x}, {site})?"),
+                Unary::Negative(_) => format!("(-{x})"),
+                Unary::Sign(ty) => format!("{}::is_sign_negative({x})", name(*ty)),
+                Unary::Exp(ty) => format!("{}::exp({x}, {site})?", helpers(*ty)),
+                Unary::Log(ty) => format!("{}::log({x}, {site})?", helpers(*ty)),
                 Unary::Minus => format!("whole(i128::checked_neg({x}), {site})?"),
                 Unary::Power(n) => format!("whole(i128::checked_pow({x}, {n}), {site})?"),
             }
@@ -131,13 +147,18 @@ fn expression(code: &Ir) -> String {
                 (Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge, _) => {
                     format!("({a} {} {b})", op.label())
                 }
-                (Op::Add | Op::Sub | Op::Mul, Type::Float64) => {
-                    format!("finite({a} {} {b}, {site})?", op.label())
+                (Op::Add | Op::Sub | Op::Mul, Type::Float32 | Type::Float64) => {
+                    let m = helpers(*ty);
+                    format!("{m}::finite({a} {} {b}, {site})?", op.label())
                 }
-                (Op::Div, _) => format!("divide({a}, {b}, {site})?"),
-                (Op::Pow, _) => format!("power({a}, {b}, {site})?"),
-                (Op::Max, Type::Float64) => format!("larger({a}, {b})"),
-                (Op::Min, Type::Float64) => format!("smaller({a}, {b})"),
+                (Op::Div, _) => format!("{}::divide({a}, {b}, {site})?", helpers(*ty)),
+                (Op::Pow, _) => format!("{}::power({a}, {b}, {site})?", helpers(*ty)),
+                (Op::Max, Type::Float32 | Type::Float64) => {
+                    format!("{}::larger({a}, {b})", helpers(*ty))
+                }
+                (Op::Min, Type::Float32 | Type::Float64) => {
+                    format!("{}::smaller({a}, {b})", helpers(*ty))
+                }
                 (Op::Max, _) => format!("i128::max({a}, {b})"),
                 (Op::Min, _) => format!("i128::min({a}, {b})"),
                 (Op::Add, _) => format!("whole(i128::checked_add({a}, {b}), {site})?"),

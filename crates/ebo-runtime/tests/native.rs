@@ -16,8 +16,8 @@ fn link(text: &str) -> Program {
     .unwrap()
 }
 
-/// SplitMix64.
-struct Random(u64);
+/// SplitMix64, and whether to write only what Metal can run.
+struct Random(u64, bool);
 impl Random {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -35,15 +35,16 @@ impl Random {
     fn expression(&mut self, ty: Type, depth: usize, names: bool) -> String {
         use Type::{Bool, Float64, Int};
         if depth == 0 {
-            return match (ty, names) {
+            let leaf = match (ty, names) {
                 (Float64, true) => self.pick(&["a", "b", "x", "Float64(m)", "Float64(0.1)"]),
                 (Float64, false) => self.pick(&["a", "b", "Float64(-0.0)", "Float64(3)"]),
                 (Int, true) => self.pick(&["m", "n", "k", "2", "-1"]),
                 (Int, false) => self.pick(&["m", "n", "7", "0"]),
                 (Bool, true) => self.pick(&["p", "q", "true"]),
                 (Bool, false) => self.pick(&["p", "false"]),
-            }
-            .into();
+                (Type::Float32, _) => unreachable!("written as Float64 and renamed"),
+            };
+            return leaf.into();
         }
         let d = depth - 1;
         let mut of = |ty| self.expression(ty, d, names);
@@ -55,7 +56,10 @@ impl Random {
             of(Bool),
             of(Bool),
         );
-        let form = self.next() % 10;
+        let mut form = self.next() % 10;
+        if self.1 && ty == Float64 && matches!(form, 3..=5) {
+            form = 8;
+        }
         let sign = self.pick(&["+", "-", "*", "/", "+", "*"]);
         let whole = self.pick(&["+", "-", "*"]);
         let test = self.pick(&["<", "<=", ">", ">=", "==", "!="]);
@@ -83,7 +87,29 @@ impl Random {
             (Bool, 5 | 6) => format!("(({a}) {test} ({b}))"),
             (Bool, 7) => format!("if({p}, {q}, {p})"),
             (Bool, _) => format!("(({p}) {gate} ({q}))"),
+            (Type::Float32, _) => unreachable!("written as Float64 and renamed"),
         }
+    }
+
+    fn program(&mut self, round: usize, float: Type) -> String {
+        let ty = [Type::Float64, Type::Int, Type::Bool][round % 3];
+        let depth = 1 + round % 4;
+        format!(
+            "...std::prelude.
+...std::math.
+f(a: Float64, b: Float64, m: Int, n: Int, p: Bool): {} = {{
+    x = {}.
+    k = if(q, m, {}).
+    q = {}.
+    {}
+}}.",
+            ty.name(),
+            self.expression(Type::Float64, depth.min(2), false),
+            self.expression(Type::Int, depth.min(2), false),
+            self.expression(Type::Bool, depth.min(2), false),
+            self.expression(ty, depth, true),
+        )
+        .replace("Float64", float.name())
     }
 
     fn input(&mut self, ty: Type) -> Input {
@@ -95,23 +121,29 @@ impl Random {
             (Type::Int, 0) => Input::Int(i64::MIN),
             (Type::Int, 1) => Input::Int(self.next() as i64),
             (Type::Int, _) => Input::Int((self.next() % 21) as i64 - 10),
+            (Type::Float32, 0..3) => {
+                let edges = [0.0, -0.0, 1.0, 1e38, 1e-45, -f32::MAX];
+                Input::Float32(edges[(bits >> 3) as usize % edges.len()])
+            }
+            (Type::Float32, _) => Input::Float32((unit as f32 - 0.5) * 8.0),
             (Type::Float64, 0..3) => Input::Float64(edges[(bits >> 3) as usize % edges.len()]),
             (Type::Float64, _) => Input::Float64((unit - 0.5) * 8.0),
         }
     }
 }
 
-const INPUTS: [Type; 5] = [
-    Type::Float64,
-    Type::Float64,
-    Type::Int,
-    Type::Int,
-    Type::Bool,
-];
-
 #[test]
-fn generated_functions_agree() {
-    let mut random = Random(5);
+fn generated_double_functions_agree() {
+    generated_functions_agree(Type::Float64);
+}
+#[test]
+fn generated_single_functions_agree() {
+    generated_functions_agree(Type::Float32);
+}
+
+fn generated_functions_agree(float: Type) {
+    let inputs = [float, float, Type::Int, Type::Int, Type::Bool];
+    let mut random = Random(5, false);
     let (mut values, mut errors, mut outgrown, mut refused) = (0, 0, 0, 0);
     for round in 0..300 {
         let ty = [Type::Float64, Type::Int, Type::Bool][round % 3];
@@ -130,7 +162,7 @@ f(a: Float64, b: Float64, m: Int, n: Int, p: Bool): {} = {{
             random.expression(Type::Bool, depth.min(2), false),
             random.expression(ty, depth, true),
         );
-        let linked = link(&program);
+        let linked = link(&program.replace("Float64", float.name()));
         // Constant parts can be undefined, such as a power of zero over zero.
         let Ok(f) = native::lower(&linked, "f") else {
             refused += 1;
@@ -139,7 +171,7 @@ f(a: Float64, b: Float64, m: Int, n: Int, p: Bool): {} = {{
         let mut code = Compiled::new(&f).unwrap();
         let mut vm = Prepared::new(&linked);
         for _ in 0..12 {
-            let row = INPUTS.map(|t| random.input(t));
+            let row = inputs.map(|t| random.input(t));
             let expected = native::reference(&mut vm, "f", &row);
             match (code.call(&row).unwrap(), expected) {
                 (Outcome::Value(x), Ok(y)) if x.to_string() == y => values += 1,
@@ -234,4 +266,129 @@ fn text(value: &Value) -> String {
         Value::Exact(a) => a.to_string(),
         _ => panic!("expected a number"),
     }
+}
+
+/// Stands in for the Metal compiler, so that the generated kernel also runs
+/// where there is no GPU. It checks what the kernel says, not how a GPU rounds.
+const SHIM: &str = "#include <cstdint>
+#include <cstdio>
+#include <cstring>
+typedef unsigned char uchar;
+typedef unsigned int uint;
+typedef unsigned long ulong;
+#define thread
+#define device
+#define kernel
+template <class T, class F> static T as_type(F from) {
+    T to;
+    memcpy(&to, &from, sizeof to);
+    return to;
+}
+";
+
+fn word(x: Input) -> u64 {
+    match x {
+        Input::Float32(x) => x.to_bits().into(),
+        Input::Float64(x) => x.to_bits(),
+        Input::Int(n) => n as u64,
+        Input::Bool(b) => b.into(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn generated_kernels_agree() {
+    use std::{io::Write, process::Command};
+    let inputs = [
+        Type::Float32,
+        Type::Float32,
+        Type::Int,
+        Type::Int,
+        Type::Bool,
+    ];
+    let mut random = Random(11, true);
+    let mut source = String::from(SHIM);
+    let mut programs = vec![];
+    for round in 0..120 {
+        let linked = link(&random.program(round, Type::Float32));
+        let Ok(f) = native::lower(&linked, "f") else {
+            continue;
+        };
+        let kernel = f.metal().unwrap();
+        let kernel = kernel
+            .replace("#include <metal_stdlib>", "")
+            .replace("using namespace metal;", "");
+        source += &format!("namespace k{} {{\n{kernel}\n}}\n", programs.len());
+        programs.push(linked);
+    }
+    source += "int main() {
+    ulong which, in[5], out;
+    uchar flag;
+    while (scanf(\"%lu %lu %lu %lu %lu %lu\", &which, in, in + 1, in + 2, in + 3, in + 4) == 6) {
+        switch (which) {
+";
+    for i in 0..programs.len() {
+        source += &format!("        case {i}: k{i}::ebo_rows(in, &out, &flag, 0); break;\n");
+    }
+    source += "        }
+        printf(\"%lu %u\\n\", out, flag);
+    }
+}
+";
+    let dir = tempfile::tempdir().unwrap();
+    let (code, binary) = (dir.path().join("kernels.cpp"), dir.path().join("kernels"));
+    std::fs::write(&code, source).unwrap();
+    let built = Command::new("c++")
+        .args(["-std=c++17", "-ffp-contract=off", "-Wno-attributes", "-o"])
+        .arg(&binary)
+        .arg(&code)
+        .output()
+        .expect("a C++ compiler");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    let rows = (0..programs.len())
+        .flat_map(|i| (0..12).map(move |_| i))
+        .map(|i| (i, inputs.map(|t| random.input(t))))
+        .collect::<Vec<_>>();
+    let file = dir.path().join("rows");
+    let mut text = std::fs::File::create(&file).unwrap();
+    for (i, row) in &rows {
+        let words = row.map(|x| word(x).to_string()).join(" ");
+        writeln!(text, "{i} {words}").unwrap();
+    }
+    let out = Command::new(&binary)
+        .stdin(std::fs::File::open(&file).unwrap())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let out = String::from_utf8(out.stdout).unwrap();
+    let (mut same, mut flagged) = (0, 0);
+    for ((i, row), line) in rows.iter().zip(out.lines()) {
+        let (value, flag) = line.split_once(' ').unwrap();
+        if flag != "0" {
+            flagged += 1;
+            continue;
+        }
+        let value: u64 = value.parse().unwrap();
+        let expected = native::reference(&mut Prepared::new(&programs[*i]), "f", row);
+        let found = expected.as_ref().ok().and_then(|text| {
+            let ty = if matches!(text.as_str(), "true" | "false") {
+                Type::Bool
+            } else if text.contains(['.', 'e']) {
+                Type::Float32
+            } else {
+                Type::Int
+            };
+            Input::parse(ty, text)
+        });
+        assert_eq!(found.map(word), Some(value), "{expected:?} for {row:?}");
+        same += 1;
+    }
+    println!("{same} values, {flagged} flagged");
+    assert_eq!(same + flagged, rows.len());
+    assert!(same > 700, "{same} values, {flagged} flagged");
 }

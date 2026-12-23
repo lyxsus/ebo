@@ -3,10 +3,12 @@
 //! whose meaning could differ in machine code is refused here with a reason.
 //!
 //! Exact arithmetic on constants happens now, in the exact kernel. Values that
-//! depend on an input are Float64, Bool or whole numbers. A whole number that
-//! outgrows the machine is a failure of the backend, never a wrong answer.
+//! depend on an input are Float32, Float64, Bool or whole numbers. A whole number
+//! that outgrows the machine is a failure of the backend, never a wrong answer.
+pub mod gpu;
 #[cfg(not(target_family = "wasm"))]
 pub mod jit;
+mod msl;
 mod rust;
 
 use super::{Value, expr::infix, tensor::cast, vm::Prepared};
@@ -29,6 +31,7 @@ pub const RANGE: &str = "integer needs more than 128 bits. Use the virtual machi
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {
+    Float32,
     Float64,
     Int,
     Bool,
@@ -36,6 +39,7 @@ pub enum Type {
 impl Type {
     fn named(name: &str) -> Option<Self> {
         Some(match name {
+            "Float32" => Self::Float32,
             "Float64" => Self::Float64,
             "Int" => Self::Int,
             "Bool" => Self::Bool,
@@ -44,9 +48,17 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
+            Self::Float32 => "Float32",
             Self::Float64 => "Float64",
             Self::Int => "Int",
             Self::Bool => "Bool",
+        }
+    }
+    fn precision(self) -> Option<Precision> {
+        match self {
+            Self::Float32 => Some(Precision::Float32),
+            Self::Float64 => Some(Precision::Float64),
+            _ => None,
         }
     }
 }
@@ -54,6 +66,7 @@ impl Type {
 /// One argument of the compiled function.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input {
+    Float32(f32),
     Float64(f64),
     Int(i64),
     Bool(bool),
@@ -61,6 +74,7 @@ pub enum Input {
 impl Input {
     pub fn ty(self) -> Type {
         match self {
+            Self::Float32(_) => Type::Float32,
             Self::Float64(_) => Type::Float64,
             Self::Int(_) => Type::Int,
             Self::Bool(_) => Type::Bool,
@@ -69,6 +83,7 @@ impl Input {
     /// Read a value the way the compiled program does.
     pub fn parse(ty: Type, text: &str) -> Option<Self> {
         Some(match ty {
+            Type::Float32 => Self::Float32(text.parse().ok().filter(|x: &f32| x.is_finite())?),
             Type::Float64 => Self::Float64(text.parse().ok().filter(|x: &f64| x.is_finite())?),
             Type::Int => Self::Int(text.parse().ok()?),
             Type::Bool => Self::Bool(text.parse().ok()?),
@@ -76,6 +91,9 @@ impl Input {
     }
     fn value(self) -> std::result::Result<Value, String> {
         Ok(match self {
+            Self::Float32(x) => {
+                Value::Float(Float::new(Precision::Float32, x.into()).map_err(|e| e.message)?)
+            }
             Self::Float64(x) => {
                 Value::Float(Float::new(Precision::Float64, x).map_err(|e| e.message)?)
             }
@@ -88,6 +106,7 @@ impl Input {
 impl std::fmt::Display for Input {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Float32(x) => write!(f, "{x:?}"),
             Self::Float64(x) => write!(f, "{x:?}"),
             Self::Int(n) => write!(f, "{n}"),
             Self::Bool(b) => write!(f, "{b}"),
@@ -98,7 +117,8 @@ impl std::fmt::Display for Input {
 /// An expression over machine values. Operands run from left to right.
 #[derive(Clone, Debug)]
 enum Ir {
-    Float(f64),
+    /// A constant of a floating type, already rounded to it.
+    Float(Type, f64),
     Int(i128),
     Bool(bool),
     Param(usize),
@@ -113,12 +133,13 @@ enum Ir {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Unary {
-    Round,
+    /// From a whole number or one floating type to another.
+    Convert(Type, Type),
     Not,
-    Negative,
-    Sign,
-    Exp,
-    Log,
+    Negative(Type),
+    Sign(Type),
+    Exp(Type),
+    Log(Type),
     Minus,
     Power(u32),
 }
@@ -151,6 +172,10 @@ impl Function {
     /// A complete Rust program that reads the inputs when it runs.
     pub fn rust(&self) -> String {
         rust::emit(self)
+    }
+    /// A Metal kernel over many rows, or why Metal cannot run the function.
+    pub fn metal(&self) -> std::result::Result<String, String> {
+        msl::emit(self)
     }
 }
 
@@ -191,7 +216,10 @@ pub fn reference(
         .map(|x| x.value())
         .collect::<std::result::Result<_, _>>()?;
     match vm.call(name, values) {
-        Ok((Value::Float(x), _)) => Ok(format!("{:?}", x.value())),
+        Ok((Value::Float(x), _)) => Ok(match x.precision() {
+            Precision::Float32 => format!("{:?}", x.value() as f32),
+            Precision::Float64 => format!("{:?}", x.value()),
+        }),
         Ok((Value::Integer(n), _)) => Ok(n.to_string()),
         Ok((Value::Bool(b), _)) => Ok(b.to_string()),
         Ok((Value::Exact(Atom::Num(n)), _)) => Ok(n.to_string()),
@@ -293,7 +321,9 @@ fn lower_binding(program: &Program, id: BindingId, types: Option<&[Type]>) -> Re
             }
             (Some(ty), _) | (None, Some(ty)) => ty,
             (None, None) => {
-                return fail(format!("{label} needs a Float64, Int or Bool annotation"));
+                return fail(format!(
+                    "{label} needs a Float32, Float64, Int or Bool annotation"
+                ));
             }
         };
         parameters.push((label, ty));
@@ -374,7 +404,7 @@ impl Lowering<'_> {
                 &ty,
                 "C001",
                 format!(
-                    "cannot compile natively: type {}. Use Float64, Int or Bool",
+                    "cannot compile natively: type {}. Use Float32, Float64, Int or Bool",
                     ty.text()
                 ),
             )),
@@ -469,23 +499,43 @@ impl Lowering<'_> {
         }
     }
 
-    fn rounded(&mut self, node: &Node, code: Code) -> Result<Ir> {
+    /// An operand of a floating operation. A whole number or an exact value
+    /// rounds to the operation's type. Another floating type does not.
+    fn rounded(&mut self, node: &Node, code: Code, to: Type) -> Result<Ir> {
+        self.converted(node, code, to, false)
+    }
+
+    /// `explicit` is a written conversion, which may change floating types.
+    fn converted(&mut self, node: &Node, code: Code, to: Type, explicit: bool) -> Result<Ir> {
+        let precision = to.precision().expect("a floating type");
+        let site = self.site(node);
         Ok(match code {
-            Code::Run(Type::Float64, code) => code,
-            Code::Run(Type::Int, code) => Ir::Unary(Unary::Round, code.into(), 0),
+            Code::Run(from, code) if from == to => code,
+            Code::Run(from @ Type::Int, code) => {
+                Ir::Unary(Unary::Convert(from, to), code.into(), site)
+            }
+            Code::Run(from @ (Type::Float32 | Type::Float64), code) if explicit => {
+                Ir::Unary(Unary::Convert(from, to), code.into(), site)
+            }
             Code::Run(Type::Bool, _) | Code::Exact(Atom::Bool(_)) => {
                 return self.refuse(node, "a Boolean used as a number");
             }
-            Code::Exact(a) => match cast(&Value::from_atom(a), Precision::Float64) {
+            Code::Run(..) => {
+                return self.refuse(
+                    node,
+                    "Float32 and Float64 in one operation. Convert one side explicitly",
+                );
+            }
+            Code::Exact(a) => match cast(&Value::from_atom(a), precision) {
                 Ok(x) => {
                     self.constants.push(x.value());
-                    Ir::Float(x.value())
+                    Ir::Float(to, x.value())
                 }
                 Err(e) => return self.refuse(node, e.message),
             },
             Code::Either(test, a, b) => {
-                let a = self.rounded(node, *a)?;
-                let b = self.rounded(node, *b)?;
+                let a = self.converted(node, *a, to, explicit)?;
+                let b = self.converted(node, *b, to, explicit)?;
                 Ir::If([test, a, b].into())
             }
         })
@@ -841,8 +891,7 @@ impl Lowering<'_> {
             return self.choose(args);
         }
         let op = match (name, args.len()) {
-            ("Float64", 1) => None,
-            ("exp" | "log", 1) => None,
+            ("Float32" | "Float64" | "exp" | "log", 1) => None,
             ("signbit", 1) => Some(Op::Sign),
             ("max", 2) => Some(Op::Max),
             ("min", 2) => Some(Op::Min),
@@ -861,16 +910,22 @@ impl Lowering<'_> {
             return self.operate(node, &op, codes);
         }
         let (arg, code) = codes.into_iter().next().unwrap();
-        let x = self.rounded(&arg, code)?;
+        if let Some(to) = Type::named(name) {
+            return Ok(Code::Run(to, self.converted(&arg, code, to, true)?));
+        }
+        // Like the evaluator, anything that is not already Float32 is Float64.
+        let ty = match code {
+            Code::Run(Type::Float32, _) => Type::Float32,
+            _ => Type::Float64,
+        };
+        let x = self.rounded(&arg, code, ty)?;
         let site = self.site(node);
-        Ok(Code::Run(
-            Type::Float64,
-            match name {
-                "exp" => Ir::Unary(Unary::Exp, x.into(), site),
-                "log" => Ir::Unary(Unary::Log, x.into(), site),
-                _ => x,
-            },
-        ))
+        let op = if name == "exp" {
+            Unary::Exp(ty)
+        } else {
+            Unary::Log(ty)
+        };
+        Ok(Code::Run(ty, Ir::Unary(op, x.into(), site)))
     }
 
     fn operate(&mut self, node: &Node, op: &Op, mut args: Vec<(Node, Code)>) -> Result<Code> {
@@ -891,8 +946,11 @@ impl Lowering<'_> {
             };
         }
         let is = |ty| move |(_, c): &(Node, Code)| matches!(c, Code::Run(t, _) if *t == ty);
+        if args.iter().any(is(Type::Float32)) {
+            return self.floating(node, op, args, Type::Float32);
+        }
         if args.iter().any(is(Type::Float64)) {
-            return self.floating(node, op, args);
+            return self.floating(node, op, args, Type::Float64);
         }
         if let [(n, code)] = &args[..]
             && *op == Op::Not
@@ -957,29 +1015,35 @@ impl Lowering<'_> {
         Ok(Code::Run(Type::Int, code))
     }
 
-    /// One Float64 operand makes the operation floating. The others round first.
-    fn floating(&mut self, node: &Node, op: &Op, args: Vec<(Node, Code)>) -> Result<Code> {
+    /// One floating operand makes the operation floating. The others round first.
+    fn floating(
+        &mut self,
+        node: &Node,
+        op: &Op,
+        args: Vec<(Node, Code)>,
+        ty: Type,
+    ) -> Result<Code> {
         let mut x = vec![];
         for (n, code) in args {
-            x.push(self.rounded(&n, code)?);
+            x.push(self.rounded(&n, code, ty)?);
         }
         let site = self.site(node);
-        let (ty, code) = match op {
-            Op::Pos => (Type::Float64, x.remove(0)),
-            Op::Neg => (
-                Type::Float64,
-                Ir::Unary(Unary::Negative, x.remove(0).into(), site),
+        let (result, code) = match op {
+            Op::Pos => (ty, x.remove(0)),
+            Op::Neg => (ty, Ir::Unary(Unary::Negative(ty), x.remove(0).into(), site)),
+            Op::Sign => (
+                Type::Bool,
+                Ir::Unary(Unary::Sign(ty), x.remove(0).into(), site),
             ),
-            Op::Sign => (Type::Bool, Ir::Unary(Unary::Sign, x.remove(0).into(), site)),
             Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-                (Type::Bool, pair(op, Type::Float64, x, site))
+                (Type::Bool, pair(op, ty, x, site))
             }
             Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Pow | Op::Max | Op::Min => {
-                (Type::Float64, pair(op, Type::Float64, x, site))
+                (ty, pair(op, ty, x, site))
             }
-            _ => return self.refuse(node, format!("{} on Float64", op.label())),
+            _ => return self.refuse(node, format!("{} on {}", op.label(), ty.name())),
         };
-        Ok(Code::Run(ty, code))
+        Ok(Code::Run(result, code))
     }
 }
 

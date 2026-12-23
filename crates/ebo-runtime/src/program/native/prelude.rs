@@ -16,14 +16,18 @@ impl std::fmt::Display for Fault {
     }
 }
 
-fn finite(x: f64, site: usize) -> R<f64> {
+macro_rules! floating {
+    ($module:ident, $t:ty) => {
+        mod $module {
+            use super::*;
+pub fn finite(x: $t, site: usize) -> R<$t> {
     if x.is_finite() {
         Ok(x)
     } else {
         Err(Fault(site, "A002", "floating operation produced a nonfinite value"))
     }
 }
-fn divide(a: f64, b: f64, site: usize) -> R<f64> {
+pub fn divide(a: $t, b: $t, site: usize) -> R<$t> {
     if b == 0.0 {
         return Err(Fault(site, "N003", "division by zero"));
     }
@@ -31,33 +35,44 @@ fn divide(a: f64, b: f64, site: usize) -> R<f64> {
 }
 // The evaluator calls the platform's function on a value the compiler cannot
 // see. Hide it here too, or a constant could be rounded at compile time.
-fn power(a: f64, b: f64, site: usize) -> R<f64> {
+pub fn power(a: $t, b: $t, site: usize) -> R<$t> {
     if b.fract() != 0.0 || b.abs() > 4096.0 {
         return Err(Fault(site, "N003", "unsupported floating or derivative operation"));
     }
     finite(black_box(a).powi(black_box(b as i32)), site)
 }
-fn exp(x: f64, site: usize) -> R<f64> {
+pub fn exp(x: $t, site: usize) -> R<$t> {
     finite(black_box(x).exp(), site)
 }
-fn log(x: f64, site: usize) -> R<f64> {
+pub fn log(x: $t, site: usize) -> R<$t> {
     if x > 0.0 {
         finite(black_box(x).ln(), site)
     } else {
         Err(Fault(site, "N003", "log requires a positive argument"))
     }
 }
-fn larger(a: f64, b: f64) -> f64 {
+pub fn larger(a: $t, b: $t) -> $t {
     if a >= b { a } else { b }
 }
-fn smaller(a: f64, b: f64) -> f64 {
+pub fn smaller(a: $t, b: $t) -> $t {
     if a <= b { a } else { b }
 }
+        }
+    };
+}
+floating!(double, f64);
+floating!(single, f32);
 fn whole(n: Option<i128>, site: usize) -> R<i128> {
     n.ok_or(Fault(site, "C002", RANGE))
 }
 const RANGE: &str = "integer needs more than 128 bits. Use the virtual machine";
 
+fn read_float32(name: &str, text: &str) -> Result<f32, String> {
+    match text.parse::<f32>() {
+        Ok(x) if x.is_finite() => Ok(x),
+        _ => Err(format!("{name} must be a finite Float32, got {text}")),
+    }
+}
 fn read_float64(name: &str, text: &str) -> Result<f64, String> {
     match text.parse::<f64>() {
         Ok(x) if x.is_finite() => Ok(x),

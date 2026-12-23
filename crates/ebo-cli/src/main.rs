@@ -190,6 +190,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("device", "compare") => accelerate::compare(args),
         ("device", "native") => native::run(args),
         ("device", "jit") => native::jit(args),
+        ("device", "gpu") => native::gpu(args),
         // The rest read one source file.
         _ => source(op, std::mem::take(&mut args).into_iter()),
     }

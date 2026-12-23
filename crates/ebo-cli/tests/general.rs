@@ -1004,6 +1004,18 @@ fn hot_functions_run_as_machine_code() {
 }
 
 #[test]
+fn gpu_refuses_what_metal_cannot_compute_exactly() {
+    let args = ["device", "gpu", "examples/math/score.ebo", "score"];
+    assert!(run(&args, false).contains("no Float64"));
+    // Without a GPU the function still has to lower to a kernel.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let args = ["device", "gpu", "examples/math/rank.ebo", "rank"];
+        assert!(run(&args, false).contains("Metal needs macOS"));
+    }
+}
+
+#[test]
 fn program_packaged_as_one_executable() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();

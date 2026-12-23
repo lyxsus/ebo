@@ -82,14 +82,27 @@ extern "C" fn log(x: f64) -> f64 {
 extern "C" fn power(x: f64, n: i32) -> f64 {
     x.powi(n)
 }
-const HOST: [(&str, *const u8); 3] = [
+extern "C" fn exp32(x: f32) -> f32 {
+    x.exp()
+}
+extern "C" fn log32(x: f32) -> f32 {
+    x.ln()
+}
+extern "C" fn power32(x: f32, n: i32) -> f32 {
+    x.powi(n)
+}
+const HOST: [(&str, *const u8); 6] = [
     ("ebo_exp", exp as *const u8),
     ("ebo_log", log as *const u8),
     ("ebo_power", power as *const u8),
+    ("ebo_exp32", exp32 as *const u8),
+    ("ebo_log32", log32 as *const u8),
+    ("ebo_power32", power32 as *const u8),
 ];
 
 fn machine(ty: Type) -> types::Type {
     match ty {
+        Type::Float32 => types::F32,
         Type::Float64 => types::F64,
         Type::Int => types::I64,
         Type::Bool => types::I8,
@@ -158,6 +171,7 @@ impl Compiled {
         }
         self.arguments.clear();
         self.arguments.extend(row.iter().map(|x| match *x {
+            Input::Float32(x) => x.to_bits().into(),
             Input::Float64(x) => x.to_bits(),
             Input::Int(n) => n as u64,
             Input::Bool(b) => b.into(),
@@ -168,6 +182,7 @@ impl Compiled {
         let status = (self.entry)(self.arguments.as_ptr(), &mut out);
         Ok(match status {
             0 => Outcome::Value(match self.result {
+                Type::Float32 => Input::Float32(f32::from_bits(out as u32)),
                 Type::Float64 => Input::Float64(f64::from_bits(out)),
                 Type::Int => Input::Int(out as i64),
                 Type::Bool => Input::Bool(out != 0),
@@ -207,12 +222,14 @@ impl Emitter {
     }
 
     fn emit(&mut self, f: &Function) -> Checked<FuncId> {
-        for (name, parameters) in [
-            (HOST[0].0, &[types::F64][..]),
-            (HOST[1].0, &[types::F64]),
-            (HOST[2].0, &[types::F64, types::I32]),
-        ] {
-            let signature = self.signature(parameters, &[types::F64]);
+        for (i, (name, _)) in HOST.iter().enumerate() {
+            let ty = if i < 3 { types::F64 } else { types::F32 };
+            let parameters = if i % 3 == 2 {
+                vec![ty, types::I32]
+            } else {
+                vec![ty]
+            };
+            let signature = self.signature(&parameters, &[ty]);
             let id = self
                 .module
                 .declare_function(name, Linkage::Import, &signature)
@@ -448,6 +465,8 @@ impl<'a, 'b> Body<'a, 'b> {
             Some(ty) => {
                 let zero = if ty == types::F64 {
                     self.b.ins().f64const(0.0)
+                } else if ty == types::F32 {
+                    self.b.ins().f32const(0.0)
                 } else {
                     self.b.ins().iconst(ty, 0)
                 };
@@ -483,12 +502,18 @@ impl<'a, 'b> Body<'a, 'b> {
         let call = self.b.ins().call(f, args);
         self.b.inst_results(call)[0]
     }
-    fn finite(&mut self, x: Ssa, site: usize) -> Ssa {
+    fn finite(&mut self, ty: Type, x: Ssa, site: usize) -> Ssa {
         let size = self.b.ins().fabs(x);
-        let limit = self.b.ins().f64const(f64::INFINITY);
+        let limit = self.float(ty, f64::INFINITY);
         let ok = self.b.ins().fcmp(FloatCC::LessThan, size, limit);
         self.require(ok, Fault::Error(site, NONFINITE));
         x
+    }
+    fn float(&mut self, ty: Type, x: f64) -> Ssa {
+        match ty {
+            Type::Float32 => self.b.ins().f32const(x as f32),
+            _ => self.b.ins().f64const(x),
+        }
     }
     fn fits(&mut self, (value, overflow): (Ssa, Ssa)) -> Ssa {
         let ok = self.b.ins().icmp_imm_u(IntCC::Equal, overflow, 0);
@@ -561,7 +586,7 @@ impl<'a, 'b> Body<'a, 'b> {
 
     fn expression(&mut self, code: &Ir) -> Checked<Ssa> {
         Ok(match code {
-            Ir::Float(x) => self.b.ins().f64const(*x),
+            Ir::Float(ty, x) => self.float(*ty, *x),
             Ir::Int(n) => {
                 let n = i64::try_from(*n).map_err(|_| "a constant needs more than 64 bits")?;
                 self.b.ins().iconst(types::I64, n)
@@ -608,27 +633,39 @@ impl<'a, 'b> Body<'a, 'b> {
             Ir::Unary(op, x, site) => {
                 let x = self.expression(x)?;
                 match op {
-                    Unary::Round => self.b.ins().fcvt_from_sint(types::F64, x),
+                    Unary::Convert(from, to) => match (from, to) {
+                        (Type::Int, Type::Float64) => self.b.ins().fcvt_from_sint(types::F64, x),
+                        // The evaluator rounds to Float64 on the way.
+                        (Type::Int, _) => {
+                            let wide = self.b.ins().fcvt_from_sint(types::F64, x);
+                            self.b.ins().fdemote(types::F32, wide)
+                        }
+                        (Type::Float32, _) => self.b.ins().fpromote(types::F64, x),
+                        _ => {
+                            let narrow = self.b.ins().fdemote(types::F32, x);
+                            self.finite(Type::Float32, narrow, *site)
+                        }
+                    },
                     Unary::Not => self.b.ins().icmp_imm_u(IntCC::Equal, x, 0),
-                    Unary::Negative => self.b.ins().fneg(x),
-                    Unary::Sign => {
-                        let bits = self.b.ins().bitcast(
-                            types::I64,
-                            cranelift::prelude::MemFlagsData::new(),
-                            x,
-                        );
+                    Unary::Negative(_) => self.b.ins().fneg(x),
+                    Unary::Sign(ty) => {
+                        let whole = match ty {
+                            Type::Float32 => types::I32,
+                            _ => types::I64,
+                        };
+                        let bits = self.b.ins().bitcast(whole, MemFlagsData::new(), x);
                         self.b.ins().icmp_imm_s(IntCC::SignedLessThan, bits, 0)
                     }
-                    Unary::Exp => {
-                        let y = self.host(0, &[x]);
-                        self.finite(y, *site)
+                    Unary::Exp(ty) => {
+                        let y = self.host(host(*ty, 0), &[x]);
+                        self.finite(*ty, y, *site)
                     }
-                    Unary::Log => {
-                        let zero = self.b.ins().f64const(0.0);
+                    Unary::Log(ty) => {
+                        let zero = self.float(*ty, 0.0);
                         let ok = self.b.ins().fcmp(FloatCC::GreaterThan, x, zero);
                         self.require(ok, Fault::Error(*site, LOGARITHM));
-                        let y = self.host(1, &[x]);
-                        self.finite(y, *site)
+                        let y = self.host(host(*ty, 1), &[x]);
+                        self.finite(*ty, y, *site)
                     }
                     Unary::Minus => {
                         let zero = self.b.ins().iconst(types::I64, 0);
@@ -642,7 +679,7 @@ impl<'a, 'b> Body<'a, 'b> {
                 let a = self.expression(&operands[0])?;
                 let b = self.expression(&operands[1])?;
                 match ty {
-                    Type::Float64 => self.floating(op, a, b, *site),
+                    Type::Float32 | Type::Float64 => self.floating(*ty, op, a, b, *site),
                     _ => self.whole(op, a, b),
                 }
             }
@@ -707,7 +744,7 @@ impl<'a, 'b> Body<'a, 'b> {
         self.b.ins().icmp(test, a, b)
     }
 
-    fn floating(&mut self, op: &Op, a: Ssa, b: Ssa, site: usize) -> Ssa {
+    fn floating(&mut self, ty: Type, op: &Op, a: Ssa, b: Ssa, site: usize) -> Ssa {
         let test = match op {
             Op::Eq => FloatCC::Equal,
             Op::Ne => FloatCC::NotEqual,
@@ -731,7 +768,7 @@ impl<'a, 'b> Body<'a, 'b> {
                     Op::Sub => self.b.ins().fsub(a, b),
                     Op::Mul => self.b.ins().fmul(a, b),
                     Op::Div => {
-                        let zero = self.b.ins().f64const(0.0);
+                        let zero = self.float(ty, 0.0);
                         let ok = self.b.ins().fcmp(FloatCC::NotEqual, b, zero);
                         self.require(ok, Fault::Error(site, DIVISION));
                         self.b.ins().fdiv(a, b)
@@ -740,19 +777,28 @@ impl<'a, 'b> Body<'a, 'b> {
                         let whole = self.b.ins().trunc(b);
                         let exact = self.b.ins().fcmp(FloatCC::Equal, whole, b);
                         let size = self.b.ins().fabs(b);
-                        let limit = self.b.ins().f64const(4096.0);
+                        let limit = self.float(ty, 4096.0);
                         let small = self.b.ins().fcmp(FloatCC::LessThanOrEqual, size, limit);
                         let ok = self.b.ins().band(exact, small);
                         self.require(ok, Fault::Error(site, EXPONENT));
                         let n = self.b.ins().fcvt_to_sint_sat(types::I32, b);
-                        self.host(2, &[a, n])
+                        self.host(host(ty, 2), &[a, n])
                     }
                     _ => unreachable!("lowering admits no other operator"),
                 };
-                return self.finite(value, site);
+                return self.finite(ty, value, site);
             }
         };
         self.b.ins().fcmp(test, a, b)
+    }
+}
+
+/// The index in `HOST` of exp, log or power for a floating type.
+fn host(ty: Type, which: usize) -> usize {
+    if ty == Type::Float32 {
+        which + 3
+    } else {
+        which
     }
 }
 
@@ -789,6 +835,9 @@ impl Cache {
         let mut row = vec![];
         for value in arguments {
             row.push(match value {
+                Value::Float(x) if x.precision() == Precision::Float32 => {
+                    Input::Float32(x.value() as f32)
+                }
                 Value::Float(x) if x.precision() == Precision::Float64 => Input::Float64(x.value()),
                 Value::Integer(n) => Input::Int(*n),
                 Value::Bool(b) => Input::Bool(*b),
@@ -830,6 +879,9 @@ impl Cache {
             Ok(Outcome::Value(value)) => {
                 self.native += 1;
                 Some(match value {
+                    Input::Float32(x) => {
+                        Value::Float(Float::new(Precision::Float32, x.into()).ok()?)
+                    }
                     Input::Float64(x) => Value::Float(Float::new(Precision::Float64, x).ok()?),
                     Input::Int(n) => Value::Integer(n),
                     Input::Bool(b) => Value::Bool(b),

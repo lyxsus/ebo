@@ -164,12 +164,17 @@ pub(super) fn serve(program: &Program, args: Vec<String>) -> Result<bool> {
     Ok(good)
 }
 
-/// A JSON number for a `Float64` parameter becomes that type.
+/// A JSON number for a floating parameter becomes that type.
 fn argument(value: Json, ty: Option<Type>) -> Result<Value> {
-    if ty == Some(Type::Float64)
+    let precision = match ty {
+        Some(Type::Float32) => Some(Precision::Float32),
+        Some(Type::Float64) => Some(Precision::Float64),
+        _ => None,
+    };
+    if let Some(precision) = precision
         && let Some(x) = value.as_f64()
     {
-        let x = Float::new(Precision::Float64, x).map_err(|e| e.message)?;
+        let x = Float::new(precision, x).map_err(|e| e.message)?;
         return Ok(Value::Float(x));
     }
     crate::app::decode(value)

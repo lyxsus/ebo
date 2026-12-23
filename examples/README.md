@@ -210,6 +210,7 @@ Run these with `ebo run --json`. Add `--checked` to stop at an unmet promise or 
 - [Constraints](math/constraints.ebo) runs a typed equation both ways, swaps free variables and checks integer divisibility. [Search](math/search.ebo) retries an exhausted request and restricts an unsupported cubic to a finite range. Run it in inspection mode.
 - [Contraction](math/contraction.ebo) changes the algebra and retains the work axis long enough to count distinct works.
 - [Score](math/score.ebo) computes one number from four inputs. Compile it with `ebo device native examples/math/score.ebo ./score score`.
+- [Rank](math/rank.ebo) ranks candidates in `Float32`. On a Mac, `ebo device gpu examples/math/rank.ebo rank` computes all input rows in one Metal kernel.
 - [Adjoint](math/adjoint.ebo) separates transposition, adjunction and inversion.
 - [Logic](math/logic.ebo) derives implication in a finite model. [Binders](math/binders.ebo) preserves a free variable. [Exchange](math/exchange.ebo) quotes a function with an explicit capture.
 
