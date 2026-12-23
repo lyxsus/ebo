@@ -191,6 +191,10 @@ const QUERIES: &[&str] = &[
     "SELECT * { ?s :type :Person OPTIONAL { ?s :knows ?o } { SELECT ?o ?a { ?o :age ?a } } }",
     "SELECT * { ?s :type :Person OPTIONAL { ?s :knows ?o } OPTIONAL { ?s :age ?a } { SELECT ?o ?a { ?o :age ?a } } }",
     "SELECT * { ?s :type :Person OPTIONAL { ?s :knows ?o } OPTIONAL { ?s :age ?a } MINUS { ?o :age ?a } }",
+    "SELECT * { GRAPH ?g { ?s :knows ?o MINUS { ?x :knows ?y } } }",
+    "SELECT * { VALUES ?v { 1 :p1 } ?v :knows? ?v }",
+    "SELECT * { VALUES ?v { 1 :p1 } ?v :knows* ?w }",
+    "SELECT (xsd:string(1.50) AS ?a) (xsd:string(\"0E1\"^^xsd:double) AS ?b) (xsd:string(\"1\"^^xsd:boolean) AS ?c) {}",
     "SELECT (COUNT(*) AS ?n) { ?s ?p ?o }",
     "SELECT (COUNT(*) AS ?n) { ?s :nothing ?o }",
     "SELECT (COUNT(DISTINCT ?o) AS ?n) (COUNT(DISTINCT *) AS ?m) { ?s :knows ?o }",
@@ -448,6 +452,39 @@ fn answers_like_oxigraph() {
         wrong.len(),
         wrong.join("\n")
     );
+
+    // Oxigraph differs from the specification on some of these.
+    let own = [
+        (
+            "SELECT ?x { :nowhere :knows* ?x }",
+            "?x=<http://ex/nowhere>",
+        ),
+        (
+            "SELECT ?x { ?x :knows? :nowhere }",
+            "?x=<http://ex/nowhere>",
+        ),
+        (
+            "SELECT (STR(STRDT(\"b\", xsd:string) = \"b\") AS ?x) {}",
+            "?x=\"true\"",
+        ),
+        ("SELECT (STR(xsd:double(\"-INF\")) AS ?x) {}", "?x=\"-INF\""),
+        (
+            "BASE <http://ex/a/b> SELECT (STR(IRI(\"../c#d\")) AS ?x) {}",
+            "?x=\"http://ex/c#d\"",
+        ),
+    ];
+    for query in [
+        "SELECT * { GRAPH ?g { FILTER(BOUND(?g)) } }",
+        "SELECT * { GRAPH ?g { ?s ?p ?o OPTIONAL { ?s ?p ?g } } }",
+        "SELECT * { GRAPH :nowhere { VALUES ?x { 1 } } }",
+    ] {
+        let query = format!("{PREFIX}{query}");
+        assert!(ours(&server, &query).unwrap().is_empty(), "{query}");
+    }
+    for (query, expected) in own {
+        let query = format!("{PREFIX}{query}");
+        assert_eq!(ours(&server, &query).unwrap(), [expected], "{query}");
+    }
 
     let updates = [
         "INSERT DATA { :new :name \"Zed\" ; :age 99 . GRAPH :g2 { :new :likes :p1 } }",

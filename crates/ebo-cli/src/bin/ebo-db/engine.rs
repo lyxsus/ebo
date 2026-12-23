@@ -98,8 +98,10 @@ impl Session<'_, '_> {
         pattern: &GraphPattern,
         dataset: Option<&QueryDataset>,
         union: bool,
+        base: Option<&str>,
     ) -> R<Rows> {
-        let request = Planner::new().request(pattern, dataset, union)?;
+        let base = base.map(str::to_owned);
+        let request = Planner::new(base).request(pattern, dataset, union)?;
         let store = match &self.store {
             Some((number, value)) if *number == version.number => value.clone(),
             _ => {

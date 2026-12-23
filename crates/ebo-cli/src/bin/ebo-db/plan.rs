@@ -97,14 +97,17 @@ impl Node {
 }
 
 pub struct Planner {
+    /// What IRI() resolves relative references against.
+    base: Option<String>,
     ids: i64,
     /// Variables of an inner SELECT that must not meet a graph variable of the
     /// same name outside it.
     renamed: Vec<(String, String)>,
 }
 impl Planner {
-    pub fn new() -> Self {
+    pub fn new(base: Option<String>) -> Self {
         Self {
+            base,
             ids: 0,
             renamed: vec![],
         }
@@ -277,7 +280,14 @@ impl Planner {
             }
             G::Join { left, right } => self.both("Join", left, right, graph)?,
             G::Union { left, right } => self.both("Union", left, right, graph)?,
-            G::Minus { left, right } => self.both("Minus", left, right, graph)?,
+            G::Minus { left, right } => {
+                let shared = match graph {
+                    Graph::Open(v) => v.as_str(),
+                    _ => "",
+                };
+                self.both("Minus", left, right, graph)?
+                    .with("graph", text(shared))
+            }
             G::LeftJoin {
                 left,
                 right,
@@ -308,17 +318,38 @@ impl Planner {
             }
             G::Graph { name, inner } => {
                 return match name {
-                    NamedNodePattern::NamedNode(n) => self.pattern(inner, &Graph::Named(n.clone())),
-                    NamedNodePattern::Variable(v) => {
-                        let v = self.var(v);
-                        let graph = Graph::Open(v.clone());
+                    NamedNodePattern::NamedNode(n) => {
+                        let graph = Graph::Named(n.clone());
                         let node = self.pattern(inner, &graph)?;
-                        // Something that binds no graph holds once for each graph.
-                        if node.sure.contains(&v) {
+                        // A graph that is not there matches nothing, not even
+                        // a pattern without triples.
+                        if needs_triple(inner) {
                             return Ok(node);
                         }
-                        let all = Self::graphs(&graph)?.ok_or("expected a graph")?;
-                        Ok(self.pair("Join", all, node))
+                        let there = Self::graphs(&graph)?.ok_or("expected a graph")?;
+                        Ok(self.pair("Join", there, node))
+                    }
+                    NamedNodePattern::Variable(v) => {
+                        // Inside, ?g is a variable like any other: the graph is
+                        // matched to it only after the pattern is solved.
+                        let used = format!("{v:?}");
+                        let v = self.var(v);
+                        if !format!("{inner:?}").contains(&used) {
+                            return self.in_graphs(inner, v);
+                        }
+                        self.ids += 1;
+                        let hidden = format!("{v}#{}", self.ids);
+                        let node = self.in_graphs(inner, hidden.clone())?;
+                        let mut vars = node.vars.clone();
+                        let mut sure = node.sure.clone();
+                        vars.remove(&hidden);
+                        sure.remove(&hidden);
+                        vars.insert(v.clone());
+                        sure.insert(v.clone());
+                        Ok(Node::new("GraphName", vars, sure)
+                            .with("name", text(&v))
+                            .with("hidden", text(&hidden))
+                            .with("inner", self.finish(node)))
                     }
                 };
             }
@@ -431,6 +462,17 @@ impl Planner {
         };
         Ok(node)
     }
+    /// A pattern inside each named graph, with the graph in the variable `v`.
+    fn in_graphs(&mut self, inner: &GraphPattern, v: String) -> R<Node> {
+        let graph = Graph::Open(v.clone());
+        let node = self.pattern(inner, &graph)?;
+        // Something that binds no graph holds once for each graph.
+        if node.sure.contains(&v) {
+            return Ok(node);
+        }
+        let all = Self::graphs(&graph)?.ok_or("expected a graph")?;
+        Ok(self.pair("Join", all, node))
+    }
     /// An operator over one other, which it reads `seen` from.
     fn around(&mut self, op: &'static str, inner: Node, seen: Names) -> Node {
         Node::new(op, inner.vars.clone(), inner.sure.clone())
@@ -526,6 +568,7 @@ impl Planner {
         use Expression as E;
         let mut vars = Names::new();
         let mut extra: Vec<(String, Value)> = vec![];
+        let mut extra_args = vec![];
         let mut set = |k: &str, v: Value| extra.push((k.to_owned(), v));
         let (op, args): (&str, Vec<&Expression>) = match e {
             E::NamedNode(n) => {
@@ -570,6 +613,19 @@ impl Planner {
             E::FunctionCall(Function::Now, _) => ("Now", vec![]),
             E::FunctionCall(f, xs) => {
                 set("name", text(&function(f)?));
+                if matches!(f, Function::Iri)
+                    && let Some(base) = &self.base
+                {
+                    let base = Literal::new_simple_literal(base);
+                    let key = text(&data::key(&base.into())?);
+                    let base = record([
+                        ("op", text("Constant")),
+                        ("key", key),
+                        ("args", list(vec![])),
+                        ("vars", list(vec![])),
+                    ]);
+                    extra_args.push(base);
+                }
                 ("Call", xs.iter().collect())
             }
         };
@@ -579,12 +635,32 @@ impl Planner {
             values.push(value);
             vars.extend(more);
         }
+        values.append(&mut extra_args);
         extra.extend([
             ("op".to_owned(), text(op)),
             ("args".to_owned(), list(values)),
             ("vars".to_owned(), names(&vars)),
         ]);
         Ok((Value::Record(extra.into_iter().collect()), vars))
+    }
+}
+
+/// Whether every solution needs a triple of the active graph.
+fn needs_triple(p: &GraphPattern) -> bool {
+    use GraphPattern as G;
+    match p {
+        G::Bgp { patterns } => !patterns.is_empty(),
+        G::Join { left, right } => needs_triple(left) || needs_triple(right),
+        G::Union { left, right } => needs_triple(left) && needs_triple(right),
+        G::LeftJoin { left, .. } | G::Minus { left, .. } => needs_triple(left),
+        G::Filter { inner, .. }
+        | G::Extend { inner, .. }
+        | G::Distinct { inner }
+        | G::Reduced { inner }
+        | G::Project { inner, .. }
+        | G::OrderBy { inner, .. }
+        | G::Slice { inner, .. } => needs_triple(inner),
+        _ => false,
     }
 }
 

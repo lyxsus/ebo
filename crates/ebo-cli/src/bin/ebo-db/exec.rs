@@ -49,14 +49,19 @@ pub fn query(
     wanted: Wanted,
 ) -> R<(&'static str, Vec<u8>)> {
     let mut out = vec![];
+    let (Query::Select { base_iri, .. }
+    | Query::Ask { base_iri, .. }
+    | Query::Construct { base_iri, .. }
+    | Query::Describe { base_iri, .. }) = query;
+    let base = base_iri.as_ref().map(|i| i.as_str());
     match query {
         Query::Select {
             pattern,
             dataset: own,
             ..
         } => {
-            let rows =
-                session.answer(version, pattern, dataset.as_ref().or(own.as_ref()), union)?;
+            let dataset = dataset.as_ref().or(own.as_ref());
+            let rows = session.answer(version, pattern, dataset, union, base)?;
             let variables = projected(pattern).to_vec();
             let columns: Vec<_> = variables
                 .iter()
@@ -84,8 +89,8 @@ pub fn query(
             dataset: own,
             ..
         } => {
-            let rows =
-                session.answer(version, pattern, dataset.as_ref().or(own.as_ref()), union)?;
+            let dataset = dataset.as_ref().or(own.as_ref());
+            let rows = session.answer(version, pattern, dataset, union, base)?;
             QueryResultsSerializer::from_format(wanted.rows)
                 .serialize_boolean_to_writer(&mut out, rows.size > 0)?;
             Ok((wanted.rows.media_type(), out))
@@ -96,8 +101,8 @@ pub fn query(
             dataset: own,
             ..
         } => {
-            let rows =
-                session.answer(version, pattern, dataset.as_ref().or(own.as_ref()), union)?;
+            let dataset = dataset.as_ref().or(own.as_ref());
+            let rows = session.answer(version, pattern, dataset, union, base)?;
             let mut triples = vec![];
             let mut seen = HashSet::new();
             for i in 0..rows.size {
@@ -118,7 +123,7 @@ pub fn query(
             ..
         } => {
             let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, union)?;
+            let rows = session.answer(version, pattern, dataset, union, base)?;
             let triples = describe(&version.data, &rows, union);
             Ok((wanted.graph.media_type(), graph(wanted.graph, &triples)?))
         }
@@ -270,9 +275,28 @@ fn hit(target: &GraphTarget, graph: Option<&Term>) -> bool {
 }
 
 /// Apply an update. Each changing operation rebuilds the store, and the result
-/// replaces the old one only when all of them succeed.
-pub fn update(engine: &Engine, dir: &Path, text: &str, union: bool) -> R<()> {
-    let operations = SparqlParser::new().parse_update(text)?.operations;
+/// replaces the old one only when all of them succeed. `chosen` is the dataset
+/// that protocol parameters give the WHERE clauses.
+pub fn update(
+    engine: &Engine,
+    dir: &Path,
+    text: &str,
+    chosen: Option<QueryDataset>,
+    union: bool,
+) -> R<()> {
+    let parsed = SparqlParser::new().parse_update(text)?;
+    let base = parsed.base_iri.map(|i| i.as_str().to_owned());
+    let mut operations = parsed.operations;
+    if let Some(chosen) = chosen {
+        for operation in &mut operations {
+            if let GraphUpdateOperation::DeleteInsert { using, .. } = operation {
+                if using.is_some() {
+                    return Err("using-graph-uri cannot go with WITH, USING or USING NAMED".into());
+                }
+                *using = Some(chosen.clone());
+            }
+        }
+    }
     let _writer = engine
         .writer
         .lock()
@@ -281,7 +305,8 @@ pub fn update(engine: &Engine, dir: &Path, text: &str, union: bool) -> R<()> {
     let data = engine.run(move |session| {
         let mut version = start;
         for operation in operations {
-            apply(session, &mut version, operation, union).map_err(|e| e.to_string())?;
+            apply(session, &mut version, operation, union, base.as_deref())
+                .map_err(|e| e.to_string())?;
         }
         Ok((*version.data).clone())
     })?;
@@ -293,6 +318,7 @@ fn apply(
     version: &mut Version,
     operation: GraphUpdateOperation,
     union: bool,
+    base: Option<&str>,
 ) -> R<()> {
     use GraphUpdateOperation as U;
     let mut loader;
@@ -336,7 +362,7 @@ fn apply(
             using,
             pattern,
         } => {
-            let rows = session.answer(version, &pattern, using.as_ref(), union)?;
+            let rows = session.answer(version, &pattern, using.as_ref(), union, base)?;
             let (mut gone, mut new) = (vec![], vec![]);
             for i in 0..rows.size {
                 let mut fresh = HashMap::new();

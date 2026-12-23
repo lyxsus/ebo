@@ -364,6 +364,58 @@ glue(xs) = {
     }
 }.
 
+# A relative reference against a base IRI, as RFC 3986 section 5 puts it.
+resolve(base, reference) = {
+    b = findRegex(base, "^([A-Za-z][A-Za-z0-9+.-]*:)(//[^/?#]*)?([^?#]*)(\\?[^#]*)?")[0]::groups.
+    r = findRegex(reference, "^(//[^/?#]*)?([^?#]*)(\\?[^#]*)?(#.*)?$")[0]::groups.
+    above = replaceRegex(b[2], "[^/]*$", "").
+    merged = if {
+        starts(r[1], "/") => r[1];
+        b[2] == "" & b[1] != "" => format("/", r[1]);
+        else => format(above, r[1])
+    }.
+    if {
+        r[0] != "" => format(b[0], r[0], dotless(r[1]), r[2], r[3]);
+        r[1] != "" => format(b[0], b[1], dotless(merged), r[2], r[3]);
+        r[2] != "" => format(b[0], b[1], b[2], r[2], r[3]);
+        else => format(b[0], b[1], b[2], b[3], r[3])
+    }
+}.
+# Take "." and ".." segments out of a path.
+dotless(path) = {
+    parts = split(path, "/").
+    step(kept, i) = if {
+        parts[i] == "." => kept;
+        parts[i] == ".." => [
+            kept[j] for j in std::nn::arange(0, max(count(kept) - 1, min(count(kept), 1)), 1)
+        ];
+        else => concat(kept, [parts[i]])
+    }.
+    kept = iterate([], count(parts), step).
+    open = parts[count(parts) - 1] in [".", ".."].
+    join(if(open, concat(kept, [""]), kept), "/")
+}.
+
+# XPath spells a boolean or a number one way when it casts it to a string.
+spelled(t) = {
+    x = number(t).
+    size = if(x::rank < 0, 0, if(x::n < 0, 0 - x::n, x::n)).
+    if {
+        t::k != "T" => t::x;
+        t::q == format(XSD, "boolean") => if {
+            t::x in ["true", "1"] => "true";
+            t::x in ["false", "0"] => "false";
+            else => t::x
+        };
+        x::rank < 0 => t::x;
+        x::rank == 0 => show(0, x::n)::x;
+        x::rank == 1 => show(1, x::n)::x;
+        x::n == 0 => "0";
+        size < 0.000001 | size >= 1000000 => t::x;
+        else => replaceRegex(format(x::n), "\\.0$", "")
+    }
+}.
+
 trimmed(x) = trim(x).
 cast(name, t) = {
     x = trimmed(t::x).
@@ -371,7 +423,7 @@ cast(name, t) = {
     b = flag(t).
     if {
         t::k == "E" | t::k == "B" => fail;
-        name == "string" => text(t::x);
+        name == "string" => text(spelled(t));
         t::k == "I" | t::k == "L" => fail;
         name == "boolean" => if {
             low::rank >= 0 => truth(low::n != 0);
@@ -391,6 +443,7 @@ cast(name, t) = {
             }
         };
         !(name in ranks) => fail;
+        position(name) > 1 & x in ["NaN", "INF", "+INF", "-INF"] => typed(x, name);
         b >= 0 => show(position(name), b);
         else => {
             rank = position(name).
@@ -430,8 +483,9 @@ pub call(ctx, name, xs) = {
         name == "IRI" => if {
             a::k == "I" => a;
             a::k != "S" => fail;
-            matchesRegex(a::x, "^[A-Za-z][A-Za-z0-9+.-]*:[^\\x00-\\x20<>\"{}|\\\\^`]*$") =>
-                iri(a::x);
+            !matchesRegex(a::x, "^[^\\x00-\\x20<>\"{}|\\\\^`]*$") => fail;
+            matchesRegex(a::x, "^[A-Za-z][A-Za-z0-9+.-]*:") => iri(a::x);
+            count(xs) > 1 => iri(resolve(b::x, a::x));
             else => fail
         };
         name == "STRLEN" => if(textual(a), number1(size(a::x)), fail);
@@ -464,7 +518,11 @@ pub call(ctx, name, xs) = {
         name == "ENCODE_FOR_URI" =>
             if(textual(a), text(join(map(safe, letters(a::x)), "")), fail);
         name == "STRLANG" => if(a::k == "S" & b::k == "S", tagged(a::x, lower(b::x)), fail);
-        name == "STRDT" => if(a::k == "S" & b::k == "I", v("T", b::x, a::x), fail);
+        name == "STRDT" => if {
+            a::k != "S" | b::k != "I" => fail;
+            b::x == format(XSD, "string") => text(a::x);
+            else => v("T", b::x, a::x)
+        };
         name == "ABS" => rounded(a, n => if(n < 0, 0 - n, n));
         name == "CEIL" => rounded(a, n => 0 - floor(0 - n));
         name == "FLOOR" => rounded(a, floor);

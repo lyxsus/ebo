@@ -85,14 +85,20 @@ pub append(a, b) = {
 # Pair the rows of two tables that agree on every shared column. An unbound
 # value agrees with anything, so a column that has some is split into its bound
 # and unbound rows, and each part is matched on the columns it does have.
-pub pairs(a, b) = {
+# `silent` names a shared column that must agree but that MINUS does not count,
+# the variable of an enclosing GRAPH.
+pub pairs(a, b, silent) = {
     shared = [n for n in names(a) if n in names(b)].
     solid(n) = bound(column(a, n)) & bound(column(b, n)).
     firm = [n for n in shared if solid(n)].
     loose = [n for n in shared if !(n in firm)].
-    found = matched(a, b, firm, loose, series(a::size), series(b::size)).
+    found = matched(a, b, silent, firm, loose, series(a::size), series(b::size)).
     # Parts are found one after another. Put the left rows back in order.
-    order = if(count(loose) == 0, series(count(found::left)), sortIndex([found::left])).
+    order = if(
+        count(loose) == 0,
+        series(count(found::left)),
+        sortIndex([found::left])
+    ).
     (
         left: gather(found::left, order),
         right: gather(found::right, order),
@@ -104,9 +110,10 @@ pub pairs(a, b) = {
 # The rows among `left` of a and `right` of b that are equal on the columns `on`
 # and agree on the columns `rest`. `touching` lists the left rows of the pairs
 # that have at least one of these columns bound on both sides.
-matched(a, b, on, rest, left, right) = if {
-    count(left) == 0 | count(right) == 0 => (left: ints([]), right: ints([]), touching: ints([]));
-    count(rest) == 0 => equal(a, b, on, left, right);
+matched(a, b, silent, on, rest, left, right) = if {
+    count(left) == 0 | count(right) == 0 =>
+        (left: ints([]), right: ints([]), touching: ints([]));
+    count(rest) == 0 => equal(a, b, silent, on, left, right);
     else => {
         n = rest[0].
         others = [rest[i] for i in arange(1, count(rest), 1)].
@@ -119,10 +126,10 @@ matched(a, b, on, rest, left, right) = if {
         }.
         l = split(a, left).
         r = split(b, right).
-        first = matched(a, b, concat(on, [n]), others, l::some, r::some).
-        second = matched(a, b, on, others, l::some, r::none).
-        third = matched(a, b, on, others, l::none, r::some).
-        fourth = matched(a, b, on, others, l::none, r::none).
+        first = matched(a, b, silent, concat(on, [n]), others, l::some, r::some).
+        second = matched(a, b, silent, on, others, l::some, r::none).
+        third = matched(a, b, silent, on, others, l::none, r::some).
+        fourth = matched(a, b, silent, on, others, l::none, r::none).
         all = [first, second, third, fourth].
         more(found, i) = (
             left: concat(found::left, all[i + 1]::left),
@@ -132,25 +139,28 @@ matched(a, b, on, rest, left, right) = if {
         iterate(first, 3, more)
     }
 }.
-equal(a, b, on, left, right) = {
+equal(a, b, silent, on, left, right) = {
     keys = [gather(column(b, n), right) for n in on].
     order = if(count(on) == 0, series(count(right)), sortIndex(keys)).
     wanted = [gather(column(a, n), left) for n in on].
     narrow(span, k) = equalRange(gather(keys[k], order), wanted[k], span::low, span::high).
-    start = (low: repeated(0, count(left)), high: repeated(count(right), count(left))).
+    start = (
+        low: repeated(0, count(left)),
+        high: repeated(count(right), count(left))
+    ).
     span = iterate(start, count(on), narrow).
     x = expandRanges(span::low, span::high).
     found = gather(left, x::parent).
     (
         left: found,
         right: gather(right, gather(order, x::at)),
-        touching: if(count(on) == 0, ints([]), found)
+        touching: if(count([n for n in on if n != silent]) == 0, ints([]), found)
     )
 }.
 
 # b was computed after a, so its texts include those of a.
 pub join(a, b) = {
-    p = pairs(a, b).
+    p = pairs(a, b, "").
     l = rows(a, p::left).
     r = rows(b, p::right).
     merged(n) = {

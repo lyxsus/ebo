@@ -244,7 +244,48 @@ nodes(ctx, t, slot, g) = {
     table::with(table::rows(t, all::row), slot::name, all::node)
 }.
 
-pub path(ctx, t, q) = {
+# Whether a path can lead from a node to itself in no steps.
+zeroable(path) = if {
+    path::op in ["ZeroOrOne", "ZeroOrMore"] => true;
+    path::op == "Sequence" => zeroable(path::left) & zeroable(path::right);
+    path::op == "Alternative" => zeroable(path::left) | zeroable(path::right);
+    path::op in ["Reverse", "OneOrMore"] => zeroable(path::path);
+    else => false
+}.
+# A variable stands for a node of the graph, so a path of no steps cannot start
+# at a value that is not one. A constant may be any term. "#s" and "#o" hold
+# constants that the dictionary lacks.
+anchored(ctx, t, q) = {
+    names = [
+        end::name for end in [q::s, q::o] if end::open & end::name in table::names(t) & !(end::name in ["#s", "#o"])
+    ].
+    step(state, i) = table::keep(state, isNode(ctx, state, q::g, table::column(state, names[i]))).
+    if(zeroable(q::path), iterate(t, count(names), step), t)
+}.
+isNode(ctx, t, g, at) = {
+    side(s, o) = {
+        found = store::locate(
+            ctx::db,
+            s,
+            free,
+            o,
+            if(ctx::dataset::given, free, graphSlot(ctx, t, g))
+        ).
+        if(
+            plain(ctx, g),
+            combine(">", wide(found::high, t::size), wide(found::low, t::size)),
+            table::marked(quads(ctx, t, g, found)::parent, t::size)
+        )
+    }.
+    store::either(side(fixed(at), free), side(free, fixed(at)))
+}.
+
+pub path(ctx, t, q) = if(
+    openGraph(t, q::g),
+    path(ctx, graphs(ctx, t, q::g::slot), q),
+    walk(ctx, anchored(ctx, t, q), q)
+).
+walk(ctx, t, q) = {
     s = want(ctx, t, q::s).
     o = want(ctx, t, q::o).
     back = !s::bound & o::bound.
@@ -259,8 +300,7 @@ pub path(ctx, t, q) = {
     next = table::rows(t, x::row).
     goal = want(ctx, next, end).
     if {
-        openGraph(t, q::g) => path(ctx, graphs(ctx, t, q::g::slot), q);
-        !s::bound & !o::bound => path(ctx, nodes(ctx, t, q::s, q::g), q);
+        !s::bound & !o::bound => walk(ctx, nodes(ctx, t, q::s, q::g), q);
         goal::bound => table::keep(next, combine("==", x::node, goal::at));
         else => table::with(next, end::name, x::node)
     }

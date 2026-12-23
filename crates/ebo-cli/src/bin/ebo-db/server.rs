@@ -179,7 +179,11 @@ fn respond(
         if origin || *request.method() != Method::Post {
             return error(403, "updates are not accepted from web pages");
         }
-        return match exec::update(engine, dir, text, options.union) {
+        let chosen = match dataset(&params, "using-graph-uri", "using-named-graph-uri") {
+            Ok(d) => d,
+            Err(e) => return error(400, e),
+        };
+        return match exec::update(engine, dir, text, chosen, options.union) {
             Ok(()) => Reply {
                 status: 204,
                 media: "text/plain",
@@ -195,7 +199,7 @@ fn respond(
         Ok(q) => q,
         Err(e) => return error(400, e),
     };
-    let dataset = match dataset(&params) {
+    let dataset = match dataset(&params, "default-graph-uri", "named-graph-uri") {
         Ok(d) => d,
         Err(e) => return error(400, e),
     };
@@ -214,7 +218,7 @@ fn respond(
 }
 
 /// The dataset that protocol parameters choose, which replaces the query's own.
-fn dataset(params: &[(String, String)]) -> R<Option<QueryDataset>> {
+fn dataset(params: &[(String, String)], default: &str, named: &str) -> R<Option<QueryDataset>> {
     let graphs = |name: &str| {
         params
             .iter()
@@ -222,7 +226,7 @@ fn dataset(params: &[(String, String)]) -> R<Option<QueryDataset>> {
             .map(|(_, v)| oxrdf::NamedNode::new(v.as_str()))
             .collect::<Result<Vec<_>, _>>()
     };
-    let (default, named) = (graphs("default-graph-uri")?, graphs("named-graph-uri")?);
+    let (default, named) = (graphs(default)?, graphs(named)?);
     Ok(
         (!default.is_empty() || !named.is_empty()).then_some(QueryDataset {
             default,
