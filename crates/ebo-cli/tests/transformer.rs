@@ -425,3 +425,87 @@ fn chat_refuses_unknown_models_bad_flags_and_a_full_context() {
         "context holds 4",
     );
 }
+
+#[test]
+fn choices_override_the_highest_score_and_skip_forced_passes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    chat_model(d);
+    let run = |prompt: &[&str], choices: &str, flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .current_dir(d)
+            .args(["model", "generate", "chat.ebo", "."])
+            .args(prompt)
+            .args(["--steps", "4", "--kv-cache", "--choices", choices])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let read = |out| serde_json::from_str::<Value>(&success(out)).unwrap();
+    let text = ["--prompt", "<a>"];
+    // Unconstrained, <a> continues with hello there friend <e>.
+    for flags in [&[][..], &["--temperature", "0.8", "--seed", "5"]] {
+        let got = read(run(&text, r#"["friend hello", "there"]"#, flags));
+        let choice = got["choice"].as_str().unwrap();
+        assert!(["friend hello", "there"].contains(&choice), "{got}");
+        assert_eq!(got["text"], choice);
+    }
+    // The model prefers to continue, or to stop where hello leads nowhere.
+    let got = read(run(&text, r#"["hello", "hello there"]"#, &[]));
+    assert_eq!(got["choice"], "hello there");
+    assert_eq!(got["generated"], json!([3, 4]));
+    let got = read(run(&text, r#"["friend", "friend there"]"#, &[]));
+    assert_eq!(got["choice"], "friend");
+    assert_eq!(got["generated"], json!([5, 2]));
+    // Only the first pass and the one after the forced 5 choose anything.
+    let got = read(run(
+        &["[1]"],
+        "[[3,5,4],[3,5,3,3]]",
+        &["--plan", "--prefill-chunk", "1"],
+    ));
+    // Tied scores resolve to the lowest allowed ID.
+    assert_eq!(got["choice"], json!([3, 5, 3, 3]));
+    let one = read(run(&["[1]"], "[[3,5,4,4]]", &["--plan"]));
+    assert_eq!(one["generated"], json!([3, 5, 4, 4]));
+    let passes = |r: &Value| -> u64 {
+        let plan = r["plan"]["operations"].as_object().unwrap();
+        plan.iter()
+            .filter(|(name, _)| name.starts_with("attention"))
+            .map(|(_, n)| n.as_u64().unwrap())
+            .sum()
+    };
+    assert_eq!((passes(&got), passes(&one)), (2, 1));
+
+    put(d, "ids.json", r#"["there"]"#);
+    assert_eq!(read(run(&text, "@ids.json", &[]))["choice"], "there");
+    failure(run(&text, r#"["missing"]"#, &[]), "cannot reproduce");
+    failure(run(&["[1]"], "[[3,3,3,3,3]]", &[]), "--steps 5");
+}
+
+#[test]
+fn chat_choices_restrict_every_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    chat_model(d);
+    let with = |choices, more: &[&str]| {
+        let flags = [&["--program", "chat.ebo", "--choices", choices], more].concat();
+        chat(d, "hello\nthere\n", &flags)
+    };
+    assert_eq!(
+        success(with(r#"["friend there hello", "friend there there"]"#, &[])),
+        "friend there hello\n".repeat(2)
+    );
+    assert_eq!(
+        success(with(r#"["friend", "friend there"]"#, &[])),
+        "friend\n".repeat(2)
+    );
+    failure(with(r#"["there"]"#, &["--think"]), "--think");
+    failure(
+        with(r#"["there there"]"#, &["--max-tokens", "1"]),
+        "--max-tokens 2",
+    );
+    failure(
+        with(r#"["there there there"]"#, &["--context", "6"]),
+        "context holds 6",
+    );
+}

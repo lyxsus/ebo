@@ -134,7 +134,7 @@ const COMMANDS: &[Command] = &[
     ),
     cmd(
         "chat",
-        "CHECKPOINT [--program FILE] [--device cpu|metal] [--system TEXT] [--think] [--max-tokens N] [--context N] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--stats]",
+        "CHECKPOINT [--program FILE] [--device cpu|metal] [--system TEXT] [--think] [--choices JSON|@FILE] [--max-tokens N] [--context N] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--stats]",
         "Talk to a local model",
     ),
     cmd(
@@ -426,7 +426,7 @@ const COMMANDS: &[Command] = &[
     // model
     cmd(
         "model generate",
-        "PROGRAM CHECKPOINT JSON_IDS|--prompt TEXT --steps N [--device cpu|metal] [--kv-cache [--prefill-chunk N]] [--plan] [--no-fusion] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--logits FILE | --trace FILE]",
+        "PROGRAM CHECKPOINT JSON_IDS|--prompt TEXT --steps N [--choices JSON|@FILE] [--device cpu|metal] [--kv-cache [--prefill-chunk N]] [--plan] [--no-fusion] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--logits FILE | --trace FILE]",
         "Generate text from a local checkpoint",
     ),
     cmd(

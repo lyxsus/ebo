@@ -1,6 +1,7 @@
 //! Interactive conversation with a local checkpoint. The forward pass and the
 //! token choice are Ebo expressions, as in `generate`. The host renders the
 //! checkpoint's own chat template and keeps one KV cache across turns.
+use super::choices::{Choices, Cursor};
 use super::*;
 use ebo_runtime::program::KvCache;
 use std::{
@@ -26,6 +27,7 @@ struct Options {
     p: f32,
     seed: i64,
     stats: bool,
+    choices: Option<String>,
 }
 impl Options {
     /// Sampling defaults come from the checkpoint's generation_config.json.
@@ -48,6 +50,7 @@ impl Options {
             p: number("top_p", 1.) as f32,
             seed: clock,
             stats: false,
+            choices: None,
         };
         let mut seen = BTreeSet::new();
         let mut args = args.iter();
@@ -63,6 +66,7 @@ impl Options {
                     let bad = |_| format!("bad {flag}");
                     match flag.as_str() {
                         "--program" => o.program = Some(value.clone()),
+                        "--choices" => o.choices = Some(value.clone()),
                         "--system" => o.system = Some(value.clone()),
                         "--device" => {
                             o.metal = match value.as_str() {
@@ -90,6 +94,9 @@ impl Options {
         if o.max_tokens == 0 || !(2..=65536).contains(&o.context) {
             return Err("expected --max-tokens above 0 and --context between 2 and 65536".into());
         }
+        if o.think && o.choices.is_some() {
+            return Err("--choices restricts the whole reply and cannot follow --think".into());
+        }
         Ok(o)
     }
 }
@@ -105,6 +112,10 @@ struct Decoder<'m> {
     fed: Vec<i64>,
     kv: KvCache,
     draws: i64,
+    // Reply tokens that the constraint supplied without a prediction.
+    unread: Vec<i64>,
+    choices: Option<&'m Choices>,
+    cursor: Option<Cursor<'m>>,
 }
 impl Decoder<'_> {
     /// Extend the cache. Only a pass that predicts evaluates the vocabulary
@@ -115,14 +126,11 @@ impl Decoder<'_> {
                 .map(Value::Float)
                 .map_err(|_| "bad sampler".to_string())
         };
-        let inputs = BTreeMap::from([
+        let mut inputs = BTreeMap::from([
             ("position".into(), Value::Integer(self.fed.len() as i64)),
             ("weights".into(), self.weights.clone()),
             ("config".into(), self.config.clone()),
-            (
-                "tokens".into(),
-                Value::List(tokens.iter().copied().map(Value::Integer).collect()),
-            ),
+            ("tokens".into(), integers(tokens)),
             ("eboTemp".into(), real(self.options.temp)?),
             ("eboP".into(), real(self.options.p)?),
             ("eboK".into(), Value::Integer(self.options.k)),
@@ -131,6 +139,9 @@ impl Decoder<'_> {
                 Value::Integer(self.options.seed.wrapping_add(self.draws) & i64::MAX),
             ),
         ]);
+        if let Some(cursor) = &self.cursor {
+            inputs.insert("eboAllowed".into(), integers(&cursor.allowed()));
+        }
         let mut deny = |_: &str, _: &str| Err("chat cannot load graphs".to_owned());
         let mut engine = Engine::inference(self.model, &mut deny, inputs);
         engine.use_model_cache(&self.files);
@@ -152,7 +163,12 @@ impl Decoder<'_> {
         }
         self.draws += 1;
         match value {
-            Value::Integer(id) if (0..self.vocab).contains(&id) => Ok(Some(id)),
+            Value::Integer(id) if (0..self.vocab).contains(&id) => {
+                if let Some(cursor) = &mut self.cursor {
+                    cursor.advance(id)?;
+                }
+                Ok(Some(id))
+            }
             _ => Err("expected a token ID inside the vocabulary".into()),
         }
     }
@@ -168,11 +184,27 @@ impl Decoder<'_> {
             .count();
         self.kv.truncate(keep);
         self.fed.truncate(keep);
+        self.unread.clear();
+        self.cursor = self.choices.map(Choices::start);
         for chunk in prefix[keep..].chunks(CHUNK) {
             self.pass(chunk, false)?;
         }
         self.pass(&[*last], true)?
             .ok_or("missing prediction".into())
+    }
+    /// The token after `last`. One without an alternative needs no pass.
+    fn next(&mut self, last: i64) -> Result<i64> {
+        self.unread.push(last);
+        if let Some(cursor) = &mut self.cursor
+            && let Some(id) = cursor.forced()?
+        {
+            return Ok(id);
+        }
+        let tokens = std::mem::take(&mut self.unread);
+        self.pass(&tokens, true)?.ok_or("missing prediction".into())
+    }
+    fn complete(&self) -> bool {
+        self.cursor.as_ref().is_some_and(|c| c.result().is_some())
     }
 }
 
@@ -218,22 +250,26 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         Source::new(
             label,
             format!(
-                "{source}\neboNextId = sampleToken(logits[count(tokens) - 1],eboTemp,eboK,eboP,eboSeed)."
+                "{source}\neboNextId = {}.",
+                choices::selection(true, options.choices.is_some())
             ),
         ),
         |_, _| Err("chat accepts only explicitly supplied checkpoint inputs".into()),
     )
     .map_err(|e| e.to_string())?;
-    let mut stops = BTreeSet::new();
-    for source in [&config["eos_token_id"], &defaults["eos_token_id"]] {
-        stops.extend(source.as_i64());
-        stops.extend(
-            source
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Json::as_i64),
-        );
+    let stops = stop_tokens(&[&config["eos_token_id"], &defaults["eos_token_id"]]);
+    let vocab = config["vocab_size"].as_i64().ok_or("missing vocab_size")?;
+    let choices = options
+        .choices
+        .as_ref()
+        .map(|text| Choices::parse(text, Some(&tokenizer), &stops, vocab))
+        .transpose()?;
+    // Every reply has room for one token, or for any of the choices.
+    let need = choices.as_ref().map_or(1, Choices::longest);
+    if need > options.max_tokens {
+        return Err(format!(
+            "--choices needs --max-tokens {need} to complete every choice"
+        ));
     }
     let limit = config["max_position_embeddings"]
         .as_u64()
@@ -249,11 +285,14 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         weights,
         files,
         config: numeric_config(&config)?,
-        vocab: config["vocab_size"].as_i64().ok_or("missing vocab_size")?,
+        vocab,
         options,
         fed: vec![],
         kv: KvCache::default(),
         draws: 0,
+        unread: vec![],
+        choices: choices.as_ref(),
+        cursor: None,
     };
     let opening: Vec<Json> = decoder
         .options
@@ -285,11 +324,10 @@ pub fn run(args: Vec<String>) -> Result<bool> {
         }
         let rendered = template.render(&messages, decoder.options.think)?;
         let prompt = investigate::encode(&tokenizer, &rendered)?;
-        if prompt.len() >= limit {
-            let why = format!(
-                "the conversation needs {} tokens and the context holds {limit}",
-                prompt.len()
-            );
+        let least = prompt.len() + need - 1;
+        if least >= limit {
+            let why =
+                format!("the conversation needs {least} tokens and the context holds {limit}");
             if !terminal {
                 return Err(why);
             }
@@ -314,10 +352,10 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                 }
                 shown = text;
             }
-            if reply.len() == room {
+            if reply.len() == room || decoder.complete() {
                 break;
             }
-            next = decoder.pass(&[next], true)?.ok_or("missing prediction")?;
+            next = decoder.next(next)?;
             steps += 1;
         }
         crate::write_stdout("\n")?;

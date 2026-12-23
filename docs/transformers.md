@@ -246,6 +246,39 @@ retain top k, apply temperature softmax, retain the smallest prefix reaching
 p, and renormalize. A SplitMix64 draw uses seed plus the generation step.
 Identical inputs replay deterministically. Device rounding can change logits.
 
+### Allowed choices
+
+`--choices` limits the output to a finite set of answers, such as labels or
+document IDs. It takes a JSON array, inline or from `@FILE`. The report's
+`choice` field holds the selected value.
+
+```sh
+target/release/ebo model generate examples/transformers/qwen3-cached.ebo "$QWEN" \
+    --prompt "The capital of France is" --steps 8 --kv-cache \
+    --choices '[" Paris", " London", " New York"]'
+echo "Is a KV cache a kind of memory?" | target/release/ebo chat "$QWEN" --choices '["yes", "no"]'
+```
+
+With `--prompt` and in `ebo chat` the choices are strings. A string that
+continues a prompt usually needs its leading space. With JSON token IDs each
+choice is an array of IDs. The host encodes each string once, separately from
+the prompt, and permits only that token sequence.
+
+At each step the host gives the program the IDs that extend a remaining
+choice. The selection is `eboAllowed[argmax(row[eboAllowed])]`, or the same
+with `sampleToken`, where `row` holds the last position's logits. Other IDs
+cannot be selected whatever their scores, and top-k and top-p count only
+allowed ones. A stop token is allowed only when a choice is complete and a
+longer one begins with it. Tokens without an alternative skip the forward pass.
+
+Generation refuses empty, repeated or out-of-vocabulary choices, strings the
+tokenizer cannot reproduce, choices containing a stop token, and a `--steps`
+or `--max-tokens` limit too small for the longest choice. `--choices` cannot
+be combined with `--think`. The result is always one of the choices, even
+when none is right. Include one such as `"unknown"` to let the model decline.
+Tokens are scored one at a time, so the result need not be the choice with
+the highest total probability.
+
 ### Execution plans
 
 `--plan` reports counts of selected dense operations across generation steps.
