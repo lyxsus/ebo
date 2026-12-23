@@ -1,0 +1,51 @@
+update,backward rule,loss
+0,straight through,3.4151
+1,straight through,2.7274
+2,straight through,2.2535
+3,straight through,1.6809
+4,straight through,1.2674
+5,straight through,0.9031
+6,straight through,0.5764
+7,straight through,0.3852
+8,straight through,0.2504
+9,straight through,0.1649
+10,straight through,0.1019
+11,straight through,0.0596
+12,straight through,0.0466
+13,straight through,0.0306
+14,straight through,0.0245
+15,straight through,0.0166
+16,straight through,0.0137
+17,straight through,0.009
+18,straight through,0.0076
+19,straight through,0.0065
+20,straight through,0.0056
+21,straight through,0.0049
+22,straight through,0.0043
+23,straight through,0.0039
+24,straight through,0.0035
+0,zero,3.4151
+1,zero,3.4151
+2,zero,3.4151
+3,zero,3.4151
+4,zero,3.4151
+5,zero,3.4151
+6,zero,3.4151
+7,zero,3.4151
+8,zero,3.4151
+9,zero,3.4151
+10,zero,3.4151
+11,zero,3.4151
+12,zero,3.4151
+13,zero,3.4151
+14,zero,3.4151
+15,zero,3.4151
+16,zero,3.4151
+17,zero,3.4151
+18,zero,3.4151
+19,zero,3.4151
+20,zero,3.4151
+21,zero,3.4151
+22,zero,3.4151
+23,zero,3.4151
+24,zero,3.4151

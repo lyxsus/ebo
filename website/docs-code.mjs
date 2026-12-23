@@ -43,7 +43,9 @@ export function codeBlock(page, lang = '', text, lessons, legacy) {
       ? { dataset: 'Ebo · data', scalar: 'Ebo · verified', checked: 'Ebo · checked' }[
           program.mode
         ] || 'Ebo'
-      : { sh: 'Terminal', rust: 'Rust', json: 'JSON', ttl: 'Turtle', output: 'Result' }[syntax] ||
+      : { sh: 'Terminal', rust: 'Rust', json: 'JSON', ttl: 'Turtle', output: 'Result', metal: 'Metal', stablehlo: 'StableHLO', proof: 'Proof' }[
+          syntax
+        ] ||
         'Notation'
   let position,
     data = '',

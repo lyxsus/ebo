@@ -1,6 +1,7 @@
 import { version } from './assets.mjs'
 import { builtins } from './builtins.mjs'
 import { find } from './search.mjs'
+import { chart, figures, graph, posts, readPost } from './blog.mjs'
 import { scenes } from './visual-programs.mjs'
 import { tryEdit } from './example-edits.mjs'
 import { expectedError } from './tours.mjs'
@@ -69,6 +70,28 @@ for (const [query, target] of [
   assert(read(page).includes('id="' + anchor + '"'), query)
 }
 console.log(html.length + ' pages, ' + links + ' local references checked')
+
+const draft = '---\ntitle: A & B\ndate: 2026-02-28\nsummary: Two letters.\ndraft: true\n---\nText.\n'
+assert.equal(readPost('a-b.md', draft).key, 'blog-a-b')
+assert.equal(readPost('a-b.md', draft).draft, true)
+assert.equal(readPost('a-b.md', draft.replace('draft: true\n', '')).draft, false)
+assert.throws(() => readPost('a-b.md', draft.replace('02-28', '02-30')), /YYYY-MM-DD/)
+assert.throws(() => readPost('a-b.md', draft.replace('summary: Two letters.\n', '')), /add a summary/)
+assert.throws(() => readPost('a-b.md', draft.replace('draft:', 'drafts:')), /unknown field/)
+assert(posts().every((post) => !post.draft))
+for (const post of posts(process.env.DRAFTS === '1')) {
+  assert(html.includes(post.key + '.html') && read('blog.html').includes(post.key + '.html'), post.key)
+  assert.doesNotMatch(read(post.key + '.html'), /<pre><code>[^<]*digraph/, post.key)
+}
+const bars = '{"data":{"values":[{"n":"<a>","v":2}]},"mark":"bar","encoding":{"x":{"field":"v"},"y":{"field":"n"}}}'
+const drawn = await chart(bars, 'test')
+assert.match(drawn.drawing, /class="wide"><svg[\s\S]*class="narrow"><svg/)
+assert.match(drawn.drawing, /<title>v: 2; n: &lt;a/)
+assert.match(drawn.data, /<td>&lt;a&gt;<\/td>/)
+assert.match(graph('digraph { a -> b }').drawing, /^<svg[\s\S]*class="edge"/)
+await assert.rejects(figures('test', '```chart\n{}\n```'), /write a caption/)
+await assert.rejects(figures('test', '```graph Arrows\ndigraph { a -> }\n```'), /graph "Arrows"/)
+console.log('Blog headers, drafts and figures checked')
 
 for (const name of Object.keys(scenes))
   assert(read('visuals.html').includes('data-scene="' + name + '"'))

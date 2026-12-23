@@ -2600,3 +2600,415 @@ article .example-card h3 a:hover:after {
   font-weight: 650;
   color: var(--accent);
 }
+/* Blog. The four series colors pass contrast and color blindness checks on --paper. */
+:root {
+  --series-1: #7b45a8;
+  --series-2: #c2621f;
+  --series-3: #2673c9;
+  --series-4: #1a8a6a;
+}
+[data-theme='dark'] {
+  --series-1: #a878dc;
+  --series-2: #cf7434;
+  --series-3: #4a8fe0;
+  --series-4: #2fa07f;
+}
+.docs.post {
+  grid-template-columns: minmax(0, 1040px);
+}
+.post .outline {
+  display: none;
+}
+.post article {
+  padding-top: clamp(40px, 6vw, 84px);
+  font-size: 18px;
+}
+.post article > * {
+  max-width: 720px;
+  margin-inline: auto;
+}
+.post article > .breakout {
+  max-width: none;
+}
+.post .eyebrow,
+.post article h1,
+.post article h1 + p {
+  text-align: center;
+}
+.post article h1 {
+  max-width: 900px;
+  font-size: clamp(50px, 8vw, 104px);
+  line-height: 0.98;
+  margin-block: 20px 26px;
+}
+.post article h1 + p {
+  font: 400 clamp(21px, 2.3vw, 27px)/1.42 var(--serif);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.post article h2 {
+  font: 500 clamp(33px, 3.8vw, 46px)/1.1 var(--serif);
+  letter-spacing: -0.035em;
+  margin-top: 2.1em;
+}
+.post .jump {
+  display: block;
+  width: fit-content;
+  border: 0;
+  padding: 0;
+  font-size: 15px;
+}
+.post .jump summary {
+  color: var(--accent);
+  text-align: center;
+}
+.post article .snippet,
+.post article .plot {
+  margin-block: 34px;
+}
+.post .snippet pre {
+  max-height: none;
+}
+.posts {
+  width: min(91%, 740px);
+  margin: auto;
+  padding: 42px 0 72px;
+}
+.posts h1 {
+  font: 500 clamp(42px, 4.2vw, 61px)/1.055 var(--serif);
+  letter-spacing: -0.044em;
+  margin: 0;
+}
+.posts > a {
+  display: block;
+  border-top: 1px solid var(--line);
+  padding: 26px 0;
+}
+.posts > p + a {
+  margin-top: 36px;
+}
+.posts > a:hover {
+  text-decoration: none;
+}
+.posts > a:hover h2 {
+  color: var(--accent);
+}
+.posts h2 {
+  font-size: 27px;
+  line-height: 1.24;
+  letter-spacing: -0.03em;
+  margin: 6px 0;
+}
+.posts a p {
+  margin: 0;
+}
+.plot {
+  margin: 30px 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+.plot .canvas {
+  overflow-x: auto;
+}
+.plot svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+}
+.plot .narrow {
+  display: none;
+}
+.plot figcaption {
+  margin-top: 14px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.plot details {
+  margin-top: 8px;
+  font-size: 14px;
+}
+.plot summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.plot table {
+  margin: 10px 0 0;
+  font-size: 14px;
+}
+.graph text {
+  font-family: DMSans, sans-serif;
+  fill: var(--ink);
+}
+.graph .edge text {
+  fill: var(--muted);
+}
+.graph .node :is(path, polygon, ellipse) {
+  fill: var(--soft);
+  stroke: var(--line);
+}
+.graph .edge path {
+  stroke: var(--muted);
+}
+.graph .edge polygon {
+  fill: var(--muted);
+  stroke: var(--muted);
+}
+.graph .cluster :is(path, polygon) {
+  fill: none;
+  stroke: var(--line);
+}
+.graph .strong :is(path, polygon, ellipse) {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.graph .edge.strong polygon {
+  fill: var(--accent);
+}
+/* Figures that a post writes as HTML. The homepage shows the first one too. */
+.overture {
+  margin-inline: 0;
+  --row: minmax(150px, 0.8fr) minmax(0, 1.65fr) 2.2em minmax(0, 1.1fr);
+  position: relative;
+  margin-block: 52px;
+  padding: clamp(28px, 4.6vw, 60px) clamp(18px, 4vw, 52px);
+  border-radius: 24px;
+  color: #fff6fa;
+  background: radial-gradient(90% 150% at 62% 50%, #5b3f7c, transparent 62%), #302842;
+}
+.overture div {
+  display: grid;
+  grid-template-columns: var(--row);
+  align-items: center;
+  font: clamp(17px, 2.1vw, 25px)/1.3 var(--mono);
+}
+.overture div + div {
+  margin-top: clamp(22px, 3vw, 38px);
+}
+.overture small {
+  font: 15px/1.3 DMSans, sans-serif;
+  color: #cabece;
+}
+.overture code {
+  padding: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: -0.02em;
+  color: inherit;
+  white-space: nowrap;
+}
+.overture small + code {
+  text-align: right;
+}
+.overture b {
+  text-align: center;
+  font-size: 1.35em;
+  line-height: 1;
+  color: #ffcaa3;
+}
+.ideas {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 34px clamp(24px, 4vw, 52px);
+}
+.ideas a {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.ideas a:hover {
+  text-decoration: none;
+}
+.ideas a:hover h3 {
+  color: var(--accent);
+}
+.ideas h3 {
+  margin: 0;
+  font: 500 28px/1.15 var(--serif);
+  letter-spacing: -0.03em;
+}
+.ideas p {
+  margin: 8px 0 0;
+}
+.algebras,
+.goals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-block: 44px;
+}
+.algebras > div,
+.goals > section {
+  padding: clamp(18px, 2.6vw, 30px);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--paper);
+}
+.algebras h3,
+.goals h3 {
+  margin: 0;
+  letter-spacing: -0.025em;
+  font: 500 30px/1.1 var(--serif);
+}
+.algebras .permalink {
+  display: none;
+}
+.algebras p {
+  margin: 6px 0 14px;
+  font-size: 15.5px;
+  color: var(--muted);
+}
+.algebras > div > code {
+  display: block;
+  margin-bottom: 14px;
+  padding: 0;
+  background: none;
+  font-size: 15px;
+}
+.goals p {
+  margin: 12px 0 0;
+  font-size: 17px;
+  line-height: 1.62;
+}
+.algebras table {
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+  margin: 0;
+  font-size: 15px;
+}
+.post .algebras :is(th, td) {
+  padding: 9px 8px;
+  background: none;
+  border-bottom: 0;
+}
+.algebras thead th {
+  font-weight: 500;
+  color: var(--muted);
+}
+.post .algebras th:first-child {
+  width: 3.2em;
+  padding-left: 0;
+}
+.algebras tbody :is(th, td) {
+  border-top: 1px solid var(--line);
+}
+.post .algebras td.on {
+  font-weight: 650;
+  color: #312944;
+  background: var(--lavender);
+}
+.algebras figcaption,
+.scale figcaption {
+  grid-column: 1 / -1;
+  max-width: 720px;
+  margin: 6px auto 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.triptych {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-block: 34px;
+}
+.post article .triptych .plot {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+.triptych figcaption {
+  order: -1;
+  margin: 0 0 14px;
+  font: 500 24px/1.2 var(--serif);
+  color: var(--ink);
+}
+.triptych .canvas {
+  margin-block: auto;
+}
+.scale {
+  margin-block: 40px;
+}
+.squares {
+  --unit: 1.12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 24px 14px;
+}
+.squares div {
+  width: calc(var(--side) * var(--unit));
+  min-width: 58px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.squares i {
+  display: block;
+  width: calc(var(--side) * var(--unit));
+  aspect-ratio: 1;
+  margin-bottom: 12px;
+  border-radius: 3px;
+  background: var(--lavender);
+}
+.squares .core i {
+  background: #c2621f;
+}
+.squares b {
+  display: block;
+  /* Two lines for every name, so that the squares share a baseline. */
+  min-height: 2.7em;
+  font-weight: 650;
+  color: var(--ink);
+}
+.squares span {
+  color: var(--muted);
+}
+.scale figcaption {
+  margin-top: 24px;
+}
+@media (max-width: 820px) {
+  .overture {
+    --row: minmax(0, 1.75fr) 1.8em minmax(0, 1fr);
+  }
+  .overture small {
+    grid-column: 1 / -1;
+    margin-bottom: 8px;
+    text-align: center;
+  }
+  .triptych {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ideas {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .squares {
+    --unit: 0.62px;
+  }
+}
+@media (max-width: 600px) {
+  .post article {
+    font-size: 17px;
+  }
+  .overture div {
+    font-size: clamp(12px, 3.7vw, 17px);
+  }
+  .algebras,
+  .goals,
+  .ideas {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .plot {
+    padding: 14px;
+  }
+  .plot .wide {
+    display: none;
+  }
+  .plot .narrow {
+    display: block;
+  }
+}

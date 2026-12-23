@@ -1,5 +1,5 @@
 import { publicNote } from './public-note.mjs'
-import { rmSync } from 'node:fs'
+import { cpSync, rmSync } from 'node:fs'
 import { visualTours } from './tours.mjs'
 import {
   mkdirSync,
@@ -23,6 +23,7 @@ import { evaluateOrders, evaluateScenes } from './visual-build.mjs'
 import { pictures } from './diagrams.mjs'
 import { scenes } from './visual-programs.mjs'
 import { esc, library } from './library.mjs'
+import { posts, figures, isFigure, listing } from './blog.mjs'
 const read = (p) => readFileSync(p, 'utf8')
 const out = (p, s) => writeFileSync('dist/' + p, s)
 const github = 'https://github.com/lyxsus/ebo'
@@ -45,6 +46,9 @@ const sceneData = await evaluateScenes()
 mkdirSync('dist', { recursive: true })
 for (const f of ['style.css', 'visuals.css', 'mark.svg']) copyFileSync(f, 'dist/' + f)
 out('.nojekyll', '')
+// DRAFTS=1 also builds posts marked as drafts.
+const blog = posts(process.env.DRAFTS === '1')
+if (blog.length) cpSync('blog', 'dist/blog', { recursive: true, filter: (f) => !f.endsWith('.md') })
 mkdirSync('dist/programs', { recursive: true })
 mkdirSync('dist/shop', { recursive: true })
 for (const [key, source] of Object.entries(project))
@@ -131,10 +135,11 @@ ${hasEditors ? '<script defer src="samples.js"></script>' + (key === 'playground
 <a class="skip" href="#main">Skip to content</a>
 <header><nav aria-label="Main">
 <a class="brand" href="index.html"><img width="32" height="32" src="mark.svg" alt="">Ebo</a>
-${nav('overview', 'Docs', key !== 'index' && !['playground', 'examples', 'visuals', 'functions', 'programs'].includes(key))}
+${nav('overview', 'Docs', !/^(index|playground|examples|visuals|functions|programs|blog(-.*)?)$/.test(key))}
 ${nav('examples', 'Examples', ['examples', 'visuals', 'programs'].includes(key))}
 ${nav('functions', 'Functions', key === 'functions')}
 ${nav('playground', 'Playground', key === 'playground')}
+${blog.length ? nav('blog', 'Blog', /^blog(-|$)/.test(key)) : ''}
 <button id="find" aria-label="Search documentation" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span>Search</span><kbd>/</kbd></button>
 <a class="github" href="${github}">GitHub ↗</a>
 <button id="theme" aria-label="Toggle theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path fill="currentColor" d="M12 4a8 8 0 0 0 0 16Z"/></svg></button>
@@ -161,8 +166,15 @@ function sidebar(page) {
     )
     .join('')}</nav></aside>`
 }
+// The article explains its own programs. The playground only points back to it.
+const postCard = ({ title, summary }) => ({
+  lead: summary,
+  read: 'This program comes from the article “' + title + '”, which explains it.',
+  result: 'Run it and compare the result with the article.',
+  edit: 'Change a value and run it again.',
+})
 function render(page) {
-  const { key, shelf, step, total, prev, next } = page
+  const { key, shelf, step, total, prev, next, post, figure } = page
   const ids = new Set(),
     toc = [],
     sections = [],
@@ -171,6 +183,7 @@ function render(page) {
     let html = marked.parse(source, {
       renderer: Object.assign(new marked.Renderer(), {
         code({ lang, text }) {
+          if (post && isFigure(lang)) return figure({ lang, text })
           return codeBlock(key, lang, text, programs, legacy)
         },
       }),
@@ -203,8 +216,8 @@ function render(page) {
       sections.push([h[2], plain(h[3].replace(/<a class="permalink".*/s, '')), body])
     }
   }
-  const source = key === 'labs' ? 'labs.md' : 'guides/' + key + '.md'
-  const manuscript = (standalone.has(key) ? readNote(key) : read(source)).replace(
+  const source = post ? post.file : key === 'labs' ? 'labs.md' : 'guides/' + key + '.md'
+  const manuscript = (post ? post.markdown : standalone.has(key) ? readNote(key) : read(source)).replace(
     '<!--state-count-->',
     String(Object.values(sceneData).flat().length),
   )
@@ -231,7 +244,7 @@ Build the CLI`,
         )
       : manuscript
   let html = parse(lesson)
-  const description = plain(html.match(/<p>([\s\S]*?)<\/p>/)?.[1] || page.label)
+  const description = post?.summary || plain(html.match(/<p>([\s\S]*?)<\/p>/)?.[1] || page.label)
   collect(html)
   html = html
     .replace(/<!--visual:([a-z]+)-->/g, (_, name) => visual(name, sceneData))
@@ -270,7 +283,7 @@ Build the CLI`,
   }
   index.push([key, title, sections, shelf])
   for (const [id, program] of Object.entries(programs)) {
-    const card = /^(programs|shop)\//.test(program.path) ? demos[program.path].tour : cards.get(id)
+    const card = /^(programs|shop)\//.test(program.path) ? demos[program.path].tour : post ? postCard(post) : cards.get(id)
     if (!card) throw Error('Write the lesson walkthrough in lesson-cards.txt for ' + id)
     const before = (html + technical).split('data-lesson="' + id + '"')[0]
     const heading = [...before.matchAll(/<(h[1-6]|summary)\b[^>]*>(.*?)<\/\1>/g)].at(-1)?.[2]
@@ -285,12 +298,12 @@ Build the CLI`,
   const outline = toc.map(([id, t]) => `<a href="#${id}">${esc(t)}</a>`).join('')
   const nav = (k, text) =>
     k ? `<a href="${k}.html"><span>${text}</span>${get(k).label}</a>` : '<span></span>'
-  const article = `<main id="main" class="docs">${sidebar(page)}
+  const article = `<main id="main" class="docs${post ? ' post' : ''}">${post ? '' : sidebar(page)}
     <article>
-      <div class="eyebrow">${shelf}${shelf === 'Learn Ebo' ? ' · ' + step + ' / ' + total : ''}</div>
+      <div class="eyebrow">${post ? post.day + (post.draft ? ' · Draft' : '') : shelf}${shelf === 'Learn Ebo' ? ' · ' + step + ' / ' + total : ''}</div>
       ${html.replace(/<\/p>/, (m) => m + (outline ? '<details class="jump"><summary>On this page</summary>' + outline + '</details>' : ''))}
       ${technical}
-      <nav class="turns" aria-label="Reading order">${nav(prev, '← Previous')}${nav(next, 'Next →')}</nav>
+      ${post ? '<p><a href="blog.html">← All posts</a></p>' : `<nav class="turns" aria-label="Reading order">${nav(prev, '← Previous')}${nav(next, 'Next →')}</nav>`}
     </article>
     <nav class="outline" aria-label="On this page">${outline ? '<b>On this page</b>' + outline : ''}
       <a class="source-link" href="${github}/blob/main/${manuscriptPath}">Page source ↗</a>
@@ -299,6 +312,12 @@ Build the CLI`,
   out(key + '.html', shell(key, title, article, description))
 }
 for (const page of book) render(page)
+for (const post of blog)
+  render({ key: post.key, label: post.title, shelf: 'Blog', post, figure: await figures(post.key, post.markdown) })
+if (blog.length) {
+  index.push(['blog', 'Blog', [['main', 'Blog', blog.map((p) => p.title + '. ' + p.summary).join(' ')]], 'Blog'])
+  out('blog.html', shell('blog', 'Blog', listing(blog), 'Articles about Ebo, with programs you can run on the page.'))
+}
 if (cards.size) throw Error('Unknown lesson cards ' + [...cards.keys()].join(', '))
 const playground = read('playground.html')
 const help = playground.split('<section class="lab-help">')[1].split('</section>')[0]
@@ -317,7 +336,9 @@ out('vision.html', shell('vision', 'Vision & Research', vision, 'How Ebo tests w
 out('search.js', 'window.pages=' + JSON.stringify(index) + ';')
 out('lessons.js', 'window.lessons=' + JSON.stringify(lessons) + ';')
 out('visual-data.js', 'window.sceneData=' + JSON.stringify(sceneData) + ';')
+const introduction = blog.find((post) => post.key === 'blog-introducing-ebo')
 const home = read('home.html')
+  .replace('<!--introduction-->', introduction ? `<a href="${introduction.key}.html">Read the introduction →</a>` : '')
   .replace('<!--diagram-count-->', String(Object.keys(scenes).length))
   .replace('<!--orders-->', esc(JSON.stringify(await evaluateOrders())))
   .replace('<!--deck-->', visual('record', sceneData, true))
@@ -331,7 +352,7 @@ out(
     'index',
     'Ask a question. Keep the why.',
     home,
-    'Learn Ebo with interactive graph diagrams, runnable examples and a browser playground.',
+    'One small language for facts, logic, programs and neural networks. Learn it with interactive diagrams and programs that run in your browser.',
   ),
 )
 out(
