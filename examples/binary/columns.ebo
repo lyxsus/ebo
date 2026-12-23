@@ -18,27 +18,23 @@ large = whereTrue(combine(">", price, 10)).
 labels = choose(combine(">", price, 10), repeated(1, 3), 0).
 before = runningSum(labels).
 
-# Sorted texts stored one after another. A string is S, U+0001 and its text.
-stored = packTexts(["S\u0001apple", "S\u0001cherry", "S\u0001melon"]).
-heap = stored::heap.
-starts = stored::starts.
-prefixes = stored::prefixes.
-found = findText(heap, starts, prefixes, ["S\u0001cherry", "S\u0001plum"]).
-read = textsAt(heap, starts, prefixes, tensor("Int64", [2, 0])).
-tested = matchTexts(heap, starts, prefixes, tensor("Int64", [0, 1]), "contains", "app").
+# A sorted column in fewer bytes, read back in part, by row and by value.
+packed = packColumn(shops).
+first = readColumn(packed, 0, 2).
+again = columnAt([packed, packed], tensor("Int64", [2, 3, 9]), -1).
+kinds = columnValues(packed).
 
-# The index finds the strings that hold a pattern without reading the rest.
-index = textIndex(heap, starts, prefixes).
-hits = searchTexts(
-    heap,
-    starts,
-    prefixes,
-    index::grams,
-    index::ends,
-    index::postings,
-    "contains",
-    "err"
-).
+# Texts stored one after another. A string is S, U+0001 and its text. The index
+# finds the strings that hold a pattern without reading the rest.
+fruit = textIndex([packTexts(["S\u0001cherry", "S\u0001apple"])]).
+more = packTexts(["S\u0001melon"]).
+stores = [fruit, more].
+found = findText(stores, ["S\u0001melon", "S\u0001plum"]).
+read = textsAt(stores, tensor("Int64", [2, 0])).
+tested = matchTexts(stores, series(3), "contains", "e").
+hits = searchTexts(stores, "contains", "err").
+ranks = rankTexts(stores, series(3)).
+dates = textsAt([valueTexts(repeated(2, 1), repeated(20000, 1))], series(1)).
 
 # Halves round down, and a pattern tidies a name.
 half = floor(7 / 2).
@@ -47,9 +43,15 @@ plural = replaceRegex("cherry", "y$", "ies").
 answer = [
     toList(spent),
     toList(large),
+    toList(first),
+    toList(again),
+    toList(kinds),
     toList(found),
     read,
     toList(tested),
+    toList(hits),
+    toList(ranks),
+    dates,
     half,
     plural
 ].

@@ -12,8 +12,7 @@ ints = store::ints.
 { arange } = std::nn.
 
 # Columns that sort identifiers the way ORDER BY needs. No value comes first,
-# then blank nodes, IRIs, numbers, times and texts. Computed texts have no
-# place in the dictionary's order, so such a column is ranked by its texts.
+# then blank nodes, IRIs, numbers, times and texts.
 rank(c) = choose(
     combine("<=", c, store::IRI),
     c,
@@ -21,7 +20,7 @@ rank(c) = choose(
         store::both(combine(">=", c, store::BOOLEAN), combine("<=", c, store::FLOAT)),
         2,
         choose(
-            store::both(combine(">=", c, store::MOMENT), combine("<=", c, store::DATE)),
+            store::both(combine(">=", c, store::ZONED), combine("<=", c, store::DATE)),
             3,
             4
         )
@@ -37,32 +36,33 @@ level(term) = {
         n::rank >= 0 => (rank: 2, n: n::n);
         term::k == "T" & terms::holds(term) >= 0 & !(n::rank >= 0) & term::q == format(terms::XSD, "boolean") =>
             (rank: 2, n: terms::holds(term));
-        m::ok => (rank: 3, n: m::at);
+        m::ok => (rank: 3, n: m::at * 1000);
         else => (rank: 4, n: 0)
     }
 }.
 pub order(ctx, t, at) = {
-    c = store::classes(ctx::db, at).
-    r = rank(c).
-    computed = store::total(combine(">=", at, store::EXTRA)) > 0.
+    c = expression::kinds(ctx, t, at).
+    # A computed number or time has to be read for its value.
+    odd = store::both(combine(">=", at, store::EXTRA), combine("==", c, store::OTHER)).
+    rows = whereTrue(odd).
+    g = table::grouping([gather(at, rows)], count(rows)).
+    levels = map(level, expression::decode(ctx, t, gather(gather(at, rows), g::first))).
+    where = choose(odd, slice(runningSum(odd), 0, count(at)), 0).
+    put(cells, rest) = if(
+        count(rows) == 0,
+        rest,
+        choose(odd, gather(gather(cells, g::group), where), rest)
+    ).
+    r = put(ints([l::rank for l in levels]), rank(c)).
     ordered = store::both(combine(">=", r, 2), combine("<=", r, 3)).
-    g = table::grouping([at], count(at)).
-    values = expression::decode(ctx, t, gather(at, g::first)).
-    levels = map(level, values).
-    texts = ints(sortOrder(sortOrder([format(v::x, "\u0001", v::q) for v in values]))).
-    if(
-        computed,
-        [
-            gather(ints([l::rank for l in levels]), g::group),
-            gather(tensor("Float64", [l::n for l in levels]), g::group),
-            gather(texts, g::group)
-        ],
-        [
-            r,
-            choose(ordered, store::numbers(ctx::db, at), repeated(0, count(at))),
-            at
-        ]
-    )
+    n = put(
+        tensor("Float64", [l::n for l in levels]),
+        choose(ordered, store::numbers(ctx::db, at), 0)
+    ).
+    # Terms of one kind can often be ranked without reading them.
+    texts(mask) = store::ranks(ctx::db, t::texts::extra, choose(mask, at, -1)).
+    iris = combine("==", r, 1).
+    [r, n, choose(iris, texts(iris), texts(combine("==", r, 4))), at]
 }.
 pub sorted(ctx, t, keys) = {
     collect(state, i) = {

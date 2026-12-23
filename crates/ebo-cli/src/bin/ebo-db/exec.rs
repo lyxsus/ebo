@@ -1,8 +1,9 @@
 //! SPARQL query forms and updates on top of the rows that Ebo returns.
 use crate::{
     R,
-    data::{self, Data, Loader},
+    data::NONE,
     engine::{Engine, Rows, Session, Version},
+    load::{Delta, Loader},
 };
 use oxigraph::io::{RdfFormat, RdfSerializer};
 use oxrdf::{BlankNode, GraphName, NamedOrBlankNode, Quad, Term, Triple, Variable};
@@ -15,10 +16,7 @@ use spargebra::{
         NamedNodePattern, TermPattern, TriplePattern,
     },
 };
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::collections::{HashMap, HashSet};
 
 /// What a request asks to receive.
 #[derive(Clone, Copy)]
@@ -124,7 +122,7 @@ pub fn query(
         } => {
             let dataset = dataset.as_ref().or(own.as_ref());
             let rows = session.answer(version, pattern, dataset, union, base)?;
-            let triples = describe(&version.data, &rows, union);
+            let triples = describe(session, version, &rows, union)?;
             Ok((wanted.graph.media_type(), graph(wanted.graph, &triples)?))
         }
     }
@@ -152,39 +150,30 @@ fn graph(format: RdfFormat, triples: &[Triple]) -> R<Vec<u8>> {
 
 /// The subjects' own triples, following blank nodes. Reads the default graph,
 /// or every graph under --union-default-graph.
-fn describe(data: &Data, rows: &Rows, union: bool) -> Vec<Triple> {
-    let [s, p, o, g] = data.index("spo").map(data::cells);
+fn describe(session: &mut Session, version: &Version, rows: &Rows, union: bool) -> R<Vec<Triple>> {
     let mut todo: Vec<i64> = rows.columns.values().flatten().copied().collect();
-    todo.reverse();
     let mut done = HashSet::new();
     let mut seen = HashSet::new();
     let mut out = vec![];
-    while let Some(id) = todo.pop() {
-        if id < 0 || !done.insert(id) {
-            continue;
-        }
-        let low = s.partition_point(|x| *x < id);
-        for i in low..s.len() {
-            if s[i] != id {
-                break;
-            }
-            if (!union && g[i] >= 0) || !seen.insert((id, p[i], o[i])) {
+    while !todo.is_empty() {
+        todo.retain(|id| *id >= 0 && done.insert(*id));
+        for row in session.outgoing(version, &std::mem::take(&mut todo), union)? {
+            if !seen.insert(row) {
                 continue;
             }
-            let (Some(subject), Some(Term::NamedNode(predicate)), Some(object)) = (
-                rows.reader.term(id).and_then(resource),
-                rows.reader.term(p[i]),
-                rows.reader.term(o[i]),
-            ) else {
+            let [s, p, o] = row.map(|id| rows.reader.term(id));
+            let (Some(subject), Some(Term::NamedNode(predicate)), Some(object)) =
+                (s.and_then(resource), p, o)
+            else {
                 continue;
             };
             if matches!(object, Term::BlankNode(_)) {
-                todo.push(o[i]);
+                todo.push(row[2]);
             }
             out.push(Triple::new(subject, predicate, object));
         }
     }
-    out
+    Ok(out)
 }
 
 fn resource(term: Term) -> Option<NamedOrBlankNode> {
@@ -265,25 +254,11 @@ fn delete_term(t: &GroundTermPattern) -> Option<TermPattern> {
         _ => return None,
     })
 }
-fn hit(target: &GraphTarget, graph: Option<&Term>) -> bool {
-    match target {
-        GraphTarget::NamedNode(n) => graph.is_some_and(|g| *g == Term::from(n.clone())),
-        GraphTarget::DefaultGraph => graph.is_none(),
-        GraphTarget::NamedGraphs => graph.is_some(),
-        GraphTarget::AllGraphs => true,
-    }
-}
 
-/// Apply an update. Each changing operation rebuilds the store, and the result
-/// replaces the old one only when all of them succeed. `chosen` is the dataset
+/// Apply an update. New queries see all of its operations at once, and only
+/// when every one succeeds. `chosen` is the dataset
 /// that protocol parameters give the WHERE clauses.
-pub fn update(
-    engine: &Engine,
-    dir: &Path,
-    text: &str,
-    chosen: Option<QueryDataset>,
-    union: bool,
-) -> R<()> {
+pub fn update(engine: &Engine, text: &str, chosen: Option<QueryDataset>, union: bool) -> R<()> {
     let parsed = SparqlParser::new().parse_update(text)?;
     let base = parsed.base_iri.map(|i| i.as_str().to_owned());
     let mut operations = parsed.operations;
@@ -297,34 +272,40 @@ pub fn update(
             }
         }
     }
-    let _writer = engine
+    let mut writer = engine
         .writer
         .lock()
         .map_err(|_| "an earlier update failed")?;
+    let disk = writer.as_mut().ok_or("the store is open for reading")?;
     let start = engine.version();
-    let data = engine.run(move |session| {
-        let mut version = start;
+    let (version, deltas) = engine.run(move |session| {
+        let (mut version, mut deltas) = (start, vec![]);
         for operation in operations {
-            apply(session, &mut version, operation, union, base.as_deref())
-                .map_err(|e| e.to_string())?;
+            let delta = apply(session, &version, operation, union, base.as_deref())?;
+            if !delta.is_empty() {
+                version = session.change(&version, &delta)?;
+                deltas.push(delta);
+            }
         }
-        Ok((*version.data).clone())
+        Ok((version, deltas))
     })?;
-    engine.replace(data, dir)
+    if deltas.is_empty() {
+        return Ok(());
+    }
+    engine.commit(disk, version, &Delta::joined(deltas)?)
 }
 
 fn apply(
     session: &mut Session,
-    version: &mut Version,
+    version: &Version,
     operation: GraphUpdateOperation,
     union: bool,
     base: Option<&str>,
-) -> R<()> {
+) -> R<Delta> {
     use GraphUpdateOperation as U;
-    let mut loader;
+    let mut loader = Loader::new(&version.data);
     match operation {
         U::InsertData { data } => {
-            loader = Loader::from_data(&version.data)?;
             // Blank nodes of the request are new ones.
             let mut fresh: HashMap<BlankNode, BlankNode> = HashMap::new();
             let mut renamed = |b: BlankNode| fresh.entry(b).or_default().clone();
@@ -342,19 +323,14 @@ fn apply(
             }
         }
         U::DeleteData { data } => {
-            loader = Loader::from_data(&version.data)?;
-            let gone = data
-                .into_iter()
-                .map(|q| {
-                    Ok(Quad::new(
-                        q.subject,
-                        q.predicate,
-                        ground(q.object)?,
-                        template_graph(q.graph_name),
-                    ))
-                })
-                .collect::<R<Vec<_>>>()?;
-            loader.remove(gone)?;
+            for q in data {
+                loader.remove(Quad::new(
+                    q.subject,
+                    q.predicate,
+                    ground(q.object)?,
+                    template_graph(q.graph_name),
+                ))?;
+            }
         }
         U::DeleteInsert {
             delete,
@@ -363,7 +339,6 @@ fn apply(
             pattern,
         } => {
             let rows = session.answer(version, &pattern, using.as_ref(), union, base)?;
-            let (mut gone, mut new) = (vec![], vec![]);
             for i in 0..rows.size {
                 let mut fresh = HashMap::new();
                 for q in &delete {
@@ -380,7 +355,7 @@ fn apply(
                         object,
                     };
                     if let Some(t) = instance(&pattern, &rows, i, &mut fresh) {
-                        gone.push(t.in_graph(graph));
+                        loader.remove(t.in_graph(graph))?;
                     }
                 }
                 for q in &insert {
@@ -393,32 +368,59 @@ fn apply(
                         instance(&pattern, &rows, i, &mut fresh),
                         graph_of(&q.graph_name, &rows, i),
                     ) {
-                        new.push(t.in_graph(graph));
+                        loader.insert(t.in_graph(graph))?;
                     }
                 }
             }
-            if gone.is_empty() && new.is_empty() {
-                return Ok(());
-            }
-            loader = Loader::from_data(&version.data)?;
-            loader.remove(gone)?;
-            for q in new {
-                loader.insert(q)?;
-            }
         }
         U::Clear { graph, .. } | U::Drop { graph, .. } => {
-            loader = Loader::from_data(&version.data)?;
-            loader.clear(|g| hit(&graph, g));
+            let (named, default) = match &graph {
+                GraphTarget::NamedNode(n) => (Some(n.clone().into()), false),
+                GraphTarget::DefaultGraph => (None, true),
+                GraphTarget::NamedGraphs => {
+                    (Some(NamedNodePattern::Variable(variable("g"))), false)
+                }
+                GraphTarget::AllGraphs => (Some(NamedNodePattern::Variable(variable("g"))), true),
+            };
+            let all = || GraphPattern::Bgp {
+                patterns: vec![TriplePattern {
+                    subject: variable("s").into(),
+                    predicate: variable("p").into(),
+                    object: variable("o").into(),
+                }],
+            };
+            if default {
+                let rows = session.answer(version, &all(), None, false, None)?;
+                rows.quads(["s", "p", "o", ""])
+                    .for_each(|row| loader.remove_row(row));
+            }
+            if let Some(name) = named {
+                let graph = match &name {
+                    NamedNodePattern::NamedNode(n) => loader.known(&n.clone().into())?,
+                    NamedNodePattern::Variable(_) => None,
+                };
+                let inner = all().into();
+                let rows = session.answer(
+                    version,
+                    &GraphPattern::Graph { name, inner },
+                    None,
+                    false,
+                    None,
+                )?;
+                for [s, p, o, g] in rows.quads(["s", "p", "o", "g"]) {
+                    let g = graph.unwrap_or(g);
+                    if g != NONE {
+                        loader.remove_row([s, p, o, g]);
+                    }
+                }
+            }
         }
         // Only graphs that hold a triple are kept.
-        U::Create { .. } => return Ok(()),
+        U::Create { .. } => {}
         U::Load { .. } => return Err("LOAD is not supported; use the import command".into()),
     }
-    let data = session.build(loader)?;
-    *version = Version {
-        // Never the number of a stored version, so no thread reuses it.
-        number: version.number.wrapping_add(1 << 32),
-        data: std::sync::Arc::new(data),
-    };
-    Ok(())
+    loader.finish()
+}
+fn variable(name: &str) -> Variable {
+    Variable::new_unchecked(name)
 }

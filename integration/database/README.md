@@ -18,8 +18,12 @@ curl --data-urlencode 'query=SELECT * { ?s ?p ?o } LIMIT 10' http://127.0.0.1:78
   `--graph IRI` puts the triples of a file without graphs into that graph.
 - `query data.db q.rq` runs one query and prints the time it took.
 - `serve` listens on `127.0.0.1` only. It takes `--port`, `--workers`,
-  `--union-default-graph` and `--writable`, which allows SPARQL updates. An
-  update rebuilds the whole store.
+  `--union-default-graph` and `--writable`, which allows SPARQL updates. Only
+  one program at a time can change a database.
+- `check` compares every file with its checksum.
+- `compact` writes the store again without terms that no quad uses any more. It
+  also converts a database in the earlier format, `ebo.database.2`. Stop the
+  server first. Everything is in memory while it runs.
 - `--program integration/database` runs the Ebo files from disk, so you can
   change the engine without rebuilding.
 
@@ -34,8 +38,49 @@ Ebo does the database work: `store.ebo` sorts the quads into indexes,
 sorts and aggregates.
 
 The Rust host in `crates/ebo-cli/src/bin/ebo-db` parses RDF and SPARQL, numbers
-the terms, speaks HTTP, writes results and saves the store to disk. The columns
-of numbers are handled by `std::columns`, which was added for this database.
+new terms, speaks HTTP, writes results, and looks after the files and the log.
+The columns of numbers are handled by `std::columns`, which was added for this
+database.
+
+## How data is stored
+
+**Terms.** Each term has one 64-bit identifier that never changes. Its top byte
+says what it is. An `xsd:integer` below 10^12, an `xsd:boolean`, an `xsd:date`
+without a zone and an `xsd:dateTime` that ends in `Z` are their own identifiers
+when they are in their usual spelling. Every other term is a row in the term
+files, which continue each other's numbers. A term that no quad uses stays until
+`compact`, the only step that gives terms new numbers.
+
+Each term file has a kind for every row, listed in `store.ebo`:
+
+| Code | Kind | Code | Kind |
+| --- | --- | --- | --- |
+| 0 | blank node | 7 | double |
+| 1 | IRI | 8 | float |
+| 2 | string with a language | 9 | time with a zone |
+| 3 | plain string | 10 | time without a zone |
+| 4 | boolean | 11 | date without a zone |
+| 5 | integer | 12 | anything else |
+| 6 | decimal | | |
+
+**Quads.** The store is a list of layers. The oldest holds almost everything. Each
+newer one lists the quads it adds and the quads it removes, in the orders SPO,
+POS and OSP, and GSPO when it has named graphs. A layer never adds a quad that
+is already there or removes one that is not, so reading needs no check for
+repeats. Every column is packed on its own, as the first row of each value or as
+codes of one, two or four bytes, whichever is smallest, and can still be read at
+any row.
+
+**Commits.** An update becomes a small layer. Its record goes to the log and is
+flushed to disk before the server confirms it. A query keeps the layers it
+started with. In the background, a layer is merged with the newer ones once
+those reach a quarter of its size, and the log is turned into files once it has
+16 MB (`--log-limit`).
+
+**Files.** Term files (`terms-N`) and layers (`facts-N`) are safetensors files that
+never change and are read in place. `CURRENT` names the manifest that lists them
+with their checksums. After a crash, the server reads the manifest and replays
+the log. A record that was cut short was never confirmed and is dropped.
 
 ## Differences from other servers
 
@@ -60,12 +105,13 @@ index over string literals serves `CONTAINS`, `STRSTARTS` and `STRENDS` with a
 pattern of three bytes or more. It does not serve `REGEX`, case folding such as
 `CONTAINS(LCASE(?x), "a")`, or IRI text under `STR`, which are read row by row.
 
-The store keeps each shared IRI prefix once. A database written by an earlier
-version has to be imported again.
+The store keeps each shared IRI prefix once.
 
-A first measurement on generated data with one million quads, on a few cloud
-CPU cores: import 1.8 s, a subject lookup 2 ms, a two-pattern join with a
-filter 11 ms, a group of 500 with an average 0.2 s, peak server memory 240 MB.
+Measured on 2 million generated quads, on a few cloud CPU cores: the index takes
+20.3 bytes a quad and all files 106 MB. Opening takes 0.1 s, inserting one quad
+6 ms, a subject lookup 2 ms, a two-pattern join 4 ms and counting every quad
+45 ms. Four unmerged layers make a full count about twice as slow and a subject
+lookup about 15% slower.
 
 ## Test
 

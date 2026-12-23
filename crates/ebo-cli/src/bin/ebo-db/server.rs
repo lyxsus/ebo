@@ -1,53 +1,68 @@
 //! The SPARQL 1.1 protocol over HTTP, at /sparql.
 use crate::{
     R,
-    data::Data,
+    disk::{self, Disk},
     engine::{Code, Engine},
     exec,
 };
 use oxigraph::io::RdfFormat;
 use sparesults::QueryResultsFormat;
 use spargebra::{Query, algebra::QueryDataset};
-use std::{io::Read, path::Path, sync::Arc, time::Instant};
+use std::{
+    io::Read,
+    path::Path,
+    sync::{Arc, mpsc::Sender},
+    time::Instant,
+};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 pub struct Options {
     pub port: u16,
     pub workers: usize,
     pub writable: bool,
+    /// Move commits from the log into files once it has this many bytes.
+    pub log_limit: u64,
     pub union: bool,
 }
 
 const LIMIT: u64 = 16 << 20;
 
 pub fn serve(code: &Code, dir: &Path, options: Options) -> R<()> {
-    let data = match Data::open(dir)? {
-        Some(data) => data,
-        None if options.writable => {
-            let engine = Engine::start(code, Data::default(), 1)?;
-            let data = engine.run(|s| s.build(Default::default()).map_err(|e| e.to_string()))?;
-            data.save(dir)?;
-            data
-        }
-        None => return Err(format!("no database in {}", dir.display()).into()),
+    let (disk, opened) = if options.writable {
+        let (disk, opened) = Disk::claim(dir, true)?;
+        (Some(disk), opened)
+    } else {
+        let opened = disk::open(dir)?;
+        (
+            None,
+            opened.ok_or_else(|| format!("no database in {}", dir.display()))?,
+        )
     };
-    let quads = data.quads();
-    let engine = Arc::new(Engine::start(code, data, options.workers)?);
+    let engine = Engine::start(code, dir.to_owned(), opened, disk, options.workers)?;
+    let engine = Arc::new(engine);
+    let upkeep = if options.writable {
+        let wake = engine.upkeep(code, options.log_limit)?;
+        let _ = wake.send(());
+        Some(wake)
+    } else {
+        None
+    };
+    let summary = summary(&engine)?;
     let server = Server::http(("127.0.0.1", options.port)).map_err(|e| e.to_string())?;
     let address = server
         .server_addr()
         .to_ip()
         .ok_or("expected an IP address")?;
-    eprintln!("{quads} quads, {} workers", options.workers);
+    eprintln!("{} quads, {} workers", summary["quads"], options.workers);
     eprintln!("http://{address}/sparql");
     let (server, options) = (Arc::new(server), Arc::new(options));
     let threads: Vec<_> = (0..options.workers * 2)
         .map(|_| {
             let (server, engine, options) = (server.clone(), engine.clone(), options.clone());
-            let dir = dir.to_owned();
+            let upkeep = upkeep.clone();
             std::thread::spawn(move || {
                 while let Ok(request) = server.recv() {
-                    handle(request, &engine, &dir, &options, address.port());
+                    handle(request, &engine, upkeep.as_ref(), &options, address.port());
                 }
             })
         })
@@ -56,6 +71,11 @@ pub fn serve(code: &Code, dir: &Path, options: Options) -> R<()> {
         let _ = t.join();
     }
     Ok(())
+}
+
+pub fn summary(engine: &Engine) -> R<serde_json::Value> {
+    let version = engine.version();
+    engine.run(move |session| session.summary(&version))
 }
 
 struct Reply {
@@ -98,9 +118,15 @@ fn wanted(accept: &str) -> exec::Wanted {
     wanted
 }
 
-fn handle(mut request: Request, engine: &Engine, dir: &Path, options: &Options, port: u16) {
+fn handle(
+    mut request: Request,
+    engine: &Engine,
+    upkeep: Option<&Sender<()>>,
+    options: &Options,
+    port: u16,
+) {
     let start = Instant::now();
-    let reply = respond(&mut request, engine, dir, options, port);
+    let reply = respond(&mut request, engine, upkeep, options, port);
     eprintln!(
         "{} {} {} bytes {:.1} ms",
         request.method(),
@@ -119,7 +145,7 @@ fn handle(mut request: Request, engine: &Engine, dir: &Path, options: &Options, 
 fn respond(
     request: &mut Request,
     engine: &Engine,
-    dir: &Path,
+    upkeep: Option<&Sender<()>>,
     options: &Options,
     port: u16,
 ) -> Reply {
@@ -131,11 +157,13 @@ fn respond(
     let url = request.url().to_owned();
     let (path, search) = url.split_once('?').unwrap_or((&url, ""));
     if path == "/" && *request.method() == Method::Get {
-        let data = engine.version().data;
-        return Reply {
-            status: 200,
-            media: "application/json",
-            body: format!("{}\n", data.summary()).into_bytes(),
+        return match summary(engine) {
+            Ok(found) => Reply {
+                status: 200,
+                media: "application/json",
+                body: format!("{found}\n").into_bytes(),
+            },
+            Err(e) => error(500, e),
         };
     }
     if path != "/sparql" {
@@ -183,12 +211,15 @@ fn respond(
             Ok(d) => d,
             Err(e) => return error(400, e),
         };
-        return match exec::update(engine, dir, text, chosen, options.union) {
-            Ok(()) => Reply {
-                status: 204,
-                media: "text/plain",
-                body: vec![],
-            },
+        return match exec::update(engine, text, chosen, options.union) {
+            Ok(()) => {
+                upkeep.map(|wake| wake.send(()));
+                Reply {
+                    status: 204,
+                    media: "text/plain",
+                    body: vec![],
+                }
+            }
             Err(e) => error(400, e),
         };
     }
@@ -205,9 +236,8 @@ fn respond(
     };
     let version = engine.version();
     let union = options.union;
-    match engine.run(move |session| {
-        exec::query(session, &version, &query, dataset, union, wanted).map_err(|e| e.to_string())
-    }) {
+    match engine.run(move |session| exec::query(session, &version, &query, dataset, union, wanted))
+    {
         Ok((media, body)) => Reply {
             status: 200,
             media,

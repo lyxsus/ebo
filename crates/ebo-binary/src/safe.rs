@@ -204,8 +204,37 @@ impl Archive {
 
     pub fn encode(
         tensors: &BTreeMap<String, Tensor>,
-        mut metadata: BTreeMap<String, String>,
+        metadata: BTreeMap<String, String>,
     ) -> Result<Bytes> {
+        let (mut out, parts) = Self::plan(tensors, metadata)?;
+        out.try_reserve_exact(parts.iter().map(|t| t.byte_len()).sum())
+            .map_err(|_| "tensor archive size overflow")?;
+        for t in parts {
+            out.extend_from_slice(t.bytes().as_slice());
+        }
+        Ok(out.into())
+    }
+
+    /// Write the same bytes as `encode` without holding them all in memory.
+    pub fn write(
+        tensors: &BTreeMap<String, Tensor>,
+        metadata: BTreeMap<String, String>,
+        out: &mut impl std::io::Write,
+    ) -> Result<()> {
+        let (head, parts) = Self::plan(tensors, metadata)?;
+        out.write_all(&head).map_err(|e| e.to_string())?;
+        for t in parts {
+            out.write_all(t.bytes().as_slice())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// The length and header, and the tensors in the order they follow.
+    fn plan(
+        tensors: &BTreeMap<String, Tensor>,
+        mut metadata: BTreeMap<String, String>,
+    ) -> Result<(Vec<u8>, Vec<&Tensor>)> {
         if metadata.contains_key(PACKED) {
             return Err("reserved packed tensor metadata key".into());
         }
@@ -271,11 +300,6 @@ impl Archive {
         out.resize(out.len().next_multiple_of(8), b' ');
         let size = (out.len() - 8) as u64;
         out[..8].copy_from_slice(&size.to_le_bytes());
-        out.try_reserve_exact(offset)
-            .map_err(|_| "tensor archive size overflow")?;
-        for (_, t) in order {
-            out.extend_from_slice(t.bytes().as_slice());
-        }
-        Ok(out.into())
+        Ok((out, order.into_iter().map(|(_, t)| t).collect()))
     }
 }

@@ -129,6 +129,7 @@ Put these files next to one another and run `ebo run --checked --select result c
 - [E183](binary/controller.ebo) runs the two-controller skill with 32 bytes of packed state and action tables.
 - [Finite lookup](binary/lookup.ebo) packs an RDF relation and keeps both witnesses on the source rows.
 - [Compose gathers](binary/routes.ebo) checks repeated indices and discovers a layout for a typed table.
+- [Columns and texts](binary/columns.ebo) packs a sorted column, joins and groups by position, and searches texts stored end to end.
 - [Package the skill](../docs/skills.md) and replay the original 24-event demo using the [portable contract](../crates/ebo-cli/tests/fixtures/e183/skill.json).
 
 ## One story, seven stops

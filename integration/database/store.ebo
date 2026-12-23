@@ -1,12 +1,17 @@
-# A quad store in sorted columns. The host reads files and numbers the distinct
-# terms in text order. Everything after that is here: the four sorted orders and
-# the range lookup that answers a pattern with any positions bound.
+# A quad store in sorted columns. The host reads files and numbers new terms.
+# Everything after that is here: the layers of sorted quads, how layers are
+# merged, and the range lookup that answers a pattern with any positions bound.
 #
-# A term is an Int64 identifier.
+# A term is an Int64 identifier that never changes. Its top byte is its kind.
 #   -1               no value, or the default graph in a graph column
-#   0 .. size - 1    a term in the dictionary
+#   0 .. size - 1    a term in the dictionary, by the row it is stored at
 #   INTEGER + n      the whole number n, written without leading zeros
+#   TRUTH + 0 or 1   false or true
+#   DAY + n          the date n days after 1970-01-01, without a time zone
+#   MOMENT + n       the time n milliseconds after 1970 in UTC, written with Z
 #   EXTRA + k        text k that a query computed and the dictionary lacks
+# A value has an identifier of its own only in its usual spelling. Any other
+# spelling is a term in the dictionary.
 ...std::prelude.
 ...std::collections.
 ...std::columns.
@@ -15,7 +20,13 @@
 
 pub NONE = -1.
 pub ABSENT = -2.
-pub INTEGER = 2305843009213693952.
+pub INLINE = 1152921504606846976.
+pub INTEGER = 1188950301625810944.
+pub TRUTH = 1224979098644774912.
+DAYS = 1297036692682702848.
+pub DAY = 1333065489701666816.
+MOMENTS = 1369094286720630784.
+pub MOMENT = 1405123083739594752.
 pub EXTRA = 4611686018427387904.
 pub WIDEST = 1000000000000.
 
@@ -26,6 +37,14 @@ pub negate(mask) = combine("-", 1, mask).
 and(masks)(m, i) = both(m, masks[i + 1]).
 pub all(masks) = iterate(masks[0], count(masks) - 1, and(masks)).
 pub total(xs) = runningSum(xs)[count(xs)].
+sum(ns) = {
+    add(n, i) = n + ns[i].
+    iterate(0, count(ns), add)
+}.
+glue(columns) = {
+    next(a, i) = concat(a, columns[i + 1]).
+    if(count(columns) == 0, ints([]), iterate(columns[0], count(columns) - 1, next))
+}.
 
 # One where a row differs from the row before it. The first row always does.
 differs(c) = combine("!=", slice(c, 1, count(c)), slice(c, 0, count(c) - 1)).
@@ -40,91 +59,297 @@ pub changed(columns) = {
 pick(columns, rows) = [gather(c, rows) for c in columns].
 arrange(columns) = pick(columns, sortIndex(columns)).
 
-# Sort the quads, drop repeats and keep the other orders. The graph order is
-# only worth its memory when there are named graphs.
-pub build(raw) = {
-    sorted = arrange([raw::s, raw::p, raw::o, raw::g]).
-    fresh = whereTrue(changed(sorted)).
-    spo = pick(sorted, fresh).
-    s = spo[0].
-    p = spo[1].
-    o = spo[2].
-    g = spo[3].
-    pos = arrange([p, o, s, g]).
-    osp = arrange([o, s, p, g]).
+# One side of a layer: distinct quads in every sort order, packed. The graph
+# order is only worth its memory when there are named graphs.
+side(quads) = {
+    s = quads[0].
+    p = quads[1].
+    o = quads[2].
+    g = quads[3].
     named = total(combine(">=", g, 0)) > 0.
-    gspo = if(named, arrange([g, s, p, o]), [g, s, p, o]).
-    # Which string literals hold each run of three bytes.
-    index = textIndex(raw::heap, raw::starts, raw::prefixes).
     (
-        grams: index::grams,
-        ends: index::ends,
-        postings: index::postings,
-        heap: raw::heap,
-        prefixes: raw::prefixes,
-        starts: raw::starts,
-        numbers: raw::numbers,
-        classes: raw::classes,
-        spo: spo,
-        pos: pos,
-        osp: osp,
-        gspo: gspo,
-        named: named
+        size: count(s),
+        named: named,
+        spo: map(packColumn, quads),
+        pos: map(packColumn, arrange([p, o, s, g])),
+        osp: map(packColumn, arrange([o, s, p, g])),
+        gspo: if(named, map(packColumn, arrange([g, s, p, o])), [])
+    )
+}.
+# The columns of one order, which starts with the positions it is named after.
+order(part, name) = if {
+    name == "spo" => part::spo;
+    name == "pos" => part::pos;
+    name == "osp" => part::osp;
+    part::named => part::gspo;
+    # Every quad is in the default graph, so this is sorted too.
+    else => [part::spo[3], part::spo[0], part::spo[1], part::spo[2]]
+}.
+unpacked(part) = [readColumn(c, 0, part::size) for c in part::spo].
+
+# A layer adds facts that the layers before it lack and removes facts that they
+# have. A fact holds when it was added once more than it was removed.
+narrow(columns, keys)(span, k) = equalRange(columns[k], keys[k], span::low, span::high).
+spanOf(columns, size, keys) = iterate(
+    (low: ints([0]), high: ints([size])),
+    count(keys),
+    narrow(columns, keys)
+).
+size(span) = combine("-", span::high, span::low).
+holds(layers, quads) = {
+    found(part) = size(spanOf(part::spo, part::size, quads)).
+    add(n, i) = combine(
+        "+",
+        n,
+        combine("-", found(layers[i]::added), found(layers[i]::removed))
+    ).
+    iterate(repeated(0, count(quads[0])), count(layers), add)
+}.
+unique(quads) = {
+    sorted = arrange(quads).
+    pick(sorted, whereTrue(changed(sorted)))
+}.
+
+# The new layer and term file of a commit. The host names each quad to add and
+# to remove, and no quad is in both lists.
+pub change(db, raw) = {
+    added = unique(raw::added).
+    removed = unique(raw::removed).
+    (
+        terms: if(count(raw::terms) == 0, [], [joinTerms(raw::terms)]),
+        layer: (
+            added: side(
+                if(
+                    count(db::layers) == 0,
+                    added,
+                    pick(added, whereTrue(negate(holds(db::layers, added))))
+                )
+            ),
+            removed: side(pick(removed, whereTrue(holds(db::layers, removed))))
+        )
     )
 }.
 
+# Neighbouring layers as one. What they add and remove again leaves no trace.
+pub joinLayers(layers) = {
+    parts = concat([l::added for l in layers], [l::removed for l in layers]).
+    signs = glue(
+        [
+            repeated(s::sign, s::size) for s in concat(
+                [(sign: 1, size: l::added::size) for l in layers],
+                [(sign: -1, size: l::removed::size) for l in layers]
+            )
+        ]
+    ).
+    read = map(unpacked, parts).
+    quads = [glue([r[k] for r in read]) for k in [0, 1, 2, 3]].
+    by = sortIndex(quads).
+    sorted = pick(quads, by).
+    first = whereTrue(changed(sorted)).
+    net = rangeSums(gather(signs, by), concat(first, ints([count(by)]))).
+    facts = pick(sorted, first).
+    (
+        added: side(pick(facts, whereTrue(combine(">", net, 0)))),
+        removed: side(pick(facts, whereTrue(combine("<", net, 0))))
+    )
+}.
+
+# Neighbouring term files as one, with every term at the same row. `numbers`
+# covers the rows from `first` on that hold a number, and zeros between them.
+pub joinTerms(files) = {
+    numbered = [f for f in files if count(f::numbers) > 0].
+    pad(a, i) = {
+        b = numbered[i + 1].
+        gap = b::first - a::first - count(a::numbers).
+        (
+            first: a::first,
+            numbers: glue(
+                concat(
+                    [a::numbers],
+                    if(gap > 0, [tensor("Float64", [0 for x in std::nn::arange(gap)])], []),
+                    [b::numbers]
+                )
+            )
+        )
+    }.
+    joined = if(
+        count(numbered) == 0,
+        files[0],
+        iterate(numbered[0], count(numbered) - 1, pad)
+    ).
+    (
+        texts: textIndex([f::texts for f in files]),
+        classes: glue([f::classes for f in files]),
+        numbers: joined::numbers,
+        first: joined::first
+    )
+}.
+
+# The store as queries use it.
+pub opened(db) = (
+    terms: db::terms,
+    layers: db::layers,
+    texts: [f::texts for f in db::terms],
+    classes: [f::classes for f in db::terms],
+    size: sum([count(f::classes) for f in db::terms]),
+    named: count([1 for l in db::layers if l::added::named]) > 0
+).
+
+# The named graphs that hold a quad.
+pub graphs(db) = {
+    of(part) = (columns: order(part, "gspo"), size: part::size).
+    added = [of(l::added) for l in db::layers if l::added::named].
+    removed = [of(l::removed) for l in db::layers if l::removed::named].
+    ids = unique([glue([columnValues(x::columns[0]) for x in added])])[0].
+    tally(parts) = {
+        step(n, i) = combine("+", n, size(spanOf(parts[i]::columns, parts[i]::size, [ids]))).
+        iterate(repeated(0, count(ids)), count(parts), step)
+    }.
+    gather(ids, whereTrue(both(combine(">=", ids, 0), combine(">", tally(added), tally(removed)))))
+}.
+pub summary(db) = (
+    quads: sum([l::added::size - l::removed::size for l in db::layers]),
+    graphs: count(graphs(db))
+).
+
 # The dictionary identifier of a constant that the host spelled as a key.
 pub idOf(db, term) = {
-    found = findText(db::heap, db::starts, db::prefixes, [term::key])[0].
+    found = findText(db::texts, [term::key])[0].
     if {
-        term::whole => INTEGER + term::number;
+        term::inline >= 0 => term::inline;
         found < 0 => ABSENT;
         else => found
     }
 }.
 
-# Each order lists its columns first to last, and where s, p, o and g sit in it.
-orders(db) = (
-    spo: (columns: db::spo, s: 0, p: 1, o: 2, g: 3),
-    pos: (columns: db::pos, s: 2, p: 0, o: 1, g: 3),
-    osp: (columns: db::osp, s: 1, p: 2, o: 0, g: 3),
-    gspo: (columns: db::gspo, s: 1, p: 2, o: 3, g: 0)
-).
-
-narrow(columns, keys)(span, k) = equalRange(columns[k], keys[k], span::low, span::high).
-range(order, keys) = {
-    whole = (low: ints([0]), high: ints([count(order::columns[0])])).
-    span = if(
-        count(keys) == 0,
-        whole,
-        iterate(
-            (low: 0, high: count(order::columns[0])),
-            count(keys),
-            narrow(order::columns, keys)
-        )
-    ).
-    (order: order, low: span::low, high: span::high)
+# Where s, p, o and g sit in each order.
+places(name) = if {
+    name == "spo" => (s: 0, p: 1, o: 2, g: 3);
+    name == "pos" => (s: 2, p: 0, o: 1, g: 3);
+    name == "osp" => (s: 1, p: 2, o: 0, g: 3);
+    else => (s: 1, p: 2, o: 3, g: 0)
 }.
 
 # Find the quads whose bound positions match. A bound position holds one
-# identifier or a column of them. The result has one range for each row.
+# identifier or a column of them. Every layer has one range for each row.
 pub locate(db, s, p, o, g) = {
-    at = orders(db).
-    keys(xs) = [x::at for x in xs].
-    if {
-        s::bound & p::bound => range(at::spo, keys([x for x in [s, p, o] if x::bound]));
-        p::bound => range(at::pos, keys([x for x in [p, o] if x::bound]));
-        o::bound => range(at::osp, keys([x for x in [o, s] if x::bound]));
-        g::bound & db::named => range(at::gspo, keys([x for x in [g, s] if x::bound]));
-        else => range(at::spo, keys([x for x in [s] if x::bound]))
-    }
+    named = if {
+        s::bound & p::bound => (name: "spo", by: [s, p, o]);
+        p::bound => (name: "pos", by: [p, o]);
+        o::bound => (name: "osp", by: [o, s]);
+        g::bound & db::named => (name: "gspo", by: [g, s]);
+        else => (name: "spo", by: [s])
+    }.
+    keys = [x::at for x in named::by if x::bound].
+    found(part) = {
+        columns = order(part, named::name).
+        span = spanOf(columns, part::size, keys).
+        (columns: columns, size: part::size, low: span::low, high: span::high)
+    }.
+    (
+        at: places(named::name),
+        s: s,
+        p: p,
+        o: o,
+        added: [found(l::added) for l in db::layers],
+        removed: [found(l::removed) for l in db::layers]
+    )
+}.
+# How many quads that may be, for each row or once for all of them.
+pub sizes(found) = {
+    parts = map(size, found::added).
+    add(n, i) = combine("+", n, parts[i + 1]).
+    if(count(parts) == 0, ints([0]), iterate(parts[0], count(parts) - 1, add))
 }.
 
-inDictionary(db, ids) = both(combine(">=", ids, 0), combine("<", ids, INTEGER - WIDEST)).
-pub isWhole(ids) = both(combine(">", ids, INTEGER - WIDEST), combine("<", ids, EXTRA)).
-# A position that is safe to read for every identifier. The last entry of
-# each per-term column stands for terms outside the dictionary.
-place(db, ids) = choose(inDictionary(db, ids), ids, count(db::classes) - 1).
+wide(at, n) = if(count(at) == n, at, repeated(at[0], n)).
+# The rising rows of an order that later layers remove.
+dropped(part, later) = {
+    hits(r) = {
+        rows = expandRanges(r::low, r::high)::at.
+        span = spanOf(
+            part::columns,
+            part::size,
+            [columnAt([c], rows, NONE) for c in r::columns]
+        ).
+        gather(span::low, whereTrue(combine("<", span::low, span::high)))
+    }.
+    all = glue(map(hits, later)).
+    gather(all, sortIndex([all]))
+}.
+# List the quads found for each of n rows. One row, as at the start of a query,
+# reads a stretch of each column at once. `runs` counts the sorted parts.
+pub listed(found, n) = {
+    full(part) = total(size(part)) > 0.
+    used = [k for k in std::nn::arange(count(found::added)) if full(found::added[k])].
+    read(k) = {
+        part = found::added[k].
+        later = [
+            r for j in std::nn::arange(k + 1, count(found::removed), 1) for r in [found::removed[j]] if full(r)
+        ].
+        low = wide(part::low, n).
+        high = wide(part::high, n).
+        whole = n == 1 & count(later) == 0.
+        x = expandRanges(low, high).
+        gone = dropped(part, later).
+        hit = equalRange(gone, x::at, 0, count(gone)).
+        kept = whereTrue(combine("==", hit::low, hit::high)).
+        at = if(count(later) == 0, x::at, gather(x::at, kept)).
+        parent = if {
+            whole => repeated(0, high[0] - low[0]);
+            count(later) == 0 => x::parent;
+            else => gather(x::parent, kept)
+        }.
+        column(i) = if(
+            whole,
+            readColumn(part::columns[i], low[0], high[0]),
+            columnAt([part::columns[i]], at, NONE)
+        ).
+        cells(slot, i) = if {
+            slot::constant => repeated(slot::at, count(parent));
+            slot::bound => gather(wide(slot::at, n), parent);
+            else => column(i)
+        }.
+        (
+            parent: parent,
+            s: cells(found::s, found::at::s),
+            p: cells(found::p, found::at::p),
+            o: cells(found::o, found::at::o),
+            g: column(found::at::g)
+        )
+    }.
+    parts = map(read, used).
+    parent = glue([x::parent for x in parts]).
+    (
+        runs: count(parts),
+        size: count(parent),
+        parent: parent,
+        s: glue([x::s for x in parts]),
+        p: glue([x::p for x in parts]),
+        o: glue([x::o for x in parts]),
+        g: glue([x::g for x in parts])
+    )
+}.
+
+# Whether each of n rows has a quad.
+pub some(found, n) = if(
+    total(glue(map(size, found::removed))) == 0,
+    combine(">", wide(sizes(found), n), 0),
+    {
+        rows = listed(found, n)::parent.
+        sorted = gather(rows, sortIndex([rows])).
+        hit = equalRange(sorted, series(n), 0, count(sorted)).
+        combine("<", hit::low, hit::high)
+    }
+).
+
+# The triples that start at any of these subjects, for DESCRIBE.
+pub outgoing(db, ids, union) = {
+    free = (bound: false, constant: false, at: NONE).
+    x = listed(locate(opened(db), (bound: true, constant: false, at: ids), free, free, free), count(ids)).
+    rows = whereTrue(if(union, repeated(1, x::size), combine("<", x::g, 0))).
+    (s: gather(x::s, rows), p: gather(x::p, rows), o: gather(x::o, rows))
+}.
 
 # What kind of term each identifier is. The host's codes are listed in the README.
 pub BLANK = 0.
@@ -136,19 +361,102 @@ pub WHOLE = 5.
 pub DECIMAL = 6.
 pub DOUBLE = 7.
 pub FLOAT = 8.
-pub MOMENT = 9.
+pub ZONED = 9.
 pub LOCAL = 10.
 pub DATE = 11.
 pub OTHER = 12.
-pub classes(db, ids) = choose(
-    combine("<", ids, 0),
-    -1,
-    choose(isWhole(ids), WHOLE, gather(db::classes, place(db, ids)))
-).
-pub numbers(db, ids) = choose(
-    isWhole(ids),
-    combine("-", ids, INTEGER),
-    gather(db::numbers, place(db, ids))
-).
-# The stored text of each dictionary term. Other identifiers read as "~".
-pub keys(db, ids) = textsAt(db::heap, db::starts, db::prefixes, place(db, ids)).
+within(ids, low, high) = both(combine(">=", ids, low), combine("<", ids, high)).
+pub isInline(ids) = within(ids, INLINE, EXTRA).
+pub isWhole(ids) = within(ids, INLINE, TRUTH).
+pub inDictionary(ids) = within(ids, 0, INLINE).
+pub classes(db, ids) = {
+    stored = choose(combine("<", ids, 0), -1, columnAt(db::classes, ids, OTHER)).
+    if(
+        total(isInline(ids)) == 0,
+        stored,
+        choose(
+            isWhole(ids),
+            WHOLE,
+            choose(
+                within(ids, TRUTH, DAYS),
+                BOOLEAN,
+                choose(
+                    within(ids, DAYS, MOMENTS),
+                    DATE,
+                    choose(within(ids, MOMENTS, EXTRA), ZONED, stored)
+                )
+            )
+        )
+    )
+}.
+# What an identifier with a value of its own stands for: 0 a whole number, 1 a
+# truth value, 2 a date in days and 3 a time in milliseconds.
+values(ids) = {
+    since(base) = combine("-", choose(isInline(ids), ids, base), base).
+    pick(whole, truth, day, moment) = choose(
+        combine("<", ids, TRUTH),
+        whole,
+        choose(
+            combine("<", ids, DAYS),
+            truth,
+            choose(combine("<", ids, MOMENTS), day, moment)
+        )
+    ).
+    (
+        kinds: pick(0, 1, 2, 3),
+        numbers: pick(since(INTEGER), since(TRUTH), since(DAY), since(MOMENT))
+    )
+}.
+# The value of a number or boolean, and milliseconds for a date or time. Other
+# terms have no useful value here.
+pub numbers(db, ids) = {
+    files = [f for f in db::terms if count(f::numbers) > 0].
+    look(n, i) = {
+        f = files[i].
+        at = combine("-", ids, f::first).
+        inside = within(at, 0, count(f::numbers)).
+        choose(inside, gather(f::numbers, choose(inside, at, 0)), n)
+    }.
+    stored = iterate(repeated(0, count(ids)), count(files), look).
+    x = values(ids).
+    mine = combine(
+        "*",
+        choose(isInline(ids), x::numbers, 0),
+        choose(combine("==", x::kinds, 2), 86400000, 1)
+    ).
+    if(total(isInline(ids)) == 0, stored, choose(isInline(ids), mine, stored))
+}.
+# Text stores with a row for every term, those with a value of their own
+# included. Computed terms and no value have none.
+pub spelled(db, ids) = {
+    mine = isInline(ids).
+    x = values(gather(ids, whereTrue(mine))).
+    if(
+        total(mine) == 0,
+        (stores: db::texts, rows: ids),
+        (
+            stores: concat(db::texts, [valueTexts(x::kinds, x::numbers)]),
+            rows: choose(
+                mine,
+                combine("+", slice(runningSum(mine), 0, count(ids)), db::size),
+                ids
+            )
+        )
+    )
+}.
+pub keys(db, ids) = {
+    x = spelled(db, ids).
+    textsAt(x::stores, x::rows)
+}.
+# Numbers that rise with the text of each term, computed texts included. The
+# text is what STR shows. Values stored as identifiers and no value give -1.
+pub ranks(db, extra, ids) = {
+    computed = combine(">=", ids, EXTRA).
+    stores = if(count(extra) == 0, db::texts, concat(db::texts, [packTexts(extra)])).
+    rows = combine(
+        "+",
+        choose(computed, combine("-", choose(computed, ids, EXTRA), EXTRA), ids),
+        choose(computed, db::size, 0)
+    ).
+    rankTexts(stores, rows)
+}.

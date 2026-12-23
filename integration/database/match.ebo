@@ -8,10 +8,11 @@
 store = src::store.
 table = src::table.
 
-free = (bound: false, at: store::NONE).
-fixed(at) = (bound: true, at: at).
+free = (bound: false, constant: false, at: store::NONE).
+fixed(at) = (bound: true, constant: false, at: at).
+one(ctx, slot) = (bound: true, constant: true, at: store::idOf(ctx::db, slot)).
 want(ctx, t, slot) = if {
-    !slot::open => fixed(store::idOf(ctx::db, slot));
+    !slot::open => one(ctx, slot);
     slot::name in table::names(t) => fixed(table::column(t, slot::name));
     else => free
 }.
@@ -48,32 +49,8 @@ inGraph(ctx, t, g, at, parent) = if {
     }
 }.
 
-wide(at, n) = if(count(at) == n, at, repeated(at[0], n)).
-
-# List the quads found for each row. One row, as at the start of a query, reads
-# a slice of the index without copying it.
-listed(found, n) = {
-    low = wide(found::low, n).
-    high = wide(found::high, n).
-    x = expandRanges(low, high).
-    single = n == 1.
-    size = if(single, high[0] - low[0], count(x::at)).
-    parent = if(single, repeated(0, size), x::parent).
-    read(k) = if(
-        single,
-        slice(found::order::columns[k], low[0], high[0]),
-        gather(found::order::columns[k], x::at)
-    ).
-    (
-        size: size,
-        parent: parent,
-        s: read(found::order::s),
-        p: read(found::order::p),
-        o: read(found::order::o),
-        g: read(found::order::g)
-    )
-}.
 select(x, rows) = (
+    runs: x::runs,
     size: count(rows),
     parent: gather(x::parent, rows),
     s: gather(x::s, rows),
@@ -81,17 +58,19 @@ select(x, rows) = (
     o: gather(x::o, rows),
     g: gather(x::g, rows)
 ).
-# Repeats of a triple are neighbours, because the graph sorts last.
+# Repeats of a triple are neighbours within one layer, because the graph sorts
+# last. Rows from several layers have to be sorted first.
 quads(ctx, t, g, found) = {
-    x = listed(found, t::size).
+    x = store::listed(found, t::size).
     y = if(
         plain(ctx, g),
         x,
         select(x, whereTrue(store::all(inGraph(ctx, t, g, x::g, x::parent))))
     ).
+    z = if(y::runs < 2, y, select(y, sortIndex([y::parent, y::s, y::p, y::o]))).
     if(
         merges(ctx, g),
-        select(y, whereTrue(store::changed([y::parent, y::s, y::p, y::o]))),
+        select(z, whereTrue(store::changed([z::parent, z::s, z::p, z::o]))),
         y
     )
 }.
@@ -147,9 +126,9 @@ sampled(t) = if(
 { arange } = std::nn.
 ints = store::ints.
 cost(ctx, few, q) = {
-    found = locate(ctx, few, q).
-    each = store::total(combine("-", found::high, found::low)).
-    if(count(found::high) == few::size, each, each * few::size)
+    sizes = store::sizes(locate(ctx, few, q)).
+    each = store::total(sizes).
+    if(count(sizes) == few::size, each, each * few::size)
 }.
 cheapest(ctx, t, goals) = {
     few = sampled(t).
@@ -211,7 +190,7 @@ nothing = (row: ints([]), node: ints([])).
 follow(ctx, t, g, path, back, low) = {
     go(p, x) = follow(ctx, t, g, p, back, x).
     if {
-        path::op == "Step" => hop(ctx, t, g, back, fixed(store::idOf(ctx::db, path::term)), low);
+        path::op == "Step" => hop(ctx, t, g, back, one(ctx, path::term), low);
         path::op == "Reverse" => follow(ctx, t, g, path::path, !back, low);
         path::op == "Sequence" & back => go(path::left, go(path::right, low));
         path::op == "Sequence" => go(path::right, go(path::left, low));
@@ -230,8 +209,7 @@ follow(ctx, t, g, path, back, low) = {
 }.
 
 pub graphs(ctx, t, slot) = {
-    at = ctx::db::gspo[0].
-    ids = gather(at, whereTrue(store::changed([at]))).
+    ids = store::graphs(ctx::db).
     named = gather(ids, whereTrue(inNamed(ctx, ids))).
     table::join(
         t,
@@ -273,7 +251,7 @@ isNode(ctx, t, g, at) = {
         ).
         if(
             plain(ctx, g),
-            combine(">", wide(found::high, t::size), wide(found::low, t::size)),
+            store::some(found, t::size),
             table::marked(quads(ctx, t, g, found)::parent, t::size)
         )
     }.

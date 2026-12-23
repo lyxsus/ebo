@@ -121,12 +121,18 @@ equalRange(sorted, wanted, low, high) → Record | For each wanted number, the r
 expandRanges(low, high) → Record | Every position of every range as at, with the number of its range as parent. | binary/columns
 runningSum(values) → Tensor | The sums before each cell and, last, the total. | binary/columns
 rangeSums(values, bounds) → Tensor | The sum of the cells between each bound and the next. | binary/columns
-packTexts(texts) → Record | Store sorted texts as a heap, starts and a table of prefixes, keeping each shared IRI prefix once. | binary/columns
-findText(heap, starts, prefixes, texts) → Tensor | The position of each text in a packed store of sorted texts, or -1. | binary/columns
-textsAt(heap, starts, prefixes, rows) → List | Read the texts at these positions. | binary/columns
-matchTexts(heap, starts, prefixes, rows, mode, pattern) → Tensor | Test stored string literals for "contains", "starts", "ends", "regex" or "language". A text that is not a string gives -1, unless the mode begins with "str:". | binary/columns
-textIndex(heap, starts, prefixes) → Record | For every run of three bytes, the string literals that hold it, as grams, ends and postings. | binary/columns
-searchTexts(heap, starts, prefixes, grams, ends, postings, mode, pattern) → Tensor | The positions of the string literals that pass "contains", "starts" or "ends", using the index to read only likely ones. | binary/columns
+packColumn(column) → Record | Store a whole-number column in fewer bytes, as the first row of each value or as short codes. equalRange reads it like a plain column. | binary/columns
+readColumn(column, low, high) → Tensor | The values of a packed column from row low up to high. | binary/columns
+columnAt(parts, rows, other) → Tensor | The values at some rows of a column kept in several parts, one after another. A row outside them gives other. | binary/columns
+columnValues(column) → Tensor | The distinct values of a sorted packed column. | binary/columns
+packTexts(texts) → Record | Store texts end to end as heap, starts and a table of prefixes, keeping each shared IRI prefix once. Functions that search need them sorted, or a store from textIndex. | binary/columns
+textIndex(stores) → Record | Join text stores into one that keeps every row, with its sort order and, for every run of three bytes, the string literals that hold it. | binary/columns
+findText(stores, texts) → Tensor | The row of each text in a list of text stores that count as one, or -1. | binary/columns
+textsAt(stores, rows) → List | Read the texts at these rows. A row outside the stores gives an empty text. | binary/columns
+matchTexts(stores, rows, mode, pattern) → Tensor | Test stored string literals for "contains", "starts", "ends", "regex" or "language". A text that is not a string gives -1, unless the mode begins with "str:". | binary/columns
+searchTexts(stores, mode, pattern) → Tensor | The rows of the string literals that pass "contains", "starts" or "ends", using the index to read only likely ones. | binary/columns
+valueTexts(kinds, numbers) → Record | A text store of typed literals. Kind 0 is an integer, 1 a boolean, 2 a date in days since 1970 and 3 a UTC time in milliseconds since then. | binary/columns
+rankTexts(stores, rows) → Tensor | Numbers that rise with the text people read in each term, equal for equal terms. | binary/columns
 
 # Typed observations | sessions
 observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payload) → typed reply | Pause a session for a host reply. A binding annotation can supply the type so the second argument can carry a payload. Choose Resumable session and enter the target binding in the playground. | training/session

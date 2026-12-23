@@ -1,4 +1,9 @@
-# The database that ebo-db serves. `build` turns numbered quads into the store
-# and `answer` runs one query on it. See README.md for what the host does.
-pub build = src::store::build.
+# The database that ebo-db serves. `change` turns numbered quads into a layer
+# and a term file, `joinLayers` and `joinTerms` merge those, and `answer` runs
+# one query on the store. See README.md for what the host does.
+pub change = src::store::change.
+pub joinLayers = src::store::joinLayers.
+pub joinTerms = src::store::joinTerms.
+pub summary = src::store::summary.
+pub outgoing = src::store::outgoing.
 pub answer = src::sparql::answer.

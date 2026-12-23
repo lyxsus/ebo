@@ -2,11 +2,19 @@
 //! trigram index over the string literals among them.
 //!
 //! The prefix table is its own column: the number of prefixes, then each as a
-//! length and its bytes. In the heap, text `i` runs from `starts[i]` to `starts[i + 1]` and begins with the
-//! number of its prefix, counted from one, or zero for none.
+//! length and its bytes. In the heap, text `i` runs from `starts[i]` to
+//! `starts[i + 1]` and begins with the number of its prefix, counted from one,
+//! or zero for none.
+//!
+//! A store's texts may be in any order. If they are not sorted, `order` lists
+//! their rows by rising text and `place` is where each row stands in that list.
+//! Several stores read as one, each continuing the rows of the one before it.
 //!
 //! A string literal is stored as "S", U+0001 and the string, or as "L", U+0001,
 //! the string, U+0001 and a language tag.
+use super::packed::{Parts, Short, View, boundary};
+use super::{Value, columns::record};
+use ebo_binary::{Bytes, Tensor};
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -33,54 +41,61 @@ fn prefix(text: &str) -> &str {
         .unwrap_or(0)]
 }
 
-/// Texts stored end to end.
-pub struct Packed {
-    pub heap: Vec<u8>,
-    /// Where each text starts, with one more for the end.
-    pub starts: Vec<i64>,
-    pub prefixes: Vec<u8>,
+fn bytes(cells: Vec<u8>) -> Checked<Value> {
+    Tensor::new("UInt8".parse()?, vec![cells.len()], cells.into()).map(Value::Dense)
+}
+fn vector(cells: &[u64]) -> Checked<Value> {
+    let highest = cells.par_iter().copied().max().unwrap_or(0);
+    Short::pack(highest, cells.par_iter().copied()).map(Value::Dense)
 }
 
-/// Store texts in the order given.
-pub fn pack_texts<S: AsRef<str>>(texts: &[S]) -> Packed {
-    let mut counts: HashMap<&str, usize> = HashMap::new();
-    for t in texts {
-        *counts.entry(prefix(t.as_ref())).or_default() += 1;
+/// Store texts in the order given, as the fields of a store without an index.
+pub fn pack_texts<'a>(
+    n: usize,
+    text: impl Fn(usize) -> Checked<Cow<'a, str>>,
+) -> Checked<Vec<(&'static str, Value)>> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for i in 0..n {
+        let t = text(i)?;
+        let p = prefix(&t);
+        match counts.get_mut(p) {
+            Some(n) => *n += 1,
+            None => drop(counts.insert(p.to_owned(), 1)),
+        }
     }
-    let mut shared: Vec<(&str, usize)> = counts
+    let mut shared: Vec<(String, usize)> = counts
         .into_iter()
         .filter(|(p, n)| !p.is_empty() && *n >= SHARED)
         .collect();
-    shared.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    shared.sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     shared.truncate(usize::from(u16::MAX));
     let mut prefixes = (shared.len() as u32).to_le_bytes().to_vec();
     let mut codes = HashMap::new();
     for (i, (p, _)) in shared.iter().enumerate() {
         prefixes.extend_from_slice(&(p.len() as u16).to_le_bytes());
         prefixes.extend_from_slice(p.as_bytes());
-        codes.insert(*p, i as u16 + 1);
+        codes.insert(p.as_str(), i as u16 + 1);
     }
     let mut heap = vec![];
-    let mut starts = Vec::with_capacity(texts.len() + 1);
-    for t in texts {
-        let t = t.as_ref();
-        starts.push(heap.len() as i64);
-        let (code, rest) = codes
-            .get(prefix(t))
-            .map_or((0, t), |c| (*c, &t[prefix(t).len()..]));
+    let mut starts = Vec::with_capacity(n + 1);
+    for i in 0..n {
+        let t = text(i)?;
+        starts.push(heap.len() as u64);
+        let head = prefix(&t);
+        let (code, rest) = codes.get(head).map_or((0, &*t), |c| (*c, &t[head.len()..]));
         heap.extend_from_slice(&code.to_le_bytes());
         heap.extend_from_slice(rest.as_bytes());
     }
-    starts.push(heap.len() as i64);
-    Packed {
-        heap,
-        starts,
-        prefixes,
-    }
+    starts.push(heap.len() as u64);
+    Ok(vec![
+        ("heap", bytes(heap)?),
+        ("starts", vector(&starts)?),
+        ("prefixes", bytes(prefixes)?),
+    ])
 }
 
 /// Where each prefix lies in a prefix table.
-pub fn prefixes(table: &[u8]) -> Checked<Vec<Range<usize>>> {
+fn prefixes(table: &[u8]) -> Checked<Vec<Range<usize>>> {
     let bad = || "not a prefix table".to_string();
     let count = table.first_chunk().ok_or_else(bad)?;
     let count = u32::from_le_bytes(*count);
@@ -105,52 +120,136 @@ pub fn prefixes(table: &[u8]) -> Checked<Vec<Range<usize>>> {
     Ok(found)
 }
 
-/// A packed heap. `starts` holds little-endian Int64 cells.
-pub struct Texts<'a> {
-    heap: &'a [u8],
-    starts: &'a [[u8; 8]],
-    table: &'a [u8],
-    prefixes: Cow<'a, [Range<usize>]>,
+/// The date that many days after 1970-01-01.
+pub fn date(days: i64) -> String {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let part = z.rem_euclid(146_097);
+    let year = (part - part / 1460 + part / 36524 - part / 146_096) / 365;
+    let within = part - (365 * year + year / 4 - year / 100);
+    let marched = (5 * within + 2) / 153;
+    let month = if marched < 10 {
+        marched + 3
+    } else {
+        marched - 9
+    };
+    format!(
+        "{:04}-{month:02}-{:02}",
+        year + era * 400 + i64::from(month < 3),
+        within - (153 * marched + 2) / 5 + 1
+    )
 }
-impl<'a> Texts<'a> {
-    pub fn new(heap: &'a [u8], starts: &'a [[u8; 8]], table: &'a [u8]) -> Checked<Self> {
+/// The time that many milliseconds after 1970, in UTC, without needless zeros.
+pub fn moment(n: i64) -> String {
+    let (day, time) = (n.div_euclid(86_400_000), n.rem_euclid(86_400_000));
+    let (second, rest) = (time / 1000, time % 1000);
+    let fraction = if rest == 0 {
+        String::new()
+    } else {
+        format!(".{rest:03}").trim_end_matches('0').to_owned()
+    };
+    format!(
+        "{}T{:02}:{:02}:{:02}{fraction}Z",
+        date(day),
+        second / 3600,
+        second / 60 % 60,
+        second % 60
+    )
+}
+/// A store of typed literals that numbers stand for. The kinds are 0 for an
+/// integer, 1 for a boolean, 2 for a date in days since 1970 and 3 for a time
+/// in UTC in milliseconds since then.
+pub fn value_texts(kinds: &[[u8; 8]], numbers: &[[u8; 8]]) -> Checked<Value> {
+    // The years 0001 to 9999, so that no text needs a longer year.
+    const DAYS: Range<i64> = -719_162..2_932_897;
+    if kinds.len() != numbers.len() {
+        return Err("columns differ in length".into());
+    }
+    let text = |i: usize| {
+        let n = i64::from_le_bytes(numbers[i]);
+        let (name, text) = match i64::from_le_bytes(kinds[i]) {
+            0 => ("integer", n.to_string()),
+            1 => ("boolean", (n != 0).to_string()),
+            2 if DAYS.contains(&n) => ("date", date(n)),
+            3 if DAYS.contains(&n.div_euclid(86_400_000)) => ("dateTime", moment(n)),
+            _ => return Err(format!("no literal for {n}")),
+        };
+        Ok(format!("T{MARK}http://www.w3.org/2001/XMLSchema#{name}{MARK}{text}").into())
+    };
+    pack_texts(kinds.len(), text).map(record)
+}
+
+struct Index {
+    grams: Short,
+    ends: Short,
+    postings: Bytes,
+}
+/// One packed heap with what is known about it.
+pub struct Store {
+    heap: Bytes,
+    starts: Short,
+    table: Bytes,
+    prefixes: Vec<Range<usize>>,
+    /// The rows in text order, and where each row stands in it.
+    sorted: Option<(Short, Short)>,
+    index: Option<Index>,
+}
+impl Store {
+    /// Read a store from its named columns.
+    pub fn read(field: impl Fn(&str) -> Option<Tensor>) -> Checked<Self> {
+        let need = |name: &str| field(name).ok_or_else(|| format!("a text store lacks {name}"));
+        let short = |name: &str| Short::of(&need(name)?);
+        let table = need("prefixes")?.bytes();
+        let starts = short("starts")?;
+        let size = starts.view().len().saturating_sub(1);
+        let sorted = if field("order").is_some() {
+            let (order, place) = (short("order")?, short("place")?);
+            if order.view().len() != size || place.view().len() != size {
+                return Err("the order of a text store has the wrong length".into());
+            }
+            Some((order, place))
+        } else {
+            None
+        };
+        let index = if field("grams").is_some() {
+            Some(Index {
+                grams: short("grams")?,
+                ends: short("ends")?,
+                postings: need("postings")?.bytes(),
+            })
+        } else {
+            None
+        };
         Ok(Self {
-            heap,
+            heap: need("heap")?.bytes(),
             starts,
+            prefixes: prefixes(table.as_slice())?,
             table,
-            prefixes: Cow::Owned(prefixes(table)?),
+            sorted,
+            index,
         })
     }
-    /// Open a heap whose prefix table was already read, to avoid reading it
-    /// again for every text.
-    pub fn with(
-        heap: &'a [u8],
-        starts: &'a [[u8; 8]],
-        table: &'a [u8],
-        prefixes: &'a [Range<usize>],
-    ) -> Self {
-        Self {
-            heap,
-            starts,
-            table,
-            prefixes: Cow::Borrowed(prefixes),
-        }
+    fn of(v: &Value) -> Checked<Self> {
+        let Value::Record(r) = v else {
+            return Err("expected a text store".into());
+        };
+        Self::read(|name| match r.get(name) {
+            Some(Value::Dense(t)) => Some(t.clone()),
+            _ => None,
+        })
     }
     pub fn len(&self) -> usize {
-        self.starts.len().saturating_sub(1)
+        self.starts.view().len().saturating_sub(1)
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    fn parts(&self, i: usize) -> Checked<(&'a [u8], &'a [u8])> {
-        let bound = |k: usize| {
-            self.starts
-                .get(k)
-                .and_then(|c| usize::try_from(i64::from_le_bytes(*c)).ok())
-        };
-        let entry = bound(i)
-            .zip(bound(i + 1))
-            .and_then(|(a, b)| self.heap.get(a..b));
+    fn parts(&self, i: usize) -> Checked<(&[u8], &[u8])> {
+        let starts = self.starts.view();
+        let entry = starts
+            .get(i)
+            .zip(starts.get(i + 1))
+            .and_then(|(a, b)| self.heap.as_slice().get(a as usize..b as usize));
         let found = entry
             .and_then(|e| e.split_first_chunk())
             .and_then(|(c, rest)| {
@@ -158,13 +257,14 @@ impl<'a> Texts<'a> {
                     0 => &[][..],
                     n => self
                         .table
+                        .as_slice()
                         .get(self.prefixes.get(usize::from(n) - 1)?.clone())?,
                 };
                 Some((prefix, rest))
             });
         found.ok_or_else(|| format!("no text at position {i}"))
     }
-    pub fn get(&self, i: usize) -> Checked<Cow<'a, str>> {
+    pub fn get(&self, i: usize) -> Checked<Cow<'_, str>> {
         let (prefix, rest) = self.parts(i)?;
         let text = |b| std::str::from_utf8(b).map_err(|_| "a text is not UTF-8".to_string());
         Ok(if prefix.is_empty() {
@@ -178,18 +278,208 @@ impl<'a> Texts<'a> {
         let (head, tail) = wanted.split_at(prefix.len().min(wanted.len()));
         Ok(prefix.cmp(head).then_with(|| rest.cmp(tail)))
     }
-    /// The position of a text among sorted ones.
+    /// The row of a text.
     pub fn find(&self, wanted: &str) -> Checked<Option<usize>> {
+        let order = self.sorted.as_ref().map(|(order, _)| order.view());
         let (mut low, mut high) = (0, self.len());
         while low < high {
             let mid = low + (high - low) / 2;
-            match self.compare(mid, wanted.as_bytes())? {
+            let row = order.map_or(mid, |o| o.at(mid) as usize);
+            match self.compare(row, wanted.as_bytes())? {
                 Ordering::Less => low = mid + 1,
                 Ordering::Greater => high = mid,
-                Ordering::Equal => return Ok(Some(mid)),
+                Ordering::Equal => return Ok(Some(row)),
             }
         }
         Ok(None)
+    }
+}
+
+/// Stores that read as one.
+pub struct Stores(Parts<Store>);
+impl Stores {
+    pub fn new(stores: Vec<Store>) -> Self {
+        Self(Parts::new(stores, Store::len))
+    }
+    pub fn of(v: &Value) -> Checked<Self> {
+        let Value::List(stores) = v else {
+            return Err("expected a list of text stores".into());
+        };
+        Ok(Self::new(
+            stores.iter().map(Store::of).collect::<Checked<_>>()?,
+        ))
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    /// The text at a row, or nothing outside the stores.
+    pub fn get(&self, row: i64) -> Checked<Option<Cow<'_, str>>> {
+        self.0
+            .find(row)
+            .map(|(k, i)| self.0.parts[k].get(i))
+            .transpose()
+    }
+    pub fn find(&self, wanted: &str) -> Checked<Option<usize>> {
+        for (store, from) in self.0.parts.iter().zip(&self.0.from) {
+            if let Some(i) = store.find(wanted)? {
+                return Ok(Some(from + i));
+            }
+        }
+        Ok(None)
+    }
+    fn each<T: Send>(
+        rows: &[[u8; 8]],
+        f: impl Fn(i64) -> Checked<T> + Sync + Send,
+    ) -> Checked<Vec<T>> {
+        let f = |row: &[u8; 8]| f(i64::from_le_bytes(*row));
+        if rows.len() < PARALLEL {
+            rows.iter().map(f).collect()
+        } else {
+            rows.par_iter().map(f).collect()
+        }
+    }
+
+    /// Test the text at each row. A row outside the stores gives -1.
+    pub fn test(&self, rows: &[[u8; 8]], test: &Test) -> Checked<Vec<i64>> {
+        Self::each(rows, |row| {
+            Ok(self.get(row)?.map_or(-1, |text| test.apply(&text)))
+        })
+    }
+
+    /// The rising rows of the string literals that pass a test of kind
+    /// "contains", "starts" or "ends".
+    pub fn search(&self, test: &Test) -> Checked<Vec<i64>> {
+        if test.any || !["contains", "starts", "ends"].contains(&test.mode) {
+            return Err(format!("cannot search for {}", test.mode));
+        }
+        let mut out = vec![];
+        for (store, from) in self.0.parts.iter().zip(&self.0.from) {
+            out.extend(search(store, test)?.into_iter().map(|i| i + *from as i64));
+        }
+        Ok(out)
+    }
+
+    /// Numbers that rise with the text people read in a term, equal for equal
+    /// texts. A language tag or datatype decides between equal texts.
+    pub fn rank(&self, rows: &[[u8; 8]]) -> Checked<Vec<i64>> {
+        // Terms of one kind in one indexed store are already sorted. A store
+        // that was only packed may be in any order.
+        let kind = |row: i64| -> Checked<Option<(usize, u8)>> {
+            let Some((k, i)) = self.0.find(row) else {
+                return Ok(None);
+            };
+            let (prefix, rest) = self.0.parts[k].parts(i)?;
+            Ok(prefix.first().or(rest.first()).map(|b| (k, *b)))
+        };
+        let first = rows
+            .iter()
+            .map(|r| kind(i64::from_le_bytes(*r)))
+            .find_map(|k| k.transpose())
+            .transpose()?;
+        let Some(first) = first else {
+            return Ok(vec![-1; rows.len()]);
+        };
+        let same = |row: &[u8; 8]| {
+            kind(i64::from_le_bytes(*row)).is_ok_and(|k| k.is_none_or(|k| k == first))
+        };
+        let known = self.0.parts[first.0].index.is_some();
+        if known && first.1 != b'T' && rows.par_iter().all(same) {
+            let place = self.0.parts[first.0].sorted.as_ref();
+            let place = place.map(|(_, place)| place.view());
+            return Self::each(rows, |row| {
+                Ok(self.0.find(row).map_or(-1, |(_, i)| {
+                    place.map_or(i as i64, |p: View| p.at(i) as i64)
+                }))
+            });
+        }
+        let mut used: Vec<i64> = rows.iter().map(|r| i64::from_le_bytes(*r)).collect();
+        used.par_sort_unstable();
+        used.dedup();
+        let texts = used
+            .par_iter()
+            .map(|row| self.get(*row))
+            .collect::<Checked<Vec<_>>>()?;
+        let keys: Vec<(&str, &str)> = texts
+            .par_iter()
+            .map(|t| t.as_deref().map_or(("", ""), readable))
+            .collect();
+        let mut order: Vec<usize> = (0..used.len()).collect();
+        order.par_sort_unstable_by_key(|i| keys[*i]);
+        let mut ranks = vec![0; used.len()];
+        let mut rank = 0;
+        for (i, at) in order.iter().enumerate() {
+            rank += i64::from(i > 0 && keys[order[i - 1]] != keys[*at]);
+            ranks[*at] = rank;
+        }
+        Self::each(rows, |row| {
+            Ok(used
+                .binary_search(&row)
+                .map_or(-1, |i| if texts[i].is_some() { ranks[i] } else { -1 }))
+        })
+    }
+
+    /// One store with the same texts at the same rows, sorted and indexed.
+    pub fn join(&self) -> Checked<Value> {
+        let n = self.len();
+        let size = u32::try_from(n).map_err(|_| "too many texts in one store")?;
+        let entry = |i: usize| {
+            let (k, i) = self.0.part(i).ok_or("no such text")?;
+            self.0.parts[k].parts(i)
+        };
+        let mut fields = pack_texts(n, |i| Ok(self.get(i as i64)?.unwrap_or_default()))?;
+        // A damaged text fails above, so none does here.
+        let less = |a: usize, b: usize| match (entry(a), entry(b)) {
+            (Ok(a), Ok(b)) => {
+                let bytes = |x: (&'_ [u8], &'_ [u8])| x.0.len() + x.1.len();
+                let read = |x: (&[u8], &[u8]), i: usize| {
+                    if i < x.0.len() {
+                        x.0[i]
+                    } else {
+                        x.1[i - x.0.len()]
+                    }
+                };
+                if a.0 == b.0 {
+                    return a.1.cmp(b.1);
+                }
+                let shared = bytes(a).min(bytes(b));
+                (0..shared)
+                    .map(|i| read(a, i).cmp(&read(b, i)))
+                    .find(|o| o.is_ne())
+                    .unwrap_or_else(|| bytes(a).cmp(&bytes(b)))
+            }
+            _ => Ordering::Equal,
+        };
+        if !(1..n).into_par_iter().all(|i| less(i - 1, i).is_lt()) {
+            let mut order: Vec<u32> = (0..size).collect();
+            order.par_sort_by(|a, b| less(*a as usize, *b as usize));
+            let mut place = vec![0u64; n];
+            for (i, row) in order.iter().enumerate() {
+                place[*row as usize] = i as u64;
+            }
+            let order = Short::pack(u64::from(size), order.par_iter().map(|x| u64::from(*x)))?;
+            fields.push(("order", Value::Dense(order)));
+            fields.push(("place", vector(&place)?));
+        }
+        let index = index_texts(self)?;
+        fields.push(("grams", vector(&index.grams)?));
+        fields.push(("ends", vector(&index.ends)?));
+        fields.push(("postings", bytes(index.postings)?));
+        Ok(record(fields))
+    }
+}
+
+/// The text people read in a term, then its language tag or datatype.
+fn readable(key: &str) -> (&str, &str) {
+    let Some((kind, rest)) = key.split_once(MARK) else {
+        return (key, "");
+    };
+    match kind {
+        "L" => rest.rsplit_once(MARK).unwrap_or((rest, "")),
+        "T" => rest.split_once(MARK).map_or((rest, ""), |(q, x)| (x, q)),
+        _ => (rest, ""),
     }
 }
 
@@ -261,40 +551,25 @@ impl<'a> Test<'a> {
     }
 }
 
-/// Test the text at each position.
-pub fn match_texts(texts: &Texts, rows: &[[u8; 8]], test: &Test) -> Checked<Vec<i64>> {
-    let find = |row: &[u8; 8]| -> Checked<i64> {
-        let at = usize::try_from(i64::from_le_bytes(*row))
-            .map_err(|_| "no text at a negative position")?;
-        Ok(test.apply(&texts.get(at)?))
-    };
-    if rows.len() < PARALLEL {
-        rows.iter().map(find).collect()
-    } else {
-        rows.par_iter().map(find).collect()
-    }
-}
-
 /// For every run of three bytes in a string literal, the texts that hold it.
 /// Each list is the gaps between rising positions, seven bits to a byte.
-pub struct Trigrams {
-    pub grams: Vec<i64>,
+struct Trigrams {
+    grams: Vec<u64>,
     /// Where each list ends, after a leading zero.
-    pub ends: Vec<i64>,
-    pub postings: Vec<u8>,
+    ends: Vec<u64>,
+    postings: Vec<u8>,
 }
 
-fn grams(text: &[u8]) -> impl Iterator<Item = i64> + '_ {
+fn grams(text: &[u8]) -> impl Iterator<Item = u64> + '_ {
     text.windows(3)
-        .map(|w| i64::from(w[0]) << 16 | i64::from(w[1]) << 8 | i64::from(w[2]))
+        .map(|w| u64::from(w[0]) << 16 | u64::from(w[1]) << 8 | u64::from(w[2]))
 }
 
-pub fn index_texts(texts: &Texts) -> Checked<Trigrams> {
-    u32::try_from(texts.len()).map_err(|_| "too many texts to index")?;
-    let mut lists: HashMap<i64, (u32, Vec<u8>)> = HashMap::new();
+fn index_texts(texts: &Stores) -> Checked<Trigrams> {
+    let mut lists: HashMap<u64, (u32, Vec<u8>)> = HashMap::new();
     let mut seen = vec![];
     for i in 0..texts.len() {
-        let key = texts.get(i)?;
+        let key = texts.get(i as i64)?.unwrap_or_default();
         let Some((text, _)) = string(&key) else {
             continue;
         };
@@ -323,7 +598,7 @@ pub fn index_texts(texts: &Texts) -> Checked<Trigrams> {
     for (gram, (_, list)) in lists {
         out.grams.push(gram);
         out.postings.extend_from_slice(&list);
-        out.ends.push(out.postings.len() as i64);
+        out.ends.push(out.postings.len() as u64);
     }
     Ok(out)
 }
@@ -341,30 +616,24 @@ fn decode(list: &[u8]) -> impl Iterator<Item = usize> + '_ {
     })
 }
 
-/// The rising positions of the string literals that pass a test of kind
-/// "contains", "starts" or "ends". The index narrows what has to be read once
-/// the pattern has three bytes.
-pub fn search_texts(
-    texts: &Texts,
-    index: (&[[u8; 8]], &[[u8; 8]], &[u8]),
-    test: &Test,
-) -> Checked<Vec<i64>> {
-    if test.any || !["contains", "starts", "ends"].contains(&test.mode) {
-        return Err(format!("cannot search for {}", test.mode));
-    }
-    let (keys, ends, postings) = index;
-    let cell = |c: &[u8; 8]| i64::from_le_bytes(*c);
+/// The rising rows of one store whose string literals pass a test. The index
+/// narrows what has to be read once the pattern has three bytes.
+fn search(store: &Store, test: &Test) -> Checked<Vec<i64>> {
     let mut lists = vec![];
-    for gram in grams(test.pattern.as_bytes()) {
-        let Ok(k) = keys.binary_search_by_key(&gram, cell) else {
-            return Ok(vec![]);
-        };
-        let bound = |k: usize| ends.get(k).and_then(|c| usize::try_from(cell(c)).ok());
-        let list = bound(k)
-            .zip(bound(k + 1))
-            .and_then(|(a, b)| postings.get(a..b))
-            .ok_or("the text index is damaged")?;
-        lists.push(list);
+    if let Some(index) = &store.index {
+        let (keys, ends) = (index.grams.view(), index.ends.view());
+        for gram in grams(test.pattern.as_bytes()) {
+            let k = boundary(0, keys.len(), |i| keys.at(i) < gram);
+            if keys.get(k) != Some(gram) {
+                return Ok(vec![]);
+            }
+            let list = ends
+                .get(k)
+                .zip(ends.get(k + 1))
+                .and_then(|(a, b)| index.postings.as_slice().get(a as usize..b as usize))
+                .ok_or("the text index is damaged")?;
+            lists.push(list);
+        }
     }
     lists.sort_unstable_by_key(|l| l.len());
     let mut found: Option<Vec<usize>> = None;
@@ -387,9 +656,9 @@ pub fn search_texts(
             }
         });
     }
-    let candidates = found.unwrap_or_else(|| (0..texts.len()).collect());
+    let candidates = found.unwrap_or_else(|| (0..store.len()).collect());
     let check = |i: usize| -> Checked<Option<i64>> {
-        Ok((test.apply(&texts.get(i)?) == 1).then_some(i as i64))
+        Ok((test.apply(&store.get(i)?) == 1).then_some(i as i64))
     };
     let found: Checked<Vec<Option<i64>>> = if candidates.len() < PARALLEL {
         candidates.into_iter().map(check).collect()
@@ -403,13 +672,36 @@ pub fn search_texts(
 mod tests {
     use super::*;
 
-    fn cells(xs: &[i64]) -> Vec<[u8; 8]> {
-        xs.iter().map(|x| x.to_le_bytes()).collect()
+    fn store(texts: &[String]) -> Value {
+        record(pack_texts(texts.len(), |i| Ok(Cow::Borrowed(texts[i].as_str()))).unwrap())
+    }
+    fn cells(xs: impl IntoIterator<Item = i64>) -> Vec<[u8; 8]> {
+        xs.into_iter().map(i64::to_le_bytes).collect()
     }
 
     #[test]
-    fn packed_texts_keep_their_order_and_the_index_agrees_with_a_scan() {
-        let mut texts: Vec<String> = (0..3000)
+    fn values_are_spelled() {
+        let kinds = cells([0, 1, 2, 2, 3, 3]);
+        let numbers = cells([-7, 1, -1, 19_782, -1, 1_709_201_472_050]);
+        let store = Store::of(&value_texts(&kinds, &numbers).unwrap()).unwrap();
+        let read = |i| readable(&store.get(i).unwrap()).0.to_owned();
+        assert_eq!(
+            (0..6).map(read).collect::<Vec<_>>(),
+            [
+                "-7",
+                "true",
+                "1969-12-31",
+                "2024-02-29",
+                "1969-12-31T23:59:59.999Z",
+                "2024-02-29T10:11:12.05Z"
+            ]
+        );
+        assert!(value_texts(&cells([2]), &cells([i64::MAX])).is_err());
+    }
+
+    #[test]
+    fn stores_find_search_rank_and_join() {
+        let texts: Vec<String> = (0..3000)
             .map(|i| match i % 4 {
                 0 => format!("I\u{1}http://example.org/thing/{i}"),
                 1 => format!("S\u{1}name {} of {i}", ["Berlin", "Tbilisi", "Bern"][i % 3]),
@@ -417,51 +709,73 @@ mod tests {
                 _ => format!("T\u{1}http://www.w3.org/2001/XMLSchema#date\u{1}{i}"),
             })
             .collect();
-        texts.push("I\u{1}http://example.org/thing".into());
-        texts.sort();
-        let Packed {
-            heap,
-            starts,
-            prefixes,
-        } = pack_texts(&texts);
-        assert!(heap.len() < texts.iter().map(String::len).sum::<usize>() * 3 / 4);
-        let starts = cells(&starts);
-        let stored = Texts::new(&heap, &starts, &prefixes).unwrap();
-        for (i, t) in texts.iter().enumerate() {
-            assert_eq!(stored.get(i).unwrap(), t.as_str());
-            assert_eq!(stored.find(t).unwrap(), Some(i));
-        }
-        for missing in ["", "I\u{1}http://example.org/thing/", "Z"] {
-            assert_eq!(stored.find(missing).unwrap(), None);
-        }
-        let index = index_texts(&stored).unwrap();
-        let (grams, ends) = (cells(&index.grams), cells(&index.ends));
-        let all = cells(&(0..texts.len() as i64).collect::<Vec<_>>());
-        for mode in ["contains", "starts", "ends"] {
-            for pattern in [
-                "",
-                "B",
-                "er",
-                "Ber",
-                "Berlin",
-                "erliner 2",
-                "name",
-                "7",
-                "zzz",
-            ] {
-                let test = Test::new(mode, pattern).unwrap();
-                let scan: Vec<i64> = match_texts(&stored, &all, &test)
-                    .unwrap()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, x)| **x == 1)
-                    .map(|(i, _)| i as i64)
+        let raw = |list: Vec<Value>| Stores::of(&Value::List(list.into())).unwrap();
+        let mut sorted = texts.clone();
+        sorted.sort();
+        let all = cells(0..3000);
+        // One sorted store, one in any order, and several of both.
+        let one = |xs: &[String]| raw(vec![store(xs)]).join().unwrap();
+        for (texts, stores) in [
+            (sorted.clone(), raw(vec![one(&sorted)])),
+            (texts.clone(), raw(vec![one(&texts)])),
+            (
+                texts.clone(),
+                raw(vec![
+                    one(&texts[..2000]),
+                    one(&texts[2000..2001]),
+                    one(&texts[2001..]),
+                ]),
+            ),
+        ] {
+            for (i, t) in texts.iter().enumerate() {
+                assert_eq!(stores.get(i as i64).unwrap().unwrap(), t.as_str());
+                assert_eq!(stores.find(t).unwrap(), Some(i));
+            }
+            assert_eq!(stores.get(3000).unwrap(), None);
+            for missing in ["", "I\u{1}http://example.org/thing/", "Z"] {
+                assert_eq!(stores.find(missing).unwrap(), None);
+            }
+            for mode in ["contains", "starts", "ends"] {
+                for pattern in [
+                    "",
+                    "B",
+                    "er",
+                    "Ber",
+                    "Berlin",
+                    "erliner 2",
+                    "name",
+                    "7",
+                    "zzz",
+                ] {
+                    let test = Test::new(mode, pattern).unwrap();
+                    let scan = stores.test(&all, &test).unwrap();
+                    let scan: Vec<i64> = (0..3000).filter(|i| scan[*i as usize] == 1).collect();
+                    assert_eq!(stores.search(&test).unwrap(), scan, "{mode} {pattern}");
+                }
+            }
+            let packed = raw(vec![store(&texts)]);
+            for (stores, kinds) in ["ISLT", "S", "SL"]
+                .iter()
+                .flat_map(|k| [(&stores, k), (&packed, k)])
+            {
+                let rows: Vec<i64> = (0..3000)
+                    .filter(|i| kinds.contains(&texts[*i as usize][..1]))
                     .collect();
-                let found = search_texts(&stored, (&grams, &ends, &index.postings), &test);
-                assert_eq!(found.unwrap(), scan, "{mode} {pattern}");
+                let ranks = stores.rank(&cells(rows.clone())).unwrap();
+                let mut by_rank: Vec<usize> = (0..rows.len()).collect();
+                by_rank.sort_by_key(|i| ranks[*i]);
+                let read = |i: &usize| readable(&texts[rows[*i] as usize]);
+                assert!(by_rank.windows(2).all(|w| read(&w[0]) < read(&w[1])));
             }
         }
-        let str_test = Test::new("str:contains", "thing/4").unwrap();
-        assert!(match_texts(&stored, &all, &str_test).unwrap().contains(&1));
+        let test = Test::new("str:contains", "thing/4").unwrap();
+        assert!(
+            raw(vec![one(&sorted)])
+                .test(&all, &test)
+                .unwrap()
+                .contains(&1)
+        );
+        let size = |v: Value| Store::of(&v).unwrap().heap.len();
+        assert!(size(one(&sorted)) < sorted.iter().map(String::len).sum::<usize>() * 3 / 4);
     }
 }

@@ -1,7 +1,8 @@
 //! Whole-column operations on Int64 and Float64 vectors. A program that keeps
 //! a table as columns pays for one evaluation step per operation, not per row.
 //! A Float64 column may hold NaN for a missing number, which no test accepts.
-use super::texts::{Test, Texts, index_texts, match_texts, pack_texts, search_texts};
+use super::packed::{self, Packed};
+use super::texts::{Stores, Test, pack_texts, value_texts};
 use super::{Value, binary::integer, binary::scalar};
 use crate::memory;
 use ebo_binary::{Bytes, DType, Scalar, Tensor};
@@ -16,13 +17,14 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
     Some(match name {
         "series" | "whereTrue" | "sortIndex" | "runningSum" => (1, &[]),
         "repeated" | "expandRanges" | "rangeSums" => (2, &[]),
-        "packTexts" => (1, &[]),
-        "textIndex" => (3, &[]),
+        "packColumn" | "columnValues" => (1, &[]),
+        "readColumn" | "columnAt" => (3, &[]),
+        "packTexts" | "textIndex" => (1, &[]),
         "combine" | "choose" => (3, &[]),
-        "findText" | "textsAt" => (4, &[]),
+        "findText" | "textsAt" | "rankTexts" | "valueTexts" => (2, &[]),
         "equalRange" => (4, &[]),
-        "matchTexts" => (6, &[]),
-        "searchTexts" => (8, &[]),
+        "matchTexts" => (4, &[]),
+        "searchTexts" => (3, &[]),
         _ => return None,
     })
 }
@@ -317,14 +319,17 @@ fn sort_index(columns: &[Value]) -> Checked<Value> {
     pack("Int64", rows)
 }
 
-fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
+pub(super) fn record<'a>(fields: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
     Value::Record(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 /// Where each wanted value sits in its own ascending part of a column.
 fn equal_range(sorted: &Value, wanted: &Side, from: &Side, to: &Side) -> Checked<Value> {
-    let sorted = ints(sorted)?;
-    let sorted = sorted.raw();
+    let packed = matches!(sorted, Value::Record(_))
+        .then(|| Packed::read(sorted))
+        .transpose()?;
+    let plain = packed.is_none().then(|| ints(sorted)).transpose()?;
+    let sorted = plain.as_ref().map_or(&[][..], Cells::raw);
     if ![wanted, from, to].iter().all(|s| s.integral()) {
         return Err("expected Int64 columns".into());
     }
@@ -345,6 +350,10 @@ fn equal_range(sorted: &Value, wanted: &Side, from: &Side, to: &Side) -> Checked
             usize::try_from(at(from, i)).ok()?,
             usize::try_from(at(to, i)).ok()?,
         );
+        if let Some(packed) = &packed {
+            let (low, high) = packed.find(x, a, b)?;
+            return Some([low as i64, high as i64].map(i64::to_le_bytes));
+        }
         let part = sorted.get(a..b)?;
         let low = part.partition_point(|c| int(c) < x);
         // Most ranges are short, so look nearby before halving the rest.
@@ -465,15 +474,14 @@ fn ids(cells: Vec<i64>) -> Checked<Value> {
     pack("Int64", cells.into_iter().map(i64::to_le_bytes).collect())
 }
 
-/// The position of each text in a sorted store, or -1 where it is missing.
-fn find_text(texts: &Texts, wanted: &[Value]) -> Checked<Value> {
-    let find = |v: &Value| -> Checked<i64> {
-        let Value::String(s) = v else {
-            return Err("expected a list of strings".into());
-        };
-        Ok(texts.find(s)?.map_or(-1, |i| i as i64))
-    };
-    ids(wanted.iter().map(find).collect::<Checked<_>>()?)
+fn strings(list: &[Value]) -> Checked<Vec<&str>> {
+    fn read(v: &Value) -> Checked<&str> {
+        match v {
+            Value::String(s) => Ok(s.as_str()),
+            _ => Err("expected a list of strings".to_string()),
+        }
+    }
+    list.iter().map(read).collect()
 }
 
 pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
@@ -505,98 +513,61 @@ pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         ("expandRanges", [from, to]) => expand_ranges(from, to),
         ("runningSum", [values]) => running_sum(values),
         ("rangeSums", [values, bounds]) => range_sums(values, bounds),
-        ("packTexts", [Value::List(texts)]) => {
-            let texts = texts
-                .as_slice()
-                .iter()
-                .map(|v| match v {
-                    Value::String(s) => Ok(s.to_string()),
-                    _ => Err("expected a list of strings".to_string()),
-                })
-                .collect::<Checked<Vec<_>>>()?;
-            let packed = pack_texts(&texts);
-            Ok(record([
-                ("heap", Value::Bytes(packed.heap.into())),
-                ("starts", ids(packed.starts)?),
-                ("prefixes", Value::Bytes(packed.prefixes.into())),
-            ]))
+        ("packColumn", [cells]) => {
+            let cells = ints(cells)?;
+            room(cells.raw().len())?;
+            let cells: Vec<i64> = cells.raw().iter().map(int).collect();
+            packed::pack(&cells)
         }
-        ("textIndex", [Value::Bytes(heap), starts, Value::Bytes(table)]) => {
-            let starts = ints(starts)?;
-            let index = index_texts(&Texts::new(
-                heap.as_slice(),
-                starts.raw(),
-                table.as_slice(),
-            )?)?;
-            let size = index.postings.len();
-            let kind = "UInt8".parse().map_err(|_| "no byte type")?;
-            let postings = Tensor::new(kind, vec![size], index.postings.into());
-            Ok(record([
-                ("grams", ids(index.grams)?),
-                ("ends", ids(index.ends)?),
-                (
-                    "postings",
-                    Value::Dense(postings.map_err(|e| e.to_string())?),
-                ),
-            ]))
-        }
-        (
-            "searchTexts",
-            [
-                Value::Bytes(heap),
-                starts,
-                Value::Bytes(table),
-                grams,
-                ends,
-                Value::Dense(postings),
-                Value::String(mode),
-                Value::String(p),
-            ],
-        ) => {
-            let (starts, grams, ends) = (ints(starts)?, ints(grams)?, ints(ends)?);
-            let texts = Texts::new(heap.as_slice(), starts.raw(), table.as_slice())?;
-            let postings = postings.bytes();
-            let index = (grams.raw(), ends.raw(), postings.as_slice());
-            ids(search_texts(&texts, index, &Test::new(mode, p)?)?)
-        }
-        (
-            "findText",
-            [
-                Value::Bytes(heap),
-                starts,
-                Value::Bytes(table),
-                Value::List(wanted),
-            ],
-        ) => {
-            let starts = ints(starts)?;
-            find_text(
-                &Texts::new(heap.as_slice(), starts.raw(), table.as_slice())?,
-                wanted.as_slice(),
+        ("readColumn", [cells, low, high]) => pack("Int64", packed::read_span(cells, low, high)?),
+        ("columnValues", [cells]) => pack("Int64", Packed::read(cells)?.keys()?),
+        ("columnAt", [Value::List(parts), rows, other]) => {
+            let rows = ints(rows)?;
+            room(rows.raw().len())?;
+            let Side::Int(other) = Side::new(other)? else {
+                return Err("expected a whole number for rows outside the column".into());
+            };
+            pack(
+                "Int64",
+                packed::read_at(parts.as_slice(), rows.raw(), other)?,
             )
         }
-        (
-            "matchTexts",
-            [
-                Value::Bytes(heap),
-                starts,
-                Value::Bytes(table),
-                rows,
-                Value::String(mode),
-                Value::String(p),
-            ],
-        ) => {
-            let (starts, rows) = (ints(starts)?, ints(rows)?);
-            let texts = Texts::new(heap.as_slice(), starts.raw(), table.as_slice())?;
-            room(rows.raw().len())?;
-            ids(match_texts(&texts, rows.raw(), &Test::new(mode, p)?)?)
+        ("packTexts", [Value::List(texts)]) => {
+            let texts = strings(texts.as_slice())?;
+            pack_texts(texts.len(), |i| Ok(texts[i].into())).map(record)
         }
-        ("textsAt", [Value::Bytes(heap), starts, Value::Bytes(table), rows]) => {
-            let (starts, rows) = (ints(starts)?, ints(rows)?);
-            let texts = Texts::new(heap.as_slice(), starts.raw(), table.as_slice())?;
+        ("valueTexts", [kinds, numbers]) => {
+            let (kinds, numbers) = (ints(kinds)?, ints(numbers)?);
+            room(kinds.raw().len().saturating_mul(8))?;
+            value_texts(kinds.raw(), numbers.raw())
+        }
+        ("textIndex", [stores]) => Stores::of(stores)?.join(),
+        ("searchTexts", [stores, Value::String(mode), Value::String(p)]) => {
+            ids(Stores::of(stores)?.search(&Test::new(mode, p)?)?)
+        }
+        ("rankTexts", [stores, rows]) => {
+            let rows = ints(rows)?;
+            room(rows.raw().len().saturating_mul(2))?;
+            ids(Stores::of(stores)?.rank(rows.raw())?)
+        }
+        ("findText", [stores, Value::List(wanted)]) => {
+            let stores = Stores::of(stores)?;
+            let find = |s: &str| Ok(stores.find(s)?.map_or(-1, |i| i as i64));
+            let found: Checked<_> = strings(wanted.as_slice())?.into_iter().map(find).collect();
+            ids(found?)
+        }
+        ("matchTexts", [stores, rows, Value::String(mode), Value::String(p)]) => {
+            let rows = ints(rows)?;
+            room(rows.raw().len())?;
+            ids(Stores::of(stores)?.test(rows.raw(), &Test::new(mode, p)?)?)
+        }
+        ("textsAt", [stores, rows]) => {
+            let (stores, rows) = (Stores::of(stores)?, ints(rows)?);
             room(rows.raw().len().saturating_mul(16))?;
-            let read = |c: &[u8; 8]| {
-                let i = usize::try_from(int(c)).map_err(|_| "negative text position")?;
-                Ok(Value::String(texts.get(i)?.into_owned()))
+            let read = |c| {
+                Ok(Value::String(
+                    stores.get(int(c))?.unwrap_or_default().into_owned(),
+                ))
             };
             rows.raw()
                 .iter()
@@ -739,50 +710,58 @@ mod tests {
     fn texts_are_packed_found_and_read_back() {
         let list =
             |xs: &[&str]| Value::List(xs.iter().map(|s| Value::String((*s).into())).collect());
-        let packed = apply(
-            "packTexts",
-            &[list(&["I\u{1}a", "L\u{1}band\u{1}en", "S\u{1}banana"])],
-        );
-        let Value::Record(mut packed) = packed.unwrap() else {
-            panic!()
-        };
-        let (heap, starts, table) = (
-            packed.remove("heap").unwrap(),
-            packed.remove("starts").unwrap(),
-            packed.remove("prefixes").unwrap(),
-        );
+        let texts = list(&["I\u{1}a", "L\u{1}band\u{1}en", "S\u{1}banana"]);
+        let store = apply("packTexts", &[texts]).unwrap();
+        let stores = Value::List([store].into_iter().collect());
         let wanted = list(&["S\u{1}banana", "I\u{1}a", "S\u{1}ban"]);
-        let found = apply(
-            "findText",
-            &[heap.clone(), starts.clone(), table.clone(), wanted],
-        )
-        .unwrap();
+        let found = apply("findText", &[stores.clone(), wanted]).unwrap();
         assert_eq!(read(&found), [2, 0, -1]);
         let test = |mode: &str, pattern: &str| {
             let args = [
-                heap.clone(),
-                starts.clone(),
-                table.clone(),
-                dense(&[0, 1, 2]),
+                stores.clone(),
+                dense(&[0, 1, 2, 3]),
                 Value::String(mode.into()),
                 Value::String(pattern.into()),
             ];
             read(&apply("matchTexts", &args).unwrap())
         };
-        assert_eq!(test("contains", "nan"), [-1, 0, 1]);
-        assert_eq!(test("regex", "d$"), [-1, 1, 0]);
-        assert_eq!(test("language", "en"), [-1, 1, 0]);
-        assert_eq!(test("str:starts", "a"), [1, 0, 0]);
-        let Value::List(back) = apply(
-            "textsAt",
-            &[heap.clone(), starts.clone(), table.clone(), dense(&[2, 0])],
-        )
-        .unwrap() else {
+        assert_eq!(test("contains", "nan"), [-1, 0, 1, -1]);
+        assert_eq!(test("regex", "d$"), [-1, 1, 0, -1]);
+        assert_eq!(test("language", "en"), [-1, 1, 0, -1]);
+        assert_eq!(test("str:starts", "a"), [1, 0, 0, -1]);
+        let Value::List(back) = apply("textsAt", &[stores, dense(&[2, 0, 3])]).unwrap() else {
             panic!()
         };
-        assert!(
-            matches!(back.as_slice(), [Value::String(a), Value::String(b)] if *a == *"S\u{1}banana" && *b == *"I\u{1}a")
+        assert_eq!(
+            strings(back.as_slice()).unwrap(),
+            ["S\u{1}banana", "I\u{1}a", ""]
         );
-        assert!(apply("textsAt", &[heap, starts, table, dense(&[3])]).is_err());
+    }
+
+    #[test]
+    fn a_packed_column_works_like_a_plain_one() {
+        let mut cells = scattered(9000, 700);
+        cells.sort_unstable();
+        let packed = apply("packColumn", &[dense(&cells)]).unwrap();
+        let wanted = dense(&scattered(500, 720));
+        let find = |column: &Value| {
+            let args = [
+                column.clone(),
+                wanted.clone(),
+                Value::Integer(0),
+                Value::Integer(9000),
+            ];
+            let found = apply("equalRange", &args).unwrap();
+            (part(&found, "low"), part(&found, "high"))
+        };
+        assert_eq!(find(&packed), find(&dense(&cells)));
+        let span = [packed.clone(), Value::Integer(10), Value::Integer(4000)];
+        assert_eq!(read(&apply("readColumn", &span).unwrap()), cells[10..4000]);
+        let parts = Value::List([packed, dense(&[-4])].into_iter().collect());
+        let at = apply(
+            "columnAt",
+            &[parts, dense(&[9000, 7, -1]), Value::Integer(-9)],
+        );
+        assert_eq!(read(&at.unwrap()), [-4, cells[7], -9]);
     }
 }

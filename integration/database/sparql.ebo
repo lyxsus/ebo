@@ -69,7 +69,7 @@ held(ctx, t, slot, name) = if(
         made = expression::intern(ctx, t, [src::terms::parse(slot::key)]).
         (
             table: table::with(made::table, name, repeated(made::at[0], t::size)),
-            slot: (open: true, name: name, key: "", whole: false, number: 0)
+            slot: (open: true, name: name, key: "", inline: store::NONE)
         )
     },
     (table: t, slot: slot)
@@ -171,7 +171,7 @@ onlyIf(ctx, t, node) = {
 
 pub answer(db, request) = {
     ctx = (
-        db: db,
+        db: store::opened(db),
         dataset: request::dataset,
         now: src::terms::parse(request::now),
         filter: expression::filter,

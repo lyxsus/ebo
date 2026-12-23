@@ -123,6 +123,9 @@ fn dataset() -> String {
 
 /// Queries whose answers must be equal as multisets. `=` marks a fixed order.
 const QUERIES: &[&str] = &[
+    "=SELECT DISTINCT ?a { ?s :age ?a } ORDER BY STR(?a)",
+    "=SELECT DISTINCT ?a { ?s :age ?a } ORDER BY DESC(CONCAT(STR(?a), \"x\"))",
+    "SELECT ?a { ?s :age ?a FILTER(STR(?a) < \"3\") }",
     "SELECT * { ?s :knows ?o }",
     "SELECT * { :p1 ?p ?o }",
     "SELECT * { ?s ?p :p3 }",
@@ -268,9 +271,13 @@ impl Drop for Server {
 }
 impl Server {
     fn start(dir: &std::path::Path) -> Self {
+        Self::start_with(dir, &[])
+    }
+    fn start_with(dir: &std::path::Path, options: &[&str]) -> Self {
         let mut child = Command::new(BIN)
             .args(["serve".as_ref(), dir.as_os_str()])
             .args(["--port", "0", "--workers", "2", "--writable"])
+            .args(options)
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -517,4 +524,170 @@ fn answers_like_oxigraph() {
     let server = Server::start(&dir);
     let wrong = differences(&server, &store, &checks);
     assert!(wrong.is_empty(), "after a restart:\n{}", wrong.join("\n"));
+}
+
+/// Repeatable numbers below `n`.
+fn dice(mut seed: u64) -> impl FnMut(u64) -> u64 {
+    move |n| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    }
+}
+
+/// Every quad of the store, sorted.
+fn everything(server: &Server) -> Vec<String> {
+    let mut rows = ours(server, "SELECT * { ?s ?p ?o }").unwrap();
+    rows.extend(ours(server, "SELECT * { GRAPH ?g { ?s ?p ?o } }").unwrap());
+    rows.sort();
+    rows
+}
+
+#[test]
+fn random_edits_equal_a_store_built_at_once() {
+    let checks = [
+        "SELECT * { ?s ?p ?o }",
+        "SELECT * { GRAPH ?g { ?s ?p ?o } }",
+        "SELECT (COUNT(*) AS ?n) { ?s ?p ?o }",
+        "SELECT ?g (COUNT(*) AS ?n) { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g",
+        "SELECT * { :s1 ?p ?o }",
+        "SELECT * { ?s ?p :s2 . ?s :p1 ?o }",
+        "=SELECT DISTINCT ?o { { ?s ?p ?o } UNION { GRAPH ?g { ?s ?p ?o } } FILTER(isLiteral(?o)) } ORDER BY STR(?o) DATATYPE(?o) LANG(?o)",
+        "=SELECT DISTINCT ?o { ?s :p0 ?o FILTER(isIRI(?o)) } ORDER BY ?o",
+        "SELECT * { ?s ?p ?o FILTER(?o < \"text 5\") }",
+        "SELECT * { ?s ?p ?o FILTER(CONTAINS(?o, \"ext 1\")) }",
+        "SELECT * { ?s ?p ?o FILTER(?o >= \"2020-01-05\"^^xsd:date) }",
+        "SELECT ?s ?x { ?s :p1/:p2* ?x }",
+        "ASK { GRAPH :g1 { ?s ?p ?o } }",
+    ];
+    // A small log goes into files every few commits, a large one never does.
+    for (limit, seed) in [("1500", 11), ("1000000000", 12)] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("db");
+        let options = ["--log-limit", limit];
+        let mut server = Server::start_with(&dir, &options);
+        let store = Store::new().unwrap();
+        let mut next = dice(seed);
+        for round in 0..150 {
+            let mut edits = vec![];
+            for _ in 0..=next(3) {
+                let mut quads = String::new();
+                for _ in 0..=next(if round % 40 == 0 { 400 } else { 6 }) {
+                    let object = match next(8) {
+                        0 => format!("{}", next(9)),
+                        1 => format!("\"text {}\"", next(40)),
+                        2 => format!("\"text {}\"@en", next(9)),
+                        3 => format!("\"2020-01-0{}\"^^xsd:date", 1 + next(9)),
+                        4 => format!("{}.5", next(9)),
+                        5 => "true".to_owned(),
+                        _ => format!(":s{}", next(12)),
+                    };
+                    let quad = format!(":s{} :p{} {object} .", next(12), next(4));
+                    match next(5) {
+                        n @ (0 | 1) => {
+                            let _ = write!(quads, "GRAPH :g{n} {{ {quad} }} ");
+                        }
+                        _ => quads += &quad,
+                    }
+                }
+                edits.push(match next(12) {
+                    0..=5 => format!("INSERT DATA {{ {quads} }}"),
+                    6..=9 => format!("DELETE DATA {{ {quads} }}"),
+                    10 => format!("DELETE WHERE {{ :s{} ?p ?o }}", next(12)),
+                    _ => match next(4) {
+                        0 => "CLEAR DEFAULT".into(),
+                        1 => "CLEAR SILENT GRAPH :g1".into(),
+                        2 => "INSERT { ?o :back ?s } WHERE { ?s :p1 ?o FILTER(isIRI(?o)) }".into(),
+                        _ => "DELETE { ?s ?p ?o } INSERT { GRAPH :g1 { ?s ?p ?o } } WHERE { ?s ?p ?o FILTER(isLiteral(?o)) }".into(),
+                    },
+                });
+            }
+            let text = format!("{PREFIX}{}", edits.join(" ; "));
+            server.send("update", &text).unwrap();
+            SparqlEvaluator::new()
+                .parse_update(&text)
+                .unwrap()
+                .on_store(&store)
+                .execute()
+                .unwrap();
+            if round % 20 == 19 {
+                // Killed without warning, and what it confirmed is there.
+                drop(server);
+                server = Server::start_with(&dir, &options);
+            }
+            if round % 5 == 4 {
+                let wrong = differences(&server, &store, &checks);
+                assert!(wrong.is_empty(), "round {round}:\n{}", wrong.join("\n"));
+            }
+        }
+        // The same quads imported at once, and the store written again.
+        let before = everything(&server);
+        drop(server);
+        let run = |args: &[&std::ffi::OsStr]| {
+            let done = Command::new(BIN).args(args).output().unwrap();
+            assert!(done.status.success(), "{done:?}");
+        };
+        let mut dump = vec![];
+        let format = oxigraph::io::RdfSerializer::from_format(RdfFormat::NQuads);
+        store.dump_to_writer(format, &mut dump).unwrap();
+        let file = temp.path().join("all.nq");
+        std::fs::write(&file, dump).unwrap();
+        let fresh = temp.path().join("fresh");
+        run(&["import".as_ref(), fresh.as_ref(), file.as_ref()]);
+        assert_eq!(everything(&Server::start(&fresh)), before);
+        run(&["check".as_ref(), dir.as_ref()]);
+        run(&["compact".as_ref(), dir.as_ref()]);
+        assert_eq!(everything(&Server::start(&dir)), before);
+    }
+}
+
+#[test]
+fn a_killed_server_keeps_every_confirmed_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("db");
+    let mut next = dice(5);
+    let mut confirmed = 0;
+    for _ in 0..25 {
+        // Small logs, so that some kills land in the middle of a merge.
+        let mut server = Server::start_with(&dir, &["--log-limit", "2000"]);
+        let rows = ours(
+            &server,
+            &format!("{PREFIX}SELECT * {{ ?s :n ?n ; :twice ?m }}"),
+        )
+        .unwrap();
+        // The one commit that was under way may or may not be there, but not a
+        // part of it.
+        let found = rows.len();
+        assert!(
+            found == confirmed || found == confirmed + 1,
+            "{found} commits, {confirmed} confirmed"
+        );
+        let count = ours(&server, "SELECT (COUNT(*) AS ?n) { ?s ?p ?o }").unwrap();
+        assert!(
+            count[0].contains(&format!("\"{}\"", 2 * found)),
+            "{count:?}"
+        );
+        confirmed = found;
+        let (url, wait) = (server.url.clone(), next(120));
+        let writer = std::thread::spawn(move || {
+            let mut n = confirmed;
+            loop {
+                let body = format!(
+                    "{PREFIX}INSERT DATA {{ :c{n} :n {n} ; :twice \"{}\" }}",
+                    2 * n
+                );
+                let request = ureq::post(&url).set("Content-Type", "application/sparql-update");
+                if request.send_string(&body).is_err() {
+                    return n;
+                }
+                n += 1;
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        server.child.kill().unwrap();
+        server.child.wait().unwrap();
+        confirmed = writer.join().unwrap();
+    }
+    assert!(confirmed > 20, "only {confirmed} commits were made");
 }

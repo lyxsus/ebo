@@ -1,13 +1,16 @@
 //! `ebo-db`: a SPARQL server whose database is written in Ebo. The Ebo source
 //! is in `integration/database`; its README says what this host does.
 mod data;
+mod disk;
 mod engine;
 mod exec;
+mod load;
 mod plan;
 mod server;
 
-use data::{Data, Loader};
+use disk::Disk;
 use engine::{Code, Engine};
+use load::{Delta, Loader};
 use sparesults::QueryResultsFormat;
 use std::{
     io::{Read, Write},
@@ -23,8 +26,10 @@ static MEMORY: ebo_runtime::memory::Counted = ebo_runtime::memory::Counted;
 const USAGE: &str = "usage:
   ebo-db import DIR [--graph IRI] [--replace] FILE...
   ebo-db query  DIR [--format tsv|json|csv|xml] [--union-default-graph] FILE|-
-  ebo-db serve  DIR [--port 7878] [--workers N] [--writable] [--union-default-graph]
+  ebo-db serve  DIR [--port 7878] [--workers N] [--writable] [--log-limit BYTES] [--union-default-graph]
   ebo-db info   DIR
+  ebo-db check  DIR
+  ebo-db compact DIR
 Each command also takes --program DIR to run edited Ebo sources.";
 
 struct Args {
@@ -42,7 +47,7 @@ impl Args {
         let mut args = args;
         while let Some(a) = args.next() {
             match a.as_str() {
-                "--graph" | "--format" | "--port" | "--workers" | "--program" => {
+                "--graph" | "--format" | "--port" | "--workers" | "--program" | "--log-limit" => {
                     let value = args.next().ok_or_else(|| format!("{a} needs a value"))?;
                     out.values.insert(a, value);
                 }
@@ -57,8 +62,10 @@ impl Args {
     }
 }
 
-fn opened(dir: &Path) -> R<Data> {
-    Data::open(dir)?.ok_or_else(|| format!("no database in {}", dir.display()).into())
+/// A database that this program only reads.
+fn reading(code: &Code, dir: &Path) -> R<Engine> {
+    let opened = disk::open(dir)?.ok_or_else(|| format!("no database in {}", dir.display()))?;
+    Engine::start(code, dir.to_owned(), opened, None, 1)
 }
 
 fn command() -> R<()> {
@@ -90,13 +97,11 @@ fn command() -> R<()> {
                 ..Default::default()
             };
             let query = exec::parse(&text)?;
-            let engine = Engine::start(&code, opened(dir)?, 1)?;
+            let engine = reading(&code, dir)?;
             let version = engine.version();
             let start = Instant::now();
-            let (_, bytes) = engine.run(move |session| {
-                exec::query(session, &version, &query, None, union, wanted)
-                    .map_err(|e| e.to_string())
-            })?;
+            let (_, bytes) = engine
+                .run(move |session| exec::query(session, &version, &query, None, union, wanted))?;
             let took = start.elapsed();
             let mut out = std::io::stdout().lock();
             out.write_all(&bytes)?;
@@ -110,6 +115,11 @@ fn command() -> R<()> {
                 Some(n) => n.parse()?,
                 None => std::thread::available_parallelism()?.get().min(4),
             };
+            let log_limit = args
+                .values
+                .get("--log-limit")
+                .map(|n| n.parse())
+                .transpose()?;
             server::serve(
                 &code,
                 dir,
@@ -117,14 +127,20 @@ fn command() -> R<()> {
                     port,
                     workers: workers.max(1),
                     writable: args.flags.contains("--writable"),
+                    log_limit: log_limit.unwrap_or(engine::LOG_LIMIT),
                     union,
                 },
             )
         }
         "info" if files.is_empty() => {
-            println!("{}", opened(dir)?.summary());
+            println!("{}", server::summary(&reading(&code, dir)?)?);
             Ok(())
         }
+        "check" if files.is_empty() => {
+            println!("{} files are intact", disk::verify(dir)?);
+            Ok(())
+        }
+        "compact" if files.is_empty() => compact(&code, dir),
         _ => Err(USAGE.into()),
     }
 }
@@ -136,31 +152,41 @@ fn import(args: &Args, code: &Code, dir: &Path, files: &[String]) -> R<()> {
         .get("--graph")
         .map(|g| oxrdf::NamedNode::new(g.as_str()))
         .transpose()?;
-    let old = if args.flags.contains("--replace") {
-        None
-    } else {
-        Data::open(dir)?
-    };
-    let mut loader = old
-        .as_ref()
-        .map(Loader::from_data)
-        .transpose()?
-        .unwrap_or_default();
+    let (disk, opened) = Disk::claim(dir, !args.flags.contains("--replace"))?;
+    let engine = Engine::start(code, dir.to_owned(), opened, Some(disk), 1)?;
+    let mut loader = Loader::new(&engine.version().data);
     for file in files {
         loader.read_file(Path::new(file), graph.as_ref())?;
     }
     let read = start.elapsed();
     eprintln!("read {} quads in {:.1} s", loader.len(), read.as_secs_f64());
-    let engine = Engine::start(code, Data::default(), 1)?;
-    let data = engine.run(move |session| session.build(loader).map_err(|e| e.to_string()))?;
-    let built = start.elapsed();
-    data.save(dir)?;
+    engine.import(loader.finish()?)?;
     eprintln!(
-        "indexed in {:.1} s, saved in {:.1} s",
-        (built - read).as_secs_f64(),
-        (start.elapsed() - built).as_secs_f64()
+        "indexed and saved in {:.1} s",
+        (start.elapsed() - read).as_secs_f64()
     );
-    println!("{}", data.summary());
+    println!("{}", server::summary(&engine)?);
+    Ok(())
+}
+
+/// Write a database again without the terms that no quad uses any more. This
+/// is the only step that gives terms new numbers. It also converts the one
+/// older format.
+fn compact(code: &Code, dir: &Path) -> R<()> {
+    let old = dir.join(load::OLD_FILE).exists() && !dir.join("CURRENT").exists();
+    let delta: Delta = if old {
+        load::converted(dir)?
+    } else {
+        // Holds the lock until everything is read.
+        let (_disk, opened) = Disk::claim(dir, true)?;
+        let engine = Engine::start(code, dir.to_owned(), opened, None, 1)?;
+        let version = engine.version();
+        load::compacted(&engine.run(move |session| session.joined(&version))?)?
+    };
+    let (disk, opened) = Disk::claim(dir, false)?;
+    let engine = Engine::start(code, dir.to_owned(), opened, Some(disk), 1)?;
+    engine.import(delta)?;
+    println!("{}", server::summary(&engine)?);
     Ok(())
 }
 

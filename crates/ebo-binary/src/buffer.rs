@@ -5,8 +5,9 @@ use std::{fmt, ops::Range, sync::Arc};
 enum Storage {
     Owned(Vec<u8>),
     #[cfg(not(target_family = "wasm"))]
-    // The pages, the first byte of the file in them, and the file's hash.
-    Mapped(memmap2::Mmap, usize, String),
+    // The pages, the first byte of the file in them, and the file's hash if
+    // it was read when the file was opened.
+    Mapped(memmap2::Mmap, usize, Option<String>),
 }
 
 /// An immutable shared buffer. A subrange keeps its backing store alive.
@@ -76,7 +77,7 @@ impl Bytes {
     }
     pub fn sha256(&self) -> String {
         #[cfg(not(target_family = "wasm"))]
-        if let Storage::Mapped(map, start, hash) = &*self.storage
+        if let Storage::Mapped(map, start, Some(hash)) = &*self.storage
             && self.range == (*start..map.len())
         {
             return hash.clone();
@@ -182,7 +183,30 @@ impl Bytes {
         let map = unsafe { memmap2::Mmap::map(&private) }.map_err(|e| e.to_string())?;
         Ok(Self {
             range: start..map.len(),
-            storage: Arc::new(Storage::Mapped(map, start, format!("{:x}", sha.finalize()))),
+            storage: Arc::new(Storage::Mapped(
+                map,
+                start,
+                Some(format!("{:x}", sha.finalize())),
+            )),
+        })
+    }
+
+    /// Map a file where it is, without reading or copying it.
+    ///
+    /// # Safety
+    /// Nothing may write to the file or shorten it while any view of these
+    /// bytes is alive. Replacing or deleting its directory entry is fine.
+    #[cfg(not(target_family = "wasm"))]
+    pub unsafe fn map(path: &std::path::Path) -> Result<Self> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        if file.metadata().map_err(|e| e.to_string())?.len() == 0 {
+            return Ok(Vec::new().into());
+        }
+        // SAFETY: the caller keeps the file unchanged.
+        let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| e.to_string())?;
+        Ok(Self {
+            range: 0..map.len(),
+            storage: Arc::new(Storage::Mapped(map, 0, None)),
         })
     }
 }

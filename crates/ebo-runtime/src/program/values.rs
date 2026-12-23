@@ -366,6 +366,9 @@ impl Map {
     pub fn len(&self) -> usize {
         self.tree.size()
     }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
     pub fn iter(&self) -> impl Iterator<Item = (&Ground, &(Value, Value))> {
         self.tree.iter()
     }

@@ -31,13 +31,12 @@ fn number(n: usize) -> R<Value> {
 }
 
 fn slot(open: Option<&str>, term: Option<&Term>) -> R<Value> {
-    let whole = term.and_then(data::whole);
+    let inline = term.and_then(data::inline);
     Ok(record([
         ("open", Value::Bool(open.is_some())),
         ("name", text(open.unwrap_or(""))),
         ("key", text(&term.map_or(Ok(String::new()), data::key)?)),
-        ("whole", Value::Bool(whole.is_some())),
-        ("number", Value::Integer(whole.unwrap_or(0))),
+        ("inline", Value::Integer(inline.unwrap_or(data::NONE))),
     ]))
 }
 fn constant(term: impl Into<Term>) -> R<Value> {
@@ -727,18 +726,9 @@ fn now() -> String {
         .unwrap_or_default();
     let seconds = since.as_secs() as i64;
     let (days, time) = (seconds.div_euclid(86400), seconds.rem_euclid(86400));
-    // Civil date from a day count, with years that start in March.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month < 3);
     format!(
-        "{year:04}-{month:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        doy - (153 * mp + 2) / 5 + 1,
+        "{}T{:02}:{:02}:{:02}.{:03}Z",
+        ebo_runtime::program::date(days),
         time / 3600,
         time / 60 % 60,
         time % 60,

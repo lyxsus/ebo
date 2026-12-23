@@ -10,6 +10,7 @@ table = src::table.
 terms = src::terms.
 ints = store::ints.
 { arange } = std::nn.
+{ floor } = std::math.
 
 # Truth columns hold 1 for true, 0 for false and -1 for an error.
 allOf(a, b) = choose(combine("==", combine("*", a, b), 0), 0, combine("min", a, b)).
@@ -24,17 +25,35 @@ blocks(n) = [
 one(t, id, key) = if {
     id < 0 => terms::fail;
     id >= store::EXTRA => terms::parse(t::texts::extra[id - store::EXTRA]);
-    id >= store::INTEGER - store::WIDEST =>
-        terms::typed(format(id - store::INTEGER), "integer");
     else => terms::parse(key)
 }.
 pub decode(ctx, t, ids) = [
     term for b in blocks(count(ids)) for part in [slice(ids, b::low, b::high)] for keys in [store::keys(ctx::db, part)] for i in arange(b::high - b::low) for term in [one(t, part[i], keys[i])]
 ].
 
-# Number computed terms. A text the dictionary has keeps its identifier there,
-# so equal terms always have equal identifiers.
-small(t) = t::k == "T" & t::q == format(terms::XSD, "integer") & matchesRegex(t::x, "^(0|-?[1-9][0-9]{0,11})$").
+# Number computed terms. A value in its usual spelling is its own identifier
+# and a text the dictionary has keeps the one it has there, so equal terms
+# always have equal identifiers.
+usual(ctx, t, id) = if(terms::spell(t) == store::keys(ctx::db, ints([id]))[0], id, -1).
+inline(ctx, t) = {
+    is(name) = t::q == format(terms::XSD, name).
+    m = terms::moment(t).
+    if {
+        t::k != "T" => -1;
+        is("integer") => if(
+            matchesRegex(t::x, "^(0|-?[1-9][0-9]{0,11})$"),
+            store::INTEGER + parseInt(t::x),
+            -1
+        );
+        is("boolean") => usual(ctx, t, store::TRUTH + if(t::x == "true", 1, 0));
+        !(is("date") & matchesRegex(t::x, "^[0-9]{4}-[0-9-]*$") | is("dateTime") & matchesRegex(t::x, "^[0-9]{4}-[^+]*Z$")) =>
+            -1;
+        !m::ok | matchesRegex(t::x, "^0000") => -1;
+        is("date") => usual(ctx, t, store::DAY + floor(m::at / 86400));
+        m::at * 1000 != floor(m::at * 1000) => -1;
+        else => usual(ctx, t, store::MOMENT + floor(m::at * 1000))
+    }
+}.
 push(state, id) = (extra: state::extra, known: state::known, ids: concat(state::ids, [id])).
 remember(state, key) = {
     seen = get(state::known, key).
@@ -49,16 +68,19 @@ remember(state, key) = {
         )
     )
 }.
-place(state, term, key, found) = if {
-    term::k == "E" => push(state, -1);
-    small(term) => push(state, store::INTEGER + parseInt(term::x));
-    found >= 0 => push(state, found);
-    else => remember(state, key)
+place(ctx, state, term, key, found) = {
+    id = inline(ctx, term).
+    if {
+        term::k == "E" => push(state, -1);
+        id >= 0 => push(state, id);
+        found >= 0 => push(state, found);
+        else => remember(state, key)
+    }
 }.
 pub intern(ctx, t, values) = {
     keys = map(terms::spell, values).
-    found = findText(ctx::db::heap, ctx::db::starts, ctx::db::prefixes, keys).
-    step(state, i) = place(state, values[i], keys[i], found[i]).
+    found = findText(ctx::db::texts, keys).
+    step(state, i) = place(ctx, state, values[i], keys[i], found[i]).
     done = iterate(
         (extra: t::texts::extra, known: t::texts::known, ids: []),
         count(values),
@@ -188,10 +210,9 @@ pub value(ctx, t, e) = {
         };
         e::op in logical => {
             m = truth(ctx, t, e).
-            made = intern(ctx, t, [terms::truth(false), terms::truth(true)]).
             (
-                at: choose(combine("<", m, 0), -1, choose(m, made::at[1], made::at[0])),
-                table: made::table
+                at: choose(combine("<", m, 0), -1, choose(m, store::TRUTH + 1, store::TRUTH)),
+                table: t
             )
         };
         e::op in ["Add", "Subtract"] => {
@@ -223,11 +244,8 @@ found(value) = (tag: "Some", value: value).
 missed = (tag: "None", value: 0).
 TESTS = ["CONTAINS", "STRSTARTS", "STRENDS", "REGEX"].
 MODES = ["contains", "starts", "ends", "regex"].
-# Strings are looked up in the text index, or read where they are stored. Only
-# whole numbers, whose text is not stored, are evaluated one by one, and only
-# under STR.
-textTest(ctx, t, call, mode, variable, constants) = {
-    db = ctx::db.
+# Strings are looked up in the text index, or read where they are stored.
+textTest(ctx, t, mode, variable, constants) = {
     at = table::column(t, variable::name).
     wanted = [terms::parse(c::key) for c in constants].
     plain = count([1 for w in wanted if w::k != "S"]) == 0.
@@ -235,71 +253,32 @@ textTest(ctx, t, call, mode, variable, constants) = {
     if(
         !plain | computed,
         missed,
-        found(tested(ctx, t, call, mode, variable::str, at, wanted))
+        found(tested(ctx, mode, variable::str, at, wanted))
     )
 }.
-tested(ctx, t, call, mode, str, at, wanted) = {
+tested(ctx, mode, str, at, wanted) = {
     db = ctx::db.
     sought = if(
         mode == "regex",
         terms::expression(concat([wanted[0]], wanted), 2),
         wanted[0]::x
     ).
-    inside = store::both(combine(">=", at, 0), combine("<", at, store::INTEGER - store::WIDEST)).
-    whole = store::isWhole(at).
-    # A row outside the dictionary reads the entry after the last term.
-    spare = count(db::classes) - 1.
-    match(mask, how) = matchTexts(db::heap, db::starts, db::prefixes, choose(mask, at, spare), how, sought).
-    direct = if {
-        mode == "regex" | mode == "language" => match(inside, format(if(str, "str:", ""), mode));
+    x = store::spelled(db, at).
+    match(mask, how) = matchTexts(x::stores, choose(mask, x::rows, -1), how, sought).
+    known = combine(">=", at, 0).
+    if {
+        mode == "regex" | mode == "language" => match(known, format(if(str, "str:", ""), mode));
         else => {
-            hits = searchTexts(
-                db::heap,
-                db::starts,
-                db::prefixes,
-                db::grams,
-                db::ends,
-                db::postings,
-                mode,
-                sought
-            ).
+            hits = searchTexts(db::texts, mode, sought).
             c = store::classes(db, at).
-            string = store::both(
-                inside,
-                store::either(combine("==", c, store::TAGGED), combine("==", c, store::PLAIN))
-            ).
+            string = store::either(combine("==", c, store::TAGGED), combine("==", c, store::PLAIN)).
             span = equalRange(hits, at, 0, count(hits)).
             strings = choose(string, combine("<", span::low, span::high), -1).
-            other = store::both(inside, store::negate(string)).
+            other = store::both(known, store::negate(string)).
             if(
                 str & store::total(other) > 0,
                 choose(other, match(other, format("str:", mode)), strings),
                 strings
-            )
-        }
-    }.
-    if {
-        store::total(whole) == 0 => direct;
-        # A whole number has no language.
-        mode == "language" => choose(whole, if(sought == "", 1, 0), direct);
-        !str => choose(whole, -1, direct);
-        else => {
-            rows = whereTrue(whole).
-            part = table::make(t, count(rows), [(name: "a", at: gather(at, rows))]).
-            x = perCombination(
-                ctx,
-                part,
-                ["a"],
-                row => terms::holds(scalar(ctx, call, [(name: call::vars[0], term: row[0]::term)]))
-            ).
-            others = gather(ints(x::results), x::group).
-            choose(
-                whole,
-                gather(
-                    others,
-                    combine("min", slice(runningSum(whole), 0, t::size), count(rows) - 1)
-                ),
-                direct
             )
         }
     }
@@ -342,7 +321,6 @@ quick(ctx, t, e) = if {
             textTest(
                 ctx,
                 t,
-                e,
                 [MODES[i] for i in arange(count(TESTS)) if TESTS[i] == e::name][0],
                 x::value,
                 [e::args[i] for i in arange(1, count(e::args), 1)]
@@ -360,7 +338,6 @@ quick(ctx, t, e) = if {
                 textTest(
                     ctx,
                     t,
-                    e,
                     "language",
                     (name: call::args[0]::name, str: false),
                     [e::args[1]]
@@ -384,7 +361,7 @@ kindOf(key) = {
         else => store::OTHER
     }
 }.
-kinds(ctx, t, at) = {
+pub kinds(ctx, t, at) = {
     c = store::classes(ctx::db, at).
     n = count(t::texts::extra).
     computed = combine(">=", at, store::EXTRA).
@@ -415,16 +392,25 @@ compared(ctx, t, op, a, b) = {
             alike,
             store::either(
                 is(store::BOOLEAN),
-                store::both(combine(">=", ca, store::MOMENT), combine("<=", ca, store::DATE))
+                store::both(combine(">=", ca, store::ZONED), combine("<=", ca, store::DATE))
             )
         )
     ).
-    # Only the dictionary's own texts are numbered in order.
-    ordered = store::both(combine("<", a, store::EXTRA), combine("<", b, store::EXTRA)).
-    plain = store::both(store::both(alike, is(store::PLAIN)), ordered).
+    plain = store::both(alike, is(store::PLAIN)).
     sign = symbol(op).
     byValue = combine(sign, store::numbers(db, a), store::numbers(db, b)).
-    byRank = combine(sign, a, b).
+    byRank = if(
+        op == "Equal" | store::total(plain) == 0,
+        combine(sign, a, b),
+        {
+            r = store::ranks(
+                db,
+                t::texts::extra,
+                concat(choose(plain, a, -1), choose(plain, b, -1))
+            ).
+            combine(sign, slice(r, 0, t::size), slice(r, t::size, 2 * t::size))
+        }
+    ).
     missing = store::either(combine("<", a, 0), combine("<", b, 0)).
     # Two terms the dictionary knows well enough are equal only as one term.
     simple(c) = combine("<=", c, store::PLAIN).
