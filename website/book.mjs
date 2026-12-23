@@ -73,6 +73,7 @@ export const shelves = {
     foundations: 'Substitution',
     discovery: 'Observations and rank',
     composition: 'Learning a merge',
+    rca: 'Investigate a world',
   },
   Reference: {
     examples: 'Example library',
@@ -103,7 +104,8 @@ export const turns = {
   'decoder-benchmark': 'checked-discovery',
   distributed: 'foundations',
   'why-models': 'composition',
-  composition: 'examples',
+  composition: 'rca',
+  rca: 'examples',
   examples: 'visuals',
   visuals: 'labs',
   install: 'cli',

@@ -44,7 +44,7 @@ const slug = (s) =>
 const standard = standardLibrary(await execute({ mode: 'standard', files: {}, source: '' }))
 const sceneData = await evaluateScenes()
 mkdirSync('dist', { recursive: true })
-for (const f of ['style.css', 'visuals.css', 'mark.svg']) copyFileSync(f, 'dist/' + f)
+for (const f of ['style.css', 'visuals.css', 'mark.svg', 'favicon.ico']) copyFileSync(f, 'dist/' + f)
 out('.nojekyll', '')
 // DRAFTS=1 also builds posts marked as drafts.
 const blog = posts(process.env.DRAFTS === '1')
@@ -124,7 +124,7 @@ function shell(key, title, body, description) {
 <title>${esc(title)} · Ebo</title>
 <meta name="description" content="${esc(description)}"><link rel="canonical" href="${canonical}">
 <meta property="og:title" content="${esc(title)} · Ebo"><meta property="og:description" content="${esc(description)}">
-<link rel="icon" href="mark.svg"><link rel="preload" as="font" type="font/woff2" href="dm-sans-normal.woff2" crossorigin>
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="mark.svg" type="image/svg+xml" sizes="any"><link rel="preload" as="font" type="font/woff2" href="dm-sans-normal.woff2" crossorigin>
 <script>let t;try{t=localStorage.getItem('theme')}catch{}document.documentElement.dataset.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>
 <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="visuals.css">
 ${hasViz ? '<script defer src="visual-data.js"></script>' : ''}

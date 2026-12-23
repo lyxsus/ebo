@@ -52,6 +52,8 @@ If the extension cannot find the binary, set `ebo.serverPath` in User Settings t
 1. Open `examples/queries/library.ebo` and `examples/queries/shortlist.ebo` together. Request completion after `lib::` in the second document. Look for `works`.
 2. Go to the definition of `works`. You should arrive in the library. Semantic requests resolve open buffers, so open the relevant clients before renaming an export.
 3. Remove a period in a scratch document. A diagnostic should appear. Restore the period and format the file. Incomplete syntax can prevent formatting.
+
+The Ebo formatter uses four spaces and a blank line between top-level shapes, functions and graphs. The extension defaults to four-space indentation and provides the Ebo file icon in compatible file icon themes.
 4. For evidence in a trusted workspace, read [the graph access settings](https://github.com/lyxsus/ebo/blob/main/editors/vscode/README.md#inspect-graph-evidence). Static type hints can work before the server has access to graph data.
 
 ## Work in the browser

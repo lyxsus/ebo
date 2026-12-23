@@ -61,7 +61,7 @@ fn declarations_lookups_operators_and_comments_in_groups() {
         ("a p \"abc\" ^^ ::type.", "a p \"abc\"^^::type.\n"),
         (
             "a {p {};q []}.graph g{ }.",
-            "a { p {}; q [] }.\ngraph g {}.\n",
+            "a { p {}; q [] }.\n\ngraph g {}.\n",
         ),
         (
             "x=f(pattern(?x){?x:A.}).",
@@ -125,5 +125,37 @@ fn a_choice_puts_each_arm_on_its_own_line() {
 }}.
 "
         )
+    );
+}
+
+#[test]
+fn top_level_blocks_breathe_without_detaching_comments() {
+    let source = "...std::prelude.\n...std::collections.\n:: = <urn:x:>.\nshape A { a: Int; b: String }.\n# The next shape\nshape B { value: Int }. # trailing note\nfirst(x) = { a = x. a + 1 }.\nsecond(x) = x * 2.\nscalar = 1.\nother = 2.";
+    let expected = [
+        "...std::prelude.",
+        "...std::collections.",
+        ":: = <urn:x:>.",
+        "",
+        "shape A { a: Int; b: String }.",
+        "",
+        "# The next shape",
+        "shape B { value: Int }. # trailing note",
+        "",
+        "first(x) = {",
+        "    a = x.",
+        "    a + 1",
+        "}.",
+        "",
+        "second(x) = x * 2.",
+        "",
+        "scalar = 1.",
+        "other = 2.",
+        "",
+    ]
+    .join("\n");
+    assert_eq!(checked(source, Program), expected);
+    assert_eq!(
+        checked(&source.replace('\n', "\r\n"), Program),
+        expected.replace('\n', "\r\n")
     );
 }

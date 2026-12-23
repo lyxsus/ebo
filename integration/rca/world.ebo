@@ -1,0 +1,174 @@
+# Observable components entered by an explicitly external segmentation adapter.
+# A track reference is an association hypothesis, not physical identity.
+...std::prelude.
+...std::collections.
+...std::math.
+...std::json.
+...std::text.
+...std::rdf::prelude.
+:: = <urn:ebo:rca:>.
+node:: = <urn:ebo:rca:node:>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+Observation: rdfs::Class.
+Component: rdfs::Class.
+ObservedAdjacency: rdfs::Class.
+shape Observation { digestText: String; width: Int; height: Int }.
+shape Component {
+    observation: Observation;
+    localIndex: Int;
+    color: Int;
+    area: Int;
+    pixelMask: String;
+    trackState: String;
+    trackId: String
+}.
+# Relation endpoints are RDF resources; not unverified statements about
+# persistent physical object identity.
+shape ObservedAdjacency { observation: Observation; fromComponent: Component; toComponent: Component }.
+indices(n) = sortOrder([0 for k in std::nn::arange(n)]).
+# Input must be a full disjoint pixel partition. Index identity assigned by
+# the adapter is checked: no duplicate or out-of-range component keys.
+partition(nodes, w, h) = {
+    size = w * h.
+    flat = [(p: p, id: n::local, color: n::color) for n in nodes for p in n::mask].
+    order = sortOrder([r::p for r in flat]).
+    rows = map(i => flat[i], order).
+    keys = [n::local for n in nodes].
+    valid = count(rows) == size & count(uniqueKeys(keys)) == count(keys) & [r::p for r in rows] == indices(size) & count(
+        [
+            n for n in nodes if n::local < 0 | n::local >= size | n::color < 0 | n::color > 255 | count(n::mask) == 0
+        ]
+    ) == 0.
+    (
+        valid: valid,
+        colors: map(r => r::color, rows),
+        labels: map(r => r::id, rows)
+    )
+}.
+pair(a, b, size) = min(a, b) * size + max(a, b).
+decodePair(v, size) = [floor(v / size), v - floor(v / size) * size].
+edges(labels, w, h) = {
+    size = w * h.
+    horizontal = [
+        pair(labels[i], labels[i + 1], size) for i in indices(size - 1) if (i - floor(i / w) * w) < w - 1 & labels[i] != labels[i + 1]
+    ].
+    vertical = [
+        pair(labels[i], labels[i + w], size) for i in indices(size - w) if labels[i] != labels[i + w]
+    ].
+    keys = uniqueKeys(concat(horizontal, vertical)).
+    sorted = map(i => keys[i], sortOrder(keys)).
+    map(k => decodePair(k, size), sorted)
+}.
+pub observe(nodes, w, h) = require(
+    w > 0 & h > 0 & w * h <= 4096 & count(nodes) <= w * h,
+    {
+        p = partition(nodes, w, h).
+        require(
+            p::valid,
+            (colors: p::colors, adjacency: edges(p::labels, w, h)),
+            message: "component masks do not form a complete disjoint partition"
+        )
+    },
+    message: "invalid or oversized grid"
+).
+# Checked shape constructors create inert graph proposals. Stable observation
+# and component terms are scoped by the caller's episode/step identifier.
+obsIRI(id) = node::(format(id, ":observation")).
+componentIRI(id, k) = node::(format(id, ":component:", k)).
+makeObservation(id, digest, w, h) = ::Observation(id: obsIRI(id), digestText: digest, width: w, height: h).
+uncertain(n) = {
+    v = get(n, "uncertain").
+    if(v::tag == "Some", v::value, false)
+}.
+trackStatus(n) = if(
+    n::context,
+    "context",
+    if(uncertain(n) | isNull(n::track), "unresolved", "observed-track")
+).
+makePart(data, id, n) = ::Component(
+    data: data,
+    id: componentIRI(id, n::local),
+    observation: obsIRI(id),
+    localIndex: n::local,
+    color: n::color,
+    area: count(n::mask),
+    pixelMask: toJson(n::mask),
+    trackState: trackStatus(n),
+    trackId: if(isNull(n::track), "", format(n::track))
+).
+makeEdge(data, id, e) = ::ObservedAdjacency(
+    data: data,
+    id: node::(format(id, ":edge:", e[0], ":", e[1])),
+    observation: obsIRI(id),
+    fromComponent: componentIRI(id, e[0]),
+    toComponent: componentIRI(id, e[1])
+).
+joinGraphs(base, parts) = {
+    step(g, i) = dataset(g, parts[i]).
+    iterate(base, count(parts), step)
+}.
+pub observationGraph(id, digest, nodes, w, h) = {
+    result = observe(nodes, w, h).
+    ob = makeObservation(id, digest, w, h).
+    base = snapshot(dataset(self, ob), shapes: schema(self), complete: true).
+    parts = map(n => makePart(base, id, n), nodes).
+    combined = joinGraphs(ob, parts).
+    data = snapshot(dataset(self, combined), shapes: schema(self), complete: true).
+    adjacency = map(e => makeEdge(data, id, e), result::adjacency).
+    joinGraphs(combined, adjacency)
+}.
+pub graphReceipt(id, digest, nodes, w, h) = {
+    g = observationGraph(id, digest, nodes, w, h).
+    s = snapshot(g, complete: true).
+    valid = map(
+        n => {
+            c = s[componentIRI(id, n::local)].
+            unique(c::observation) == obsIRI(id) & unique(c::color) == n::color & unique(c::area) == count(n::mask) & unique(c::pixelMask) == toJson(n::mask) & unique(c::trackState) == trackStatus(n)
+        },
+        nodes
+    ).
+    (
+        valid: count([v for v in valid if v == true]) == count(nodes),
+        components: count(
+            rowRecords(
+                match(
+                    s,
+                    pattern(?c) {
+                        ?c: Component.
+                    }
+                )
+            )
+        ),
+        adjacency: count(
+            rowRecords(
+                match(
+                    s,
+                    pattern(?e) {
+                        ?e: ObservedAdjacency.
+                    }
+                )
+            )
+        )
+    )
+}.
+# Independent-parity adapter supplies expected raster and edges, never to
+# the observation function. This returns only conformance results.
+pub observeBatch(items) = map(
+    x => {
+        o = observe(x::nodes, x::w, x::h).
+        (raster: o::colors == x::colors, adjacency: o::adjacency == x::adjacency)
+    },
+    items
+).
+# A supplied previously admitted signature can designate an object only if
+# exactly one currently visible non-context component satisfies it.
+pub locate(nodes, color, shape) = {
+    matches = [
+        n for n in nodes if !n::context & n::color == color & map(p => p - n::bbox[1] * 64 - n::bbox[0], n::mask) == shape
+    ].
+    if(
+        count(matches) == 1,
+        (known: true, p: [matches[0]::bbox[0], matches[0]::bbox[1]]),
+        (known: false, p: [])
+    )
+}.

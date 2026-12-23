@@ -8,15 +8,24 @@
   "engines": { "vscode": "^1.82.0" },
   "categories": ["Programming Languages", "Formatters"],
   "main": "./extension.js",
+  "icon": "icons/ebo.png",
   "contributes": {
     "languages": [
       {
         "id": "ebo",
         "aliases": ["Ebo", "ebo"],
         "extensions": [".ebo"],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": { "light": "./icons/ebo.svg", "dark": "./icons/ebo.svg" }
       }
     ],
+    "configurationDefaults": {
+      "[ebo]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": false
+      }
+    },
     "configuration": {
       "title": "Ebo",
       "properties": {

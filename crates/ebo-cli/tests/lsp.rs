@@ -138,6 +138,27 @@ fn formatting_uses_the_open_revision_utf16_and_the_cli_formatter() {
 }
 
 #[test]
+fn formatting_separates_top_level_shapes() {
+    let uri = "untitled:paragraphs.ebo";
+    let input = "shape A { x:Int }.\nshape B { y:Int }.";
+    let formatted = "shape A { x: Int }.\n\nshape B { y: Int }.\n";
+    let messages = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":uri,"version":1,"languageId":"ebo","text":input
+        }}}),
+        json!({"id":2,"method":"textDocument/formatting","params":{
+            "textDocument":{"uri":uri},"options":{"tabSize":4,"insertSpaces":true}
+        }}),
+        json!({"id":3,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    let result = &messages.iter().find(|r| r["id"] == json!(2)).unwrap()["result"];
+    assert_eq!(result[0]["newText"], formatted);
+}
+
+#[test]
 fn navigation_links_only_open_buffers_and_renames_resolved_references() {
     let lib = "file:///offline/lib.ebo";
     let app = "file:///offline/main.ebo";

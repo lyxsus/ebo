@@ -184,8 +184,51 @@ fn wrap_arms(items: &mut [Item]) {
     }
 }
 
+// A source file is a sequence of declarations, not a single dense list.
+// Leave one empty line around top-level structural declarations. Imports,
+// vocabulary declarations, consecutive scalar bindings and ordinary RDF
+// facts stay compact. A leading comment belongs to the following group;
+// a same-line comment belongs to the preceding declaration.
+fn paragraphs(root: &Node, items: &[Item]) -> Vec<bool> {
+    fn structural(node: &Node) -> bool {
+        match node.kind() {
+            TargetShape | NamedGraph | Graph | Pattern => true,
+            Definition => node.descendants().any(|n| {
+                matches!(
+                    n.kind(),
+                    Parameters | Block | Choice | GraphBody | Pattern | Shape
+                )
+            }),
+            _ => false,
+        }
+    }
+
+    let mut blank = vec![false; items.len()];
+    let children: Vec<_> = root.children().collect();
+    for pair in children.windows(2) {
+        let (previous, next) = (&pair[0], &pair[1]);
+        if !structural(previous) && !structural(next) {
+            continue;
+        }
+        let end = previous.text_range().end();
+        let start = next.text_range().start();
+        let lo = items.partition_point(|item| item.token.text_range().start() < end);
+        let hi = items.partition_point(|item| item.token.text_range().start() < start);
+        // If this declaration begins with a preceding own-line comment, put
+        // the gap before that comment rather than between it and the code.
+        let at = (lo..hi)
+            .find(|&i| items[i].kind() == Comment && items[i].breaks > 0)
+            .unwrap_or(hi);
+        if at < items.len() {
+            blank[at] = true;
+        }
+    }
+    blank
+}
+
 fn layout(root: &Node) -> String {
     let (items, newline) = items(root);
+    let blank = paragraphs(root, &items);
     let mut out = String::new();
     let mut groups = Vec::new();
     let mut depth = 0;
@@ -216,7 +259,8 @@ fn layout(root: &Node) -> String {
             };
             if line {
                 out.push_str(newline);
-                if item.breaks > 1 && matches!(prev.kind(), Dot | Comment) && !closing {
+                if blank[i] || (item.breaks > 1 && matches!(prev.kind(), Dot | Comment) && !closing)
+                {
                     out.push_str(newline);
                 }
                 for _ in 0..depth + usize::from(prev.wrapped) {

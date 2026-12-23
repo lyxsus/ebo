@@ -8,10 +8,12 @@ bo { name "Bo"@en; num "01"^^xsd::integer; address { city "თბილისი
 bo { itinerary [lab, west, lab]; home _:a; office _:a }.
 _:a: Address.
 claim { rdf::reifies <<(bo employer lab)>>; source feed }.
+
 graph shapes {
     check: sh::NodeShape {
         sh::targetNode bo;
         sh::property { sh::path employer; sh::maxCount 1 }
     }.
 }.
+
 graph pending {}.

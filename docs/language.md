@@ -283,7 +283,9 @@ with the same commands.
   standard format with `--format trig|nquads|turtle|ntriples`. The command
   refuses a target that would lose information, including an empty graph.
 - `fmt` writes a formatted document with the same tokens and comments.
-  `fmt --check` exits with status 1 when the source would change.
+  It indents with four spaces and separates top-level function, shape and
+  graph blocks with an empty line, keeping import groups and simple facts
+  compact. `fmt --check` exits with status 1 when the source would change.
 
 All three commands take a path or `-` and write to stdout. See the
 [data profile](data.md) for the identity rules, interchange matrix,

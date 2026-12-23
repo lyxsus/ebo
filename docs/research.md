@@ -81,3 +81,10 @@ neither extraction from arbitrary weights nor generalization to new tasks.
 For scalar proof replay and same-host binary repeatability, follow the
 [release checks](../CONTRIBUTING.md). Those checks cover a separate compiler
 example and do not certify the training runtime.
+
+## A bounded research core
+
+[RCA](rca.md) separates an observable world graph, uncertain identity,
+conditional hypotheses, predictive-value probe selection, and bounded
+rule composition. The Python ARC3 pilot is retained as an independent
+reference; the Ebo implementation exposes executable conformance checks.

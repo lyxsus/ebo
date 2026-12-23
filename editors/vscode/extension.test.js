@@ -3,9 +3,10 @@
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const { resolve } = require("node:path");
+const { readFileSync } = require("node:fs");
 const test = require("node:test");
 const { serverOptions, clientOptions } = require("./extension");
-const { contributes } = require("./package.json");
+const { contributes, icon } = require("./package.json");
 
 test("Ebo activates for .ebo with a machine-scoped executable", () => {
   const [lang] = contributes.languages;
@@ -16,6 +17,23 @@ test("Ebo activates for .ebo with a machine-scoped executable", () => {
   assert.equal(setting.scope, "machine");
   assert.deepEqual(serverOptions(setting.default), { command: "ebo", args: ["lsp"] });
   assert.throws(() => serverOptions("./workspace-command"));
+});
+
+test("Ebo branding and indentation defaults are registered", () => {
+  const [lang] = contributes.languages;
+  const mark = readFileSync(resolve(__dirname, "../../website/mark.svg"));
+  for (const theme of ["light", "dark"]) {
+    assert.deepEqual(readFileSync(resolve(__dirname, lang.icon[theme])), mark);
+  }
+  const png = readFileSync(resolve(__dirname, icon));
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(png.readUInt32BE(16), 128);
+  assert.equal(png.readUInt32BE(20), 128);
+  assert.deepEqual(contributes.configurationDefaults["[ebo]"], {
+    "editor.tabSize": 4,
+    "editor.insertSpaces": true,
+    "editor.detectIndentation": false,
+  });
 });
 
 test("configured server formats an unsaved document over stdio", () => {

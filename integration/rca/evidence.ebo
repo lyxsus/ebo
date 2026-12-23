@@ -1,0 +1,87 @@
+# Inert RDF proposals from scoped learned hypotheses and observed refutations.
+# Qualification is empirical support, not a formal proof. Do not mutate a
+# previously emitted receipt. Authority to persist belongs to the caller.
+...std::prelude.
+...std::rdf::prelude.
+...std::collections.
+...std::text.
+...std::json.
+:: = <urn:ebo:rca:evidence:>.
+item:: = <urn:ebo:rca:evidence:item:>.
+shape MotionHypothesis {
+    scopeKey: String;
+    actionName: String;
+    deltaX: Int;
+    deltaY: Int;
+    supportingObservations: Int;
+    observedNonzero: Int;
+    disposition: String
+}.
+shape TransitionReceipt {
+    scopeKey: String;
+    actionName: String;
+    beforeHash: String;
+    afterHash: String;
+    expectedPosition: String;
+    actualPosition: String;
+    disposition: String
+}.
+ruleIRI(scope, i) = item::(format(scope, ":hypothesis:", i)).
+receiptIRI(scope, i) = item::(format(scope, ":receipt:", i)).
+makeRule(scope, i, r) = ::MotionHypothesis(
+    id: ruleIRI(scope, i),
+    scopeKey: scope,
+    actionName: r::action,
+    deltaX: r::delta[0],
+    deltaY: r::delta[1],
+    supportingObservations: r::support,
+    observedNonzero: r::total,
+    disposition: "qualified-hypothesis"
+).
+makeReceipt(scope, i, r) = ::TransitionReceipt(
+    id: receiptIRI(scope, i),
+    scopeKey: scope,
+    actionName: r::action,
+    beforeHash: r::beforeHash,
+    afterHash: r::afterHash,
+    expectedPosition: toJson(r::predicted),
+    actualPosition: toJson(r::actual),
+    disposition: if(r::predicted == r::actual, "corroborated-observation", "refuted-observation")
+).
+joinGraphs(parts) = {
+    step(g, i) = dataset(g, parts[i]).
+    iterate(graph {}, count(parts), step)
+}.
+pub ruleGraph(scope, rules) = joinGraphs([makeRule(scope, i, rules[i]) for i in sortOrder([0 for r in rules])]).
+pub receiptGraph(scope, receipts) = joinGraphs(
+    [
+        makeReceipt(scope, i, receipts[i]) for i in sortOrder([0 for r in receipts])
+    ]
+).
+pub facts(scope, rules, receipts) = dataset(ruleGraph(scope, rules), receiptGraph(scope, receipts)).
+pub evidenceReceipt(scope, rules, receipts) = {
+    s = snapshot(facts(scope, rules, receipts), complete: true).
+    r = match(
+        s,
+        pattern(?r) {
+            ?r: MotionHypothesis.
+        }
+    ).
+    confirmed = match(
+        s,
+        pattern(?r) {
+            ?r: TransitionReceipt { disposition "corroborated-observation" }.
+        }
+    ).
+    refuted = match(
+        s,
+        pattern(?r) {
+            ?r: TransitionReceipt { disposition "refuted-observation" }.
+        }
+    ).
+    (
+        hypotheses: count(rowRecords(r)),
+        corroborated: count(rowRecords(confirmed)),
+        refuted: count(rowRecords(refuted))
+    )
+}.

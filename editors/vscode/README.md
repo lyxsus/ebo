@@ -6,6 +6,11 @@ syntax diagnostics, the legacy namespace warning, document symbols, formatting,
 completion, definitions, references, rename and static type checks. It
 resolves imports among open buffers only. Graph access is off by default.
 
+The extension supplies the Ebo file icon for light and dark themes that display
+language icons. Ebo buffers default to four-space indentation with automatic
+indentation detection disabled; user or workspace language-specific settings
+can override these defaults.
+
 ## Run from the checkout
 
 Use stable Rust, Node.js with npm, and VS Code 1.82 or later. From the
