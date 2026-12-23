@@ -35,7 +35,7 @@ fit(notes, size) = take(concat(notes, [rest for i in arange(size)]), size).
 # Each note is twelve numbers with a one at its pitch. A rest is all zeros.
 sound = tensor(
     "Float32",
-    [[if(note == row, 1, 0) for note in octave] for row in arange(13)]
+    [[if(note == pitch, 1, 0) for pitch in octave] for note in arange(13)]
 ).
 joined(parts) = {
     more(all, i) = concat(all, parts[i + 1]).
@@ -72,7 +72,17 @@ pub open(blocks) = {
             reshape(slice(beats, 1, start, start + 12), [size, 144]) for start in arange(13)
         ]
     ).
-    (titles: map(song => song::title, known), size: size, places: places)
+    # Look up a note once to get it in all twelve keys.
+    keys = reshape(
+        gather(sound, [raise(note, key) for note in arange(13) for key in octave]),
+        [13, 144]
+    ).
+    (
+        titles: map(song => song::title, known),
+        size: size,
+        places: places,
+        keys: keys
+    )
 }.
 pub library() = open(8).
 pub shelf() = open(1).
@@ -93,7 +103,8 @@ readings(heard) = {
         [concat(take(heard, i), after(i + 1)) for i in spots]
     )
 }.
-whole(value) = count([n for n in octave if n < value]).
+# How many whole times size goes into value.
+times(value, size, limit) = count([n for n in arange(limit) if n * size <= value]) - 1.
 
 pub answer(book, path: String) = {
     # CPU: read the notes and write out every way they could have been meant.
@@ -101,34 +112,34 @@ pub answer(book, path: String) = {
         pitch,
         split(require(valid(path), path, message: "expected notes"), "-")
     ).
-    tries = [
-        (key: key, notes: fit([raise(note, key) for note in reading], 12)) for reading in readings(heard) for key in octave
-    ].
+    meant = [fit(reading, 12) for reading in readings(heard)].
+    tries = 12 * count(meant).
+    beats = gather(book::keys, [note for reading in meant for note in reading]).
     sung = reshape(
-        gather(sound, [note for t in tries for note in t::notes]),
-        [count(tries), 144]
+        transpose(reshape(beats, [count(meant), 12, 12, 12]), 1, 2),
+        [tries, 144]
     ).
 
     # GPU: count the agreeing notes for every try at every place in the library.
     agree = sung @ transpose(book::places, 0, 1).
 
-    # CPU: find the best score and work out which try and tune it belongs to.
-    width = 13 * book::size.
-    best = argmax(reshape(agree, [count(tries) * width])).
-    row = count([t for t in arange(count(tries)) if t * width <= best]) - 1.
-    place = best - row * width.
-    start = count([s for s in arange(13) if s * book::size <= place]) - 1.
-    tune = place - start * book::size.
+    # CPU: find the best score, then the key and tune it belongs to.
+    places = 13 * book::size.
+    best = argmax(reshape(agree, [tries * places])).
+    attempt = times(best, places, tries).
+    key = attempt - 12 * times(attempt, 12, count(meant)).
+    place = best - attempt * places.
+    tune = place - book::size * times(place, book::size, 13).
     (
         tune: if(
             tune < count(book::titles),
             book::titles[tune],
             concat("Made-up tune ", std::json::toJson(tune))
         ),
-        matched: whole(agree[row][place]),
+        matched: times(agree[attempt][place], 1, 13),
         notes: count(heard),
-        semitones: raise(0, 12 - tries[row]::key),
-        compared: count(tries) * width
+        semitones: raise(0, 12 - key),
+        compared: tries * places
     )
 }.
 
