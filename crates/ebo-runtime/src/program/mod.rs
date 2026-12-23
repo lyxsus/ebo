@@ -491,6 +491,8 @@ pub struct Engine<'p> {
     stack: usize,
     // Steps one loop may take before it stops with an error.
     loop_limit: usize,
+    /// Nesting allowed where the stack cannot be measured.
+    unmeasured: usize,
     differentiating: bool,
     tape: Option<ad::Tape>,
     ad_depth: usize,
@@ -547,6 +549,7 @@ impl<'p> Engine<'p> {
             sites: Default::default(),
             stack: 0,
             loop_limit: usize::MAX,
+            unmeasured: stack::FIXED,
             differentiating: false,
             tape: None,
             ad_depth: 0,
@@ -816,7 +819,7 @@ impl<'p> Engine<'p> {
         if self.depth >= self.loop_limit {
             return Err(self.error(env, node, "M008", stack::TOO_DEEP));
         }
-        let Some(more) = stack::Room::check(self.depth, &mut self.stack) else {
+        let Some(more) = stack::Room::check(self.depth, &mut self.stack, self.unmeasured) else {
             return Err(self.error(env, node, "M008", stack::TOO_DEEP));
         };
         self.depth += 1;
@@ -836,10 +839,26 @@ impl<'p> Engine<'p> {
 /// Run one source-defined transformation with host-owned arguments. This
 /// entry point has no graph loader, network resolver or neural grants.
 pub fn offline_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
+    call_within(stack::FIXED, program, name, values)
+}
+
+/// `offline_call` for a program that ships with Ebo and bounds its own
+/// recursion.
+pub(crate) fn trusted_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
+    call_within(stack::TRUSTED, program, name, values)
+}
+
+fn call_within(
+    unmeasured: usize,
+    program: &Program,
+    name: &str,
+    values: Vec<Value>,
+) -> Result<Value> {
     let mut deny = |_: &str, _: &str| Err("offline transformation cannot read graphs".into());
     let mut engine = Engine::new(program, &mut deny);
     let env = Env::default();
     engine.strict = true;
+    engine.unmeasured = unmeasured;
     engine.preflight(&env)?;
     let target = engine.select(name)?;
     let site = program.module(0).parse.root();

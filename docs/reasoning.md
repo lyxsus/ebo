@@ -200,14 +200,11 @@ comparisons, closed shapes, recursion and SPARQL extensions are outside this
 fragment. Unsupported SHACL constraint parameters produce diagnostics.
 Unrecognized application vocabulary has no executable behavior.
 
-[`shacl.ebo`](../crates/ebo-runtime/src/validation/shacl.ebo) implements the
-same fragment in Ebo. `ebo_runtime::self_host::check_shapes` calls it, and
-[a differential test](../crates/ebo-runtime/tests/shacl_ebo.rs) holds its
-targets, violations and error codes to the Rust validator's. It is a few
-hundred times slower and keeps no proof traces, so `validate` stays native.
-One case differs on purpose. An ill-formed `xsd:integer` under
-`sh:minInclusive` is a violation in Ebo, while the native validator stops with
-`V002`.
+The validator is written in Ebo, in
+[`shacl.ebo`](../crates/ebo-runtime/src/validation/shacl.ebo). The host passes
+it the numbered facts of both views and builds the report from its answer. It
+is much slower than the native code it replaced. On 100,000 triples with three
+property shapes it takes about half a minute.
 
 ## Reading an explanation
 
@@ -255,7 +252,7 @@ view. Shared steps appear once per body in the text rendering.
 | `I003` | Select `owlRL` before canonicalization. Use RDF 1.1 graphs for `simpleEntailment` |
 | `V001` | `sh::minCount` needs a property path and nonnegative integer. Use `sh::property { sh::path email; sh::minCount 1 }` |
 | `V002` | Replace an unsupported constraint or a recursive shape. For reachability, use a supported repeating property path |
-| `V003` | Narrow the targets or simplify paths and shapes. Validation has a 1,048,576-unit traversal budget and a 32-level nesting bound |
+| `V003` | Simplify paths and shapes. One evaluation of a shape may apply at most 1,048,576 nested shapes, and nesting is bounded to 32 levels |
 | `V004` | Inspect the focus, shape, path and evidence. In [targets](../examples/reasoning/targets.ebo) add an email for Bo or revise the target policy |
 
 ## Embedding the evaluator

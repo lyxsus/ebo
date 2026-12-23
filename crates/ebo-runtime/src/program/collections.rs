@@ -27,7 +27,11 @@ fn digest(data: &crate::view::Data) -> Result<String> {
 }
 fn triple([s, p, o]: [Ground; 3]) -> Value {
     let term = |t| Value::from_atom(Atom::Term(t));
-    record([("subject", term(s)), ("predicate", term(p)), ("object", term(o))])
+    record([
+        ("subject", term(s)),
+        ("predicate", term(p)),
+        ("object", term(o)),
+    ])
 }
 /// The parts of an RDF term, for programs that check terms themselves.
 fn term_info(term: &Ground) -> Result<Value> {
@@ -172,9 +176,7 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 .map(|f| triple(f.triple.map(Ground::clone)))
                 .collect(),
         )),
-        ("termInfo", [value]) => {
-            term_info(&value.as_ground().ok_or("expected an RDF term")?)
-        }
+        ("termInfo", [value]) => term_info(&value.as_ground().ok_or("expected an RDF term")?),
         ("uniqueKeys", [List(items)]) => {
             let mut set = BTreeMap::new();
             for v in items {

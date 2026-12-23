@@ -3,7 +3,6 @@
 use crate::{
     program::{Value, offline_call},
     syntax_graph::{NS, Syntax},
-    view::Data,
 };
 use ebo_modules::{Program, Source, content_id};
 use serde_json::{Value as Json, json};
@@ -11,8 +10,6 @@ use std::{collections::BTreeMap, rc::Rc};
 
 pub const TYPES: &str = include_str!("../../../examples/logic/types.ebo");
 pub const RDFS: &str = include_str!("../../../examples/logic/rdfs.ebo");
-/// SHACL validation written in Ebo. The Rust validator stays the default.
-pub const SHACL: &str = include_str!("validation/shacl.ebo");
 
 pub(crate) fn library(name: &str, src: &str) -> Result<Program, String> {
     Program::link(Source::new(name, src), |_, path| match path {
@@ -20,17 +17,6 @@ pub(crate) fn library(name: &str, src: &str) -> Result<Program, String> {
         "./rdfs.ebo" => Ok(Source::new("rdfs.ebo", RDFS)),
         _ => Err(format!("unsupported embedded dependency {path}")),
     })
-    .map_err(|e| e.to_string())
-}
-
-/// Validate with the Ebo implementation of SHACL.
-pub fn check_shapes(data: Rc<Data>, shapes: Rc<Data>) -> Result<Value, String> {
-    let program = library("shacl.ebo", SHACL)?;
-    offline_call(
-        &program,
-        "checkShapes",
-        vec![Value::Graph(data), Value::Graph(shapes)],
-    )
     .map_err(|e| e.to_string())
 }
 

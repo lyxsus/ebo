@@ -46,8 +46,9 @@ execFileSync(
     stdio: 'inherit',
     env: {
       ...process.env,
+      // Validation recurses through nested shapes, past the default 1 MiB.
       RUSTFLAGS:
-        '--remap-path-prefix=' +
+        '-C link-arg=-zstack-size=16777216 --remap-path-prefix=' +
         process.env.HOME +
         '=/home --remap-path-prefix=' +
         process.cwd().split('/website')[0] +

@@ -132,7 +132,7 @@ with the selected graph's asserted facts and their origins. The
 [rule engine](../crates/ebo-runtime/src/reason/saturate.rs) drives indexed
 joins from a worklist. Each firing belongs to its latest premise. New facts
 point only to earlier facts. Matching, type checks and the
-[SHACL evaluator](../crates/ebo-runtime/src/validation/evaluate.rs) share
+[SHACL validator](../crates/ebo-runtime/src/validation/shacl.ebo) share
 that index. A trace holds the arena and root IDs. Iterative postorder
 traversal recovers a proof even when the schema has cycles.
 

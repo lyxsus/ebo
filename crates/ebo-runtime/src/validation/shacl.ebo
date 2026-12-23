@@ -1,110 +1,141 @@
-# SHACL Core, the same fragment as the Rust validator beside this file.
-# `checkShapes(data, shapes)` returns conformance, the selected targets and one
-# record per violation. A malformed or unsupported shapes graph returns its
-# errors and no results. Proof traces are not reproduced here.
+# SHACL Core validation. `validate` in an Ebo program runs `check` below.
+#
+# The host passes each graph as rows of one view: the terms of a triple and
+# the number of the fact that states it. The answer names facts by number, so
+# that a report can prove every target and violation. Such a list of numbers
+# says which facts selected a node, reached a value or declared a rule.
 ...std::prelude.
-...std::rdf::prelude.
 ...std::collections.
-{ format, join, parseInt, matchesRegex } = std::text.
-{ null } = std::json.
-{ triples, termInfo } = std::rdf.
+{ format, join, matchesRegex, replaceRegex } = std::text.
+{ parseJson, null } = std::json.
+{ termInfo } = std::rdf.
 
 sh:: = <http://www.w3.org/ns/shacl#>.
 rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
 xsd:: = <http://www.w3.org/2001/XMLSchema#>.
 
-# Terms and small collections. Maps are keyed by the text of a term, because
-# blank nodes have no order of their own.
+# Terms. Maps are keyed by a text of the term that also orders IRIs first.
 info(term) = termInfo(term).
 word(term) = info(term)::text.
+key(term) = join([if(info(term)::kind == "iri", "0", "1"), word(term)], "").
 isIri(term) = info(term)::kind == "iri".
 isBlank(term) = info(term)::kind == "blank".
 isLiteral(term) = info(term)::kind == "literal".
 
+# Small collections.
+listed(table) = [e::value for e in entries(table)].
+has(table, name) = get(table, name)::tag == "Some".
 lookup(table, name, fallback) = {
     found = get(table, name).
     if(found::tag == "Some", found::value, fallback)
 }.
-has(table, name) = get(table, name)::tag == "Some".
-listed(table) = [e::value for e in entries(table)].
 member(items, wanted) = count([1 for item in items if item == wanted]) > 0.
-
-# The distinct terms of a list, in the order of their text.
-termSet(items) = {
-    add(table, i) = put(table, word(items[i]), items[i]).
+# The first item under each key stays.
+keyed(items, keyOf) = {
+    add(table, i) = {
+        name = keyOf(items[i]).
+        if(has(table, name), table, put(table, name, items[i]))
+    }.
     iterate(emptyMap(), count(items), add)
 }.
-distinctTerms(items) = listed(termSet(items)).
-
-# A table from a key to every item under it.
+distinct(terms) = listed(keyed(terms, key)).
+# Fact numbers in rising order, each once.
+numbers(ids) = {
+    order = sortOrder(ids).
+    add(list, i) = {
+        n = ids[order[i]].
+        if(count(list) > 0, if(list[count(list) - 1] == n, list, concat(list, [n])), [n])
+    }.
+    iterate([], count(order), add)
+}.
+# All items under each key, in their order.
 grouped(items, keyOf) = {
-    keyed = [(at: keyOf(item), item: item) for item in items].
-    groups = groupByKey(keyed, "at").
+    tagged = [(at: keyOf(item), item: item) for item in items].
+    groups = groupByKey(tagged, "at").
     add(table, i) = put(table, groups[i]::key, [r::item for r in groups[i]::items]).
     iterate(emptyMap(), count(groups), add)
 }.
 
-# Indexes over one graph.
-pairKey(a, b) = join([word(a), word(b)], " ").
-index(source) = {
-    rows = triples(source).
-    (
-        rows: rows,
-        out: grouped(rows, t => word(t::subject)),
-        forward: grouped(rows, t => pairKey(t::subject, t::predicate)),
-        backward: grouped(rows, t => pairKey(t::predicate, t::object)),
-        byPredicate: grouped(rows, t => word(t::predicate))
-    )
-}.
-objectsOf(g, node, predicate) = [
-    t::object for t in lookup(g::forward, pairKey(node, predicate), [])
-].
-subjectsOf(g, predicate, node) = [
-    t::subject for t in lookup(g::backward, pairKey(predicate, node), [])
-].
-
-# Every node that repeated steps reach from the nodes in `frontier`.
-reach(step, frontier, seen) = if(
-    count(frontier) == 0,
-    seen,
-    {
-        found = distinctTerms([y for x in frontier for y in step(x)]).
-        fresh = [y for y in found if !has(seen, word(y))].
-        add(table, i) = put(table, word(fresh[i]), fresh[i]).
-        reach(step, fresh, iterate(seen, count(fresh), add))
-    }
+# Indexes over the rows of one graph.
+pairKey(a, b) = join([a, b], " ").
+index(rows) = (
+    rows: rows,
+    out: grouped(rows, t => t::subjectKey),
+    forward: grouped(rows, t => pairKey(t::subjectKey, t::predicateKey)),
+    backward: grouped(rows, t => pairKey(t::predicateKey, t::objectKey)),
+    byPredicate: grouped(rows, t => t::predicateKey)
 ).
+arcs(g, node, predicate) = lookup(g::forward, pairKey(key(node), key(predicate)), []).
+entering(g, predicate, node) = lookup(g::backward, pairKey(key(predicate), key(node)), []).
 
-# Property paths. A node reached by two routes counts once.
+# Property paths. A walk answers where it arrived, ordered by node, with one
+# route of fact numbers to each node.
+arrival(node, route) = (node: node, at: key(node), route: route).
+firstOfEach(arrivals) = listed(keyed(arrivals, a => a::at)).
+
 walk(g, path, start, reverse) = if {
-    path::op == "predicate" => if(
-        reverse,
-        distinctTerms(subjectsOf(g, path::iri, start)),
-        distinctTerms(objectsOf(g, start, path::iri))
+    path::op == "predicate" => firstOfEach(
+        if(
+            reverse,
+            [arrival(t::subject, [t::id]) for t in entering(g, path::iri, start)],
+            [arrival(t::object, [t::id]) for t in arcs(g, start, path::iri)]
+        )
     );
     path::op == "^" => walk(g, path::inner, start, !reverse);
-    path::op == "|" => distinctTerms(
-        [y for p in path::parts for y in walk(g, p, start, reverse)]
+    path::op == "|" => firstOfEach(
+        [a for p in path::parts for a in walk(g, p, start, reverse)]
     );
     path::op == "/" => {
         n = count(path::parts).
         step(frontier, i) = {
             p = path::parts[if(reverse, n - i - 1, i)].
-            distinctTerms([y for x in frontier for y in walk(g, p, x, reverse)])
+            firstOfEach([
+                arrival(e::node, concat(k::route, e::route))
+                for k in frontier for e in walk(g, p, k::node, reverse)
+            ])
         }.
-        iterate([start], n, step)
+        iterate([arrival(start, [])], n, step)
     };
-    path::op == "?" => distinctTerms(concat([start], walk(g, path::inner, start, reverse)));
-    path::op == "*" => listed(
-        reach(x => walk(g, path::inner, x, reverse), [start], put(emptyMap(), word(start), start))
-    );
     else => {
-        first = walk(g, path::inner, start, reverse).
-        rest = [y for y in first if y != start].
-        listed(reach(x => walk(g, path::inner, x, reverse), rest, termSet(first)))
+        seeded = if(
+            path::op == "+",
+            emptyMap(),
+            put(emptyMap(), key(start), arrival(start, []))
+        ).
+        listed(spread(g, path, reverse, key(start), [start], 0, seeded))
     }
 }.
+
+# Breadth first through a repeated path. The queue only grows.
+spread(g, path, reverse, origin, queue, next, reached) = if(
+    next >= count(queue),
+    reached,
+    {
+        current = queue[next].
+        found = walk(g, path::inner, current, reverse).
+        add(state, i) = {
+            e = found[i].
+            # Looked up each time, because the first step can reach its origin.
+            base = lookup(state::reached, key(current), (route: []))::route.
+            if(
+                has(state::reached, e::at),
+                state,
+                (
+                    reached: put(state::reached, e::at, arrival(e::node, concat(base, e::route))),
+                    queue: if(
+                        path::op != "?" & e::at != origin,
+                        concat(state::queue, [e::node]),
+                        state::queue
+                    )
+                )
+            )
+        }.
+        after = iterate((reached: reached, queue: queue), count(found), add).
+        spread(g, path, reverse, origin, after::queue, next + 1, after::reached)
+    }
+).
+
 predicatePath(iri) = (op: "predicate", iri: iri).
 classPath = (
     op: "/",
@@ -125,29 +156,41 @@ pathText(path) = if {
 }.
 
 # Errors in a shapes graph. V001 is malformed, V002 unsupported and V003 too
-# deeply nested.
-problem(code, node, message) = (code: code, node: node, message: message).
-malformed(node, message) = problem("V001", node, message).
+# large.
+problem(code, message) = (code: code, message: message).
+malformed(node, message) = problem(
+    "V001",
+    format("malformed shapes graph at ", word(node), " (", message, ")")
+).
+unsupported(message) = problem("V002", message).
+tooLarge(message) = problem("V003", message).
 when(condition, found) = if(condition, [found], []).
 
-# Reading an RDF list. Returns its items and what is wrong with it.
-readList(g, head, seen) = if {
-    head == rdf::nil => (items: [], errors: []);
-    has(seen, word(head)) => (items: [], errors: [malformed(head, "cyclic RDF list")]);
-    else => {
-        firsts = objectsOf(g, head, rdf::first).
-        rests = objectsOf(g, head, rdf::rest).
-        if(
-            count(firsts) != 1 | count(rests) != 1,
-            (items: [], errors: [malformed(head, "a list cell needs one first and one rest")]),
-            {
-                tail = readList(g, rests[0], put(seen, word(head), head)).
-                (items: concat([firsts[0]], tail::items), errors: tail::errors)
-            }
-        )
+# An RDF list: its items and the numbers of its cells.
+readList(g, head, seen, items, ids) = if(
+    head == rdf::nil,
+    (items: items, ids: ids, errors: []),
+    {
+        broken(message) = (items: items, ids: ids, errors: [malformed(head, message)]).
+        firsts = arcs(g, head, rdf::first).
+        rests = arcs(g, head, rdf::rest).
+        if {
+            has(seen, key(head)) => broken("cyclic RDF list");
+            count(firsts) == 0 => broken(format("missing <", word(rdf::first), "> in RDF list"));
+            count(firsts) > 1 => broken(format("multiple <", word(rdf::first), "> values in RDF list"));
+            count(rests) == 0 => broken(format("missing <", word(rdf::rest), "> in RDF list"));
+            count(rests) > 1 => broken(format("multiple <", word(rdf::rest), "> values in RDF list"));
+            else => readList(
+                g,
+                rests[0]::object,
+                put(seen, key(head), head),
+                concat(items, [firsts[0]::object]),
+                concat(ids, [firsts[0]::id, rests[0]::id])
+            )
+        }
     }
-}.
-rdfList(g, head) = readList(g, head, emptyMap()).
+).
+rdfList(g, head) = readList(g, head, emptyMap(), [], []).
 
 operators = [
     sh::inversePath,
@@ -157,39 +200,41 @@ operators = [
     sh::zeroOrOnePath
 ].
 
-badPath(node, message) = (path: predicatePath(node), errors: [malformed(node, message)]).
+badPath(node, message) = (path: predicatePath(node), ids: [], errors: [malformed(node, message)]).
 
 parsePath(g, node, depth) = if {
     depth >= 32 => badPath(node, "cyclic or too deeply nested path");
-    isIri(node) => (path: predicatePath(node), errors: []);
+    isIri(node) => (path: predicatePath(node), ids: [], errors: []);
     !isBlank(node) => badPath(node, "path requires an IRI or blank node");
-    count(objectsOf(g, node, rdf::first)) > 0 => if(
-        count([p for p in operators if count(objectsOf(g, node, p)) > 0]) > 0,
+    count(arcs(g, node, rdf::first)) > 0 => if(
+        count([p for p in operators if count(arcs(g, node, p)) > 0]) > 0,
         badPath(node, "ambiguous list and operator path"),
         pathList(g, node, node, "/", depth)
     );
     else => {
-        arcs = lookup(g::out, word(node), []).
+        found = lookup(g::out, key(node), []).
         if {
-            count(arcs) == 0 => badPath(node, "missing property path");
-            count(arcs) > 1 => badPath(node, "a path operator needs exactly one triple");
-            arcs[0]::predicate == sh::alternativePath =>
-                pathList(g, node, arcs[0]::object, "|", depth);
-            arcs[0]::predicate == sh::inversePath =>
-                pathOperator(g, arcs[0]::object, "^", depth);
-            arcs[0]::predicate == sh::zeroOrMorePath =>
-                pathOperator(g, arcs[0]::object, "*", depth);
-            arcs[0]::predicate == sh::oneOrMorePath =>
-                pathOperator(g, arcs[0]::object, "+", depth);
-            arcs[0]::predicate == sh::zeroOrOnePath =>
-                pathOperator(g, arcs[0]::object, "?", depth);
+            count(found) == 0 => badPath(node, "missing property path");
+            count(found) > 1 => badPath(node, "a path operator needs exactly one triple");
+            found[0]::predicate == sh::alternativePath => {
+                many = pathList(g, node, found[0]::object, "|", depth).
+                (path: many::path, ids: concat(many::ids, [found[0]::id]), errors: many::errors)
+            };
+            found[0]::predicate == sh::inversePath => pathOperator(g, found[0], "^", depth);
+            found[0]::predicate == sh::zeroOrMorePath => pathOperator(g, found[0], "*", depth);
+            found[0]::predicate == sh::oneOrMorePath => pathOperator(g, found[0], "+", depth);
+            found[0]::predicate == sh::zeroOrOnePath => pathOperator(g, found[0], "?", depth);
             else => badPath(node, "invalid path operator")
         }
     }
 }.
-pathOperator(g, inner, op, depth) = {
-    parsed = parsePath(g, inner, depth + 1).
-    (path: (op: op, inner: parsed::path), errors: parsed::errors)
+pathOperator(g, arc, op, depth) = {
+    parsed = parsePath(g, arc::object, depth + 1).
+    (
+        path: (op: op, inner: parsed::path),
+        ids: concat([arc::id], parsed::ids),
+        errors: parsed::errors
+    )
 }.
 pathList(g, node, head, op, depth) = {
     read = rdfList(g, head).
@@ -197,35 +242,50 @@ pathList(g, node, head, op, depth) = {
     short = when(count(read::items) < 2, malformed(node, "path list requires at least two items")).
     (
         path: (op: op, parts: [p::path for p in parsed]),
+        ids: concat(read::ids, [i for p in parsed for i in p::ids]),
         errors: concat(read::errors, short, [e for p in parsed for e in p::errors])
     )
 }.
 
 # At most one value of a parameter.
-single(g, node, parameter) = {
-    found = objectsOf(g, node, parameter).
+single(g, node, name, parameter) = {
+    found = arcs(g, node, parameter).
     (
-        values: if(count(found) > 0, [found[0]], []),
-        errors: when(count(found) > 1, malformed(node, join(["expected at most one ", word(parameter)], "")))
+        rows: if(count(found) > 0, [found[count(found) - 1]], []),
+        errors: when(count(found) > 1, malformed(node, format("expected at most one sh:", name)))
     )
 }.
 
 isBoolean(v) = isLiteral(v) & info(v)::datatype == xsd::boolean & info(v)::wellFormed.
-flag(g, node, parameter) = {
-    one = single(g, node, parameter).
-    bad = [v for v in one::values if !(isBoolean(v))].
-    ok = count(bad) == 0.
-    on = if(ok, [v for v in one::values if info(v)::value == "true" | info(v)::value == "1"], []).
+flag(g, node, name, parameter) = {
+    one = single(g, node, name, parameter).
+    bad = [t for t in one::rows if !isBoolean(t::object)].
+    on = if(
+        count(bad) == 0,
+        [t for t in one::rows if info(t::object)::value == "true" | info(t::object)::value == "1"],
+        []
+    ).
     (
         value: count(on) > 0,
-        errors: concat(one::errors, when(!ok, malformed(node, "a flag requires an xsd:boolean")))
+        errors: concat(one::errors, when(count(bad) > 0, malformed(node, format("sh:", name, " requires an xsd:boolean"))))
     )
 }.
 
+# Exact integers, so that no bound is too large to compare.
+digits(text) = replaceRegex(
+    replaceRegex(text, "^([+-]?)0+([0-9])", "${1}${2}"),
+    "^\\+",
+    ""
+).
+whole(term) = parseJson(digits(info(term)::value)).
+isInteger(term) = isLiteral(term) & info(term)::datatype == xsd::integer
+    & matchesRegex(info(term)::value, "^[+-]?[0-9]+$").
 isCount(term) = isLiteral(term) & info(term)::datatype == xsd::integer
-    & matchesRegex(info(term)::value, "^(\\+?[0-9]{1,18}|-0+)$").
-countOf(term) = parseInt(info(term)::value).
-countErrors(node, term) = when(!isCount(term), malformed(node, "a count requires a nonnegative xsd:integer")).
+    & matchesRegex(info(term)::value, "^(\\+?[0-9]{1,19}|-0+)$").
+countErrors(node, name, term) = when(
+    !isCount(term),
+    malformed(node, format("sh:", name, " requires a nonnegative xsd:integer fitting a count"))
+).
 
 supportedDatatypes = [
     xsd::string, xsd::boolean, xsd::integer, xsd::decimal, xsd::float, xsd::double,
@@ -238,75 +298,81 @@ nodeKinds = [
     sh::IRIOrLiteral
 ].
 
-constraint(name, component, parameter) = (
+# One constraint of a shape. `source` proves its declaration.
+constraint(name, component, parameter, source, children, others, limit) = (
     name: name,
     component: component,
     parameter: parameter,
-    shape: parameter,
-    others: [],
-    children: [],
-    limit: 0
+    source: source,
+    children: children,
+    others: others,
+    limit: limit
 ).
 checked(found, errors) = (rules: found, errors: errors).
 
-counted(g, node, hasPath, parameter, name, component) = {
-    one = single(g, node, parameter).
+counted(g, node, hasPath, name, parameter, component) = {
+    one = single(g, node, name, parameter).
     errors = [
-        e for v in one::values
+        e for t in one::rows
         for e in concat(
-            when(!hasPath, malformed(node, "a count requires sh:path")),
-            countErrors(node, v)
+            when(!hasPath, malformed(node, format("sh:", name, " requires sh:path"))),
+            countErrors(node, name, t::object)
         )
     ].
     found = [
-        (
-            name: name,
-            component: component,
-            parameter: v,
-            shape: v,
-            others: [],
-            children: [],
-            limit: countOf(v)
-        )
-        for v in one::values if isCount(v)
+        constraint(name, component, t::object, [t::id], [], [], whole(t::object))
+        for t in one::rows if isCount(t::object)
     ].
     checked(found, concat(one::errors, errors))
 }.
 
 qualified(g, node, hasPath) = {
-    shape = single(g, node, sh::qualifiedValueShape).
-    disjoint = flag(g, node, sh::qualifiedValueShapesDisjoint).
-    low = single(g, node, sh::qualifiedMinCount).
-    high = single(g, node, sh::qualifiedMaxCount).
+    shape = single(g, node, "qualifiedValueShape", sh::qualifiedValueShape).
+    disjoint = flag(g, node, "qualifiedValueShapesDisjoint", sh::qualifiedValueShapesDisjoint).
+    low = single(g, node, "qualifiedMinCount", sh::qualifiedMinCount).
+    high = single(g, node, "qualifiedMaxCount", sh::qualifiedMaxCount).
     limits = concat(
-        [(name: "qualifiedMin", component: sh::QualifiedMinCountConstraintComponent, value: v) for v in low::values],
-        [(name: "qualifiedMax", component: sh::QualifiedMaxCountConstraintComponent, value: v) for v in high::values]
+        [(name: "qualifiedMinCount", component: sh::QualifiedMinCountConstraintComponent, row: t) for t in low::rows],
+        [(name: "qualifiedMaxCount", component: sh::QualifiedMaxCountConstraintComponent, row: t) for t in high::rows]
     ).
-    used = count(shape::values) + count(limits)
-        + count(objectsOf(g, node, sh::qualifiedValueShapesDisjoint)) > 0.
-    incomplete = used & (!hasPath | count(limits) == 0 | count(shape::values) == 0).
-    siblings = if(
-        disjoint::value & count(shape::values) == 1,
-        distinctTerms([
-            other
-            for parent in subjectsOf(g, sh::property, node)
-            for child in objectsOf(g, parent, sh::property)
-            for other in objectsOf(g, child, sh::qualifiedValueShape)
-            if other != shape::values[0]
-        ]),
+    declared = arcs(g, node, sh::qualifiedValueShapesDisjoint).
+    used = count(shape::rows) + count(limits) + count(declared) > 0.
+    incomplete = used & (!hasPath | count(limits) == 0 | count(shape::rows) == 0).
+    # Sibling shapes of the other properties of a parent, with the facts that
+    # make them siblings.
+    parents = if(
+        disjoint::value & count(shape::rows) == 1,
+        [
+            (
+                id: parent::id,
+                siblings: [
+                    (ids: [child::id, other::id], shape: other::object)
+                    for child in arcs(g, parent::subject, sh::property)
+                    for other in arcs(g, child::object, sh::qualifiedValueShape)
+                    if other::object != shape::rows[0]::object
+                ]
+            )
+            for parent in entering(g, sh::property, node)
+        ],
         []
     ).
+    dependency = concat(
+        [t::id for t in shape::rows],
+        [t::id for t in declared],
+        [i for p in parents for i in concat([p::id], [j for s in p::siblings for j in s::ids])]
+    ).
+    siblings = distinct([s::shape for p in parents for s in p::siblings]).
     found = [
-        (
-            name: l::name,
-            component: l::component,
-            parameter: l::value,
-            shape: s,
-            others: siblings,
-            children: concat([s], siblings),
-            limit: countOf(l::value)
+        constraint(
+            l::name,
+            l::component,
+            l::row::object,
+            concat([l::row::id], dependency),
+            concat([t::object], siblings),
+            siblings,
+            whole(l::row::object)
         )
-        for l in limits for s in shape::values if isCount(l::value) & !incomplete
+        for l in limits for t in shape::rows if isCount(l::row::object) & !incomplete
     ].
     checked(
         found,
@@ -315,128 +381,93 @@ qualified(g, node, hasPath) = {
             disjoint::errors,
             low::errors,
             high::errors,
-            [e for l in limits for e in countErrors(node, l::value)],
-            when(incomplete, malformed(node, "qualified counts require sh:path, a shape and a count"))
+            [e for l in limits for e in countErrors(node, l::name, l::row::object)],
+            when(incomplete, malformed(node, "qualified counts require sh:path, sh:qualifiedValueShape and a qualified count"))
         )
     )
 }.
 
 # The constraint of one occurrence of a parameter.
-occurrence(g, node, name, component, v) = {
-    base = constraint(name, component, v).
-    plain(errors) = checked([base], errors).
-    composed(children, errors) = checked(
-        [(
-            name: name,
-            component: component,
-            parameter: v,
-            shape: v,
-            others: [],
-            children: children,
-            limit: 0
-        )],
+occurrence(g, node, name, component, row) = {
+    v = row::object.
+    plain(errors) = checked([constraint(name, component, v, [row::id], [], [], 0)], errors).
+    composed(source, children, errors) = checked(
+        [constraint(name, component, v, source, children, [], 0)],
         errors
     ).
-    needsIri = when(!isIri(v), malformed(node, join(["sh:", name, " requires an IRI"], ""))).
+    needsIri = when(!isIri(v), malformed(node, format("sh:", name, " requires an IRI"))).
     if {
         name == "class" => plain(needsIri);
         name == "datatype" => plain(
             concat(
                 needsIri,
-                when(isIri(v) & !member(supportedDatatypes, v), problem("V002", node, "unsupported sh:datatype"))
+                when(
+                    isIri(v) & !member(supportedDatatypes, v),
+                    unsupported(format("unsupported sh:datatype ", word(v), " at ", word(node)))
+                )
             )
         );
-        name == "minInclusive" => {
-            ok = isLiteral(v) & info(v)::datatype == xsd::integer
-                & matchesRegex(info(v)::value, "^[+-]?[0-9]{1,18}$").
-            checked(
-                if(
-                    ok,
-                    [(
-                        name: name,
-                        component: component,
-                        parameter: v,
-                        shape: v,
-                        others: [],
-                        children: [],
-                        limit: countOf(v)
-                    )],
-                    []
-                ),
-                when(!ok, problem("V002", node, "sh:minInclusive requires an integer"))
-            )
-        };
+        name == "minInclusive" => if(
+            isInteger(v),
+            checked([constraint(name, component, v, [row::id], [], [], whole(v))], []),
+            checked([], [unsupported("sh:minInclusive requires an integer")])
+        );
         name == "nodeKind" => plain(when(!member(nodeKinds, v), malformed(node, "invalid sh:nodeKind")));
         name == "in" => {
             read = rdfList(g, v).
             checked(
-                [(
-                    name: name,
-                    component: component,
-                    parameter: v,
-                    shape: v,
-                    others: read::items,
-                    children: [],
-                    limit: 0
-                )],
+                [constraint(name, component, v, concat([row::id], read::ids), [], read::items, 0)],
                 read::errors
             )
         };
         name == "hasValue" => plain([]);
-        name == "property" => composed(
-            [v],
-            when(count(objectsOf(g, v, sh::path)) != 1, malformed(v, "sh:property requires a property shape with sh:path"))
-        );
+        name == "property" => {
+            paths = count(arcs(g, v, sh::path)).
+            composed(
+                [row::id],
+                [v],
+                if {
+                    paths > 1 => [malformed(v, "expected at most one sh:path")];
+                    paths == 0 => [malformed(v, "sh:property requires a property shape with sh:path")];
+                    else => []
+                }
+            )
+        };
         name == "node" | name == "not" => composed(
+            [row::id],
             [v],
-            when(name == "node" & count(objectsOf(g, v, sh::path)) > 0, malformed(v, "sh:node requires a node shape"))
+            when(name == "node" & count(arcs(g, v, sh::path)) > 0, malformed(v, "sh:node requires a node shape"))
         );
         else => {
             read = rdfList(g, v).
-            composed(read::items, read::errors)
+            composed(concat([row::id], read::ids), read::items, read::errors)
         }
     }
 }.
 
 valueConstraints = [
-    (name: "class", component: sh::ClassConstraintComponent),
-    (name: "minInclusive", component: sh::MinInclusiveConstraintComponent),
-    (name: "datatype", component: sh::DatatypeConstraintComponent),
-    (name: "nodeKind", component: sh::NodeKindConstraintComponent),
-    (name: "in", component: sh::InConstraintComponent),
-    (name: "hasValue", component: sh::HasValueConstraintComponent),
-    (name: "property", component: sh::PropertyConstraintComponent),
-    (name: "node", component: sh::NodeConstraintComponent),
-    (name: "not", component: sh::NotConstraintComponent),
-    (name: "and", component: sh::AndConstraintComponent),
-    (name: "or", component: sh::OrConstraintComponent),
-    (name: "xone", component: sh::XoneConstraintComponent)
+    (name: "class", parameter: sh::class, component: sh::ClassConstraintComponent),
+    (name: "minInclusive", parameter: sh::minInclusive, component: sh::MinInclusiveConstraintComponent),
+    (name: "datatype", parameter: sh::datatype, component: sh::DatatypeConstraintComponent),
+    (name: "nodeKind", parameter: sh::nodeKind, component: sh::NodeKindConstraintComponent),
+    (name: "in", parameter: sh::in, component: sh::InConstraintComponent),
+    (name: "hasValue", parameter: sh::hasValue, component: sh::HasValueConstraintComponent),
+    (name: "property", parameter: sh::property, component: sh::PropertyConstraintComponent),
+    (name: "node", parameter: sh::node, component: sh::NodeConstraintComponent),
+    (name: "not", parameter: sh::not, component: sh::NotConstraintComponent),
+    (name: "and", parameter: sh::and, component: sh::AndConstraintComponent),
+    (name: "or", parameter: sh::or, component: sh::OrConstraintComponent),
+    (name: "xone", parameter: sh::xone, component: sh::XoneConstraintComponent)
 ].
 
-parameterOf(name) = if {
-    name == "class" => sh::class;
-    name == "minInclusive" => sh::minInclusive;
-    name == "datatype" => sh::datatype;
-    name == "nodeKind" => sh::nodeKind;
-    name == "in" => sh::in;
-    name == "hasValue" => sh::hasValue;
-    name == "property" => sh::property;
-    name == "node" => sh::node;
-    name == "not" => sh::not;
-    name == "and" => sh::and;
-    name == "or" => sh::or;
-    else => sh::xone
-}.
-
 constraints(g, node, kind) = {
-    parameter = parameterOf(kind::name).
-    found = objectsOf(g, node, parameter).
+    found = arcs(g, node, kind::parameter).
     repeated = member(["datatype", "minInclusive", "nodeKind", "in"], kind::name) & count(found) > 1.
-    each = [occurrence(g, node, kind::name, kind::component, v) for v in found].
+    each = [occurrence(g, node, kind::name, kind::component, t) for t in found].
     checked(
         [r for o in each for r in o::rules],
         concat(
-            when(repeated, malformed(node, join(["expected at most one sh:", kind::name], ""))),
+            when(repeated, malformed(node, format("expected at most one sh:", kind::name))),
             [e for o in each for e in o::errors]
         )
     )
@@ -449,58 +480,73 @@ targetParameters = [
     (name: "targetObjectsOf", parameter: sh::targetObjectsOf)
 ].
 
+targetError(node, target) = if {
+    target::name == "targetNode" => when(isBlank(target::value), malformed(node, "sh:targetNode cannot be blank"));
+    else => when(!isIri(target::value), malformed(node, format("sh:", target::name, " requires an IRI")))
+}.
+
 # One compiled shape.
 shapeOf(g, node) = {
-    paths = single(g, node, sh::path).
-    parsed = [parsePath(g, p, 0) for p in paths::values].
-    hasPath = count(paths::values) > 0.
-    classes = classesOf(g, node).
-    nodeShape = member(classes, sh::NodeShape).
-    propertyShape = member(classes, sh::PropertyShape).
-    implicit = (nodeShape | propertyShape) & member(classes, rdfs::Class).
+    paths = single(g, node, "path", sh::path).
+    parsed = [parsePath(g, t::object, 0) for t in paths::rows].
+    hasPath = count(paths::rows) > 0.
+    classes = keyed(classesOf(g, node), a => a::at).
+    isA(class) = has(classes, key(class)).
+    nodeShape = isA(sh::NodeShape).
+    propertyShape = isA(sh::PropertyShape).
+    implicit = (nodeShape | propertyShape) & isA(rdfs::Class).
+    proofOf(class) = lookup(classes, key(class), (route: []))::route.
     declared = [
-        (name: t::name, value: v)
-        for t in targetParameters for v in objectsOf(g, node, t::parameter)
+        (name: p::name, value: t::object, source: [t::id])
+        for p in targetParameters for t in arcs(g, node, p::parameter)
     ].
     targets = concat(
-        if(implicit, [(name: "targetClass", value: node)], []),
+        if(
+            implicit,
+            [(
+                name: "targetClass",
+                value: node,
+                source: concat(proofOf(rdfs::Class), proofOf(sh::NodeShape), proofOf(sh::PropertyShape))
+            )],
+            []
+        ),
         declared
     ).
-    targetErrors = concat(
-        when(implicit & !isIri(node), malformed(node, "sh:targetClass requires an IRI")),
-        [malformed(node, "sh:targetNode cannot be blank") for t in declared if t::name == "targetNode" & isBlank(t::value)],
-        [malformed(node, "a target requires an IRI") for t in declared if t::name != "targetNode" & !isIri(t::value)]
-    ).
-    off = flag(g, node, sh::deactivated).
-    severity = single(g, node, sh::severity).
-    level = if(count(severity::values) == 0, sh::Violation, severity::values[0]).
-    messages = objectsOf(g, node, sh::message).
+    off = flag(g, node, "deactivated", sh::deactivated).
+    severity = single(g, node, "severity", sh::severity).
+    level = if(count(severity::rows) == 0, sh::Violation, severity::rows[0]::object).
+    messages = arcs(g, node, sh::message).
     messageErrors = [
         malformed(node, "sh:message requires a string")
-        for m in messages
-        if !(isLiteral(m) & (info(m)::datatype == xsd::string | info(m)::datatype == rdf::langString))
+        for t in messages
+        if !(isLiteral(t::object) & (info(t::object)::datatype == xsd::string | info(t::object)::datatype == rdf::langString))
     ].
-    low = counted(g, node, hasPath, sh::minCount, "minCount", sh::MinCountConstraintComponent).
-    high = counted(g, node, hasPath, sh::maxCount, "maxCount", sh::MaxCountConstraintComponent).
+    low = counted(g, node, hasPath, "minCount", sh::minCount, sh::MinCountConstraintComponent).
+    high = counted(g, node, hasPath, "maxCount", sh::maxCount, sh::MaxCountConstraintComponent).
     narrow = qualified(g, node, hasPath).
     rest = [constraints(g, node, kind) for kind in valueConstraints].
     all = concat([low, high, narrow], rest).
+    pathIds = if(hasPath, concat([paths::rows[0]::id], parsed[0]::ids), []).
     (
         id: node,
+        at: key(node),
         active: !off::value,
         hasPath: hasPath,
-        pathTerm: if(hasPath, paths::values[0], null()),
+        pathTerm: if(hasPath, paths::rows[0]::object, null()),
         path: if(hasPath, parsed[0]::path, null()),
+        pathIds: pathIds,
         targets: targets,
         severity: level,
-        messages: messages,
+        messages: [t::object for t in messages],
+        metadata: concat([t::id for t in severity::rows], [t::id for t in messages]),
         rules: [r for c in all for r in c::rules],
         errors: concat(
             when(!isIri(node) & !isBlank(node), malformed(node, "a shape must be an IRI or blank node")),
             paths::errors,
             [e for p in parsed for e in p::errors],
             when((nodeShape & hasPath) | (propertyShape & !hasPath), malformed(node, "sh:NodeShape forbids sh:path and sh:PropertyShape requires it")),
-            targetErrors,
+            when(implicit & !isIri(node), malformed(node, "sh:targetClass requires an IRI")),
+            [e for t in declared for e in targetError(node, t)],
             off::errors,
             severity::errors,
             when(!isIri(level), malformed(node, "sh:severity requires an IRI")),
@@ -529,59 +575,77 @@ extensions = [
 
 # Compile every shape that the graph declares or refers to.
 collect(g, todo, shapes) = {
-    fresh = [n for n in todo if !has(shapes, word(n))].
+    fresh = [n for n in todo if !has(shapes, key(n))].
     if(
         count(fresh) == 0,
         shapes,
         {
             built = [shapeOf(g, n) for n in fresh].
-            add(table, i) = put(table, word(built[i]::id), built[i]).
-            next = distinctTerms([c for s in built for r in s::rules for c in r::children]).
+            add(table, i) = put(table, built[i]::at, built[i]).
+            next = distinct([c for s in built for r in s::rules for c in r::children]).
             collect(g, next, iterate(shapes, count(built), add))
         }
     )
 }.
 
-# Recursion and nesting. Returns the depth of each finished shape.
+# Recursion, nesting and size. For each finished shape, its depth and the
+# number of shapes that one evaluation of it applies.
 nesting(shapes, node, stack, memo) = {
-    name = word(node).
+    name = key(node).
     if {
         has(memo::done, name) => memo;
-        has(stack, name) => (done: memo::done, errors: concat(memo::errors, [problem("V002", node, "recursive SHACL shape")]));
-        count(entries(stack)) >= 32 => (done: memo::done, errors: concat(memo::errors, [problem("V003", node, "shape nesting exceeds 32")]));
+        has(stack, name) => (
+            done: memo::done,
+            errors: concat(memo::errors, [unsupported(format("recursive SHACL shape at ", word(node)))])
+        );
+        count(entries(stack)) >= 32 => (
+            done: memo::done,
+            errors: concat(memo::errors, [tooLarge("shape nesting exceeds 32")])
+        );
         else => {
             children = [c for r in lookup(shapes, name, (rules: []))::rules for c in r::children].
             inner = put(stack, name, node).
             visit(acc, i) = nesting(shapes, children[i], inner, acc).
             after = iterate(memo, count(children), visit).
-            below = [lookup(after::done, word(c), 0) for c in children].
-            depth = 1 + if(count(below) == 0, 0, max(below)).
+            below = [lookup(after::done, key(c), (depth: 0, size: 0)) for c in children].
+            depth = 1 + if(count(below) == 0, 0, max([b::depth for b in below])).
+            size = 1 + sum([b::size for b in below]).
+            large = size > 1048576.
             (
-                done: put(after::done, name, depth),
-                errors: concat(after::errors, when(depth > 32, problem("V003", node, "shape nesting exceeds 32")))
+                done: put(after::done, name, (depth: depth, size: if(large, 1048576, size))),
+                errors: concat(
+                    after::errors,
+                    when(depth > 32, tooLarge("shape nesting exceeds 32")),
+                    when(large, tooLarge("validation budget exceeded. Narrow the target set, path or shape nesting"))
+                )
             )
         }
     }
 }.
 
 compile(g) = {
-    declared = concat(instancesOf(g, sh::NodeShape), instancesOf(g, sh::PropertyShape)).
+    declared = [a::node for class in [sh::NodeShape, sh::PropertyShape] for a in instancesOf(g, class)].
     constrained = [t::subject for t in g::rows if member(parameters, t::predicate)].
-    shapes = collect(g, distinctTerms(concat(declared, constrained)), emptyMap()).
-    extended = [
-        problem("V002", t::subject, "unsupported SHACL extension")
-        for t in g::rows
-        if t::predicate == rdf::type & member(extensions, t::object)
-    ].
-    unknown = [
-        problem("V002", t::subject, join(["unsupported SHACL parameter ", word(t::predicate)], ""))
-        for t in g::rows
-        if matchesRegex(word(t::predicate), "^http://www\\.w3\\.org/ns/shacl#")
-            & !member(parameters, t::predicate) & !member(annotations, t::predicate)
+    shapes = collect(g, distinct(concat(declared, constrained)), emptyMap()).
+    refused = [
+        e for t in g::rows
+        for e in if {
+            t::predicate == rdf::type & member(extensions, t::object) =>
+                [unsupported(format("unsupported SHACL extension ", word(t::object)))];
+            matchesRegex(word(t::predicate), "^http://www\\.w3\\.org/ns/shacl#")
+                & !member(parameters, t::predicate) & !member(annotations, t::predicate) =>
+                [unsupported(format(
+                    "unsupported SHACL parameter sh:",
+                    replaceRegex(word(t::predicate), "^http://www\\.w3\\.org/ns/shacl#", ""),
+                    " at ",
+                    word(t::subject)
+                ))];
+            else => []
+        }
     ].
     ordered = listed(shapes).
     visit(acc, i) = nesting(shapes, ordered[i]::id, emptyMap(), acc).
-    errors = concat(extended, unknown, [e for s in ordered for e in s::errors]).
+    errors = concat(refused, [e for s in ordered for e in s::errors]).
     deep = if(
         count(errors) == 0,
         iterate((done: emptyMap(), errors: []), count(ordered), visit)::errors,
@@ -603,7 +667,13 @@ matchesKind(node, kind) = {
     }
 }.
 
-violation(shape, rule, focus, found, value, seen, message) = {
+# The positions of a path definition after its own triple.
+later(ids) = {
+    add(list, i) = if(i == 0, list, concat(list, [ids[i]])).
+    iterate([], count(ids), add)
+}.
+
+violation(shape, rule, focus, found, roots, value, seen, branches, message) = {
     custom = [info(m)::value for m in shape::messages].
     (
         focus: focus,
@@ -613,141 +683,220 @@ violation(shape, rule, focus, found, value, seen, message) = {
         parameter: rule::parameter,
         path: shape::pathTerm,
         pathText: if(shape::hasPath, pathText(shape::path), ""),
+        pathDefinition: later(shape::pathIds),
         value: value,
         values: found,
         count: seen,
+        branches: branches,
         message: if(
             count(custom) == 0,
             message,
-            join([join(custom, " · "), " (", message, ")"], "")
+            format(join(custom, " · "), " (", message, ")")
         ),
-        messages: shape::messages
+        messages: shape::messages,
+        source: concat(rule::source, shape::metadata, shape::pathIds),
+        evidence: roots
     )
 }.
 
-apply(c, id, focus) = {
-    shape = lookup(c::shapes, word(id), null()).
+# The violations of one shape at one node, and the facts that were read.
+apply(c, id, focus, incoming) = {
+    shape = lookup(c::shapes, key(id), null()).
     if(
         !shape::active,
-        [],
+        (issues: [], roots: numbers(incoming)),
         {
-            found = if(shape::hasPath, walk(c::data, shape::path, focus, false), [focus]).
-            [v for rule in shape::rules for v in test(c, shape, rule, focus, found)]
+            found = if(shape::hasPath, walk(c::data, shape::path, focus, false), [arrival(focus, [])]).
+            routes = [i for a in found for i in a::route].
+            outcomes = [
+                test(c, shape, rule, focus, found, incoming, concat(incoming, routes))
+                for rule in shape::rules
+            ].
+            (
+                issues: [v for o in outcomes for v in o::issues],
+                roots: numbers(concat(incoming, routes, [i for o in outcomes for i in o::roots]))
+            )
         }
     )
 }.
-conforming(c, id, node) = count(apply(c, id, node)) == 0.
+branch(c, id, node) = {
+    r = apply(c, id, node, []).
+    (
+        shape: id,
+        value: node,
+        conforms: count(r::issues) == 0,
+        evidence: r::roots,
+        problems: [v::message for v in r::issues]
+    )
+}.
+outcome(issues, roots) = (issues: issues, roots: roots).
 
-test(c, shape, rule, focus, found) = {
+test(c, shape, rule, focus, found, incoming, roots) = {
     name = rule::name.
-    fail(value, seen, message) = violation(shape, rule, focus, found, value, seen, message).
-    each(accepts, describe) = [fail(v, null(), describe(v)) for v in found if !accepts(v)].
-    bounded(atLeast, seen, what) = {
-        ok = if(atLeast, seen >= rule::limit, seen <= rule::limit).
-        if(
-            ok,
-            [],
-            [fail(null(), seen, format(
-                "expected ", if(atLeast, "at least", "at most"), " ", rule::limit, " ", what,
-                " ", if(rule::limit == 1, "value", "values"), ", found ", seen
-            ))]
-        )
-    }.
-    qualifying() = count([
-        v for v in found
-        if conforming(c, rule::shape, v)
-            & count([o for o in rule::others if conforming(c, o, v)]) == 0
-    ]).
-    combined(accepts) = [
-        fail(
-            node,
-            matched(node),
-            if {
-                name == "node" => "sh:node did not match the required shape";
-                name == "not" => "sh:not matched the excluded shape";
-                else => format(
-                    "sh:", name, " matched ", matched(node), " of ", count(rule::children),
-                    " ", if(count(rule::children) == 1, "branch", "branches")
+    values = [a::node for a in found].
+    fail(value, seen, branches, proof, message) =
+        violation(shape, rule, focus, values, proof, value, seen, branches, message).
+    failing(value, message) = fail(value, null(), [], roots, message).
+    each(accepts, describe) = outcome([failing(v, describe(v)) for v in values if !accepts(v)], []).
+    bound() = digits(info(rule::parameter)::value).
+    bounded(atLeast, seen, what, branches, proof) = if(
+        if(atLeast, seen >= rule::limit, seen <= rule::limit),
+        [],
+        [fail(null(), seen, branches, proof, format(
+            "expected ", if(atLeast, "at least", "at most"), " ", bound(), " ", what,
+            " ", if(rule::limit == 1, "value", "values"), ", found ", seen
+        ))]
+    ).
+    plainCount(atLeast) = outcome(bounded(atLeast, count(values), "distinct", [], roots), []).
+    qualifiedCount(atLeast) = {
+        checks = [
+            {
+                own = branch(c, rule::children[0], v).
+                others = [branch(c, other, v) for other in rule::others].
+                (
+                    branches: concat([own], others),
+                    qualifies: own::conforms & count([b for b in others if b::conforms]) == 0
                 )
             }
-        )
-        for node in found if !accepts(matched(node))
-    ].
-    matched(node) = count([k for k in rule::children if conforming(c, k, node)]).
+            for v in values
+        ].
+        branches = [b for k in checks for b in k::branches].
+        read = [i for b in branches for i in b::evidence].
+        proof = concat(roots, read).
+        seen = count([k for k in checks if k::qualifies]).
+        outcome(bounded(atLeast, seen, "qualifying", branches, proof), proof)
+    }.
+    combined(accepts) = {
+        checks = [
+            {
+                branches = [branch(c, k, node) for k in rule::children].
+                n = count([b for b in branches if b::conforms]).
+                read = [i for b in branches for i in b::evidence].
+                (
+                    issues: if(
+                        accepts(n),
+                        [],
+                        [fail(node, n, branches, concat(roots, read), if {
+                            name == "node" => "sh:node did not match the required shape";
+                            name == "not" => "sh:not matched the excluded shape";
+                            else => format(
+                                "sh:", name, " matched ", n, " of ", count(rule::children),
+                                " ", if(count(rule::children) == 1, "branch", "branches")
+                            )
+                        })]
+                    ),
+                    roots: read
+                )
+            }
+            for node in values
+        ].
+        outcome([v for k in checks for v in k::issues], [i for k in checks for i in k::roots])
+    }.
     if {
-        name == "property" => [v for x in found for v in apply(c, rule::parameter, x)];
-        name == "hasValue" => if(
-            member(found, rule::parameter),
-            [],
-            [fail(null(), null(), join(["missing required value ", word(rule::parameter)], ""))]
+        name == "property" => {
+            nested = [apply(c, rule::parameter, a::node, concat(incoming, a::route)) for a in found].
+            outcome([v for n in nested for v in n::issues], [i for n in nested for i in n::roots])
+        };
+        name == "hasValue" => outcome(
+            if(
+                member(values, rule::parameter),
+                [],
+                [failing(null(), format("missing required value ", word(rule::parameter)))]
+            ),
+            []
         );
-        name == "minCount" => bounded(true, count(found), "distinct");
-        name == "maxCount" => bounded(false, count(found), "distinct");
-        name == "qualifiedMin" => bounded(true, qualifying(), "qualifying");
-        name == "qualifiedMax" => bounded(false, qualifying(), "qualifying");
+        name == "minCount" => plainCount(true);
+        name == "maxCount" => plainCount(false);
+        name == "qualifiedMinCount" => qualifiedCount(true);
+        name == "qualifiedMaxCount" => qualifiedCount(false);
         name == "and" | name == "node" => combined(n => n == count(rule::children));
         name == "not" => combined(n => n == 0);
         name == "or" => combined(n => n != 0);
         name == "xone" => combined(n => n == 1);
-        name == "class" => each(
-            v => member(classesOf(c::data, v), rule::parameter),
-            v => join(["no class evidence for ", word(v), " as ", word(rule::parameter)], "")
-        );
+        name == "class" => {
+            checks = [
+                {
+                    proofs = keyed(classesOf(c::data, v), a => a::at).
+                    if(
+                        has(proofs, key(rule::parameter)),
+                        outcome([], lookup(proofs, key(rule::parameter), (route: []))::route),
+                        outcome([failing(v, format("no class evidence for ", word(v), " as ", word(rule::parameter)))], [])
+                    )
+                }
+                for v in values
+            ].
+            outcome([v for k in checks for v in k::issues], [i for k in checks for i in k::roots])
+        };
         name == "minInclusive" => each(
-            v => isLiteral(v) & info(v)::datatype == xsd::integer
-                & info(v)::wellFormed & parseInt(info(v)::value) >= rule::limit,
-            v => format(word(v), " must be an integer at least ", rule::limit)
+            v => isInteger(v) & whole(v) >= rule::limit,
+            v => format(word(v), " must be an integer at least ", bound())
         );
         name == "datatype" => each(
             v => isLiteral(v) & info(v)::datatype == rule::parameter & info(v)::wellFormed,
-            v => join(["expected a well-formed ", word(rule::parameter), " literal, found ", word(v)], "")
+            v => format("expected a well-formed ", word(rule::parameter), " literal, found ", word(v))
         );
         name == "nodeKind" => each(
             v => matchesKind(v, rule::parameter),
-            v => join([word(v), " does not have node kind ", word(rule::parameter)], "")
+            v => format(word(v), " does not have node kind ", word(rule::parameter))
         );
         else => each(
             v => member(rule::others, v),
-            v => join([word(v), " is outside the permitted set"], "")
+            v => format(word(v), " is outside the permitted set")
         )
     }
 }.
 
+# The nodes that one target selects, with the facts that select them.
 focusNodes(data, target) = if {
-    target::name == "targetNode" => [target::value];
+    target::name == "targetNode" => [arrival(target::value, [])];
     target::name == "targetClass" => instancesOf(data, target::value);
-    target::name == "targetSubjectsOf" => [
-        t::subject for t in lookup(data::byPredicate, word(target::value), [])
-    ];
-    else => [t::object for t in lookup(data::byPredicate, word(target::value), [])]
+    else => {
+        ofSubjects = target::name == "targetSubjectsOf".
+        firstOfEach([
+            arrival(if(ofSubjects, t::subject, t::object), [t::id])
+            for t in lookup(data::byPredicate, key(target::value), [])
+        ])
+    }
 }.
 
-pub checkShapes(source, policy) = {
-    g = index(policy).
-    compiled = compile(g).
-    data = index(source).
+# `requested` limits the focus nodes when `limited`.
+pub check(dataRows, shapeRows, limited, requested) = {
+    compiled = compile(index(shapeRows)).
+    data = index(dataRows).
     c = (data: data, shapes: compiled::shapes).
-    selected = if(
-        count(compiled::errors) == 0,
-        [
-            (shape: s::id, focus: focus)
-            for s in [s for s in listed(compiled::shapes) if s::active]
-            for focus in distinctTerms([n for t in s::targets for n in focusNodes(data, t)])
-        ],
-        []
-    ).
+    wanted = keyed(requested, key).
+    active = if(count(compiled::errors) == 0, [s for s in listed(compiled::shapes) if s::active], []).
+    selected = [
+        (shape: s, found: f)
+        for s in active
+        for f in firstOfEach([
+            (node: a::node, at: a::at, route: a::route, source: t::source)
+            for t in s::targets for a in focusNodes(data, t)
+            if !limited | has(wanted, a::at)
+        ])
+    ].
     outcomes = [
-        (shape: t::shape, focus: t::focus, found: apply(c, t::shape, t::focus))
+        (target: t, result: apply(c, t::shape::id, t::found::node, t::found::route))
         for t in selected
     ].
-    results = [v for o in outcomes for v in o::found].
     (
-        conforms: count(results) == 0 & count(compiled::errors) == 0,
         errors: compiled::errors,
         targets: [
-            (shape: o::shape, focus: o::focus, conforms: count(o::found) == 0)
+            (
+                shape: o::target::shape::id,
+                focus: o::target::found::node,
+                conforms: count(o::result::issues) == 0,
+                selection: o::target::found::source,
+                evidence: o::result::roots
+            )
             for o in outcomes
         ],
-        results: results
+        results: [v for o in outcomes for v in o::result::issues]
     )
+}.
+
+# The compiled shapes themselves, for the typed projection of a schema.
+pub shapes(shapeRows) = {
+    compiled = compile(index(shapeRows)).
+    (errors: compiled::errors, shapes: listed(compiled::shapes))
 }.

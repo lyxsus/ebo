@@ -12,7 +12,11 @@ const SEGMENT: usize = 16 << 20;
 #[cfg(not(target_family = "wasm"))]
 const LIMIT: usize = 1 << 30;
 /// Nesting where the stack cannot be measured or extended.
-const FIXED: usize = 80;
+pub(super) const FIXED: usize = 80;
+/// The same bound for a program that ships with Ebo. Its recursion follows the
+/// nesting of shapes, which is checked before it runs. Such a build links a
+/// larger stack.
+pub(super) const TRUSTED: usize = 4000;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Room {
@@ -25,7 +29,7 @@ impl Room {
     /// Decide where the next step runs, and count any new segment in `used`.
     /// `None` when the recursion has reached its limit.
     #[cfg(not(target_family = "wasm"))]
-    pub(super) fn check(depth: usize, used: &mut usize) -> Option<Self> {
+    pub(super) fn check(depth: usize, used: &mut usize, fixed: usize) -> Option<Self> {
         match stacker::remaining_stack() {
             Some(left) if left >= SPARE => Some(Self::Enough),
             Some(_) if *used + SEGMENT <= LIMIT.min(crate::memory::limit() / 2) => {
@@ -33,12 +37,12 @@ impl Room {
                 Some(Self::Extend)
             }
             Some(_) => None,
-            None => (depth < FIXED).then_some(Self::Enough),
+            None => (depth < fixed).then_some(Self::Enough),
         }
     }
     #[cfg(target_family = "wasm")]
-    pub(super) fn check(depth: usize, _: &mut usize) -> Option<Self> {
-        (depth < FIXED).then_some(Self::Enough)
+    pub(super) fn check(depth: usize, _: &mut usize, fixed: usize) -> Option<Self> {
+        (depth < fixed).then_some(Self::Enough)
     }
     pub(super) fn bytes(self) -> usize {
         match self {
