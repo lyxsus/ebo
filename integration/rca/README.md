@@ -72,3 +72,10 @@ graph model. Model and planner scopes are narrow and separately tested.
 See [technical note](../../docs/rca.md). See the public ARC3
 [toolkit](https://docs.arcprize.org/tools/ARC-AGI-Toolkit/local-vs-online)
 for local environment acquisition.
+
+## Native relational acquisition
+
+See [acquisition/README.md](acquisition/README.md) for the bounded native
+graph → neural ranking → new relational program → independent confirmation
+→ RDF capability and checkpoint cycle. The additional regression tests
+also connect acquired hypotheses to the existing exact investigation engine.

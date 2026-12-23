@@ -1,0 +1,187 @@
+# Bounded native representation-learning cycle. Learn ordering, never authority.
+...std::prelude.
+...std::collections.
+...std::math.
+...std::text.
+...std::json.
+...std::encoding.
+...std::nn::prelude.
+...std::diff::prelude.
+...std::random.
+...std::binary.
+
+r = src::relations.
+
+indices(n) = sortOrder([0 for i in std::nn::arange(n)]).
+has(xs,x) = count([v for v in xs if v==x])>0.
+unique(xs) = count(uniqueKeys(xs))==count(xs).
+bool(x) = if(x,1,0).
+digest(x) = sha256(toUtf8(toJson(x))).
+labels(rows) = [x::label for x in rows].
+legalRows(rows) = count(rows)>1 & count(rows)<=64 & unique([x::row::id for x in rows]) &
+    count([x for x in rows if !r::admissible(x::row) | (x::label!=0 & x::label!=1)])==0.
+mixed(rows) = count(uniqueKeys(labels(rows)))==2.
+# IDs alone do not establish independent observation. Reject exact raw replay,
+# ignoring the transport ID. Independent provenance still belongs to the host.
+sortedEdges(x) = map(i=>x[i],sortOrder([format(e::kind,":",e::a,":",e::b) for e in x])).
+sortedAttrs(x) = map(i=>x[i],sortOrder([format(a::kind,":",a::i) for a in x])).
+contentKey(x) = digest((u:x::u,v:x::v,size:x::size,edges:sortedEdges(x::edges),attrs:sortedAttrs(x::attrs))).
+receipt(x) = (id:x::row::id,digest:digest((observedGraph:contentKey(x::row),label:x::label))).
+disjoint(s,v) = count([x for x in s for y in v if x::row::id==y::row::id |
+    contentKey(x::row)==contentKey(y::row)])==0.
+alias(rows) = count([x for x in rows for y in rows if x::label!=y::label &
+    r::coarse(x::view)==r::coarse(y::view)])>0.
+readRows(rows) = [(label:x::label,view:r::view(x::row)) for x in rows].
+
+candidate(op,l,z,p)=(op:op,left:p[l],right:p[z]).
+grammar(p) = concat(
+    concat([(expr:candidate("id",i,i,p),a:i,b:i) for i in indices(count(p))],
+        [(expr:candidate("not",i,i,p),a:i,b:i) for i in indices(count(p))]),
+    [(expr:candidate(op,i,j,p),a:i,b:j) for i in indices(count(p)) for j in indices(count(p)) for op in ["and","or","xor"] if i<j]
+).
+columns(rows,p) = [[r::primitive(x::view,q::op,q::key) for x in rows] for q in p].
+evaluateColumns(c,cols,n) = [bool(r::logical(c::expr::op,cols[c::a][i],cols[c::b][i])) for i in indices(n)].
+errors(ys,zs) = count([i for i in indices(count(ys)) if ys[i]!=zs[i]]).
+features(c,y,z) = [
+    errors(y,z)/count(y),
+    sum(z)/count(z),
+    bool(c::op=="id"),
+    bool(c::op=="not"),
+    bool(c::op=="and"),
+    bool(c::op=="or"),
+    bool(c::op=="xor"),
+    bool(c::left::op=="path2" | c::right::op=="path2"),
+    bool(c::left::op=="shared" | c::right::op=="shared"),
+    bool(c::left::op=="equal" | c::right::op=="equal")
+].
+search(support) = {
+    rows=readRows(support).
+    p=r::primitives([x::view for x in rows]).
+    n=count(rows).
+    capped=count(p)<=12 & count(p)>0.
+    if(!capped | !alias(rows), (alias:alias(rows),admissible:capped,rows:[]),{
+        cols=columns(rows,p).
+        y=labels(support).
+        gs=grammar(p).
+        out=[(expr:c::expr,pred:z,feature:features(c::expr,y,z),errors:errors(y,z)) for c in gs for z in [evaluateColumns(c,cols,n)]].
+        (alias:true,admissible:true,rows:out)
+    })
+}.
+eligible(support) = [c for c in search(support)::rows if c::errors==0].
+pub predict(expr,rows) = require(r::validExpr(expr),[bool(r::evaluate(r::view(x),expr)) for x in rows],message:"invalid operator descriptor").
+validateRows(candidates,verification) = {
+    views=readRows(verification).
+    y=labels(verification).
+    [(feature:x::feature,label:bool(errors(y,[bool(r::evaluate(v::view,x::expr)) for v in views])==0)) for x in candidates]
+}.
+
+# 10 -> 6 -> 2 MLP, 80 trainable parameters, native autodiff/AdamW.
+initP() = [
+    tensor("Float64", [[(i*13+j*7-17*floor((i*13+j*7)/17)-8)/40 for j in indices(6)] for i in indices(10)]),
+    Float64[0,0,0,0,0,0],
+    tensor("Float64", [[(i*7+j*3-11*floor((i*7+j*3)/11)-5)/40 for j in indices(2)] for i in indices(6)]),
+    Float64[0,0]
+].
+initial() = adamw(initP(),rate:0.025,decay:0.001,rng:random(81)).
+forward(p,x) = tanh(x @ p[0]+p[1]) @ p[2]+p[3].
+loss(p,x,y) = crossEntropy(forward(p,x),y).
+train(state,rows,steps) = if(count(rows)==0,state,{
+    x=tensor("Float64",[a::feature for a in rows]).
+    y=[a::label for a in rows].
+    objective(p)=loss(p,x,y).
+    update(z,i)=adamw(z,gradient(objective,z::params)).
+    iterate(state,steps,update)
+}).
+restore(s) = {
+    z=restoreTraining(initial(),fromBase64(s::checkpoint)).
+    require(z::step==s::step,z,message:"checkpoint revision mismatch")
+}.
+parameterDigest(z) = digest([
+    [format(x) for row in toList(z::params[0]) for x in row],
+    map(format,toList(z::params[1])),
+    [format(x) for row in toList(z::params[2]) for x in row],
+    map(format,toList(z::params[3]))
+]).
+serialized(z,library)=(checkpoint:toBase64(trainingCheckpoint(z)),step:z::step,library:library).
+pub initialState() = serialized(initial(),[]).
+sourceRows(task) = require(legalRows(task::support) & legalRows(task::verification) &
+    mixed(task::support) & mixed(task::verification) & disjoint(task::support,task::verification),
+    validateRows(eligible(task::support),task::verification),message:"invalid source split").
+pub trainSources(tasks,steps) = require(count(tasks)>0 & count(tasks)<=32 & steps>=1 & steps<=100,{
+    rows=[x for t in tasks for x in sourceRows(t)].
+    z=initial().
+    x=tensor("Float64",[a::feature for a in rows]).
+    y=[a::label for a in rows].
+    fitted=train(z,rows,steps).
+    (state:serialized(fitted,[]),samples:count(rows),positives:sum(y),
+        lossBefore:format(loss(z::params,x,y)),lossAfter:format(loss(fitted::params,x,y)))
+},message:"invalid source training budget").
+
+scores(z,rows) = {
+    x=tensor("Float64",[a::feature for a in rows]).
+    logits=toList(forward(z::params,x)).
+    [a[1]-a[0] for a in logits]
+}.
+scoreOrder(values) = sortOrder([count([j for j in indices(count(values)) if values[j]>values[i] | (values[j]==values[i] & j<i)]) for i in indices(count(values))]).
+pub propose(state,scope,support,budget,mode) = require(
+    legalRows(support) & matchesRegex(scope,"^[a-zA-Z][a-zA-Z0-9_]{0,31}$") &
+    budget>=1 & budget<=32 & has(["learned","untrained","symbolic","exact"],mode),{
+    revision=restore(state)::step.
+    result=search(support).
+    good=[c for c in result::rows if c::errors==0].
+    order=if(count(good)==0,[],if(mode=="learned"|mode=="untrained",
+        scoreOrder(scores(if(mode=="learned",restore(state),initial()),good)),
+        indices(count(good)))).
+    n=if(mode=="exact",count(good),min(budget,count(good))).
+    proposed=if(mixed(support),[good[order[i]]::expr for i in indices(n)],[]).
+    (scope:scope,revision:revision,mode:mode,budget:budget,supportHash:digest(support),
+        alias:result::alias,grammarSize:count(result::rows),consistent:count(good),proposed:proposed)
+},message:"invalid proposal inputs").
+
+atom(p) = format("r::primitiveRaw(row, \"",p::op,"\", \"",p::key,"\")").
+pub program(expr) = require(r::validExpr(expr),{
+    a=atom(expr::left).
+    b=atom(expr::right).
+    body=if(expr::op=="id",a,if(expr::op=="not",format("!",a),
+        format("r::logical(\"",expr::op,"\", ",a,", ",b,")"))).
+    format("# Scoped finite empirically verified candidate; generated in Ebo.\n...std::prelude.\nr = src::relations.\npub relation(row) = ",body,".\npub batch(rows) = [if(relation(row),1,0) for row in rows].\n")
+},message:"invalid operator descriptor").
+checkCandidate(c,views,ys) = errors(ys,[bool(r::evaluate(v::view,c)) for v in views])==0.
+pub advance(state,support,verification,proposal,learnSteps) = require(
+    legalRows(verification) & disjoint(support,verification) &
+    proposal==propose(state,proposal::scope,support,proposal::budget,proposal::mode) &
+    learnSteps>=0 & learnSteps<=20 & !has([c::scope for c in state::library],proposal::scope),{
+    views=readRows(verification).
+    ys=labels(verification).
+    attempt(current,j)=if(current>=0,current,if(checkCandidate(proposal::proposed[j],views,ys),j,-1)).
+    i=if(mixed(verification),iterate(-1,count(proposal::proposed),attempt),-1).
+    if(i<0,(status:"refused",attempted:if(mixed(verification),count(proposal::proposed),0),state:state),{
+        c=proposal::proposed[i].
+        z=restore(state).
+        rows=validateRows(eligible(support),verification).
+        next=if(learnSteps==0,z,train(z,rows,learnSteps)).
+        cert=(scope:proposal::scope,revision:state::step,supportHash:proposal::supportHash,
+            verificationHash:digest(verification),supportIds:[x::row::id for x in support],
+            verificationIds:[x::row::id for x in verification],supportReceipts:map(receipt,support),verificationReceipts:map(receipt,verification),candidate:c,source:program(c),
+            validationCount:count(verification),admission:"finite empirical only",weightBefore:digest(state::checkpoint),
+            weightAfter:digest(toBase64(trainingCheckpoint(next))),parametersBefore:parameterDigest(z),parametersAfter:parameterDigest(next)).
+        (status:"admitted",attempted:i+1,trainingCandidateEvaluations:if(learnSteps==0,0,count(rows)),capability:cert,state:serialized(next,concat(state::library,[cert])))
+    })
+},message:"invalid, replayed or stale independent confirmation").
+
+pub checkpointReceipt(state)=(step:restore(state)::step,parameterDigest:parameterDigest(restore(state)),checkpointDigest:digest(state::checkpoint)).
+# The CLI @file argument is one JSON value (not an argument spread).
+pub trainSourcesInput(x)=trainSources(x[0],x[1]).
+pub proposeInput(x)=propose(x[0],x[1],x[2],x[3],x[4]).
+pub advanceInput(x)=advance(x[0],x[1],x[2],x[3],x[4]).
+pub predictInput(x)=predict(x[0],x[1]).
+
+pub replayCapability(c,support,verification) = require(
+    legalRows(support) & legalRows(verification) & mixed(support) & mixed(verification) & disjoint(support,verification),
+    c::source==program(c::candidate) & c::supportHash==digest(support) &
+    c::verificationHash==digest(verification) & c::supportReceipts==map(receipt,support) &
+    c::verificationReceipts==map(receipt,verification) &
+    checkCandidate(c::candidate,readRows(support),labels(support)) &
+    checkCandidate(c::candidate,readRows(verification),labels(verification)),
+    message:"invalid capability evidence split").
+pub replayCapabilityInput(x)=replayCapability(x[0],x[1],x[2]).

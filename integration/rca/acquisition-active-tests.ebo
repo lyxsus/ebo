@@ -1,0 +1,35 @@
+# Native behavioral regression tests; no Python needed.
+...std::prelude.
+...std::collections.
+...std::json.
+r = src::"acquisition/relations.ebo".
+c = src::"acquisition/cycle.ebo".
+l = src::"acquisition/ledger.ebo".
+arc = src::"acquisition/arc.ebo".
+
+edge(a,b) = (kind:"link",a:a,b:b).
+row(id,n,label) = (
+    row:(id:id,size:n,u:0,v:1,edges:[if(label==1,edge(0,1),edge(2,3))],attrs:[]),
+    label:label
+).
+support=[row("sa",4,0),row("sb",4,1)].
+verification=[row("va",5,0),row("vb",5,1)].
+initial=c::initialState().
+proposal=c::propose(initial,"demo",support,2,"symbolic").
+learned=c::advance(initial,support,verification,proposal,3).
+
+
+active = src::"acquisition-active.ebo".
+pub test_active_probe_distinguishes_new_relations() = {
+    # Both candidates agree on the original support. This new lawful option
+    # distinguishes direct from direct OR reverse edges without its label.
+    p=c::propose(initial,"activeDemo",support,2,"symbolic").
+    neutral=(row:row("neutral",5,0)::row,cost:1).
+    discriminating=(row:(id:"reverseOnly",size:5,u:0,v:1,edges:[edge(1,0)],attrs:[]),cost:3).
+    opts=[neutral,discriminating].
+    decision=active::investigate(p,opts,5,1,[]).
+    receipt=(id:"probeReceipt",scope:p::scope,revision:p::revision,index:1,actionId:"reverseOnly",kind:"observation",value:"0").
+    after=active::investigate(p,opts,5,1,[receipt]).
+    decision::status=="experiment" & decision::actionId=="reverseOnly" &
+    after::status=="consensus" & after::answer=="candidate0" & after::spent==3
+}.

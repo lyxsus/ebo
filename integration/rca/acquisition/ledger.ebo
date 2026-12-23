@@ -1,0 +1,101 @@
+# Native RDF capability ledger. Scope is required; evidence is empirical.
+...std::prelude.
+...std::rdf::prelude.
+...std::collections.
+...std::text.
+...std::encoding.
+...std::json.
+core = src::cycle.
+:: = <urn:ebo:acq:ledger:>.
+n:: = <urn:ebo:acq:ledger:node:>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+AcqCertificate: rdfs::Class.
+AcqPrimitive: rdfs::Class.
+AcqOperator: rdfs::Class.
+AcqReceipt: rdfs::Class.
+
+shape AcqCertificate {
+    scope: String;
+    revision: Int;
+    discoveryDigest: String;
+    confirmationDigest: String;
+    parameterBefore: String;
+    parameterAfter: String;
+    validationCount: Int;
+    assurance: String
+}.
+shape AcqPrimitive { certificate: AcqCertificate; primitiveOp: String; predicateKey: String }.
+shape AcqOperator {
+    certificate: AcqCertificate;
+    compositionOp: String;
+    leftOperand: AcqPrimitive;
+    rightOperand: AcqPrimitive;
+    programText: String
+}.
+shape AcqReceipt { certificate: AcqCertificate; receiptId: String; digestText: String; phase: String }.
+
+key(c,k,i) = n::(format(c::scope,":",c::revision,":",k,":",i)).
+certIRI(c) = key(c,"certificate",0).
+indices(n) = sortOrder([0 for x in std::nn::arange(n)]).
+joinGraphs(base,parts) = {
+    step(g,i) = dataset(g,parts[i]).
+    iterate(base,count(parts),step)
+}.
+makeCert(c) = ::AcqCertificate(id:certIRI(c),scope:c::scope,revision:c::revision,
+    discoveryDigest:c::supportHash,confirmationDigest:c::verificationHash,
+    parameterBefore:c::parametersBefore,parameterAfter:c::parametersAfter,
+    validationCount:c::validationCount,assurance:c::admission).
+makePrimitive(s,c,i,p) = ::AcqPrimitive(data:s,id:key(c,"primitive",i),certificate:certIRI(c),
+    primitiveOp:p::op,predicateKey:p::key).
+makeOperator(s,c) = ::AcqOperator(data:s,id:key(c,"operator",0),certificate:certIRI(c),
+    compositionOp:c::candidate::op,leftOperand:key(c,"primitive",0),rightOperand:key(c,"primitive",1),
+    programText:c::source).
+makeReceipt(s,c,i,x,p) = ::AcqReceipt(data:s,id:key(c,p,i),certificate:certIRI(c),
+    receiptId:x::id,digestText:x::digest,phase:p).
+valid(c) = c::source==core::program(c::candidate) & c::admission=="finite empirical only" &
+    c::validationCount==count(c::verificationReceipts) &
+    c::supportIds==[x::id for x in c::supportReceipts] &
+    c::verificationIds==[x::id for x in c::verificationReceipts] &
+    count(uniqueKeys(concat(c::supportIds,c::verificationIds)))==count(c::supportIds)+count(c::verificationIds).
+# This checks structural consistency, not external signature authenticity.
+pub capabilityGraph(c) = require(valid(c),{
+    base=makeCert(c).
+    s=snapshot(dataset(self,base),shapes:schema(self),complete:true).
+    g=joinGraphs(base,[makePrimitive(s,c,0,c::candidate::left),makePrimitive(s,c,1,c::candidate::right)]).
+    s2=snapshot(dataset(self,g),shapes:schema(self),complete:true).
+    op=makeOperator(s2,c).
+    receipts=concat([makeReceipt(s,c,i,c::supportReceipts[i],"support") for i in indices(count(c::supportReceipts))],
+        [makeReceipt(s,c,i,c::verificationReceipts[i],"verification") for i in indices(count(c::verificationReceipts))]).
+    joinGraphs(dataset(g,op),receipts)
+},message:"invalid capability ledger entry").
+pub libraryGraph(state)=joinGraphs(graph {},map(capabilityGraph,state::library)).
+pub graphReceipt(state) = {
+    g=snapshot(libraryGraph(state),complete:true).
+    checks=[
+        unique(g[key(c,"operator",0)]::certificate)==certIRI(c) &
+        unique(g[key(c,"operator",0)]::programText)==c::source &
+        unique(g[key(c,"operator",0)]::leftOperand)==key(c,"primitive",0) &
+        unique(g[key(c,"operator",0)]::rightOperand)==key(c,"primitive",1) &
+        unique(g[key(c,"primitive",0)]::predicateKey)==c::candidate::left::key &
+        unique(g[key(c,"primitive",1)]::predicateKey)==c::candidate::right::key &
+        unique(g[certIRI(c)]::confirmationDigest)==c::verificationHash for c in state::library
+    ].
+    receiptChecks=[
+        unique(g[key(c,p,i)]::certificate)==certIRI(c) &
+        unique(g[key(c,p,i)]::digestText)==rows[i]::digest &
+        unique(g[key(c,p,i)]::receiptId)==rows[i]::id &
+        unique(g[key(c,p,i)]::phase)==p
+        for c in state::library for p in ["support","verification"]
+        for rows in [if(p=="support",c::supportReceipts,c::verificationReceipts)] for i in indices(count(rows))
+    ].
+    (valid:count([x for x in concat(checks,receiptChecks) if !x])==0,
+        certificates:count(rowRecords(match(g,pattern(?c){?c:AcqCertificate.}))),
+        operators:count(rowRecords(match(g,pattern(?o){?o:AcqOperator.}))),
+        primitives:count(rowRecords(match(g,pattern(?p){?p:AcqPrimitive.}))),
+        receipts:count(rowRecords(match(g,pattern(?r){?r:AcqReceipt.}))),checkedLinks:count(checks)+count(receiptChecks))
+}.
+pub reuse(state,scope,rows) = {
+    caps=[c for c in state::library if c::scope==scope].
+    require(count(caps)==1 & valid(caps[0]),core::predict(caps[0]::candidate,rows),message:"no verified capability in this scope")
+}.
+pub reuseInput(x)=reuse(x[0],x[1],x[2]).

@@ -161,3 +161,28 @@ All 82 domain traces were projected to linked RDF task, capability,
 hypothesis, observation and decision resources; 194 observation links
 and graph counts were checked. Source data and selected observations
 remain evidence, not proof that the finite model catalog is complete.
+
+## Native relational acquisition (development)
+
+The [relational acquisition module](../integration/rca/acquisition/README.md)
+adds a bounded new capability cycle. It detects contradictory labels under
+the coarse observed representation, builds a graph relation grammar from
+observed predicate keys, trains an 80-parameter neural proposal ranker using
+native Ebo tensors and autodiff, then independently checks a new relational
+expression on disjoint observation receipts. An accepted candidate produces
+actual reusable Ebo source, a typed RDF capability record and a native
+training checkpoint. The evidence graph can be committed, reloaded and
+exported with the Ebo database tools.
+
+```sh
+target/release/ebo test integration/rca/acquisition/tests.ebo
+target/release/ebo test integration/rca/acquisition-active-tests.ebo
+```
+
+The latter separately links acquired hypotheses to the exact finite
+investigation planner to choose a distinguishing authorized probe. The host
+still acquires observations and supplies independent scoring. The relational
+grammar is limited to graph relations and two-leaf Boolean composition; it
+cannot invent arbitrary new primitive semantics. Independent finite evidence
+does not prove universal correctness, and the neural ranker is not itself a
+validator. See the module reproduction protocol for controls and results.

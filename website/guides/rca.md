@@ -79,3 +79,37 @@ actions excluded). Each episode produced a linked RDF evidence graph;
 all 194 observation receipts passed link and count checks. The ARC task
 was to identify the first simple action causing a visible change, not
 to solve the game's hidden objective.
+
+## Acquire a new relational capability
+
+```txt
+raw observed RDF graph → discover contradiction → enumerate relations
+                                    ↓
+    independent receipts ← neural proposal ranker (native Ebo training)
+                ↓
+       verify → generated Ebo source + RDF capability + new weights
+```
+
+The [native acquisition experiment](https://github.com/lyxsus/ebo/tree/main/integration/rca/acquisition)
+builds small RDF observation graphs, composes graph relations and trains an
+80-parameter ranker within Ebobo. A separate exact checker refuses
+unresolved proposals and admits only a scoped empirical capability after
+disjoint evidence. A newly emitted Ebo module is executable by the CLI; the
+certificate graph and optimizer checkpoint record the resulting revision.
+The detector and ranker do not themselves grant permission to act.
+
+```sh
+target/release/ebo test integration/rca/acquisition/tests.ebo
+target/release/ebo test integration/rca/acquisition-active-tests.ebo
+```
+
+The grammar is deliberately bounded, and a finite successful confirmation
+is not a universal correctness proof. This qualifies the native cycle, not
+an unrestricted self-improving investigator.
+
+In the first measured native run, 7 of 10 held synthetic tasks were
+fully correct for both the learned and fixed-order controller at the same
+two-candidate budget. Online native training admitted seven scoped
+capabilities and persisted 140 linked receipts. The public ARC diagnostic
+(11 training tasks) produced no solved output, so this is engineering
+qualification, not a demonstration of improved reasoning.

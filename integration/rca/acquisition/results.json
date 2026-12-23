@@ -1,0 +1,157 @@
+{
+  "arc": {
+    "correct": 0,
+    "demoCells": 1177,
+    "discoveryRows": 332,
+    "refused": 10,
+    "selection": [
+      [
+        "arc-1",
+        "25d8a9c8",
+        "legacy"
+      ],
+      [
+        "arc-1",
+        "6e02f1e3",
+        "legacy"
+      ],
+      [
+        "arc-1",
+        "794b24be",
+        "legacy"
+      ],
+      [
+        "arc-1",
+        "a3df8b1e",
+        "legacy"
+      ],
+      [
+        "arc-1",
+        "6f8cd79b",
+        "new"
+      ],
+      [
+        "arc-1",
+        "a79310a0",
+        "new"
+      ],
+      [
+        "arc-2",
+        "1c0d0a4b",
+        "legacy"
+      ],
+      [
+        "arc-2",
+        "332efdb3",
+        "legacy"
+      ],
+      [
+        "arc-2",
+        "2a28add5",
+        "legacy"
+      ],
+      [
+        "arc-2",
+        "5ad8a7c0",
+        "legacy"
+      ],
+      [
+        "arc-2",
+        "87ab05b8",
+        "new"
+      ]
+    ],
+    "splitInsufficient": 1,
+    "testCells": 583,
+    "testGrids": 12,
+    "verificationRows": 327
+  },
+  "controls": [
+    "checkpoint_corrupt",
+    "checkpoint_revision",
+    "forged_proposal",
+    "irreducible_alias",
+    "malformed_generated_source",
+    "refuting_confirmation",
+    "reordered_same_content",
+    "verification_replay",
+    "wrong_scope"
+  ],
+  "generatedSourceParity": 936,
+  "ledger": {
+    "certificates": 7,
+    "checkedLinks": 147,
+    "dbRevision": 2,
+    "operators": 7,
+    "persistedQuads": 861,
+    "primitives": 14,
+    "receipts": 140,
+    "replayCertificates": 7,
+    "valid": true
+  },
+  "nativeTests": {
+    "new": 8,
+    "prior": 8
+  },
+  "onlineCheckpoint": {
+    "checkpointDigest": "d2e5d22be7bcec083417c609ad2dcc1079095cde8dc75465234e8ab9a262d998",
+    "parameterDigest": "e7d80d4f71af27a99125e57cec79d9a8ac0969bf6c1c67473f4bf2a683cc10f2",
+    "step": 68
+  },
+  "pins": {
+    "arc.ebo": "94f2cdbd4563f6b57acd05d5abf67d40ee2b414514c7a231dfc61aa7b8693290",
+    "cycle.ebo": "36f5412d481f6e2219f882d3305138bcbb78aa2ed40ec44e5064fae949b3f5ba",
+    "ebo": "c87e714e21049da9e80ef634aa6076beff13e5994d8132d165d6f72df7f7d929",
+    "experiment.py": "042bc63c8c415ba1f51a5b8b60df839d6ee54a16943b7fa6eab78dff7ee4f983",
+    "frozen-panel.json": "c56ecfd016670893714bed24176a8b7ef3c455f1d120b9f3c82faa92b010ca0d",
+    "ledger.ebo": "0f35606dcc60002923cea414d71edef55fc9aeed135cc29348cc77fee0265801",
+    "relations.ebo": "96ed62771fe5ff514e90321682e1b4439b901b53ee3e3db2bbbc1b4ed52770d2"
+  },
+  "scope": "bounded native development; not a formal G33 gate or ARC leaderboard",
+  "source": {
+    "lossAfter": "0.46549562715258763",
+    "lossBefore": "0.7142175299453393",
+    "positives": 13,
+    "samples": 49,
+    "step": 40,
+    "tasks": 12,
+    "trainableParameters": 80
+  },
+  "sourceCheckpoint": {
+    "checkpointDigest": "0ccccc0a1a7c4cb92fe2dfa35905a2ed5c2cabdd82c18f62268b1f2d506385b2",
+    "parameterDigest": "5985bc8194db341ae8743c7374a13533ecf162a1e997446a63c1dd7329ac4a0e",
+    "step": 40
+  },
+  "synthetic": {
+    "exact": {
+      "attempted": 19,
+      "correct": 9,
+      "incorrect": 1,
+      "refused": 0
+    },
+    "learned": {
+      "attempted": 15,
+      "correct": 7,
+      "incorrect": 0,
+      "refused": 3
+    },
+    "online": {
+      "attempted": 15,
+      "correct": 7,
+      "incorrect": 0,
+      "refused": 3
+    },
+    "symbolic": {
+      "attempted": 13,
+      "correct": 7,
+      "incorrect": 0,
+      "refused": 3
+    },
+    "untrained": {
+      "attempted": 15,
+      "correct": 7,
+      "incorrect": 1,
+      "refused": 2
+    }
+  }
+}
