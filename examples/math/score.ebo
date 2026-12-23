@@ -1,0 +1,17 @@
+{ Bool, Float64, Int, if, max, min } = std::prelude.
+{ exp } = std::math.
+
+# Score one candidate. The same function runs in the virtual machine and,
+# after ebo device native, as a program that takes these four inputs.
+relevance = 0.6.
+freshness = 0.3.
+penalty = 1 / 8.
+
+clamp(x: Float64): Float64 = max(0, min(1, x)).
+decay(days: Int): Float64 = exp(-Float64(days) / 30).
+
+score(match: Float64, days: Int, reports: Int, saved: Bool): Float64 = {
+    base = relevance * clamp(match) + freshness * decay(days).
+    lost = penalty * Float64(min(reports, 4)).
+    if(saved, max(base, 0.5), base) - lost
+}.
