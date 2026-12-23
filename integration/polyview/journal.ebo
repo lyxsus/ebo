@@ -52,11 +52,7 @@ iri = "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s<>\"{}|\\\\^`]*$".
 literal = "^\"([^\"\\\\\\n\\r]|\\\\[tbnrf\"'\\\\])*\"(@[A-Za-z]+(-[A-Za-z0-9]+)*|\\^\\^<[^\\s<>\"{}|\\\\^`]+>)?$".
 isIri(x) = matchesRegex(x, iri).
 isObject(x) = isIri(x) | matchesRegex(x, literal).
-isTriple(row) = if(
-    count(row) == 3,
-    isIri(row[0]) & isIri(row[1]) & isObject(row[2]),
-    false
-).
+isTriple(row) = count(row) == 3 & isIri(row[0]) & isIri(row[1]) & isObject(row[2]).
 
 known(journal, id) = [a for a in journal if a::id == id].
 refuse(broken, why) = if(broken, [why], []).
