@@ -36,6 +36,10 @@ enum Code {
     Call(Callee, Vec<Code>, At),
     Iterate(Callee, Box<[Code; 2]>, At),
     Native(Native, Vec<Code>, At),
+    /// A function called for each item of a list.
+    Map(Box<[Code; 2]>, At),
+    /// An operator that only the evaluator knows, on operands from here.
+    Combine(Box<[Code; 2]>, At),
     /// Code for the evaluator, with the names that it reads from here.
     Outside(Vec<(Rc<str>, Code)>, At),
     /// A name such as `sh::path`, kept once it gave an IRI.
@@ -521,6 +525,7 @@ impl Lowering<'_> {
             (Kind::Plus, _) => Code::Arithmetic(i64::checked_add, pair, at),
             (Kind::Minus, _) => Code::Arithmetic(i64::checked_sub, pair, at),
             (Kind::Star, _) => Code::Arithmetic(i64::checked_mul, pair, at),
+            (Kind::Slash | Kind::Caret | Kind::Range, _) => Code::Combine(pair, at),
             (Kind::In, _) => Code::Within(pair, at),
             (Kind::Compare, "==") => Code::Equal(true, pair, at),
             (Kind::Compare, "!=") => Code::Equal(false, pair, at),
@@ -841,6 +846,10 @@ impl Lowering<'_> {
                     Box::new([start, steps]),
                     self.at(node),
                 ));
+            }
+            ("map", 2) => {
+                let parts = [self.code(&args[0])?, self.code(&args[1])?];
+                return Some(Code::Map(Box::new(parts), self.at(node)));
             }
             ("count", 1) => Native::Count,
             ("concat", _) => Native::Concat,
@@ -1590,6 +1599,39 @@ impl Run<'_, '_> {
                     },
                     (a, b) => self.combine(a, b, at)?,
                 }
+            }
+            Code::Map(parts, at) => {
+                let target = self.value(&parts[0], frame)?;
+                let items = match self.value(&parts[1], frame)? {
+                    Value::List(items) => items,
+                    other => return self.standard(vec![target, other], at),
+                };
+                if let Some(host) = &mut self.host {
+                    let left = host.mapping_remaining.checked_sub(items.len());
+                    host.mapping_remaining = left?;
+                }
+                let mut remaining = super::neural::LIMIT;
+                let mut out = Vec::with_capacity(items.len());
+                for item in &items {
+                    let step = match &target {
+                        Value::Compiled(f) if f.body.parameters == 1 => {
+                            let inner = self.given(&f.body, f.frame.as_ref(), vec![item.clone()]);
+                            Step::Jump(f.body.clone(), inner)
+                        }
+                        Value::Compiled(_) => return None,
+                        other => self.apply(other.clone(), vec![item.clone()], at)?,
+                    };
+                    let v = self.finish(step)?;
+                    if !super::neural::fits(&v, &mut remaining) {
+                        return None;
+                    }
+                    out.push(v);
+                }
+                Value::List(out.into())
+            }
+            Code::Combine(parts, at) => {
+                let (a, b) = (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?);
+                self.combine(a, b, at)?
             }
             Code::Within(parts, at) => {
                 let item = self.value(&parts[0], frame)?;
