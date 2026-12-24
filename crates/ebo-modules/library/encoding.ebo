@@ -27,6 +27,15 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:scopes/logs>
 }.
 
+<urn:ebo:std:encoding#digest>: ebo::Function {
+    rdfs::label "digest";
+    rdfs::comment "Return the hexadecimal digest under md5, sha1, sha256, sha384 or sha512.";
+    dcterms::isPartOf <urn:ebo:std:encoding>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "digest(bytes, algorithm) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
 <urn:ebo:std:encoding#sha256>: ebo::Function {
     rdfs::label "sha256";
     rdfs::comment "Return the hexadecimal SHA-256 digest.";

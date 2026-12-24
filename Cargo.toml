@@ -14,6 +14,7 @@ members = [
     "crates/ebo-cli",
     "conformance",
 ]
+exclude = ["vendor"]
 default-members = ["crates/ebo-cli"]
 resolver = "3"
 
@@ -38,3 +39,7 @@ ebo-lsp = { path = "crates/ebo-lsp" }
 oxrdf = { version = "0.3.6", features = ["rdf-12"] }
 oxttl = { version = "0.2.6", features = ["rdf-12"] }
 serde_json = "1"
+
+[patch.crates-io]
+# The SPARQL parser with fixes for W3C tests; see vendor/spargebra/PATCHES.md.
+spargebra = { path = "vendor/spargebra" }

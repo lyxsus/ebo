@@ -493,6 +493,37 @@ fn answers_like_oxigraph() {
         assert_eq!(ours(&server, &query).unwrap(), [expected], "{query}");
     }
 
+    // Behaviour that Oxigraph cannot be compared on.
+    for (query, expected) in [
+        (
+            "SELECT ?x { BIND(UUID() AS ?u) FILTER(isIRI(?u)) BIND(STRLEN(STR(?u)) AS ?x) }",
+            "?x=\"45\"",
+        ),
+        (
+            "SELECT ?x { VALUES ?v { 1 2 } BIND(BNODE(\"a\") AS ?b) BIND(BNODE(\"a\") AS ?c) FILTER(sameTerm(?b, ?c)) } ORDER BY ?v LIMIT 1",
+            "",
+        ),
+        (
+            "SELECT (COUNT(DISTINCT ?r) AS ?x) { VALUES ?v { 1 2 3 } BIND(RAND() AS ?r) }",
+            "?x=\"3\"",
+        ),
+        (
+            "SELECT (BOUND(?f) AS ?x) { BIND(:nothing(1) AS ?f) }",
+            "?x=\"false\"",
+        ),
+    ] {
+        let query = format!("{PREFIX}{query}");
+        let rows = ours(&server, &query).unwrap();
+        if expected.is_empty() {
+            assert_eq!(rows.len(), 1, "{query}");
+        } else {
+            assert!(
+                rows.len() == 1 && rows[0].starts_with(expected),
+                "{query}: {rows:?}"
+            );
+        }
+    }
+
     let updates = [
         "INSERT DATA { :new :name \"Zed\" ; :age 99 . GRAPH :g2 { :new :likes :p1 } }",
         "DELETE DATA { :p1 :type :Person }",

@@ -172,6 +172,7 @@ within(ctx, id) = (
     db: ctx::db,
     dataset: ctx::dataset,
     now: ctx::now,
+    seed: ctx::seed,
     filter: ctx::filter,
     exists: ctx::exists,
     current: id
@@ -202,6 +203,7 @@ pub answer(db, request) = {
         db: store::opened(db),
         dataset: request::dataset,
         now: src::terms::parse(request::now),
+        seed: request::seed,
         filter: expression::filter,
         exists: exists,
         current: src::store::NONE

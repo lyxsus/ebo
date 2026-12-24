@@ -20,7 +20,7 @@ const HOMES: &[(&str, &[&str])] = &[
         "json",
         &["isNull", "jsonKind", "null", "parseJson", "toJson"],
     ),
-    ("encoding", &["fromUtf8", "sha256", "toUtf8"]),
+    ("encoding", &["digest", "fromUtf8", "sha256", "toUtf8"]),
     (
         "text",
         &[

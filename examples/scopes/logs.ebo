@@ -18,6 +18,7 @@ archive = toCsv(rows).
 physicalLines = lines(archive).
 encoded = std::encoding::toUtf8(archive).
 digest = std::encoding::sha256(encoded).
+checksum = std::encoding::digest(encoded, "md5").
 restored = std::encoding::fromUtf8(encoded).
 summary = std::json::toJson((name: slug, cents: result)).
 invoice = std::json::parseJson(summary).

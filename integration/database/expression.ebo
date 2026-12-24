@@ -120,6 +120,11 @@ scalar(ctx, e, row) = {
     if {
         e::op == "Variable" => lookup(row, e::name);
         e::op == "Constant" => terms::parse(e::key);
+        e::op == "Call" & e::name in ["RAND", "UUID", "STRUUID", "BNODE"] => terms::drawn(
+            e::name,
+            [scalar(ctx, x, row) for x in e::args],
+            format(ctx::seed, "/", ctx::current, "/", lookup(row, "#row")::x)
+        );
         e::op == "Call" => terms::call(ctx, e::name, [scalar(ctx, x, row) for x in e::args]);
         e::op == "Now" => ctx::now;
         e::op == "Bound" => terms::truth(lookup(row, e::name)::k != "E");
@@ -169,14 +174,26 @@ scalar(ctx, e, row) = {
 }.
 
 # Run f on every distinct combination of the columns an expression reads.
+# An expression that draws new values reads the row's number too.
+inputs(e) = if(e::fresh, concat(e::vars, ["#row"]), e::vars).
 perCombination(ctx, t, names, f) = {
     used = [n for n in names if n in table::names(t)].
-    g = table::grouping([table::column(t, n) for n in used], t::size).
+    fresh = "#row" in names.
+    g = if(
+        fresh,
+        (first: series(t::size), group: series(t::size)),
+        table::grouping([table::column(t, n) for n in used], t::size)
+    ).
     lists = [
         (name: n, terms: decode(ctx, t, gather(table::column(t, n), g::first))) for n in used
     ].
     results = [
-        f([(name: c::name, term: c::terms[i]) for c in lists]) for b in blocks(count(g::first)) for i in arange(b::low, b::high, 1)
+        f(
+            concat(
+                [(name: c::name, term: c::terms[i]) for c in lists],
+                if(fresh, [(name: "#row", term: terms::text(format(i)))], [])
+            )
+        ) for b in blocks(count(g::first)) for i in arange(b::low, b::high, 1)
     ].
     (results: results, group: g::group)
 }.
@@ -198,7 +215,7 @@ logical = concat(["And", "Or", "Not", "Bound", "Exists", "In", "SameTerm"], comp
 # The identifiers of an expression, one per row, and the table with any new texts.
 pub value(ctx, t, e) = {
     general = {
-        x = perCombination(ctx, t, e::vars, row => scalar(ctx, e, row)).
+        x = perCombination(ctx, t, inputs(e), row => scalar(ctx, e, row)).
         made = intern(ctx, t, x::results).
         (at: gather(made::at, x::group), table: made::table)
     }.
@@ -284,7 +301,7 @@ tested(ctx, mode, str, at, wanted) = {
     }
 }.
 kindTest(ctx, t, name, variable) = {
-    c = store::classes(ctx::db, table::column(t, variable::name)).
+    c = kinds(ctx, t, table::column(t, variable::name)).
     hit = if {
         name == "isIRI" => combine("==", c, store::IRI);
         name == "isBlank" => combine("==", c, store::BLANK);
@@ -517,7 +534,7 @@ pub truth(ctx, t, e) = {
             meaning(ctx, x::table, x::at)
         };
         else => {
-            x = perCombination(ctx, t, e::vars, row => terms::holds(scalar(ctx, e, row))).
+            x = perCombination(ctx, t, inputs(e), row => terms::holds(scalar(ctx, e, row))).
             if(t::size == 0, ints([]), gather(ints(x::results), x::group))
         }
     }

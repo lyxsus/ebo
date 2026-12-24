@@ -166,6 +166,8 @@ fn respond(
             Err(e) => error(500, e),
         };
     }
+    // The endpoint is the base of a request that names none.
+    let base = format!("http://{host}{path}");
     if path != "/sparql" {
         return error(404, "the endpoint is /sparql");
     }
@@ -200,6 +202,10 @@ fn respond(
         return error(405, "use GET or POST");
     }
     let value = |name: &str| params.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+    let asked = |(k, _): &&(String, String)| k == "query" || k == "update";
+    if params.iter().filter(asked).count() > 1 {
+        return error(400, "expected one query or one update");
+    }
     if let Some(text) = value("update") {
         if !options.writable {
             return error(403, "start the server with --writable to allow updates");
@@ -211,7 +217,7 @@ fn respond(
             Ok(d) => d,
             Err(e) => return error(400, e),
         };
-        return match exec::update(engine, text, chosen, options.union) {
+        return match exec::update(engine, text, Some(&base), chosen, options.union) {
             Ok(()) => {
                 upkeep.map(|wake| wake.send(()));
                 Reply {
@@ -226,7 +232,7 @@ fn respond(
     let Some(text) = value("query") else {
         return error(400, "expected a query");
     };
-    let query: Query = match exec::parse(text) {
+    let query: Query = match exec::parse(text, Some(&base)) {
         Ok(q) => q,
         Err(e) => return error(400, e),
     };

@@ -110,6 +110,8 @@ pub struct Planner {
     /// Triple term patterns that the patterns being read contain. Each is
     /// matched by taking apart what a hidden variable holds.
     quoted: Vec<(String, Value)>,
+    /// Which solutions BNODE("label") is being called for.
+    scope: String,
 }
 impl Planner {
     pub fn new(base: Option<String>) -> Self {
@@ -118,6 +120,7 @@ impl Planner {
             ids: 0,
             renamed: vec![],
             quoted: vec![],
+            scope: String::new(),
         }
     }
     /// The record for `answer` of main.ebo.
@@ -151,6 +154,8 @@ impl Planner {
                 ]),
             ),
             ("now", text(&data::key(&now.into())?)),
+            // Random for each request.
+            ("seed", text(BlankNode::default().as_str())),
         ]))
     }
 
@@ -348,7 +353,14 @@ impl Planner {
                 variable,
                 expression,
             } => {
+                // BIND and SELECT expressions that follow one another see the
+                // same solutions.
+                let mut base = inner.as_ref();
+                while let G::Extend { inner, .. } = base {
+                    base = inner;
+                }
                 let inner = self.pattern(inner, graph)?;
+                self.scope = format!("{base:p}");
                 let (expression, seen) = self.expression(expression, graph)?;
                 let name = self.var(variable);
                 let mut node = self.around("Extend", inner, seen);
@@ -629,6 +641,7 @@ impl Planner {
         let mut vars = Names::new();
         let mut extra: Vec<(String, Value)> = vec![];
         let mut extra_args = vec![];
+        let mut fresh = false;
         let mut set = |k: &str, v: Value| extra.push((k.to_owned(), v));
         let (op, args): (&str, Vec<&Expression>) = match e {
             E::NamedNode(n) => {
@@ -676,15 +689,20 @@ impl Planner {
                 if matches!(f, Function::Iri)
                     && let Some(base) = &self.base
                 {
-                    let base = Literal::new_simple_literal(base);
-                    let key = text(&data::key(&base.into())?);
-                    let base = record([
-                        ("op", text("Constant")),
-                        ("key", key),
-                        ("args", list(vec![])),
-                        ("vars", list(vec![])),
-                    ]);
-                    extra_args.push(base);
+                    extra_args.push(plain(base)?);
+                }
+                if matches!(
+                    f,
+                    Function::Rand | Function::Uuid | Function::StrUuid | Function::BNode
+                ) {
+                    fresh = true;
+                    let scope = if matches!(f, Function::BNode) && !xs.is_empty() {
+                        self.scope.clone()
+                    } else {
+                        self.ids += 1;
+                        self.ids.to_string()
+                    };
+                    extra_args.push(plain(&scope)?);
                 }
                 ("Call", xs.iter().collect())
             }
@@ -692,6 +710,7 @@ impl Planner {
         let mut values = vec![];
         for a in args {
             let (value, more) = self.expression(a, graph)?;
+            fresh |= matches!(&value, Value::Record(r) if matches!(r.get("fresh"), Some(Value::Bool(true))));
             values.push(value);
             vars.extend(more);
         }
@@ -700,9 +719,22 @@ impl Planner {
             ("op".to_owned(), text(op)),
             ("args".to_owned(), list(values)),
             ("vars".to_owned(), names(&vars)),
+            ("fresh".to_owned(), Value::Bool(fresh)),
         ]);
         Ok((Value::Record(extra.into_iter().collect()), vars))
     }
+}
+
+/// A constant string as an expression.
+fn plain(value: &str) -> R<Value> {
+    let literal = Literal::new_simple_literal(value);
+    Ok(record([
+        ("op", text("Constant")),
+        ("key", text(&data::key(&literal.into())?)),
+        ("args", list(vec![])),
+        ("vars", list(vec![])),
+        ("fresh", Value::Bool(false)),
+    ]))
 }
 
 /// Whether GRAPH around this pattern can be answered for all graphs at once.
@@ -775,21 +807,12 @@ fn needs_triple(p: &GraphPattern) -> bool {
 /// The names that `call` of terms.ebo knows.
 fn function(f: &Function) -> R<String> {
     use Function as F;
-    let casts = [
-        xsd::STRING,
-        xsd::BOOLEAN,
-        xsd::INTEGER,
-        xsd::DECIMAL,
-        xsd::FLOAT,
-        xsd::DOUBLE,
-        xsd::DATE_TIME,
-        xsd::DATE,
-    ];
     Ok(match f {
         F::IsBlank => "isBlank".into(),
         F::IsLiteral => "isLiteral".into(),
         F::IsNumeric => "isNumeric".into(),
-        F::Custom(n) if casts.contains(&n.as_ref()) => n.as_str().into(),
+        // One that is not a cast is an error for each solution.
+        F::Custom(n) => n.as_str().into(),
         F::Str
         | F::Lang
         | F::LangMatches
@@ -819,7 +842,19 @@ fn function(f: &Function) -> R<String> {
         | F::Seconds
         | F::Timezone
         | F::Tz
+        | F::Md5
+        | F::Sha1
         | F::Sha256
+        | F::Sha384
+        | F::Sha512
+        | F::Rand
+        | F::Uuid
+        | F::StrUuid
+        | F::BNode
+        | F::LangDir
+        | F::HasLang
+        | F::HasLangDir
+        | F::StrLangDir
         | F::StrLang
         | F::StrDt
         | F::IsIri

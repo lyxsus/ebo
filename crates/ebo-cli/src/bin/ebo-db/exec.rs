@@ -33,8 +33,17 @@ impl Default for Wanted {
     }
 }
 
-pub fn parse(text: &str) -> R<Query> {
-    Ok(SparqlParser::new().parse_query(text)?)
+/// `base` is what relative IRIs resolve against when the text names none.
+fn parser(base: Option<&str>) -> R<SparqlParser> {
+    let parser = SparqlParser::new();
+    Ok(match base {
+        Some(base) => parser.with_base_iri(base)?,
+        None => parser,
+    })
+}
+
+pub fn parse(text: &str, base: Option<&str>) -> R<Query> {
+    Ok(parser(base)?.parse_query(text)?)
 }
 
 /// Run a query and serialise its result. Returns the media type too.
@@ -265,8 +274,14 @@ fn delete_term(t: &GroundTermPattern) -> Option<TermPattern> {
 /// Apply an update. New queries see all of its operations at once, and only
 /// when every one succeeds. `chosen` is the dataset
 /// that protocol parameters give the WHERE clauses.
-pub fn update(engine: &Engine, text: &str, chosen: Option<QueryDataset>, union: bool) -> R<()> {
-    let parsed = SparqlParser::new().parse_update(text)?;
+pub fn update(
+    engine: &Engine,
+    text: &str,
+    base: Option<&str>,
+    chosen: Option<QueryDataset>,
+    union: bool,
+) -> R<()> {
+    let parsed = parser(base)?.parse_update(text)?;
     let base = parsed.base_iri.map(|i| i.as_str().to_owned());
     let mut operations = parsed.operations;
     if let Some(chosen) = chosen {
@@ -435,6 +450,8 @@ fn apply(
         }
         // Only graphs that hold a triple are kept.
         U::Create { .. } => {}
+        // Nothing is fetched, so a LOAD fails, which SILENT lets pass.
+        U::Load { silent: true, .. } => {}
         U::Load { .. } => return Err("LOAD is not supported; use the import command".into()),
     }
     loader.finish()

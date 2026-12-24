@@ -124,7 +124,7 @@ pub show(rank, n) = typed(
     if {
         rank == 0 => format(floor(n));
         rank == 1 => replaceRegex(format(cut(n)), "\\.0$", "");
-        else => format(real(n, rank))
+        else => replaceRegex(format(real(n, rank)), "\\.0$", "")
     },
     ranks[rank]
 ).
@@ -167,6 +167,7 @@ offset(z) = if {
     }
 }.
 dated = [format(XSD, "dateTime"), format(XSD, "date")].
+SPAN = 14 * 3600.
 pub moment(t) = {
     m = if(t::k == "T" & t::q in dated, findRegex(t::x, clock), []).
     g = m[0]::groups.
@@ -225,7 +226,8 @@ pub holds(t) = {
         t::k == "S" => if(t::x == "", 0, 1);
         flag(t) >= 0 => flag(t);
         x::rank >= 0 => if(x::n == 0, 0, 1);
-        t::k == "T" & (rankOf(t::q) >= 0 | t::q == format(XSD, "boolean")) => 0;
+        # A number that is not spelled as one is false, a truth value is an error.
+        t::k == "T" & rankOf(t::q) >= 0 => 0;
         else => -1
     }
 }.
@@ -261,7 +263,11 @@ pub order(a, b) = {
         flag(a) >= 0 & flag(b) >= 0 => sign(flag(a), flag(b));
         !s::ok => 2;
         !t::ok => 2;
-        s::kind == t::kind & s::zoned == t::zoned => sign(s::at, t::at);
+        s::kind != t::kind => 2;
+        s::zoned == t::zoned => sign(s::at, t::at);
+        # A time without a zone may be up to 14 hours either way.
+        s::at < t::at - SPAN => -1;
+        s::at > t::at + SPAN => 1;
         else => 2
     }
 }.
@@ -294,6 +300,44 @@ pub compare(op, a, b) = {
         op == "LessOrEqual" => if(o < 1, 1, 0);
         op == "Greater" => if(o > 0, 1, 0);
         else => if(o > -1, 1, 0)
+    }
+}.
+
+# A tag may carry a base direction, as in en--ltr.
+tagOf(t) = if(t::k == "L", split(t::q, "--")[0], "").
+directionOf(t) = {
+    p = split(t::q, "--").
+    if(t::k == "L" & count(p) > 1, p[1], "")
+}.
+LANGUAGE = "^[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*$".
+
+# Functions that give a new value at every call. salt tells the calls of one
+# request apart, and xs ends with the call's own scope.
+hexed(c) = if(c >= 97, c - 87, c - 48).
+unit(h) = {
+    codes = codepoints(h).
+    step(n, i) = n * 16 + hexed(codes[i]).
+    iterate(0, 13, step) / 16 ^ 13
+}.
+identifier(h) = {
+    all = letters(h).
+    run(low, high) = join([all[i] for i in std::nn::arange(low, high, 1)], "").
+    join(
+        [run(0, 8), run(8, 12), format("4", run(13, 16)), format("a", run(17, 20)), run(20, 32)],
+        "-"
+    )
+}.
+pub drawn(name, xs, salt) = {
+    scope = xs[count(xs) - 1]::x.
+    labelled = count(xs) > 1.
+    seed = format(salt, "/", scope, if(labelled, format("/", xs[0]::x), "")).
+    h = sha256(toUtf8(seed)).
+    if {
+        name == "RAND" => show(3, unit(h));
+        name == "UUID" => iri(format("urn:uuid:", identifier(h)));
+        name == "STRUUID" => text(identifier(h));
+        labelled & xs[0]::k != "S" => fail;
+        else => v("B", "", join(["b", h], ""))
     }
 }.
 
@@ -498,11 +542,19 @@ pub call(ctx, name, xs) = {
         name == "PREDICATE" => partOf(a, 1);
         name == "OBJECT" => partOf(a, 2);
         name == "STR" => if(a::k == "B" | a::k == "Q", fail, text(a::x));
-        name == "LANG" => if(literal(a), text(if(a::k == "L", a::q, "")), fail);
+        name == "LANG" => if(literal(a), text(tagOf(a)), fail);
+        name == "LANGDIR" => if(literal(a), text(directionOf(a)), fail);
+        name == "hasLANG" => truth(tagOf(a) != "");
+        name == "hasLANGDIR" => truth(directionOf(a) != "");
         name == "LANGMATCHES" => if(a::k == "S" & b::k == "S", truth(ranges(a::x, b::x)), fail);
         name == "DATATYPE" => if {
             a::k == "S" => iri(format(XSD, "string"));
-            a::k == "L" => iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#langString");
+            a::k == "L" => iri(
+                format(
+                    "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+                    if(directionOf(a) == "", "langString", "dirLangString")
+                )
+            );
             a::k == "T" => iri(a::q);
             else => fail
         };
@@ -543,7 +595,19 @@ pub call(ctx, name, xs) = {
         );
         name == "ENCODE_FOR_URI" =>
             if(textual(a), text(join(map(safe, letters(a::x)), "")), fail);
-        name == "STRLANG" => if(a::k == "S" & b::k == "S", tagged(a::x, lower(b::x)), fail);
+        name == "STRLANG" => if(
+            a::k == "S" & b::k == "S" & matchesRegex(b::x, LANGUAGE),
+            tagged(a::x, lower(b::x)),
+            fail
+        );
+        name == "STRLANGDIR" => if(
+            a::k == "S" & b::k == "S" & matchesRegex(b::x, LANGUAGE) & xs[2]::k == "S" & xs[2]::x in [
+                "ltr",
+                "rtl"
+            ],
+            tagged(a::x, format(lower(b::x), "--", xs[2]::x)),
+            fail
+        );
         name == "STRDT" => if {
             a::k != "S" | b::k != "I" => fail;
             b::x == format(XSD, "string") => text(a::x);
@@ -571,7 +635,8 @@ pub call(ctx, name, xs) = {
             m = moment(a).
             if(m::ok, text(m::parts[6]), fail)
         };
-        name == "SHA256" => if(a::k == "S", text(sha256(toUtf8(a::x))), fail);
+        name in ["MD5", "SHA1", "SHA256", "SHA384", "SHA512"] =>
+            if(a::k == "S", text(digest(toUtf8(a::x), lower(name))), fail);
         starts(name, XSD) => cast(split(name, "#")[1], a);
         else => fail
     }

@@ -96,7 +96,7 @@ fn command() -> R<()> {
                 .ok_or("unknown format")?,
                 ..Default::default()
             };
-            let query = exec::parse(&text)?;
+            let query = exec::parse(&text, None)?;
             let engine = reading(&code, dir)?;
             let version = engine.version();
             let start = Instant::now();

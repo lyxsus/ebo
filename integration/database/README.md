@@ -93,9 +93,10 @@ the log. A record that was cut short was never confirmed and is dropped.
 
 - Literals are kept as written. `"007"` and `"7"` are two terms, where
   Oxigraph stores one.
-- Not supported: `SERVICE`, `LOAD`, `RAND`, `UUID`,
-  `BNODE`, `MD5`, `SHA1`, `SHA384`, `SHA512`, custom aggregates, and functions
-  beyond the XSD casts.
+- Not supported: `SERVICE`, custom aggregates, and `LOAD`, which fails unless it
+  says `SILENT`. Use the `import` command.
+- A function that is not built in, such as a cast to another XSD type, is an
+  error for each solution and does not stop the query.
 - Inside `GRAPH ?g`, sub-queries with `LIMIT`, aggregates without `GROUP BY`,
   `MINUS` and patterns that use `?g` in `OPTIONAL` or `FILTER` run once for each
   graph, so they are slow with many graphs.

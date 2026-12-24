@@ -15,10 +15,24 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "jsonKind" | "parseCsv"
         | "toCsv" | "fileName" | "extension" => (1, &[]),
-        "split" | "join" | "matchesRegex" | "findRegex" | "gcd" | "lcm" => (2, &[]),
+        "split" | "join" | "matchesRegex" | "findRegex" | "digest" | "gcd" | "lcm" => (2, &[]),
         "floor" => (1, &[]),
         "replace" | "replaceRegex" => (3, &[]),
         _ => return None,
+    })
+}
+fn digest(bytes: &[u8], algorithm: &str) -> Result<String> {
+    use sha2::Digest;
+    fn hex(bytes: impl AsRef<[u8]>) -> String {
+        bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    }
+    Ok(match algorithm {
+        "md5" => hex(md5::Md5::digest(bytes)),
+        "sha1" => hex(sha1::Sha1::digest(bytes)),
+        "sha256" => hex(sha2::Sha256::digest(bytes)),
+        "sha384" => hex(sha2::Sha384::digest(bytes)),
+        "sha512" => hex(sha2::Sha512::digest(bytes)),
+        _ => return Err(format!("unknown digest {algorithm}")),
     })
 }
 /// A program tends to test many texts against few patterns, and compiling one
@@ -201,6 +215,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             .map_err(|e| e.to_string())?
             .into()),
         ("sha256", [Value::Bytes(b)]) => S(b.sha256()),
+        ("digest", [Value::Bytes(b), S(name)]) => S(digest(b.as_slice(), name)?),
         ("matchesRegex", [S(x), S(p)]) => Value::Bool(regex(p)?.is_match(x)),
         ("floor", [x]) => floor(x)?,
         ("replaceRegex", [S(x), S(p), S(with)]) => {
