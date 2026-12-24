@@ -28,7 +28,7 @@ enum Code {
     /// A parameter or loop variable, `up` frames out.
     Read(usize, usize),
     /// A block definition. Its code runs once, when something first reads it.
-    Demand(usize, usize, Rc<Code>),
+    Demand(usize, usize, Rc<(Code, At)>),
     /// A module definition, kept between calls.
     Global(usize),
     /// A function as a value, with the frame `up` levels out.
@@ -46,14 +46,16 @@ enum Code {
     Outside(Vec<(Rc<str>, Code)>, At),
     /// A name such as `sh::path`, kept once it gave an IRI.
     Name(OnceCell<Value>, At),
-    If(Box<[Code; 3]>),
+    /// A condition with its two arms, and the place of the condition.
+    If(Box<[Code; 3]>, At),
     /// Forget what these definitions answered when this place ran before.
     Fresh(Vec<usize>, Box<Code>),
     List(Vec<Code>),
     Tuple(Vec<Code>),
     Record(Rc<Vec<String>>, Vec<Code>),
     Member(Box<Code>, String, Cell<usize>, At),
-    Index(Box<[Code; 2]>),
+    /// A value and a key, with the place of the key.
+    Index(Box<[Code; 2]>, At),
     Not(Box<Code>, At),
     Negative(Box<Code>, At),
     /// Both operands, with the answer that the left one alone can decide.
@@ -65,12 +67,12 @@ enum Code {
     /// Loop variables and guards from left to right, then the element.
     Collect(Vec<Clause>, Box<Code>),
     /// A loop that calls a body for each item and joins the lists it gives.
-    Steps(Box<Code>, usize),
+    Steps(Box<Code>, usize, At),
 }
 
 enum Clause {
-    Each(usize, Code),
-    Guard(Code),
+    Each(usize, Code, At),
+    Guard(Code, At),
 }
 
 enum Callee {
@@ -277,7 +279,7 @@ struct Lowering<'p> {
     frames: Vec<usize>,
     /// Bodies of local functions, which may call themselves.
     local: HashMap<BindingId, usize>,
-    values: HashMap<BindingId, Rc<Code>>,
+    values: HashMap<BindingId, Rc<(Code, At)>>,
     open: Vec<BindingId>,
 }
 
@@ -550,7 +552,7 @@ impl Lowering<'_> {
                 }
                 let mut code = self.code(&head)?;
                 for key in parts {
-                    code = Code::Index(Box::new([code, self.code(&key)?]));
+                    code = Code::Index(Box::new([code, self.code(&key)?]), self.at(&key));
                 }
                 code
             }
@@ -633,11 +635,14 @@ impl Lowering<'_> {
         if arms.next().is_some() {
             return None;
         }
-        Some(Code::If(Box::new([
-            self.code(&parts[0])?,
-            self.code(&parts[1])?,
-            self.code(&parts[2])?,
-        ])))
+        Some(Code::If(
+            Box::new([
+                self.code(&parts[0])?,
+                self.code(&parts[1])?,
+                self.code(&parts[2])?,
+            ]),
+            self.at(&parts[0]),
+        ))
     }
 
     fn block(&mut self, node: &Node) -> Option<Code> {
@@ -694,12 +699,12 @@ impl Lowering<'_> {
         for clause in parts {
             let value = self.code(&clause.first_child()?)?;
             if clause.kind() == Kind::Guard {
-                clauses.push(Clause::Guard(value));
+                clauses.push(Clause::Guard(value, self.at(&clause)));
                 continue;
             }
             let name = loop_variable(clause.clone())?;
             let at = self.place();
-            clauses.push(Clause::Each(at, value));
+            clauses.push(Clause::Each(at, value, self.at(&clause)));
             self.scopes.push(Scope {
                 names: HashMap::from([(name, at)]),
                 module: None,
@@ -720,7 +725,10 @@ impl Lowering<'_> {
         let value = self.code(&clause.first_child()?)?;
         if clause.kind() == Kind::Guard {
             let inner = self.stepwise(element, rest)?;
-            return Some(Code::If(Box::new([value, inner, Code::List(vec![])])));
+            return Some(Code::If(
+                Box::new([value, inner, Code::List(vec![])]),
+                self.at(clause),
+            ));
         }
         let name = loop_variable(clause.clone())?;
         let (code, places) = self.function_with(vec![name], |l| l.stepwise(element, rest))?;
@@ -730,7 +738,7 @@ impl Lowering<'_> {
             code: OnceCell::from(Some(code)),
             ..Body::default()
         });
-        Some(Code::Steps(Box::new(value), body))
+        Some(Code::Steps(Box::new(value), body, self.at(clause)))
     }
 
     /// What a name means here.
@@ -853,7 +861,7 @@ impl Lowering<'_> {
             }
             code = Code::Typed(Box::new(code), Box::new(check), self.scopes[0].module?);
         }
-        let code = Rc::new(code);
+        let code = Rc::new((code, self.at(&source)));
         self.values.insert(id, code.clone());
         Some(Code::Demand(up, at, code))
     }
@@ -1244,13 +1252,6 @@ fn outward(mut frame: &Rc<Frame>, up: usize) -> Option<&Rc<Frame>> {
     Some(frame)
 }
 
-fn truth(v: Value) -> Option<bool> {
-    match v {
-        Value::Bool(b) => Some(b),
-        _ => None,
-    }
-}
-
 /// Values that compare by their contents.
 fn data(v: &Value) -> bool {
     matches!(
@@ -1318,13 +1319,17 @@ impl Run<'_, '_> {
         checks: bool,
     ) -> Option<Value> {
         self.steps += 1;
-        if self.steps.is_multiple_of(1024) && crate::memory::exceeded().is_some() {
-            return None;
+        if self.steps.is_multiple_of(1024)
+            && let Some(message) = crate::memory::exceeded()
+        {
+            return self.stop(body, &at, "M009", message);
         }
         if self.depth >= self.limit {
-            return None;
+            return self.stop(body, &at, "M008", stack::TOO_DEEP);
         }
-        let room = stack::Room::check(self.depth, &mut self.stack, self.fixed)?;
+        let Some(room) = stack::Room::check(self.depth, &mut self.stack, self.fixed) else {
+            return self.stop(body, &at, "M008", stack::TOO_DEEP);
+        };
         self.depth += 1;
         let answer = room.run(|| {
             let mut body = body.clone();
@@ -1368,12 +1373,14 @@ impl Run<'_, '_> {
                     }
                 };
                 if jumps == self.limit {
-                    return None;
+                    return self.stop(&body, &at, "M008", "tail call budget exhausted");
                 }
                 jumps += 1;
                 self.steps += 1;
-                if self.steps.is_multiple_of(1024) && crate::memory::exceeded().is_some() {
-                    return None;
+                if self.steps.is_multiple_of(1024)
+                    && let Some(message) = crate::memory::exceeded()
+                {
+                    return self.stop(&body, &at, "M009", message);
                 }
                 let before = std::mem::replace(&mut kind, result(&next).map(|r| r.ty.clone()));
                 if let Some(declared) = result(&next) {
@@ -1398,8 +1405,8 @@ impl Run<'_, '_> {
     fn step(&mut self, mut code: &Code, frame: &Rc<Frame>) -> Option<Step> {
         loop {
             match code {
-                Code::If(parts) => {
-                    let yes = truth(self.value(&parts[0], frame)?)?;
+                Code::If(parts, at) => {
+                    let yes = self.decide(&parts[0], frame, at)?;
                     code = &parts[if yes { 1 } else { 2 }];
                 }
                 Code::Fresh(places, inner) => {
@@ -1679,7 +1686,7 @@ impl Run<'_, '_> {
                         place => *place = Place::Running,
                     }
                 }
-                let v = self.nested(code, home)?;
+                let v = self.nested(&code.0, home, &code.1)?;
                 home.places.borrow_mut()[*at] = Place::Full(v.clone());
                 v
             }
@@ -1757,7 +1764,8 @@ impl Run<'_, '_> {
                     return None;
                 };
                 if usize::try_from(steps).ok()? > self.limit {
-                    return None;
+                    let message = format!("this host limits iterate to {} steps", self.limit);
+                    return self.fail(at, "M008", message);
                 }
                 let held;
                 let (body, outer) = match callee {
@@ -1829,8 +1837,8 @@ impl Run<'_, '_> {
                     None => self.standard(args, at)?,
                 }
             }
-            Code::If(parts) => {
-                let yes = truth(self.value(&parts[0], frame)?)?;
+            Code::If(parts, at) => {
+                let yes = self.decide(&parts[0], frame, at)?;
                 self.value(&parts[if yes { 1 } else { 2 }], frame)?
             }
             Code::Fresh(places, inner) => {
@@ -1851,12 +1859,12 @@ impl Run<'_, '_> {
                     return Some(v);
                 }
                 let base = self.value(base, frame)?;
-                if matches!(base, Value::Record(_) | Value::Compiled(_)) {
+                if matches!(base, Value::Compiled(_)) || !self.known(std::slice::from_ref(&base)) {
                     return None;
                 }
                 self.ask(at.0, |host, env| host.member(env, &at.1, base, name))?
             }
-            Code::Index(parts) => {
+            Code::Index(parts, at) => {
                 let key = self.value(&parts[1], frame)?;
                 if let Value::Integer(i) = key
                     && let Ok(i) = usize::try_from(i)
@@ -1867,14 +1875,24 @@ impl Run<'_, '_> {
                 {
                     return Some(v);
                 }
-                match self.value(&parts[0], frame)? {
-                    Value::Snapshot(_)
-                    | Value::Module(_)
-                    | Value::Graph(_)
-                    | Value::Question(_)
-                    | Value::Cells(_)
-                    | Value::Compiled(_) => return None,
-                    base => super::binary::index(&base, &key).ok()?,
+                let base = self.value(&parts[0], frame)?;
+                if matches!(base, Value::Compiled(_) | Value::Cells(_))
+                    || matches!(key, Value::Compiled(_))
+                {
+                    return None;
+                }
+                if matches!(
+                    base,
+                    Value::Snapshot(_) | Value::Module(_) | Value::Graph(_) | Value::Question(_)
+                ) {
+                    return self.ask(at.0, |host, env| {
+                        let node = at.1.parent().expect("an indexed value");
+                        host.at_key(env, &node, &at.1, base, key)
+                    });
+                }
+                match super::binary::index(&base, &key) {
+                    Ok(v) => v,
+                    Err(e) => return self.fail(at, "B001", e),
                 }
             }
             Code::Not(code, at) => match self.value(code, frame)? {
@@ -1930,7 +1948,7 @@ impl Run<'_, '_> {
                 }
             }
             Code::Typed(code, check, owner) => {
-                let v = self.nested(code, frame)?;
+                let v = self.value(code, frame)?;
                 self.enforce(*owner, v, check)?
             }
             Code::Map(parts, at) => {
@@ -1940,8 +1958,13 @@ impl Run<'_, '_> {
                     other => return self.standard(vec![target, other], at),
                 };
                 if let Some(host) = &mut self.host {
-                    let left = host.mapping_remaining.checked_sub(items.len());
-                    host.mapping_remaining = left?;
+                    match host.mapping_remaining.checked_sub(items.len()) {
+                        Some(left) => host.mapping_remaining = left,
+                        None => {
+                            let message = "map and expectation call budget exceeded";
+                            return self.fail(at, "N001", message);
+                        }
+                    }
                 }
                 let mut remaining = super::neural::LIMIT;
                 let mut out = Vec::with_capacity(items.len());
@@ -1957,7 +1980,7 @@ impl Run<'_, '_> {
                     };
                     let v = self.finish(step)?;
                     if !super::neural::fits(&v, &mut remaining) {
-                        return None;
+                        return self.fail(at, "N001", "map exceeds element budget");
                     }
                     out.push(v);
                 }
@@ -1992,8 +2015,8 @@ impl Run<'_, '_> {
                     }
                 }
             }
-            Code::Steps(source, body) => {
-                let items = self.items(source, frame)?;
+            Code::Steps(source, body, at) => {
+                let items = self.items(source, frame, at)?;
                 let body = self.pool.body(*body);
                 let mut out = vec![];
                 for item in &items {
@@ -2003,7 +2026,7 @@ impl Run<'_, '_> {
                     };
                     out.extend(found.iter().cloned());
                     if out.len() > super::LIST_LIMIT {
-                        return None;
+                        return self.fail(at, "P001", "generator budget exceeded");
                     }
                 }
                 Value::List(out.into())
@@ -2017,12 +2040,46 @@ impl Run<'_, '_> {
         })
     }
 
-    fn items(&mut self, source: &Code, frame: &Rc<Frame>) -> Option<super::values::Items> {
+    fn items(&mut self, source: &Code, frame: &Rc<Frame>, at: &At) -> Option<super::values::Items> {
         match self.value(source, frame)? {
             Value::List(items) => Some(items),
             Value::Compiled(_) => None,
-            other => super::expr::elements(other).ok(),
+            other => match super::expr::elements(other) {
+                Ok(items) => Some(items),
+                Err(e) => self.fail(at, "P001", e),
+            },
         }
+    }
+
+    /// The answer of a condition or of a loop's guard.
+    fn decide(&mut self, test: &Code, frame: &Rc<Frame>, at: &At) -> Option<bool> {
+        match self.value(test, frame)? {
+            Value::Bool(b) => Some(b),
+            Value::Residual(_) => None,
+            _ if at.1.kind() == Kind::Guard => self.fail(at, "P001", "expected Boolean guard"),
+            _ => self.fail(at, "K001", "a condition must be a Boolean"),
+        }
+    }
+
+    /// Give up a call that used too much of something.
+    fn stop<T>(
+        &mut self,
+        body: &Body,
+        at: &Option<At>,
+        code: &'static str,
+        message: impl Into<String>,
+    ) -> Option<T> {
+        let at = match at {
+            Some(at) => at.clone(),
+            None => Rc::new((self.owner(body)?, self.program.binding(body.id?).body()?)),
+        };
+        self.fail(&at, code, message)
+    }
+
+    /// Give up with a problem at a place in the source.
+    fn fail<T>(&mut self, at: &At, code: &'static str, message: impl Into<String>) -> Option<T> {
+        self.problem = Some(self.program.error(at.0, &at.1, code, message));
+        None
     }
 
     fn unary(&mut self, op: Op, v: Value, at: &At) -> Option<Value> {
@@ -2067,8 +2124,10 @@ impl Run<'_, '_> {
     }
 
     /// Definitions can read one another to any depth.
-    fn nested(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
-        let room = stack::Room::check(self.depth, &mut self.stack, self.fixed)?;
+    fn nested(&mut self, code: &Code, frame: &Rc<Frame>, at: &At) -> Option<Value> {
+        let Some(room) = stack::Room::check(self.depth, &mut self.stack, self.fixed) else {
+            return self.fail(at, "M008", stack::TOO_DEEP);
+        };
         self.depth += 1;
         let answer = room.run(|| self.value(code, frame));
         self.depth -= 1;
@@ -2089,14 +2148,17 @@ impl Run<'_, '_> {
             return Some(());
         };
         match clause {
-            Clause::Guard(test) => {
-                if truth(self.value(test, frame)?)? {
+            Clause::Guard(test, site) => {
+                if self.decide(test, frame, site)? {
                     self.collect(rest, element, frame, out, budget)?;
                 }
             }
-            Clause::Each(at, source) => {
-                let items = self.items(source, frame)?;
-                *budget = budget.checked_sub(items.len())?;
+            Clause::Each(at, source, site) => {
+                let items = self.items(source, frame, site)?;
+                let Some(left) = budget.checked_sub(items.len()) else {
+                    return self.fail(site, "P001", "generator budget exceeded");
+                };
+                *budget = left;
                 for item in &items {
                     frame.places.borrow_mut()[*at] = Place::Full(item.clone());
                     self.collect(rest, element, frame, out, budget)?;

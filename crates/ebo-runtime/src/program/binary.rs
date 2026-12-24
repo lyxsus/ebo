@@ -397,25 +397,35 @@ impl Engine<'_> {
         }
         for arg in args {
             let key = self.eval(env, &arg)?;
-            if matches!(value, Value::Snapshot(_) | Value::Module(_))
-                || (matches!(value, Value::Graph(_))
-                    && matches!(key, Value::Iri(_) | Value::Term(_)))
-                || matches!(&value, Value::Question(q) if matches!(q.kind(), "graph" | "snapshot"))
-            {
-                value = self.bind_subject(env, &arg, value, key)?;
-                continue;
-            }
-            if let Value::Question(q) = &value {
-                return Err(self.error(
-                    env,
-                    node,
-                    "K001",
-                    format!("a value inside a {} has no proof replay", q.kind()),
-                ));
-            }
-            value = index(&value, &key).map_err(|e| self.error(env, &arg, "B001", e))?;
+            value = self.at_key(env, node, &arg, value, key)?;
         }
         Ok(value)
+    }
+
+    /// The part of a value that a key at `arg` selects.
+    pub(super) fn at_key(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        arg: &Node,
+        value: Value,
+        key: Value,
+    ) -> Result<Value> {
+        if matches!(value, Value::Snapshot(_) | Value::Module(_))
+            || (matches!(value, Value::Graph(_)) && matches!(key, Value::Iri(_) | Value::Term(_)))
+            || matches!(&value, Value::Question(q) if matches!(q.kind(), "graph" | "snapshot"))
+        {
+            return self.bind_subject(env, arg, value, key);
+        }
+        if let Value::Question(q) = &value {
+            return Err(self.error(
+                env,
+                node,
+                "K001",
+                format!("a value inside a {} has no proof replay", q.kind()),
+            ));
+        }
+        index(&value, &key).map_err(|e| self.error(env, arg, "B001", e))
     }
 
     pub(super) fn dense_contract(
