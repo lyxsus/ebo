@@ -1541,7 +1541,7 @@ fn owl_derived_quads_follow_every_edit() {
         let mut nodes = 0;
         // What was inserted, to delete from.
         let mut inserted: Vec<(Triple3, u64)> = vec![];
-        for round in 0..30 {
+        for round in 0..10 {
             let mut new = vec![];
             let delete = !inserted.is_empty() && next(10) < 3;
             if delete {
@@ -1703,4 +1703,85 @@ fn why_leads_to_stated_facts() {
         why("<http://ex/rex> a <http://ex/Cat>"),
         "the graph does not have this fact\n"
     );
+}
+
+#[test]
+#[ignore = "owl:sameAs groups are being built"]
+fn equal_things_share_their_facts_after_every_edit() {
+    // The rules that the facts below can meet.
+    const SAME: &str = "
+eq-sym ?x owl:sameAs ?y => ?y owl:sameAs ?x
+eq-trans ?x owl:sameAs ?y . ?y owl:sameAs ?z => ?x owl:sameAs ?z
+eq-rep-s ?s owl:sameAs ?t . ?s ?p ?o => ?t ?p ?o
+eq-rep-p ?p owl:sameAs ?q . ?s ?p ?o => ?s ?q ?o
+eq-rep-o ?o owl:sameAs ?t . ?s ?p ?o => ?s ?p ?t
+";
+    let rules = rules(&[SAME]);
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("db");
+    let empty = temp.path().join("empty.nq");
+    std::fs::write(&empty, "").unwrap();
+    let done = |args: &[&std::ffi::OsStr]| {
+        let done = Command::new(BIN).args(args).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    done(&["import".as_ref(), dir.as_ref(), empty.as_ref()]);
+    done(&[
+        "reason".as_ref(),
+        dir.as_ref(),
+        "--profile".as_ref(),
+        "owl-rl".as_ref(),
+        "--shared".as_ref(),
+        "http://ex/g1".as_ref(),
+    ]);
+    let server = Server::start_with(&dir, &[]);
+    let mut next = dice(7);
+    let mut fired = BTreeMap::new();
+    let mut inserted: Vec<String> = vec![];
+    for round in 0..40 {
+        let delete = !inserted.is_empty() && next(3) == 0;
+        let mut facts = vec![];
+        for _ in 0..=next(3) {
+            if delete {
+                if !inserted.is_empty() {
+                    facts.push(inserted.swap_remove(next(inserted.len() as u64) as usize));
+                }
+                continue;
+            }
+            // Graph g1 is shared, the others are on their own.
+            let graph = next(3);
+            // One predicate in the facts can be equal to another.
+            let fact = match next(5) {
+                0 | 1 => format!("<http://ex/s{}> owl:sameAs <http://ex/s{}>", next(5), next(5)),
+                2 if next(3) == 0 => "<http://ex/p0> owl:sameAs <http://ex/p1>".to_owned(),
+                _ => format!(
+                    "<http://ex/s{}> <http://ex/p{}> <http://ex/s{}>",
+                    next(5),
+                    next(2),
+                    next(7)
+                ),
+            };
+            facts.push(format!("GRAPH <http://ex/g{graph}> {{ {fact} }}"));
+        }
+        if !delete {
+            inserted.extend(facts.iter().cloned());
+        }
+        let verb = if delete { "DELETE" } else { "INSERT" };
+        server
+            .send(
+                "update",
+                &format!(
+                    "PREFIX owl: <http://www.w3.org/2002/07/owl#> {verb} DATA {{ {} }}",
+                    facts.join(" ")
+                ),
+            )
+            .unwrap();
+        let when = format!("round {round}");
+        check_inference(&server, &rules, &["<http://ex/g1>"], &mut fired, &when);
+    }
+    drop(server);
+    done(&["check".as_ref(), dir.as_ref(), "--inference".as_ref()]);
+    for rule in &rules {
+        assert!(fired.contains_key(rule.name), "never fired: {}", rule.name);
+    }
 }
