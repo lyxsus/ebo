@@ -12,7 +12,7 @@ use crate::{exact::Op, types::Type};
 use ebo_modules::{
     BindingId, KindOfBinding, ModuleId, Problem, Program, Target, standard::Native as Standard,
 };
-use ebo_syntax::{Kind, Node, TextRange};
+use ebo_syntax::{Kind, Node};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     cmp::Ordering,
@@ -187,6 +187,16 @@ impl Closure {
 #[derive(Default)]
 pub(super) struct Frames(Vec<Weak<Frame>>);
 
+impl Frames {
+    /// Take over the frames of functions that outlive their run.
+    fn keep(&mut self, mut more: Self) {
+        if self.0.len() >= 1024 && self.0.len().is_power_of_two() {
+            self.0.retain(|f| f.strong_count() != 0);
+        }
+        self.0.append(&mut more.0);
+    }
+}
+
 impl Drop for Frames {
     fn drop(&mut self) {
         for frame in self.0.iter().filter_map(Weak::upgrade) {
@@ -216,7 +226,7 @@ pub(super) struct Pool {
     globals: RefCell<Vec<Rc<Global>>>,
     global: RefCell<HashMap<BindingId, usize>>,
     /// Expressions that the evaluator reached, by their local names.
-    snippets: RefCell<HashMap<(ModuleId, TextRange), Vec<Snippet>>>,
+    snippets: RefCell<HashMap<(ModuleId, Node), Vec<Snippet>>>,
     /// Equal constants share their characters, so comparing them is quick.
     texts: RefCell<HashMap<String, Text>>,
 }
@@ -1258,9 +1268,15 @@ impl<'r, 'p> Run<'r, 'p> {
         body.code(self.program, self.pool)?;
         let frame = self.given(body, None, arguments);
         let answer = self.run(body, frame, None, false);
-        let made = !self.kept.is_empty();
-        drop(Frames(std::mem::take(&mut self.kept)));
-        answer.filter(|v| !made || plain(v))
+        let kept = Frames(std::mem::take(&mut self.kept));
+        let escapes = !kept.0.is_empty() && answer.as_ref().is_some_and(|v| !plain(v));
+        match &mut self.host {
+            Some(host) if escapes => host.frames.keep(kept),
+            // Without an evaluator, nothing outlives a run.
+            None if escapes => return None,
+            _ => {}
+        }
+        answer
     }
 
     /// Let the evaluator work in the scope of a module.
@@ -1285,12 +1301,6 @@ impl<'r, 'p> Run<'r, 'p> {
                 None
             }
         }
-    }
-
-    /// Whether the evaluator can take these values as local names. It may
-    /// trace such code, and a function from here has no source to show.
-    fn known(&self, values: &[Value]) -> bool {
-        self.kept.is_empty() || values.iter().all(plain)
     }
 
     fn foreign(&mut self, target: Value, values: Vec<Value>, at: &At) -> Option<Value> {
@@ -1897,9 +1907,6 @@ impl Run<'_, '_> {
                 let mut locals = super::values::Locals::default();
                 for (name, code) in names {
                     let v = self.value(code, frame)?;
-                    if !self.known(std::slice::from_ref(&v)) {
-                        return None;
-                    }
                     locals.insert(name.clone(), v);
                 }
                 self.ask(at.0, |host, env| {
@@ -2560,10 +2567,7 @@ pub(super) enum Quick {
 impl Engine<'_> {
     /// Whether nothing watches or changes how expressions run.
     fn plainly(&self) -> bool {
-        !(self.slow
-            || self.vm.as_ref().is_some_and(|vm| vm.watched())
-            || self.symbolic
-            || self.fold_trace.is_some())
+        !(self.slow || self.vm.as_ref().is_some_and(|vm| vm.watched()) || self.fold_trace.is_some())
     }
 
     /// The value of a module definition that loops. Others gain nothing.
@@ -2609,18 +2613,22 @@ impl Engine<'_> {
                 | Kind::Block
                 | Kind::Call
                 | Kind::Choice
+                | Kind::Group
                 | Kind::Index
+                | Kind::Lambda
                 | Kind::List
+                | Kind::Record
+                | Kind::Select
+                | Kind::Tuple
                 | Kind::Unary
-        ) || !env.slots.is_empty()
-            || !self.plainly()
+        ) || !self.plainly()
             || env.instance != self.module_of(env.instance)
             || program.module(env.instance).parent.is_some()
         {
             return None;
         }
         let pool = self.shared_pool();
-        let key = (env.instance, node.text_range());
+        let key = (env.instance, node.clone());
         let fits = |s: &&Snippet| s.names.iter().eq(env.locals.names());
         let known = pool.snippets.borrow().get(&key).map(|all| {
             let found = all.iter().find(fits);
@@ -2682,7 +2690,7 @@ impl Engine<'_> {
         drop(run);
         self.quick_depth -= 1;
         match &answer {
-            Some(v) if !plain(v) => self.frames.0.extend(kept),
+            Some(v) if !plain(v) => self.frames.keep(Frames(kept)),
             _ => drop(Frames(kept)),
         }
         answer.ok_or_else(|| {
