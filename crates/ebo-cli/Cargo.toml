@@ -33,7 +33,7 @@ tiny_http = "0.12"
 flate2 = "1"
 redb = "4.1"
 oxrdfio = { version = "0.2", features = ["rdf-12"] }
-spargebra = { version = "0.4", features = ["sparql-12", "sep-0002", "sep-0006"] }
+oxiri = "0.2"
 sparesults = { version = "0.3", features = ["sparql-12"] }
 
 [dev-dependencies]

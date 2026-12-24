@@ -15,7 +15,7 @@ use std::{
     sync::mpsc::{Receiver, Sender, channel},
 };
 
-const SHIPPED: [(&str, &[u8]); 30] = [
+const SHIPPED: [(&str, &[u8]); 31] = [
     ("lexer.ebo", include_bytes!("boot/lexer.tree")),
     ("parser.ebo", include_bytes!("boot/parser.tree")),
     ("format.ebo", include_bytes!("boot/format.tree")),
@@ -46,6 +46,7 @@ const SHIPPED: [(&str, &[u8]); 30] = [
     ("state.ebo", include_bytes!("boot/state.tree")),
     ("shacl.ebo", include_bytes!("boot/shacl.tree")),
     ("rules.ebo", include_bytes!("boot/rules.tree")),
+    ("sparql.ebo", include_bytes!("boot/sparql.tree")),
 ];
 
 /// A program that ships with Ebo. Parsing the larger ones takes seconds, so

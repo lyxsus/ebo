@@ -5,12 +5,14 @@ mod editor;
 mod host;
 mod package;
 mod print;
+mod sparql;
 #[cfg(not(target_family = "wasm"))]
 pub mod trees;
 pub(crate) use boot::shipped;
 pub use editor::editor;
 pub use host::{Host, Tool};
 pub use print::{Doc, Page};
+pub use sparql::sparql;
 
 use crate::program::{Value, fast::Shipped};
 use ebo_modules::Program;
@@ -32,6 +34,7 @@ const SOURCES: &str = include_str!("sources.ebo");
 const PROJECT: &str = include_str!("project.ebo");
 const RESOLVE: &str = include_str!("resolve.ebo");
 const STEPS: &str = include_str!("steps.ebo");
+const SPARQL: &str = include_str!("sparql.ebo");
 
 #[cfg(test)]
 fn library(name: &str, text: &str) -> Result<Program, String> {

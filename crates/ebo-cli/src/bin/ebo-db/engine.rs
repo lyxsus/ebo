@@ -12,7 +12,7 @@ use crate::{
 };
 use ebo_modules::{Program, Source};
 use ebo_runtime::program::{Caller, Value, offline_calls};
-use spargebra::algebra::{GraphPattern, QueryDataset};
+use crate::sparql::algebra::{GraphPattern, QueryDataset};
 use std::{
     collections::BTreeMap,
     path::PathBuf,

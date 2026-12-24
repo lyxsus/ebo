@@ -3,7 +3,7 @@
 use crate::{R, data};
 use ebo_runtime::program::Value;
 use oxrdf::{BlankNode, Literal, NamedNode, NamedOrBlankNode, Term, Triple, Variable, vocab::xsd};
-use spargebra::{
+use crate::sparql::{
     algebra::{
         AggregateExpression, AggregateFunction, Expression, Function, GraphPattern,
         OrderExpression, PropertyPathExpression, QueryDataset,
@@ -769,7 +769,7 @@ fn at_once(p: &GraphPattern, used: &str) -> bool {
 }
 
 /// The triple term that a pattern without variables names.
-fn fixed(t: &spargebra::term::TriplePattern) -> Option<Term> {
+fn fixed(t: &crate::sparql::term::TriplePattern) -> Option<Term> {
     let part = |t: &TermPattern| -> Option<Term> {
         match t {
             TermPattern::NamedNode(n) => Some(n.clone().into()),

@@ -7,7 +7,7 @@ use crate::{
 };
 use oxrdfio::RdfFormat;
 use sparesults::QueryResultsFormat;
-use spargebra::{Query, algebra::QueryDataset};
+use crate::sparql::{Query, algebra::QueryDataset};
 use std::{
     io::Read,
     path::Path,

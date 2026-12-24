@@ -10,7 +10,7 @@ use oxrdf::{
 };
 use oxrdfio::{RdfFormat, RdfSerializer};
 use sparesults::{QueryResultsFormat, QueryResultsSerializer};
-use spargebra::{
+use crate::sparql::{
     GraphUpdateOperation, Query, SparqlParser,
     algebra::{GraphPattern, GraphTarget, QueryDataset},
     term::{

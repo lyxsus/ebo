@@ -86,6 +86,7 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/maintain",
         "lang/process",
         "lang/state",
+        "lang/sparql",
         "validation/shacl",
         "reason/rules",
     ] {

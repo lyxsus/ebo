@@ -1,0 +1,118 @@
+//! SPARQL 1.1 and 1.2. The parser and the algebra it builds are written in
+//! Ebo, in `ebo-runtime/src/lang/sparql.ebo`; this turns its answer into
+//! types.
+// The types say everything a text means; the executor does not use all of it.
+#![allow(dead_code)]
+pub mod algebra;
+mod decode;
+pub mod term;
+
+use algebra::{GraphPattern, GraphTarget, QueryDataset};
+use oxiri::Iri;
+use oxrdf::NamedNode;
+use term::{GraphName, GroundQuad, GroundQuadPattern, Quad, QuadPattern, TriplePattern};
+
+#[derive(Debug)]
+pub enum Query {
+    Select {
+        dataset: Option<QueryDataset>,
+        pattern: GraphPattern,
+        base_iri: Option<Iri<String>>,
+    },
+    Construct {
+        template: Vec<TriplePattern>,
+        dataset: Option<QueryDataset>,
+        pattern: GraphPattern,
+        base_iri: Option<Iri<String>>,
+    },
+    Describe {
+        dataset: Option<QueryDataset>,
+        pattern: GraphPattern,
+        base_iri: Option<Iri<String>>,
+    },
+    Ask {
+        dataset: Option<QueryDataset>,
+        pattern: GraphPattern,
+        base_iri: Option<Iri<String>>,
+    },
+}
+
+#[derive(Debug)]
+pub struct Update {
+    pub base_iri: Option<Iri<String>>,
+    pub operations: Vec<GraphUpdateOperation>,
+}
+
+#[derive(Debug)]
+pub enum GraphUpdateOperation {
+    InsertData {
+        data: Vec<Quad>,
+    },
+    DeleteData {
+        data: Vec<GroundQuad>,
+    },
+    DeleteInsert {
+        delete: Vec<GroundQuadPattern>,
+        insert: Vec<QuadPattern>,
+        using: Option<QueryDataset>,
+        pattern: Box<GraphPattern>,
+    },
+    Load {
+        silent: bool,
+        source: NamedNode,
+        destination: GraphName,
+    },
+    Clear {
+        silent: bool,
+        graph: GraphTarget,
+    },
+    Create {
+        silent: bool,
+        graph: NamedNode,
+    },
+    Drop {
+        silent: bool,
+        graph: GraphTarget,
+    },
+}
+
+/// Reads queries and updates.
+#[derive(Default)]
+pub struct SparqlParser {
+    base: Option<Iri<String>>,
+}
+
+impl SparqlParser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Resolve the relative IRIs of a text that names no base against this.
+    pub fn with_base_iri(mut self, base: &str) -> Result<Self, oxiri::IriParseError> {
+        self.base = Some(Iri::parse(base.to_owned())?);
+        Ok(self)
+    }
+
+    pub fn parse_query(self, text: &str) -> Result<Query, String> {
+        let answer = ebo_runtime::lang::sparql(text, false)?;
+        decode::Decoder::new(&answer, text, self.base)
+            .and_then(|d| d.query())
+            .map_err(syntax)
+    }
+
+    pub fn parse_update(self, text: &str) -> Result<Update, String> {
+        let answer = ebo_runtime::lang::sparql(text, true)?;
+        decode::Decoder::new(&answer, text, self.base)
+            .and_then(|d| d.update())
+            .map_err(syntax)
+    }
+}
+
+/// Say that a text was refused. What the parser finds has a position already.
+fn syntax(message: String) -> String {
+    if message.starts_with("error at ") {
+        message
+    } else {
+        format!("syntax error: {message}")
+    }
+}

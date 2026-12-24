@@ -8,6 +8,7 @@ mod load;
 mod plan;
 mod reason;
 mod server;
+mod sparql;
 
 use disk::Disk;
 use engine::{Code, Engine};
