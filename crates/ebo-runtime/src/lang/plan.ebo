@@ -1,0 +1,181 @@
+# `ebo proof plan audit` and `replay`: a debugger for finite plans. A script
+# has events only. Access comes from the launcher, and a script can cancel but
+# never have more. The host runs the plan.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, try, finish, usage, follow } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+object(members) = join(
+    ["{", join([join([toJson(m[0]), ":", m[1]], "") for m in members], ","), "}"],
+    ""
+).
+listed(texts) = join(["[", join(texts, ","), "]"], "").
+print(text) = ask("write", concat(text, "\n"), null(), wrote).
+wrote(s, nothing) = finish(true).
+
+pub start(a) = {
+    n = count(a).
+    if {
+        n < 4 => usage();
+        else => ask("openPlan", (file: a[1], plan: a[2], view: a[3]), a, opened)
+    }
+}.
+
+opened(a, worlds) = {
+    n = count(a).
+    if {
+        a[0] == "audit" & n == 4 => audit((worlds: worlds, rows: [], at: 0));
+        a[0] == "replay" & n >= 5 => options((a: a, at: 5, reference: false, readable: null()));
+        else => usage()
+    }
+}.
+
+audit(s) = if(
+    s::at == s::worlds,
+    ask("contract", null(), s::rows, audited),
+    ask("world", s::at, s, checked)
+).
+checked(s, row) = audit((
+    worlds: s::worlds,
+    rows: concat(s::rows, [row]),
+    at: s::at + 1
+)).
+audited(rows, contract) = print(
+    object([["contract", contract], ["rows", listed(rows)]])
+).
+
+with(o, at, reference, readable) = (
+    a: o::a,
+    at: at,
+    reference: reference,
+    readable: readable
+).
+options(o) = if {
+    o::at >= count(o::a) => ask(
+        "startReplay",
+        (file: o::a[4], reference: o::reference, readable: o::readable),
+        null(),
+        started
+    );
+    o::a[o::at] == "--allow-reference" & !o::reference => options(
+        with(o, o::at + 1, true, o::readable)
+    );
+    o::a[o::at] == "--readable" & isNull(o::readable) & o::at + 1 < count(o::a) => ask(
+        "byte",
+        o::a[o::at + 1],
+        o,
+        readableRead
+    );
+    else => usage()
+}.
+readableRead(o, n) = if(
+    isNull(n),
+    usage(),
+    options(with(o, o::at + 2, o::reference, n))
+).
+
+# The state of a replay. `pending` says whether a delivery is in flight, and
+# `previous` whether there is a reply to repeat.
+state(events, at, pending, previous, attempts, trace) = (
+    events: events,
+    at: at,
+    pending: pending,
+    previous: previous,
+    attempts: attempts,
+    trace: trace
+).
+
+started(nothing, events) = step(state(events, 0, false, false, 0, [])).
+
+step(s) = if {
+    s::at == count(s::events) => ask("poll", null(), s, ending);
+    else => {
+        event = s::events[s::at].
+        if {
+            event == "request" | event == "retry" => ask("poll", null(), s, requested);
+            event == "timeout" => if(
+                s::pending,
+                record(s, toJson("unknown delivery"), s::pending, s::previous, s::attempts),
+                fail("no delivery in flight")
+            );
+            event == "respond" => if(
+                s::pending,
+                ask("respond", null(), s, responded),
+                fail("missing request")
+            );
+            event == "stale" | event == "wrong" | event == "wide" => if(
+                s::pending,
+                ask("forge", event, s, rejected),
+                fail("missing request")
+            );
+            event == "duplicate" => if(
+                s::previous,
+                ask("duplicate", null(), s, ignored),
+                fail("no reply to duplicate")
+            );
+            event == "cancel" => ask("cancel", null(), s, cancelled);
+            event == "finish" => ask("finish", null(), s, finishedPlan);
+            else => fail(concat("unknown delivery event ", event))
+        }
+    }
+}.
+
+record(s, result, pending, previous, attempts) = step(state(
+    s::events,
+    s::at + 1,
+    pending,
+    previous,
+    attempts,
+    concat(
+        s::trace,
+        [object([["event", toJson(s::events[s::at])], ["result", result]])]
+    )
+)).
+
+requested(s, found) = if {
+    !isNull(found::report) => fail("no pending batch");
+    (s::events[s::at] == "retry") != s::pending => fail(
+        "expected retry of a pending request or a fresh request"
+    );
+    else => ask("keep", null(), s, kept)
+}.
+kept(s, request) = {
+    attempts = s::attempts + 1.
+    record(
+        s,
+        object([["attempt", toJson(attempts)], ["request", request]]),
+        true,
+        s::previous,
+        attempts
+    )
+}.
+responded(s, reply) = record(s, reply, false, true, s::attempts).
+rejected(s, message) = record(
+    s,
+    object([["rejected", toJson(message)]]),
+    s::pending,
+    s::previous,
+    s::attempts
+).
+ignored(s, nothing) = record(s, toJson("ignored"), s::pending, s::previous, s::attempts).
+cancelled(s, nothing) = record(s, toJson("cancelled"), s::pending, s::previous, s::attempts).
+finishedPlan(s, report) = record(s, report, s::pending, s::previous, s::attempts).
+
+ending(s, found) = {
+    result = if(
+        isNull(found::report),
+        object([["next", found::request], ["status", toJson("waiting")]]),
+        found::report
+    ).
+    print(
+        object([
+            ["attempts", toJson(s::attempts)],
+            ["result", result],
+            ["trace", listed(s::trace)]
+        ])
+    )
+}.

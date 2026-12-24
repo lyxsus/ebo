@@ -67,6 +67,12 @@ target/debug/ebo --memory-limit 512M run examples/queries/shortlist.ebo
 EBO_MEMORY_LIMIT=8G target/debug/ebo run examples/queries/shortlist.ebo
 ```
 
+Matrix products give the same bits on every machine. Put `--fast-math` before the command to hand them to the machine's math library instead, which is several times faster on large matrices and can differ in the last bits. It uses Accelerate on macOS, and oneDNN on Linux (`apt-get install libdnnl3`), where `Float64` products stay on Ebo's own kernels. The flag goes after `--memory-limit`, `--tensor-cells` and `--gradient-cells`. Matrices stored as `BF16` or `Int8`, or at an offset in a file that is not a multiple of four, also stay on Ebo's kernels.
+
+```sh
+target/release/ebo --fast-math run program.ebo
+```
+
 Sizes end in K, M or G, or count bytes, from 16M up. The limit covers memory Ebo allocates itself. It leaves out Metal buffers, memory-mapped files and other programs Ebo starts. When Ebo starts another copy of itself, each copy gets the same limit. A single large operation can pass the limit before the next expression checks it. The process then exits at an eighth above the limit with the same code and no position.
 
 If a program reaches the limit, narrow its largest `match` or keep fewer results alive. [Trace other problems](errors.html).

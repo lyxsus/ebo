@@ -1,0 +1,316 @@
+# `ebo app ui trace`: a script of an unreliable transport over a private
+# journal. The script is input, and permissions come only from the host's
+# arguments. The host keeps the journal, the screen and the views of them.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, try, finish, follow } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+object(members) = join(
+    ["{", join([join([toJson(m[0]), ":", m[1]], "") for m in members], ","), "}"],
+    ""
+).
+
+# `options` follow the script.
+pub start(data, program, binding, script, options) = scan((
+    data: data,
+    program: program,
+    binding: binding,
+    script: script,
+    options: options,
+    at: 0,
+    permits: [],
+    model: null(),
+    features: null()
+)).
+
+PROBLEM = "expected --permit ID or --live-ranker MODEL --features PATTERN".
+
+changed(o, permits, model, features) = (
+    data: o::data,
+    program: o::program,
+    binding: o::binding,
+    script: o::script,
+    options: o::options,
+    at: o::at + 2,
+    permits: permits,
+    model: model,
+    features: features
+).
+
+scan(o) = if {
+    o::at >= count(o::options) => ask("readScript", o::script, o, scripted);
+    o::at + 1 >= count(o::options) => fail(PROBLEM);
+    else => {
+        flag = o::options[o::at].
+        value = o::options[o::at + 1].
+        if {
+            flag == "--permit" => scan(
+                changed(o, concat(o::permits, [value]), o::model, o::features)
+            );
+            flag == "--live-ranker" & isNull(o::model) => scan(
+                changed(o, o::permits, value, o::features)
+            );
+            flag == "--features" & isNull(o::features) => scan(
+                changed(o, o::permits, o::model, value)
+            );
+            else => fail(PROBLEM)
+        }
+    }
+}.
+
+scripted(o, steps) = ask(
+    "open",
+    (
+        data: o::data,
+        program: o::program,
+        binding: o::binding,
+        model: o::model,
+        features: o::features
+    ),
+    (permits: o::permits, steps: steps),
+    opened
+).
+
+# `attempts` has the sent intents. `names` are the intents previewed.
+state(permits, steps, at, names, attempts, order, cancelled, completed) = (
+    permits: permits,
+    steps: steps,
+    at: at,
+    names: names,
+    attempts: attempts,
+    order: order,
+    cancelled: cancelled,
+    completed: completed
+).
+
+opened(s, nothing) = next(
+    state(s::permits, s::steps, 0, [], emptyMap(), [], [], [])
+).
+
+next(s) = if(
+    s::at == count(s::steps),
+    ask("finishTrace", null(), null(), ended),
+    ask("head", null(), s, stepped)
+).
+ended(s, nothing) = finish(true).
+
+# The event of a step ends it.
+done(s, event) = ask("settle", event, s, settled).
+settled(s, nothing) = next(
+    state(
+        s::permits,
+        s::steps,
+        s::at + 1,
+        s::names,
+        s::attempts,
+        s::order,
+        s::cancelled,
+        s::completed
+    )
+).
+status(s, name) = done(s, object([["status", toJson(name)]])).
+refusal(s, reason) = done(
+    s,
+    object([["reason", toJson(reason)], ["status", toJson("refused")]])
+).
+
+stepped(s, nothing) = {
+    step = s::steps[s::at].
+    op = step::op.
+    if {
+        op == "select" => ask("screenSelect", step::subject, s, selected);
+        op == "focus" => ask("screenFocus", step::subject, s, focused);
+        op == "preview" => if(
+            step::id in s::names,
+            fail("duplicate logical ID"),
+            try(
+                "previewIntent",
+                (id: step::id, subject: step::subject),
+                (s: s, id: step::id),
+                previewed,
+                notPreviewed
+            )
+        );
+        op == "cancel" => cancel(s, step::id);
+        op == "dispatch" => dispatch(s, step::id, step::attempt);
+        op == "deliver" => deliver(s, step::attempt);
+        op == "respond" => respond(s, step::attempt);
+        else => ask(
+            "edit",
+            (remove: step::remove, add: step::add),
+            s,
+            edited
+        )
+    }
+}.
+selected(s, nothing) = status(s, "selected").
+focused(s, nothing) = status(s, "focused").
+edited(s, nothing) = status(s, "edited").
+
+previewed(c, event) = {
+    s = c::s.
+    done(
+        state(
+            s::permits,
+            s::steps,
+            s::at,
+            concat(s::names, [c::id]),
+            s::attempts,
+            s::order,
+            s::cancelled,
+            s::completed
+        ),
+        event
+    )
+}.
+notPreviewed(c, message) = refusal(c::s, message).
+
+# The attempts at an intent, in the order sent.
+attemptsAt(s, id) = [
+    get(s::attempts, name)::value
+    for name in s::order
+    if get(s::attempts, name)::value::id == id
+].
+
+cancel(s, id) = if(
+    !(id in s::names),
+    fail("unknown intent"),
+    {
+        t = state(
+            s::permits,
+            s::steps,
+            s::at,
+            s::names,
+            s::attempts,
+            s::order,
+            concat(s::cancelled, [id]),
+            s::completed
+        ).
+        report = (s: t, id: id).
+        if {
+            id in s::completed => cancelledAs(report, "alreadyCommitted");
+            count(attemptsAt(s, id)) > 0 => cancelledAs(
+                report,
+                "cancellationRequested"
+            );
+            else => ask("pendingRemove", id, report, removed)
+        }
+    }
+).
+removed(c, nothing) = cancelledAs(c, "cancelled").
+cancelledAs(c, name) = done(
+    c::s,
+    object([["id", toJson(c::id)], ["status", toJson(name)]])
+).
+
+setAttempt(s, name, attempt, order) = state(
+    s::permits,
+    s::steps,
+    s::at,
+    s::names,
+    put(s::attempts, name, attempt),
+    order,
+    s::cancelled,
+    s::completed
+).
+
+dispatch(s, id, name) = if {
+    !(id in s::names) | name == "" | get(s::attempts, name)::tag == "Some" => fail(
+        "unknown intent or invalid attempt ID"
+    );
+    id in s::cancelled => done(
+        s,
+        object([
+            ["id", toJson(id)],
+            ["reason", toJson("cancelled")],
+            ["status", toJson("refused")]
+        ])
+    );
+    else => done(
+        setAttempt(
+            s,
+            name,
+            (id: id, response: null(), committed: false),
+            concat(s::order, [name])
+        ),
+        object([
+            ["attempt", toJson(name)],
+            ["id", toJson(id)],
+            ["status", toJson("dispatched")]
+        ])
+    )
+}.
+
+deliver(s, name) = {
+    found = get(s::attempts, name).
+    if(
+        found::tag != "Some",
+        fail("unknown attempt"),
+        ask(
+            "deliverIntent",
+            (id: found::value::id, permitted: found::value::id in s::permits),
+            (s: s, name: name, id: found::value::id),
+            delivered
+        )
+    )
+}.
+delivered(c, result) = done(
+    setAttempt(
+        c::s,
+        c::name,
+        (id: c::id, response: result::response, committed: result::committed),
+        c::s::order
+    ),
+    object([
+        ["attempt", toJson(c::name)],
+        ["id", toJson(c::id)],
+        ["result", result::response],
+        ["status", toJson("delivered")]
+    ])
+).
+
+respond(s, name) = {
+    found = get(s::attempts, name).
+    if {
+        found::tag != "Some" => fail("unknown attempt");
+        isNull(found::value::response) => fail("undelivered attempt");
+        else => responded(s, name, found::value)
+    }
+}.
+responded(s, name, a) = {
+    completed = if(
+        a::committed,
+        concat(s::completed, [a::id]),
+        s::completed
+    ).
+    t = state(
+        s::permits,
+        s::steps,
+        s::at,
+        s::names,
+        s::attempts,
+        s::order,
+        s::cancelled,
+        completed
+    ).
+    open = count([b for b in attemptsAt(s, a::id) if isNull(b::response)]) > 0.
+    c = (s: t, name: name, a: a).
+    if(
+        a::id in completed | !open,
+        ask("pendingRemove", a::id, c, reported),
+        reported(c, null())
+    )
+}.
+reported(c, nothing) = done(
+    c::s,
+    object([
+        ["attempt", toJson(c::name)],
+        ["id", toJson(c::a::id)],
+        ["result", c::a::response],
+        ["status", toJson("responded")]
+    ])
+).

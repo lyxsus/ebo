@@ -1225,7 +1225,7 @@ fn mapped_projection_reads_the_checkpoint_in_place() {
             let cpu = Array::read(&project(&x, w, false, None).unwrap()).unwrap();
             let gpu = Array::read(&project(&x, w, true, Some(&files)).unwrap()).unwrap();
             let y = input(37);
-            let dense = Value::Dense(w.clone());
+            let dense = Value::Dense(Box::new(w.clone()));
             let cpu2 = weighted(&y, &dense, false, None).unwrap();
             let gpu2 = weighted(&y, &dense, true, Some(&files)).unwrap();
             calls += 2;

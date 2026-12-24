@@ -12,13 +12,27 @@ use std::{
 pub(super) trait Real:
     Copy + Default + Send + Sync + Add<Output = Self> + Mul<Output = Self>
 {
+    /// The vendor library's product, if the host asked for one.
+    fn vendor(x: &[Self], w: &[Self], k: usize, transposed: bool, z: &mut [Self]) -> bool;
 }
-impl Real for f32 {}
-impl Real for f64 {}
+impl Real for f32 {
+    fn vendor(x: &[Self], w: &[Self], k: usize, transposed: bool, z: &mut [Self]) -> bool {
+        super::vendor::single(x, w, k, transposed, z)
+    }
+}
+impl Real for f64 {
+    fn vendor(x: &[Self], w: &[Self], k: usize, transposed: bool, z: &mut [Self]) -> bool {
+        super::vendor::double(x, w, k, transposed, z)
+    }
+}
 
 /// A stored element. Checkpoint bytes need no alignment and no copy.
 pub(super) trait Cell<T: Real>: Copy + Send + Sync {
     fn get(self) -> T;
+    /// The same cells as numbers in memory, if they already are.
+    fn plain(_: &[Self]) -> Option<&[T]> {
+        None
+    }
     /// Four rows to columns, widened to the result type.
     #[inline(always)]
     fn tile(rows: [&[Self; TILE]; 4]) -> [[T; 4]; TILE] {
@@ -26,6 +40,9 @@ pub(super) trait Cell<T: Real>: Copy + Send + Sync {
     }
 }
 impl Cell<f64> for f64 {
+    fn plain(cells: &[f64]) -> Option<&[f64]> {
+        Some(cells)
+    }
     #[inline(always)]
     fn get(self) -> f64 {
         self
@@ -34,8 +51,11 @@ impl Cell<f64> for f64 {
 /// Compilers do not recover the shuffles from a scalar transpose, so the
 /// FP32 storage formats name them where 128-bit vectors always exist.
 macro_rules! cell {
-    ($cell:ty, $shuffle:ident, |$c:ident| $value:expr) => {
+    ($cell:ty, $shuffle:ident, |$c:ident| $value:expr, |$s:ident| $plain:expr) => {
         impl Cell<f32> for $cell {
+            fn plain($s: &[Self]) -> Option<&[f32]> {
+                $plain
+            }
             #[inline(always)]
             fn get(self) -> f32 {
                 let $c = self;
@@ -52,11 +72,20 @@ macro_rules! cell {
         }
     };
 }
-cell!(f32, words, |c| c);
+cell!(f32, words, |c| c, |cells| Some(cells));
 // Little-endian FP32, BF16 (the upper half of an FP32) and signed bytes.
-cell!([u8; 4], words, |c| f32::from_le_bytes(c));
-cell!([u8; 2], halves, |c| f32::from_le_bytes([0, 0, c[0], c[1]]));
-cell!([u8; 1], bytes, |c| c[0] as i8 as f32);
+cell!([u8; 4], words, |c| f32::from_le_bytes(c), |cells| {
+    // SAFETY: any four bytes are an FP32 number.
+    let (before, numbers, _) = unsafe { cells.align_to::<f32>() };
+    (cfg!(target_endian = "little") && before.is_empty()).then_some(numbers)
+});
+cell!(
+    [u8; 2],
+    halves,
+    |c| f32::from_le_bytes([0, 0, c[0], c[1]]),
+    |_cells| None
+);
+cell!([u8; 1], bytes, |c| c[0] as i8 as f32, |_cells| None);
 
 #[cfg(target_arch = "x86_64")]
 mod shuffle {
@@ -235,6 +264,11 @@ pub(super) fn product<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, z: &mut [T
     }
     let (m, n) = (x.len() / w.k, w.cells.len() / w.k);
     assert!(x.len() == m * w.k && w.cells.len() == n * w.k && z.len() == m * n);
+    if let Some(cells) = C::plain(w.cells)
+        && T::vendor(x, cells, w.k, w.transposed, z)
+    {
+        return;
+    }
     let work = m * w.cells.len();
     let panels = n.div_ceil(LANES);
     // Without packing, a task streams a slice of every stored row. Keep the

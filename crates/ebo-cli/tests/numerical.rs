@@ -109,3 +109,50 @@ fn explicit_numerical_failure_modes() {
         failure(invoke(d, &path, &["run", "--select", "test"]), why);
     }
 }
+
+#[test]
+fn fast_math_agrees_with_the_exact_kernels() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fast.ebo");
+    std::fs::write(
+        &path,
+        "
+        x = normal(substream(random(1), \"x\"), [64, 300]).
+        w = normal(substream(random(2), \"w\"), [300, 70]).
+        y = Float64[[1, 2], [3, 4]].
+        answer = [sum(square(x @ w)), sum(y @ y)].
+    ",
+    )
+    .unwrap();
+    let run = |flags: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_ebo"))
+            .args(flags)
+            .args(["run", "--json", "--select", "answer"])
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let exact = run(&[]);
+    let fast = run(&["--fast-math"]);
+    let said = String::from_utf8_lossy(&fast.stderr);
+    if !fast.status.success() && (said.contains("oneDNN") || said.contains("Accelerate")) {
+        return eprintln!("skipped: {said}");
+    }
+    let numbers = |out: std::process::Output| {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["values"]["answer"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_f64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    for (a, b) in numbers(exact).into_iter().zip(numbers(fast)) {
+        assert!((a - b).abs() <= 1e-4 * a.abs(), "{a} {b}");
+    }
+}

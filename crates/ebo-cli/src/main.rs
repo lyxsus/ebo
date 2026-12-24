@@ -90,6 +90,10 @@ fn budgets(args: &mut Vec<String>) -> Result<(), String> {
         let n = n.parse().map_err(|_| "invalid gradient budget")?;
         ebo_runtime::program::set_gradient_cells(n)?;
     }
+    if args.first().is_some_and(|a| a == "--fast-math") {
+        args.remove(0);
+        ebo_runtime::program::use_vendor_math()?;
+    }
     Ok(())
 }
 
