@@ -1,0 +1,32 @@
+# Programs with something that Lean does not define. It must say so, and must
+# still settle the results that do not need it.
+...std::prelude.
+...std::collections.
+...std::rdf::prelude.
+:: = <urn:x:>.
+g = graph { a p b. b p c. }.
+# --- An unknown function in an argument is not a failure and not an answer.
+sortOrder([2, 1]).
+# ---
+1.5 + 1.
+# ---
+count(sortOrder([2, 1])).
+# --- An error beside an unknown result stays unknown, as Ebo may fail first.
+[sortOrder([1]), 1 / 0].
+# --- Whether a pattern without a closed predicate is missing something.
+match(g, pattern(?x, ?y) { ?x p ?y. } - pattern(?x) { ?x q ?z. }).
+# --- A pattern with a class in its signature adds an obligation.
+match(g, pattern(?x: K) { ?x p ?y. }).
+# --- A graph built anew by each call has blank nodes of its own.
+f(n) = graph { a { p { q 1 } }. }.
+f(1) == f(1).
+# --- The triples of a graph as records.
+triples(g).
+# --- A blank node cannot stand in a pattern.
+match(g, pattern(?x) { ?x p _:b. }).
+# --- Equality of functions, which Ebo decides for some of them.
+f(x) = x.
+f == f.
+# ---
+f(x) = x.
+[1, f] == [1, f].

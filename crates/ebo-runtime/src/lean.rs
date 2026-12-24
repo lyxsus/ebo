@@ -4,6 +4,7 @@ use crate::{
     program::{Value, code, offline_call},
     self_host::library,
 };
+use ebo_data::{Format, RdfVersion};
 use ebo_modules::Program;
 use std::rc::Rc;
 
@@ -16,4 +17,13 @@ pub fn to_lean(program: &Program) -> Result<String, String> {
         Value::String(text) => Ok(text.to_string()),
         _ => Err("the translation is not text".into()),
     }
+}
+
+/// The program's graph as N-Triples. A checker compares it with the tree that
+/// the Lean file carries, without going through `translate.ebo`.
+pub fn graph(program: &Program) -> Result<String, String> {
+    code(program, &program.files())
+        .dataset
+        .export(Format::NTriples(RdfVersion::V12))
+        .map_err(|e| e.to_string())
 }

@@ -1,86 +1,321 @@
 #!/usr/bin/env python3
-"""Write Ebo programs as Lean, compile them and compare the answers.
+"""Write Ebo programs as Lean, compile them and compare the results.
 
 Build both first, from the repository root:
 
     cargo build --locked -p ebo-cli --bin ebo
     (cd lean && lake build)
-    python3 lean/programs.py [FILE...]
+    python3 lean/programs.py [--only PART] [--random N] [--seed S] [FILE...]
 
-Without a file it takes cases.ebo, whose results Lean must all prove, and every
-program in examples/ that links offline. Each answer that Lean proves
-must be the one that `ebo run` gives.
+Without a file it takes the cases in lean/cases, every program in examples/, and
+N random programs from generate.py. This is a test of the Lean definitions against
+the Rust runtime. It is not a proof about the Rust runtime.
+
+Each file in lean/cases says by its name what must happen to its programs:
+
+- answers, patterns: Ebo and Lean give the same answer to every result.
+- failures: Ebo refuses or fails, and Lean proves that the program fails.
+- unsupported: Lean says that a result is unknown.
+- rejected: Ebo's linker or checker refuses. The linker's refusal means that there
+  is no Lean file. After the checker's, Lean says that the result is unknown.
+
+A line `# ---` separates the programs of one file, and what stands before the
+first one is put before all of them.
 """
 
+import argparse
+import collections
+import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import generate
+
 ROOT = Path(__file__).resolve().parent.parent
 EBO = ROOT / "target/debug/ebo"
-CASES = Path("lean/cases.ebo")
+CASES = ROOT / "lean/cases"
+WORKERS = os.cpu_count() or 2
+SECONDS = 60
+
+
+class Mismatch(Exception):
+    """Ebo and Lean disagree, or Lean refuses what Ebo wrote."""
+
+
+class Program:
+    def __init__(self, name, path, expect=None):
+        self.name, self.path, self.expect = name, path, expect
+        self.lean = None
+        self.counts = collections.Counter()
+        self.state = None
+        self.problem = None
 
 
 def run(*command, cwd=ROOT):
-    return subprocess.run(
-        [str(c) for c in command],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            [str(c) for c in command],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=SECONDS * 5,
+        )
+    except subprocess.TimeoutExpired as late:
+        return subprocess.CompletedProcess(command, 124, "", f"no end after {late.timeout} s")
+
+
+# ---- Comparing values ----
+
+
+def terms(value):
+    """The blank nodes in a printed term, in order."""
+    return re.findall(r"_:[0-9A-Za-z_]+", value) if isinstance(value, str) else []
+
+
+def matching(ours, theirs, names):
+    """Whether two sets of rows are equal up to the names of blank nodes."""
+    if len(ours) != len(theirs):
+        return False
+    if not ours:
+        return True
+    # The row with the fewest candidates first keeps the search short.
+    def renamed(row, other, names):
+        names = dict(names)
+        taken = set(names.values())
+        for a, b in zip(row, other):
+            if not isinstance(a, str) or not isinstance(b, str):
+                if a != b:
+                    return None
+                continue
+            old, new = terms(a), terms(b)
+            if len(old) != len(new) or re.split(r"_:[0-9A-Za-z_]+", a) != re.split(
+                r"_:[0-9A-Za-z_]+", b
+            ):
+                return None
+            for x, y in zip(old, new):
+                if x not in names and y not in taken:
+                    names[x] = y
+                    taken.add(y)
+                elif names.get(x) != y:
+                    return None
+        return names if len(row) == len(other) else None
+
+    options = [
+        [(i, n) for i, other in enumerate(theirs) if (n := renamed(row, other, names)) is not None]
+        for row in ours
+    ]
+    at = min(range(len(ours)), key=lambda i: len(options[i]))
+    rest = ours[:at] + ours[at + 1 :]
+    return any(matching(rest, theirs[:i] + theirs[i + 1 :], n) for i, n in options[at])
 
 
 def same(expected, answer):
-    """Ebo prints a whole number beyond 64 bits as text."""
+    """Whether Ebo's JSON says what Lean's does."""
     if isinstance(expected, list) and isinstance(answer, list):
         return len(expected) == len(answer) and all(map(same, expected, answer))
     if isinstance(expected, dict) and isinstance(answer, dict):
+        kind = answer.get("kind")
+        if kind == "rows":
+            return (
+                expected.get("kind") == "rows"
+                and expected["columns"] == answer["columns"]
+                and expected["witness_count"] == answer["witness_count"]
+                and matching(answer["keys"], expected["keys"], {})
+            )
+        if kind in ("graph", "snapshot", "pattern"):
+            shared = {"triples", "columns", "kind"} & answer.keys()
+            return all(k not in expected or expected[k] == answer[k] for k in shared)
         keys = expected.keys() == answer.keys()
         return keys and all(same(expected[k], answer[k]) for k in answer)
+    # Ebo prints a whole number beyond 64 bits as text.
     if type(answer) is int and abs(answer) >= 2**63 - 1:
         return str(expected) == str(answer)
     return type(expected) is type(answer) and expected == answer
 
 
-def compare(program, directory):
-    """The number of proved and compared answers, or what went wrong."""
-    written = run(EBO, "proof", "lean", program)
+def comparable(answer):
+    """Ebo prints functions and names such as `Int` in forms of their own."""
+    return not any(f'"kind": "{k}"' in json.dumps(answer) for k in ("function", "standard"))
+
+
+# ---- One program ----
+
+
+def translate(program):
+    """Write the Lean file and check that it is about the graph of the program."""
+    written = run(EBO, "proof", "lean", program.path)
     if written.returncode:
-        links = run(EBO, "check", program).returncode == 0
-        return ("failed", written.stderr) if links else ("unlinked", written.stderr)
-    file = directory / (str(program).replace(os.sep, "_") + ".lean")
-    file.write_text(written.stdout)
-    checked = run("lake", "env", "lean", "--json", file, cwd=ROOT / "lean")
-    messages = [json.loads(line) for line in checked.stdout.splitlines()]
-    if checked.returncode or len(messages) != 1:
-        return "failed", checked.stdout + checked.stderr
-    results = json.loads(messages[0]["data"])["results"]
-    needed = [k for k, r in results.items() if "answer" not in r]
-    if program == CASES and needed:
-        return "failed", f"Lean has no answer for {needed}"
+        if run(EBO, "check", program.path).returncode == 0:
+            program.problem = f"not translated: {written.stderr}"
+        program.state = "rejected"
+        return
+    program.state = "translated"
+    program.lean = written.stdout
+
+
+def facts(text):
+    """Triples of a syntax graph, without the digest in the names of its nodes."""
+    return sorted(re.sub(r"(urn:ebo:syntax:program:)[0-9a-f]+:", r"\1", t) for t in text)
+
+
+def lean(batch, directory):
+    """Compile some programs as one Lean file, each in a namespace of its own."""
+    text, starts = ["import Ebo.Answers\n"], []
+    line = 2
+    for i, program in enumerate(batch):
+        body = program.lean.split("import Ebo.Answers\n", 1)[1]
+        body = re.sub(r"^(namespace|end) Program$", rf"\1 Program{i}", body, flags=re.M)
+        starts.append(line)
+        text.append(body)
+        line += body.count("\n")
+    file = directory / f"batch{id(batch)}.lean"
+    file.write_text("".join(text))
+    out = run("lake", "env", "lean", "--json", file, cwd=ROOT / "lean")
+    said = collections.defaultdict(dict)
+    for message in map(json.loads, out.stdout.splitlines()):
+        at = sum(start <= message["pos"]["line"] for start in starts) - 1
+        if message["severity"] == "information":
+            said[at].update(json.loads(message["data"]))
+        else:
+            said[at].setdefault("errors", []).append(message["data"])
+    for i, program in enumerate(batch):
+        found = said[i]
+        if "errors" in found or not {"facts", "results"} <= found.keys():
+            errors = "\n".join(found.get("errors", [out.stderr or "no result"]))
+            program.problem = f"Lean refuses the file: {errors}"
+            continue
+        program.state = "certified"
+        program.results, program.facts = found["results"], found["facts"]
+
+
+def compare(program):
+    """Compare what Lean proved with what `ebo run` prints."""
+    graph = run(EBO, "proof", "lean", "--graph", program.path).stdout.splitlines()
+    if facts(graph) != sorted(program.facts):
+        raise Mismatch("the syntax tree in the Lean file is not the graph of the program")
+    program.counts["graphs"] += 1
+    results = program.results
     answers = {k: r["answer"] for k, r in results.items() if "answer" in r}
-    ran = run(EBO, "run", "--json", program)
+    failed = {k: r["failed"] for k, r in results.items() if "failed" in r}
+    open_ = {k for k, r in results.items() if "unknown" in r or "limit" in r}
+    program.counts["results"] += len(results)
+    program.counts["proved"] += sum(r.get("proved", False) for r in results.values())
+    program.counts["unknown"] += sum("unknown" in r for r in results.values())
+    program.counts["limit"] += sum("limit" in r for r in results.values())
+    program.counts["unproved"] += sum("proved" not in r for r in results.values()) - len(open_)
+
+    ran = run(EBO, "run", "--json", program.path)
+    report = json.loads(ran.stdout) if ran.stdout.strip() else None
+    if ran.returncode == 0 and failed:
+        raise Mismatch(f"Lean proves that the program fails, but it runs: {failed}")
+    if ran.returncode and not failed and not open_:
+        raise Mismatch(f"Lean has every result, but the program fails: {ran.stderr}")
     if ran.returncode:
-        return "compiled", (len(results), len(answers), 0)
-    report = json.loads(ran.stdout)
-    compared = 0
+        program.counts["failing"] += 1
+        # Look at each definition by itself, since one failure ends the run.
+        for name in failed.keys() | (answers.keys() if report is None else set()):
+            if name.isdigit():
+                continue
+            alone = run(EBO, "run", "--json", "--select", name, program.path)
+            if name in failed:
+                if alone.returncode == 0:
+                    raise Mismatch(f"{name}: Lean proves a failure, but Ebo gives a value")
+                program.counts["agreed failures"] += 1
+            elif alone.stdout.strip():
+                check(program, name, json.loads(alone.stdout), answers[name])
+            else:
+                raise Mismatch(f"{name}: Ebo fails, Lean gives {answers[name]}: {alone.stderr}")
+        # A result without a name can't be run alone.
+        nameless = [k for k in failed if k.isdigit()]
+        if len(nameless) == 1 and len(failed) == 1 and not open_:
+            program.counts["agreed failures"] += 1
+        elif nameless:
+            program.counts["not compared"] += len(nameless)
+        if report is None:
+            program.counts["not compared"] += sum(k.isdigit() for k in answers)
+            return
     for name, answer in answers.items():
-        found = report["observations"] if name.isdigit() else report["values"]
-        if not name.isdigit() and name not in found:
-            continue
-        expected = found[int(name)] if name.isdigit() else found[name]
-        # Ebo prints functions and names such as `Int` in forms of their own.
-        if any(f'"kind": "{k}"' in json.dumps(answer) for k in ("function", "standard")):
-            continue
-        compared += 1
-        if not same(expected, answer):
-            return "failed", f"{name}: Ebo gives {expected}, Lean {answer}"
-    return "compiled", (len(results), len(answers), compared)
+        check(program, name, report, answer)
+    whole(program, {k: a for k, a in answers.items() if not k.isdigit()})
+
+
+def check(program, name, report, answer):
+    found = report.get("observations" if name.isdigit() else "values", {})
+    if not comparable(answer) or not name.isdigit() and name not in found:
+        program.counts["not compared"] += 1
+        return
+    expected = found[int(name)] if name.isdigit() else found[name]
+    if not same(expected, answer):
+        raise Mismatch(f"{name}: Ebo gives {json.dumps(expected)}, Lean {json.dumps(answer)}")
+    program.counts["compared"] += 1
+
+
+def whole(program, answers):
+    """Compare every triple of the named graphs, since `ebo run` only counts them."""
+    names = [k for k, a in answers.items() if isinstance(a, dict) and a.get("kind") == "graph"]
+    if not names or program.expect is None:
+        return
+    more = program.path.with_name(program.path.stem + ".triples.ebo")
+    asked = "".join(f"std::rdf::triples({name}).\n" for name in names)
+    more.write_text(program.path.read_text() + "\n" + asked)
+    ran = run(EBO, "run", "--json", more)
+    if not ran.stdout.strip():
+        raise Mismatch(f"Ebo can't list the triples: {ran.stderr}")
+    found = json.loads(ran.stdout)["observations"][-len(names) :]
+    for name, triples in zip(names, found):
+        theirs = [[t["subject"], t["predicate"], t["object"]] for t in triples]
+        if not matching(answers[name]["facts"], theirs, {}):
+            raise Mismatch(f"{name}: Ebo's graph {theirs}, Lean's {answers[name]['facts']}")
+        program.counts["whole graphs"] += 1
+
+
+def judge(program):
+    """Whether a case ended as the name of its file says."""
+    c = program.counts
+    if program.expect in ("answers", "patterns"):
+        good = program.state == "certified" and not c["failing"] | c["unknown"] | c["limit"]
+    elif program.expect == "failures":
+        good = program.state == "certified" and c["agreed failures"] and not c["not compared"]
+    elif program.expect == "unsupported":
+        good = program.state == "certified" and c["unknown"]
+    elif program.expect == "rejected":
+        good = program.state == "rejected" or c["failing"]
+    else:
+        good = True
+    if not good:
+        raise Mismatch(f"expected {program.expect}, but it is {program.state} with {dict(c)}")
+
+
+# ---- All programs ----
+
+
+def cases(directory):
+    for file in sorted(CASES.glob("*.ebo")):
+        first, *parts = re.split(r"^# ---.*\n", file.read_text(), flags=re.M)
+        for i, part in enumerate(parts or [""]):
+            path = directory / f"{file.stem}_{i}.ebo"
+            path.write_text(first + part)
+            yield Program(f"{file.relative_to(ROOT)} #{i}: {part.strip()}", path, file.stem)
+
+
+def examples():
+    for path in sorted((ROOT / "examples").rglob("*.ebo")):
+        if "invalid" not in path.parts:
+            yield Program(str(path.relative_to(ROOT)), path)
+
+
+def random_programs(directory, seed, count):
+    for i, text in enumerate(generate.programs(seed, count)):
+        path = directory / f"random_{i}.ebo"
+        path.write_text(text)
+        yield Program(f"random {i} of seed {seed}:\n{text}", path, "random")
 
 
 def kept():
@@ -93,30 +328,69 @@ def kept():
     return False
 
 
+def guarded(step, program):
+    if program.problem is None:
+        try:
+            step(program)
+        except Mismatch as why:
+            program.problem = str(why)
+
+
+def summary(title, programs):
+    states = collections.Counter(p.state for p in programs)
+    total = sum((p.counts for p in programs), collections.Counter())
+    print(f"{title.capitalize()}: {len(programs)} programs")
+    print(f"  {states['rejected']} rejected by Ebo's linker or checker")
+    print(f"  {len(programs) - states['rejected']} linked and translated")
+    print(f"  {states['certified']} compiled and certified by Lean")
+    print(f"  {total['graphs']} with the syntax graph that ebo reports")
+    print(f"  {total['failing']} that `ebo run` ends with an error")
+    print(f"  {total['results']} results in Lean:")
+    print(f"    {total['proved']} proved, {total['unknown']} unsupported, "
+          f"{total['limit']} at the step limit, {total['unproved']} functions without a theorem")
+    print(f"    {total['compared']} answers equal to Ebo's, "
+          f"{total['agreed failures']} failures that Ebo shares, "
+          f"{total['not compared']} not compared")
+    if total["whole graphs"]:
+        print(f"    {total['whole graphs']} graphs equal triple by triple")
+    print(f"  {sum(p.problem is not None for p in programs)} PROBLEMS")
+
+
 def main():
-    programs = [Path(p) for p in sys.argv[1:]] or [CASES] + sorted(
-        p.relative_to(ROOT)
-        for p in (ROOT / "examples").rglob("*.ebo")
-        if "invalid" not in p.parts
-    )
-    with tempfile.TemporaryDirectory() as name, ThreadPoolExecutor(os.cpu_count()) as pool:
+    options = argparse.ArgumentParser()
+    options.add_argument("files", nargs="*", type=Path)
+    options.add_argument("--only", choices=["cases", "examples", "random"])
+    options.add_argument("--random", type=int, default=400, metavar="N")
+    options.add_argument("--seed", type=int, default=0)
+    asked = options.parse_args()
+    with tempfile.TemporaryDirectory() as name, ThreadPoolExecutor(WORKERS) as pool:
         directory = Path(name)
-        outcomes = list(pool.map(lambda p: compare(p, directory), programs))
-    failed = not kept()
-    totals = [0, 0, 0]
-    for program, (state, detail) in zip(programs, outcomes):
-        if state == "failed":
-            failed = True
-            print(f"{program}: {detail}", file=sys.stderr)
-        elif state == "unlinked":
-            print(f"{program} does not link offline")
-        else:
-            totals = [a + b for a, b in zip(totals, detail)]
-    compiled = sum(state == "compiled" for state, _ in outcomes)
-    results, answers, compared = totals
-    print(f"{compiled} programs compile in Lean, with {results} results.")
-    print(f"Lean proves {answers} of them. {compared} compared with Ebo.")
-    sys.exit(failed)
+        groups = {
+            "cases": lambda: cases(directory),
+            "examples": examples,
+            "random": lambda: random_programs(directory, asked.seed, asked.random),
+        }
+        if asked.files:
+            groups = {"files": lambda: [Program(str(f), f.resolve()) for f in asked.files]}
+        elif asked.only:
+            groups = {asked.only: groups[asked.only]}
+        groups = {title: list(find()) for title, find in groups.items()}
+        programs = list(itertools.chain(*groups.values()))
+        list(pool.map(translate, programs))
+        ready = [p for p in programs if p.lean and not p.problem]
+        small = [p for p in ready if p.expect]
+        batches = [small[i : i + 8] for i in range(0, len(small), 8)]
+        batches += [[p] for p in ready if not p.expect]
+        list(pool.map(lambda b: lean(b, directory), batches))
+        list(pool.map(lambda p: guarded(compare, p), ready))
+        for program in programs:
+            guarded(judge, program)
+        for title, group in groups.items():
+            summary(title, group)
+    wrong = [p for p in programs if p.problem]
+    for program in wrong[:10]:
+        print(f"\n{program.name}\n{program.problem[:1500]}", file=sys.stderr)
+    sys.exit(bool(wrong) or not (asked.files or kept()))
 
 
 if __name__ == "__main__":

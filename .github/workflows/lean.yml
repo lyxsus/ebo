@@ -5,7 +5,11 @@ on:
     paths: &paths
       - "lean/**"
       - "crates/ebo-modules/src/code.rs"
+      - "crates/ebo-data/src/lower.rs"
       - "crates/ebo-runtime/src/lean.rs"
+      - "crates/ebo-runtime/src/program/**"
+      - "crates/ebo-core/**"
+      - "examples/**"
       - "crates/ebo-kernel/**"
       - "crates/ebo-runtime/src/obligation.rs"
       - "crates/ebo-runtime/src/proof.rs"
@@ -46,5 +50,9 @@ jobs:
           cargo build --locked -p ebo-cli --bins
           cargo build --locked -p ebo-runtime --example kernel_cases
           python3 lean/check.py
-      - name: Compile the example programs in Lean
-        run: python3 lean/programs.py
+      - name: Compare the cases with Ebo
+        run: python3 lean/programs.py --only cases
+      - name: Compare random programs with Ebo
+        run: python3 lean/programs.py --only random --random 300 --seed ${{ github.run_number }}
+      - name: Certify the example programs
+        run: python3 lean/programs.py --only examples

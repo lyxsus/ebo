@@ -175,6 +175,9 @@ challenge evidence and authority across a fresh CLI invocation.
 
 ## Programs in Lean
 
-`ebo proof lean PROGRAM` writes any linked program as a Lean file. Lean then
-proves the results that it can compute, and you can prove properties for all
-inputs. The [Lean guide](../lean/README.md#programs) says what it covers.
+`ebo proof lean PROGRAM` writes any linked program as a Lean file, with a proof
+that the file follows from the program's syntax tree. Lean then proves the results
+that it can compute, names what it does not define, and lets you prove properties
+for all inputs. A Lean file alone does not mean that a program is verified. The
+[Lean guide](../lean/README.md#programs) says what is proved, what is only tested
+and what stays trusted.

@@ -553,7 +553,11 @@ const COMMANDS: &[Command] = &[
         "PROGRAM CERTIFICATE|- [NAME]",
         "Write a certificate's kernel steps for the Lean check",
     ),
-    cmd("proof lean", "PROGRAM", "Write any program as a Lean file"),
+    cmd(
+        "proof lean",
+        "[--graph] PROGRAM",
+        "Write any program, or the graph it is read from, for Lean",
+    ),
     cmd(
         "proof compile",
         "SOURCE",

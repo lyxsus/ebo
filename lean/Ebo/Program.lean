@@ -2,10 +2,23 @@
 What an Ebo program means. `ebo proof lean` writes a program as an `Expr` for
 each of its nodes, and this file says what every such expression evaluates to.
 
+An evaluation ends in one of four ways, and only the first two say something
+about the program:
+
+* `ok`: this is the value.
+* `failed`: Ebo reports an error here, for example for `1 / 0`.
+* `unknown`: the program needs something that this file does not define.
+* `limit`: the evaluation went deeper than allowed.
+
 Ebo has far more builtins than this file defines. A `Host` stands for all the
 others. Nothing here assumes anything about it, so a theorem that holds for
 every host holds for Ebo.
+
+Ebo also stops a program that uses too much memory, too many steps or numbers
+that are too large. Those limits are not part of this file.
 -/
+import Ebo.Match
+
 namespace Ebo
 
 inductive Op where
@@ -42,6 +55,15 @@ inductive Expr where
   | typed (e type : Expr)
   /-- Check the type of a parameter, then go on. -/
   | check (id : Nat) (type next : Expr)
+  /-- A variable such as `?x`, where a function takes the name of a column. -/
+  | variable (name : String)
+  /-- An RDF term in a graph or a pattern. -/
+  | term (t : Rdf.Term)
+  /-- `graph { … }`. It has no variables and no captured values. -/
+  | graph (facts : List Rdf.Triple)
+  /-- `pattern(…) { … }`. Each atom is a tuple of a subject, a predicate and an
+  object. `$name` is the expression that the name stands for. -/
+  | pattern (columns : List String) (atoms : List Expr)
   /-- Any other syntax, with its own words and its parts. -/
   | other (kind text : String) (parts : List Expr)
   deriving Repr, Inhabited
@@ -59,7 +81,14 @@ inductive Value where
   | record (fields : List (String × Value))
   | function (params : List Nat) (body : Expr) (env : List Frame)
   | std (iri : String)
-  /-- A value that only the host knows, such as a graph. -/
+  | variable (name : String)
+  | term (t : Rdf.Term)
+  | graph (g : Rdf.Graph)
+  /-- The default graph of a snapshot without inference, and what it covers. -/
+  | snapshot (g : Rdf.Graph) (coverage : Rdf.Coverage)
+  | pattern (p : Rdf.Plan)
+  | rows (r : Rdf.Rows)
+  /-- A value that only the host knows, such as a tensor. -/
   | foreign (id : Nat)
 
 /-- Names that become known together. -/
@@ -75,15 +104,31 @@ abbrev Env := List Frame
 
 inductive Outcome where
   | ok (v : Value)
+  /-- Ebo reports an error, whatever the undefined parts do. -/
+  | failed (why : String)
+  /-- The program needs something that this file does not define. -/
+  | unknown (what : String)
   /-- The step limit was too low. -/
   | limit
-  | error (why : String)
   deriving Inhabited
 
 def Outcome.bind : Outcome → (Value → Outcome) → Outcome
   | .ok v, f => f v
+  | .failed why, _ => .failed why
+  | .unknown what, _ => .unknown what
   | .limit, _ => .limit
-  | .error why, _ => .error why
+
+/-- Whether the outcome is about the program and not about this file. -/
+def Outcome.settled : Outcome → Bool
+  | .ok _ | .failed _ => true
+  | _ => false
+
+/-- What this file says about one operation. -/
+inductive Reply where
+  | value (v : Value)
+  | fails (why : String)
+  /-- Nothing. Ask the host. -/
+  | ask
 
 /-- Everything that Ebo does and this file does not define. -/
 structure Host where
@@ -94,14 +139,21 @@ structure Host where
 
 /-- The host that knows nothing. It names what a program needed. -/
 def Host.unknown : Host where
-  call f _ := .error f
-  eval _ e := .error <| match e with
+  call f _ := .unknown f
+  eval _ e := .unknown <| match e with
+    | .call (.std iri) _ => iri
     | .other "Call" _ (.std iri :: _) => iri
     | .other kind text _ => s!"{kind} {text}"
     | .std iri => iri
     | .name id => s!"name {id}"
     | .typed .. | .check .. => "type check"
+    | .graph _ => "blank nodes made inside a function"
     | _ => "expression"
+
+def Reply.outcome (h : Host) (what : String) (args : List Value) : Reply → Outcome
+  | .value v => .ok v
+  | .fails why => .failed why
+  | .ask => h.call what args
 
 inductive Found where
   | value (v : Value)
@@ -138,55 +190,115 @@ def Value.number : Value → Option (Int × Int)
   | .frac n d => some (n, d)
   | _ => none
 
-def order (op : Op) (a b : Int) : Option Bool := match op with
-  | .eq => some (decide (a = b))
-  | .ne => some (decide (a ≠ b))
-  | .lt => some (decide (a < b))
-  | .le => some (decide (a ≤ b))
-  | .gt => some (decide (a > b))
-  | .ge => some (decide (a ≥ b))
-  | _ => none
+/-- Numbers, texts, Booleans and IRIs. No operation gives them a second meaning. -/
+def Value.simple : Value → Bool
+  | .int _ | .frac .. | .str _ | .bool _ | .iri _ => true
+  | _ => false
+
+/-- The simple values and those made of parts. -/
+def Value.inert : Value → Bool
+  | .list _ | .tuple _ | .record _ => true
+  | v => v.simple
+
+def order (op : Op) (a b : Int) : Reply := match op with
+  | .eq => .value (.bool (decide (a = b)))
+  | .ne => .value (.bool (decide (a ≠ b)))
+  | .lt => .value (.bool (decide (a < b)))
+  | .le => .value (.bool (decide (a ≤ b)))
+  | .gt => .value (.bool (decide (a > b)))
+  | .ge => .value (.bool (decide (a ≥ b)))
+  | _ => .ask
+
+def zero : Reply := .fails "division by zero"
 
 /-- Operators on whole numbers. -/
-def integers (op : Op) (a b : Int) : Option Value := match op with
-  | .add => some (.int (a + b))
-  | .sub => some (.int (a - b))
-  | .mul => some (.int (a * b))
-  | .div => bif decide (b = 0) then none else some (quotient a b)
-  | op => (order op a b).map .bool
+def integers (op : Op) (a b : Int) : Reply := match op with
+  | .add => .value (.int (a + b))
+  | .sub => .value (.int (a - b))
+  | .mul => .value (.int (a * b))
+  | .div => bif decide (b = 0) then zero else .value (quotient a b)
+  | op => order op a b
 
 /-- Operators on fractions. -/
-def fractions (op : Op) : Int × Int → Int × Int → Option Value
+def fractions (op : Op) : Int × Int → Int × Int → Reply
   | (a, b), (c, d) => match op with
-    | .add => some (quotient (a * d + c * b) (b * d))
-    | .sub => some (quotient (a * d - c * b) (b * d))
-    | .mul => some (quotient (a * c) (b * d))
-    | .div => bif decide (c = 0) then none else some (quotient (a * d) (b * c))
-    | op => (order op (a * d) (c * b)).map .bool
+    | .add => .value (quotient (a * d + c * b) (b * d))
+    | .sub => .value (quotient (a * d - c * b) (b * d))
+    | .mul => .value (quotient (a * c) (b * d))
+    | .div => bif decide (c = 0) then zero else .value (quotient (a * d) (b * c))
+    | op => order op (a * d) (c * b)
 
-def same (op : Op) (equal : Bool) : Option Value := match op with
-  | .eq => some (.bool equal)
-  | .ne => some (.bool !equal)
-  | _ => none
+/-- `==` and `!=` once the answer is known. Nothing else applies to values
+that are not numbers. -/
+def same (op : Op) (equal : Bool) : Reply := match op with
+  | .eq => .value (.bool equal)
+  | .ne => .value (.bool !equal)
+  | _ => .fails "expected numbers"
 
-/-- An operator on values, if this file defines it for them. -/
-def binary (op : Op) : Value → Value → Option Value
+/-- Whether two lists are equal in every place, where `eq` may not know. One
+place that differs is enough. -/
+def pairwise {α : Type} (eq : α → α → Option Bool) : List α → List α → Option Bool
+  | [], [] => some true
+  | a :: as, b :: bs => match eq a b, pairwise eq as bs with
+    | some false, _ | _, some false => some false
+    | some true, some true => some true
+    | _, _ => none
+  | _, _ => some false
+
+/-- Whether two parts of a list, tuple or record are equal. A whole number and a
+fraction are always different here, because a fraction is in lowest terms. Values
+that are not inert are left open, and so is everything below `depth` levels. -/
+def alike : (depth : Nat) → Value → Value → Option Bool
+  | 0, _, _ => none
+  | d + 1, a, b => match a, b with
+    | .int a, .int b => some (decide (a = b))
+    | .frac a b, .frac c d => some (decide (a = c) && b == d)
+    | .str a, .str b | .iri a, .iri b => some (a == b)
+    | .bool a, .bool b => some (a == b)
+    | .list as, .list bs | .tuple as, .tuple bs => pairwise (alike d) as bs
+    | .record as, .record bs =>
+      bif as.length == bs.length then
+        pairwise (fun a b => match a, b with
+          | some a, some b => alike d a b
+          | _, _ => some false) (as.map (some ·.2)) (as.map fun (k, _) => field bs k)
+      else some false
+    | a, b => bif a.inert && b.inert then some false else none
+
+def namesDiffer (a b : List String) : Bool := !(a.length == b.length && a.all (· ∈ b))
+
+def union (a b : Rdf.Plan) : Reply :=
+  bif namesDiffer a.columns b.columns then .fails "union needs the same columns"
+  else .value (.pattern (.union a b))
+
+/-- An operator on values other than `&`, `|` and `implies`. -/
+def binary (op : Op) : Value → Value → Reply
   | .int a, .int b => integers op a b
   | .str a, .str b => same op (a == b)
   | .bool a, .bool b => same op (a == b)
   | .iri a, .iri b => same op (a == b)
+  | .graph g, .graph h => match op with
+    | .sub => .value (.graph (g.minus h))
+    | .eq => .value (.bool (g.same h))
+    | .ne => .value (.bool !g.same h)
+    | _ => .ask
+  | .pattern p, .pattern q => match op with
+    | .sub => .value (.pattern (.minus p q))
+    | _ => .ask
+  | .rows a, .rows b => match op with
+    | .sub => .value (.rows (a.minus b))
+    | _ => .ask
   | a, b => match a.number, b.number with
     | some a, some b => fractions op a b
-    | _, _ => none
+    | _, _ => match op with
+      | .eq | .ne => match alike 64 a b with
+        | some equal => same op equal
+        | none => .ask
+      | _ => bif a.inert && b.inert then .fails "expected numbers" else .ask
 
 def Op.name : Op → String
   | .add => "+" | .sub => "-" | .mul => "*" | .div => "/"
   | .eq => "==" | .ne => "!=" | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">="
   | .and => "&" | .or => "|" | .implies => "implies"
-
-def known (h : Host) (what : String) (args : List Value) : Option Value → Outcome
-  | some v => .ok v
-  | none => h.call what args
 
 /-- The left side of `&`, `|` or `implies` when it decides the answer alone. -/
 def decided : Op → Value → Option Bool
@@ -200,16 +312,144 @@ def Op.logical : Op → Bool
   | _ => false
 
 /-- The answer of `&`, `|` or `implies` once the left side decided nothing. -/
-def second : Value → Value → Option Value
-  | .bool _, .bool b => some (.bool b)
-  | _, _ => none
+def second (op : Op) : Value → Value → Reply
+  | .bool _, .bool b => .value (.bool b)
+  | .pattern p, .pattern q => match op with
+    | .and => .value (.pattern (.join p q))
+    | .or => union p q
+    | _ => .ask
+  | .rows a, .rows b => match op with
+    | .and => .value (.rows (a.join b))
+    | .or => bif namesDiffer a.columns b.columns then .fails "union needs the same columns"
+      else .value (.rows (a.union b))
+    | _ => .ask
+  | .graph g, .graph h => match op with
+    | .or => .value (.graph (g.union h))
+    | _ => .ask
+  | .bool _, b | b, _ => bif b.inert then .fails "expected a Boolean" else .ask
 
-/-- Whether a value has a type, for the types that this file defines. -/
-def hasType : Expr → Value → Bool
-  | .std "urn:ebo:std:types#Int", .int _ => true
-  | .std "urn:ebo:std:types#Bool", .bool _ => true
-  | .std "urn:ebo:std:types#String", .str _ => true
-  | _, _ => false
+/-- An error, but only if `sure`. -/
+def Reply.need (what : String) (sure : Bool) : Reply :=
+  bif sure then .fails s!"expected {what}" else .ask
+
+def negated : Value → Reply
+  | .int n => .value (.int (-n))
+  | .frac n d => .value (.frac (-n) d)
+  | v => .need "a number" v.inert
+
+def member (name : String) : Value → Reply
+  | .record fields => match field fields name with
+    | some v => .value v
+    | none => .fails s!"no field {name}"
+  | v => .need "a record" v.inert
+
+def at_ : Value → Value → Reply
+  | .list items, .int (.ofNat i) | .tuple items, .int (.ofNat i) => match items[i]? with
+    | some v => .value v
+    | none => .fails "out of bounds"
+  | .list _, k | .tuple _, k => .need "a whole number" k.inert
+  | v, k => .need "a list" ((match v with | .iri _ => false | v => v.simple) && k.inert)
+
+/-- The types that this file defines. -/
+def typeOf : Expr → Option (Value → Bool)
+  | .std "urn:ebo:std:types#Int" => some fun | .int _ => true | _ => false
+  | .std "urn:ebo:std:types#Bool" => some fun | .bool _ => true | _ => false
+  | .std "urn:ebo:std:types#String" => some fun | .str _ => true | _ => false
+  | _ => none
+
+/-- Whether a value has a type. Nothing means that this file cannot tell. -/
+def hasType (type : Expr) (v : Value) : Option Bool :=
+  match typeOf type with
+  | some test => bif v.inert then some (test v) else none
+  | none => none
+
+/-! ### Graphs and patterns -/
+
+/-- The RDF term that a captured value stands for. -/
+def Value.asTerm : Value → Option Rdf.Term
+  | .iri s => some (.iri s)
+  | .term t => some t
+  | .int n => some (.literal (.typed (toString n) (Rdf.xsd "integer")))
+  | .str s => some (.literal (.typed s (Rdf.xsd "string")))
+  | .bool b => some (.literal (.typed (toString b) (Rdf.xsd "boolean")))
+  | _ => none
+
+def mentioned : List Value → List String
+  | [] => []
+  | .tuple [s, _, o] :: rest =>
+    let own := [s, o].filterMap fun | .variable x => some x | _ => none
+    own ++ mentioned rest
+  | _ :: rest => mentioned rest
+
+def port (names : List String) (v : Value) : Option Rdf.Port := match v with
+  | .variable x => some (.var (names.idxOf x))
+  | v => v.asTerm.map .const
+
+def atom (names : List String) : Value → Reply ⊕ Rdf.Atom
+  | .tuple [s, p, o] => match port names s, p, port names o with
+    | some s, .iri p, some o => .inr ⟨s, p, o⟩
+    | _, _, _ => .inl <| bif [s, p, o].all fun v => v.inert || v.asTerm.isSome
+        || (match v with | .variable _ => true | _ => false)
+      then .fails "a pattern needs RDF terms" else .ask
+  | _ => .inl .ask
+
+def atoms (names : List String) : List Value → Reply ⊕ List Rdf.Atom
+  | [] => .inr []
+  | v :: rest => match atom names v with
+    | .inl r => .inl r
+    | .inr a => match atoms names rest with
+      | .inl r => .inl r
+      | .inr as => .inr (a :: as)
+
+/-- Give each variable a number. A column needs a variable of the body. -/
+def lowered (columns : List String) (body : List Value) : Reply :=
+  let names := (mentioned body).eraseDups
+  match atoms names body with
+  | .inl r => r
+  | .inr as => bif columns.all (· ∈ names) then
+      .value (.pattern (.body ⟨columns, columns.map names.idxOf, names.length, as⟩))
+    else .fails "unbound output"
+
+/-- The columns that arguments such as `?x, ?y` name, if all are visible and none
+comes twice. -/
+def columns (visible : List String) (args : List Value) : Reply ⊕ List String :=
+  match args.mapM fun | .variable x => some x | _ => none with
+  | none => .inl .ask
+  | some names => bif names.eraseDups.length == names.length && names.all (· ∈ visible)
+    then .inr names else .inl (.fails "no such column, or a column twice")
+
+def covered : List Value → Option (List String)
+  | [] => some []
+  | .iri p :: rest => (covered rest).map (p :: ·)
+  | _ => none
+
+/-- The standard functions of graphs, patterns and rows. The name lists the
+named arguments, which follow the others. -/
+def relational (iri : String) (args : List Value) : Reply :=
+  match iri, args with
+  | "urn:ebo:std:rdf#snapshot", [.graph g] => .value (.snapshot g (.only []))
+  | "urn:ebo:std:rdf#snapshot(complete)", [.graph g, .bool b] =>
+    .value (.snapshot g (bif b then .all else .only []))
+  | "urn:ebo:std:rdf#snapshot(complete)", [.graph g, .list ps] => match covered ps with
+    | some ps => .value (.snapshot g (.only ps))
+    | none => .ask
+  | "urn:ebo:std:rdf#match", [.graph g, .pattern p] =>
+    bif p.settled (.only []) then .value (.rows (p.rows g)) else .ask
+  | "urn:ebo:std:rdf#match", [.snapshot g c, .pattern p] =>
+    bif p.settled c then .value (.rows (p.rows g)) else .ask
+  | "urn:ebo:std:rdf#project", .pattern p :: names => match columns p.columns names with
+    | .inr names => .value (.pattern (.project names p))
+    | .inl r => r
+  | "urn:ebo:std:rdf#project", .rows r :: names => match columns r.columns names with
+    | .inr names => .value (.rows (r.project names))
+    | .inl r => r
+  | "urn:ebo:std:rdf#atLeast(by,distinct)", [.pattern p, .int n, by_, .variable d] =>
+    let by_ := match by_ with | .list names => names | v => [v]
+    match columns p.columns by_, columns p.columns [.variable d] with
+    | .inr by_, .inr _ => bif decide (n ≤ 0) then .fails "expected a positive threshold"
+      else .value (.pattern (.atLeast n.toNat by_ d p))
+    | .inl r, _ | _, .inl r => r
+  | _, _ => .ask
 
 /-- Evaluate a list of things from left to right. -/
 def all {α : Type} (f : α → Outcome) : List α → (List Value → Outcome) → Outcome
@@ -228,24 +468,52 @@ def repeated (f : Value → Value → Outcome) (steps : Nat) : Nat → Value →
   | 0, v => .ok v
   | left + 1, v => (f v (.int (steps - (left + 1) : Nat))).bind (repeated f steps left)
 
+/-- The standard functions that this file defines. Ebo evaluates all of their
+arguments. For any other function it does not say whether that happens. -/
+def defined : List String :=
+  ["urn:ebo:std:collections#count", "urn:ebo:std:collections#map",
+    "urn:ebo:std:collections#iterate", "urn:ebo:std:rdf#snapshot",
+    "urn:ebo:std:rdf#snapshot(complete)", "urn:ebo:std:rdf#match", "urn:ebo:std:rdf#project",
+    "urn:ebo:std:rdf#atLeast(by,distinct)"]
+
 /-- Standard functions. `f` calls a function value. -/
 def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     (args : List Value) : Outcome :=
   match iri, args with
-  | "urn:ebo:std:collections#count", [.list items] => .ok (.int items.length)
-  | "urn:ebo:std:collections#map", [g, .list items] =>
-    all (fun v => f g [v]) items fun vs => .ok (.list vs)
-  | "urn:ebo:std:collections#iterate", [v, .int (.ofNat steps), g] =>
-    repeated (fun v i => f g [v, i]) steps steps v
-  | iri, args => h.call iri args
+  | "urn:ebo:std:collections#count", [v] => Reply.outcome h iri args <| match v with
+    | .list items => .value (.int items.length)
+    | .rows r => .value (.int r.keys.length)
+    | .graph g => .value (.int g.length)
+    | v => .need "a list" v.inert
+  | "urn:ebo:std:collections#map", [g, v] => match v with
+    | .list items => all (fun v => f g [v]) items fun vs => .ok (.list vs)
+    | v => Reply.outcome h iri args (.need "a list" v.simple)
+  | "urn:ebo:std:collections#iterate", [v, n, g] => match n, g with
+    | .int (.ofNat steps), .function [_, _] _ _ => repeated (fun v i => f g [v, i]) steps steps v
+    | .int _, .function .. => .failed "iterate needs a count and a function of two arguments"
+    | n, g => Reply.outcome h iri args (.need "a count and a function" (n.inert && g.inert))
+  | iri, args => Reply.outcome h iri args (relational iri args)
 
 /-- Call a value. `ev` evaluates with one step less. -/
 def apply (h : Host) (ev : Env → Expr → Outcome) (f : Value) (args : List Value) : Outcome :=
   match f with
   | .function params body env =>
     bif params.length == args.length then ev (.values (params.zip args) :: env) body
-    else h.call "call" (f :: args)
-  | f => h.call "call" (f :: args)
+    else .failed "wrong number of arguments"
+  | f => Reply.outcome h "call" (f :: args) (.need "a function"
+    (match f with | .list _ => true | f => f.simple))
+
+/-- Whether an environment is that of a file or of blocks in it, and not of a
+call. Such code runs once. -/
+def Env.once : Env → Bool
+  | [] => true
+  | .defs _ :: rest => once rest
+  | .values _ :: _ => false
+
+def Rdf.Term.closed : Rdf.Term → Bool
+  | .blank _ => false
+  | .quoted s _ o => s.closed && o.closed
+  | _ => true
 
 def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) : Outcome :=
   match e with
@@ -258,31 +526,27 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
     | some (.value v) => .ok v
     | some (.code e env) => ev env e
     | none => h.eval env (.name id)
-  | .member e name => (ev env e).bind fun
-    | .record fields => known h s!"::{name}" [.record fields] (field fields name)
-    | v => h.call s!"::{name}" [v]
-  | .call f args => (ev env f).bind fun f => all (ev env) args fun args => match f with
-    | .std iri => standard h (apply h ev) iri args
-    | f => apply h ev f args
-  | .index e key => (ev env e).bind fun v => (ev env key).bind fun k => match v, k with
-    | .list items, .int (.ofNat i) => known h "index" [v, k] items[i]?
-    | v, k => h.call "index" [v, k]
+  | .member e name => (ev env e).bind fun v => (member name v).outcome h s!"::{name}" [v]
+  | .call f args => (ev env f).bind fun f => match f with
+    | .std iri =>
+      bif defined.contains iri then all (ev env) args (standard h (apply h ev) iri)
+      else h.eval env (.call (.std iri) args)
+    | f => all (ev env) args (apply h ev f)
+  | .index e key => (ev env e).bind fun v => (ev env key).bind fun k =>
+    (at_ v k).outcome h "index" [v, k]
   | .not e => (ev env e).bind fun
     | .bool b => .ok (.bool !b)
-    | v => h.call "!" [v]
-  | .neg e => (ev env e).bind fun
-    | .int n => .ok (.int (-n))
-    | .frac n d => .ok (.frac (-n) d)
-    | v => h.call "-" [v]
+    | v => (Reply.need "a Boolean" v.inert).outcome h "!" [v]
+  | .neg e => (ev env e).bind fun v => (negated v).outcome h "-" [v]
   | .bin op a b => (ev env a).bind fun a =>
     bif op.logical then match decided op a with
       | some b => .ok (.bool b)
-      | none => (ev env b).bind fun b => known h op.name [a, b] (second a b)
-    else (ev env b).bind fun b => known h op.name [a, b] (binary op a b)
+      | none => (ev env b).bind fun b => (second op a b).outcome h op.name [a, b]
+    else (ev env b).bind fun b => (binary op a b).outcome h op.name [a, b]
   | .ite c a b => (ev env c).bind fun
     | .bool true => ev env a
     | .bool false => ev env b
-    | v => h.call "if" [v]
+    | v => (Reply.need "a Boolean" v.inert).outcome h "if" [v]
   | .lam params body => .ok (.function params body env)
   | .block defs body => ev (.defs defs :: env) body
   | .list items => all (ev env) items fun vs => .ok (.list vs)
@@ -291,12 +555,27 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
     .ok (.record ((fields.map (·.1)).zip vs))
   | .each id items body => (ev env items).bind fun
     | .list items => joined h (fun v => ev (.values [(id, v)] :: env) body) items []
-    | v => h.call "for" [v]
-  | .typed e type => (ev env e).bind fun v =>
-    bif hasType type v then .ok v else h.eval env (.typed e type)
+    | v => (Reply.need "a list" (match v with | .tuple _ => true | v => v.simple)).outcome h
+      "for" [v]
+  | .typed e type => (ev env e).bind fun v => match hasType type v with
+    | some true => .ok v
+    | some false => .failed "wrong type"
+    | none => h.eval env (.typed e type)
   | .check id type next => match find env id with
-    | some (.value v) => bif hasType type v then ev env next else h.eval env (.check id type next)
+    | some (.value v) => match hasType type v with
+      | some true => ev env next
+      | some false => .failed "wrong type"
+      | none => h.eval env (.check id type next)
     | _ => h.eval env (.check id type next)
+  | .variable name => .ok (.variable name)
+  | .term t => .ok (.term t)
+  | .graph facts =>
+    -- Each run of a graph literal makes new blank nodes.
+    bif Env.once env || facts.all fun t => t.s.closed && t.o.closed then
+      .ok (.graph (Rdf.Graph.distinct facts))
+    else h.eval env (.graph facts)
+  | .pattern columns body => all (ev env) body fun vs =>
+    (lowered columns vs).outcome h "pattern" vs
   | .other kind text parts => h.eval env (.other kind text parts)
 
 /-- What an expression evaluates to. The number bounds how deep it may go,
@@ -320,7 +599,7 @@ def Program.env (p : Program) : Env := [.defs p.defs]
 def Program.answer (p : Program) (h : Host) (limit i : Nat) : Outcome :=
   match p.results[i]? with
   | some (_, e) => eval h limit p.env e
-  | none => .error "no such result"
+  | none => .failed "no such result"
 
 /-- Call a definition, given by its number, on values. -/
 def Program.call (p : Program) (h : Host) (limit id : Nat) (args : List Value) : Outcome :=
@@ -328,22 +607,23 @@ def Program.call (p : Program) (h : Host) (limit id : Nat) (args : List Value) :
 
 /-! ## An answer without the host is the answer -/
 
-/-- `b` is at least as informed as `a`. -/
-def Outcome.le (a b : Outcome) : Prop := ∀ v, a = .ok v → b = .ok v
+/-- `b` says what `a` says, if `a` says something about the program. -/
+def Outcome.le (a b : Outcome) : Prop := a.settled = true → b = a
 
-theorem Outcome.le.refl (a : Outcome) : a.le a := fun _ h => h
+theorem Outcome.le.refl (a : Outcome) : a.le a := fun _ => rfl
 
-theorem le_limit (b : Outcome) : Outcome.limit.le b := fun _ h => nomatch h
+theorem le_limit (b : Outcome) : Outcome.limit.le b := fun h => nomatch h
 
-theorem le_error (why : String) (b : Outcome) : (Outcome.error why).le b := fun _ h => nomatch h
+theorem le_unknown (what : String) (b : Outcome) : (Outcome.unknown what).le b :=
+  fun h => nomatch h
 
 theorem le_bind {a b : Outcome} {f g : Value → Outcome} (h : a.le b)
     (k : ∀ v, (f v).le (g v)) : (a.bind f).le (b.bind g) := by
-  intro v e
   cases a with
-  | ok w => rw [h w rfl]; exact k w v e
-  | limit => exact nomatch e
-  | error => exact nomatch e
+  | ok w => rw [h rfl]; exact k w
+  | failed w => rw [h rfl]; exact .refl _
+  | unknown => exact le_unknown _ _
+  | limit => exact le_limit _
 
 theorem le_all {α : Type} {f g : α → Outcome} (h : ∀ a, (f a).le (g a)) :
     ∀ (items : List α) {k l : List Value → Outcome}, (∀ vs, (k vs).le (l vs)) →
@@ -351,11 +631,11 @@ theorem le_all {α : Type} {f g : α → Outcome} (h : ∀ a, (f a).le (g a)) :
   | [], _, _, kl => kl []
   | a :: rest, _, _, kl => le_bind (h a) fun _ => le_all h rest fun _ => kl _
 
-theorem le_known (h : Host) (what : String) (args : List Value) (v : Option Value) :
-    (known .unknown what args v).le (known h what args v) := by
-  cases v with
-  | some v => exact .refl _
-  | none => exact le_error _ _
+theorem le_reply (h : Host) (what : String) (args : List Value) (r : Reply) :
+    (r.outcome .unknown what args).le (r.outcome h what args) := by
+  cases r with
+  | value | fails => exact .refl _
+  | ask => exact le_unknown _ _
 
 theorem le_joined (h : Host) {f g : Value → Outcome} (fg : ∀ v, (f v).le (g v)) :
     ∀ items done, (joined .unknown f items done).le (joined h g items done)
@@ -363,7 +643,7 @@ theorem le_joined (h : Host) {f g : Value → Outcome} (fg : ∀ v, (f v).le (g 
   | a :: rest, done => le_bind (fg a) fun v => by
     cases v
     case list => exact le_joined h fg rest _
-    all_goals exact le_error _ _
+    all_goals exact le_unknown _ _
 
 theorem le_repeated {f g : Value → Value → Outcome} (fg : ∀ v i, (f v i).le (g v i))
     (steps : Nat) : ∀ left v, (repeated f steps left v).le (repeated g steps left v)
@@ -375,10 +655,15 @@ theorem le_standard (h : Host) {f g : Value → List Value → Outcome}
     (standard .unknown f iri args).le (standard h g iri args) := by
   unfold standard
   split
-  · exact .refl _
-  · exact le_all (fun _ => fg _ _) _ fun _ => .refl _
-  · exact le_repeated (fun _ _ => fg _ _) _ _ _
-  · exact le_error _ _
+  · exact le_reply _ _ _ _
+  · split
+    · exact le_all (fun _ => fg _ _) _ fun _ => .refl _
+    · exact le_reply _ _ _ _
+  · split
+    · exact le_repeated (fun _ _ => fg _ _) _ _ _
+    · exact .refl _
+    · exact le_reply _ _ _ _
+  · exact le_reply _ _ _ _
 
 theorem le_apply (h : Host) {ev ev' : Env → Expr → Outcome}
     (le : ∀ env e, (ev env e).le (ev' env e)) (f : Value) (args : List Value) :
@@ -387,9 +672,11 @@ theorem le_apply (h : Host) {ev ev' : Env → Expr → Outcome}
   case function params body env =>
     simp only [apply]
     cases params.length == args.length
-    · exact le_error _ _
+    · exact .refl _
     · exact le _ _
-  all_goals exact le_error _ _
+  all_goals
+    simp only [apply]
+    exact le_reply _ _ _ _
 
 theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
     (le : ∀ env e, (ev env e).le (ev' env e)) (env : Env) (e : Expr) :
@@ -397,64 +684,65 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
   cases e <;> simp only [evalWith]
   case name id =>
     cases find env id with
-    | none => exact le_error _ _
+    | none => exact le_unknown _ _
     | some f => cases f with
       | value => exact .refl _
       | code => exact le _ _
-  case member =>
-    refine le_bind (le _ _) fun v => ?_
-    cases v
-    case record => exact le_known _ _ _ _
-    all_goals exact le_error _ _
+  case member | neg => exact le_bind (le _ _) fun _ => le_reply _ _ _ _
   case call =>
-    refine le_bind (le _ _) fun f => le_all (le _) _ fun args => ?_
-    cases f
-    case std => exact le_standard h (le_apply h le) _ _
-    all_goals exact le_apply h le _ _
-  case index =>
-    refine le_bind (le _ _) fun v => le_bind (le _ _) fun k => ?_
+    refine le_bind (le _ _) fun f => ?_
     split
-    · exact le_known _ _ _ _
-    · exact le_error _ _
-  case not | neg =>
+    · cases defined.contains _
+      · exact le_unknown _ _
+      · exact le_all (le _) _ fun _ => le_standard h (le_apply h le) _ _
+    · exact le_all (le _) _ fun _ => le_apply h le _ _
+  case index => exact le_bind (le _ _) fun _ => le_bind (le _ _) fun _ => le_reply _ _ _ _
+  case not =>
     refine le_bind (le _ _) fun v => ?_
-    cases v
-    case int | bool | frac => first | exact .refl _ | exact le_error _ _
-    all_goals exact le_error _ _
+    split
+    · exact .refl _
+    · exact le_reply _ _ _ _
   case bin op a b =>
     refine le_bind (le _ _) fun a => ?_
     cases op.logical
-    · exact le_bind (le _ _) fun _ => le_known _ _ _ _
+    · exact le_bind (le _ _) fun _ => le_reply _ _ _ _
     · simp only [cond_true]
       cases decided op a with
       | some => exact .refl _
-      | none => exact le_bind (le _ _) fun _ => le_known _ _ _ _
+      | none => exact le_bind (le _ _) fun _ => le_reply _ _ _ _
   case ite =>
     refine le_bind (le _ _) fun v => ?_
     split
     · exact le _ _
     · exact le _ _
-    · exact le_error _ _
+    · exact le_reply _ _ _ _
   case block => exact le _ _
   case list | tuple => exact le_all (le _) _ fun _ => .refl _
   case record => exact le_all (fun _ => le _ _) _ fun _ => .refl _
   case each =>
     refine le_bind (le _ _) fun v => ?_
-    cases v
-    case list => exact le_joined h (fun _ => le _ _) _ _
-    all_goals exact le_error _ _
+    split
+    · exact le_joined h (fun _ => le _ _) _ _
+    · exact le_reply _ _ _ _
   case typed e type =>
     refine le_bind (le _ _) fun v => ?_
-    cases hasType type v
-    · exact le_error _ _
+    split
     · exact .refl _
+    · exact .refl _
+    · exact le_unknown _ _
   case check id type next =>
     split
-    · cases hasType type _
-      · exact le_error _ _
+    · split
       · exact le _ _
-    · exact le_error _ _
-  case other => exact le_error _ _
+      · exact .refl _
+      · exact le_unknown _ _
+    · exact le_unknown _ _
+  case graph facts =>
+    cases (Env.once env || facts.all fun t => t.s.closed && t.o.closed)
+    · exact le_unknown _ _
+    · exact .refl _
+  case pattern => exact le_all (le _) _ fun _ => le_reply _ _ _ _
+  case other => exact le_unknown _ _
   all_goals exact .refl _
 
 theorem le_eval (h : Host) : ∀ (n m : Nat) (_ : n ≤ m) (env : Env) (e : Expr),
@@ -463,15 +751,16 @@ theorem le_eval (h : Host) : ∀ (n m : Nat) (_ : n ≤ m) (env : Env) (e : Expr
   | n + 1, m + 1, nm, env, e =>
     le_evalWith h (le_eval h n m (Nat.le_of_succ_le_succ nm)) env e
 
-/-- An answer found without help is the answer whatever the host does, and a
+/-- A value or an error found without help is what every host gives, and a
 higher step limit does not change it. -/
-theorem Program.answer_final {p : Program} {n i : Nat} {v : Value}
-    (found : p.answer .unknown n i = .ok v) :
-    ∀ (h : Host) (m : Nat), n ≤ m → p.answer h m i = .ok v := by
+theorem Program.answer_final {p : Program} {n i : Nat} {o : Outcome}
+    (found : p.answer .unknown n i = o) (settled : o.settled = true) :
+    ∀ (h : Host) (m : Nat), n ≤ m → p.answer h m i = o := by
   intro h m nm
-  unfold Program.answer at found ⊢
-  split at found
-  · exact le_eval h n m nm _ _ v found
-  · exact nomatch found
+  subst found
+  unfold Program.answer at settled ⊢
+  cases e : p.results[i]? with
+  | none => rfl
+  | some r => rw [e] at settled; exact le_eval h n m nm _ _ settled
 
 end Ebo

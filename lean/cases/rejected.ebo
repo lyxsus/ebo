@@ -1,0 +1,20 @@
+# Programs that Ebo refuses before it runs them. They get no Lean file.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:x:>.
+g = graph { a p b. }.
+# --- An output twice.
+match(g, pattern(?x, ?x) { ?x p ?x. }).
+# --- A snapshot of a snapshot.
+snapshot(snapshot(g, complete: true), complete: true).
+# --- A name that nothing declares.
+missing(1).
+# --- A name twice in one scope.
+x = 1.
+x = 2.
+# --- A label before a positional argument.
+less(a, b) = a - b.
+less(b: 1, 5).
+# --- A label that the function lacks.
+less(a, b) = a - b.
+less(c: 1, a: 5).

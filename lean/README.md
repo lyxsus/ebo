@@ -10,29 +10,74 @@ so that you can prove things about it. The other proves that two of
 cargo build --locked -p ebo-cli --bin ebo
 cd lean
 lake build
-../target/debug/ebo proof lean cases.ebo > Cases.lean
-lake env lean Cases.lean
+../target/debug/ebo proof lean ../examples/scopes/board.ebo > Board.lean
+lake env lean Board.lean
 ```
 
-The output holds the program as data, one Lean term for each node of its
-graph. The compiler checks it and prints the results. For each result that
-Lean can compute, `#answers` adds a theorem with its value.
+**Any program that links has a Lean file. That does not make it verified.** The
+file holds the program as data, and Lean proves only what it can compute from the
+definitions here. Lean sorts every result into one of these:
 
-**Any program that links has a Lean file.** [Program.lean](Ebo/Program.lean)
-says what the file means. It defines
+| Result | Meaning |
+| --- | --- |
+| `answer`, `proved` | A theorem says that this is the value |
+| `failed`, `proved` | A theorem says that Ebo must end with an error |
+| `answer` | A function, which has no theorem |
+| `unknown` | It needs something that is not defined here. The first such thing is named |
+| `limit` | It did not end within 1,000 nested steps |
 
-- whole numbers, fractions, text, Booleans and the operators on them;
-- functions, recursion, blocks, `if`, lists, tuples, records and loops;
-- `count`, `map` and `iterate`, and the types `Int`, `Bool` and `String`.
+In the 171 example programs, 149 of 1,183 results are proved and 1,032 are
+unknown. Most of those need tensors, rules, files or decimal numbers.
 
-Everything else, such as a query, a tensor or a decimal number, is left to a
-`Host`, which stands for the rest of Ebo. A program that uses it still
-compiles. `#answers` lists what is `unknown`, and says for each result without
-an answer what it `needs` first. To cover more, define it in `Program.lean`.
+### What is defined
 
-`Program.answer_final` is proved for all programs. An answer found without the
-host holds for every host and every higher step limit. So the theorems from
-`#answers` assume nothing about the missing parts.
+[Program.lean](Ebo/Program.lean) defines whole numbers, fractions, text,
+Booleans and the operators on them; functions, recursion, blocks, `if`, lists,
+tuples, records and loops; `count`, `map` and `iterate`; and the types `Int`,
+`Bool` and `String`. It also says when each of these ends with an error.
+
+[Rdf.lean](Ebo/Rdf.lean) defines RDF as Ebo has it:
+
+- Two literals are equal if their spelling, datatype and language are equal. So
+  `1` and `01` differ. Ebo lowers language tags before it compares them.
+- A graph is a set of triples. `==` on graphs is equality of these sets and not
+  isomorphism.
+- A blank node belongs to the graph literal that contains it, so equal labels in
+  two graphs are two nodes. `Graph.Isomorphic` is equality up to a renaming, and
+  is proved to be an equivalence.
+- A dataset is a default graph with named graphs. Its laws are proved, but no
+  program uses it yet, because named graphs in a query are `unknown`.
+
+[Match.lean](Ebo/Match.lean) defines queries as Ebo runs them, which is not how
+SPARQL does:
+
+- A pattern gives one witness for each assignment of all its variables. `keys` are
+  its outputs without repetition, and `witness_count` counts the assignments.
+- `&` multiplies witnesses, `|` adds them, `project` sums them, and `atLeast`
+  counts a group once.
+- `-` needs a snapshot in which the predicates on its right are closed. Without
+  one, the result is `unknown`.
+- An output that no fact binds, a wrong column and a capture that is no RDF term
+  are errors. A variable without a value never reaches a result.
+
+### What is proved
+
+Each theorem holds for all inputs of the kind that it names, and uses no axiom
+besides Lean's own three.
+
+| Theorem | What it says |
+| --- | --- |
+| `Rdf.solve_iff` | `solve` finds a binding if and only if it extends the given one, makes every atom a triple of the graph, and binds no more than the atoms need |
+| `Rdf.solve_nodup` | It finds no binding twice, in a graph without repeated triples |
+| `Rdf.solve_same`, `Rdf.solve_rename` | The order of the triples and the names of blank nodes do not matter |
+| `Rdf.Plan.mem_rows` | The rows of a plan with `&`, `\|`, `-`, `project` and `atLeast` are exactly the keys that its logical reading allows. It speaks about keys, not about the number of witnesses |
+| `Program.answer_final` | A value or an error found without the host stays the same for every host and every higher step limit |
+| `Program.translated`, in each file | The program is what [Syntax.lean](Ebo/Syntax.lean) computes from the syntax tree in the same file, its nodes are numbered without gaps, and every name leads to the innermost declaration around it |
+
+The last one is the certificate of a translation. Lean's kernel checks it, so
+[translate.ebo](translate.ebo) need not be trusted. A name that comes from
+another file, from `...` or through a definition such as `lib = src::lib` is
+taken as the linker resolved it.
 
 To prove a property for all inputs, state it about `program.call`.
 [Identities.lean](Ebo/Example/Identities.lean) does so for
@@ -43,15 +88,29 @@ theorem shifted_expanded (h : Host) (x : Int) :
     program.call h 10 Names.shifted [.int x] = program.call h 10 Names.expanded [.int x]
 ```
 
-[programs.py](programs.py) compiles the programs in `examples/` and compares
-each answer that Lean proves with the one from `ebo run`. That is a test of
-`Program.lean`, not a proof that Ebo's evaluator follows it. The parser, the
-linker, the graph and [translate.ebo](translate.ebo), which turns the graph
-into Lean, stay trusted. Ebo also stops at limits that the model lacks, such as
-the size of a number.
+### What is tested
 
-The graph is `reflect(src, code: true)`, and `toLean` in `translate.ebo` takes
-it as its only argument.
+Nothing here is a proof about the Rust runtime. [programs.py](programs.py) tests
+the definitions against it:
+
+```sh
+python3 lean/programs.py
+```
+
+It takes the programs in [cases](cases), the examples and random programs from
+[generate.py](generate.py). For each it compares the syntax tree in the Lean file
+with the graph that `ebo proof lean --graph` prints, every proved answer with
+`ebo run`, and every proved error with an error of `ebo run`. A program that fails
+while Lean has all of its answers is a problem, and so is the opposite. The report
+counts the results that could not be compared.
+
+### What stays trusted
+
+- Lean's kernel, and the definitions in this directory as a description of Ebo.
+- Ebo's parser and linker, which make the syntax graph. The test compares the graph
+  with the tree, but does not check that the graph is right about the source.
+- The Rust runtime, as far as the tests do not reach.
+- Ebo stops at limits that the definitions lack, such as the size of a number.
 
 ## Checkers
 
@@ -66,7 +125,7 @@ use Lean 4.19.0 and no other library.
 | Proof kernel, proposed rule | `Kernel.checkRule_sound` | The rule is valid in every model of the theory, for every choice of values for its slots |
 | [`ebo-reflect --prove`](../crates/ebo-cli/src/bin/ebo-reflect/open.rs) | `Polynomial.check_sound` | Two expressions that agree on the checked grid agree on all integers |
 
-[Audit.lean](Ebo/Audit.lean) fails the build when a theorem uses an axiom
+[Audit.lean](Ebo/Audit.lean) fails the build when any theorem uses an axiom
 besides Lean's standard `propext`, `Classical.choice` and `Quot.sound`. An
 unfinished proof would show up there.
 
@@ -123,9 +182,13 @@ floating-point numbers, or the exact rational laws of `prove` and `orient`.
 | [Ebo/Kernel.lean](Ebo/Kernel.lean) | Kernel model and its proofs |
 | [Ebo/Polynomial.lean](Ebo/Polynomial.lean) | Model of the grid check and its proof |
 | [Ebo/Program.lean](Ebo/Program.lean) | What Ebo programs mean |
-| [Ebo/Answers.lean](Ebo/Answers.lean) | The command `#answers` |
+| [Ebo/Rdf.lean](Ebo/Rdf.lean) | Terms, graphs, datasets and isomorphism |
+| [Ebo/Match.lean](Ebo/Match.lean) | Patterns and plans, and the proof that matching is sound and complete |
+| [Ebo/Syntax.lean](Ebo/Syntax.lean) | The syntax tree, the program that it means and the check of its names |
+| [Ebo/Answers.lean](Ebo/Answers.lean) | The commands `#certify` and `#answers` |
 | [translate.ebo](translate.ebo) | Writes a program's graph as Lean |
-| [cases.ebo](cases.ebo) | Edge cases that Lean and Ebo must agree on |
+| [cases](cases) | Programs that both must answer, both must fail, or Lean must leave open |
+| [programs.py](programs.py), [generate.py](generate.py) | Compare Lean with `ebo run` |
 | [Main.lean](Main.lean) | Reads cases and compares answers |
 | [obligation.rs](../crates/ebo-runtime/src/obligation.rs) | Writes kernel cases |
 | [kernel_cases.rs](../crates/ebo-runtime/examples/kernel_cases.rs) | Generates kernel cases |

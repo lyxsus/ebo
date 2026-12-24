@@ -324,7 +324,7 @@ impl Loader {
     fn term(&mut self, node: &Node) -> Result<Term> {
         match node.kind() {
             Kind::Reference => self.resource(node).map(Into::into),
-            Kind::Literal => self.literal(node).map(Into::into),
+            Kind::Literal => literal(node, |n| self.iri(n)).map(Into::into),
             Kind::Triple => {
                 let mut children = node.children();
                 let subject = self.resource(&children.next().unwrap())?;
@@ -335,63 +335,68 @@ impl Loader {
             _ => unreachable!("checked RDF term"),
         }
     }
+}
 
-    fn literal(&self, node: &Node) -> Result<Literal> {
-        let first = node.first_token().unwrap();
-        let text = first.text();
-        match first.kind() {
-            Kind::StringLit => {
-                let value = string(&first, text)?;
-                let Some(reference) = node.first_child() else {
-                    return Ok(Literal::new_simple_literal(value));
-                };
-                let datatype = self.iri(&reference)?;
-                if datatype == rdf::LANG_STRING || datatype == rdf::DIR_LANG_STRING {
-                    return Err(Diagnostic {
-                        code: "D003",
-                        range: reference.text_range(),
-                        message: "a language string requires a tag such as @en or @ar--rtl".into(),
-                    });
-                }
-                Ok(Literal::new_typed_literal(value, datatype))
-            }
-            Kind::Localized => {
-                let (quoted, tag) = text.rsplit_once('@').unwrap();
-                let value = string(&first, quoted)?;
-                if let Some((language, direction)) = tag.split_once("--") {
-                    let direction = match direction {
-                        "ltr" => BaseDirection::Ltr,
-                        "rtl" => BaseDirection::Rtl,
-                        _ => unreachable!("checked language direction"),
-                    };
-                    Literal::new_directional_language_tagged_literal(value, language, direction)
-                } else {
-                    Literal::new_language_tagged_literal(value, tag)
-                }
-                .map_err(|e| Diagnostic {
+/// The RDF term that a literal stands for. `iri` expands the name of a datatype.
+pub fn literal(node: &Node, iri: impl FnOnce(&Node) -> Result<NamedNode>) -> Result<Literal> {
+    let first = node.first_token().unwrap();
+    let text = first.text();
+    match first.kind() {
+        Kind::StringLit => {
+            let value = string(&first, text)?;
+            let Some(reference) = node.first_child() else {
+                return Ok(Literal::new_simple_literal(value));
+            };
+            let datatype = iri(&reference)?;
+            if datatype == rdf::LANG_STRING || datatype == rdf::DIR_LANG_STRING {
+                return Err(Diagnostic {
                     code: "D003",
-                    range: first.text_range(),
-                    message: format!("invalid language tag {tag:?} ({e})"),
-                })
+                    range: reference.text_range(),
+                    message: "a language string requires a tag such as @en or @ar--rtl".into(),
+                });
             }
-            Kind::Bool => Ok(Literal::new_typed_literal(text, xsd::BOOLEAN)),
-            Kind::Number | Kind::Plus | Kind::Minus => {
-                let value = if first.kind() == Kind::Number {
-                    text.to_owned()
-                } else {
-                    format!("{text}{}", node.last_token().unwrap().text())
-                };
-                let datatype = if value.contains(['e', 'E']) {
-                    xsd::DOUBLE
-                } else if value.contains('.') {
-                    xsd::DECIMAL
-                } else {
-                    xsd::INTEGER
-                };
-                Ok(Literal::new_typed_literal(value, datatype))
-            }
-            _ => unreachable!("checked literal"),
+            Ok(Literal::new_typed_literal(value, datatype))
         }
+        Kind::Localized => {
+            let (quoted, tag) = text.rsplit_once('@').unwrap();
+            let value = string(&first, quoted)?;
+            if let Some((language, direction)) = tag.split_once("--") {
+                let direction = match direction {
+                    "ltr" => BaseDirection::Ltr,
+                    "rtl" => BaseDirection::Rtl,
+                    _ => unreachable!("checked language direction"),
+                };
+                Literal::new_directional_language_tagged_literal(value, language, direction)
+            } else {
+                Literal::new_language_tagged_literal(value, tag)
+            }
+            .map_err(|e| Diagnostic {
+                code: "D003",
+                range: first.text_range(),
+                message: format!("invalid language tag {tag:?} ({e})"),
+            })
+        }
+        Kind::Bool => Ok(Literal::new_typed_literal(text, xsd::BOOLEAN)),
+        Kind::Number | Kind::Plus | Kind::Minus => {
+            let value = if first.kind() == Kind::Number {
+                text.to_owned()
+            } else {
+                format!("{text}{}", node.last_token().unwrap().text())
+            };
+            let datatype = if value.contains(['e', 'E']) {
+                xsd::DOUBLE
+            } else if value.contains('.') {
+                xsd::DECIMAL
+            } else {
+                xsd::INTEGER
+            };
+            Ok(Literal::new_typed_literal(value, datatype))
+        }
+        _ => Err(Diagnostic {
+            code: "D002",
+            range: first.text_range(),
+            message: "bytes are not an RDF literal".into(),
+        }),
     }
 }
 

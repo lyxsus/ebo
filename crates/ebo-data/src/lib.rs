@@ -6,6 +6,7 @@ mod lower;
 mod names;
 mod write;
 
+pub use lower::literal;
 pub use names::{Name, Row};
 pub use write::{ExportError, Format, RdfVersion};
 

@@ -1,0 +1,59 @@
+# Programs that Ebo ends with an error. Lean must prove that each of them fails.
+...std::prelude.
+...std::collections.
+...std::rdf::prelude.
+:: = <urn:x:>.
+g = graph { a p b. b p c. a q 1. }.
+# --- Division by zero, wherever it stands.
+1 / 0.
+# ---
+x = 1 / 0.
+# ---
+[1, 1 / 0][0].
+# ---
+(a: 1, b: 1 / 0)::a.
+# --- The arguments of a function are computed before the call.
+(x => 5)(1 / 0).
+# ---
+false | 1 / 0 == 1.
+# ---
+true & 1 / 0 == 1.
+# ---
+{ x = 1 / 0. y = x + 1. y }.
+# ---
+[a for a in [1, 2] if 1 / 0 == a].
+# ---
+map(x => 1 / x, [1, 0]).
+# ---
+f(n) = if(n == 0, 1 / n, f(n - 1)).
+f(3).
+# --- An index outside the list.
+[1, 2][2].
+# --- Only numbers have an order.
+[1] < [2].
+# ---
+"a" < "b".
+# --- A wrong number of steps.
+keep(t, i) = t.
+iterate(1, 0 - 1, keep).
+# --- An unbound output.
+match(g, pattern(?x, ?y) { ?x p ?z. }).
+# --- A number as a predicate.
+q = 1.
+match(g, pattern(?x) { ?x $q ?y. }).
+# --- Columns that do not fit.
+match(g, pattern(?x) { ?x p ?z. } | pattern(?y) { ?y p ?z. }).
+# ---
+match(g, project(pattern(?x) { ?x p ?z. }, ?z)).
+# ---
+match(g, project(pattern(?x) { ?x p ?z. }, ?x, ?x)).
+# ---
+match(g, atLeast(pattern(?x, ?z) { ?x p ?z. }, 0, by: [?x], distinct: ?z)).
+# ---
+match(g, atLeast(pattern(?x, ?z) { ?x p ?z. }, 1, by: [?y], distinct: ?z)).
+# --- A list is not a term of RDF.
+t = [1].
+match(g, pattern(?x) { ?x q $t. }).
+# ---
+t = 1 / 2.
+match(g, pattern(?x) { ?x q $t. }).

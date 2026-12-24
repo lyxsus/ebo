@@ -2,8 +2,8 @@
 //! means. Nothing is evaluated. The lossless tree of one file is
 //! `syntax(module)`, which knows no meanings.
 use crate::{
-    BindingId, KindOfBinding, ModuleId, Program, Target, library, literal_value,
-    resources::defines_local, scope::parameter_of, standard::Native,
+    BindingId, KindOfBinding, ModuleId, Program, Target, library, resources::defines_local,
+    scope::parameter_of, standard::Native,
 };
 use ebo_syntax::{Kind, Node, is_public};
 use oxrdf::{Literal, NamedNode, Term, Triple};
@@ -22,7 +22,7 @@ enum Meaning {
 impl Program {
     /// Each node has its `kind`, its `child` nodes and its own words as
     /// `text`. `index` numbers all nodes from 0 in source order, a parent
-    /// before its children. A name has a `target`, which is the node that
+    /// before its children. A literal has its RDF term as `value`. A name has a `target`, which is the node that
     /// declares it or a standard name, or else an `iri`. `member` holds the
     /// fields that a path then reads.
     pub fn code(&self, files: &[ModuleId]) -> Vec<Triple> {
@@ -59,10 +59,16 @@ impl Program {
             if !text.is_empty() {
                 say("text", Literal::new_simple_literal(text).into());
             }
-            if let Some(value) = literal_value(node) {
+            if node.kind() == Kind::Literal
+                && let Ok(value) = ebo_data::literal(node, |datatype| {
+                    let names = &self.module(*owner).vocabularies;
+                    names.resolve(datatype).map(|iri| (*iri.value).clone())
+                })
+            {
                 say("value", value.into());
             }
-            if let Some((meaning, members)) = self.meaning(*owner, node) {
+            let meaning = self.meaning(*owner, node);
+            if let Some((meaning, members)) = meaning.or_else(|| self.term(*owner, node)) {
                 match meaning {
                     // A file that only gives data is not among the nodes.
                     Meaning::Place(node) => {
@@ -96,6 +102,15 @@ impl Program {
             todo.extend(children.into_iter().rev());
             out.push((owner, node));
         }
+    }
+
+    /// A bare name in a graph that nothing declares is an RDF name.
+    fn term(&self, owner: ModuleId, node: &Node) -> Option<(Meaning, String)> {
+        if node.kind() != Kind::Reference || !crate::is_structural(node) {
+            return None;
+        }
+        let iri = self.module(owner).vocabularies.resolve(node).ok()?.value;
+        Some((Meaning::Term(iri.as_str().to_owned()), String::new()))
     }
 
     fn meaning(&self, owner: ModuleId, node: &Node) -> Option<(Meaning, String)> {

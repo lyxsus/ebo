@@ -1,0 +1,74 @@
+# Queries whose rows Ebo and Lean must share, and graphs that must be equal up to
+# the names of their blank nodes.
+...std::prelude.
+...std::collections.
+...std::rdf::prelude.
+:: = <urn:x:>.
+# --- A graph is a set, and literals are equal if they are spelled alike.
+g = graph { a p b. a p b. a { q 1, "1", 01, 1.0, "x"@EN, "x"@en, "x" }. }.
+match(g, pattern(?x, ?y) { ?x p ?y. }).
+match(g, pattern(?y) { ::a q ?y. }).
+match(g, pattern(?x) { ?x q 1. }).
+match(g, pattern(?x) { ?x q 01. }).
+match(g, pattern(?x) { ?x q 2. }).
+count(g).
+# --- One variable in several places must have one value.
+g = graph { a { p a, b }. b p c. c p a. }.
+match(g, pattern(?x) { ?x p ?x. }).
+match(g, pattern(?x, ?y) { ?x p ?y. ?y p ?x. }).
+match(g, pattern(?x) { ?x p ?y. ?y p ?z. ?z p ?x. }).
+# --- Witnesses are counted, and keys are not repeated.
+g = graph { a { p b, c }. b p c. c q a. }.
+P = pattern(?x, ?y) { ?x p ?y. }.
+match(g, project(P, ?x)).
+match(g, project(P)).
+match(g, P & P).
+match(g, P | P).
+match(g, project(P, ?x) | pattern(?x) { ?z p ?x. }).
+match(g, atLeast(P, 2, by: [?x], distinct: ?y)).
+match(g, atLeast(P, 2, by: [], distinct: ?x)).
+match(g, pattern() { ?x p ?y. }).
+match(g, pattern() { ?x r ?y. }).
+# --- The order of the outputs is the order of the columns.
+g = graph { a { p b, c }. b p c. c q a. }.
+match(g, pattern(?y, ?x) { ?x p ?y. }).
+match(g, pattern(?x, ?y) { ?x p ?y. } & pattern(?z, ?y) { ?y q ?z. }).
+# --- Absence needs a closed predicate.
+g = graph { a { p b, c }. b p c. c q a. }.
+P = pattern(?x, ?y) { ?x p ?y. }.
+N = pattern(?y) { ?y q ?z. }.
+match(snapshot(g, complete: true), P - N).
+match(snapshot(g, complete: [::q]), P - N).
+match(snapshot(g, complete: true), P - P).
+match(snapshot(g, complete: true), P - pattern() { ?x r ?y. }).
+# --- A blank node is a node like any other, and each graph has its own.
+g = graph { _:n p _:m. _:m p _:n. a { p { q 1 }, { q 1 } }. }.
+h = graph { _:x p _:y. _:y p _:x. a { p { q 1 }, { q 1 } }. }.
+match(g, pattern(?x, ?y) { ?x p ?y. }).
+match(g, pattern(?x) { ?x q 1. }).
+g == h.
+g == g.
+count(match(h, pattern(?x) { ?x p ?y. ?y p ?x. })).
+# --- Lists and quoted triples.
+g = graph { a { l [a, 2, { q 1 }]; e [] }. b r <<(a p b)>>. }.
+match(g, pattern(?x, ?y) { ?x <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> ?y. }).
+match(g, pattern(?t) { ?x r ?t. }).
+match(g, pattern(?x) { ?x e ?y. }).
+# --- Captures, in the scope where the pattern stands.
+g = graph { a { p b, "s", 3, true }. b p c. a: K. }.
+at(x) = pattern(?y) { $x p ?y. }.
+to(v) = pattern(?x) { ?x p $v. }.
+b = ::a.
+match(g, at(b)).
+match(g, at(::b)).
+match(g, to("s")).
+match(g, to(3)).
+match(g, to(1 == 1)).
+match(g, to(4)).
+match(g, pattern(?x) { ?x: K. }).
+{ b = ::c. match(g, to(b)) }.
+# --- A pattern is computed only when it is needed, a query never fails for no rows.
+g = graph { }.
+P(n) = if(n == 0, pattern(?x) { ?x p ?y. }, P(n - 1)).
+match(g, P(3)).
+match(g, pattern() { }).

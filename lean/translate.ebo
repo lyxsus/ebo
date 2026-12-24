@@ -1,5 +1,7 @@
 # Write any linked program as Lean. The input is `reflect(src, code: true)`,
 # the graph of every file. The meaning of the output is in Ebo/Program.lean.
+# Nothing has to trust this file: it also writes the syntax tree, from which Lean
+# computes the program again (Ebo/Syntax.lean) and compares.
 ...std::prelude.
 ...std::collections.
 ...std::text.
@@ -36,6 +38,7 @@ tables(g) = {
         index: table(::index, o => parseInt(spelling(o))),
         text: table(::text, spelling),
         value: table(::value, termInfo),
+        public: table(::public, o => true),
         target: table(::target, o => o),
         iri: table(::iri, spelling),
         member: table(::member, spelling),
@@ -127,12 +130,211 @@ members(base, path) = {
 literal(t, n) = {
     value = lookup(t::value, n, ()).
     if {
-        value == () => other(t, n);
-        value::datatype == xsd::integer => term("int", [value::value]);
+        value == () | count(children(t, n)) > 0 => other(t, n);
+        value::datatype == xsd::integer & matchesRegex(value::value, "^[0-9]+$") => term("int", [value::value]);
         value::datatype == xsd::boolean => term("bool", [value::value]);
-        else => term("str", [string(value::value)])
+        value::datatype == xsd::string => term("str", [string(value::value)]);
+        else => other(t, n)
     }
 }.
+
+starts(s, c) = matchesRegex(s, concat("^", c)).
+
+# ---- RDF ----
+
+iriTerm(s) = term("iri", [string(s)]).
+
+# A literal as an RDF term, with its own spelling.
+data(value) = {
+    direction = if {
+        matchesRegex(value::text, "--ltr$") => "(some .ltr)";
+        matchesRegex(value::text, "--rtl$") => "(some .rtl)";
+        else => "none"
+    }.
+    if(
+        value::language == "",
+        term("typed", [string(value::value), string(spelling(value::datatype))]),
+        term("tagged", [string(value::value), string(value::language), direction])
+    )
+}.
+
+dataTerm(t, n) = term("literal", [data(lookup(t::value, n, ()))]).
+
+below(t, n) = concat([n], flatten([below(t, c) for c in children(t, n)])).
+
+triple(s, p, o) = row("⟨", [concat(s, ","), concat(p, ","), o], "⟩").
+
+graphOf(t, n) = if(
+    count(children(t, n)) == 1 & count([m for m in within(t, n) if !stated(t, m)]) == 0,
+    term("graph", [list(triplesOf(t, n))]),
+    other(t, n)
+).
+
+# Everything inside the braces of a graph.
+within(t, g) = {
+    parts(n) = concat(
+        [n],
+        if(kind(t, n) == "Literal", [], flatten([parts(c) for c in children(t, n)]))
+    ).
+    flatten([parts(f) for f in children(t, children(t, g)[0])])
+}.
+
+# Whether a part of a graph is one that Ebo/Syntax.lean gives a meaning to.
+stated(t, m) = {
+    k = kind(t, m).
+    if {
+        k == "Reference" => starts(text(t, m), "_:") | lookup(t::iri, m, "") != "";
+        k == "Literal" => lookup(t::value, m, ()) != ();
+        k == "Triple" => count(
+            [c for c in children(t, m) if !(kind(t, c) in ["Reference", "Literal", "Triple"])]
+        ) == 0;
+        else => k in ["Fact", "Fields", "Field", "Anonymous", "Collection"]
+    }
+}.
+
+# The facts of one `graph { … }`. A blank node is the graph and the first node
+# that mentions it. An empty text stands for something that is not a term.
+triplesOf(t, g) = {
+    labels = [m for m in below(t, g) if starts(text(t, m), "_:")].
+    blank(n) = term("blank", [concat("⟨", number(t, g), ", ", number(t, n), "⟩")]).
+    # The cell of a list belongs to its item, which may be a blank node itself.
+    cellOf(n) = term("blank", [concat("⟨", number(t, n), ", ", number(t, g), "⟩")]).
+    first(n) = [m for m in labels if text(t, m) == text(t, n)][0].
+    name(n) = string(lookup(t::iri, n, "")).
+    resource(n) = if {
+        kind(t, n) != "Reference" => "";
+        starts(text(t, n), "_:") => blank(first(n));
+        lookup(t::iri, n, "") == "" => "";
+        else => term("iri", [name(n)])
+    }.
+    fields(s, parts) = flatten(
+        [
+            concat(o::facts, [triple(s, name(children(t, f)[0]), o::term)]) for f in parts for o in objects(f)
+        ]
+    ).
+    objects(f) = {
+        parts = children(t, f).
+        [object(parts[i]) for i in std::nn::arange(1, count(parts), 1)]
+    }.
+    cells(items) = {
+        last = count(items) - 1.
+        cell(i) = {
+            o = object(items[i]).
+            next = if(i < last, cellOf(items[i + 1]), iriTerm(concat(rdf, "nil"))).
+            concat(
+                o::facts,
+                [
+                    triple(cellOf(items[i]), string(concat(rdf, "first")), o::term),
+                    triple(cellOf(items[i]), string(concat(rdf, "rest")), next)
+                ]
+            )
+        }.
+        flatten([cell(i) for i in std::nn::arange(0, last + 1, 1)])
+    }.
+    object(n) = {
+        k = kind(t, n).
+        parts = children(t, n).
+        if {
+            k == "Literal" => (term: dataTerm(t, n), facts: []);
+            k == "Triple" => (
+                term: term(
+                    "quoted",
+                    [resource(parts[0]), name(parts[1]), object(parts[2])::term]
+                ),
+                facts: []
+            );
+            k == "Anonymous" => (term: blank(n), facts: fields(blank(n), parts));
+            k == "Collection" & count(parts) == 0 => (
+                term: iriTerm(concat(rdf, "nil")),
+                facts: []
+            );
+            k == "Collection" => (term: cellOf(parts[0]), facts: cells(parts));
+            else => (term: resource(n), facts: [])
+        }
+    }.
+    fact(f) = {
+        parts = children(t, f).
+        s = resource(parts[0]).
+        rest = [parts[i] for i in std::nn::arange(1, count(parts), 1)].
+        if {
+            ":" in split(text(t, f), " ") => flatten(
+                [
+                    if(
+                        kind(t, c) == "Fields",
+                        fields(s, children(t, c)),
+                        [triple(s, string(concat(rdf, "type")), resource(c))]
+                    ) for c in rest
+                ]
+            );
+            kind(t, rest[0]) == "Fields" => fields(s, children(t, rest[0]));
+            else => {
+                o = object(rest[1]).
+                concat(o::facts, [triple(s, name(rest[0]), o::term)])
+            }
+        }
+    }.
+    flatten([fact(f) for f in children(t, children(t, g)[0])])
+}.
+
+rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
+
+# A pattern without types in its signature and with nothing but facts in it.
+patternOf(t, n) = {
+    parts = children(t, n).
+    outputs = [p for p in parts if kind(t, p) == "Output"].
+    facts = [p for p in parts if kind(t, p) != "Output"].
+    typed = count([p for p in outputs if count(children(t, p)) > 0]) > 0.
+    port(m) = if(kind(t, m) == "Literal", term("term", [dataTerm(t, m)]), name(t, m)).
+    tupled(s, p, o) = term("tuple", [list([s, p, o])]).
+    fields(s, f) = flatten(
+        [
+            {
+                ps = children(t, x).
+                [
+                    tupled(s, port(ps[0]), port(ps[i])) for i in std::nn::arange(1, count(ps), 1)
+                ]
+            } for x in children(t, f)
+        ]
+    ).
+    fact(f) = {
+        ps = children(t, f).
+        s = port(ps[0]).
+        rest = [ps[i] for i in std::nn::arange(1, count(ps), 1)].
+        classes = ":" in split(text(t, f), " ").
+        if(
+            classes | kind(t, rest[0]) == "Fields",
+            flatten(
+                [
+                    if(
+                        kind(t, c) == "Fields",
+                        fields(s, c),
+                        [tupled(s, iriTerm(concat(rdf, "type")), port(c))]
+                    ) for c in rest
+                ]
+            ),
+            [tupled(s, port(rest[0]), port(rest[1]))]
+        )
+    }.
+    if(
+        typed | count([f for f in facts if !plainFact(t, f)]) > 0,
+        other(t, n),
+        term(
+            "pattern",
+            [list([string(text(t, p)) for p in outputs]), list(flatten(map(fact, facts)))]
+        )
+    )
+}.
+
+# Whether a fact of a pattern has only names, variables and literals in it.
+plainFact(t, f) = kind(t, f) == "Fact" & count(
+    [
+        m for m in below(t, f) if if(
+            kind(t, m) == "Reference",
+            lookup(t::iri, m, "") == "" & lookup(t::target, m, ()) == () & !starts(text(t, m), "\\?"),
+            !(kind(t, m) in ["Fact", "Fields", "Field", "Literal"])
+        )
+    ]
+) == 0.
 
 name(t, n) = {
     target = lookup(t::target, n, ()).
@@ -155,11 +357,12 @@ name(t, n) = {
 
 unresolved(t, n) = {
     parts = children(t, n).
-    if(
-        kind(t, n) == "Select" & count(parts) == 1,
-        members(expr(t, parts[0]), text(t, n)),
-        other(t, n)
-    )
+    k = kind(t, n).
+    if {
+        k == "Select" & count(parts) == 1 => members(expr(t, parts[0]), text(t, n));
+        k == "Reference" & starts(text(t, n), "\\?") => term("variable", [string(text(t, n))]);
+        else => other(t, n)
+    }
 }.
 
 # The name that a node declares.
@@ -173,13 +376,32 @@ call(t, n) = {
     head = parts[0].
     args = [parts[i] for i in std::nn::arange(1, count(parts), 1)].
     target = lookup(t::target, head, ()).
-    choice = target != () & count(args) == 3 & matchesRegex(spelling(target), "#if$").
-    ordered = if(has(t, args, ["NamedArgument"]), inOrder(t, target, args), args).
+    standard = target != () & if(target == (), false, kind(t, target) == "").
+    choice = standard & count(args) == 3 & if(
+        standard,
+        matchesRegex(spelling(target), "#if$"),
+        false
+    ).
+    named = has(t, args, ["NamedArgument"]).
+    ordered = if(named & !standard, inOrder(t, target, args), args).
     if {
         has(t, args, ["Spread"]) | count(ordered) < count(args) => other(t, n);
+        named & standard => options(t, spelling(target), args);
         choice => term("ite", exprs(t, args));
         else => term("call", [expr(t, head), list(exprs(t, ordered))])
     }
+}.
+
+# A standard function with named arguments has their names in its own, in the
+# order of the alphabet, and takes their values after the others.
+options(t, f, args) = {
+    own = [a for a in args if kind(t, a) == "NamedArgument"].
+    names = [declared(t, a) for a in own].
+    order = sortOrder(names).
+    first = [expr(t, a) for a in args if kind(t, a) != "NamedArgument"].
+    last = [expr(t, children(t, own[i])[0]) for i in order].
+    head = concat(f, "(", join([names[i] for i in order], ","), ")").
+    term("call", [term("std", [string(head)]), list(concat(first, last))])
 }.
 
 # Named arguments in the order of the parameters, or nothing if one is missing.
@@ -331,6 +553,8 @@ expr(t, n) = {
         k == "List" => items(t, n, "list");
         k == "Tuple" => items(t, n, "tuple");
         k == "Record" => record(t, n);
+        k == "Graph" => graphOf(t, n);
+        k == "Pattern" => patternOf(t, n);
         else => other(t, n)
     }
 }.
@@ -347,6 +571,38 @@ silent = [
     "Expose",
     "Error"
 ].
+
+# A node with everything below it, as Ebo/Syntax.lean reads it. The last parts
+# are there only if they say something.
+tree(t, n) = {
+    found = lookup(t::target, n, ()).
+    link = if {
+        found == () => [];
+        kind(t, found) == "" => [concat("(link := .standard ", string(spelling(found)), ")")];
+        else => [concat("(link := .node ", number(t, found), ")")]
+    }.
+    said(name, table, write) = [concat("(", name, " := ", write(v), ")") for v in entry(table, n)].
+    row(
+        "(node ",
+        concat(
+            [number(t, n), string(kind(t, n))],
+            [string(text(t, n)), list([tree(t, c) for c in children(t, n)])],
+            link,
+            said("link", t::iri, s => concat(".iri ", string(s))),
+            said("member", t::member, string),
+            said("value", t::value, v => concat("some ", data(v))),
+            said("pub", t::public, v => "true")
+        ),
+        ")"
+    )
+}.
+
+entry(table, key) = {
+    found = get(table, key).
+    if(found::tag == "Some", [found::value], [])
+}.
+
+source(t, n) = concat("«", number(t, n), " source»").
 
 label(t, n) = concat("«", declared(t, n), " ", number(t, n), "»").
 
@@ -378,6 +634,23 @@ pub toLean(program) = {
         indented(definition(t, n)),
         "\n"
     ).
+    write(n) = concat(
+        "def ",
+        source(t, n),
+        " : Syntax.Node :=\n  ",
+        indented(tree(t, n)),
+        "\n"
+    ).
+    file(n) = row(
+        "(node ",
+        [
+            number(t, n),
+            string(kind(t, n)),
+            string(text(t, n)),
+            list([source(t, c) for c in children(t, n)])
+        ],
+        ")"
+    ).
     named = list([pair(number(t, n), label(t, n)) for n in definitions]).
     own = [n for n in children(t, entry) if kind(t, n) == "Definition"].
     numbers = [
@@ -400,6 +673,12 @@ pub toLean(program) = {
         "  statements := statements\n",
         "/-! The numbers of the definitions in the first file. -/",
         concat("namespace Names\n", join(numbers, "\n"), "\nend Names\n"),
+        "/-! The syntax tree of every file, and the proof that the program is what it means. -/",
+        "section\nopen Ebo.Syntax\n",
+        join(map(write, all), "\n"),
+        concat("def files : List Syntax.Node :=\n  ", indented(list(map(file, files))), "\n"),
+        "end\n",
+        "#certify files program\n",
         "#answers program\n",
         "end Program\n"
     ].

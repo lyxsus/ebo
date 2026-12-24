@@ -12,10 +12,13 @@ use std::{
 
 pub fn run(args: Vec<String>) -> Result<bool, String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    if let ["lean", file] = args.as_slice() {
+    if let ["lean", file] | ["lean", "--graph", file] = args.as_slice() {
         let src = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
         let (_, program) = link(file, &src)?;
-        write_stdout(&ebo_runtime::lean::to_lean(&program)?)?;
+        write_stdout(&match args.len() {
+            2 => ebo_runtime::lean::to_lean(&program)?,
+            _ => ebo_runtime::lean::graph(&program)?,
+        })?;
         return Ok(true);
     }
     // `export` verifies too, and prints what the kernel was asked.
