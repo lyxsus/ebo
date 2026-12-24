@@ -358,7 +358,7 @@ impl Layout {
         let first = unsafe { *((address(&frame) + inside + vector + elements) as *const usize) };
         let full = Place::Full(Value::Integer(7));
         let seven = match &full {
-            Place::Full(v) => std::ptr::from_ref(v) as usize == std::ptr::from_ref(&full) as usize,
+            Place::Full(v) => std::ptr::eq(std::ptr::from_ref(v).cast(), &full),
             _ => false,
         };
         let empty = kind(&Place::Empty);
