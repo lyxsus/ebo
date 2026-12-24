@@ -23,8 +23,8 @@ macro_rules! listed {
         )),*]
     };
 }
-const TOOLS: [Listed; 19] = listed![
-    "actors", "cluster", "commands", "db", "generate", "http", "io", "limit", "maintain", "model", "neural", "packages", "play", "process",
+const TOOLS: [Listed; 20] = listed![
+    "actors", "cluster", "commands", "db", "generate", "http", "io", "limit", "maintain", "model", "neural", "packages", "plan", "play", "process",
     "session", "state", "stream", "tools", "trace"
 ];
 

@@ -81,6 +81,7 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/session",
         "lang/model",
         "lang/play",
+        "lang/plan",
         "lang/trace",
         "lang/tools",
         "lang/commands",
