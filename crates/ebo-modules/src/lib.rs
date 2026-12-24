@@ -315,9 +315,12 @@ impl Module {
     }
     pub fn nodes(&self) -> impl Iterator<Item = Node> + '_ {
         let mut walk = self.root.preorder();
-        let done = self.facet_only;
+        let empty = self.facet_only;
         std::iter::from_fn(move || {
-            while !done {
+            if empty {
+                return None;
+            }
+            loop {
                 let WalkEvent::Enter(n) = walk.next()? else {
                     continue;
                 };
@@ -330,7 +333,6 @@ impl Module {
                 }
                 return Some(n);
             }
-            None
         })
     }
     pub fn is_resource(&self) -> bool {

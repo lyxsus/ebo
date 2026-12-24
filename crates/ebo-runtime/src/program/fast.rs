@@ -1597,11 +1597,11 @@ fn readable(code: &Code) -> bool {
 }
 
 fn loop_variable(clause: Node) -> Option<String> {
-    let names = clause
+    let mut names = clause
         .children_with_tokens()
         .filter_map(|n| n.into_token())
         .filter(|t| t.kind() == Kind::Name);
-    Some(names.skip(1).next()?.text().to_owned())
+    Some(names.nth(1)?.text().to_owned())
 }
 
 /// Whether a standard function reads its arguments as values, in order.

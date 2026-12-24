@@ -13,7 +13,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Optimizing across crates makes Ebo about 8% faster and the build twice as long.
       - run: cargo build --release --locked -p ebo-cli
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
       - if: runner.os != 'Windows'
         run: |
           sh scripts/install.sh dist

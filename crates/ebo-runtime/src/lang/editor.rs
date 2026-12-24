@@ -16,5 +16,5 @@ pub fn editor(function: &'static str, arguments: Vec<Json>) -> Result<Json, Stri
         .map(portable::decode)
         .collect::<Result<_, _>>()?;
     let answer = PROGRAM.with(|program| program.call(function, arguments));
-    Ok(portable::encode(answer.map_err(|e| e.to_string())?)?)
+    portable::encode(answer.map_err(|e| e.to_string())?)
 }

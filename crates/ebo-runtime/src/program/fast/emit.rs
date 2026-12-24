@@ -60,7 +60,8 @@ pub(super) struct Slot {
     /// level of a recursion.
     given_up: Cell<bool>,
     waiting: RefCell<Option<Waiting>>,
-    machine: OnceCell<Option<Machine>>,
+    /// Most code never gets one, and it is large.
+    machine: OnceCell<Option<Box<Machine>>>,
 }
 
 impl Slot {
@@ -75,7 +76,7 @@ impl Slot {
             return None;
         }
         match self.machine.get() {
-            Some(machine) => machine.as_ref(),
+            Some(machine) => machine.as_deref(),
             None => self.prepare(code),
         }
     }
@@ -100,7 +101,9 @@ impl Slot {
             },
         };
         *waiting = None;
-        self.machine.get_or_init(|| machine).as_ref()
+        self.machine
+            .get_or_init(|| machine.map(Box::new))
+            .as_deref()
     }
 }
 
