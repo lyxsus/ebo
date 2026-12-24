@@ -73,8 +73,13 @@ besides Lean's own three.
 | `Rdf.Plan.mem_rows` | The rows of a plan with `&`, `\|`, `-`, `project` and `atLeast` are exactly the keys that its logical reading allows. It speaks about keys, not about the number of witnesses |
 | `Program.answer_final` | A value or an error found without the host stays the same for every host and every higher step limit |
 | `Program.translated`, in each file | The program is what [Syntax.lean](Ebo/Syntax.lean) computes from the syntax tree in the same file, its nodes are numbered without gaps, and every name leads to the innermost declaration around it |
+| `Syntax.Certified.of_graph` | Such a program follows from its RDF syntax graph alone. `readFiles` computes the tree from any graph with the same triples, in any order |
+| `Syntax.lookup_defs`, `index_unique` | The number of a definition leads to its own body and to no other |
+| `Syntax.lexical_sound`, `find_here` | A name in a certified program leads to the nearest declaration of it, with nothing in between that could give the name |
+| `Syntax.arrange_spec` | In a call with labels, each parameter gets exactly one argument, by its label or else by its place |
+| `Syntax.decode_…` | One equation for each form of expression, such as `decode_binary`, and `decode_unknown` for all others |
 
-The last one is the certificate of a translation. Lean's kernel checks it, so
+`Program.translated` is the certificate of a translation. Lean's kernel checks it, so
 [translate.ebo](translate.ebo) need not be trusted. A name that comes from
 another file, from `...` or through a definition such as `lib = src::lib` is
 taken as the linker resolved it.
@@ -185,6 +190,7 @@ floating-point numbers, or the exact rational laws of `prove` and `orient`.
 | [Ebo/Rdf.lean](Ebo/Rdf.lean) | Terms, graphs, datasets and isomorphism |
 | [Ebo/Match.lean](Ebo/Match.lean) | Patterns and plans, and the proof that matching is sound and complete |
 | [Ebo/Syntax.lean](Ebo/Syntax.lean) | The syntax tree, the program that it means and the check of its names |
+| [Ebo/Translation.lean](Ebo/Translation.lean) | What the certificate of a translation is worth |
 | [Ebo/Answers.lean](Ebo/Answers.lean) | The commands `#certify` and `#answers` |
 | [translate.ebo](translate.ebo) | Writes a program's graph as Lean |
 | [cases](cases) | Programs that both must answer, both must fail, or Lean must leave open |

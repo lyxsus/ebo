@@ -1,6 +1,7 @@
 import Ebo.Kernel
 import Ebo.Polynomial
 import Ebo.Match
+import Ebo.Translation
 import Ebo.Answers
 import Ebo.Example.Identities
 
@@ -35,5 +36,7 @@ run_cmd do
 #guard_msgs in #print axioms Ebo.Rdf.Plan.mem_rows
 /-- info: 'Ebo.Program.answer_final' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Ebo.Program.answer_final
+/-- info: 'Ebo.Syntax.Certified.of_graph' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Ebo.Syntax.Certified.of_graph
 /-- info: 'Program.translated' does not depend on any axioms -/
 #guard_msgs in #print axioms Program.translated

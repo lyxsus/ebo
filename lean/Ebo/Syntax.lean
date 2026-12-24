@@ -83,9 +83,12 @@ def Node.own (name : Nat → String) (n : Node) : Graph :=
 /-- The RDF graph of a tree, or of the trees of several files. -/
 def facts (name : Nat → String) (files : List Node) : Graph := (allOf files).flatMap (·.own name)
 
+/-- The IRI of a node. `digest` is a hash of the whole program. -/
+def nameOf (digest : String) (i : Nat) : String := space ++ digest ++ ":" ++ toString i
+
 /-- The triples as N-Triples, with a digest left out of the names of nodes. -/
 def lines (files : List Node) : List String :=
-  (facts (fun i => s!"urn:ebo:syntax:program:{i}") files).map fun t =>
+  (facts (nameOf "program") files).map fun t =>
     s!"{t.s.text} <{t.p}> {t.o.text} ."
 
 /-! ## Words -/
@@ -529,10 +532,22 @@ def numbered (files : List Node) : Bool :=
   let all := (allOf files).map (·.index)
   all == List.range all.length
 
+/-- Links to nodes stay in the tree, no name of a standard function looks like the
+name of a node, and the files are the nodes of the kind `Root`. -/
+def closed (files : List Node) : Bool :=
+  let all := allOf files
+  let count := all.length
+  all.all (fun n => match n.link with
+    | .node i => i.blt count
+    | .standard s => s.data.take space.data.length != space.data
+    | _ => true) &&
+  (all.filter (·.kind == "Root")).map (·.index) == files.map (·.index)
+
 /-- Everything that a program file proves about its translation. -/
 structure Certified (files : List Node) (p : Program) : Prop where
   same : Syntax.program files = p
   numbered : numbered files = true
+  closed : closed files = true
   lexical : files.all (lexical deep []) = true
 
 end Ebo.Syntax

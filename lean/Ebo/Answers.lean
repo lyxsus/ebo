@@ -147,7 +147,7 @@ elab "#certify " files:ident program:ident : command => do
   let same := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Program) p
   prove (program.getPrefix ++ `translated)
     (mkApp2 (mkConst ``Syntax.Certified) f p)
-    (mkApp5 (mkConst ``Syntax.Certified.mk) f p same yes yes)
+    (mkApp6 (mkConst ``Syntax.Certified.mk) f p same yes yes yes)
   logInfo <| Json.compress <| Json.mkObj [("facts", toJson (Syntax.lines tree))]
 
 /-- For each result of a program, prove a theorem such as `answer_0` or

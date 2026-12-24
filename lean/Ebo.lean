@@ -4,6 +4,7 @@ import Ebo.Program
 import Ebo.Rdf
 import Ebo.Match
 import Ebo.Syntax
+import Ebo.Translation
 import Ebo.Answers
 import Ebo.Example.Identities
 import Ebo.Audit
