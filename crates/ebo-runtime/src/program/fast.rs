@@ -33,6 +33,8 @@ enum Code {
     /// A function as a value, with the frame `up` levels out.
     Closure(usize, usize),
     Call(Callee, Vec<Code>, At),
+    /// A call of a small function, whose code stands in the caller's.
+    Inline(Box<Inline>),
     Iterate(Callee, Box<[Code; 2]>, At),
     Native(Native, Vec<Code>, At),
     /// A value with a declared type.
@@ -78,6 +80,16 @@ enum Code {
     Collect(Vec<Clause>, Box<Code>),
     /// A loop that calls a body for each item and joins the lists it gives.
     Steps(Box<Code>, usize, At),
+}
+
+struct Inline {
+    /// The function, for the report of a failure.
+    callee: Callee,
+    args: Vec<Code>,
+    at: At,
+    /// Where each argument goes. The code reads the others where they are.
+    places: Vec<Option<usize>>,
+    code: Code,
 }
 
 struct Definition {
@@ -326,6 +338,8 @@ struct Scope {
     definitions: HashMap<BindingId, usize>,
     /// The frame that holds the places of this level.
     frame: usize,
+    /// What the names stand for, if that is known already.
+    constant: Option<Value>,
 }
 
 struct Lowering<'p> {
@@ -338,6 +352,12 @@ struct Lowering<'p> {
     local: HashMap<BindingId, usize>,
     values: HashMap<BindingId, Rc<Definition>>,
     open: Vec<BindingId>,
+    /// Functions whose code is being put into their caller's.
+    inlined: Vec<BindingId>,
+    /// Syntax nodes that this added.
+    growth: usize,
+    /// Whether the code works on more than numbers.
+    shaped: bool,
 }
 
 /// The names of the parameters of a function that takes one group of them.
@@ -468,11 +488,15 @@ impl<'p> Lowering<'p> {
                 module: Some(owner),
                 definitions: HashMap::new(),
                 frame: 0,
+                constant: None,
             }],
             frames: vec![],
             local: HashMap::new(),
             values: HashMap::new(),
             open: vec![],
+            inlined: vec![],
+            growth: 0,
+            shaped: false,
         }
     }
 
@@ -496,6 +520,7 @@ impl<'p> Lowering<'p> {
             module: None,
             definitions: HashMap::new(),
             frame: self.frames.len(),
+            constant: None,
         });
         let code = body(self)?;
         self.scopes.pop();
@@ -575,6 +600,7 @@ impl<'p> Lowering<'p> {
             }
             let code = match self.target(&parent, base) {
                 Some(Found::Place(frame, at)) => Code::Read(self.up(frame), at),
+                Some(Found::Constant(v)) => Code::Constant(v),
                 Some(Found::Definition(id)) => {
                     let b = self.program.binding(id);
                     let calls = |n: Node| {
@@ -598,6 +624,11 @@ impl<'p> Lowering<'p> {
     }
 
     fn expression(&mut self, node: &Node) -> Option<Code> {
+        self.shaped |= matches!(
+            node.kind(),
+            Kind::Select | Kind::Record | Kind::List | Kind::Tuple | Kind::Index
+        ) || node.kind() == Kind::Literal
+            && node.first_token()?.kind() == Kind::StringLit;
         Some(match node.kind() {
             Kind::Group => self.code(&node.first_child()?)?,
             Kind::Literal if node.first_child().is_none() => {
@@ -793,6 +824,7 @@ impl<'p> Lowering<'p> {
             module: Some(child),
             definitions: HashMap::new(),
             frame: self.frames.len(),
+            constant: None,
         };
         for statement in &self.program.module(child).statements {
             if statement.kind() != Kind::ResultExpr || result.is_some() {
@@ -849,6 +881,7 @@ impl<'p> Lowering<'p> {
                 module: None,
                 definitions: HashMap::new(),
                 frame: self.frames.len(),
+                constant: None,
             });
         }
         let element = self.code(&element)?;
@@ -894,6 +927,9 @@ impl<'p> Lowering<'p> {
         let whole = base.len() == path.len();
         for scope in self.scopes.iter().rev() {
             if let Some(&at) = scope.names.get(base) {
+                if let Some(v) = &scope.constant {
+                    return Some(Found::Constant(v.clone()));
+                }
                 return Some(Found::Place(scope.frame, at));
             }
             let Some(m) = scope.module else { continue };
@@ -943,6 +979,7 @@ impl<'p> Lowering<'p> {
         let path = token.text();
         let (mut code, members) = match self.target(node, path)? {
             Found::Place(frame, at) => (Code::Read(self.up(frame), at), true),
+            Found::Constant(v) => (Code::Constant(v), true),
             Found::Definition(id) => (self.definition(id)?, true),
             Found::Module(id) => (
                 match self.program.binding(id).kind {
@@ -961,6 +998,7 @@ impl<'p> Lowering<'p> {
             Found::Native(_) => return None,
         };
         if members {
+            self.shaped |= path.contains("::");
             for part in path.split("::").skip(1) {
                 code = Code::Member(Box::new(code), part.into(), Cell::new(0), self.at(node));
             }
@@ -1144,6 +1182,73 @@ impl<'p> Lowering<'p> {
         false
     }
 
+    /// The code of a small module function on these arguments, with the places
+    /// for those that it cannot read where they are. A numeric function stays a
+    /// call, which can run as machine code.
+    fn inline(&mut self, routine: usize, args: &[Code]) -> Option<(Vec<Option<usize>>, Code)> {
+        const NODES: usize = 60;
+        const DEPTH: usize = 8;
+        const GROWTH: usize = 4000;
+        let id = self.pool.body(routine).id?;
+        let b = self.program.binding(id);
+        let source = b.body()?;
+        if self.inlined.len() == DEPTH
+            || self.inlined.contains(&id)
+            || annotated(self.program, id)
+            || self.program.module(b.owner).parent.is_some()
+        {
+            return None;
+        }
+        let mut nodes = 0;
+        for n in source.descendants() {
+            nodes += 1;
+            if nodes > NODES || matches!(n.kind(), Kind::Lambda | Kind::Block | Kind::Generator) {
+                return None;
+            }
+        }
+        if self.growth + nodes > GROWTH {
+            return None;
+        }
+        self.growth += nodes;
+        let names = parameters(self.program, id)?;
+        let here = self.frames.len();
+        let mut scopes = vec![Scope {
+            names: HashMap::new(),
+            module: Some(b.owner),
+            definitions: HashMap::new(),
+            frame: 0,
+            constant: None,
+        }];
+        let mut places = vec![];
+        for (name, arg) in names.into_iter().zip(args) {
+            let (frame, at, constant, place) = match arg {
+                Code::Read(up, at) => (here - up, *at, None, None),
+                Code::Constant(v) => (here, 0, Some(v.clone()), None),
+                _ => {
+                    let at = self.place();
+                    (here, at, None, Some(at))
+                }
+            };
+            places.push(place);
+            scopes.push(Scope {
+                names: HashMap::from([(name, at)]),
+                module: None,
+                definitions: HashMap::new(),
+                frame,
+                constant,
+            });
+        }
+        let scopes = std::mem::replace(&mut self.scopes, scopes);
+        let shaped = std::mem::replace(&mut self.shaped, false);
+        self.inlined.push(id);
+        let code = self.code(&source);
+        self.inlined.pop();
+        let useful = self.shaped;
+        self.shaped |= shaped;
+        self.scopes = scopes;
+        Some((places, code.filter(|_| useful)?))
+    }
+
     fn call(&mut self, node: &Node) -> Option<Code> {
         let mut parts = node.children();
         let head = parts.next()?;
@@ -1171,7 +1276,19 @@ impl<'p> Lowering<'p> {
                 return None;
             }
             let args = self.all(args.into_iter())?;
-            return Some(Code::Call(callee, args, self.at(node)));
+            let at = self.at(node);
+            if let Callee::Routine(i) = callee
+                && let Some((places, code)) = self.inline(i, &args)
+            {
+                return Some(Code::Inline(Box::new(Inline {
+                    callee,
+                    args,
+                    at,
+                    places,
+                    code,
+                })));
+            }
+            return Some(Code::Call(callee, args, at));
         };
         let native = match (name.as_str(), args.len()) {
             ("if", 3) => return self.choice(args.into_iter()),
@@ -1248,6 +1365,17 @@ const PORTABLE: &[&str] = &[
     "words",
 ];
 
+/// Whether code ends in something other than a call.
+fn simple(code: &Code) -> bool {
+    match code {
+        Code::Call(..) => false,
+        Code::If(parts, _) => simple(&parts[1]) && simple(&parts[2]),
+        Code::Fresh(_, inner) => simple(inner),
+        Code::Inline(call) => simple(&call.code),
+        _ => true,
+    }
+}
+
 /// Code that finds a value without computing it.
 fn readable(code: &Code) -> bool {
     match code {
@@ -1299,6 +1427,7 @@ fn in_order(names: &[String], args: Vec<Node>) -> Option<Vec<Node>> {
 }
 
 enum Found {
+    Constant(Value),
     Place(usize, usize),
     Definition(BindingId),
     Module(BindingId),
@@ -1659,6 +1788,10 @@ impl Run<'_, '_> {
                     code = inner;
                 }
                 Code::Call(callee, args, at) => return self.enter(callee, frame, args, at),
+                // A call at its end could go on for ever.
+                Code::Inline(call) if !simple(&call.code) => {
+                    return self.enter(&call.callee, frame, &call.args, &call.at);
+                }
                 _ => return self.value(code, frame).map(Step::Done),
             }
         }
@@ -1715,6 +1848,65 @@ impl Run<'_, '_> {
                 }
             },
         })
+    }
+
+    fn inline(&mut self, call: &Inline, frame: &Rc<Frame>) -> Option<Value> {
+        let Inline {
+            callee, args, at, ..
+        } = call;
+        if self.traced || self.watched {
+            let step = self.enter(callee, frame, args, at)?;
+            return self.finish(step);
+        }
+        let mut unknown = false;
+        for (arg, place) in args.iter().zip(&call.places) {
+            match (arg, place) {
+                (_, Some(place)) => {
+                    let v = self.value(arg, frame)?;
+                    unknown |= matches!(v, Value::Residual(_));
+                    frame.places.borrow_mut()[*place] = Place::Full(v);
+                }
+                (Code::Read(up, i), None) => {
+                    let places = outward(frame, *up)?.places.borrow();
+                    unknown |= matches!(places[*i], Place::Full(Value::Residual(_)));
+                }
+                _ => {}
+            }
+        }
+        let Callee::Routine(i) = callee else {
+            return None;
+        };
+        let answer = if unknown {
+            let body = self.pool.body(*i);
+            let mut values = vec![];
+            for (arg, place) in args.iter().zip(&call.places) {
+                values.push(match place {
+                    Some(place) => self.value(&Code::Read(0, *place), frame)?,
+                    None => self.value(arg, frame)?,
+                });
+            }
+            let inner = self.given(&body, None, values);
+            let step = self.proceed(body, inner, at)?;
+            self.finish(step)
+        } else {
+            match self.value(&call.code, frame) {
+                Some(v @ Value::Pattern(_)) => {
+                    let id = self.pool.body(*i).id?;
+                    Some(self.named(v, id))
+                }
+                None if self.problem.is_some() => {
+                    let body = self.pool.body(*i);
+                    self.name(&body, Some(at.clone()));
+                    None
+                }
+                answer => answer,
+            }
+        };
+        let mut places = frame.places.borrow_mut();
+        for place in call.places.iter().flatten() {
+            places[*place] = Place::Empty;
+        }
+        answer
     }
 
     /// A pattern takes the name of the definition that made it.
@@ -1916,6 +2108,8 @@ impl Run<'_, '_> {
                 kept: Cell::new(false),
             })
         });
+        // Lowering decides how many places the code needs.
+        body.code(self.program, self.pool);
         let fresh = Rc::get_mut(&mut frame).expect("a spare frame has one owner");
         fresh.outer = outer.cloned();
         let places = fresh.places.get_mut();
@@ -2041,6 +2235,7 @@ impl Run<'_, '_> {
                 let step = self.enter(callee, frame, args, at)?;
                 self.finish(step)?
             }
+            Code::Inline(call) => self.inline(call, frame)?,
             Code::Name(known, at) => {
                 if let Some(v) = known.get() {
                     return Some(v.clone());
