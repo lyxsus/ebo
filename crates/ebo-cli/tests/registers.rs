@@ -335,6 +335,17 @@ grown(xs, n) = if(n == 0, xs, grown(concat(xs, [(n: n, first: xs[0])]), n - 1)).
         let found = run(&format!("{shared}\n{call}"));
         assert_eq!(found.trim(), format!("result = {expected}"), "{call}");
     }
+    // Threads write and read JSON.
+    let json = "
+{ parseJson, toJson } = std::json.
+read(texts) = [parseJson(t)::a for t in texts].
+written() = [toJson((id: rows[r - 3000 * floor(r / 3000)]::id, w: [1.5, \"q\"])) for r in arange(0, 60000, 1)].
+sum_of() = sum(read([toJson((a: r::id, b: [r::id])) for r in rows])).
+last() = parseJson(written()[59999])::id.";
+    for (call, expected) in [("sum_of()", "4498500"), ("last()", "2999")] {
+        let found = run(&format!("{json}\n{call}"));
+        assert_eq!(found.trim(), format!("result = {expected}"), "{call}");
+    }
     let late = run("[floor(steps(n, 0) / (n - 90000)) for n in arange(1, 100000, 1)]");
     assert!(late.contains("[K002]"), "{late}");
     let many = "count([1 for a in arange(0, 6000, 1) for b in arange(0, 3000, 1) if b == a])";
