@@ -3,12 +3,12 @@ mod navigation;
 mod resources;
 mod semantics;
 use ebo_analysis::{Analysis, Database};
+use ebo_runtime::lang::{self, editor};
 use ebo_syntax::{Entry, TextRange};
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DocumentFormattingParams, DocumentSymbolParams, Position, Range, SymbolKind,
-    TextDocumentSyncKind, TextEdit, Uri,
+    DocumentFormattingParams, DocumentSymbolParams, Position, Range, TextDocumentSyncKind, Uri,
 };
 use serde_json::{Value, from_value, json};
 use std::{
@@ -42,27 +42,22 @@ impl Document {
 
     fn diagnostics(&self, uri: &Uri) -> Notification {
         let file = self.analysis(uri);
-        let mut diagnostics: Vec<_> = file
-            .parse
-            .diagnostics
-            .iter()
-            .chain(file.lints())
-            .map(|d| {
-                json!({
-                    "range": range(file, d.range),
-                    "severity": if d.code.starts_with('L') { 2 } else { 1 },
-                    "code": d.code, "source": "ebo", "message": d.message
-                })
-            })
+        let found = file.parse.diagnostics.iter().chain(file.lints());
+        let found: Vec<_> = found
+            .filter(|_| !uri.as_str().ends_with(".ttl"))
+            .map(|d| json!([range(file, d.range), d.code, d.message]))
             .collect();
-        if uri.as_str().ends_with(".ttl") {
-            diagnostics.clear()
-        }
-        diagnostics.extend(
-            self.insights
-                .iter()
-                .filter_map(semantics::Insight::diagnostic),
-        );
+        let insights: Vec<_> = self
+            .insights
+            .iter()
+            .filter(|i| i.problem())
+            .map(|i| i.json())
+            .collect();
+        let diagnostics = editor("diagnostics", vec![found.into(), insights.into()])
+            .unwrap_or_else(|message| {
+                let start = Range::default();
+                json!([{"range":start,"severity":1,"source":"ebo","message":message}])
+            });
         Notification::new(
             "textDocument/publishDiagnostics".into(),
             json!({"uri":uri, "version":self.version, "diagnostics":diagnostics}),
@@ -171,55 +166,45 @@ impl Session {
         };
         let file = doc.analysis(&uri);
         if req.method == "textDocument/foldingRange" {
-            let mut spans = std::collections::BTreeSet::new();
-            for n in file.parse.root().descendants().skip(1) {
+            let lines = file.parse.root().descendants().skip(1).map(|n| {
                 let r = range(file, n.text_range());
-                if r.end.line > r.start.line + 1 {
-                    spans.insert((r.start.line, r.end.line - 1));
-                }
-            }
-            let folds: Vec<_> = spans
-                .into_iter()
-                .map(|(a, b)| json!({"startLine":a,"endLine":b}))
-                .collect();
-            return Response::new_ok(req.id, folds);
+                json!([r.start.line, r.end.line])
+            });
+            return answer(req.id, "folds", vec![lines.collect()]);
         }
         if req.method == "textDocument/formatting" {
             if !file.parse.diagnostics.is_empty() {
                 return Response::new_ok(req.id, Value::Null);
             }
-            let text = match ebo_runtime::lang::format(&file.parse) {
+            let text = match lang::format(&file.parse) {
                 Ok(text) => text,
                 Err(d) => {
                     return Response::new_err(req.id, ErrorCode::InternalError as i32, d.message);
                 }
             };
-            let edits: Vec<_> = (text != file.source())
-                .then(|| TextEdit::new(range(file, file.parse.root().text_range()), text))
-                .into_iter()
-                .collect();
-            return Response::new_ok(req.id, edits);
+            let whole = json!(range(file, file.parse.root().text_range()));
+            let arguments = vec![whole, file.source().into(), text.into()];
+            return answer(req.id, "formatted", arguments);
         }
-        let symbols: Vec<_> = file
-            .definitions()
-            .iter()
-            .map(|symbol| {
-                let name = range(file, symbol.range);
-                let kind = if symbol.is_function {
-                    SymbolKind::FUNCTION
-                } else {
-                    SymbolKind::CONSTANT
-                };
-                if self.hierarchical {
-                    json!({"name":symbol.name, "kind":kind,
-                    "range":range(file, symbol.definition_range), "selectionRange":name})
-                } else {
-                    json!({"name":symbol.name, "kind":kind,
-                    "location":{"uri":uri, "range":name}})
-                }
-            })
-            .collect();
-        Response::new_ok(req.id, symbols)
+        let symbols = file.definitions().iter().map(|symbol| {
+            let whole = range(file, symbol.definition_range);
+            json!([
+                symbol.name,
+                symbol.is_function,
+                range(file, symbol.range),
+                whole
+            ])
+        });
+        let arguments = vec![json!(uri), self.hierarchical.into(), symbols.collect()];
+        answer(req.id, "symbols", arguments)
+    }
+}
+
+/// Reply with what a function of `editor.ebo` returns.
+fn answer(id: RequestId, function: &'static str, arguments: Vec<Value>) -> Response {
+    match editor(function, arguments) {
+        Ok(result) => Response::new_ok(id, result),
+        Err(message) => Response::new_err(id, ErrorCode::InternalError as i32, message),
     }
 }
 
@@ -334,7 +319,7 @@ impl Session {
             );
         };
         let uri = params.text_document.uri;
-        let mut out = Vec::new();
+        let (mut values, mut calls) = (vec![], vec![]);
         if let Some(doc) = self.open.get(&uri) {
             let file = doc.analysis(&uri);
             if let Ok(p) = self.linked(
@@ -342,33 +327,26 @@ impl Session {
                 false,
             ) {
                 let analysis = ebo_runtime::static_check::analyze(&p);
-                let inside = |pos: Position| params.range.start <= pos && pos < params.range.end;
                 for (id, sort) in analysis.bindings {
                     let b = p.binding(id);
-                    if b.owner != 0
-                        || sort == "?"
-                        || b.annotation().is_some()
-                        || b.kind != ebo_modules::KindOfBinding::Value
+                    if b.owner == 0
+                        && b.annotation().is_none()
+                        && b.kind == ebo_modules::KindOfBinding::Value
                     {
-                        continue;
-                    }
-                    let pos = range(file, b.name.text_range()).end;
-                    if inside(pos) {
-                        out.push(json!({"position":pos,"label":format!(": {sort}"),"kind":1}))
+                        let end = range(file, b.name.text_range()).end;
+                        values.push(json!([end, sort.to_string()]))
                     }
                 }
                 for call in analysis.host_calls {
-                    if call.site.module != 0 {
-                        continue;
-                    }
-                    let pos = range(file, call.site.range).end;
-                    if inside(pos) {
-                        out.push(json!({"position":pos,"label":format!(" ! {}",call.operation),"tooltip":call.requirement()}))
+                    if call.site.module == 0 {
+                        let end = range(file, call.site.range).end;
+                        calls.push(json!([end, call.operation, call.requirement()]))
                     }
                 }
             }
         }
-        Response::new_ok(req.id, out)
+        let arguments = vec![json!(params.range), values.into(), calls.into()];
+        answer(req.id, "hints", arguments)
     }
 }
 

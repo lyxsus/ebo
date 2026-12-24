@@ -2,10 +2,11 @@
 //! Imports refer to open URIs. No filesystem reads, fetches or evaluation.
 use super::{Session, range};
 use ebo_modules::library;
-use ebo_modules::{Problem, Program, Site, Source, requests};
+use ebo_modules::{Problem, Program, Site, Source, Usage, requests};
+use ebo_runtime::lang::editor;
 use ebo_syntax::TextSize;
 use lsp_server::{ErrorCode, Request, Response};
-use lsp_types::{TextDocumentPositionParams, TextEdit, Uri};
+use lsp_types::{Position, TextDocumentPositionParams, Uri};
 use serde_json::{Value, from_value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use url::Url;
@@ -96,7 +97,8 @@ impl Session {
             "textDocument/completion" => {
                 self.complete(source, offset, !file.parse.diagnostics.is_empty())
             }
-            method => self.navigate(source, offset, method, &req.params),
+            "textDocument/rename" => self.rename(source, params.position, &req.params),
+            method => self.navigate(source, params.position, method, &req.params),
         };
         match response {
             Ok(result) => Response::new_ok(req.id, result),
@@ -107,74 +109,59 @@ impl Session {
         }
     }
 
+    fn place(&self, program: &Program, site: Site) -> Value {
+        let location = &program.module(site.module).source.location;
+        let uri = location.parse::<Uri>().unwrap();
+        json!({"uri":uri,"range":range(self.open[&uri].analysis(&uri), site.range)})
+    }
+
+    /// The usages as `editor.ebo` reads them.
+    fn usages(&self, program: &Program, usages: &[Usage]) -> Value {
+        let usages = usages.iter().map(|u| {
+            let place = |site: &Site| self.place(program, *site);
+            let definitions: Vec<_> = u.definitions.iter().map(place).collect();
+            json!([
+                place(&u.site),
+                u.declaration,
+                u.site.module == 0,
+                definitions
+            ])
+        });
+        usages.collect()
+    }
+
     fn navigate(
         &self,
         source: Source,
-        offset: TextSize,
+        position: Position,
         method: &str,
         params: &Value,
     ) -> Result<Value, String> {
-        let clients = matches!(method, "textDocument/references" | "textDocument/rename");
+        let clients = method == "textDocument/references";
         let program = self.linked(source, clients).map_err(|e| e.to_string())?;
+        let usages = self.usages(&program, &program.usages());
+        let declarations = params
+            .pointer("/context/includeDeclaration")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        editor(
+            "navigate",
+            vec![json!(method), json!(position), usages, declarations.into()],
+        )
+    }
+
+    fn rename(&self, source: Source, position: Position, params: &Value) -> Result<Value, String> {
+        let program = self.linked(source, true).map_err(|e| e.to_string())?;
         let usages = program.usages();
-        let Some(usage) = usages
-            .iter()
-            .filter(|u| u.site.module == 0 && u.site.range.contains_inclusive(offset))
-            .max_by_key(|u| u.site.range.start())
-        else {
-            if method == "textDocument/rename" {
-                return Err("no lexical binding at this position".into());
-            }
-            return Ok(Value::Null);
+        let found = self.usages(&program, &usages);
+        let answer = editor("renamed", vec![json!(position), found])?;
+        let Some(usage) = answer["value"].as_u64().map(|i| &usages[i as usize]) else {
+            return Err(answer["message"].as_str().unwrap_or_default().into());
         };
-        let location = |site: Site| {
-            let uri = program
-                .module(site.module)
-                .source
-                .location
-                .parse::<Uri>()
-                .unwrap();
-            let analysis = self.open[&uri].analysis(&uri);
-            let range = range(analysis, site.range);
-            (uri, range)
-        };
-        let as_json = |site: Site| {
-            let (uri, span) = location(site);
-            json!({"uri":uri,"range":span})
-        };
-        if method == "textDocument/definition" {
-            return Ok(Value::Array(
-                usage.definitions.iter().copied().map(as_json).collect(),
-            ));
-        }
-        let [definition] = usage.definitions.as_slice() else {
-            return Err("need one unambiguous binding".into());
-        };
-        if method == "textDocument/prepareRename" {
-            return Ok(as_json(usage.site)["range"].clone());
-        }
-        if method == "textDocument/references" {
-            let include = params
-                .pointer("/context/includeDeclaration")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let references = usages
-                .iter()
-                .filter(|u| (include || !u.declaration) && u.definitions.contains(definition))
-                .map(|u| as_json(u.site))
-                .collect();
-            return Ok(Value::Array(references));
-        }
         let new = params["newName"].as_str().ok_or("expected newName")?;
-        let mut changes = BTreeMap::<String, Vec<TextEdit>>::new();
-        for site in program.rename(&usages, *definition, new)? {
-            let (uri, span) = location(site);
-            changes
-                .entry(uri.as_str().to_owned())
-                .or_default()
-                .push(TextEdit::new(span, new.into()));
-        }
-        Ok(json!({"changes":changes}))
+        let sites = program.rename(&usages, usage.definitions[0], new)?;
+        let places = sites.into_iter().map(|site| self.place(&program, site));
+        editor("edits", vec![places.collect(), new.into()])
     }
 
     fn complete(
@@ -183,51 +170,29 @@ impl Session {
         offset: TextSize,
         incomplete: bool,
     ) -> Result<Value, String> {
-        let at = usize::from(offset);
-        let name = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
-        let start = source.text()[..at].trim_end_matches(name).len();
-        let end = source.text().len() - source.text()[at..].trim_start_matches(name).len();
-        let typed = &source.text()[start..at];
-        let qualifier = typed.rsplit_once("::").map(|(path, _)| path.to_owned());
-        // Replace the partial path in a private copy so a missing suffix
-        // cannot fail link before we can offer its legal export names.
-        if qualifier.is_some() || incomplete {
-            let suffix = if source.text()[end..].trim().is_empty() {
-                "."
-            } else {
-                ""
-            };
-            let replacement = qualifier
-                .as_deref()
-                .filter(|s| {
-                    s.is_empty()
-                        || s.starts_with("src::")
-                        || s.starts_with("project::")
-                        || s.starts_with("packages::")
-                })
-                .unwrap_or("eboCursor");
+        let (before, after) = source.text().split_at(usize::from(offset));
+        let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+        let arguments = vec![line.into(), after.into(), incomplete.into()];
+        let answer = editor("completing", arguments)?;
+        let size = |key: &str| answer[key].as_str().map_or(0, str::len);
+        let start = before.len() - size("typed");
+        let end = before.len() + size("rest");
+        if let Some(text) = answer["text"][0].as_str() {
             let (before, after) = (&source.text()[..start], &source.text()[end..]);
-            let text = format!("{before}{replacement}{suffix}{after}");
+            let text = format!("{before}{text}{after}");
             source.set_text(text);
         }
         let program = self.linked(source, false).map_err(|e| e.to_string())?;
-        let names =
-            program.completions(0, TextSize::try_from(start).unwrap(), qualifier.as_deref());
-        Ok(Value::Array(
-            names
-                .into_iter()
-                .map(|(label, detail)| {
-                    // The detail of a standard name is its signature or path.
-                    let doc = library::entry(&label)
-                        .filter(|d| d.signature.as_ref() == Some(&detail))
-                        .or_else(|| library::module(&detail).filter(|_| detail.contains("::")));
-                    let mut item = json!({"label":label,"detail":detail});
-                    if let Some(doc) = doc {
-                        item["documentation"] = doc.comment.clone().into();
-                    }
-                    item
-                })
-                .collect(),
-        ))
+        let start = TextSize::try_from(start).unwrap();
+        let names = program.completions(0, start, answer["path"][0].as_str());
+        let names = names.into_iter().map(|(label, detail)| {
+            // The detail of a standard name is its signature or path.
+            let doc = library::entry(&label)
+                .filter(|d| d.signature.as_ref() == Some(&detail))
+                .or_else(|| library::module(&detail).filter(|_| detail.contains("::")))
+                .map(|d| d.comment.clone());
+            json!([label, detail, Vec::from_iter(doc)])
+        });
+        editor("completions", vec![names.collect()])
     }
 }

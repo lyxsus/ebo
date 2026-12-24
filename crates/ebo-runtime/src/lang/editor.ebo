@@ -1,0 +1,445 @@
+# Answers of the language server. The host links the open buffers and gives
+# what it found in them, with ranges as the protocol writes them. This file
+# chooses what to show, words it and shapes the replies.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+
+# How many hints a hover shows, and how many links to evidence a request gets.
+SHOWN = 32.
+
+FUNCTION = 12.
+CONSTANT = 14.
+
+among(value, items) = count([i for i in items if i == value]) > 0.
+
+# ---- Positions ----
+
+before(a, b) = a::line < b::line | (a::line == b::line & a::character < b::character).
+
+inside(p, range) = !before(p, range::start) & before(p, range::end).
+
+# A cursor just after a name still points at it.
+touches(p, range) = !before(p, range::start) & !before(range::end, p).
+
+# ---- Outline, folding and formatting ----
+
+pub symbols(uri, nested, definitions) = [
+    {
+        kind = if(d[1], FUNCTION, CONSTANT).
+        if(
+            nested,
+            (name: d[0], kind: kind, range: d[3], selectionRange: d[2]),
+            (name: d[0], kind: kind, location: (uri: uri, range: d[2]))
+        )
+    } for d in definitions
+].
+
+# Syntax that takes three lines or more folds, and its last line stays visible.
+# A pair has the first and the last line.
+pub folds(pairs) = {
+    long = [p for p in pairs if p[1] > p[0] + 1].
+    order = sortOrder([p[0] * 4294967296 + p[1] for p in long]).
+    sorted = [long[i] for i in order].
+    [
+        (startLine: sorted[i][0], endLine: sorted[i][1] - 1) for i in std::nn::arange(0, count(sorted), 1) if i == 0 | sorted[i] != sorted[i - 1]
+    ]
+}.
+
+pub formatted(range, source, text) = if(source == text, [], [(range: range, newText: text)]).
+
+# ---- Names ----
+
+# A usage has its place, whether it declares the name, whether it is in the
+# buffer that the request names, and the places of its definitions.
+under(p, usages) = {
+    found = [
+        i for i in std::nn::arange(0, count(usages), 1) if usages[i][2] & touches(p, usages[i][0]::range)
+    ].
+    start(i) = usages[i][0]::range::start.
+    last(best, k) = if(before(start(found[k]), start(best)), best, found[k]).
+    if(count(found) == 0, [], [iterate(found[0], count(found), last)])
+}.
+
+answered(value) = (ok: true, value: value).
+
+failed(message) = (ok: false, message: message).
+
+pub navigate(method, p, usages, declarations) = {
+    at = under(p, usages).
+    if(
+        count(at) == 0,
+        null(),
+        {
+            usage = usages[at[0]].
+            definitions = usage[3].
+            if {
+                method == "textDocument/definition" => definitions;
+                count(definitions) != 1 => null();
+                method == "textDocument/prepareRename" => usage[0]::range;
+                else => [
+                    u[0] for u in usages if (declarations | !u[1]) & among(definitions[0], u[3])
+                ]
+            }
+        }
+    )
+}.
+
+# Which usage a rename starts from.
+pub renamed(p, usages) = {
+    at = under(p, usages).
+    if {
+        count(at) == 0 => failed("no lexical binding at this position");
+        count(usages[at[0]][3]) != 1 => failed("need one unambiguous binding");
+        else => answered(at[0])
+    }
+}.
+
+# The host checked that the new name fits in all of these places.
+pub edits(places, name) = {
+    uris = uniqueKeys([p::uri for p in places]).
+    file(uri) = join(
+        [
+            toJson(uri),
+            toJson([(range: p::range, newText: name) for p in places if p::uri == uri])
+        ],
+        ":"
+    ).
+    (
+        changes: parseJson(join(["{", join([file(u) for u in uris], ","), "}"], ""))
+    )
+}.
+
+# What a completion replaces: `typed` before the cursor and `rest` after it. A
+# partial path would fail to link before its legal names are known, so a
+# private copy of the buffer gets `text` there.
+pub completing(line, following, incomplete) = {
+    typed = replaceRegex(line, "^(?s:.*[^\\p{Alphabetic}\\p{N}_:])", "").
+    rest = findRegex(following, "^[\\p{Alphabetic}\\p{N}_:]*")[0]::text.
+    after = replaceRegex(following, "^[\\p{Alphabetic}\\p{N}_:]*", "").
+    path = [m::groups[0] for m in findRegex(typed, "^(.*)::")].
+    end = if(trim(after) == "", ".", "").
+    known = count(path) == 1 & matchesRegex(join(path, ""), "^$|^(src|project|packages)::").
+    (
+        typed: typed,
+        rest: rest,
+        path: path,
+        text: if {
+            count(path) == 0 & !incomplete => [];
+            known => [join([path[0], end], "")];
+            else => [join(["eboCursor", end], "")]
+        }
+    )
+}.
+
+pub completions(names) = [
+    if(
+        count(n[2]) == 0,
+        (label: n[0], detail: n[1]),
+        (label: n[0], detail: n[1], documentation: n[2][0])
+    ) for n in names
+].
+
+# ---- Inlay hints ----
+
+# A value without an annotation shows its sort, and a call its operation.
+pub hints(range, values, calls) = concat(
+    [
+        (position: v[0], label: format(": ", v[1]), kind: 1) for v in values if v[1] != "?" & inside(v[0], range)
+    ],
+    [
+        (position: c[0], label: format(" ! ", c[1]), tooltip: c[2]) for c in calls if inside(c[0], range)
+    ]
+).
+
+# ---- Insights ----
+
+# An insight has a range, notes, a code if it is a problem, and links to
+# evidence. A note is a list with its kind first.
+list(texts) = join(texts, ", ").
+
+filled(texts) = join([t for t in texts if t != ""], "\n").
+
+note(n) = if {
+    n[0] == "text" => n[1];
+    n[0] == "binding" => format(n[1], " · ", n[2]);
+    n[0] == "usage" => filled(n[1]);
+    n[0] == "call" => format(n[1], " ", n[2], "\nThe editor never invokes a model.");
+    n[0] == "deferred" => format("Deferred · ", n[1]);
+    n[0] == "check" => format(n[1], " = ", n[2], " · ", n[3], " as ", n[4], "\n", n[5]);
+    n[0] == "derived" => format(n[1], " · ", n[2], " → ", n[3]);
+    n[0] == "lineage" => format("rule ", n[1], " · ", n[2], " ", n[3], " ", n[4]);
+    n[0] == "member" => format(n[1], " = ", n[2]);
+    n[0] == "members" => list([format(m[0], " = ", m[1]) for m in n[1]]);
+    n[0] == "distinct" => format(n[1], " distinct ", n[2], " · required ", n[3]);
+    n[0] == "absent" => format("No match for ", n[1], " on complete inputs");
+    n[0] == "inferred" => format("Inferred ", n[1], " as ", n[2]);
+    n[0] == "supporting" => join(
+        concat(
+            ["Supporting assertions"],
+            [list([format(m[0], " = ", m[1]) for m in row]) for row in n[1]]
+        ),
+        " · "
+    );
+    else => mathematical(n)
+}.
+
+mathematical(n) = if {
+    n[0] == "reduction" => format("Reduce ", n[1], " → ", n[2]);
+    n[0] == "step" => format(
+        "#",
+        n[1],
+        " ",
+        n[2],
+        " ",
+        n[3],
+        " → ",
+        n[4],
+        if(n[5] == "0", "", format(" · reused ", n[5], "×"))
+    );
+    n[0] == "residual" => format("Residual · ", n[1], "\nFree · ", list(n[2]));
+    n[0] == "requires" => format("Requires ", n[1]);
+    n[0] == "solution" => format(n[1], " · ", n[2], " · ", n[3]);
+    n[0] == "interval" => format(n[1], " over ", n[2]);
+    n[0] == "linear" => format(n[1], " over ", if(n[2], "Int", "Rational"));
+    n[0] == "claim" => format(n[1], " over ", n[2], " · ", n[3], "\n", join(n[4], "\n"));
+    n[0] == "proof" => format("Certified · ", n[1], "\n", join(n[2], "\n"));
+    n[0] == "law" => format(if(n[2], "backward", "forward"), " · ", n[1]);
+    n[0] == "fixed" => format(
+        "Least fixed point · ",
+        n[1],
+        " terms in ",
+        n[2],
+        " growing rounds"
+    );
+    n[0] == "round" => format("Round ", n[1], " adds ", list(n[2]));
+    n[0] == "dense" => format(n[1], n[2], " · ", n[3], " bytes · row-major · ", n[4]);
+    n[0] == "labeled" => format(n[1], n[2], " · keyed tensor");
+    n[0] == "axis" => format(
+        "Axis ",
+        n[1],
+        " · ",
+        n[2],
+        " keys at ",
+        n[3],
+        " · ",
+        list(n[4])
+    );
+    n[0] == "cells" => format("Keyed cells ", n[1], " · ", n[2], "\n", n[3]);
+    n[0] == "bytes" => format(n[1], " bytes · ", n[2]);
+    n[0] == "training" => format(
+        "Local training step · loss ",
+        n[1],
+        " → ",
+        n[2],
+        "\nRevision ",
+        n[3]
+    );
+    else => logical(n)
+}.
+
+logical(n) = if {
+    n[0] == "path" => format(
+        n[1],
+        " · ",
+        n[2],
+        " endpoints · ",
+        n[3],
+        " witnesses · ",
+        n[4],
+        "\n",
+        n[5]
+    );
+    n[0] == "shacl" => format("SHACL · ", n[1], " targets · ", n[2], " violations");
+    n[0] == "violation" => format(n[1], " ", n[2], " · ", n[3], " · ", n[4]);
+    n[0] == "rule" => format("Rule · ", n[1], " · ", n[2]);
+    n[0] == "clause" => format("Rule · ", n[1], " premises → ", n[2]);
+    n[0] == "theory" => format("Theory · ", n[1], " explicit rules");
+    n[0] == "closure" => format("Checked closure · ", n[1], " facts in ", n[2], " rounds");
+    n[0] == "evidence" => format("Evidence · ", n[1], " · ", n[2], "\n", n[3]);
+    n[0] == "discovery" => format(
+        "Discovery · ",
+        n[1],
+        " of ",
+        n[2],
+        " proposed rules proved · ",
+        n[3]
+    );
+    n[0] == "shortcuts" => format("Membership plan · ", n[1], " checked shortcuts");
+    n[0] == "code" => format(
+        "Verified code · ",
+        n[1],
+        " instructions · ",
+        n[2],
+        " proof steps · ",
+        n[3]
+    );
+    n[0] == "lookup" => format(
+        "Verified finite lookup · cases ",
+        n[1],
+        " · ",
+        n[2],
+        " B · field widths ",
+        n[3]
+    );
+    n[0] == "syntax" => format("Inert syntax · ", n[1], " nodes · ", n[2], " bindings");
+    else => planned(n)
+}.
+
+planned(n) = if {
+    n[0] == "representation" => format(
+        n[1],
+        " · ",
+        n[2],
+        " observations → ",
+        n[3],
+        " states · ",
+        n[4],
+        " bits at most"
+    );
+    n[0] == "index" => format("Index · ", n[1], "\n", n[2]);
+    n[0] == "placement" => format(
+        "Placement · ",
+        n[1],
+        " sites · ",
+        n[2],
+        " candidates · optimal ",
+        n[3],
+        "\nAssignments ",
+        n[4],
+        " · host permission required"
+    );
+    n[0] == "preview" => format("Local preview · ", n[1], " · cost ", n[2], "\n", n[3]);
+    n[0] == "plan" => format(
+        n[1],
+        " plan · ",
+        n[2],
+        " · ",
+        n[3],
+        " worlds · ",
+        n[4],
+        " answers"
+    );
+    n[0] == "expected" => format("Expected reads ", n[1], " · worst ", n[2]);
+    n[0] == "indistinguishable" => format("Indistinguishable worlds ", n[1]);
+    n[0] == "execution" => format(n[1], " · ", n[2], " reads · ", n[3], " batches");
+    n[0] == "watch" => format(n[1], " watch · ", n[2], " keys · ", n[3], " witnesses");
+    n[0] == "grouped" => format(
+        "Grouped by ",
+        list(n[3]),
+        " · ",
+        n[1],
+        " updated · ",
+        n[2],
+        " reused"
+    );
+    n[0] == "fresh" => format("Fresh evaluation · ", n[1]);
+    n[0] == "changes" => format(
+        n[1],
+        " added · ",
+        n[2],
+        " removed · ",
+        n[3],
+        " proof changes · ",
+        n[4],
+        " rejection changes"
+    );
+    n[0] == "incomplete" => "Incomplete exclusion · roster withheld";
+    n[0] == "cards" => format(n[1], " eligible · ", n[2]);
+    n[0] == "ranked" => format(n[1], " scored · ", n[2], " reused");
+    else => require(false, n)
+}.
+
+text(insight) = join([note(n) for n in insight::notes], "\n").
+
+# The events that made a triple of a Turtle file, which has no ranges.
+title(link) = {
+    triple = join(link::triple, " ").
+    if(link::events == "", triple, format(triple, " · Turtle events ", link::events))
+}.
+
+# Lints are advice. Everything else that has a code is wrong.
+WARNING = 2.
+ERROR = 1.
+
+# `found` has the problems of the syntax and the lints: a range, a code and a
+# message each.
+pub diagnostics(found, insights) = concat(
+    [
+        (
+            range: d[0],
+            severity: if(matchesRegex(d[1], "^L"), WARNING, ERROR),
+            code: d[1],
+            source: "ebo",
+            message: d[2]
+        ) for d in found
+    ],
+    [
+        (
+            range: i::range,
+            severity: ERROR,
+            source: "ebo",
+            code: i::code,
+            message: text(i),
+            relatedInformation: [
+                (location: (uri: l::uri, range: l::range), message: title(l)) for l in i::links if !isNull(l::range)
+            ]
+        ) for i in insights
+    ]
+).
+
+pub hover(p, insights) = {
+    here = take([i for i in insights if inside(p, i::range)], SHOWN).
+    evidence(l, k) = if(
+        matchesRegex(l::uri, "^file:"),
+        format(
+            " [Evidence ",
+            k + 1,
+            "](<",
+            replace(l::uri, ">", "%3E"),
+            if(isNull(l::range), "", format("#L", l::range::start::line + 1)),
+            ">)"
+        ),
+        ""
+    ).
+    shown(i) = join(
+        concat(
+            [format("    ", line, "\n") for line in lines(text(i))],
+            [
+                evidence(i::links[k], k) for k in std::nn::arange(0, count(i::links), 1)
+            ],
+            ["\n\n"]
+        ),
+        ""
+    ).
+    if(
+        count(here) == 0,
+        null(),
+        (
+            contents: (kind: "markdown", value: join([shown(i) for i in here], ""))
+        )
+    )
+}.
+
+pub actions(range, insights) = {
+    touching = [
+        i for i in insights if !before(range::end, i::range::start) & !before(
+            i::range::end,
+            range::start
+        )
+    ].
+    found = [
+        (
+            title: format("Ebo · ", title(l)),
+            command: "ebo.openEvidence",
+            arguments: [(uri: l::uri, version: l::version, range: l::range)]
+        ) for i in touching for l in i::links
+    ].
+    add(chosen, i) = if(
+        count(chosen) == SHOWN | among(found[i], chosen),
+        chosen,
+        concat(chosen, [found[i]])
+    ).
+    iterate([], count(found), add)
+}.

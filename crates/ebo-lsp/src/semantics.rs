@@ -1,6 +1,6 @@
 //! One set of observations per open revision. Only an explicitly opted-in
 //! session may evaluate, and the reader has no filesystem or network fallback.
-use super::{Session, navigation::resolve, range};
+use super::{Session, answer, navigation::resolve, range};
 use ebo_analysis::Analysis;
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
@@ -15,42 +15,54 @@ use ebo_runtime::{
 use ebo_syntax::{Kind, TextSize};
 use lsp_server::{ErrorCode, Request, Response};
 use lsp_types::{Position, Range, Uri};
-use serde_json::{Value, json};
-use std::fmt::Write;
+use serde_json::{Value, from_value, json};
+
+/// What `editor.ebo` words: a kind, texts, then other values.
+macro_rules! note {
+    ($kind:literal $(, $text:expr)* $(; $value:expr)*) => {
+        Value::Array(vec![$kind.into() $(, $text.to_string().into())* $(, json!($value))*])
+    };
+}
 
 #[derive(PartialEq)]
 struct Link {
     uri: Uri,
     version: i32,
     span: Option<Range>,
-    title: String,
+    triple: [String; 3],
+    /// The events that made a triple of a Turtle file.
+    events: String,
 }
 
+#[derive(PartialEq)]
 pub(super) struct Insight {
     span: Range,
-    text: String,
+    notes: Vec<Value>,
     code: Option<&'static str>,
     links: Vec<Link>,
 }
 
 impl Insight {
-    fn new(span: Range, text: impl Into<String>, code: Option<&'static str>) -> Self {
+    fn new(span: Range, note: Value, code: Option<&'static str>) -> Self {
         Self {
             span,
-            text: text.into(),
+            notes: vec![note],
             code,
             links: vec![],
         }
     }
 
-    pub fn diagnostic(&self) -> Option<Value> {
-        let code = self.code?;
-        Some(
-            json!({"range":self.span,"severity":1,"source":"ebo","code":code,"message":self.text,
-                "relatedInformation":self.links.iter().filter_map(|l|Some(json!({
-                    "location":{"uri":l.uri,"range":l.span?},"message":l.title}))).collect::<Vec<_>>()
-            }),
-        )
+    pub fn problem(&self) -> bool {
+        self.code.is_some()
+    }
+
+    pub fn json(&self) -> Value {
+        let links = self.links.iter().map(|l| {
+            json!({"uri":l.uri,"version":l.version,"range":l.span,
+                "triple":l.triple,"events":l.events})
+        });
+        json!({"range":self.span,"notes":self.notes,"code":self.code,
+            "links":links.collect::<Vec<_>>()})
     }
 
     /// Link a bounded sample of the explanation. A large group should
@@ -78,26 +90,17 @@ impl Insight {
                         required,
                         groups,
                     } = group.as_ref();
-                    write!(
-                        self.text,
-                        "\n{} distinct {column} · required {required}",
-                        groups.len()
-                    )
-                    .unwrap();
+                    self.notes
+                        .push(note!("distinct", groups.len(), column, required));
                     for (term, nested) in groups.iter().take(8) {
                         if *remaining == 0 {
                             break;
                         }
-                        write!(self.text, "\n{column} = {}", term.text()).unwrap();
+                        self.notes.push(note!("member", column, term.text()));
                         self = self.witnesses(session, listed(nested), remaining);
                     }
                 }
-                Step::Absent(absent) => write!(
-                    self.text,
-                    "\nNo match for {} on complete inputs",
-                    absent.pattern
-                )
-                .unwrap(),
+                Step::Absent(absent) => self.notes.push(note!("absent", absent.pattern)),
             }
         }
         self
@@ -108,7 +111,7 @@ impl Insight {
             match fact.basis() {
                 Basis::Derived { rule, .. } => {
                     let [s, _, o] = fact.triple;
-                    write!(self.text, "\n{rule} · {} → {}", s.text(), o.text()).unwrap();
+                    self.notes.push(note!("derived", rule, s.text(), o.text()));
                 }
                 Basis::Asserted(a) => {
                     // Conclusions of a rule program link to the facts it used.
@@ -120,7 +123,7 @@ impl Insight {
                     for fact in lineage.iter().filter(|f| !f.supports.is_empty()).take(32) {
                         let [s, p, o] = fact.triple.each_ref().map(|t| t.text());
                         let rule = fact.supports[0].rule;
-                        write!(self.text, "\nrule {rule} · {s} {p} {o}").unwrap();
+                        self.notes.push(note!("lineage", rule, s, p, o));
                     }
                     let stated = a.origins.iter().map(|o| (&a.triple, o.as_ref()));
                     let earlier = lineage
@@ -136,18 +139,13 @@ impl Insight {
                             continue;
                         };
                         let file = doc.analysis(uri);
-                        let title = format!(
-                            "{} {} {}",
-                            triple[0].text(),
-                            triple[1].text(),
-                            triple[2].text()
-                        );
-                        let mut add = |span: Option<Range>, title: String| {
+                        let mut add = |span: Option<Range>, events: String| {
                             let link = Link {
                                 uri: uri.clone(),
                                 version: doc.version,
                                 span,
-                                title,
+                                triple: triple.each_ref().map(|t| t.text().to_string()),
+                                events,
                             };
                             if self.links.len() < 32 && !self.links.contains(&link) {
                                 self.links.push(link)
@@ -157,11 +155,11 @@ impl Insight {
                             if file.position(r.start()).is_some()
                                 && file.position(r.end()).is_some()
                             {
-                                add(Some(range(file, *r)), title.clone());
+                                add(Some(range(file, *r)), String::new());
                             }
                         }
                         if !origin.events.is_empty() {
-                            add(None, format!("{title} · Turtle events {:?}", origin.events))
+                            add(None, format!("{:?}", origin.events))
                         }
                     }
                 }
@@ -201,8 +199,8 @@ impl Session {
             let edited = doc
                 .insights
                 .iter()
-                .filter_map(Insight::diagnostic)
-                .ne(hints.iter().filter_map(Insight::diagnostic));
+                .filter(|i| i.problem())
+                .ne(hints.iter().filter(|i| i.problem()));
             doc.insights = hints;
             if &uri != changed && edited {
                 self.refreshes.push(doc.diagnostics(&uri))
@@ -227,7 +225,7 @@ impl Session {
                 // An unopened dependency can be described on hover. It is
                 // not a diagnostic against the contents of this buffer.
                 let diagnostic = (problem.code != "M001").then_some(problem.code);
-                return vec![Insight::new(span, problem.to_string(), diagnostic)];
+                return vec![Insight::new(span, note!("text", problem), diagnostic)];
             }
         };
         let info = static_check::analyze(&program);
@@ -246,41 +244,38 @@ impl Session {
                 let [definition] = usage.definitions.as_slice() else {
                     continue;
                 };
-                let mut detail = if let Some(&id) = ids.get(definition) {
-                    let mut text = program.signature(id);
-                    let doc = program.documentation(id);
-                    if !doc.is_empty() {
-                        write!(text, "\n{doc}").unwrap()
-                    }
-                    text
+                let mut parts = if let Some(&id) = ids.get(definition) {
+                    vec![program.signature(id), program.documentation(id)]
                 } else if let Some(detail) = program.detail(*definition) {
-                    detail
+                    vec![detail]
                 } else {
                     continue;
                 };
                 if definition.module != 0 {
-                    write!(
-                        detail,
-                        "\n{}",
-                        program.module(definition.module).source.location
+                    parts.push(
+                        program
+                            .module(definition.module)
+                            .source
+                            .location
+                            .to_string(),
                     )
-                    .unwrap()
                 }
-                items.push(Insight::new(range(file, usage.site.range), detail, None))
+                let note = note!("usage"; parts);
+                items.push(Insight::new(range(file, usage.site.range), note, None))
             }
         }
         for (span, doc) in program.standard_uses(0) {
-            items.push(Insight::new(range(file, span), doc.text(), None))
+            items.push(Insight::new(
+                range(file, span),
+                note!("text", doc.text()),
+                None,
+            ))
         }
         for call in &info.host_calls {
             if program.root_module(call.site.module) == 0 {
                 items.push(Insight::new(
                     range(file, call.site.range),
-                    format!(
-                        "{} {}\nThe editor never invokes a model.",
-                        call.operation,
-                        call.requirement()
-                    ),
+                    note!("call", call.operation, call.requirement()),
                     None,
                 ));
             }
@@ -291,7 +286,7 @@ impl Session {
                 let span = range(file, binding.name.text_range());
                 items.push(Insight::new(
                     span,
-                    format!("{} · {kind}", program.signature(id)),
+                    note!("binding", program.signature(id), kind),
                     None,
                 ));
             }
@@ -300,7 +295,7 @@ impl Session {
             if program.root_module(site.module) == 0 {
                 items.push(Insight::new(
                     range(file, site.range),
-                    diag.message,
+                    note!("text", diag.message),
                     Some(diag.code),
                 ))
             }
@@ -310,7 +305,7 @@ impl Session {
                 if program.root_module(s.module) == 0 {
                     items.push(Insight::new(
                         range(file, s.range),
-                        format!("Deferred · {message}"),
+                        note!("deferred", message),
                         None,
                     ))
                 }
@@ -344,9 +339,10 @@ impl Session {
                 if matches!(problem.code, "N004" | "S002") && !info.host_calls.is_empty() => {}
             Err(problem) => {
                 if let Some(span) = at(file, uri, &problem.site) {
-                    let mut hint = Insight::new(span, problem.message, Some(problem.code));
+                    let mut hint =
+                        Insight::new(span, note!("text", problem.message), Some(problem.code));
                     for note in problem.notes.iter().take(12) {
-                        write!(hint.text, "\n{note}").unwrap()
+                        hint.notes.push(note!("text", note))
                     }
                     items.push(hint);
                 }
@@ -366,69 +362,44 @@ impl Session {
 
     pub(super) fn meaning(&self, req: Request) -> Response {
         let params = &req.params;
-        let response = || -> Option<Value> {
-            let uri: Uri = serde_json::from_value(params["textDocument"]["uri"].clone()).ok()?;
-            let Some(doc) = self.open.get(&uri) else {
-                return Some(Value::Null);
-            };
-            if req.method == "textDocument/hover" {
-                let p: Position = serde_json::from_value(params["position"].clone()).ok()?;
-                let mut text = String::new();
-                for hint in doc
-                    .insights
-                    .iter()
-                    .filter(|i| i.span.start <= p && p < i.span.end)
-                    .take(32)
-                {
-                    for line in hint.text.lines() {
-                        writeln!(text, "    {line}").unwrap()
-                    }
-                    for (i, l) in hint.links.iter().enumerate() {
-                        if l.uri.as_str().starts_with("file:") {
-                            let line = l
-                                .span
-                                .map_or(String::new(), |s| format!("#L{}", s.start.line + 1));
-                            let url = l.uri.as_str().replace('>', "%3E");
-                            write!(text, " [Evidence {}](<{url}{line}>)", i + 1).unwrap();
-                        }
-                    }
-                    text.push_str("\n\n");
-                }
-                return Some(if text.is_empty() {
-                    Value::Null
+        let target = || {
+            let uri: Uri = from_value(params["textDocument"]["uri"].clone()).ok()?;
+            Some((
+                uri,
+                if req.method == "textDocument/hover" {
+                    (
+                        "hover",
+                        json!(from_value::<Position>(params["position"].clone()).ok()?),
+                    )
                 } else {
-                    json!({"contents":{"kind":"markdown","value":text}})
-                });
-            }
-            let r: Range = serde_json::from_value(params["range"].clone()).ok()?;
-            let mut out = Vec::new();
-            for hint in doc
-                .insights
-                .iter()
-                .filter(|i| i.span.start <= r.end && r.start <= i.span.end)
-            {
-                for l in &hint.links {
-                    let action = json!({"title":format!("Ebo · {}",l.title),"command":"ebo.openEvidence",
-                        "arguments":[{"uri":l.uri,"version":l.version,"range":l.span}]});
-                    if !out.contains(&action) {
-                        out.push(action)
-                    }
-                    if out.len() == 32 {
-                        return Some(Value::Array(out));
-                    }
-                }
-            }
-            Some(Value::Array(out))
+                    (
+                        "actions",
+                        json!(from_value::<Range>(params["range"].clone()).ok()?),
+                    )
+                },
+            ))
         };
-        match response() {
-            Some(result) => Response::new_ok(req.id, result),
-            None => Response::new_err(
+        let Some((uri, (function, place))) = target() else {
+            return Response::new_err(
                 req.id,
                 ErrorCode::InvalidParams as i32,
                 "invalid evidence request".into(),
-            ),
-        }
+            );
+        };
+        let Some(doc) = self.open.get(&uri) else {
+            return Response::new_ok(req.id, Value::Null);
+        };
+        let insights = doc.insights.iter().map(Insight::json).collect();
+        answer(req.id, function, vec![place, insights])
     }
+}
+
+fn member(name: impl ToString, value: impl ToString) -> [String; 2] {
+    [name.to_string(), value.to_string()]
+}
+
+fn texts(items: &[impl ToString]) -> Vec<String> {
+    items.iter().map(ToString::to_string).collect()
 }
 
 struct Editor<'a> {
@@ -470,8 +441,8 @@ impl Editor<'_> {
         let span = at(self.file, self.uri, &c.site).unwrap_or(fallback);
         let mut insight = Insight::new(
             span,
-            format!(
-                "{} = {} · {} as {}\n{}",
+            note!(
+                "check",
                 c.variable,
                 c.value,
                 c.status.name(),
@@ -490,52 +461,46 @@ impl Editor<'_> {
         if !self
             .items
             .iter()
-            .any(|i| i.span == insight.span && i.text == insight.text)
+            .any(|i| i.span == insight.span && i.notes == insight.notes)
         {
             self.items.push(insight)
         }
     }
     fn reduction(&mut self, r: &Reduction, span: Range) {
-        let mut text = format!("Reduce {} → {}", r.input, r.result);
+        let mut hint = Insight::new(span, note!("reduction", r.input, r.result), None);
         for step in r.steps.iter().take(16) {
-            write!(
-                text,
-                "\n#{} {} {:?} → {}",
-                step.id, step.operation, step.inputs, step.value
-            )
-            .unwrap();
-            if step.reused > 0 {
-                write!(text, " · reused {}×", step.reused).unwrap();
-            }
+            let inputs = format!("{:?}", step.inputs);
+            hint.notes.push(note!(
+                "step",
+                step.id,
+                step.operation,
+                inputs,
+                step.value,
+                step.reused
+            ));
         }
-        self.items.push(Insight::new(span, text, None));
+        self.items.push(hint);
+    }
+    fn note(&mut self, span: Range, note: Value) {
+        self.items.push(Insight::new(span, note, None))
     }
     fn value(&mut self, v: &Output, span: Range) {
         match v {
             Output::LookupTable(t) => {
                 let info = &t.report()["layout"];
-                self.items.push(Insight::new(
-                    span,
-                    format!(
-                        "Verified finite lookup · cases {} · {} B · field widths {}",
-                        info["cases"], info["recordBytes"], info["widths"]
-                    ),
-                    None,
-                ));
+                let note = note!("lookup", info["cases"], info["recordBytes"], info["widths"]);
+                self.note(span, note);
             }
             Output::Traversal(path) => {
-                let mut hint = Insight::new(
-                    span,
-                    format!(
-                        "{} · {} endpoints · {} witnesses · {}\n{}",
-                        path.label,
-                        path.keys.len(),
-                        path.witness_count(),
-                        path.status(),
-                        path.view.identity()
-                    ),
-                    None,
+                let note = note!(
+                    "path",
+                    path.label,
+                    path.keys.len(),
+                    path.witness_count(),
+                    path.status(),
+                    path.view.identity()
                 );
+                let mut hint = Insight::new(span, note, None);
                 let mut remaining = 64;
                 for proofs in path.keys.values().take(8) {
                     hint = hint.witnesses(self.session, listed(proofs), &mut remaining)
@@ -550,146 +515,76 @@ impl Editor<'_> {
                 for (status, _, _) in c.entries() {
                     *counts.entry(status).or_insert(0) += 1
                 }
-                self.items.push(Insight::new(
-                    span,
-                    format!("Keyed cells {:?} · {counts:?}\n{}", c.shape(), c.snapshot()),
-                    None,
-                ))
+                let (shape, counts) = (format!("{:?}", c.shape()), format!("{counts:?}"));
+                self.note(span, note!("cells", shape, counts, c.snapshot()))
             }
             Output::Labeled(t) => {
-                let mut detail = format!("{}{:?} · keyed tensor", t.dtype(), t.shape());
+                let shape = format!("{:?}", t.shape());
+                let mut hint = Insight::new(span, note!("labeled", t.dtype(), shape), None);
                 for (i, axis) in t.axes().iter().enumerate() {
                     if let Some(axis) = axis {
-                        write!(
-                            detail,
-                            "\nAxis {i} · {} keys at {} · {}",
-                            axis.keys().len(),
-                            axis.snapshot(),
-                            axis.keys()
-                                .iter()
-                                .take(4)
-                                .map(|k| k.text())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
-                        .unwrap();
+                        let keys: Vec<_> = axis.keys().iter().take(4).map(|k| k.text()).collect();
+                        let n = axis.keys().len();
+                        hint.notes.push(note!("axis", i, n, axis.snapshot(); keys));
                     }
                 }
-                self.items.push(Insight::new(span, detail, None))
+                self.items.push(hint)
             }
             Output::Dense(t) => {
-                let preview = t.preview(12);
-                self.items.push(Insight::new(
+                let shape = format!("{:?}", t.shape());
+                let preview = &t.preview(12)["preview"];
+                self.note(
                     span,
-                    format!(
-                        "{}{:?} · {} bytes · row-major · {}",
-                        t.dtype(),
-                        t.shape(),
-                        t.byte_len(),
-                        preview["preview"]
-                    ),
-                    None,
-                ))
+                    note!("dense", t.dtype(), shape, t.byte_len(), preview),
+                )
             }
-            Output::Bytes(b) => self.items.push(Insight::new(
-                span,
-                format!("{} bytes · {}", b.len(), b.preview(24)["hex"]),
-                None,
-            )),
+            Output::Bytes(b) => self.note(span, note!("bytes", b.len(), b.preview(24)["hex"])),
             Output::Residual(e) => {
-                let mut text = format!(
-                    "Residual · {e}\nFree · {}",
-                    e.variables().into_iter().collect::<Vec<_>>().join(", ")
-                );
+                let free: Vec<_> = e.variables().into_iter().collect();
+                let mut hint = Insight::new(span, note!("residual", e; free), None);
                 for need in e.obligations().iter().take(16) {
-                    write!(text, "\nRequires {need}").unwrap();
+                    hint.notes.push(note!("requires", need));
                 }
-                self.items.push(Insight::new(span, text, None));
+                self.items.push(hint);
             }
             Output::Solution(s) => {
-                let mut text = format!("{} · {} · {}", s.status.name(), s.method, s.goal);
+                let note = note!("solution", s.status.name(), s.method, s.goal);
+                let mut hint = Insight::new(span, note, None);
                 for answer in s.answers.iter().take(8) {
-                    let values = answer
-                        .iter()
-                        .map(|(k, v)| format!("{k} = {v}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    write!(text, "\n{values}").unwrap();
+                    let values: Vec<_> = answer.iter().map(|(k, v)| member(k, v)).collect();
+                    hint.notes.push(note!("members"; values));
                 }
                 if let Some(family) = &s.family {
                     for (name, v) in &s.fixed {
-                        write!(text, "\n{name} = {v}").unwrap();
+                        hint.notes.push(note!("member", name, v));
                     }
-                    match family {
-                        Family::Interval { variable, interval } => write!(
-                            text,
-                            "\n{} over {}",
-                            interval.describe(variable),
-                            interval.domain
-                        ),
-                        Family::Linear(f) => write!(
-                            text,
-                            "\n{f} over {}",
-                            if f.integral { "Int" } else { "Rational" }
-                        ),
-                    }
-                    .unwrap();
+                    hint.notes.push(match family {
+                        Family::Interval { variable, interval } => {
+                            note!("interval", interval.describe(variable), interval.domain)
+                        }
+                        Family::Linear(f) => note!("linear", f; f.integral),
+                    });
                 }
                 for step in s.steps.iter().rev().take(12).rev() {
-                    write!(text, "\n{step}").unwrap();
+                    hint.notes.push(note!("text", step));
                 }
-                self.items.push(Insight::new(span, text, None));
+                self.items.push(hint);
             }
             Output::Claim(c) => {
-                self.items.push(Insight::new(
-                    span,
-                    format!(
-                        "{} over {} · {}\n{}",
-                        c.verdict.name(),
-                        c.domain,
-                        c.body,
-                        c.steps.join("\n")
-                    ),
-                    None,
-                ));
+                let note = note!("claim", c.verdict.name(), c.domain, c.body; texts(&c.steps));
+                self.note(span, note)
             }
-            Output::Proof(p) => self.items.push(Insight::new(
-                span,
-                format!(
-                    "Certified · {}\n{}",
-                    p.claim().body,
-                    p.claim().steps.join("\n")
-                ),
-                None,
-            )),
-            Output::Rule(r) => self.items.push(Insight::new(
-                span,
-                format!(
-                    "{} · {}",
-                    if r.reverse() { "backward" } else { "forward" },
-                    r.proof().claim().body
-                ),
-                None,
-            )),
+            Output::Proof(p) => {
+                let claim = p.claim();
+                self.note(span, note!("proof", claim.body; texts(&claim.steps)))
+            }
+            Output::Rule(r) => self.note(span, note!("law", r.proof().claim().body; r.reverse())),
             Output::Fixed(f) => {
-                let mut hint = Insight::new(
-                    span,
-                    format!(
-                        "Least fixed point · {} terms in {} growing rounds",
-                        f.values.len(),
-                        f.rounds.len()
-                    ),
-                    None,
-                );
+                let note = note!("fixed", f.values.len(), f.rounds.len());
+                let mut hint = Insight::new(span, note, None);
                 for (i, round) in f.rounds.iter().take(16).enumerate() {
-                    let terms = round
-                        .added
-                        .iter()
-                        .take(8)
-                        .map(|x| x.text())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    write!(hint.text, "\nRound {} adds {terms}", i + 1).unwrap();
+                    let terms: Vec<_> = round.added.iter().take(8).map(|x| x.text()).collect();
+                    hint.notes.push(note!("round", i + 1; terms));
                 }
                 for trace in f
                     .rounds
@@ -720,223 +615,142 @@ impl Editor<'_> {
                     })
                     .take(32)
                 {
-                    self.items.push(
-                        Insight::new(
-                            span,
-                            format!("Inferred {} as {}", f.triple[0].text(), f.triple[2].text()),
-                            None,
-                        )
-                        .proof(self.session, &t),
-                    );
+                    let note = note!("inferred", f.triple[0].text(), f.triple[2].text());
+                    let hint = Insight::new(span, note, None).proof(self.session, &t);
+                    self.items.push(hint);
                 }
             }
             Output::Check(c) => self.check(c, span, &[]),
-            Output::RuleProof(p) => self.items.push(Insight::new(
-                span,
-                format!("Rule · {} · {}", p.status(), p.claim().report()["head"]),
-                None,
-            )),
+            Output::RuleProof(p) => {
+                self.note(span, note!("rule", p.status(), p.claim().report()["head"]))
+            }
             Output::RuleDiscovery(d) => {
                 let r = d.report();
-                self.items.push(Insight::new(
-                    span,
-                    format!(
-                        "Discovery · {} of {} proposed rules proved · {}",
-                        r["proved"], r["proposed"], r["status"]
-                    ),
-                    None,
-                ));
+                let note = note!("discovery", r["proved"], r["proposed"], r["status"]);
+                self.note(span, note)
             }
-            Output::RulePlan(p) => self.items.push(Insight::new(
-                span,
-                format!(
-                    "Membership plan · {} checked shortcuts",
-                    p.report()["shortcuts"].as_array().map_or(0, Vec::len)
-                ),
-                None,
-            )),
+            Output::RulePlan(p) => {
+                let n = p.report()["shortcuts"].as_array().map_or(0, Vec::len);
+                self.note(span, note!("shortcuts", n))
+            }
             Output::VerifiedCode(code) => {
                 let r = code.receipt();
-                self.items.push(Insight::new(
-                    span,
-                    format!(
-                        "Verified code · {} instructions · {} proof steps · {}",
-                        r["instructions"],
-                        r["steps"],
-                        r["resultType"].as_str().unwrap_or("?")
-                    ),
-                    None,
-                ));
+                let result = r["resultType"].as_str().unwrap_or("?");
+                self.note(span, note!("code", r["instructions"], r["steps"], result))
             }
-            Output::Syntax(tree) => self.items.push(Insight::new(
-                span,
-                format!(
-                    "Inert syntax · {} nodes · {} bindings",
-                    tree.nodes().len(),
-                    tree.bindings().len()
-                ),
-                None,
-            )),
-            Output::Clause(c) => self.items.push(Insight::new(
-                span,
-                format!(
-                    "Rule · {} premises → {}",
-                    c.body().len(),
-                    c.report()["head"]
-                ),
-                None,
-            )),
-            Output::Theory(t) => self.items.push(Insight::new(
-                span,
-                format!("Theory · {} explicit rules", t.rules().len()),
-                None,
-            )),
-            Output::Derivation(d) => self.items.push(Insight::new(
-                span,
-                format!(
-                    "Checked closure · {} facts in {} rounds",
-                    d.report()["facts"],
-                    d.report()["rounds"]
-                ),
-                None,
-            )),
+            Output::Syntax(tree) => {
+                let (nodes, bindings) = (tree.nodes().len(), tree.bindings().len());
+                self.note(span, note!("syntax", nodes, bindings))
+            }
+            Output::Clause(c) => {
+                self.note(span, note!("clause", c.body().len(), c.report()["head"]))
+            }
+            Output::Theory(t) => self.note(span, note!("theory", t.rules().len())),
+            Output::Derivation(d) => {
+                let r = d.report();
+                self.note(span, note!("closure", r["facts"], r["rounds"]))
+            }
             Output::Evidence(e) => {
                 let r = e.report();
-                self.items.push(Insight::new(
-                    span,
-                    format!("Evidence · {} · {}\n{}", r["status"], r["goal"], r["proof"]),
-                    None,
-                ));
+                self.note(span, note!("evidence", r["status"], r["goal"], r["proof"]))
             }
             Output::Representation(plan) => {
                 let r = plan.report();
-                self.items.push(Insight::new(
+                let strategy = r["strategy"].as_str().unwrap_or("representation");
+                let (initial, width) = (&r["initialStates"], &r["width"]);
+                self.note(
                     span,
-                    format!(
-                        "{} · {} observations → {} states · {} bits at most",
-                        r["strategy"].as_str().unwrap_or("representation"),
-                        r["initialStates"],
-                        plan.states(),
-                        r["width"]
-                    ),
-                    None,
-                ));
+                    note!("representation", strategy, initial, plan.states(), width),
+                )
             }
             Output::Index(index) => {
-                let mut text = format!("Index · {}\n{}", index.revision(), index.observe());
-                if text.chars().count() > 800 {
-                    text = text.chars().take(800).collect();
+                let mut text = index.observe().to_string();
+                // The text of the note has at most 800 characters.
+                let room = 791 - index.revision().to_string().chars().count();
+                if text.chars().count() > room {
+                    text = text.chars().take(room).collect();
                     text.push('…');
                 }
-                self.items.push(Insight::new(span, text, None));
+                self.note(span, note!("index", index.revision(), text))
             }
             Output::Deployment(plan) => {
-                self.items.push(Insight::new(
+                let r = plan.report();
+                let assignments = format!("{:?}", plan.assignments());
+                let sites = plan.sites().len();
+                self.note(
                     span,
-                    format!(
-                        "Placement · {} sites · {} candidates · optimal {}\nAssignments {:?} · host permission required",
-                        plan.sites().len(), plan.report()["tested"], plan.report()["optimal"], plan.assignments()
-                    ),None
-                ));
+                    note!("placement", sites, r["tested"], r["optimal"], assignments),
+                )
             }
             Output::Preview(p) => {
-                let result = &p.report()["result"];
-                self.items.push(Insight::new(
-                    span,
-                    format!(
-                        "Local preview · {} · cost {}\n{}",
-                        result["status"].as_str().unwrap_or("unresolved"),
-                        p.report()["cost"],
-                        result["answer"]
-                    ),
-                    None,
-                ));
+                let (result, cost) = (&p.report()["result"], &p.report()["cost"]);
+                let status = result["status"].as_str().unwrap_or("unresolved");
+                self.note(span, note!("preview", status, cost, result["answer"]))
             }
-            Output::Training(step) => self.items.push(Insight::new(
-                span,
-                format!(
-                    "Local training step · loss {} → {}\nRevision {}",
-                    step.before, step.after, step.model.expected.revision
-                ),
-                None,
-            )),
+            Output::Training(step) => {
+                let revision = &step.model.expected.revision;
+                self.note(span, note!("training", step.before, step.after, revision))
+            }
             Output::QueryPlan(p) => {
                 let report = p.report();
                 let status = report["status"].as_str().unwrap_or("unknown");
-                let mut text = format!(
-                    "{:?} plan · {status} · {} worlds · {} answers",
-                    p.observation(),
-                    p.table().len(),
-                    p.classes().len()
-                );
+                let kind = format!("{:?}", p.observation());
+                let note = note!("plan", kind, status, p.table().len(), p.classes().len());
+                let mut hint = Insight::new(span, note, None);
                 let policy = &report["policy"];
                 if let Some(reads) = policy["expectedReads"].as_str() {
-                    write!(text, "\nExpected reads {reads} · worst {}", policy["worst"]).unwrap();
+                    hint.notes.push(note!("expected", reads, policy["worst"]));
                 } else if let Some(pair) = policy.get("indistinguishable") {
-                    write!(text, "\nIndistinguishable worlds {pair}").unwrap();
+                    hint.notes.push(note!("indistinguishable", pair));
                 }
-                self.items.push(Insight::new(span, text, None));
+                self.items.push(hint);
             }
             Output::Execution(e) => {
-                let mut text = format!(
-                    "{} · {} reads · {} batches",
-                    e.status(),
-                    e.reads(),
-                    e.receipts().len()
-                );
+                let note = note!("execution", e.status(), e.reads(), e.receipts().len());
+                let mut hint = Insight::new(span, note, None);
                 if let Some(a) = e.answer() {
-                    write!(text, "\n{a:?}").unwrap();
+                    hint.notes.push(note!("text", format!("{a:?}")));
                 }
                 if let Some(reason) = e.reason() {
-                    write!(text, "\n{reason}").unwrap();
+                    hint.notes.push(note!("text", reason));
                 }
-                self.items.push(Insight::new(span, text, None));
+                self.items.push(hint);
             }
             Output::Watch(w) => {
                 let d = w.changes();
-                let mut text = format!(
-                    "{} watch · {} keys · {} witnesses",
-                    w.strategy(),
-                    w.keys().len(),
-                    w.witness_count()
-                );
+                let note = note!("watch", w.strategy(), w.keys().len(), w.witness_count());
+                let mut hint = Insight::new(span, note, None);
                 if !w.partition().is_empty() {
-                    write!(
-                        text,
-                        "\nGrouped by {} · {} updated · {} reused",
-                        w.partition().join(", "),
-                        d.partitions_evaluated,
-                        d.partitions_reused
-                    )
-                    .unwrap();
+                    let columns = texts(w.partition());
+                    let (updated, reused) = (d.partitions_evaluated, d.partitions_reused);
+                    hint.notes.push(note!("grouped", updated, reused; columns));
                 }
                 if let Some(reason) = w.fallback() {
-                    write!(text, "\nFresh evaluation · {reason}").unwrap();
+                    hint.notes.push(note!("fresh", reason));
                 }
-                write!(
-                    text,
-                    "\n{} added · {} removed · {} proof changes · {} rejection changes",
+                hint.notes.push(note!(
+                    "changes",
                     d.added.len(),
                     d.removed.len(),
                     d.evidence.len(),
                     d.reason_changed.len()
-                )
-                .unwrap();
+                ));
                 if w.incomplete() {
-                    text.push_str("\nIncomplete exclusion · roster withheld");
+                    hint.notes.push(note!("incomplete"));
                 }
                 if w.unproven() {
                     self.value(&Output::Rows(w.current()), span);
                 }
-                self.items.push(Insight::new(span, text, None));
+                self.items.push(hint);
             }
             Output::Cards(c) => {
                 let render = c.render();
-                let mut text = format!("{} eligible · {}", render.items.len(), render.ranking);
+                let note = note!("cards", render.items.len(), render.ranking);
+                let mut hint = Insight::new(span, note, None);
                 if let Some((scored, reused)) = c.rank_work() {
-                    write!(text, "\n{scored} scored · {reused} reused").unwrap();
+                    hint.notes.push(note!("ranked", scored, reused));
                 }
-                self.items.push(Insight::new(span, text, None));
+                self.items.push(hint);
             }
             Output::Rows(r) => {
                 let mut shown = std::collections::HashSet::new();
@@ -968,26 +782,13 @@ impl Editor<'_> {
                 });
             }
             Output::Validation(r) => {
-                self.items.push(Insight::new(
-                    span,
-                    format!(
-                        "SHACL · {} targets · {} violations",
-                        r.targets.len(),
-                        r.results.len()
-                    ),
-                    None,
-                ));
+                self.note(span, note!("shacl", r.targets.len(), r.results.len()));
                 for issue in r.results.iter().take(128) {
                     let path = issue.path_text.as_deref().unwrap_or("");
-                    let msg = format!(
-                        "{} {} · {} · {}",
-                        issue.focus.text(),
-                        path,
-                        issue.component,
-                        issue.message
-                    );
+                    let (focus, component) = (issue.focus.text(), &issue.component);
+                    let note = note!("violation", focus, path, component, issue.message);
                     self.items.push(
-                        Insight::new(span, msg, Some("V004"))
+                        Insight::new(span, note, Some("V004"))
                             .proof(self.session, &issue.source)
                             .proof(self.session, &issue.evidence),
                     );
@@ -996,28 +797,31 @@ impl Editor<'_> {
             Output::Explanation { rows, key, .. } => {
                 let mut budget = 32;
                 if let Some(proofs) = rows.keys.get(key) {
-                    let hint = Insight::new(span, "Supporting assertions", None).witnesses(
+                    let hint = Insight::new(span, note!("supporting"; json!([])), None).witnesses(
                         self.session,
                         proofs.iter(),
                         &mut budget,
                     );
                     self.items.push(hint);
                 } else if let Some(reason) = rows.reason(key) {
-                    let mut hint =
-                        Insight::new(span, ebo_runtime::interactive::reason(reason), None);
+                    let mut hint = Insight::new(
+                        span,
+                        note!("text", ebo_runtime::interactive::reason(reason)),
+                        None,
+                    );
                     match reason {
                         Reason::Excluded { witnesses, .. } => {
                             hint = hint.witnesses(self.session, listed(witnesses), &mut budget)
                         }
                         Reason::Count { groups, column, .. } => {
                             for (term, proofs) in groups.iter().take(8) {
-                                write!(hint.text, "\n{column} = {}", term.text()).unwrap();
+                                hint.notes.push(note!("member", column, term.text()));
                                 hint = hint.witnesses(self.session, listed(proofs), &mut budget);
                             }
                         }
                         Reason::Incomplete { missing, .. } => {
                             for pred in missing.iter().take(8) {
-                                write!(hint.text, "\n{}", pred.as_str()).unwrap();
+                                hint.notes.push(note!("text", pred.as_str()));
                             }
                         }
                         Reason::Missing => (),
@@ -1031,15 +835,13 @@ impl Editor<'_> {
                     if budget == 0 {
                         break;
                     }
-                    let row = rows
-                        .columns
-                        .iter()
-                        .zip(key)
-                        .map(|(name, term)| format!("{name} = {}", term.text()))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let hint = Insight::new(span, format!("Supporting assertions · {row}"), None)
-                        .witnesses(self.session, proofs.iter(), &mut budget);
+                    let row = rows.columns.iter().zip(key);
+                    let row: Vec<_> = row.map(|(name, term)| member(name, term.text())).collect();
+                    let hint = Insight::new(span, note!("supporting"; [row]), None).witnesses(
+                        self.session,
+                        proofs.iter(),
+                        &mut budget,
+                    );
                     self.items.push(hint);
                 }
             }

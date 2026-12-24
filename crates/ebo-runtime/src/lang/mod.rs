@@ -1,9 +1,11 @@
 //! Language tools written in Ebo. The Ebo sources beside this file do the
 //! work, the parser that loads every program among them.
 mod boot;
+mod editor;
 mod package;
 mod print;
 pub(crate) use boot::shipped;
+pub use editor::editor;
 pub use print::{Doc, Page};
 
 use crate::program::{Value, fast::Shipped};
@@ -13,6 +15,7 @@ use ebo_syntax::{Diagnostic, Entry, Parse};
 const LEXER: &str = include_str!("lexer.ebo");
 const PARSER: &str = include_str!("parser.ebo");
 const FORMAT: &str = include_str!("format.ebo");
+const EDITOR: &str = include_str!("editor.ebo");
 const PRINT: &str = include_str!("print.ebo");
 const PACKAGE: &str = include_str!("package.ebo");
 

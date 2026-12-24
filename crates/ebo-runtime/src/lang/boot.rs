@@ -10,10 +10,11 @@ use ebo_syntax::{
     image::{self, Piece},
 };
 
-const SHIPPED: [(&str, &[u8]); 7] = [
+const SHIPPED: [(&str, &[u8]); 8] = [
     ("lexer.ebo", include_bytes!("boot/lexer.tree")),
     ("parser.ebo", include_bytes!("boot/parser.tree")),
     ("format.ebo", include_bytes!("boot/format.tree")),
+    ("editor.ebo", include_bytes!("boot/editor.tree")),
     ("print.ebo", include_bytes!("boot/print.tree")),
     ("package.ebo", include_bytes!("boot/package.tree")),
     ("shacl.ebo", include_bytes!("boot/shacl.tree")),
