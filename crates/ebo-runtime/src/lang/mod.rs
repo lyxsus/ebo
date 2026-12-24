@@ -5,6 +5,8 @@ mod editor;
 mod host;
 mod package;
 mod print;
+#[cfg(not(target_family = "wasm"))]
+pub mod trees;
 pub(crate) use boot::shipped;
 pub use editor::editor;
 pub use host::{Host, Tool};

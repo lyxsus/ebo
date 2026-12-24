@@ -66,6 +66,14 @@ pub(super) fn link(name: &str, text: &str) -> Program {
         .unwrap_or_else(|e| panic!("{name} does not load: {e}"))
 }
 
+/// All that decides which tree a source gets, besides the code of this file.
+#[cfg(not(target_family = "wasm"))]
+pub(super) const PARSED_BY: [&[u8]; 3] = [
+    include_bytes!("boot/lexer.tree"),
+    include_bytes!("boot/parser.tree"),
+    include_bytes!("boot/parser.code"),
+];
+
 fn program() -> Shipped {
     Shipped::saved(include_bytes!("boot/parser.code"), || {
         link("parser.ebo", super::PARSER)
@@ -113,7 +121,12 @@ enum Answer {
 
 fn answer(program: &Shipped, job: Job) -> Answer {
     match job {
-        Job::Parse(source, entry) => Answer::Parse(run(program, &source, entry)),
+        Job::Parse(source, entry) => {
+            let parsed = run(program, &source, entry);
+            #[cfg(not(target_family = "wasm"))]
+            super::trees::save(&source, entry, &parsed);
+            Answer::Parse(parsed)
+        }
         Job::IsName(text) => Answer::IsName(matches!(
             program.call("isName", vec![Value::String(text.into())]),
             Ok(Value::Bool(true))
@@ -176,21 +189,25 @@ fn ebo_parse_all(sources: &[&str], entry: Entry) -> Vec<Parse> {
     let mut busy: Vec<_> = (0..cores.min(PARSERS))
         .map(|i| if i < running { 0 } else { START })
         .collect();
-    let mut order: Vec<_> = (0..sources.len()).collect();
+    let find = |source: &&str| super::trees::find(source, entry);
+    let mut parsed: Vec<_> = sources.iter().map(find).collect();
+    let mut order: Vec<_> = (0..sources.len())
+        .filter(|&i| parsed[i].is_none())
+        .collect();
     order.sort_by_key(|&i| std::cmp::Reverse(sources[i].len()));
-    let mut answers: Vec<_> = sources.iter().map(|_| None).collect();
+    let mut answers = vec![];
     for i in order {
         let worker = (0..busy.len()).min_by_key(|&w| busy[w]).unwrap_or(0);
         busy[worker] += sources[i].len();
-        answers[i] = Some(begin(worker, Job::Parse(sources[i].into(), entry)));
+        answers.push((i, begin(worker, Job::Parse(sources[i].into(), entry))));
     }
-    let parsed = answers.into_iter().flatten().map(|answer| {
+    for (i, answer) in answers {
         match answer.recv().expect("the parser answers") {
-            Answer::Parse(parsed) => parsed,
+            Answer::Parse(tree) => parsed[i] = Some(tree),
             Answer::IsName(_) => unreachable!("a parse answers a parse"),
         }
-    });
-    parsed.collect()
+    }
+    parsed.into_iter().flatten().collect()
 }
 
 #[cfg(target_family = "wasm")]
@@ -210,6 +227,10 @@ fn ask(job: Job) -> Answer {
 
 #[unsafe(no_mangle)]
 fn ebo_parse_source(source: &str, entry: Entry) -> Parse {
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(parsed) = super::trees::find(source, entry) {
+        return parsed;
+    }
     match ask(Job::Parse(source.into(), entry)) {
         Answer::Parse(parsed) => parsed,
         Answer::IsName(_) => unreachable!("a parse answers a parse"),

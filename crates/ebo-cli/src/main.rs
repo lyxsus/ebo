@@ -144,7 +144,10 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         }
         ("", "doc") if args.iter().any(|a| a == "--rdf") => project::doc(args),
         ("", "add") | ("package", "fetch") => packages::command(op, args),
-        ("", "lsp") if args.is_empty() => ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string()),
+        ("", "lsp") if args.is_empty() => {
+            ebo_runtime::lang::trees::save_no_more();
+            ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string())
+        }
         ("", "lsp") => Err(USAGE.into()),
         ("db", _) => db::run(subcommand(args)),
         ("data exchange", _) => exchange::run(subcommand(args)),
@@ -439,6 +442,7 @@ fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool,
 }
 
 fn main() -> ExitCode {
+    ebo_runtime::lang::trees::keep();
     match run() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,

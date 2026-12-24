@@ -38,6 +38,16 @@ whole file. Unchanged files share cached work. Parsing the same text as a
 dataset and a program produces separate results. Analysis uses only the
 supplied source. It never opens an external graph or executes an import.
 
+`ebo` also keeps the syntax tree of each file that it parsed without mistakes,
+so that the next run reads the tree instead of parsing. The trees live in the
+`ebo/trees` folder of your cache directory: `~/.cache` on Linux,
+`~/Library/Caches` on macOS and `%LOCALAPPDATA%` on Windows. Set `EBO_CACHE` to
+use another folder, or to `off`. A tree is named after the hash of its source
+and of the parser, and carries a checksum, so a changed file, a damaged tree or
+another version of Ebo only means parsing again. The folder holds at most
+256 MiB. Then the trees that nobody has read for the longest time go. You can
+delete it at any time. `ebo-verify` and `ebo-skill-verify` never use it.
+
 ## Dataset boundary
 
 The [M2 data profile](data.md) uses a separate data entry on the same syntax

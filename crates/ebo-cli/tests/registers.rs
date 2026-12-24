@@ -121,7 +121,11 @@ loose(n, name): String = if(n == 0, name, loose(n - 1, name)).";
         "[loose(3, \"a\"), loose(3, \"\")]",
         "loose(3, 4)",
     ];
-    same(functions, "if(loose(2, \"q\") == \"q\", step(i, false, \"x\"), 0)", &calls);
+    same(
+        functions,
+        "if(loose(2, \"q\") == \"q\", step(i, false, \"x\"), 0)",
+        &calls,
+    );
 }
 
 #[test]
@@ -144,7 +148,11 @@ all(n) = [move((x: n, y: 0, tag: \"t\"), 3), nest(n, 3), swap([n], (a: n), 3), m
         "move((x: \"a\", y: 0, tag: 1), 3)",
         "[swap(1, \"a\", 5), swap(1, 2, 4), swap(true, 1, 3)]",
     ];
-    same(functions, "if(count(all(i)) == 6, count(pick([0], 2)), 0)", &calls);
+    same(
+        functions,
+        "if(count(all(i)) == 6, count(pick([0], 2)), 0)",
+        &calls,
+    );
 }
 
 #[test]

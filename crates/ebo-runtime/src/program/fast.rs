@@ -3419,6 +3419,7 @@ impl Run<'_, '_> {
             return self.fail(site, "P001", "generator budget exceeded");
         };
         budget = left;
+        #[cfg_attr(target_family = "wasm", expect(unused_variables))]
         for (i, item) in items.iter().enumerate() {
             #[cfg(not(target_family = "wasm"))]
             if !self.traced && !self.watched {
