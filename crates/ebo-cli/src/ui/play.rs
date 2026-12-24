@@ -1,19 +1,21 @@
-//! Interactive, process-local script host. The only effect of delivery is
-//! recording an in-memory receipt. There is no transport or invitation sender.
+//! What `ebo app ui play` needs from the host: the frames, the screen and the
+//! card policy. The session is `lang/play.ebo`.
 use super::{
-    Json, Result, Screen, explain,
+    Result, Screen, explain,
     frames::{self, Frame},
 };
-use ebo_runtime::interactive::{
-    Key,
-    actions::{Intent, Receipt},
+use crate::system::{
+    System,
+    values::{field, list, record, size, text, word},
+};
+use ebo_runtime::{
+    interactive::{Key, actions::Intent},
+    lang::{Host, Tool},
+    program::Value,
 };
 use serde::Deserialize;
-use serde_json::json;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::{self, BufRead, Write},
-};
+use serde_json::{Value as Json, json};
+use std::io::{self, Write};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
@@ -29,195 +31,139 @@ enum Command {
     Quit,
 }
 
-struct Request {
-    intent: Intent,
-    generation: u64,
-    cancelled: bool,
-    receipt: Option<Receipt>,
+impl Command {
+    /// The operation and what it names.
+    fn value(self) -> Value {
+        let key = |k: Key| list(k.into_iter().map(text));
+        let (op, name, part) = match self {
+            Self::Show => ("show", "", Value::Null),
+            Self::Next => ("next", "", Value::Null),
+            Self::Goto { index } => ("goto", "index", Value::Integer(index as i64)),
+            Self::Select { key: k } => ("select", "key", key(k)),
+            Self::Focus { key: k } => ("focus", "key", key(k)),
+            Self::Preview { id } => ("preview", "id", text(id)),
+            Self::Cancel { id } => ("cancel", "id", text(id)),
+            Self::Deliver { id } => ("deliver", "id", text(id)),
+            Self::Quit => ("quit", "", Value::Null),
+        };
+        if name.is_empty() {
+            record([("op", text(op))])
+        } else {
+            record([("op", text(op)), (name, part)])
+        }
+    }
 }
 
-struct Session<'a> {
+#[derive(Default)]
+struct Session {
     frames: Vec<Frame>,
-    index: usize,
-    generation: u64,
     screen: Screen,
-    permits: BTreeSet<&'a str>,
-    requests: BTreeMap<String, Request>,
-    commits: u64,
+    system: System,
 }
 
-impl Session<'_> {
-    fn navigate(&mut self, index: usize) -> Result<Json> {
-        let frame = self.frames.get(index).ok_or("frame out of range")?;
-        let changed = self.screen.update(frame.render.clone()).map_err(explain)?;
-        if self.screen.render() != Some(&frame.render) {
-            return Err("screen differs from fresh render".into());
-        }
-        if self.index != index {
-            self.generation += 1;
-        }
-        self.index = index;
-        Ok(json!({"status":"rendered","changes":changed,"verified":true}))
+fn texts(value: &Value) -> Result<Vec<String>> {
+    crate::system::values::items(value)?
+        .iter()
+        .map(|v| word(v).map(str::to_owned))
+        .collect()
+}
+
+impl Session {
+    fn frame(&self, index: &Value) -> Result<&Frame> {
+        Ok(self.frames.get(size(index)?).ok_or("frame out of range")?)
     }
 
-    fn apply(&mut self, op: Command) -> Result<Json> {
-        let frame = &self.frames[self.index];
-        match op {
-            Command::Show => Ok(json!({"status":"details","frame":frame.info})),
-            Command::Next => self.navigate(self.index + 1),
-            Command::Goto { index } => self.navigate(index),
-            Command::Select { key } => {
-                self.screen.select(key).map_err(explain)?;
-                Ok(json!({"status":"selected"}))
+    fn perform_ui(&mut self, primitive: &str, value: &Value) -> Result<Option<Value>> {
+        Ok(Some(match primitive {
+            "loadFrames" => {
+                let file = word(field(value, "file")?)?;
+                let export = word(field(value, "export")?)?;
+                let locked = matches!(field(value, "locked")?, Value::Bool(true));
+                self.frames = frames::load(file, export, locked, None, true)?;
+                Value::Integer(self.frames.len() as i64)
             }
-            Command::Focus { key } => {
-                self.screen.focus(key).map_err(explain)?;
-                Ok(json!({"status":"focused"}))
+            // The answer is what changed, as JSON.
+            "navigate" => {
+                let render = self.frame(value)?.render.clone();
+                let changed = self.screen.update(render.clone()).map_err(explain)?;
+                if self.screen.render() != Some(&render) {
+                    return Err("screen differs from fresh render".into());
+                }
+                text(json!(changed).to_string())
             }
-            Command::Preview { id } => {
-                if self.requests.contains_key(&id)
-                    || id.is_empty()
-                    || id.len() > 128
-                    || self.requests.len() >= 4096
-                {
-                    return Err("invalid, repeated or excessive intent ID".into());
-                }
-                let action = frame
-                    .action
-                    .as_ref()
-                    .ok_or("no action declared in this screen")?;
-                let key = self.screen.selected.as_ref().ok_or("select a card first")?;
-                let [scope, subject] = key.as_slice() else {
-                    return Err("expected a two-part card key".into());
-                };
-                let intent = Intent {
-                    id: id.clone(),
-                    base: frame.render.base.clone(),
-                    key: [scope.clone(), subject.clone()],
-                    add: [scope.clone(), action.clone(), subject.clone()],
-                };
-                self.screen.pending.insert(id.clone(), key.clone());
-                let reply = json!({"status":"preview","intent":intent});
-                self.requests.insert(
-                    id,
-                    Request {
-                        intent,
-                        generation: self.generation,
-                        cancelled: false,
-                        receipt: None,
-                    },
-                );
-                Ok(reply)
+            "frame" => {
+                let frame = self.frame(value)?;
+                let action = frame.action.as_deref().map_or(Value::Null, text);
+                record([("action", action), ("base", text(frame.render.base.as_str()))])
             }
-            Command::Cancel { id } => {
-                let request = self.requests.get_mut(&id).ok_or("unknown intent")?;
-                if request.receipt.is_some() {
-                    return Err("already delivered, cancellation cannot undo a receipt".into());
-                }
-                request.cancelled = true;
-                self.screen.pending.remove(&id);
-                Ok(json!({"status":"cancelled","id":id}))
+            "frameInfo" => text(self.frame(value)?.info.to_string()),
+            "screenSelect" => {
+                self.screen.select(texts(value)?).map_err(explain)?;
+                Value::Null
             }
-            Command::Deliver { id } => {
-                let request = self.requests.get_mut(&id).ok_or("unknown intent")?;
-                if request.cancelled {
-                    return Err("cancelled intent".into());
-                }
-                if !self.permits.contains(id.as_str()) {
-                    return Err("host did not permit this intent".into());
-                }
-                if let Some(done) = &request.receipt {
-                    return Ok(json!({"status":"replayed","receipt":done}));
-                }
-                let cards = frame
-                    .cards
-                    .as_ref()
-                    .ok_or("no card policy for this frame")?;
-                let eligible = cards
-                    .local_recheck(&request.intent.key.to_vec())
+            "screenFocus" => {
+                self.screen.focus(texts(value)?).map_err(explain)?;
+                Value::Null
+            }
+            "selected" => match &self.screen.selected {
+                Some(key) => list(key.iter().map(|k| text(k.as_str()))),
+                None => Value::Null,
+            },
+            "pendingAdd" => {
+                let id = word(field(value, "id")?)?.to_owned();
+                let key = texts(field(value, "key")?)?;
+                self.screen.pending.insert(id, key);
+                Value::Null
+            }
+            "pendingRemove" => {
+                self.screen.pending.remove(word(value)?);
+                Value::Null
+            }
+            // Whether the card of a key may still be acted on.
+            "eligible" => {
+                let frame = self.frame(field(value, "index")?)?;
+                let cards = frame.cards.as_ref().ok_or("no card policy for this frame")?;
+                let key = texts(field(value, "key")?)?;
+                Value::Bool(cards.local_recheck(&key).map_err(explain)?)
+            }
+            "digest" => {
+                let intent: Intent = serde_json::from_str(word(value)?).map_err(explain)?;
+                text(intent.digest())
+            }
+            "parseCommand" => serde_json::from_str::<Command>(word(value)?)
+                .map_err(explain)?
+                .value(),
+            "emit" => {
+                let index = field(value, "index")?;
+                let event: Json =
+                    serde_json::from_str(word(field(value, "event")?)?).map_err(explain)?;
+                let response = json!({"event":event,"index":size(index)?,
+                    "frames":self.frames.len(),"caption":self.frame(index)?.info["caption"],
+                    "display":self.screen.describe(),
+                    "receipts":size(field(value, "receipts")?)?,"localOnly":true});
+                let mut out = io::stdout().lock();
+                writeln!(out, "{response}")
+                    .and_then(|_| out.flush())
                     .map_err(explain)?;
-                let stale = self.generation != request.generation
-                    || frame.render.base != request.intent.base
-                    || frame.action.as_ref() != Some(&request.intent.add[1]);
-                self.screen.pending.remove(&id);
-                if !eligible || stale {
-                    request.cancelled = true;
-                    return Ok(
-                        json!({"status":"refused","id":id,"stale":stale,"eligible":eligible,
-                        "reason":if !eligible {"currently ineligible"}else{"stale revision, preview again"}}),
-                    );
-                }
-                self.commits += 1;
-                let receipt = Receipt {
-                    id,
-                    revision: frame.render.base.clone(),
-                    sequence: self.commits,
-                    digest: request.intent.digest(),
-                };
-                request.receipt = Some(receipt.clone());
-                Ok(json!({"status":"recorded","receipt":receipt}))
+                Value::Null
             }
-            Command::Quit => Ok(json!({"status":"closed"})),
-        }
-    }
-    fn emit(&self, result: Result<Json>, out: &mut impl Write) -> Result<()> {
-        let event = result.unwrap_or_else(|reason| json!({"status":"refused","reason":reason}));
-        let frame = &self.frames[self.index];
-        let response = json!({"event":event,"index":self.index,"frames":self.frames.len(),"caption":frame.info["caption"],
-           "display":self.screen.describe(),"receipts":self.commits,"localOnly":true});
-        writeln!(out, "{response}")
-            .and_then(|_| out.flush())
-            .map_err(explain)
+            _ => return Ok(None),
+        }))
     }
 }
 
-pub(super) fn run(file: &str, export: &str, locked: bool, mut args: &[&str]) -> Result<bool> {
-    let mut permits = BTreeSet::new();
-    while let ["--permit", id, rest @ ..] = args {
-        if id.is_empty() || id.len() > 128 || !permits.insert(*id) {
-            return Err("invalid or repeated permit".into());
-        }
-        args = rest;
-    }
-    if !args.is_empty() {
-        return Err(crate::USAGE.into());
-    }
-    let frames = frames::load(file, export, locked, None, true)?;
-    let mut session = Session {
-        frames,
-        index: 0,
-        generation: 0,
-        screen: Screen::default(),
-        permits,
-        requests: BTreeMap::new(),
-        commits: 0,
-    };
-    let mut out = io::stdout().lock();
-    let first = session.navigate(0)?;
-    session.emit(Ok(first), &mut out)?;
-    let mut stdin = io::stdin().lock();
-    let mut line = String::new();
-    loop {
-        line.clear();
-        use std::io::Read;
-        if (&mut stdin)
-            .take(65537)
-            .read_line(&mut line)
-            .map_err(explain)?
-            == 0
-        {
-            break;
-        }
-        if line.len() > 65536 {
-            return Err("UI command exceeds 64 KiB".into());
-        }
-        let command = serde_json::from_str(&line).map_err(explain);
-        let stop = matches!(command, Ok(Command::Quit));
-        let result = command.and_then(|op| session.apply(op));
-        session.emit(result, &mut out)?;
-        if stop {
-            break;
+impl Host for Session {
+    fn perform(&mut self, primitive: &str, value: Value) -> Result<Value> {
+        match self.perform_ui(primitive, &value)? {
+            Some(answer) => Ok(answer),
+            None => self.system.perform(primitive, value),
         }
     }
+}
+
+pub(super) fn run(file: &str, export: &str, locked: bool, args: &[&str]) -> Result<bool> {
+    let args = list(args.iter().map(|a| text(*a)));
+    let arguments = vec![text(file), text(export), Value::Bool(locked), args];
+    Tool::named("play").run("start", arguments, &mut Session::default())?;
     Ok(true)
 }
