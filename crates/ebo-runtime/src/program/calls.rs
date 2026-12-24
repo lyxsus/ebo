@@ -891,9 +891,9 @@ impl Engine<'_> {
             }
             ("moduleOf", [Value::String(key), v]) if !key.is_empty() && !key.contains("::") => {
                 Ok(Value::Single {
-                    name: key.clone(),
+                    name: Box::new(key.clone()),
                     value: Rc::new(v.clone()),
-                    origin: self.site(env, node),
+                    origin: Box::new(self.site(env, node)),
                 })
             }
             ("candidates", [ns, Value::String(key)]) if !key.is_empty() && !key.contains("::") => {

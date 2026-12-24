@@ -73,7 +73,8 @@ fn room(rows: usize) -> Checked<()> {
 }
 fn pack(dtype: &str, cells: Vec<[u8; 8]>) -> Checked<Value> {
     let n = cells.len();
-    Tensor::new(dtype.parse()?, vec![n], cells.into_flattened().into()).map(Value::Dense)
+    Tensor::new(dtype.parse()?, vec![n], cells.into_flattened().into())
+        .map(|v| Value::Dense(Box::new(v)))
 }
 
 /// Compute one cell per row, on several cores when there are many.

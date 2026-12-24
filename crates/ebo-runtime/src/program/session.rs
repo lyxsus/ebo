@@ -318,7 +318,7 @@ pub(super) fn wire(v: &Value) -> Checked<Json> {
             json!({"axes":wire(&c.axis_values())?,"dtype":c.dtype().map(|d|d.to_string()),"snapshot":c.snapshot(),"cells":states})
         }
         Value::Labeled(x) => {
-            json!({"tensor":wire(&Value::Dense(x.positional()?))?,"axes":wire(&x.axis_values())?})
+            json!({"tensor":wire(&Value::Dense(Box::new(x.positional()?)))?,"axes":wire(&x.axis_values())?})
         }
         Value::Axis(a) => {
             json!({"space":a.space(),"snapshot":a.snapshot(),"keys":a.keys().iter().map(|k|k.text()).collect::<Vec<_>>()})
@@ -423,7 +423,7 @@ impl Contract {
                     }
                 }
             }
-            return Ok(Value::Dense(tensor));
+            return Ok(Value::Dense(Box::new(tensor)));
         }
         let bad = || format!("observation expected {}", self.dtype);
         Ok(match self.dtype.as_str() {

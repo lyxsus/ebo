@@ -80,7 +80,7 @@ impl Engine<'_> {
             .archive()
             .and_then(|a| a.tensors().get(name))
         {
-            return Ok(Value::Dense(t.clone()));
+            return Ok(Value::Dense(Box::new(t.clone())));
         }
         if self.program.alias_targets(id).is_some() {
             let leaves = self.program.terminals(id);
@@ -234,7 +234,7 @@ impl Engine<'_> {
                     if let Some(t) = m.source.archive().and_then(|a| a.tensors().get(name)) {
                         add(
                             &mut out,
-                            Value::Dense(t.clone()),
+                            Value::Dense(Box::new(t.clone())),
                             format!("{}::{name}", m.source.location),
                         );
                         continue;
@@ -316,8 +316,8 @@ impl Engine<'_> {
                     value,
                     origin,
                 } => {
-                    if name == key {
-                        add(&mut out, value.as_ref().clone(), origin.clone());
+                    if name == **key {
+                        add(&mut out, value.as_ref().clone(), *origin.clone());
                     }
                 }
                 Value::Quantized(q) => {
@@ -340,7 +340,7 @@ impl Engine<'_> {
                     let child = stream
                         .substream(&Value::String(name.into()))
                         .map_err(|e| self.error(env, node, "O002", e))?;
-                    add(&mut out, Value::Stream(child), stream.id());
+                    add(&mut out, Value::Stream(Box::new(child)), stream.id());
                 }
                 Value::Vocabulary(base) => {
                     let iri = NamedNode::new(format!("{}{name}", base.as_str())).map_err(|e| {
@@ -499,7 +499,9 @@ impl Engine<'_> {
         {
             Value::Unary(unary)
         } else if !rdf && !m.explicit() && text == "i" && !m.declared_default {
-            Value::Exact(crate::exact::Atom::Imaginary(crate::exact::integer(1)))
+            Value::Exact(Box::new(crate::exact::Atom::Imaginary(
+                crate::exact::integer(1),
+            )))
         } else if !rdf
             && !m.explicit()
             && !capture
@@ -507,7 +509,7 @@ impl Engine<'_> {
             && !m.declared_default
             && let Some(d) = crate::exact::Domain::named(name)
         {
-            Value::Exact(crate::exact::Atom::Domain(d))
+            Value::Exact(Box::new(crate::exact::Atom::Domain(d)))
         } else if !rdf
             && m.explicit()
             && !capture

@@ -76,7 +76,7 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
                 let Value::Dense(t) = r.values.pop().unwrap().1 else {
                     return Err(format!("{name} is not a dense tensor"));
                 };
-                if tensors.insert(name.clone(), t).is_some() {
+                if tensors.insert(name.clone(), *t).is_some() {
                     return Err(format!("duplicate export {name}"));
                 }
             }

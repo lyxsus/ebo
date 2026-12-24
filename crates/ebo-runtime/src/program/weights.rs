@@ -144,13 +144,13 @@ impl Weight {
     }
     pub(super) fn member(&self, name: &str) -> Result<Option<Value>> {
         Ok(Some(match name {
-            "codes" => Value::Dense(self.codes.clone()),
+            "codes" => Value::Dense(Box::new(self.codes.clone())),
             "scales" => match &self.encoding {
                 Encoding::Symmetric(s) => s.value()?,
-                Encoding::Affine(a) => Value::Dense(a.scales.clone()),
+                Encoding::Affine(a) => Value::Dense(Box::new(a.scales.clone())),
             },
             "offsets" | "biases" if let Encoding::Affine(a) = &self.encoding => {
-                Value::Dense(a.offsets.clone())
+                Value::Dense(Box::new(a.offsets.clone()))
             }
             "groupSize" => match &self.encoding {
                 Encoding::Affine(a) => Value::Integer(a.group as i64),

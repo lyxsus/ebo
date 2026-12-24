@@ -42,11 +42,12 @@ fn prefix(text: &str) -> &str {
 }
 
 fn bytes(cells: Vec<u8>) -> Checked<Value> {
-    Tensor::new("UInt8".parse()?, vec![cells.len()], cells.into()).map(Value::Dense)
+    Tensor::new("UInt8".parse()?, vec![cells.len()], cells.into())
+        .map(|v| Value::Dense(Box::new(v)))
 }
 fn vector(cells: &[u64]) -> Checked<Value> {
     let highest = cells.par_iter().copied().max().unwrap_or(0);
-    Short::pack(highest, cells.par_iter().copied()).map(Value::Dense)
+    Short::pack(highest, cells.par_iter().copied()).map(|v| Value::Dense(Box::new(v)))
 }
 
 /// Store texts in the order given, as the fields of a store without an index.
@@ -234,7 +235,7 @@ impl Store {
             return Err("expected a text store".into());
         };
         Self::read(|name| match r.get(name) {
-            Some(Value::Dense(t)) => Some(t.clone()),
+            Some(Value::Dense(t)) => Some(*t.clone()),
             _ => None,
         })
     }
@@ -460,7 +461,7 @@ impl Stores {
                 place[*row as usize] = i as u64;
             }
             let order = Short::pack(u64::from(size), order.par_iter().map(|x| u64::from(*x)))?;
-            fields.push(("order", Value::Dense(order)));
+            fields.push(("order", Value::Dense(Box::new(order))));
             fields.push(("place", vector(&place)?));
         }
         let index = index_texts(self)?;

@@ -714,6 +714,8 @@ struct Run<'u> {
     /// so the end of the run empties them.
     kept: Vec<Weak<Frame>>,
     prune: usize,
+    /// Finished frames, to use again.
+    spare: Vec<Rc<Frame>>,
 }
 
 enum Step<'c> {
@@ -736,8 +738,13 @@ impl Unit {
             steps: 0,
             kept: vec![],
             prune: 1024,
+            spare: vec![],
         };
-        let frame = frame(body, None, arguments);
+        let frame = run.frame(body, None);
+        frame
+            .places
+            .borrow_mut()
+            .splice(..arguments.len(), arguments.into_iter().map(Place::Full));
         let answer = run.body(body, frame);
         let made = !run.kept.is_empty();
         for frame in run.kept.iter().filter_map(Weak::upgrade) {
@@ -756,17 +763,6 @@ fn plain(v: &Value) -> bool {
         Value::Record(fields) => fields.values().all(plain),
         Value::Map(m) => m.values().all(|(_, v)| plain(v)),
         _ => true,
-    })
-}
-
-fn frame(body: &Body, outer: Option<Rc<Frame>>, arguments: Vec<Value>) -> Rc<Frame> {
-    let mut places = Vec::with_capacity(body.places.get());
-    places.extend(arguments.into_iter().map(Place::Full));
-    places.resize_with(body.places.get(), || Place::Empty);
-    Rc::new(Frame {
-        outer,
-        places: RefCell::new(places),
-        kept: Cell::new(false),
     })
 }
 
@@ -811,12 +807,15 @@ impl<'u> Run<'u> {
             let mut body = body.clone();
             loop {
                 let (next, inner) = match self.step(body.code.get()?, &frame)? {
-                    Step::Done(v) => return Some(v),
+                    Step::Done(v) => {
+                        self.reuse(frame);
+                        return Some(v);
+                    }
                     Step::Jump(next, inner) => (next.clone(), inner),
                     Step::Enter(closure, inner) => (closure.body.clone(), inner),
                 };
                 body = next;
-                frame = inner;
+                self.reuse(std::mem::replace(&mut frame, inner));
             }
         });
         self.depth -= 1;
@@ -839,21 +838,13 @@ impl<'u> Run<'u> {
                     clear(frame, places);
                     code = inner;
                 }
-                Code::Call(callee, args) => {
-                    let args = self.values(args, frame)?;
-                    return self.enter(callee, frame, args);
-                }
+                Code::Call(callee, args) => return self.enter(callee, frame, args),
                 _ => return self.value(code, frame).map(Step::Done),
             }
         }
     }
 
-    fn enter<'c>(
-        &mut self,
-        callee: &'c Callee,
-        at: &Rc<Frame>,
-        args: Vec<Value>,
-    ) -> Option<Step<'c>>
+    fn enter<'c>(&mut self, callee: &'c Callee, at: &Rc<Frame>, args: &[Code]) -> Option<Step<'c>>
     where
         'u: 'c,
     {
@@ -861,44 +852,74 @@ impl<'u> Run<'u> {
             Callee::Routine(i) => {
                 let unit: &'u Unit = self.unit;
                 let body = &unit.routines[*i];
-                Step::Jump(body, frame(body, None, args))
+                Step::Jump(body, self.fill(body, None, args, at)?)
             }
             Callee::Local(up, body) => {
-                Step::Jump(body, frame(body, Some(outward(at, *up)?.clone()), args))
+                let outer = outward(at, *up)?;
+                Step::Jump(body, self.fill(body, Some(outer), args, at)?)
             }
             Callee::Value(code) => {
-                let Value::Compiled(f) = self.value(code, at)? else {
-                    return None;
-                };
-                if f.body.parameters != args.len() {
-                    return None;
-                }
-                let inner = frame(&f.body, f.frame.clone(), args);
+                let f = self.function(code, at, args.len())?;
+                let inner = self.fill(&f.body, f.frame.as_ref(), args, at)?;
                 Step::Enter(f, inner)
             }
         })
     }
 
-    fn call(&mut self, callee: &Callee, at: &Rc<Frame>, args: Vec<Value>) -> Option<Value> {
-        match callee {
-            Callee::Routine(i) => {
-                let body = &self.unit.routines[*i];
-                self.body(body, frame(body, None, args))
-            }
-            Callee::Local(up, body) => {
-                let outer = outward(at, *up)?.clone();
-                self.body(body, frame(body, Some(outer), args))
-            }
-            Callee::Value(code) => {
-                let Value::Compiled(f) = self.value(code, at)? else {
-                    return None;
-                };
-                if f.body.parameters != args.len() {
-                    return None;
-                }
-                let inner = frame(&f.body, f.frame.clone(), args);
-                self.body(&f.body, inner)
-            }
+    fn call(&mut self, callee: &Callee, at: &Rc<Frame>, args: &[Code]) -> Option<Value> {
+        match self.enter(callee, at, args)? {
+            Step::Done(v) => Some(v),
+            Step::Jump(body, frame) => self.body(body, frame),
+            Step::Enter(f, frame) => self.body(&f.body, frame),
+        }
+    }
+
+    fn function(&mut self, code: &Code, at: &Rc<Frame>, arguments: usize) -> Option<Rc<Closure>> {
+        match self.value(code, at)? {
+            Value::Compiled(f) if f.body.parameters == arguments => Some(f),
+            _ => None,
+        }
+    }
+
+    /// A frame with nothing in it.
+    fn frame(&mut self, body: &Body, outer: Option<&Rc<Frame>>) -> Rc<Frame> {
+        let mut frame = self.spare.pop().unwrap_or_else(|| {
+            Rc::new(Frame {
+                outer: None,
+                places: RefCell::default(),
+                kept: Cell::new(false),
+            })
+        });
+        let fresh = Rc::get_mut(&mut frame).expect("a spare frame has one owner");
+        fresh.outer = outer.cloned();
+        let places = fresh.places.get_mut();
+        places.resize_with(body.places.get(), || Place::Empty);
+        frame
+    }
+
+    /// The frame of a call, with its arguments read from the caller's frame.
+    fn fill(
+        &mut self,
+        body: &Body,
+        outer: Option<&Rc<Frame>>,
+        args: &[Code],
+        at: &Rc<Frame>,
+    ) -> Option<Rc<Frame>> {
+        let frame = self.frame(body, outer);
+        for (i, code) in args.iter().enumerate() {
+            let v = self.value(code, at)?;
+            frame.places.borrow_mut()[i] = Place::Full(v);
+        }
+        Some(frame)
+    }
+
+    fn reuse(&mut self, mut frame: Rc<Frame>) {
+        if self.spare.len() < 256
+            && let Some(done) = Rc::get_mut(&mut frame)
+        {
+            done.outer = None;
+            done.places.get_mut().clear();
+            self.spare.push(frame);
         }
     }
 
@@ -951,7 +972,8 @@ impl<'u> Run<'u> {
                     Place::Empty => {}
                 }
                 *place.borrow_mut() = Place::Running;
-                let answer = self.body(body, self::frame(body, None, vec![]));
+                let inner = self.frame(body, None);
+                let answer = self.body(body, inner);
                 // A function here would outlive the run that made it.
                 let answer = answer.filter(plain);
                 *place.borrow_mut() = match &answer {
@@ -978,10 +1000,7 @@ impl<'u> Run<'u> {
                     frame: None,
                 }))
             }
-            Code::Call(callee, args) => {
-                let args = self.values(args, frame)?;
-                self.call(callee, frame, args)?
-            }
+            Code::Call(callee, args) => self.call(callee, frame, args)?,
             Code::Iterate(callee, parts) => {
                 let mut state = self.value(&parts[0], frame)?;
                 let Value::Integer(steps) = self.value(&parts[1], frame)? else {
@@ -990,11 +1009,30 @@ impl<'u> Run<'u> {
                 if steps < 0 {
                     return None;
                 }
+                let held;
+                let (body, outer) = match callee {
+                    Callee::Routine(i) => (&self.unit.routines[*i], None),
+                    Callee::Local(up, body) => (body, Some(outward(frame, *up)?)),
+                    Callee::Value(code) => {
+                        held = self.function(code, frame, 2)?;
+                        (&held.body, held.frame.as_ref())
+                    }
+                };
                 for i in 0..steps {
-                    state = self.call(callee, frame, vec![state, Value::Integer(i)])?;
+                    let inner = self.frame(body, outer);
+                    {
+                        let mut places = inner.places.borrow_mut();
+                        places[0] = Place::Full(state);
+                        places[1] = Place::Full(Value::Integer(i));
+                    }
+                    state = self.body(body, inner)?;
                 }
                 state
             }
+            Code::Native(Native::Count, args) => self.peek(&args[0], frame, |v| match v {
+                Value::List(xs) => Some(Value::Integer(xs.len() as i64)),
+                _ => None,
+            })??,
             Code::Native(native, args) => {
                 let args = self.values(args, frame)?;
                 native.apply(args)?
@@ -1012,29 +1050,13 @@ impl<'u> Run<'u> {
             Code::Record(names, codes) => {
                 Value::Record(Fields::shaped(names.clone(), self.values(codes, frame)?))
             }
-            Code::Member(base, name, hint) => {
-                // Read a field in place instead of copying the record first.
-                if let Code::Read(up, at) = &**base {
-                    let home = outward(frame, *up)?.places.borrow();
-                    let Place::Full(Value::Record(fields)) = &home[*at] else {
-                        return None;
-                    };
-                    return fields.near(name, hint).cloned();
-                }
-                let Value::Record(fields) = self.value(base, frame)? else {
-                    return None;
-                };
-                fields.near(name, hint)?.clone()
-            }
+            Code::Member(..) => self.peek(code, frame, Value::clone)?,
             Code::Index(parts) => {
-                let base = self.value(&parts[0], frame)?;
-                let Value::Integer(i) = self.value(&parts[1], frame)? else {
-                    return None;
-                };
-                match &base {
-                    Value::List(xs) | Value::Tuple(xs) => xs.get(usize::try_from(i).ok()?)?.clone(),
-                    _ => return None,
-                }
+                let i = usize::try_from(self.integer(&parts[1], frame)?).ok()?;
+                self.peek(&parts[0], frame, |base| match base {
+                    Value::List(xs) | Value::Tuple(xs) => xs.get(i).cloned(),
+                    _ => None,
+                })??
             }
             Code::Not(code) => Value::Bool(!truth(self.value(code, frame)?)?),
             Code::Negative(code) => match self.value(code, frame)? {
@@ -1049,40 +1071,41 @@ impl<'u> Run<'u> {
                 }
             }
             Code::Equal(expected, parts) => {
-                let a = self.value(&parts[0], frame)?;
-                let b = self.value(&parts[1], frame)?;
-                if !data(&a) || !data(&b) {
-                    return None;
+                let test = |a: &Value, b: &Value| {
+                    (data(a) && data(b)).then(|| Value::Bool(same(a, b) == *expected))
+                };
+                if let Code::Constant(b) = &parts[1] {
+                    self.peek(&parts[0], frame, |a| test(a, b))??
+                } else {
+                    let a = self.value(&parts[0], frame)?;
+                    self.peek(&parts[1], frame, |b| test(&a, b))??
                 }
-                Value::Bool(same(&a, &b) == *expected)
             }
             Code::Order(test, parts) => {
-                match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
-                    (Value::Integer(a), Value::Integer(b)) => Value::Bool(test(a.cmp(&b))),
-                    _ => return None,
-                }
+                let a = self.integer(&parts[0], frame)?;
+                Value::Bool(test(a.cmp(&self.integer(&parts[1], frame)?)))
             }
             Code::Arithmetic(op, parts) => {
-                match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
-                    (Value::Integer(a), Value::Integer(b)) => Value::Integer(op(a, b)?),
-                    _ => return None,
-                }
+                let a = self.integer(&parts[0], frame)?;
+                Value::Integer(op(a, self.integer(&parts[1], frame)?)?)
             }
             Code::Within(parts) => {
                 let item = self.value(&parts[0], frame)?;
-                let Value::List(xs) = self.value(&parts[1], frame)? else {
-                    return None;
-                };
-                let mut found = false;
-                for x in &xs {
-                    found |= match (x, &item) {
-                        (Value::String(a), Value::String(b)) => a == b,
-                        (Value::Integer(a), Value::Integer(b)) => a == b,
-                        (Value::Bool(a), Value::Bool(b)) => a == b,
-                        _ => return None,
+                self.peek(&parts[1], frame, |list| {
+                    let Value::List(xs) = list else {
+                        return None;
+                    };
+                    let mut found = false;
+                    for x in xs {
+                        found |= match (x, &item) {
+                            (Value::String(a), Value::String(b)) => a == b,
+                            (Value::Integer(a), Value::Integer(b)) => a == b,
+                            (Value::Bool(a), Value::Bool(b)) => a == b,
+                            _ => return None,
+                        }
                     }
-                }
-                Value::Bool(found)
+                    Some(Value::Bool(found))
+                })??
             }
             Code::Collect(clauses, element) => {
                 let mut out = vec![];
@@ -1091,6 +1114,42 @@ impl<'u> Run<'u> {
                 Value::List(out.into())
             }
         })
+    }
+
+    fn integer(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<i64> {
+        self.peek(code, frame, |v| match v {
+            Value::Integer(n) => Some(*n),
+            _ => None,
+        })?
+    }
+
+    /// Look at a value where it is, instead of copying it first.
+    fn peek<R>(
+        &mut self,
+        code: &Code,
+        frame: &Rc<Frame>,
+        look: impl FnOnce(&Value) -> R,
+    ) -> Option<R> {
+        let mut root = code;
+        while let Code::Member(base, ..) = root {
+            root = base;
+        }
+        match root {
+            Code::Constant(v) => dig(code, v).map(look),
+            Code::Read(up, at) | Code::Demand(up, at, _) => {
+                let home = outward(frame, *up)?;
+                if let Code::Demand(..) = root
+                    && !matches!(home.places.borrow()[*at], Place::Full(_))
+                {
+                    self.value(root, frame)?;
+                }
+                match &home.places.borrow()[*at] {
+                    Place::Full(v) => dig(code, v).map(look),
+                    _ => None,
+                }
+            }
+            _ => dig(code, &self.value(root, frame)?).map(look),
+        }
     }
 
     /// Definitions can read one another to any depth.
@@ -1136,6 +1195,17 @@ impl<'u> Run<'u> {
     }
 }
 
+/// The field that a chain of members names, inside the value at its root.
+fn dig<'v>(code: &Code, v: &'v Value) -> Option<&'v Value> {
+    let Code::Member(base, name, hint) = code else {
+        return Some(v);
+    };
+    match dig(base, v)? {
+        Value::Record(fields) => fields.near(name, hint),
+        _ => None,
+    }
+}
+
 fn clear(frame: &Frame, places: &[usize]) {
     let mut all = frame.places.borrow_mut();
     for &at in places {
@@ -1148,7 +1218,6 @@ fn clear(frame: &Frame, places: &[usize]) {
 impl Native {
     fn apply(self, mut args: Vec<Value>) -> Option<Value> {
         Some(match (self, args.as_mut_slice()) {
-            (Self::Count, [Value::List(xs)]) => Value::Integer(xs.len() as i64),
             (Self::Concat, [Value::List(first), rest @ ..]) => {
                 let mut lists = Vec::with_capacity(rest.len());
                 let mut total = first.len();

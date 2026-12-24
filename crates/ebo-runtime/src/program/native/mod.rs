@@ -281,7 +281,7 @@ pub fn reference(
         }),
         Ok((Value::Integer(n), _)) => Ok(n.to_string()),
         Ok((Value::Bool(b), _)) => Ok(b.to_string()),
-        Ok((Value::Exact(Atom::Num(n)), _)) => Ok(n.to_string()),
+        Ok((Value::Exact(ref atom), _)) if let Atom::Num(n) = &**atom => Ok(n.to_string()),
         Ok((other, _)) => Err(format!("unexpected {} result", other.kind())),
         Err(e) => Err(format!("{} [{}] {}", e.site, e.code, e.message)),
     }

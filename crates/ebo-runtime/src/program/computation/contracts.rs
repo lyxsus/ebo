@@ -22,7 +22,7 @@ impl Engine<'_> {
         if args.len() != 3
             || !matches!(
                 self.domain_arg(env, &args[0])?,
-                Value::Exact(Atom::Domain(Domain::Rational))
+                Value::Exact(atom) if matches!(*atom, Atom::Domain(Domain::Rational))
             )
         {
             return Err(self.error(
@@ -32,7 +32,10 @@ impl Engine<'_> {
                 "expected Matrix(Rational, rows, columns)",
             ));
         }
-        let Value::Exact(Atom::Matrix(matrix)) = value else {
+        let Value::Exact(atom) = value else {
+            return Err(self.error(env, target, "T001", "expected a matrix"));
+        };
+        let Atom::Matrix(matrix) = &mut **atom else {
             return Err(self.error(env, target, "T001", "expected a matrix"));
         };
         let mut axis = |arg: &Node| {

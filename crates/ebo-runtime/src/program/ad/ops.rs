@@ -163,7 +163,11 @@ impl Var {
 
 pub(in crate::program) fn index(v: &Var, k: &Value) -> Result<Value> {
     if matches!(k, Value::List(_) | Value::Dense(_)) {
-        return Ok(Value::Tracked(v.gather(0, &binary::indices(k)?, false)?));
+        return Ok(Value::Tracked(Box::new(v.gather(
+            0,
+            &binary::indices(k)?,
+            false,
+        )?)));
     }
     let i = if let Some(Some(a)) = v.layout().axes.first() {
         let key = k.as_ground().ok_or("expected an RDF axis key")?;
@@ -174,7 +178,7 @@ pub(in crate::program) fn index(v: &Var, k: &Value) -> Result<Value> {
     } else {
         binary::integer(k)?
     };
-    Ok(Value::Tracked(v.gather(0, &[i], true)?))
+    Ok(Value::Tracked(Box::new(v.gather(0, &[i], true)?)))
 }
 
 fn normalize(x: &Var, w: &Var, b: Option<&Var>, eps: &Var) -> Result<Var> {
@@ -205,7 +209,7 @@ pub(in crate::program) fn apply(name: &str, xs: &[Value]) -> Result<Value> {
     let active = tracked(xs);
     let out = |v: Var| {
         if active {
-            Ok(Value::Tracked(v))
+            Ok(Value::Tracked(Box::new(v)))
         } else {
             v.primal()
         }

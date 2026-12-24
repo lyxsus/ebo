@@ -25,8 +25,8 @@ fn namespace(items: BTreeMap<String, Value>, origin: &str) -> Value {
         items
             .into_iter()
             .map(|(name, v)| Value::Single {
-                name,
-                origin: origin.into(),
+                name: Box::new(name),
+                origin: Box::new(origin.into()),
                 value: Rc::new(v),
             })
             .collect(),
@@ -80,7 +80,7 @@ fn weights(root: &Path, config: &Json) -> Result<(Value, ModelCache)> {
         for (key, t) in archive.tensors() {
             if map.as_ref().is_some_and(|m| m.get(key) != Some(&name))
                 || tensors
-                    .insert(key.clone(), Value::Dense(t.clone()))
+                    .insert(key.clone(), Value::Dense(Box::new(t.clone())))
                     .is_some()
             {
                 return Err(format!("duplicate or misassigned parameter {key}"));
@@ -388,9 +388,9 @@ pub fn run(args: Vec<String>) -> Result<bool> {
             && output.is_some()
         {
             if prefix_passes == 0 {
-                saved.insert("logits".to_string(), logits);
+                saved.insert("logits".to_string(), *logits);
             } else {
-                prompt_logits.push(logits);
+                prompt_logits.push(*logits);
                 if next.is_some() {
                     let joined = Tensor::concat(&prompt_logits.iter().collect::<Vec<_>>())?;
                     prompt_logits.clear();
@@ -404,7 +404,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                 for (i, state) in engine
                     .take_fold_trace()
                     .into_iter()
-                    .chain([hidden])
+                    .chain([*hidden])
                     .enumerate()
                 {
                     saved.insert(format!("state.{i}"), state);

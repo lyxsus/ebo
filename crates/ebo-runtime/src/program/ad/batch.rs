@@ -49,7 +49,11 @@ impl Rows {
                     .collect::<Result<_>>()
                     .map(Self::List);
             }
-            Value::Dense(t) => (t, vec![None; t.shape().len()], vec![None; t.shape().len()]),
+            Value::Dense(t) => (
+                &**t,
+                vec![None; t.shape().len()],
+                vec![None; t.shape().len()],
+            ),
             Value::Labeled(a) => {
                 let (t, storage) = a.storage();
                 (t, a.axes().clone(), storage.clone())
@@ -222,7 +226,7 @@ impl Call {
             .collect::<Result<Vec<_>>>()?;
         let params = self.tree.build_with(&|i| {
             Ok(match &self.leaves[i] {
-                Parameter::Active(j) => Value::Tracked(xs[*j].clone()),
+                Parameter::Active(j) => Value::Tracked(Box::new(xs[*j].clone())),
                 Parameter::Fixed(v) => v.clone(),
             })
         })?;
@@ -408,7 +412,7 @@ impl Engine<'_> {
             site: site.clone(),
             caller: self.module_of(env.instance),
         };
-        let arrays = params.iter().map(Var::array).collect::<Vec<_>>();
+        let arrays = params.iter().map(|p| p.array()).collect::<Vec<_>>();
         let mut result = call.sweep(self, &arrays, None)?.into_iter();
         let value = result.next().unwrap();
         if params.is_empty() {
@@ -422,6 +426,7 @@ impl Engine<'_> {
         for g in result {
             tape.push(g, Rule::Partial(block.clone()))?;
         }
-        tape.push(value, Rule::Mean(block)).map(Value::Tracked)
+        tape.push(value, Rule::Mean(block))
+            .map(|v| Value::Tracked(Box::new(v)))
     }
 }

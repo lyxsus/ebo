@@ -17,7 +17,11 @@ impl Engine<'_> {
         let m = self.module_of(env.instance);
         let err = |e: String| program.error(m, node, "X001", e);
         if name == "exists" {
-            let Value::Exact(Atom::Domain(domain)) = self.domain_arg(env, &pos[0])? else {
+            let domain = self.domain_arg(env, &pos[0])?;
+            let Value::Exact(domain) = &domain else {
+                return Err(err("expected a scalar domain".into()));
+            };
+            let Atom::Domain(domain) = **domain else {
                 return Err(err("expected a scalar domain".into()));
             };
             if pos[1]

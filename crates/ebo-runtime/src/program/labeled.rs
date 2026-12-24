@@ -37,7 +37,7 @@ pub(super) fn axis(v: &Value) -> Result<Rc<Axis>> {
             return Ok(a.clone());
         }
         Value::Rows(r) if r.columns.len() == 1 => r.keys.keys().map(|k| k[0].clone()).collect(),
-        Value::Exact(Atom::Set(set)) => set.iter().cloned().collect(),
+        Value::Exact(atom) if let Atom::Set(set) = &**atom => set.iter().cloned().collect(),
         Value::Fixed(f) => f.values.iter().cloned().collect(),
         Value::List(keys) => keys
             .iter()
@@ -77,7 +77,7 @@ pub(super) fn wrap(t: Tensor, axes: Axes) -> Result<Value> {
         return Err("tensor axis extent mismatch".into());
     }
     if axes.iter().all(Option::is_none) {
-        return Ok(Value::Dense(t));
+        return Ok(Value::Dense(Box::new(t)));
     }
     Ok(Value::Labeled(Rc::new(Labeled {
         data: t,
@@ -176,7 +176,7 @@ impl Labeled {
             axes: self.axes[1..].to_vec(),
         };
         if out.axes.iter().all(Option::is_none) {
-            return Ok(Value::Dense(out.data));
+            return Ok(Value::Dense(Box::new(out.data)));
         }
         Ok(Value::Labeled(Rc::new(out)))
     }
@@ -246,7 +246,7 @@ pub(super) fn contract(
                 target.axes[i] = a
             }
         }
-        return x.align(&target).map(Value::Tracked);
+        return x.align(&target).map(|v| Value::Tracked(Box::new(v)));
     }
     if let Value::Labeled(x) = value {
         if x.dtype() != dtype || x.shape() != dims {
@@ -332,7 +332,7 @@ fn apply(name: &str, xs: &[Value]) -> Result<Value> {
             if t.shape() != shape {
                 return Err("tensor axis extent mismatch".into());
             }
-            wrap(t.clone(), axes)
+            wrap(*t.clone(), axes)
         }
         ("axesOf", [Value::Mapped(a, _)]) => Ok(Value::List(vec![Value::Axis(a.clone())].into())),
         ("axesOf", [Value::Cells(x)]) => Ok(x.axis_values()),
@@ -343,7 +343,7 @@ fn apply(name: &str, xs: &[Value]) -> Result<Value> {
                 .map(|x| Value::Integer(*x as i64))
                 .collect(),
         )),
-        ("positional", [Value::Labeled(x)]) => x.positional().map(Value::Dense),
+        ("positional", [Value::Labeled(x)]) => x.positional().map(|v| Value::Dense(Box::new(v))),
         ("positional", [x @ Value::Dense(_)]) => Ok(x.clone()),
         ("reorder", [Value::Labeled(x), i, a]) => x
             .reorder(binary::integer(i)?, axis(a)?)

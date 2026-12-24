@@ -150,8 +150,8 @@ impl Weight {
             layout,
             encoding: Encoding::Affine(Box::new(Affine {
                 group,
-                scales: scales.clone(),
-                offsets: offsets.clone(),
+                scales: *scales.clone(),
+                offsets: *offsets.clone(),
                 params,
                 identity: OnceCell::new(),
                 #[cfg(target_os = "macos")]
@@ -171,7 +171,7 @@ impl Weight {
     ) -> Result<Self> {
         let t;
         let (x, axes) = match value {
-            Value::Dense(x) => (x, vec![None; 2]),
+            Value::Dense(x) => (&**x, vec![None; 2]),
             Value::Labeled(a) => {
                 t = a.positional()?;
                 (&t, a.axes().clone())
@@ -226,7 +226,8 @@ impl Weight {
             offsets.push(Scalar::Float(b.into()));
         }
         let metadata = |values: &[Scalar]| {
-            Tensor::from_values(x.dtype(), vec![n, k / group], values).map(Value::Dense)
+            Tensor::from_values(x.dtype(), vec![n, k / group], values)
+                .map(|v| Value::Dense(Box::new(v)))
         };
         let words = Tensor::new("UInt32".parse()?, vec![n, k / 8], codes.into())?;
         let mut result = Self::load_affine(

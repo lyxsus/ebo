@@ -150,7 +150,7 @@ impl Engine<'_> {
                 {
                     return q
                         .asserted()
-                        .map(Value::Question)
+                        .map(|v| Value::Question(Box::new(v)))
                         .map_err(|e| self.error(env, node, "K001", e));
                 }
                 let Value::Snapshot(view) = input else {
@@ -237,7 +237,7 @@ impl Engine<'_> {
                 if let (Value::Question(q), Value::Graph(delta)) = &values {
                     return q
                         .revise(delta, name == "add")
-                        .map(Value::Question)
+                        .map(|v| Value::Question(Box::new(v)))
                         .map_err(|e| self.error(env, node, "K001", e));
                 }
                 let (Value::Snapshot(view), Value::Graph(delta)) = values else {
@@ -295,7 +295,7 @@ impl Engine<'_> {
                         .collect::<Result<_>>()?,
                     Some(by) => vec![self.column(env, by)?],
                 };
-                let w = crate::incremental::Watch::new(view, plan, &by)
+                let w = crate::incremental::Watch::new(view, *plan, &by)
                     .map_err(|e| self.fault(env, node, e))?;
                 self.watch_value(env, node, w)
             }
@@ -352,8 +352,8 @@ impl Engine<'_> {
                         ));
                     };
                     return view
-                        .and_then(|q| q.matching(plan))
-                        .map(Value::Question)
+                        .and_then(|q| q.matching(*plan))
+                        .map(|v| Value::Question(Box::new(v)))
                         .map_err(|e| self.error(env, node, "K001", e));
                 }
                 let view = self.as_view(env, &pos[0], source)?;
@@ -388,9 +388,9 @@ impl Engine<'_> {
                     .map(|n| self.column(env, n))
                     .collect::<Result<Vec<_>>>()?;
                 match self.eval(env, &pos[0])? {
-                    Value::Pattern(p) => p.project(cols).map(Value::Pattern),
+                    Value::Pattern(p) => p.project(cols).map(|v| Value::Pattern(Box::new(v))),
                     Value::Rows(rows) => rows.project(&cols).map(|v| Value::Rows(Rc::new(v))),
-                    Value::Question(q) => q.project(&cols).map(Value::Question),
+                    Value::Question(q) => q.project(&cols).map(|v| Value::Question(Box::new(v))),
                     _ => Err("project requires a pattern or rows".into()),
                 }
                 .map_err(|s| self.error(env, node, "P001", s))
@@ -618,7 +618,7 @@ impl Engine<'_> {
                     (!closed).then_some(complete),
                     args.named.contains_key("shapes"),
                 )
-                .map(Value::Question)
+                .map(|v| Value::Question(Box::new(v)))
                 .map_err(|e| self.error(env, node, "K001", e));
         }
         let data = self.data_arg(env, &args.positional[0])?;
@@ -658,7 +658,7 @@ impl Engine<'_> {
     /// Read a value as part of a proof question. Source data stays as it is.
     fn symbol(&mut self, env: &Env, node: &Node, value: Value) -> Result<Question> {
         match value {
-            Value::Question(q) => Ok(q),
+            Value::Question(q) => Ok(*q),
             Value::Graph(data) => Ok(Question::raw(data)),
             Value::Module(id) => self.resource_data(id).map(Question::raw),
             v => Err(self.error(
@@ -700,7 +700,7 @@ impl Engine<'_> {
             return Err(self.error(env, node, "P001", "atLeast expects a pattern"));
         };
         plan.at_least(n, columns, &distinct)
-            .map(Value::Pattern)
+            .map(|v| Value::Pattern(Box::new(v)))
             .map_err(|s| self.error(env, node, "P001", s))
     }
 
@@ -761,7 +761,9 @@ impl Engine<'_> {
                 return Err(self.error(env, node, "G001", "why(path) takes no key arguments"));
             }
             if self.symbolic && !negative {
-                return self.asked(env, node, &path).map(Value::Question);
+                return self
+                    .asked(env, node, &path)
+                    .map(|v| Value::Question(Box::new(v)));
             }
             Rc::make_mut(&mut path).explain = true;
             return Ok(Value::Traversal(path));
@@ -774,7 +776,7 @@ impl Engine<'_> {
             }
             return q
                 .reached()
-                .map(Value::Question)
+                .map(|v| Value::Question(Box::new(v)))
                 .map_err(|e| self.error(env, node, "K001", e));
         }
         let columns = match &subject {
@@ -829,7 +831,7 @@ impl Engine<'_> {
             };
             return q
                 .why(key)
-                .map(Value::Question)
+                .map(|v| Value::Question(Box::new(v)))
                 .map_err(|e| self.error(env, node, "K001", e));
         }
         let Some(key) = key else {
@@ -869,7 +871,7 @@ impl Engine<'_> {
         Ok(Value::Explanation {
             negative,
             rows,
-            key,
+            key: Box::new(key),
         })
     }
 }

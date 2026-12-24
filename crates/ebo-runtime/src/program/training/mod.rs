@@ -103,7 +103,7 @@ impl State {
         }
         let seed = match opts.get("rng") {
             None => Stream::seed(0),
-            Some(Value::Stream(s)) => *s,
+            Some(Value::Stream(s)) => **s,
             _ => return Err("rng expects a random stream".into()),
         };
         let params = Params::new(parameters)?;
@@ -180,7 +180,9 @@ impl State {
             "rate" => Value::Float(
                 Float::new(Precision::Float64, self.config.rate).map_err(|e| e.message)?,
             ),
-            "rng" => Value::Stream(self.seed.substream(&Value::Integer(self.step.into()))?),
+            "rng" => Value::Stream(Box::new(
+                self.seed.substream(&Value::Integer(self.step.into()))?,
+            )),
             "pin" => Value::String(self.pin.clone()),
             "dataPin" => Value::String(
                 self.data_pin

@@ -174,7 +174,7 @@ impl Array {
     pub fn read(v: &Value, p: Precision) -> Result<Self> {
         let temp;
         let (t, axes) = match v {
-            Value::Dense(t) => (t, vec![None; t.shape().len()]),
+            Value::Dense(t) => (&**t, vec![None; t.shape().len()]),
             Value::Labeled(t) => {
                 temp = t.positional()?;
                 (&temp, t.axes().clone())
@@ -465,7 +465,7 @@ pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {
         && t.shape().len() <= 64
         && t.len() <= super::tensor_cells()
     {
-        return Ok(Value::Dense(t));
+        return Ok(Value::Dense(Box::new(t)));
     }
     let p = precision(args)?;
     let x = Array::read(&args[0], p)?;

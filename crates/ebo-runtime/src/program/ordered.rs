@@ -87,7 +87,7 @@ pub(super) fn count(v: &Value) -> Result<usize> {
         Value::Rows(r) => r.keys.len(),
         Value::Graph(g) => g.dataset.triple_count(),
         Value::Fixed(f) => f.values.len(),
-        Value::Exact(Atom::Set(s)) => s.len(),
+        Value::Exact(atom) if let Atom::Set(s) = &**atom => s.len(),
         _ => return Err("expected finite rows, a graph, set, axis or list".into()),
     })
 }
@@ -99,7 +99,7 @@ fn ensure_keys(v: &Value) -> Result<()> {
             Err("stable graph order requires explicit keys for blank nodes".into())
         }
         Value::Fixed(f) => f.values.iter().try_for_each(stable),
-        Value::Exact(Atom::Set(s)) => s.iter().try_for_each(stable),
+        Value::Exact(atom) if let Atom::Set(s) = &**atom => s.iter().try_for_each(stable),
         _ => Ok(()),
     }
 }
@@ -127,7 +127,9 @@ pub(super) fn window(v: &Value, start: usize, n: usize) -> Result<Vec<Value>> {
             .map(|k| item(&k.to_vec()))
             .collect(),
         Value::Fixed(f) => f.values.iter().skip(start).take(n).map(term).collect(),
-        Value::Exact(Atom::Set(s)) => s.iter().skip(start).take(n).map(term).collect(),
+        Value::Exact(atom) if let Atom::Set(s) = &**atom => {
+            s.iter().skip(start).take(n).map(term).collect()
+        }
         Value::Axis(a) => a.keys()[start..start + n].iter().map(term).collect(),
         Value::Graph(g) => {
             if start + n > LIMIT {
@@ -170,7 +172,7 @@ fn contains(v: &Value, k: &Value) -> Result<bool> {
             let k = k.as_ground().ok_or("expected a single RDF key")?;
             match v {
                 Value::Fixed(f) => f.values.contains(&k),
-                Value::Exact(Atom::Set(s)) => s.contains(&k),
+                Value::Exact(atom) if let Atom::Set(s) = &**atom => s.contains(&k),
                 Value::Axis(a) => a.keys().contains(&k),
                 _ => return Err("unsupported membership test".into()),
             }

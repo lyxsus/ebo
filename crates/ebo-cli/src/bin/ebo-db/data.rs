@@ -280,7 +280,7 @@ impl Tree {
         Ok(match value {
             Value::Integer(n) => Self::Number(*n),
             Value::Bool(b) => Self::Flag(*b),
-            Value::Dense(t) => Self::Cells(t.clone()),
+            Value::Dense(t) => Self::Cells(*t.clone()),
             Value::List(xs) => Self::List(xs.iter().map(Self::of).collect::<R<_>>()?),
             Value::Record(r) => Self::Record(
                 r.iter()
@@ -294,7 +294,7 @@ impl Tree {
         match self {
             Self::Number(n) => Value::Integer(*n),
             Self::Flag(b) => Value::Bool(*b),
-            Self::Cells(t) => Value::Dense(t.clone()),
+            Self::Cells(t) => Value::Dense(Box::new(t.clone())),
             Self::List(xs) => Value::List(xs.iter().map(Self::value).collect()),
             Self::Record(r) => {
                 Value::Record(r.iter().map(|(k, v)| (k.clone(), v.value())).collect())

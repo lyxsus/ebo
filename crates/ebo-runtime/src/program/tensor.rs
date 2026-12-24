@@ -98,7 +98,7 @@ pub(super) fn precision(name: &str) -> Checked<Precision> {
 pub(super) fn cast(v: &Value, dtype: Precision) -> Checked<Float> {
     match v {
         Value::Float(x) => Float::new(dtype, x.value()),
-        Value::Exact(Atom::Decimal(_, true)) => Float::new(dtype, -0.0),
+        Value::Exact(atom) if matches!(**atom, Atom::Decimal(_, true)) => Float::new(dtype, -0.0),
         _ => Float::from_number(dtype, &number(v)?),
     }
 }
@@ -295,9 +295,9 @@ fn evaluate(name: &str, args: &[Value], opts: &BTreeMap<&str, Value>) -> Checked
                 [LinearOp::Norm, LinearOp::Add]
                     .into_iter()
                     .map(|op| Value::Single {
-                        name: op.name().to_owned(),
+                        name: Box::new(op.name().to_owned()),
                         value: Value::Linear(dtype, op).into(),
-                        origin: format!("linearAlgebra({dtype:?})"),
+                        origin: Box::new(format!("linearAlgebra({dtype:?})")),
                     })
                     .collect(),
             ))

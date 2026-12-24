@@ -672,7 +672,9 @@ fn partial_lists_and_affine_vector_coordinates_share_the_exact_solver() {
         closed=reduce(list,y:2,p:true).
         picked=reduce(at([?a,?b],?i),a:3,b:4,i:1).
     "#);
-    assert!(matches!(get(&r,"answer"),Value::Exact(Atom::Vector(v)) if *v==[num(5),num(11)]));
+    assert!(
+        matches!(get(&r,"answer"),Value::Exact(atom) if matches!(&**atom, Atom::Vector(v) if *v==[num(5),num(11)]))
+    );
     assert!(
         matches!(get(&r,"closed"),Value::List(v) if matches!(&v[..],[Value::Integer(6),Value::Integer(4)]))
     );

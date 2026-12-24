@@ -337,7 +337,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
             rows,
             key: k,
         } => json!({
-            "kind":if *negative {"whyNot"} else {"why"},"columns":rows.columns,"selected":key(k),
+            "kind":if *negative {"whyNot"} else {"why"},"columns":rows.columns,"selected":key(&**k),
             "present":rows.keys.contains_key(k),
             "witnesses":rows.keys.get(k).map_or_else(Vec::new, |v|evidence(v.iter())),
             "reason":rows.reason(k).map(reason)
@@ -873,7 +873,7 @@ impl Render<'_> {
                 key,
             } => {
                 let op = if *negative { "whyNot" } else { "why" };
-                writeln!(text, "{op}({})", self.bindings(&rows.columns, key)).unwrap();
+                writeln!(text, "{op}({})", self.bindings(&rows.columns, &**key)).unwrap();
                 match rows.reason(key) {
                     None => self.proofs(text, rows.keys.get(key).unwrap().iter(), "  "),
                     Some(Reason::Missing) => writeln!(text, "  missing positive evidence").unwrap(),
