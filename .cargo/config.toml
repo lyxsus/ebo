@@ -1,0 +1,4 @@
+# mimalloc compiles the build date in, unless this fixes it. Two builds of one
+# commit must give the same bytes: see scripts/check_release.py.
+[env]
+SOURCE_DATE_EPOCH = "0"
