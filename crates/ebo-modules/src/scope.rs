@@ -6,7 +6,7 @@ use crate::{
     BindingId, KindOfBinding, ModuleId, Program, Target, library, library::Doc,
     resources::literal_key,
 };
-use ebo_syntax::{Entry, Kind, Node, TextRange, TextSize, Token, parse};
+use ebo_syntax::{Entry, Kind, Node, TextRange, TextSize, Token, find::has_parameter, parse};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -36,6 +36,10 @@ fn parameters(scope: &Node) -> Vec<Token> {
 }
 
 pub(crate) fn parameter_of(scope: &Node, name: &str) -> Option<Token> {
+    // Most scopes around a name don't have it, and this finds out quickly.
+    if !has_parameter(scope, name) {
+        return None;
+    }
     match scope.kind() {
         Kind::Lambda => scope.first_token().filter(|t| t.text() == name),
         Kind::Definition => scope
@@ -665,7 +669,7 @@ impl Program {
                                 })
                                 && !module
                                     .vocabularies
-                                    .get(t.text().split("::").next().unwrap())
+                                    .get(ebo_syntax::first_part(t.text()))
                                     .is_some()
                             {
                                 return Err("a namespace parameter may select this export".into());

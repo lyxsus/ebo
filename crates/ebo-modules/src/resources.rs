@@ -3,7 +3,7 @@
 use crate::{import_path, string};
 use ebo_syntax::{
     Kind, Node, NodeOrToken, TextRange,
-    find::{Plain, find},
+    find::{Plain, declares, find},
     labels,
 };
 
@@ -60,12 +60,13 @@ pub(crate) fn root_name(name: &str) -> bool {
 }
 
 pub(crate) fn defines_local(scope: &Node, name: &str) -> bool {
-    scope.children().any(|s| {
-        matches!(
-            s.kind(),
-            Kind::Definition | Kind::Namespace | Kind::Import | Kind::Destructure
-        ) && labels(&s).any(|t| t.text() == name)
-    })
+    let kinds = [
+        Kind::Definition,
+        Kind::Namespace,
+        Kind::Import,
+        Kind::Destructure,
+    ];
+    declares(scope, &kinds, name)
 }
 
 pub(crate) fn hidden(node: &Node, name: &str) -> bool {
@@ -100,7 +101,7 @@ pub fn requests(root: &Node) -> std::result::Result<Vec<Request>, TextRange> {
         Kind::Import => true,
         Kind::Reference | Kind::Lookup => n
             .start()
-            .is_some_and(|text| root_name(text.split("::").next().unwrap())),
+            .is_some_and(|text| root_name(ebo_syntax::first_part(text))),
         _ => false,
     };
     for node in find(root, wanted, |_| true) {
@@ -184,17 +185,22 @@ impl crate::Program {
             // explicit declarations by lexical scope so two blocks using the
             // same local spelling do not promote each other's data-only imports.
             let mut locals = HashMap::<TextRange, HashMap<String, TextRange>>::new();
-            for n in root.descendants() {
-                if matches!(
+            let mut names = HashSet::new();
+            let declares = |n: Plain| {
+                matches!(
                     n.kind(),
                     Kind::Definition | Kind::Namespace | Kind::Destructure | Kind::Import
-                ) && let Some(parent) = n
+                )
+            };
+            for n in find(root, declares, |_| true) {
+                if let Some(parent) = n
                     .parent()
                     .filter(|p| matches!(p.kind(), Kind::Root | Kind::Block))
                 {
-                    let names = locals.entry(parent.text_range()).or_default();
+                    let local = locals.entry(parent.text_range()).or_default();
                     for label in labels(&n) {
-                        names.insert(label.text().to_owned(), n.text_range());
+                        names.insert(label.text().to_owned());
+                        local.insert(label.text().to_owned(), n.text_range());
                     }
                 }
             }
@@ -202,7 +208,8 @@ impl crate::Program {
                 for n in node.ancestors().skip(1) {
                     match n.kind() {
                         Kind::Root | Kind::Block => {
-                            if let Some(&range) = locals.get(&n.text_range()).and_then(|m| m.get(name))
+                            if let Some(&range) =
+                                locals.get(&n.text_range()).and_then(|m| m.get(name))
                             {
                                 return Some(range);
                             }
@@ -215,13 +222,19 @@ impl crate::Program {
             };
             let mut uses = HashMap::<TextRange, Vec<Node>>::new();
             let mut public = HashSet::new();
-            for n in root.descendants() {
+            let base = |text: &str| names.contains(text.split("::").next().unwrap_or(text));
+            let uses_one = |n: Plain| match n.kind() {
+                Kind::Expose => true,
+                Kind::Reference | Kind::Lookup => n.start().is_some_and(base),
+                _ => false,
+            };
+            for n in find(root, uses_one, |_| true) {
                 if n.kind() == Kind::Expose {
                     public.extend(labels(&n).filter_map(|t| declaration(&n, t.text())));
                 }
                 if matches!(n.kind(), Kind::Reference | Kind::Lookup) && !is_structural(&n) {
                     let token = n.first_token().unwrap();
-                    let base = token.text().split("::").next().unwrap();
+                    let base = ebo_syntax::first_part(token.text());
                     if let Some(def) = declaration(&n, base) {
                         uses.entry(def).or_default().push(n);
                     }

@@ -149,7 +149,7 @@ impl Checker<'_> {
 
     fn primitive(&self, owner: ModuleId, body: &Node, params: &Params) -> Option<Sort> {
         let t = body.first_token().unwrap();
-        if !params.contains_key(t.text().split("::").next()?)
+        if !params.contains_key(ebo_syntax::first_part(t.text()))
             && let Some(name) = self.program.native(owner, body)
             && let Some(Type::Primitive(p)) = Type::primitive(&name)
         {
@@ -164,7 +164,7 @@ impl Checker<'_> {
             return None;
         }
         let t = n.first_token()?;
-        let base = t.text().split("::").next()?;
+        let base = ebo_syntax::first_part(t.text());
         if args.contains_key(base)
             || (self.program.module(m).explicit()
                 && (self.captured(n, base)
@@ -188,7 +188,7 @@ impl Checker<'_> {
     fn dense_type(&self, m: ModuleId, node: &Node, args: &Params) -> Option<ebo_binary::DType> {
         let head = node.first_child()?;
         let token = head.first_token()?;
-        if node.kind() != Kind::Index || args.contains_key(token.text().split("::").next()?) {
+        if node.kind() != Kind::Index || args.contains_key(ebo_syntax::first_part(token.text())) {
             return None;
         }
         self.program.native(m, &head)?.parse().ok()
@@ -352,13 +352,13 @@ impl Checker<'_> {
             Kind::Reference if t.kind() == Kind::Var => UNKNOWN,
             Kind::Reference => {
                 let name = t.text();
-                if self.generated(n, name.split("::").next().unwrap()) {
+                if self.generated(n, ebo_syntax::first_part(name)) {
                     return UNKNOWN;
                 }
                 if let Some(k) = args.get(name) {
                     return k;
                 }
-                if args.contains_key(name.split("::").next().unwrap()) {
+                if args.contains_key(ebo_syntax::first_part(name)) {
                     return UNKNOWN;
                 }
                 if self.program.module(m).explicit() {
@@ -441,7 +441,7 @@ impl Checker<'_> {
             }
             Kind::Call => {
                 let head = n.first_child().unwrap();
-                if args.contains_key(t.text().split("::").next().unwrap()) {
+                if args.contains_key(ebo_syntax::first_part(t.text())) {
                     return UNKNOWN;
                 }
                 let resolved = self.program.native(m, &head);
@@ -814,7 +814,7 @@ impl Checker<'_> {
             }
             let head = n.first_child().unwrap();
             let name = head.first_token().unwrap().text().to_string();
-            if args.contains_key(name.split("::").next().unwrap()) {
+            if args.contains_key(ebo_syntax::first_part(&name)) {
                 continue;
             }
             if let Some(op) = self.program.native(owner, &head) {
@@ -1083,7 +1083,7 @@ impl Checker<'_> {
                 break;
             };
             let name = token.text();
-            if local.contains_key(name.split("::").next().unwrap()) {
+            if local.contains_key(ebo_syntax::first_part(name)) {
                 break;
             }
             if node.kind() == Kind::Reference {

@@ -125,6 +125,12 @@ pub fn is_public(node: &Node) -> bool {
     false
 }
 
+/// The part of a path before its first `::`, or the whole text.
+pub fn first_part(path: &str) -> &str {
+    let end = path.as_bytes().windows(2).position(|pair| pair == b"::");
+    &path[..end.unwrap_or(path.len())]
+}
+
 /// Labels of a projection, destructuring declaration or public list, never
 /// names occurring inside its expression.
 pub fn labels(node: &Node) -> impl Iterator<Item = Token> {

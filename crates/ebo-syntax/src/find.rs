@@ -85,3 +85,42 @@ pub fn find(
     search.inside(&root.green(), root.text_range().start());
     search.found
 }
+
+/// Whether a scope has a child of one of these kinds with the name among its
+/// labels. This is `labels` without cursors, for every scope around a name.
+pub fn declares(scope: &Node, kinds: &[Kind], name: &str) -> bool {
+    let green = scope.green();
+    green.children().any(|child| {
+        let NodeOrToken::Node(child) = child else {
+            return false;
+        };
+        let kind = Plain(child).kind();
+        kinds.contains(&kind)
+            && child.children().any(|part| match part {
+                NodeOrToken::Token(t) => is(t.kind(), Kind::Name) && t.text() == name,
+                NodeOrToken::Node(n) => {
+                    is(n.kind(), Kind::ProjectionItem) && Plain(n).start() == Some(name)
+                }
+            })
+    })
+}
+
+/// Whether the parameters of a definition or a lambda have this name.
+pub fn has_parameter(scope: &Node, name: &str) -> bool {
+    let green = scope.green();
+    match scope.kind() {
+        Kind::Lambda => Plain(&green).start() == Some(name),
+        Kind::Definition => {
+            let nodes = green.children().filter_map(NodeOrToken::into_node);
+            nodes
+                .filter(|n| is(n.kind(), Kind::Parameters))
+                .flat_map(|n| n.children().filter_map(NodeOrToken::into_node))
+                .any(|parameter| Plain(parameter).start() == Some(name))
+        }
+        _ => false,
+    }
+}
+
+fn is(raw: rowan::SyntaxKind, kind: Kind) -> bool {
+    raw == kind.into()
+}

@@ -757,7 +757,7 @@ impl<'p> Lowering<'p> {
             }
             let text = token.text();
             let base = text.strip_prefix('$').unwrap_or(text);
-            let base = base.split("::").next()?;
+            let base = ebo_syntax::first_part(base);
             if base.is_empty() || names.iter().any(|(known, _)| **known == *base) {
                 continue;
             }
@@ -1105,7 +1105,7 @@ impl<'p> Lowering<'p> {
     fn target(&self, node: &Node, path: &str) -> Option<Found> {
         // Most paths are one name, and a character is found faster than a text.
         let base = match path.find(':') {
-            Some(_) => path.split("::").next()?,
+            Some(_) => ebo_syntax::first_part(path),
             None => path,
         };
         if base.is_empty() || base.starts_with(['$', '<', '?', '_']) && !ebo_name(base) {

@@ -226,7 +226,7 @@ impl Program {
             {
                 let token = reference.first_token().unwrap();
                 if token.kind() == Kind::Path
-                    && !shadowed(&reference, token.text().split("::").next().unwrap())
+                    && !shadowed(&reference, ebo_syntax::first_part(token.text()))
                 {
                     self.static_path(owner, &reference)?;
                 }
@@ -241,6 +241,10 @@ impl Program {
         let Some(&base) = self.module(owner).locals.get(parts.next().unwrap()) else {
             return Ok(None);
         };
+        // Most paths name a term, and a vocabulary is not a module.
+        if self.binding(base).kind == KindOfBinding::Vocabulary {
+            return Ok(None);
+        }
         let mut ids = vec![base];
         for name in parts {
             let [parent] = ids.as_slice() else {

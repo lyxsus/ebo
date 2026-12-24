@@ -208,7 +208,7 @@ impl Program {
         site: &Node,
         depth: usize,
     ) -> Result<Target> {
-        let name = path.split("::").next().unwrap();
+        let name = ebo_syntax::first_part(path);
         if name.is_empty() || shadowed(site, name) {
             return Ok(Target::Dynamic);
         }

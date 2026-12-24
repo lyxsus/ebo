@@ -275,7 +275,7 @@ impl Program {
                     || (matches!(n.kind(), Kind::Reference | Kind::Lookup)
                         && !crate::is_structural(&n)
                         && n.first_token().is_some_and(|t| {
-                            let base = t.text().split("::").next().unwrap();
+                            let base = ebo_syntax::first_part(t.text());
                             (t.kind() == Kind::Path || n.kind() == Kind::Lookup)
                                 && (crate::resources::root_name(base)
                                     || matches!(base, "std" | "host"))

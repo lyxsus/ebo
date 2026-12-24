@@ -25,7 +25,7 @@ impl Checker<'_> {
         match n.kind() {
             Kind::Reference => {
                 let t = n.first_token()?;
-                if args.contains_key(t.text().split("::").next()?) {
+                if args.contains_key(ebo_syntax::first_part(t.text())) {
                     return None;
                 }
                 let b = self.program.binding(self.resolve(m, t.text())?);
