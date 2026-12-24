@@ -62,6 +62,7 @@ pub(super) fn callable(v: &Value) -> bool {
             | Value::Partial(_)
             | Value::Remembered(_)
             | Value::Lambda(_)
+            | Value::Compiled(_)
             | Value::Unary(_)
             | Value::Gradient(_)
             | Value::Jacobian(_)

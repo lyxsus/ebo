@@ -465,6 +465,8 @@ pub struct Engine<'p> {
     /// Functions in their compact form, and runs of it that are open.
     pool: Option<Rc<fast::Pool>>,
     quick_depth: usize,
+    /// Frames of functions that outlived the run that made them.
+    frames: fast::Frames,
     /// Leave every call to the evaluator.
     slow: bool,
     program: &'p Program,
@@ -535,6 +537,7 @@ impl<'p> Engine<'p> {
             jit: None,
             pool: None,
             quick_depth: 0,
+            frames: fast::Frames::default(),
             slow: false,
             instances: (0..program.modules().len()).collect(),
             captures: HashMap::new(),

@@ -329,6 +329,18 @@ impl Engine<'_> {
                 };
                 return self.unary_call(env, node, &target, x);
             }
+            Value::Compiled(f) => {
+                self.signature(env, node, args, f.arity(), &[])?;
+                let values = match ready {
+                    Some(values) => values,
+                    None => args
+                        .positional
+                        .iter()
+                        .map(|n| self.eval(env, n))
+                        .collect::<Result<Vec<_>>>()?,
+                };
+                return self.closure(env, node, &f, values);
+            }
             Value::Linear(precision, op) => {
                 self.signature(env, node, args, op.arity(), &[])?;
                 let values = match ready {

@@ -634,6 +634,7 @@ fn same_parts(a: &Value, b: &Value) -> bool {
         }
         (Value::Backward(a), Value::Backward(b)) => Rc::ptr_eq(a, b),
         (Value::Lambda(a), Value::Lambda(b)) => Rc::ptr_eq(a, b),
+        (Value::Compiled(a), Value::Compiled(b)) => Rc::ptr_eq(a, b),
         (Value::Gradient(a), Value::Gradient(b)) | (Value::Jacobian(a), Value::Jacobian(b)) => {
             Rc::ptr_eq(a, b)
         }

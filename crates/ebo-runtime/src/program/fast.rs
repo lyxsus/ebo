@@ -167,6 +167,26 @@ pub struct Closure {
     frame: Option<Rc<Frame>>,
 }
 
+impl Closure {
+    pub fn arity(&self) -> usize {
+        self.body.parameters
+    }
+}
+
+/// Frames that function values keep. A frame can hold such a value itself,
+/// so dropping these empties them.
+#[derive(Default)]
+pub(super) struct Frames(Vec<Weak<Frame>>);
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        for frame in self.0.iter().filter_map(Weak::upgrade) {
+            let places = std::mem::take(&mut *frame.places.borrow_mut());
+            drop(places);
+        }
+    }
+}
+
 /// A module definition. A program without an evaluator keeps its value here.
 struct Global {
     id: BindingId,
@@ -952,9 +972,6 @@ impl Lowering<'_> {
         let Some(name) = self.native(&head) else {
             let callee = self.callee(&head, args.len())?;
             let args = self.all(args.into_iter())?;
-            if matches!(callee, Callee::Foreign(_)) && args.iter().any(local) {
-                return None;
-            }
             return Some(Code::Call(callee, args, self.at(node)));
         };
         let native = match (name.as_str(), args.len()) {
@@ -995,9 +1012,6 @@ impl Lowering<'_> {
             }
         };
         let args = self.all(args.into_iter())?;
-        if args.iter().any(local) {
-            return None;
-        }
         Some(Code::Native(native, args, self.at(node)))
     }
 }
@@ -1050,11 +1064,6 @@ fn eager(name: &str, arguments: usize) -> bool {
         .or_else(|| super::binary::signature(name, arguments))
         .or_else(|| super::ordered::signature(name, arguments))
         .is_some_and(|(n, _)| n == arguments)
-}
-
-/// Whether code makes a function that the evaluator cannot take.
-fn local(code: &Code) -> bool {
-    matches!(code, Code::Closure(..))
 }
 
 /// The arguments of a call in the order of the parameters.
@@ -1153,10 +1162,7 @@ impl<'r, 'p> Run<'r, 'p> {
         let frame = self.given(body, None, arguments);
         let answer = self.run(body, frame, None, false);
         let made = !self.kept.is_empty();
-        for frame in self.kept.iter().filter_map(Weak::upgrade) {
-            let places = std::mem::take(&mut *frame.places.borrow_mut());
-            drop(places);
-        }
+        drop(Frames(std::mem::take(&mut self.kept)));
         answer.filter(|v| !made || plain(v))
     }
 
@@ -1184,15 +1190,13 @@ impl<'r, 'p> Run<'r, 'p> {
         }
     }
 
-    /// Whether the evaluator can take these values.
+    /// Whether the evaluator can take these values as local names. It may
+    /// trace such code, and a function from here has no source to show.
     fn known(&self, values: &[Value]) -> bool {
         self.kept.is_empty() || values.iter().all(plain)
     }
 
     fn foreign(&mut self, target: Value, values: Vec<Value>, at: &At) -> Option<Value> {
-        if !self.known(&values) {
-            return None;
-        }
         self.ask(at.0, |host, env| {
             let args = Args {
                 positional: vec![at.1.clone(); values.len()],
@@ -1203,9 +1207,6 @@ impl<'r, 'p> Run<'r, 'p> {
     }
 
     fn standard(&mut self, values: Vec<Value>, at: &At) -> Option<Value> {
-        if !self.known(&values) {
-            return None;
-        }
         let head = at.1.first_child()?;
         self.ask(at.0, |host, env| {
             let name = host.native_name(env, &head).unwrap_or_default();
@@ -1219,7 +1220,10 @@ impl<'r, 'p> Run<'r, 'p> {
     }
 
     fn combine(&mut self, a: Value, b: Value, at: &At) -> Option<Value> {
-        if matches!(a, Value::Compiled(_)) || matches!(b, Value::Compiled(_)) {
+        // Two functions are equal if they agree on all inputs, which needs
+        // their source.
+        let sourced = |v: &Value| matches!(v, Value::Compiled(f) if f.body.id.is_some());
+        if sourced(&a) || sourced(&b) {
             return None;
         }
         self.ask(at.0, |host, env| host.combine(env, &at.1, a, b))
@@ -1448,8 +1452,8 @@ impl Run<'_, '_> {
             }
             Callee::Value(code) => match self.value(code, from)? {
                 Value::Compiled(f) => {
-                    if f.body.parameters != args.len() {
-                        return None;
+                    if f.arity() != args.len() {
+                        return self.miscounted(&f, args.len(), at);
                     }
                     let frame = self.fill(&f.body, f.frame.as_ref(), args, from)?;
                     self.check(&f.body, &frame, at)?;
@@ -1461,6 +1465,12 @@ impl Run<'_, '_> {
                 }
             },
         })
+    }
+
+    fn miscounted<T>(&mut self, f: &Closure, given: usize, at: &At) -> Option<T> {
+        let expected = f.arity();
+        let message = format!("expected {expected} positional arguments, got {given}");
+        self.fail(at, "P001", message)
     }
 
     fn function(&self, id: BindingId) -> Value {
@@ -1515,9 +1525,6 @@ impl Run<'_, '_> {
                 host.next_check += 1;
                 return Some(value);
             }
-        }
-        if !self.known(std::slice::from_ref(&value)) {
-            return None;
         }
         self.ask(owner, |host, env| {
             let mut value = value;
@@ -1789,7 +1796,12 @@ impl Run<'_, '_> {
                             held = f.body.clone();
                             (&held, f.frame.clone())
                         }
-                        Value::Compiled(_) => return None,
+                        Value::Compiled(f) if f.body.id.is_some() => {
+                            return self.miscounted(&f, 2, at);
+                        }
+                        Value::Compiled(_) => {
+                            return self.fail(at, "B002", "iterate needs a binary function");
+                        }
                         f => {
                             for i in 0..steps {
                                 let step =
@@ -1859,9 +1871,6 @@ impl Run<'_, '_> {
                     return Some(v);
                 }
                 let base = self.value(base, frame)?;
-                if matches!(base, Value::Compiled(_)) || !self.known(std::slice::from_ref(&base)) {
-                    return None;
-                }
                 self.ask(at.0, |host, env| host.member(env, &at.1, base, name))?
             }
             Code::Index(parts, at) => {
@@ -1876,9 +1885,7 @@ impl Run<'_, '_> {
                     return Some(v);
                 }
                 let base = self.value(&parts[0], frame)?;
-                if matches!(base, Value::Compiled(_) | Value::Cells(_))
-                    || matches!(key, Value::Compiled(_))
-                {
+                if matches!(base, Value::Cells(_)) {
                     return None;
                 }
                 if matches!(
@@ -1975,7 +1982,7 @@ impl Run<'_, '_> {
                             self.check(&f.body, &inner, at)?;
                             Step::Jump(f.body.clone(), inner, at.clone())
                         }
-                        Value::Compiled(_) => return None,
+                        Value::Compiled(f) => return self.miscounted(f, 1, at),
                         other => self.apply(other.clone(), vec![item.clone()], at)?,
                     };
                     let v = self.finish(step)?;
@@ -2043,7 +2050,6 @@ impl Run<'_, '_> {
     fn items(&mut self, source: &Code, frame: &Rc<Frame>, at: &At) -> Option<super::values::Items> {
         match self.value(source, frame)? {
             Value::List(items) => Some(items),
-            Value::Compiled(_) => None,
             other => match super::expr::elements(other) {
                 Ok(items) => Some(items),
                 Err(e) => self.fail(at, "P001", e),
@@ -2083,9 +2089,6 @@ impl Run<'_, '_> {
     }
 
     fn unary(&mut self, op: Op, v: Value, at: &At) -> Option<Value> {
-        if matches!(v, Value::Compiled(_)) {
-            return None;
-        }
         self.ask(at.0, |host, env| host.math_op(env, &at.1, op, &[v]))
     }
 
@@ -2334,6 +2337,33 @@ impl Engine<'_> {
             self.mapping_remaining = mapping;
         }
         answer
+    }
+
+    /// Call a function value that the compact form made.
+    pub(super) fn closure(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        f: &Closure,
+        values: Vec<Value>,
+    ) -> ebo_modules::Result<Value> {
+        let (program, pool) = (self.program, self.shared_pool());
+        let at: At = Rc::new((self.module_of(env.instance), node.clone()));
+        self.quick_depth += 1;
+        let mut run = Run::new(program, &pool, Some(self));
+        let frame = run.given(&f.body, f.frame.as_ref(), values);
+        let answer = run.check(&f.body, &frame, &at);
+        let answer = answer.and_then(|()| run.body(&f.body, frame, Some(at)));
+        let (problem, kept) = (run.problem.take(), std::mem::take(&mut run.kept));
+        drop(run);
+        self.quick_depth -= 1;
+        match &answer {
+            Some(v) if !plain(v) => self.frames.0.extend(kept),
+            _ => drop(Frames(kept)),
+        }
+        answer.ok_or_else(|| {
+            problem.unwrap_or_else(|| self.error(env, node, "M006", "strict initialization cycle"))
+        })
     }
 
     fn shared_pool(&mut self) -> Rc<Pool> {
