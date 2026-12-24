@@ -1,0 +1,88 @@
+# `ebo apply`: call a function of a program, once or as the step of a loop.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, try, finish, usage, follow, isNatural, natural, has, part, isText } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+# `args` are the program, the function, the arguments and the options.
+pub start(a) = if(
+    count(a) < 3,
+    usage(),
+    ask("link", (file: a[0], slot: "p"), a, linked)
+).
+linked(a, digests) = {
+    input = a[2].
+    if {
+        matchesRegex(input, "^@") => {
+            path = replaceRegex(input, "^@", "").
+            ask("read", path, (a: a, path: path), read)
+        };
+        else => ask("parse", input, a, given)
+    }
+}.
+given(a, values) = if(
+    jsonKind(values) != "array",
+    fail("expected an array of arguments"),
+    bounded(a, values)
+).
+
+# A file gives one argument: its lines, one value on each line, or its value.
+lines(source) = {
+    all = split(source, "\n").
+    n = count(all).
+    kept = if(n > 0 & all[n - 1] == "", n - 1, n).
+    [replaceRegex(all[i], "\r$", "") for i in arange(0, kept, 1)]
+}.
+read(s, source) = if {
+    matchesRegex(s::path, "\\.txt$") => bounded(s::a, [lines(source)]);
+    matchesRegex(s::path, "\\.jsonl$") => jsonLines((a: s::a, lines: lines(source)), 0, []);
+    else => ask("parse", source, s::a, whole)
+}.
+whole(a, value) = bounded(a, [value]).
+jsonLines(s, i, values) = if(
+    i == count(s::lines),
+    bounded(s::a, [values]),
+    try("parse", s::lines[i], (s: s, i: i, values: values), oneLine, badLine)
+).
+oneLine(c, value) = jsonLines(c::s, c::i + 1, concat(c::values, [value])).
+badLine(c, message) = fail(join(["line ", toJson(c::i + 1), ": ", message], "")).
+
+bounded(a, values) = {
+    n = count(a).
+    stepped = n == 5 & a[3] == "--steps" & count(values) == 1.
+    if {
+        n == 3 => next((a: a, looping: false, left: 1), values);
+        !stepped => fail("expected --steps N with one initial state");
+        !isNatural(a[4]) => fail("expected 1..1000000 steps");
+        else => {
+            limit = natural(a[4]).
+            if(
+                limit < 1 | limit > 1000000,
+                fail("expected 1..1000000 steps"),
+                next((a: a, looping: true, left: limit), values)
+            )
+        }
+    }
+}.
+
+next(s, values) = if(
+    s::left == 0,
+    fail("step budget exhausted"),
+    ask("call", (slot: "p", function: s::a[1], arguments: values), s, called)
+).
+called(s, v) = if {
+    !s::looping => print(toJson(v));
+    jsonKind(v) != "object" => fail("expected tagged step");
+    !has(v, "value") => fail("expected tagged step");
+    part(v, "tag") == "Done" => print(toJson(v::value));
+    part(v, "tag") == "Continue" => next(
+        (a: s::a, looping: true, left: s::left - 1),
+        [v::value]
+    );
+    else => fail("invalid step tag")
+}.
+print(text) = ask("write", concat(text, "\n"), null(), wrote).
+wrote(s, nothing) = finish(true).

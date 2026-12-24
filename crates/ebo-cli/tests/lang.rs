@@ -83,6 +83,8 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/play",
         "lang/plan",
         "lang/skill",
+        "lang/apply",
+        "lang/inspect",
         "lang/reflect",
         "lang/parallel",
         "lang/discover",

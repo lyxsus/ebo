@@ -25,12 +25,7 @@ use ebo_runtime::{
 use oxrdf::NamedNode;
 use serde::Deserialize;
 use serde_json::json;
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, path::Path, rc::Rc, sync::Arc};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -205,15 +200,13 @@ impl Command {
         match self {
             Self::Select { subject } => step("select", vec![word("subject", subject)]),
             Self::Focus { subject } => step("focus", vec![word("subject", subject)]),
-            Self::Preview { id, subject } => step(
-                "preview",
-                vec![word("id", id), word("subject", subject)],
-            ),
+            Self::Preview { id, subject } => {
+                step("preview", vec![word("id", id), word("subject", subject)])
+            }
             Self::Cancel { id } => step("cancel", vec![word("id", id)]),
-            Self::Dispatch { id, attempt } => step(
-                "dispatch",
-                vec![word("id", id), word("attempt", attempt)],
-            ),
+            Self::Dispatch { id, attempt } => {
+                step("dispatch", vec![word("id", id), word("attempt", attempt)])
+            }
             Self::Deliver { attempt } => step("deliver", vec![word("attempt", attempt)]),
             Self::Respond { attempt } => step("respond", vec![word("attempt", attempt)]),
             Self::Edit { remove, add } => {
@@ -263,8 +256,7 @@ impl Trace {
         let (model, features) = (optional("model")?, optional("features")?);
         let (scope, predicate, complete) = self.script.take().ok_or("no script")?;
         let binding = word(field(value, "binding")?)?;
-        let Held::Pattern(eligible) = host::selected(program, binding)?
-        else {
+        let Held::Pattern(eligible) = host::selected(program, binding)? else {
             return Err("expected a host policy pattern".into());
         };
         let policy = Policy {
@@ -424,7 +416,8 @@ impl Trace {
                 if w.screen.render() != Some(&w.render) {
                     return Err("inconsistent trace render".into());
                 }
-                w.events.push(json!({"event":event,"sequence":current.sequence,
+                w.events
+                    .push(json!({"event":event,"sequence":current.sequence,
                     "maintenance":maintenance,"changes":delta,"display":w.screen.describe(),
                     "verified":true}));
                 Held::Null
@@ -460,7 +453,13 @@ pub(super) fn run(
     html: bool,
 ) -> Result<Json> {
     let options = list(opts.iter().map(|a| text(*a)));
-    let arguments = vec![text(data), text(program), text(binding), text(path), options];
+    let arguments = vec![
+        text(data),
+        text(program),
+        text(binding),
+        text(path),
+        options,
+    ];
     let mut host = Trace {
         html,
         ..Default::default()

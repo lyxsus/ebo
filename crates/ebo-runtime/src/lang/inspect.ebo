@@ -1,0 +1,238 @@
+# `ebo app ui inspect`: an inert reader for the two example RDF vocabularies.
+# The host names the graphs in order, since a dataset has no time order. It
+# reads the quads and keeps the screen.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, finish, usage, follow, object } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+range(n) = [i for i in arange(0, n, 1)].
+listed(texts) = join(["[", join(texts, ","), "]"], "").
+
+NS = "https://example.org/review/".
+CARD = "<https://example.org/ui/Card>".
+GUESS = "<https://example.org/neural/Hypothesis>".
+RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
+XSD = "http://www.w3.org/2001/XMLSchema#".
+
+# `args` are the file, then the graph IRIs, and whether to write a page.
+pub start(a, html) = if(
+    count(a) < 1,
+    usage(),
+    ask("readData", a[0], (a: a, html: html), read)
+).
+read(s, source) = ask("quads", source, s, quads).
+quads(s, data) = {
+    order = [s::a[i] for i in arange(1, count(s::a), 1)].
+    frame((s: s, rows: data::rows, order: order), 0, [])
+}.
+
+bare(term) = replaceRegex(replaceRegex(term, "^<", ""), ">$", "").
+named(term) = matchesRegex(term, "^<([^<]|$)").
+
+# The one object of a subject and a predicate, or what is wrong.
+field(rows, s, p) = {
+    predicate = join(["<", p, ">"], "").
+    found = [r[2] for r in rows if r[0] == s & r[1] == predicate].
+    if {
+        count(found) == 0 => (problem: join(["missing ", p, " on ", s], ""), term: "");
+        count(found) > 1 => (problem: join(["ambiguous ", p, " on ", s], ""), term: "");
+        else => (problem: "", term: found[0])
+    }
+}.
+iri(found) = if {
+    found::problem != "" => found;
+    named(found::term) => (problem: "", term: bare(found::term));
+    else => (problem: "expected an IRI", term: "")
+}.
+
+# The IRIs of an RDF list.
+list(rows, head, seen, values) = if {
+    head::problem != "" => (problem: head::problem, values: []);
+    head::term == join(["<", RDF, "nil>"], "") => (problem: "", values: values);
+    head::term in seen | count(seen) >= 4096 => (problem: "cyclic or oversized list", values: []);
+    !(named(head::term) | matchesRegex(head::term, "^_:")) => (
+        problem: "expected a list cell",
+        values: []
+    );
+    else => {
+        first = iri(field(rows, head::term, concat(RDF, "first"))).
+        if(
+            first::problem != "",
+            (problem: first::problem, values: []),
+            list(
+                rows,
+                field(rows, head::term, concat(RDF, "rest")),
+                concat(seen, [head::term]),
+                concat(values, [first::term])
+            )
+        )
+    }
+}.
+
+# The digits and datatype of a numeric literal.
+number(found) = {
+    term = found::term.
+    good = matchesRegex(
+        term,
+        "^\"[^\"]*\"\\^\\^<http://www\\.w3\\.org/2001/XMLSchema#(integer|decimal|double)>$"
+    ).
+    if {
+        found::problem != "" => found;
+        !good => (problem: "expected a finite numeric literal", term: "");
+        else => (problem: "", term: replaceRegex(term, "^\"([^\"]*)\".*$", "$1"))
+    }
+}.
+
+value(rows, s, name) = field(rows, s, concat(NS, name)).
+
+# One card with its action, or what is wrong.
+card(rows, subject) = {
+    key = list(rows, value(rows, subject, "key"), [], []).
+    evidence = list(rows, value(rows, subject, "evidence"), [], []).
+    base = iri(value(rows, subject, "base")).
+    action = value(rows, subject, "action").
+    actionKey = list(rows, value(rows, action::term, "key"), [], []).
+    actionBase = iri(value(rows, action::term, "base")).
+    intent = iri(value(rows, action::term, "intent")).
+    rank = value(rows, subject, "rank").
+    integer = matchesRegex(
+        rank::term,
+        "^\"[0-9]+\"\\^\\^<http://www\\.w3\\.org/2001/XMLSchema#integer>$"
+    ).
+    score = number(value(rows, subject, "score")).
+    problems = [
+        p for p in [
+            if(named(subject), "", "card occurrence must be named"),
+            key::problem,
+            evidence::problem,
+            base::problem,
+            action::problem,
+            actionKey::problem,
+            actionBase::problem,
+            intent::problem
+        ]
+        if p != ""
+    ].
+    if {
+        count(problems) > 0 => (problem: problems[0]);
+        toJson(actionKey::values) != toJson(key::values) | actionBase::term != base::term
+            | intent::term != concat(NS, "select") => (problem: "card and action disagree");
+        rank::problem != "" => (problem: rank::problem);
+        !integer => (problem: "expected an integer rank");
+        score::problem != "" => (problem: score::problem);
+        else => (
+            problem: "",
+            base: base::term,
+            item: (
+                key: key::values,
+                occurrence: bare(subject),
+                evidence: toJson(evidence::values),
+                witnesses: count(evidence::values),
+                rank: parseInt(replaceRegex(rank::term, "^\"([0-9]+)\".*$", "$1")),
+                score: score::term
+            ),
+            action: object([
+                (name: "intent", value: toJson("select")),
+                (name: "key", value: toJson(key::values)),
+                (name: "base", value: toJson(base::term)),
+                (name: "evidence", value: toJson(evidence::values)),
+                (name: "occurrence", value: toJson(bare(subject)))
+            ])
+        )
+    }
+}.
+
+frame(q, at, frames) = if(at == count(q::order), hypotheses(q, frames), {
+    name = join(["<", q::order[at], ">"], "").
+    rows = [r for r in q::rows if r[3] == name].
+    type = join(["<", RDF, "type>"], "").
+    cards = [card(rows, r[0]) for r in rows if r[1] == type & r[2] == CARD].
+    wrong = [c::problem for c in cards if c::problem != ""].
+    bases = if(count(wrong) > 0, [], uniqueKeys([c::base for c in cards])).
+    if {
+        count(rows) == 0 => fail("missing named graph");
+        count(wrong) > 0 => fail(wrong[0]);
+        count(bases) > 1 => fail("mixed card revisions");
+        count(cards) == 0 => fail("expected a card graph");
+        else => ask(
+            "showCards",
+            (base: bases[0], items: [c::item for c in cards]),
+            (q: q, at: at, frames: frames, actions: listed([c::action for c in cards])),
+            shown
+        )
+    }
+}).
+shown(s, answer) = frame(
+    s::q,
+    s::at + 1,
+    concat(s::frames, [object([
+        (name: "display", value: answer::display),
+        (name: "actions", value: s::actions),
+        (name: "changes", value: answer::changes)
+    ])])
+).
+
+# Statements that a model proposed, and the graphs that assert them.
+hypotheses(q, frames) = {
+    type = join(["<", RDF, "type>"], "").
+    guesses = [r for r in q::rows if r[1] == type & r[2] == GUESS].
+    hypothesis((q: q, frames: frames, guesses: guesses), 0, [])
+}.
+hypothesis(h, at, done) = if(at == count(h::guesses), report(h, done), {
+    guess = h::guesses[at].
+    subject = guess[0].
+    name = guess[3].
+    rows = [r for r in h::q::rows if r[3] == name].
+    edge = field(rows, subject, concat(RDF, "reifies")).
+    model = iri(value(rows, subject, "model")).
+    confidence = number(value(rows, subject, "confidence")).
+    base = iri(value(rows, subject, "base")).
+    problems = [p for p in [edge::problem, model::problem, confidence::problem, base::problem] if p != ""].
+    if {
+        count(problems) > 0 => fail(problems[0]);
+        !matchesRegex(edge::term, "^<<\\(") => fail("expected quoted statement");
+        else => ask(
+            "float",
+            confidence::term,
+            (h: h, at: at, done: done, subject: subject, name: name, edge: edge::term, model: model::term, base: base::term),
+            guessed
+        )
+    }
+}).
+guessed(s, confidence) = {
+    statement(r) = join(["<<( ", r[0], " ", r[1], " ", r[2], " )>>"], "").
+    asserted = uniqueKeys([r[3] for r in s::h::q::rows if statement(r) == s::edge]).
+    hypothesis(
+        s::h,
+        s::at + 1,
+        concat(s::done, [object([
+            (name: "graph", value: toJson(s::name)),
+            (name: "subject", value: toJson(s::subject)),
+            (name: "statement", value: toJson(s::edge)),
+            (name: "model", value: toJson(s::model)),
+            (name: "confidence", value: confidence),
+            (name: "base", value: toJson(s::base)),
+            (name: "assertedIn", value: toJson(asserted))
+        ])])
+    )
+}.
+
+report(h, hypotheses) = if(
+    count(h::frames) == 0 & count(hypotheses) == 0,
+    fail("supply ordered graph IRIs for card revisions"),
+    ask(
+        "page",
+        (html: h::q::s::html, text: object([
+            (name: "frames", value: listed(h::frames)),
+            (name: "hypotheses", value: listed(hypotheses)),
+            (name: "assertionsAdded", value: "0")
+        ])),
+        null(),
+        finished
+    )
+).
+finished(s, nothing) = finish(true).

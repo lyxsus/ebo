@@ -42,6 +42,7 @@ pub(crate) fn encode(tok: &Tokenizer, s: &str) -> Result<Vec<i64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn local_chat_template() {
         let d = tempfile::tempdir().unwrap();

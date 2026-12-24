@@ -94,7 +94,10 @@ impl Session {
             "frame" => {
                 let frame = self.frame(value)?;
                 let action = frame.action.as_deref().map_or(Value::Null, text);
-                record([("action", action), ("base", text(frame.render.base.as_str()))])
+                record([
+                    ("action", action),
+                    ("base", text(frame.render.base.as_str())),
+                ])
             }
             "frameInfo" => text(self.frame(value)?.info.to_string()),
             "screenSelect" => {
@@ -122,7 +125,10 @@ impl Session {
             // Whether the card of a key may still be acted on.
             "eligible" => {
                 let frame = self.frame(field(value, "index")?)?;
-                let cards = frame.cards.as_ref().ok_or("no card policy for this frame")?;
+                let cards = frame
+                    .cards
+                    .as_ref()
+                    .ok_or("no card policy for this frame")?;
                 let key = texts(field(value, "key")?)?;
                 Value::Bool(cards.local_recheck(&key).map_err(explain)?)
             }

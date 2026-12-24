@@ -25,7 +25,7 @@ pub fn run(op: &str, args: Vec<String>) -> Result<bool> {
     }
     let mut locked = false;
     let out = match words.as_slice() {
-        ["inspect", file, graphs @ ..] => inspect::read(file, graphs)?,
+        ["inspect", arguments @ ..] => return inspect::run(arguments, html),
         [op @ ("replay" | "play"), arguments @ ..] => {
             let mut rest = arguments;
             // Neither UI operation can turn on network access.
@@ -49,10 +49,14 @@ pub fn run(op: &str, args: Vec<String>) -> Result<bool> {
         }
         _ => return Err(USAGE.into()),
     };
+    page(&out.to_string(), html)
+}
+
+/// Write a report, as JSON or inside the page that shows it.
+fn page(out: &str, html: bool) -> Result<bool> {
     if html {
         // Untrusted RDF text must never terminate the inert JSON script.
         let data = out
-            .to_string()
             .replace('<', r"\u003c")
             .replace('>', r"\u003e")
             .replace('&', r"\u0026");
