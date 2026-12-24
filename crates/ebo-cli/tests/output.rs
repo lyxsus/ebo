@@ -122,3 +122,13 @@ fn long_lists_are_cut_unless_full() {
     let json: Value = serde_json::from_str(&success(invoke(d, &file, &["run", "--json"]))).unwrap();
     assert_eq!(json["values"]["long"].as_array().unwrap().len(), 250);
 }
+
+#[test]
+fn a_source_file_may_hold_more_than_a_million_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let source = format!("long = [{}].\n", vec!["0"; 360_000].join(", "));
+    let file = put(d, "big.ebo", &source);
+    let text = success(invoke(d, &file, &["run"]));
+    assert!(text.contains("… 359900 more"));
+}
