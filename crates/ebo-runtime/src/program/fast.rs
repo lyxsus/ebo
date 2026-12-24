@@ -195,6 +195,7 @@ enum Callee {
     Value(Box<Code>),
 }
 
+#[derive(Clone, Copy)]
 enum Native {
     Count,
     Concat,
@@ -2935,8 +2936,10 @@ impl Run<'_, '_> {
                 let mut i = 0;
                 while i < steps {
                     #[cfg(not(target_family = "wasm"))]
-                    if outer.is_none() && !self.watched && self.unfollowed() {
-                        i = body.typed.iterate(self, body, &mut state, i, steps);
+                    if !self.watched && self.unfollowed() {
+                        i = body
+                            .typed
+                            .iterate(self, (body, outer.as_ref()), &mut state, i, steps);
                         if i == steps {
                             break;
                         }

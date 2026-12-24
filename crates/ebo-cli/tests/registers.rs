@@ -210,3 +210,69 @@ all(k) = [one([1, 2, 3], k), two([1, 2, 3], k), deep([1, 2, 3], k), back(3, [1, 
     ];
     same(functions, "count(all(i))", &calls);
 }
+
+#[test]
+fn functions_of_the_language() {
+    let functions = "
+grow(xs, n) = if(n == 0, xs, grow([...xs, n], n - 1)).
+text(s, n) = if(n == 0, s, text(concat(s, \"x\"), n - 1)).
+step(s, i) = [...s, i].
+nest(n) = count(iterate([], n, step)).
+sums(xs, n) = if(n == 0, sum(xs), sums(concat(xs, [n]), n - 1)).
+all(k) = [grow([k], 3), text(\"a\", 2), nest(3), sums([k], 2)].";
+    let calls = [
+        "all(1)",
+        "[all(1), sums([1.5], 2)]",
+        "grow(1, 2)",
+        "text([1], 2)",
+        "text(1, 2)",
+        "count(grow([], 9000))",
+        "count(split(text(\"\", 5000), \"xx\"))",
+        "[nest(0), nest(5000)]",
+        "nest(-1)",
+        "nest(1.5)",
+        "nest(\"a\")",
+        "sums([\"a\"], 1)",
+    ];
+    same(functions, "count(all(i))", &calls);
+}
+
+#[test]
+fn functions_of_blocks() {
+    let functions = "
+flat(lists) = {
+    add(all, i) = concat(all, lists[i]).
+    iterate([], count(lists), add)
+}.
+hunt(xs, k) = {
+    from = k + 1.
+    last = count(xs) - 1.
+    go(i) = if { i > last => from; xs[i] == k => i; else => go(i + 1) }.
+    go(0)
+}.
+turns(n, k) = {
+    even(i) = if(i == 0, k, odd(i - 1)).
+    odd(i) = if(i == 0, [k], even(i - 1)).
+    [even(n), odd(n)]
+}.
+deep(xs, k) = {
+    outer(s, i) = {
+        inner(t, j) = t + xs[j] * k + i.
+        s + iterate(0, count(xs), inner)
+    }.
+    iterate(0, 4, outer)
+}.
+all(k) = [flat([[k], [2, 3]]), hunt([1, 2, 3], k), turns(3, k), deep([1, 2, 3], k)].";
+    let calls = [
+        "all(1)",
+        "all(2.5)",
+        "[flat([[1], 2]), 0]",
+        "flat([\"a\", \"b\"])",
+        "[hunt([1, 2], \"a\"), hunt([], 2)]",
+        "hunt([\"a\", 2], \"a\")",
+        "turns(3000, \"z\")",
+        "deep([1, \"a\"], 2)",
+        "deep([4000000000], 4000000000)",
+    ];
+    same(functions, "count(all(i))", &calls);
+}
