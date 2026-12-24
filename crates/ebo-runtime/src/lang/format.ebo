@@ -3,7 +3,6 @@
 ...std::prelude.
 ...std::collections.
 ...std::text.
-parser = src::parser.
 
 flatten(lists) = {
     add(all, i) = concat(all, lists[i]).
@@ -254,7 +253,7 @@ paragraphs(parsed, items) = {
 
 indent(n) = join(["    " for i in std::nn::arange(0, n, 1)], "").
 
-layout(parsed) = {
+pub layout(parsed) = {
     tokens = parsed::tokens.
     spans = leaves(parsed::root).
     # The quoted text already counts among all tokens.
@@ -353,33 +352,5 @@ comments(parsed) = {
     iterate((seen: 0, found: []), count(tokens), step)::found
 }.
 
-# The formatted source, or the first reason why there is none.
-pub formatted(source, entry) = {
-    before = parser::parse(source, entry).
-    if(
-        count(before::diagnostics) > 0,
-        (
-            ok: false,
-            text: "",
-            code: before::diagnostics[0]::code,
-            token: before::diagnostics[0]::token,
-            message: before::diagnostics[0]::message
-        ),
-        {
-            out = layout(before).
-            after = parser::parse(out, entry).
-            same = count(after::diagnostics) == 0 & shape(before, before::root) == shape(after, after::root) & comments(before) == comments(after).
-            if(
-                same,
-                (ok: true, text: out, code: "", token: 0, message: ""),
-                (
-                    ok: false,
-                    text: "",
-                    code: "F001",
-                    token: 0,
-                    message: "formatting would change the syntax tree"
-                )
-            )
-        }
-    )
-}.
+# Whether formatting kept everything.
+pub same(before, after) = shape(before, before::root) == shape(after, after::root) & comments(before) == comments(after).

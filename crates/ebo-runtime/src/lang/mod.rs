@@ -14,7 +14,7 @@ pub use print::{Doc, Page};
 
 use crate::program::{Value, fast::Shipped};
 use ebo_modules::Program;
-use ebo_syntax::{Diagnostic, Entry, Parse};
+use ebo_syntax::{Diagnostic, Parse};
 
 const LEXER: &str = include_str!("lexer.ebo");
 const PARSER: &str = include_str!("parser.ebo");
@@ -41,40 +41,46 @@ pub fn prepared(program: &Program) -> Option<Vec<u8>> {
     crate::program::fast::prepared(program)
 }
 
-fn formatted(source: &str, entry: Entry) -> Result<String, String> {
-    let arguments = vec![
-        Value::String(source.into()),
-        Value::String(format!("{entry:?}").into()),
-    ];
+/// Format a complete input. Incomplete ones return their first diagnostic.
+pub fn format(parsed: &Parse) -> Result<String, Diagnostic> {
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(error.clone());
+    }
+    let root = parsed.root();
+    let source = root.text().to_string();
+    formatted(&source, parsed).map_err(|message| Diagnostic {
+        code: "F001",
+        range: root.text_range(),
+        message,
+    })
+}
+
+/// Lay out the source and check that the result keeps the syntax tree.
+fn formatted(source: &str, parsed: &Parse) -> Result<String, String> {
     thread_local! {
         static PROGRAM: Shipped = Shipped::saved(
             include_bytes!("boot/format.code"),
             || boot::link("format.ebo", FORMAT),
         );
     }
-    let answer = PROGRAM.with(|program| program.call("formatted", arguments));
-    let Value::Record(answer) = answer.map_err(|e| e.to_string())? else {
-        return Err("the formatter returned no record".into());
+    let call = |name, arguments| {
+        PROGRAM.with(|program| program.call(name, arguments).map_err(|e| e.to_string()))
     };
-    match (answer.get("ok"), answer.get("text"), answer.get("message")) {
-        (Some(Value::Bool(true)), Some(Value::String(text)), _) => Ok(text.to_string()),
-        (_, _, Some(Value::String(message))) => Err(message.to_string()),
-        _ => Err("the formatter returned an unexpected record".into()),
+    let before = boot::value(parsed);
+    let Value::String(text) = call("layout", vec![before.clone()])? else {
+        return Err("the formatter returned no text".into());
+    };
+    if text.as_str() == source {
+        return Ok(source.into());
     }
-}
-
-/// Format a complete input. Incomplete ones return their first diagnostic.
-/// The formatter in `format.ebo` checks that the result keeps the syntax tree.
-pub fn format(parsed: &Parse) -> Result<String, Diagnostic> {
-    if let Some(error) = parsed.diagnostics.first() {
-        return Err(error.clone());
-    }
-    let root = parsed.root();
-    formatted(&root.text().to_string(), parsed.entry()).map_err(|message| Diagnostic {
-        code: "F001",
-        range: root.text_range(),
-        message,
-    })
+    let after = ebo_syntax::parse(&text, parsed.entry());
+    let kept = after.diagnostics.is_empty()
+        && matches!(
+            call("same", vec![before, boot::value(&after)])?,
+            Value::Bool(true)
+        );
+    kept.then(|| text.to_string())
+        .ok_or_else(|| "formatting would change the syntax tree".into())
 }
 
 #[cfg(test)]
@@ -127,12 +133,20 @@ mod tests {
                                     Value::String(entry.into()),
                                 ]
                             };
-                            for (tool, name) in [(&parser, "parse"), (&tool, "formatted")] {
-                                let quick = tool.quick(name, arguments());
+                            let mut calls = vec![(&parser, "parse", arguments())];
+                            let parsed = parser.reference("parse", arguments()).unwrap();
+                            if matches!(&parsed, Value::Record(fields)
+                                if matches!(fields.get("diagnostics"), Some(Value::List(found)) if found.is_empty()))
+                            {
+                                calls.push((&tool, "layout", vec![parsed.clone()]));
+                                calls.push((&tool, "same", vec![parsed.clone(), parsed]));
+                            }
+                            for (tool, name, arguments) in calls {
+                                let quick = tool.quick(name, arguments.clone());
                                 let quick = quick.unwrap_or_else(|| {
                                     panic!("{name} gave up on {path:?} as {entry}")
                                 });
-                                let known = tool.reference(name, arguments()).unwrap();
+                                let known = tool.reference(name, arguments).unwrap();
                                 assert!(
                                     crate::program::fast::equal(&quick, &known),
                                     "{name} differs on {path:?} as {entry}"

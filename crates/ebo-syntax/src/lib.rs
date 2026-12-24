@@ -71,6 +71,9 @@ macro_rules! kinds {
                     _ => None,
                 }
             }
+            pub fn name(self) -> &'static str {
+                match self { $(Kind::$name => stringify!($name),)* }
+            }
         }
         impl rowan::Language for Ebo {
             type Kind = Kind;

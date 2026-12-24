@@ -272,7 +272,7 @@ impl Fields {
         Self(Rc::new(Body::new(names, values)))
     }
     /// A record of a few fields whose names differ.
-    pub(super) fn few<const N: usize>(mut fields: [(&str, Value); N]) -> Self {
+    pub(crate) fn few<const N: usize>(mut fields: [(&str, Value); N]) -> Self {
         fields.sort_unstable_by_key(|f| f.0);
         let names = shared(&fields.each_ref().map(|f| f.0));
         Self::shaped(names, fields.into_iter().map(|f| f.1).collect())

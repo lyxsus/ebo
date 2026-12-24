@@ -24,6 +24,7 @@ fn trees(cache: &Path) -> Vec<PathBuf> {
     files(&cache.join("trees"))
         .iter()
         .flat_map(|version| files(version))
+        .filter(|file| file.extension().is_some_and(|kind| kind == "tree"))
         .collect()
 }
 
@@ -50,8 +51,9 @@ fn a_kept_tree_gives_the_same_answers() {
             assert_eq!(ebo(&args, &cache), plain, "{command} again {text}");
         }
     }
-    // Sources with mistakes are parsed each time, for their messages.
-    assert_eq!(trees(&cache).len(), 4);
+    // Sources with mistakes are parsed each time, for their messages. The
+    // formatter keeps the tree of its result.
+    assert_eq!(trees(&cache).len(), 5);
 }
 
 #[test]

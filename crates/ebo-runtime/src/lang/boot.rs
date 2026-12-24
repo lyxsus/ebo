@@ -3,10 +3,10 @@
 //
 // `ebo_syntax::parse` and `ebo_syntax::is_name` are declared there and defined
 // here, because the evaluator that runs them sits above that crate.
-use crate::program::{Near, Value, fast::Shipped};
+use crate::program::{Fields, Near, Value, fast::Shipped};
 use ebo_modules::{Program, Source};
 use ebo_syntax::{
-    Diagnostic, Entry, Kind, Parse, TextRange, TextSize,
+    Diagnostic, Entry, Kind, NodeOrToken, Parse, TextRange, TextSize, WalkEvent,
     image::{self, Piece},
 };
 #[cfg(not(target_family = "wasm"))]
@@ -75,13 +75,26 @@ pub(super) fn link(name: &str, text: &str) -> Program {
         .unwrap_or_else(|e| panic!("{name} does not load: {e}"))
 }
 
-/// All that decides which tree a source gets, besides the code of this file.
+/// Stands for all that decides which tree a source gets, besides the code of
+/// this file.
 #[cfg(not(target_family = "wasm"))]
-pub(super) const PARSED_BY: [&[u8]; 3] = [
-    include_bytes!("boot/lexer.tree"),
-    include_bytes!("boot/parser.tree"),
-    include_bytes!("boot/parser.code"),
-];
+pub(super) const PARSED_BY: u64 = {
+    let mut sum = fingerprint(0, include_bytes!("boot/lexer.tree"));
+    sum = fingerprint(sum, include_bytes!("boot/parser.tree"));
+    sum = fingerprint(sum, include_bytes!("boot/parser.code"));
+    fingerprint(sum, env!("CARGO_PKG_VERSION").as_bytes())
+};
+
+#[cfg(not(target_family = "wasm"))]
+const fn fingerprint(sum: u64, bytes: &[u8]) -> u64 {
+    let mut sum = sum ^ 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < bytes.len() {
+        sum = (sum ^ bytes[i] as u64).wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    sum
+}
 
 fn program() -> Shipped {
     Shipped::saved(include_bytes!("boot/parser.code"), || {
@@ -130,12 +143,7 @@ enum Answer {
 
 fn answer(program: &Shipped, job: Job) -> Answer {
     match job {
-        Job::Parse(source, entry) => {
-            let parsed = run(program, &source, entry);
-            #[cfg(not(target_family = "wasm"))]
-            super::trees::save(&source, entry, &parsed);
-            Answer::Parse(parsed)
-        }
+        Job::Parse(source, entry) => Answer::Parse(run(program, &source, entry)),
         Job::IsName(text) => Answer::IsName(matches!(
             program.call("isName", vec![Value::String(text.into())]),
             Ok(Value::Bool(true))
@@ -191,32 +199,38 @@ fn ask(job: Job) -> Answer {
 
 /// Give each source to the parser that finishes it first, long ones first.
 #[cfg(not(target_family = "wasm"))]
-#[unsafe(no_mangle)]
-fn ebo_parse_all(sources: &[&str], entry: Entry) -> Vec<Parse> {
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+pub(super) fn all(sources: &[&str], entry: Entry) -> Vec<Parse> {
     let running = WORKERS.with_borrow(|workers| workers.len());
-    let mut busy: Vec<_> = (0..cores.min(PARSERS))
+    let mut busy: Vec<_> = (0..parsers())
         .map(|i| if i < running { 0 } else { START })
         .collect();
-    let find = |source: &&str| super::trees::find(source, entry);
-    let mut parsed: Vec<_> = sources.iter().map(find).collect();
-    let mut order: Vec<_> = (0..sources.len())
-        .filter(|&i| parsed[i].is_none())
-        .collect();
+    let mut order: Vec<_> = (0..sources.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(sources[i].len()));
-    let mut answers = vec![];
+    let mut answers: Vec<_> = sources.iter().map(|_| None).collect();
     for i in order {
         let worker = (0..busy.len()).min_by_key(|&w| busy[w]).unwrap_or(0);
         busy[worker] += sources[i].len();
-        answers.push((i, begin(worker, Job::Parse(sources[i].into(), entry))));
+        answers[i] = Some(begin(worker, Job::Parse(sources[i].into(), entry)));
     }
-    for (i, answer) in answers {
+    let parsed = answers.into_iter().flatten().map(|answer| {
         match answer.recv().expect("the parser answers") {
-            Answer::Parse(tree) => parsed[i] = Some(tree),
+            Answer::Parse(parsed) => parsed,
             Answer::IsName(_) => unreachable!("a parse answers a parse"),
         }
-    }
-    parsed.into_iter().flatten().collect()
+    });
+    parsed.collect()
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn parsers() -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    cores.min(PARSERS)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[unsafe(no_mangle)]
+fn ebo_parse_all(sources: &[&str], entry: Entry) -> Vec<Parse> {
+    super::trees::parse(sources, entry, |texts| all(texts, entry))
 }
 
 #[cfg(target_family = "wasm")]
@@ -237,8 +251,9 @@ fn ask(job: Job) -> Answer {
 #[unsafe(no_mangle)]
 fn ebo_parse_source(source: &str, entry: Entry) -> Parse {
     #[cfg(not(target_family = "wasm"))]
-    if let Some(parsed) = super::trees::find(source, entry) {
-        return parsed;
+    if entry == Entry::Program {
+        let mut parsed = ebo_parse_all(&[source], entry);
+        return parsed.pop().expect("a tree for each source");
     }
     match ask(Job::Parse(source.into(), entry)) {
         Answer::Parse(parsed) => parsed,
@@ -406,4 +421,69 @@ fn tree(answer: &Value, entry: Entry) -> Result<Parse, String> {
     };
     weave.node(field(answer, "root")?, None, entry)?;
     Ok(image::build(entry, weave.pieces, diagnostics)?)
+}
+
+/// What `parse` in `parser.ebo` answers for a tree without mistakes. Quoted
+/// text is a single token here.
+pub(super) fn value(parsed: &Parse) -> Value {
+    fn node(name: &'static str, at: usize, kids: Vec<Value>) -> Value {
+        Value::Record(Fields::few([
+            ("node", Value::String(name.into())),
+            ("at", Value::Integer(at as i64)),
+            ("kids", Value::List(kids.into())),
+        ]))
+    }
+    let (mut tokens, mut raw) = (vec![], vec![]);
+    let mut open = vec![vec![]];
+    let mut position = 0;
+    for step in parsed.root().preorder_with_tokens() {
+        let made = match step {
+            WalkEvent::Enter(NodeOrToken::Node(_)) => {
+                open.push(vec![]);
+                continue;
+            }
+            WalkEvent::Leave(NodeOrToken::Node(n)) => {
+                node(n.kind().name(), 0, open.pop().unwrap_or_default())
+            }
+            WalkEvent::Enter(NodeOrToken::Token(t)) => {
+                let (at, kind) = (tokens.len(), t.kind());
+                let start = position;
+                position += t.text().chars().count();
+                let known = if kind == Kind::PubKw {
+                    Kind::Name
+                } else {
+                    kind
+                };
+                tokens.push(Value::Record(Fields::few([
+                    ("kind", Value::String(known.name().into())),
+                    ("text", Value::String(t.text().into())),
+                    ("start", Value::Integer(start as i64)),
+                    ("end", Value::Integer(position as i64)),
+                ])));
+                if matches!(kind, Kind::Space | Kind::Comment) {
+                    continue;
+                }
+                raw.push(Value::Integer(at as i64));
+                match kind {
+                    Kind::QuotedText => node("QuotedText", at, vec![Value::Integer(at as i64 + 1)]),
+                    Kind::PubKw => node("PubKw", raw.len() - 1, vec![]),
+                    _ => node("", raw.len() - 1, vec![]),
+                }
+            }
+            WalkEvent::Leave(NodeOrToken::Token(_)) => continue,
+        };
+        open.last_mut().expect("a node around it").push(made);
+    }
+    raw.push(Value::Integer(tokens.len() as i64));
+    Value::Record(Fields::few([
+        (
+            "root",
+            open.pop()
+                .and_then(|mut roots| roots.pop())
+                .unwrap_or(Value::Null),
+        ),
+        ("tokens", Value::List(tokens.into())),
+        ("raw", Value::List(raw.into())),
+        ("diagnostics", Value::List(vec![].into())),
+    ]))
 }
