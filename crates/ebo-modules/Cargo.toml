@@ -10,7 +10,7 @@ url = "2"
 ebo-binary.workspace = true
 ebo-data.workspace = true
 oxrdf.workspace = true
-semver = "1.0"
+serde = { version = "1", features = ["derive"] }
 ebo-syntax.workspace = true
 ebo-core.workspace = true
 serde_json.workspace = true

@@ -1,5 +1,5 @@
 use super::{MANIFEST, Result, atomic, quote, read_text};
-pub(super) use ebo_modules::package::{Dependency, Document, Manifest, iri, requirement_for, text};
+pub(super) use ebo_modules::package::{Dependency, Document, Manifest, admits, choose, iri, text};
 use ebo_syntax::{Entry, Kind, parse};
 use std::path::Path;
 

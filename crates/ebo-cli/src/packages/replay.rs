@@ -4,11 +4,10 @@ use super::{
     Dependency, Fetch, INSTANCE, MANIFEST, Package, Project, Result, cache_file, cached, host,
     identifier,
     lock::{Link, ROOT},
-    manifest::{Manifest, requirement_for},
+    manifest::{Manifest, admits},
     paths, read_text, remote_selector, store,
 };
 use ebo_modules::{Program, Source};
-use semver::Version;
 use std::{
     collections::{BTreeSet, VecDeque},
     fs,
@@ -70,10 +69,9 @@ impl Project {
                     .ok_or_else(|| format!("missing lock binding for {alias}"))?;
                 let key = &binding.target;
                 let p = &lock.packages[key];
-                let version = Version::parse(&p.version).map_err(|e| e.to_string())?;
                 if *key == ROOT
                     || binding.requested != dep.requirement
-                    || !requirement_for(&dep.requirement)?.matches(&version)
+                    || !admits(&dep.requirement, &p.version)?
                 {
                     return Err(format!(
                         "incompatible locked dependency {alias} {}",
@@ -110,7 +108,7 @@ impl Project {
                     let manifest =
                         Manifest::parse(std::str::from_utf8(&bytes).map_err(|e| e.to_string())?)?;
                     if manifest.name != p.name
-                        || manifest.version != version
+                        || manifest.version != p.version
                         || manifest.edition != p.edition
                         || match &manifest.entry {
                             Some(path) => paths::normalize("", path)? != p.entry,

@@ -12,10 +12,11 @@ use ebo_syntax::{
 
 const LEXER: &[u8] = include_bytes!("boot/lexer.tree");
 const PARSER: &[u8] = include_bytes!("boot/parser.tree");
-const SHIPPED: [&[u8]; 5] = [
+const SHIPPED: [&[u8]; 6] = [
     LEXER,
     PARSER,
     include_bytes!("boot/format.tree"),
+    include_bytes!("boot/package.tree"),
     include_bytes!("boot/shacl.tree"),
     include_bytes!("boot/rules.tree"),
 ];

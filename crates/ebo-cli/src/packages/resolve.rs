@@ -5,11 +5,10 @@ use super::{
     git::Tree,
     host, identifier,
     lock::{Edge, Link, Lock, Package, ROOT},
-    manifest::{Dependency, Manifest, requirement_for},
+    manifest::{Dependency, Manifest, admits, choose},
     paths, project_manifest, read_text, remote_selector, root_package, store,
 };
 use ebo_modules::{Program, Source};
-use semver::Version;
 use std::{
     collections::BTreeMap,
     fs,
@@ -69,7 +68,7 @@ struct Candidate {
     origin: Origin,
     revision: String,
     entry: Option<String>,
-    registry: Option<(String, Version)>,
+    registry: Option<(String, String)>,
 }
 impl Candidate {
     fn directory(source: String, path: PathBuf) -> Result<Self> {
@@ -134,32 +133,27 @@ pub(super) fn registry_folder(registry: Option<&Path>, name: &str) -> Result<Pat
 impl Resolver<'_> {
     fn registry(&self, name: &str, dep: &Dependency) -> Result<Vec<Candidate>> {
         let folder = registry_folder(self.registry, name)?;
-        let req = requirement_for(&dep.requirement)?;
-        let mut versions = BTreeMap::new();
+        let mut names = Vec::new();
         for entry in fs::read_dir(&folder).map_err(|e| format!("registry {name} ({e})"))? {
             let entry = entry.map_err(|e| e.to_string())?;
             if !entry.file_type().map_err(|e| e.to_string())?.is_dir() {
                 continue;
             }
-            if let Ok(v) = Version::parse(&entry.file_name().to_string_lossy()) {
-                versions.insert(v, entry.path());
-            }
+            names.extend(entry.file_name().into_string());
         }
-        let available = versions
-            .keys()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
+        let versions = choose(&dep.requirement, &names)?;
         let mut candidates = Vec::new();
-        for (version, path) in versions.into_iter().rev().filter(|(v, _)| req.matches(v)) {
+        for version in versions.fit {
+            let path = folder.join(&version);
             let mut candidate = Candidate::directory(format!("pkg:{name}@{version}"), path)?;
             candidate.registry = Some((name.into(), version));
             candidates.push(candidate);
         }
         if candidates.is_empty() {
             return Err(format!(
-                "no version of {name} matches {} (available: {available})",
-                dep.requirement
+                "no version of {name} matches {} (available: {})",
+                dep.requirement,
+                versions.known.join(", ")
             ));
         }
         Ok(candidates)
@@ -289,7 +283,7 @@ impl Resolver<'_> {
         {
             return Err(format!("registry identity mismatch for {name} {version}"));
         }
-        if !requirement_for(req)?.matches(&manifest.version) {
+        if !admits(req, &manifest.version)? {
             return Err(format!(
                 "{} {} does not satisfy {req}",
                 manifest.name, manifest.version
@@ -307,7 +301,7 @@ impl Resolver<'_> {
             source,
             revision,
             name: manifest.name.clone(),
-            version: manifest.version.to_string(),
+            version: manifest.version.clone(),
             edition: manifest.edition.clone(),
             entry,
             manifest: digest,

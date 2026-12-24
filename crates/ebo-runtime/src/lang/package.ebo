@@ -1,0 +1,363 @@
+# Where the source of a module is and which versions a package accepts. The
+# host looks at the files. Nothing here reads one.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ lex } = src::lexer.
+
+failed(message) = (ok: false, message: message).
+
+# ---- Paths ----
+
+# `path` from the folder `base`, without `.` and `..`.
+pub normalize(base, path) = if {
+    path == "" | matchesRegex(path, "^/|[\\x00\\\\:]") =>
+        failed("only relative local files within the project are allowed");
+    else => {
+        step(done, bit) = if {
+            !done::ok | bit == "." | bit == "" => done;
+            bit != ".." => (ok: true, parts: concat(done::parts, [bit]));
+            count(done::parts) == 0 => failed("source must stay inside the project root");
+            else => (ok: true, parts: take(done::parts, count(done::parts) - 1))
+        }.
+        bits = concat(split(base, "/"), split(path, "/")).
+        each(done, i) = step(done, bits[i]).
+        end = iterate((ok: true, parts: []), count(bits), each).
+        if {
+            !end::ok => end;
+            count(end::parts) == 0 => failed("expected a source file");
+            else => (ok: true, path: join(end::parts, "/"))
+        }
+    }
+}.
+
+folder(file) = replaceRegex(file, "/?[^/]*$", "").
+
+isName(text) = {
+    tokens = lex(text).
+    count(tokens) == 1 & tokens[0]::kind == "Name"
+}.
+
+# A file that needs no search. `parts` counts the components of a logical
+# path that name the file, and is null for a literal one.
+exactly(found, parts) = if(
+    found::ok,
+    (
+        ok: true,
+        groups: [(paths: [found::path], parts: parts, search: false)],
+        otherwise: ""
+    ),
+    found
+).
+
+extensions = ["ebo", "safetensors", "ttl", "nt"].
+
+# The files that a request can mean, in groups. The first group with an
+# existing file decides, and `otherwise` is the problem if there is none.
+pub locate(file, request, mappings) = if {
+    matchesRegex(request, "^project::") =>
+        logical(file, request, "", replaceRegex(request, "^project::", ""), mappings);
+    matchesRegex(request, "^src::") => logical(
+        file,
+        request,
+        folder(file),
+        replaceRegex(request, "^src::", ""),
+        mappings
+    );
+    matchesRegex(request, "^project-path:") =>
+        exactly(normalize("", replaceRegex(request, "^project-path:", "")), null());
+    else => exactly(normalize(folder(file), request), null())
+}.
+
+logical(file, request, prefix, path, mappings) = {
+    names = split(path, "::").
+    mapped = [m::source for m in mappings if m::alias == names[0]].
+    search(groups, i) = if {
+        i == count(names) => (
+            ok: true,
+            groups: groups,
+            otherwise: join(["no module for ", request, " relative to ", file], "")
+        );
+        !isName(names[i]) => (
+            ok: true,
+            groups: groups,
+            otherwise: join(["invalid component ", toJson(names[i])], "")
+        );
+        else => {
+            stem = join(take(names, i + 1), "/").
+            files = [normalize(prefix, join([stem, ".", e], "")) for e in extensions].
+            if(
+                files[0]::ok,
+                search(
+                    concat(groups, [(paths: [f::path for f in files], parts: i + 1, search: true)]),
+                    i + 1
+                ),
+                (ok: true, groups: groups, otherwise: files[0]::message)
+            )
+        }
+    }.
+    if(
+        isName(names[0]) & count(mapped) > 0,
+        exactly(normalize("", mapped[0]), 1),
+        search([], 0)
+    )
+}.
+
+# ---- Versions ----
+
+# Semantic versions, https://semver.org. Numbers stay text, so they have no
+# largest value.
+NUMBER = "(0|[1-9][0-9]*)".
+IDENTIFIER = "(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)".
+PRE = join(["(?:-(", IDENTIFIER, "(?:\\.", IDENTIFIER, ")*))?"], "").
+BUILD = "(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?".
+VERSION = join(["^", NUMBER, "\\.", NUMBER, "\\.", NUMBER, PRE, BUILD, "$"], "").
+
+# An operator and the leading parts of a version. A wildcard stands for the
+# rest of them.
+COMPARATOR = join(
+    [
+        "^(>=|<=|>|<|=|\\^|~)?",
+        NUMBER,
+        "(?:\\.(?:([*xX])(?:\\.[*xX])?|",
+        NUMBER,
+        "(?:\\.(?:([*xX])|",
+        NUMBER,
+        PRE,
+        BUILD,
+        "))?))?$"
+    ],
+    ""
+).
+
+isVersion(text) = matchesRegex(text, VERSION).
+
+pub version(text) = (ok: true, valid: isVersion(text)).
+
+parsed(text) = {
+    g = findRegex(text, VERSION)[0]::groups.
+    (
+        text: text,
+        major: g[0],
+        minor: g[1],
+        patch: g[2],
+        pre: g[3],
+        build: g[4]
+    )
+}.
+
+# Each comparison gives -1, 0 or 1.
+inOrder(a, b) = if {
+    a == b => 0;
+    sortOrder([a, b])[0] == 0 => -1;
+    else => 1
+}.
+
+numbers(a, b) = {
+    m = count(codepoints(a)).
+    n = count(codepoints(b)).
+    if {
+        m < n => -1;
+        m > n => 1;
+        else => inOrder(a, b)
+    }
+}.
+
+isNumber(text) = matchesRegex(text, "^[0-9]+$").
+
+identifiers(a, b) = if {
+    isNumber(a) & isNumber(b) => {
+        value = numbers(replaceRegex(a, "^0+", ""), replaceRegex(b, "^0+", "")).
+        if(value == 0, numbers(a, b), value)
+    };
+    isNumber(a) => -1;
+    isNumber(b) => 1;
+    else => inOrder(a, b)
+}.
+
+# Dotted identifiers, where a longer list follows its own beginning.
+dotted(a, b) = {
+    xs = split(a, ".").
+    ys = split(b, ".").
+    follow(i) = if {
+        i == count(xs) & i == count(ys) => 0;
+        i == count(xs) => -1;
+        i == count(ys) => 1;
+        else => {
+            here = identifiers(xs[i], ys[i]).
+            if(here == 0, follow(i + 1), here)
+        }
+    }.
+    follow(0)
+}.
+
+# A prerelease comes before its release.
+prereleases(a, b) = if {
+    a == b => 0;
+    a == "" => 1;
+    b == "" => -1;
+    else => dotted(a, b)
+}.
+
+builds(a, b) = if {
+    a == b => 0;
+    a == "" => -1;
+    b == "" => 1;
+    else => dotted(a, b)
+}.
+
+firstDifference(results) = {
+    found = [r for r in results if r != 0].
+    if(count(found) == 0, 0, found[0])
+}.
+
+versions(a, b) = firstDifference(
+    [
+        numbers(a::major, b::major),
+        numbers(a::minor, b::minor),
+        numbers(a::patch, b::patch),
+        prereleases(a::pre, b::pre),
+        builds(a::build, b::build)
+    ]
+).
+
+comparator(text) = {
+    g = findRegex(text, COMPARATOR)[0]::groups.
+    wild = g[2] != "" | g[4] != "".
+    (
+        op: if {
+            g[0] != "" => g[0];
+            wild => "=";
+            else => "^"
+        },
+        major: g[1],
+        minor: g[3],
+        patch: g[5],
+        pre: g[6]
+    )
+}.
+
+# A missing part of the comparator equals any.
+exact(c, v) = v::major == c::major & c::minor in ["", v::minor] & c::patch in ["", v::patch] & v::pre == c::pre.
+
+# How the version compares with the comparator, or 0 if a part is missing.
+beside(c, v) = {
+    major = numbers(v::major, c::major).
+    if {
+        major != 0 | c::minor == "" => major;
+        numbers(v::minor, c::minor) != 0 | c::patch == "" => numbers(v::minor, c::minor);
+        numbers(v::patch, c::patch) != 0 => numbers(v::patch, c::patch);
+        else => prereleases(v::pre, c::pre)
+    }
+}.
+
+tilde(c, v) = v::major == c::major & c::minor in ["", v::minor] & if {
+    c::patch == "" | v::patch == c::patch => prereleases(v::pre, c::pre) >= 0;
+    else => numbers(v::patch, c::patch) > 0
+}.
+
+# Changes to the right of the first part that is not zero are compatible.
+caret(c, v) = v::major == c::major & if {
+    c::minor == "" => true;
+    c::patch == "" & c::major != "0" => numbers(v::minor, c::minor) >= 0;
+    c::patch == "" => v::minor == c::minor;
+    c::major != "0" & v::minor != c::minor => numbers(v::minor, c::minor) > 0;
+    v::minor != c::minor => false;
+    (c::major != "0" | c::minor != "0") & v::patch != c::patch =>
+        numbers(v::patch, c::patch) > 0;
+    v::patch != c::patch => false;
+    else => prereleases(v::pre, c::pre) >= 0
+}.
+
+satisfies(c, v) = if {
+    c::op == "=" => exact(c, v);
+    c::op == ">" => beside(c, v) > 0;
+    c::op == ">=" => exact(c, v) | beside(c, v) > 0;
+    c::op == "<" => beside(c, v) < 0;
+    c::op == "<=" => exact(c, v) | beside(c, v) < 0;
+    c::op == "~" => tilde(c, v);
+    else => caret(c, v)
+}.
+
+all(items, test) = count([1 for x in items if !test(x)]) == 0.
+
+# A prerelease needs a comparator that names one of the same version.
+admits(comparators, v) = all(comparators, c => satisfies(c, v)) & (
+    v::pre == "" | count(
+        [
+            1 for c in comparators if c::pre != "" & c::major == v::major & c::minor == v::minor & c::patch == v::patch
+        ]
+    ) > 0
+).
+
+operators = [">", ">=", "<", "<=", "=", "^", "~"].
+
+# Parts between commas are clauses, and so are words. An operator can stand
+# apart from its version.
+clauses(texts) = {
+    follow(i, done) = if {
+        i == count(texts) => (ok: true, clauses: done);
+        !(texts[i] in operators) => follow(i + 1, concat(done, [texts[i]]));
+        i + 1 == count(texts) => failed("missing comparator version");
+        else => follow(i + 2, concat(done, [join([texts[i], texts[i + 1]], "")]))
+    }.
+    follow(0, [])
+}.
+
+# The comparators of a version requirement. A bare complete version is exact.
+requirement(raw) = {
+    value = trim(raw).
+    invalid = failed(join(["invalid version range ", toJson(raw)], "")).
+    parts = [clauses(words(p)) for p in split(value, ",")].
+    lost = [p for p in parts if !p::ok].
+    blank = [1 for p in parts if p::ok & count(p::clauses) == 0].
+    add(done, i) = concat(done, parts[i]::clauses).
+    if {
+        value == "" => failed("empty version requirement");
+        isVersion(value) => (ok: true, comparators: [comparator(join(["=", value], ""))]);
+        count(blank) > 0 => invalid;
+        count(lost) > 0 => lost[0];
+        value in ["*", "x", "X"] => (ok: true, comparators: []);
+        else => {
+            texts = iterate([], count(parts), add).
+            if(
+                count(texts) <= 32 & all(texts, t => matchesRegex(t, COMPARATOR)),
+                (ok: true, comparators: [comparator(t) for t in texts]),
+                invalid
+            )
+        }
+    }
+}.
+
+# Put each version into a sorted list.
+sorted(vs) = {
+    insert(done, i) = {
+        v = vs[i].
+        concat(
+            [x for x in done if versions(x, v) <= 0],
+            [v],
+            [x for x in done if versions(x, v) > 0]
+        )
+    }.
+    iterate([], count(vs), insert)
+}.
+
+# The versions among some names, oldest first, and those that a requirement
+# admits, newest first.
+pub choose(raw, names) = {
+    r = requirement(raw).
+    known = sorted([parsed(n) for n in names if isVersion(n)]).
+    if(
+        r::ok,
+        {
+            fit = [v::text for v in known if admits(r::comparators, v)].
+            (
+                ok: true,
+                known: [v::text for v in known],
+                fit: [fit[count(fit) - 1 - i] for i in std::nn::arange(0, count(fit), 1)]
+            )
+        },
+        r
+    )
+}.

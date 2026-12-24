@@ -67,7 +67,7 @@ mod neural;
 mod numeric;
 mod ordered;
 pub mod parallel;
-mod portable;
+pub(crate) mod portable;
 pub mod stream;
 mod xml;
 pub use portable::{decode, encode};

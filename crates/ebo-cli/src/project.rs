@@ -125,7 +125,7 @@ pub fn publish(args: Vec<String>) -> Result<bool> {
         return Err("registry symlink".into());
     }
     fs::create_dir_all(&folder).map_err(err)?;
-    let dest = folder.join(m.version.to_string());
+    let dest = folder.join(&m.version);
     if dest.try_exists().map_err(err)? {
         return Err("version already published".into());
     }

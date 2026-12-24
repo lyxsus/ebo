@@ -147,7 +147,7 @@ fn root_package(manifest: Option<&Manifest>, digest: &str, entry: &str) -> Packa
         source: "workspace".into(),
         revision: String::new(),
         name: manifest.map_or("script", |m| &m.name).into(),
-        version: manifest.map(|m| m.version.to_string()).unwrap_or_default(),
+        version: manifest.map(|m| m.version.clone()).unwrap_or_default(),
         edition: manifest.map_or("auto", |m| &m.edition).into(),
         entry: entry.into(),
         manifest: digest.into(),

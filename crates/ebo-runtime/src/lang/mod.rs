@@ -1,6 +1,7 @@
 //! Language tools written in Ebo. The Ebo sources beside this file do the
 //! work, the parser that loads every program among them.
 mod boot;
+mod package;
 pub(crate) use boot::shipped;
 
 use crate::program::{Value, fast::Shipped};
@@ -10,6 +11,7 @@ use ebo_syntax::{Diagnostic, Entry, Parse};
 const LEXER: &str = include_str!("lexer.ebo");
 const PARSER: &str = include_str!("parser.ebo");
 const FORMAT: &str = include_str!("format.ebo");
+const PACKAGE: &str = include_str!("package.ebo");
 
 fn library(name: &str, text: &str) -> Result<Program, String> {
     Program::link(shipped(name, text), |_, path| match path {

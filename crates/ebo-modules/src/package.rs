@@ -1,9 +1,11 @@
 //! Shared data-only package schema, version constraints and logical paths.
+//! `package.ebo` in `ebo-runtime` holds the rules for paths and versions.
 //! The caller supplies a membership predicate for resource discovery.
 //! This module does no filesystem access and grants no authority.
 use ebo_data::Dataset;
 use oxrdf::{NamedOrBlankNode, Term, vocab::rdf};
-use semver::{Version, VersionReq};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 type Result<T> = std::result::Result<T, String>;
 
@@ -138,7 +140,7 @@ pub struct Dependency {
 pub struct Manifest {
     pub base: Option<String>,
     pub name: String,
-    pub version: Version,
+    pub version: String,
     pub edition: String,
     pub entry: Option<String>,
     pub dependencies: BTreeMap<String, Dependency>,
@@ -165,7 +167,7 @@ impl Manifest {
         Self {
             base: None,
             name: name.into(),
-            version: Version::new(0, 0, 0),
+            version: "0.0.0".into(),
             edition: "2027".into(),
             entry: Some(entry.into()),
             dependencies: Default::default(),
@@ -228,8 +230,10 @@ impl Manifest {
         {
             return Err(format!("invalid package name {name:?}"));
         }
-        let version = Version::parse(&text(row, "version")?)
-            .map_err(|e| format!("invalid package version ({e})"))?;
+        let version = text(row, "version")?;
+        if !is_version(&version) {
+            return Err(format!("invalid package version {version:?}"));
+        }
         let edition = text(row, "edition")?;
         if !matches!(edition.as_str(), "2027" | "legacy") {
             return Err(format!("unsupported Ebo edition {edition}"));
@@ -257,7 +261,7 @@ impl Manifest {
                 } else {
                     check(item, "Dependency", &["source", "version", "revision"])?;
                     let requirement = optional(item, "version")?.unwrap_or_else(|| "*".into());
-                    requirement_for(&requirement).map_err(|e| format!("{alias} {e}"))?;
+                    choose(&requirement, &[]).map_err(|e| format!("{alias} {e}"))?;
                     let revision = optional(item, "revision")?;
                     dependencies.insert(
                         alias,
@@ -290,58 +294,55 @@ impl Manifest {
     }
 }
 
+#[derive(Deserialize)]
+struct Group {
+    paths: Vec<String>,
+    parts: Option<usize>,
+    search: bool,
+}
+
+unsafe extern "Rust" {
+    // In `ebo-runtime`, as the parser is.
+    safe fn ebo_package(function: &'static str, arguments: Vec<Json>) -> Result<Json>;
+}
+
+fn ask<T: DeserializeOwned>(
+    function: &'static str,
+    arguments: Vec<Json>,
+    field: &str,
+) -> Result<T> {
+    let mut answer = ebo_package(function, arguments)?;
+    serde_json::from_value(answer[field].take()).map_err(|e| e.to_string())
+}
+
+pub fn is_version(text: &str) -> bool {
+    matches!(
+        ebo_package("version", vec![text.into()]),
+        Ok(answer) if answer["valid"] == true
+    )
+}
+
+/// The versions among some names, oldest first, and those that a requirement
+/// admits, newest first.
+#[derive(Deserialize)]
+pub struct Versions {
+    pub known: Vec<String>,
+    pub fit: Vec<String>,
+}
+
 /// A bare complete version is exact. Explicit ranges intersect. Semver's
 /// prerelease opt-in and zero-major compatibility rules apply.
-pub fn requirement_for(raw: &str) -> Result<VersionReq> {
-    let value = raw.trim();
-    if value.is_empty() {
-        return Err("empty version requirement".into());
-    }
-    let normalized = if Version::parse(value).is_ok() {
-        format!("={value}")
-    } else {
-        let mut clauses = Vec::new();
-        for part in value.split(',') {
-            let mut iter = part.split_whitespace();
-            if part.trim().is_empty() {
-                return Err(format!("invalid version range {raw:?}"));
-            }
-            while let Some(word) = iter.next() {
-                if matches!(word, ">" | ">=" | "<" | "<=" | "=" | "^" | "~") {
-                    clauses.push(format!(
-                        "{word}{}",
-                        iter.next().ok_or("missing comparator version")?
-                    ))
-                } else {
-                    clauses.push(word.to_owned())
-                }
-            }
-        }
-        clauses.join(", ")
-    };
-    VersionReq::parse(&normalized).map_err(|e| format!("invalid version range {raw:?} ({e})"))
+pub fn choose(requirement: &str, names: &[String]) -> Result<Versions> {
+    let answer = ebo_package("choose", vec![requirement.into(), names.into()])?;
+    serde_json::from_value(answer).map_err(|e| e.to_string())
+}
+
+pub fn admits(requirement: &str, version: &str) -> Result<bool> {
+    Ok(!choose(requirement, &[version.into()])?.fit.is_empty())
 }
 
 pub fn normalize(base: &str, path: &str) -> Result<String> {
-    if path.is_empty() || path.starts_with('/') || path.contains(['\0', '\\', ':']) {
-        return Err("only relative local files within the project are allowed".into());
-    }
-    let mut parts = Vec::new();
-    for bit in base.split('/').chain(path.split('/')) {
-        match bit {
-            "." | "" => {}
-            ".." => {
-                parts
-                    .pop()
-                    .ok_or("source must stay inside the project root")?;
-            }
-            _ => parts.push(bit),
-        }
-    }
-    if parts.is_empty() {
-        return Err("expected a source file".into());
-    }
-    Ok(parts.join("/"))
+    ask("normalize", vec![base.into(), path.into()], "path")
 }
 
 pub fn locate(
@@ -350,78 +351,36 @@ pub fn locate(
     manifest: Option<&Manifest>,
     mut exists: impl FnMut(&str) -> Result<bool>,
 ) -> Result<(String, Option<usize>)> {
-    let base = from.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-    let (prefix, logical) = if let Some(s) = request.strip_prefix("project::") {
-        ("", s)
-    } else if let Some(s) = request.strip_prefix("src::") {
-        (base, s)
-    } else if let Some(s) = request.strip_prefix("project-path:") {
-        return normalize("", s).map(|p| (p, None));
-    } else {
-        return normalize(base, request).map(|p| (p, None));
-    };
-    let mut stem = String::new();
-    for (i, name) in logical.split("::").enumerate() {
-        if !ebo_syntax::is_name(name) {
-            return Err(format!("invalid component {name:?}"));
-        }
-        if i == 0
-            && let Some(target) = manifest.and_then(|m| m.mappings.get(name))
-        {
-            return normalize("", target).map(|p| (p, Some(1)));
-        }
-        if i > 0 {
-            stem.push('/')
-        }
-        stem.push_str(name);
-        let mut matches = Vec::new();
-        for ext in ["ebo", "safetensors", "ttl", "nt"] {
-            let path = normalize(prefix, &format!("{stem}.{ext}"))?;
-            if exists(&path)? {
-                matches.push(path)
+    let mappings = manifest.map_or_else(Vec::new, |m| {
+        m.mappings
+            .iter()
+            .map(|(alias, source)| json!({"alias": alias, "source": source}))
+            .collect()
+    });
+    let mut answer = ebo_package(
+        "locate",
+        vec![from.into(), request.into(), mappings.into()],
+    )?;
+    let groups: Vec<Group> =
+        serde_json::from_value(answer["groups"].take()).map_err(|e| e.to_string())?;
+    for mut group in groups {
+        let mut found = Vec::new();
+        for path in group.paths {
+            if !group.search || exists(&path)? {
+                found.push(path)
             }
         }
-        match matches.len() {
+        group.paths = found;
+        match group.paths.len() {
             0 => {}
-            1 => return Ok((matches.pop().unwrap(), Some(i + 1))),
+            1 => return Ok((group.paths.remove(0), group.parts)),
             _ => {
                 return Err(format!(
                     "ambiguous module {request}: {}. Use a literal selector or a package.ebo mapping",
-                    matches.join(", ")
+                    group.paths.join(", ")
                 ));
             }
         }
     }
-    Err(format!("no module for {request} relative to {from}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn constraints() {
-        for (req, yes, no) in [
-            ("1.2.3", "1.2.3", "1.2.4"),
-            ("=2.4.5", "2.4.5", "2.4.6"),
-            ("^2", "2.9.0", "3.0.0"),
-            ("^0.2.3", "0.2.8", "0.3.0"),
-            ("^0.0.3", "0.0.3", "0.0.4"),
-            ("~1.2", "1.2.9", "1.3.0"),
-            (">=1.2.3 <2", "1.9.0", "2.0.0"),
-            (">= 0.5, <= 0.7.1", "0.7.1", "0.7.2"),
-            ("2.*", "2.2.1", "2.3.0-alpha.1"),
-            ("*", "0.0.1", "1.0.0-rc.1"),
-            ("^1.0.0-alpha.1", "1.0.0-alpha.2", "1.0.1-alpha.2"),
-        ] {
-            let req = requirement_for(req).unwrap();
-            assert!(
-                req.matches(&Version::parse(yes).unwrap()),
-                "{req} missed {yes}"
-            );
-            assert!(
-                !req.matches(&Version::parse(no).unwrap()),
-                "{req} admitted {no}"
-            );
-        }
-    }
+    Err(answer["otherwise"].as_str().unwrap_or_default().into())
 }

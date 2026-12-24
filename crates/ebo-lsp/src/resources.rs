@@ -101,8 +101,8 @@ impl Session {
             }
             let m = Manifest::parse(source)?;
             if m.name != text(package, "name")?
-                || m.version.to_string() != text(package, "version")?
-                || !package::requirement_for(&dep.requirement)?.matches(&m.version)
+                || m.version != text(package, "version")?
+                || !package::admits(&dep.requirement, &m.version)?
             {
                 continue;
             }
@@ -151,7 +151,7 @@ impl Session {
             .opened(url.as_str())
             .ok_or_else(|| format!("open {url} to inspect this dependency"))?;
         let manifest = Manifest::parse(target)?;
-        if !package::requirement_for(&dep.requirement)?.matches(&manifest.version) {
+        if !package::admits(&dep.requirement, &manifest.version)? {
             return Err(format!("incompatible version for {alias}"));
         }
         join(
