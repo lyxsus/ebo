@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 rowan = "0.16"
+
+[dev-dependencies]
+ebo-runtime.workspace = true

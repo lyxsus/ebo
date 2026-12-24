@@ -1,4 +1,5 @@
 //! Check what lowering can safely read from the real frontend.
+use ebo_runtime as _;
 use ebo_syntax::{
     Entry, Kind, Node,
     ast::{Fact, Field, Pattern, Reference},

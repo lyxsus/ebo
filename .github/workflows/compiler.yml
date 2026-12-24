@@ -29,6 +29,6 @@ jobs:
           # its panic messages carry that path unless it is remapped.
           for dir in first second; do
             RUSTFLAGS="--remap-path-prefix=$RUNNER_TEMP/$dir=/ebo-target" \
-              cargo build --release --locked -p ebo-cli -p ebo-code --bin ebo --bin ebo-verify --target-dir "$RUNNER_TEMP/$dir"
+              cargo build --release --locked -p ebo-cli --bin ebo --bin ebo-verify --target-dir "$RUNNER_TEMP/$dir"
           done
           python3 scripts/check_release.py "$RUNNER_TEMP/first/release" "$RUNNER_TEMP/second/release"

@@ -2,6 +2,7 @@ use ebo_data::{
     Dataset, ExportError, Format,
     RdfVersion::{V11, V12},
 };
+use ebo_runtime as _;
 use oxrdf::{
     Dataset as Quads, GraphName, Literal, NamedNode, TermRef, Triple,
     dataset::CanonicalizationAlgorithm, vocab::xsd,

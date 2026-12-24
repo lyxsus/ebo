@@ -1,4 +1,5 @@
 use ebo_data::{Dataset, Graph};
+use ebo_runtime as _;
 use ebo_syntax::{Entry, parse};
 use oxrdf::{
     BaseDirection, GraphName, Literal, NamedNode, NamedOrBlankNode, Term, TermRef, Triple,

@@ -173,6 +173,7 @@ impl Dataset {
     /// Parse one complete Ebo data document in a fresh scope.
     ///
     /// ```
+    /// # use ebo_runtime as _; // supplies the parser
     /// use ebo_data::Dataset;
     /// let data = Dataset::parse(":: = <urn:x:>. s p [a, a]. graph pending {}.").unwrap();
     /// assert_eq!(data.triple_count(), 5);

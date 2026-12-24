@@ -11,7 +11,7 @@ requires it. Keep the language implementation in this repository.
 | --- | --- | --- |
 | [ebo-kernel](../crates/ebo-kernel/src/lib.rs) | Ground and symbolic positive proof replay, no dependencies | [File verification and authority](proofs.md) |
 | [ebo-code](../crates/ebo-code/src/lib.rs) | Inert scalar reader, register obligations, independent verification and bounded execution | [Verified compiler](verified-compiler.md) |
-| [ebo-syntax](../crates/ebo-syntax/src/lib.rs) | Tokens, source ranges, lossless trees, binder restrictions, recovery and formatting | [Frontend tests](../crates/ebo-syntax/tests/frontend.rs) |
+| [ebo-syntax](../crates/ebo-syntax/src/lib.rs) | Token and node kinds, source ranges, lossless trees and their saved form. The [parser](../crates/ebo-runtime/src/lang/parser.ebo) is written in Ebo | [Frontend tests](../crates/ebo-syntax/tests/frontend.rs) |
 | [ebo-core](../crates/ebo-core/src/lib.rs) | Checked M1 request, names, slots, columns, hints and source-linked atoms | [Lowering tests](../crates/ebo-core/tests/lower.rs) |
 | [ebo-modules](../crates/ebo-modules/src/lib.rs) | Source digests, lexical scopes, export propagation, origins and navigation | [Link tests](../crates/ebo-modules/tests/link.rs) |
 | [ebo-data](../crates/ebo-data/src/lib.rs) | Dataset lowering, graph catalogue, blank scope, serialization and isomorphism | [Data tests](../crates/ebo-data/tests/data.rs) |
@@ -485,7 +485,8 @@ The [scalar compiler](verified-compiler.md) emits a graph of typed registers
 with proof references. The runtime embeds the compiler modules and assembles
 that graph. The independent `ebo-code` crate contains the inert source
 reader, a pinned copy of the accepted rules, obligation reconstruction and
-a bounded register machine. Its `ebo-verify` executable can check the wire
-without linking `ebo-runtime`. Both paths invoke the same logical kernel.
+a bounded register machine. The `ebo-verify` executable, built from `ebo-cli`,
+checks the wire with this crate alone. It links `ebo-runtime` only for the
+parser, which is written in Ebo. Both paths invoke the same logical kernel.
 Only verified code can run. A new policy needs independent review before
 it can change what the checker accepts.

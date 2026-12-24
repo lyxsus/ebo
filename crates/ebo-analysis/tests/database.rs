@@ -1,4 +1,5 @@
 use ebo_analysis::Database;
+use ebo_runtime as _;
 use ebo_syntax::Entry::*;
 use std::{path::Path, ptr};
 

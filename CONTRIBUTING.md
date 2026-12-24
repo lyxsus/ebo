@@ -25,7 +25,7 @@ out=$(mktemp -d)
   fi
   for dir in first second; do
     RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$out/$dir=/ebo-target" \
-      cargo build --release --locked -p ebo-cli -p ebo-code --bin ebo --bin ebo-verify --target-dir "$out/$dir"
+      cargo build --release --locked -p ebo-cli --bin ebo --bin ebo-verify --target-dir "$out/$dir"
   done
 )
 python3 scripts/check_release.py "$out/first/release" "$out/second/release"

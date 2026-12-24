@@ -9,3 +9,4 @@ license.workspace = true
 oxttl.workspace = true
 oxrdf.workspace = true
 ebo-syntax.workspace = true
+ebo-runtime.workspace = true

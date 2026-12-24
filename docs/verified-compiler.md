@@ -95,10 +95,11 @@ Source size is limited to 64 KiB and 256 expression nodes. Certificates
 are capped at 1 MiB. The ordinary bounded rule search can exhaust its
 budget before a valid source reaches those limits.
 
-The Rust bootstrap still parses source, resolves local names, runs the rule
-engine and assembles records. The separate checker links the parser, source
-reader, pinned ABI, claim decoder and logical kernel. It runs without the
-module loader, rule search, compiler, graph store or native evaluator.
+The Rust bootstrap still resolves local names, runs the rule engine and
+assembles records. The separate checker links the parser, source reader,
+pinned ABI, claim decoder and logical kernel. It uses no rule search, compiler
+or graph store. The parser is written in Ebo, so the checker also links the
+evaluator and module loader that run it, and trusts them to read the source.
 The register machine and integer library are trusted for execution.
 The ABI is a reviewed specification of this lowering. A proof establishes
 conformance to those clauses. It does not prove the ABI, parser or host

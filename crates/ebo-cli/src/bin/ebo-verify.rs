@@ -1,3 +1,5 @@
+// The parser this reaches is linked from the runtime.
+use ebo_runtime as _;
 use std::{
     env,
     io::{self, Write},

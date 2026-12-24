@@ -1,6 +1,6 @@
-//! The language tools written in Ebo, in `ebo-runtime/src/lang`, agree with
-//! the Rust parser that loads programs. Every Ebo source in the repository is an input, and
-//! so are pieces of them, which exercise error recovery.
+//! The parser and formatter written in Ebo, in `ebo-runtime/src/lang`. Every Ebo
+//! source in the repository is an input, and so are pieces of them, which
+//! exercise error recovery.
 use ebo_syntax::{Entry, Kind};
 use std::path::{Path, PathBuf};
 
@@ -50,76 +50,34 @@ fn broken(source: &str) -> Vec<String> {
     cuts
 }
 
-/// The same tree, spaces and comments included, and the same failures.
-fn compare(cases: Vec<(String, String, Entry)>) {
-    let mut failures = vec![];
-    ebo_runtime::lang::with_parser(|parse| {
-        for (name, source, entry) in &cases {
-            let want = ebo_syntax::parse(source, *entry);
-            let got = parse(source, *entry).unwrap_or_else(|e| panic!("{e}\non {name}:\n{source}"));
-            let starts = |p: &ebo_syntax::Parse| {
-                p.diagnostics
-                    .iter()
-                    .map(|d| (d.code, d.range.start(), d.message.clone()))
-                    .collect::<Vec<_>>()
-            };
-            if want.root().green() != got.root().green() || starts(&want) != starts(&got) {
-                let (a, b) = (format!("{:#?}", want.root()), format!("{:#?}", got.root()));
-                let at = a
-                    .lines()
-                    .zip(b.lines())
-                    .position(|(x, y)| x != y)
-                    .unwrap_or(0);
-                let near = |s: &str| {
-                    s.lines()
-                        .skip(at.saturating_sub(4))
-                        .take(9)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
-                failures.push(format!(
-                    "{name}\nRust line {at}:\n{}\n{:?}\nEbo:\n{}\n{:?}",
-                    near(&a),
-                    starts(&want),
-                    near(&b),
-                    starts(&got)
-                ));
-            }
-        }
-    })
-    .unwrap();
-    assert!(
-        failures.is_empty(),
-        "{} of {} differ\n{}",
-        failures.len(),
-        cases.len(),
-        failures[..failures.len().min(2)].join("\n\n")
-    );
-}
-
-/// The saved trees start the parser. It rebuilds each of them from its source,
-/// byte for byte. After a change to the lexer or the parser, run this with
-/// `EBO_BOOT=write` to save the new ones.
+/// The saved trees start the parser, and spare the other programs that ship
+/// with Ebo from being parsed at each start. The parser rebuilds each of them
+/// from its source, byte for byte. After a change to one of these sources, run
+/// this with `EBO_BOOT=write` to save the new trees.
 #[test]
 fn the_parser_rebuilds_the_trees_it_starts_from() {
-    let dir = root().join("crates/ebo-runtime/src/lang");
-    ebo_runtime::lang::with_parser(|parse| {
-        for name in ["lexer", "parser"] {
-            let source = std::fs::read_to_string(dir.join(format!("{name}.ebo"))).unwrap();
-            let built = parse(&source, Entry::Program).unwrap();
-            assert!(built.diagnostics.is_empty(), "{:?}", built.diagnostics);
-            let bytes = ebo_syntax::image::encode(&built);
-            let file = dir.join(format!("boot/{name}.tree"));
-            if std::env::var("EBO_BOOT").is_ok_and(|v| v == "write") {
-                std::fs::write(&file, &bytes).unwrap();
-            }
-            assert!(
-                std::fs::read(&file).unwrap() == bytes,
-                "{name}.tree is out of date. Run this test with EBO_BOOT=write"
-            );
+    let dir = root().join("crates/ebo-runtime/src");
+    for path in [
+        "lang/lexer",
+        "lang/parser",
+        "lang/format",
+        "validation/shacl",
+        "reason/rules",
+    ] {
+        let name = path.rsplit('/').next().unwrap();
+        let source = std::fs::read_to_string(dir.join(format!("{path}.ebo"))).unwrap();
+        let built = ebo_syntax::parse(&source, Entry::Program);
+        assert!(built.diagnostics.is_empty(), "{:?}", built.diagnostics);
+        let bytes = ebo_syntax::image::encode(&built);
+        let file = dir.join(format!("lang/boot/{name}.tree"));
+        if std::env::var("EBO_BOOT").is_ok_and(|v| v == "write") {
+            std::fs::write(&file, &bytes).unwrap();
         }
-    })
-    .unwrap();
+        assert!(
+            std::fs::read(&file).unwrap() == bytes,
+            "{name}.tree is out of date. Run this test with EBO_BOOT=write"
+        );
+    }
 }
 
 /// Sources as written, and pushed onto one line or onto many, so that the
@@ -176,63 +134,37 @@ fn repository_sources_format_stably() {
     formats_stably(layouts(|_| true));
 }
 
-#[test]
-fn small_inputs_parse_alike() {
-    let inputs = [
-        "",
-        "x = 1.",
-        "x = f(y)::a.\nz = f(y) ::a.\nw = m# c\n::b.",
-        "x = .\ny = 2.",
-        "a: B { c d, e; f [g, <<( h i j )>>] }.",
-        "f(x, x) = x.\nf = 2.",
-        ":: = <urn:x:>.\nnamespace ex \"urn:y:\".",
-        "q = << 1 + (2) >>.",
-        "q = <<( a b c )>>.",
-        "x = if { a => 1; b => 2; else => 3 }.",
-        "x = if { a => 1; }.",
-        "x = [y for y in ys for z in y if z].",
-        "x = (a: 1, ...b).\ny = (1, a: 2).",
-        "x = a::b::{c, d::{e}}.\ny = a::(f(1)).z = m::\"k\".",
-        "pub { a, b }.\n{ c } = d.\n...e.\npub f(n: Int): Int = n.",
-        "p = pattern(?a, ?a) { ?a b $c. }.",
-        "shape S { a: B?; c: D = 1 }.\nt = shape { e: F* }.",
-        "x = $c.",
-        "x = 1 < 2 < 3.",
-        "x = \"é\"@en ++ hex\"ff\" + base64\"x\n.",
-        "x = { y = 1. y }.\nz = { pub a = 1. a }.",
-        "graph g { _:a b c. }.",
-        "import { a, b } from \"f\".\nimport \"g\" as h.",
-        "x = ((((((((((((((((((((((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))))))))))))))))))))).",
-    ];
-    let mut cases = vec![];
-    for (i, source) in inputs.iter().enumerate() {
-        for entry in [Entry::Program, Entry::Dataset, Entry::Expression] {
-            cases.push((format!("input {i} as {entry:?}"), source.to_string(), entry));
+/// Parsing keeps every byte, broken or not, and the parser never gives up.
+fn keeps_the_text(cases: Vec<(String, String)>) {
+    for (name, source) in cases {
+        let parsed = ebo_syntax::parse(&source, Entry::Program);
+        assert_eq!(parsed.root().to_string(), source, "{name}");
+        for d in &parsed.diagnostics {
+            assert!(!d.message.starts_with("cannot parse"), "{name}: {d:?}");
         }
     }
-    compare(cases);
 }
 
-fn repository(keep: impl Fn(&Path) -> bool) -> Vec<(String, String, Entry)> {
+fn pieces(keep: impl Fn(&Path) -> bool) -> Vec<(String, String)> {
     let mut cases = vec![];
     for (path, source) in sources().into_iter().filter(|(p, _)| keep(p)) {
-        cases.push((path.display().to_string(), source.clone(), Entry::Program));
         for (i, cut) in broken(&source).into_iter().enumerate() {
-            cases.push((format!("{} cut {i}", path.display()), cut, Entry::Program));
+            cases.push((format!("{} cut {i}", path.display()), cut));
         }
+        cases.push((path.display().to_string(), source));
     }
     cases
 }
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "slow without optimizations")]
-fn short_sources_parse_alike() {
-    compare(repository(|p| p.metadata().is_ok_and(|m| m.len() < 600)));
+fn short_sources_keep_their_text() {
+    keeps_the_text(pieces(|p| p.metadata().is_ok_and(|m| m.len() < 600)));
 }
 
 /// Every source and its broken pieces. Takes a few minutes.
 #[test]
 #[ignore]
-fn repository_sources_parse_alike() {
-    compare(repository(|_| true));
+fn repository_sources_keep_their_text() {
+    keeps_the_text(pieces(|_| true));
 }

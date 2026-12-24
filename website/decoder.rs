@@ -45,8 +45,8 @@ fn namespace(
         .ok_or_else(|| format!("Expected {key} in the teaching checkpoint"))?
     {
         entries.push(Value::Single {
-            name: name.clone(),
-            origin: key.to_owned(),
+            name: Box::new(name.clone()),
+            origin: Box::new(key.to_owned()),
             value: Rc::new(read(v)?),
         });
     }
@@ -108,7 +108,7 @@ pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, Strin
             ),
             _ => return Err("Expected a U32 or F32 teaching tensor".into()),
         };
-        tensor.map(Value::Dense)
+        tensor.map(|t| Value::Dense(Box::new(t)))
     })?;
     // Convert the same teaching tensors on each request. The editable source
     // checkpoint stays in Float32, including embeddings and normalizations.
@@ -144,11 +144,11 @@ pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, Strin
                 return Err(format!("Scale already defined for {name}"));
             }
             let (q, s) = quantize_rows(tensor, gpt)?;
-            *value = Rc::new(Value::Dense(q));
+            *value = Rc::new(Value::Dense(Box::new(q)));
             scales.push(Value::Single {
-                name: key,
+                name: Box::new(key),
                 origin: origin.clone(),
-                value: Rc::new(Value::Dense(s)),
+                value: Rc::new(Value::Dense(Box::new(s))),
             });
         }
         entries.extend(scales);

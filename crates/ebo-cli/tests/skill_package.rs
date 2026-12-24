@@ -1,4 +1,5 @@
 use ebo_binary::{Bytes, digest};
+use ebo_runtime as _;
 use ebo_skill::{Bank, Domain, Input, Package, pack, validate_path};
 use serde_json::json;
 use std::path::{Path, PathBuf};
