@@ -1,12 +1,12 @@
-use super::{Engine, Env, Value, calls::Args};
+use super::{Engine, Env, Instance, Value, calls::Args};
 use crate::logic::{Clause, DEFAULT_BUDGET, Derivation, Part, Policy, Result, Template};
 
 use crate::logic::{RuleDiscovery, RulePlan, RuleProof};
 use crate::view::Data;
 use ebo_data::Dataset;
-use ebo_modules::{library, standard::Native};
+use ebo_modules::{KindOfBinding, library, standard::Native};
 use ebo_syntax::Node;
-use std::rc::Rc;
+use std::{collections::BTreeSet, rc::Rc};
 
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
@@ -197,15 +197,38 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
 }
 
 impl Engine<'_> {
-    /// What a module, a function or a name of the standard library says about itself.
+    /// What a program, a file, a function or a standard name says about itself.
     fn describe(&self, value: &Value) -> Option<String> {
-        match value {
-            Value::Module(id) => Some(self.program.facts(self.module_of(*id))),
-            Value::Function(_, id) => Some(self.program.binding_facts(*id)),
-            Value::Native(Native::Namespace(path)) => library::facts(path),
-            Value::Native(Native::Declaration(name)) => library::facts_of(name),
-            _ => None,
+        let program = self.program;
+        let file = |id: &Instance| program.root_module(self.module_of(*id));
+        let (mut facts, definitions) = match value {
+            Value::Module(id) => {
+                let file = file(id);
+                let definitions = program.definitions_in(file).collect();
+                (program.reflect(&[file]), definitions)
+            }
+            // `src`, `project` or `packages` on its own stands for every linked file.
+            Value::ResourceRoot(..) => {
+                let files = program.files();
+                let definitions = files.iter().flat_map(|&f| program.definitions_in(f));
+                (program.reflect(&files), definitions.collect())
+            }
+            Value::Function(_, id) => (program.reflect_binding(*id), BTreeSet::from([*id])),
+            Value::Native(Native::Namespace(path)) => return library::facts(path),
+            Value::Native(Native::Declaration(name)) => return library::facts_of(name),
+            _ => return None,
+        };
+        for (id, kind) in crate::static_check::analyze(program).kinds() {
+            if definitions.contains(&id) {
+                let subject = program.definition_iri(id);
+                let is = match program.binding(id).kind {
+                    KindOfBinding::Function => "returns",
+                    _ => "type",
+                };
+                facts.push_str(&format!("{subject} <urn:ebo:doc:{is}> \"{kind}\".\n"));
+            }
         }
+        Some(facts)
     }
 
     pub(super) fn logic(

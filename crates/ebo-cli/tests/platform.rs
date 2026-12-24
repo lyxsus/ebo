@@ -474,3 +474,28 @@ fn rdf_records() {
     run(&["inspect", "infer", file, "inconsistent"], false);
     assert!(run(&["apply", file, "test_roster", "[]"], true).contains("true"));
 }
+
+#[test]
+fn programs_query_their_own_definitions() {
+    let example = "examples/queries/program-map.ebo";
+    let found = run(
+        &["run", "--checked", "--select", "undescribed", example],
+        true,
+    );
+    assert!(
+        found.contains("\"plain\"") && !found.contains("slug"),
+        "{found}"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.ebo");
+    std::fs::write(
+        &file,
+        "{ load, match, snapshot } = std::rdf.\n{ reflect } = std::logic.\n\
+         ebo:: = <urn:ebo:doc:>.\nread(p) = load(p).\n\
+         kinds = pattern(?k) { ?f ebo::returns ?k. ?f ebo::requests <urn:ebo:std:rdf#load>. }.\n\
+         rows = match(snapshot(reflect(src)), kinds).\n",
+    )
+    .unwrap();
+    let rows = run(&["run", "--select", "rows", file.to_str().unwrap()], true);
+    assert!(rows.contains("?k = \"Graph\""), "{rows}");
+}

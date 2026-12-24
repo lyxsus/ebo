@@ -229,6 +229,13 @@ The pattern keeps the parts of `std::text` and returns a name beside each signat
 Point the pattern at `std::json` instead. The rows now list the JSON functions.
 > <urn:ebo:std:text> ~~ <urn:ebo:std:json> ~~ parseJson(text)
 
+## queries/program-map Find the function nobody described
+Three small functions clean up a title. Which of them call `replace` without a comment that says why?
+`reflect(self)` describes this file as a graph. A function has a label, a comment if there is one, and a `calls` fact for each function it calls. The minus sign removes the described functions from the callers.
+Look for `plain`. `slug` also calls `replace`, but it has a comment. `link` calls only the other two.
+Delete the comment above `slug`. It joins `plain` in the answer.
+> # Write a title as part of a web address. ~~  ~~ undescribed · 2 rows
+
 ## queries/certain Same answer, different reasons
 Two copies of the review file disagree. One says b1 covers only graphs, the other only logic. Which answers would you be willing to publish without knowing which file is right?
 `map` asks the question once per snapshot. `intersectAll` keeps rows common to all the answers. In `keys` we hide the topic first. In `supports` the topic stays part of each row.

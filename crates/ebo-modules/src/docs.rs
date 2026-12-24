@@ -127,14 +127,14 @@ impl Program {
     }
 
     /// The digest of a file names it, so the name is the same on every machine.
-    fn module_iri(&self, module: ModuleId) -> String {
+    pub(crate) fn module_iri(&self, module: ModuleId) -> String {
         let root = self.root_module(module);
         format!("<urn:ebo:module:{}>", self.module(root).digest)
     }
 
     /// A definition inside a block also carries its position, because blocks
     /// can reuse a name.
-    fn definition_iri(&self, id: BindingId) -> String {
+    pub fn definition_iri(&self, id: BindingId) -> String {
         let b = self.binding(id);
         let digest = &self.module(self.root_module(b.owner)).digest;
         let name = b.key();
@@ -169,5 +169,6 @@ fn trimmed(lines: Vec<&str>) -> String {
 }
 
 const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+pub(crate) const DOC: &str = "urn:ebo:doc:";
 const EXPORTS: &str = "urn:ebo:doc:exports";
 const PART_OF: &str = "http://purl.org/dc/terms/isPartOf";

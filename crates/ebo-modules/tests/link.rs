@@ -223,3 +223,36 @@ fn comments_become_facts() {
     assert!(facts.contains(r#""Add up a cart.\n\n    total([1])\n      nested""#));
     assert!(!facts.contains("hidden") && !facts.contains("/shop"));
 }
+
+#[test]
+fn a_program_describes_its_calls_and_host_requests() {
+    let main = "m1 = import(\"1\"). { load } = std::rdf. { replace } = std::text.\n\
+        read(p) = load(p).\n\
+        tidy(replace) = replace(\"a\").\n\
+        both(p) = { read(x) = replace(x, \"a\", \"b\"). m1::pass(read, read(p)) }.\n\
+        outer(p) = read(p).\n";
+    let program = link(&[main, "pub pass(f, x) = f(x)."]).unwrap();
+    let facts = program.reflect(&program.files());
+    ebo_data::Dataset::parse(&facts).unwrap();
+    let expand = |s: &str| match s.split_at(2) {
+        ("m0", rest) => format!("urn:ebo:module:{}{rest}", program.module(0).digest),
+        ("m1", rest) => format!("urn:ebo:module:{}{rest}", program.module(1).digest),
+        _ => format!("urn:ebo:std:{s}"),
+    };
+    let has = |s: &str, p: &str, o: &str| {
+        facts.contains(&format!(
+            "<{}> <urn:ebo:doc:{p}> <{}>.",
+            expand(s),
+            expand(o)
+        ))
+    };
+    assert!(has("m0", "imports", "m1"));
+    assert!(has("m0#read", "calls", "rdf#load"));
+    assert!(has("m0#outer", "calls", "m0#read"));
+    assert!(has("m0#outer", "requests", "rdf#load"));
+    assert!(has("m0#both", "calls", "text#replace"));
+    assert!(has("m0#both", "calls", "m1#pass"));
+    // A parameter and a local function hide the outer names.
+    assert!(!has("m0#tidy", "uses", "text#replace"));
+    assert!(!has("m0#both", "uses", "m0#read"));
+}

@@ -1,0 +1,25 @@
+# Ask a program about its own functions.
+
+...std::rdf::prelude.
+{ replace } = std::text.
+{ reflect } = std::logic.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+ebo:: = <urn:ebo:doc:>.
+
+# Write a title as part of a web address.
+slug(title) = replace(title, " ", "-").
+plain(title) = replace(title, "*", "").
+link(title) = slug(plain(title)).
+
+program = snapshot(reflect(self), complete: [rdfs::label, rdfs::comment]).
+callers = pattern(?name) {
+    ?f ebo::calls <urn:ebo:std:text#replace>.
+    ?f rdfs::label ?name.
+}.
+described = pattern(?name) {
+    ?f rdfs::comment ?comment.
+    ?f rdfs::label ?name.
+}.
+undescribed = match(program, callers - described).
+undescribed.
+# Expect plain. It calls replace and has no comment above it.

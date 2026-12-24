@@ -185,7 +185,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 - [Dataset queries](queries/dataset.ebo) shares a blank across patterns, selects named graphs and compares typed literals by RDF identity.
 - [Review](review.ebo) and [expression sampler](expressions.ebo) show the surface language.
 - [Library](queries/library.ebo) exports reusable patterns to [shortlist](queries/shortlist.ebo) and [witnesses](queries/witnesses.ebo) through a local module binding.
-- [Library names](queries/library-names.ebo) queries the documentation of the standard library, which `reflect(std)` returns as a graph.
+- [Library names](queries/library-names.ebo) queries the documentation of the standard library, which `reflect(std)` returns as a graph. [Program map](queries/program-map.ebo) asks which of its own functions call `replace` and have no comment.
 - [Hints](queries/hints.ebo) removes Cy's type evidence. It returns four candidates with one unmet promise and three filtered matches. The command exits 1 with E004.
 - [What if](queries/what-if.ebo) compares immutable graph versions. [Live](queries/live.ebo) maintains the same query across deletions and an insertion. [Recursion](queries/recursion.ebo) isolates a disconnected self-loop. [Closure](queries/closure.ebo) follows RDFS-derived edges and solves a capacity constraint.
 - [Remote dependency](queries/remote.ebo) exercises offline parsing and a missing-module diagnostic.

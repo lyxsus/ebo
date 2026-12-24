@@ -97,7 +97,20 @@ csv = pattern(?signature, ?comment) {
 answer = match(snapshot(reflect(std)), csv).
 ```
 
-There is **one row**. Use `reflect(src::shipping)` for a sibling file and `reflect(self)` for the file you are in. Only public names appear. [List every text function](playground.html#queries/library-names.ebo) with the same query.
+There is **one row**. [List every text function](playground.html#queries/library-names.ebo) with the same query.
+
+Your own code gives more. Use `reflect(src::shipping)` for a sibling file, `reflect(self)` for the file you are in and `reflect(src)` for every file the program links. Nothing runs to produce these facts. Private definitions are included.
+
+| Fact | Meaning |
+| --- | --- |
+| `ebo::exports` | The file makes this definition public. |
+| `ebo::imports` | The file links another file. |
+| `ebo::uses` | The definition mentions another definition or a standard name. |
+| `ebo::calls` | The definition calls it directly. |
+| `ebo::requests` | The definition can reach a request that only the host answers, such as `load`, through any chain of uses. |
+| `ebo::type`, `ebo::returns` | The kind of a value, or of a function’s result, where Ebo knows it without running. |
+
+A function that arrives as an argument is unknown until the program runs, so what it calls is missing here. [Find the functions that call `replace` and have no comment](playground.html#queries/program-map.ebo).
 
 ## Choose an import form
 

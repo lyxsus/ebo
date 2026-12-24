@@ -6,6 +6,7 @@ pub mod library;
 mod link;
 mod names;
 pub mod package;
+mod reflect;
 mod resolve;
 mod resources;
 mod scope;

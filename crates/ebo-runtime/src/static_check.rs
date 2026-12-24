@@ -25,6 +25,13 @@ pub struct Analysis {
     pub host_calls: Vec<HostCall>,
 }
 
+impl Analysis {
+    /// The kind of each definition's value, where it is known without running.
+    pub fn kinds(&self) -> impl Iterator<Item = (BindingId, &'static str)> + '_ {
+        self.bindings.iter().copied().filter(|b| b.1 != UNKNOWN)
+    }
+}
+
 pub struct HostCall {
     pub site: Site,
     pub operation: String,
