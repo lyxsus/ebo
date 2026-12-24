@@ -1012,6 +1012,7 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
  "rpds",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "sha1",

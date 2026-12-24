@@ -35,6 +35,7 @@ csv = "1"
 regex = "1"
 regex-automata = "0.4"
 regex-syntax = "0.8"
+rustc-hash = "2"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cranelift = "0.138"

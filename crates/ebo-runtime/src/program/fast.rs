@@ -16,6 +16,7 @@ use ebo_modules::{
     BindingId, KindOfBinding, ModuleId, Problem, Program, Target, standard::Native as Standard,
 };
 use ebo_syntax::{Kind, Node};
+use rustc_hash::FxHashMap;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     cmp::Ordering,
@@ -433,7 +434,7 @@ impl Body {
 
 /// One level of names, innermost last.
 struct Scope {
-    names: HashMap<String, usize>,
+    names: FxHashMap<String, usize>,
     /// The module or block whose definitions are visible here.
     module: Option<ModuleId>,
     /// Places of the definitions of a block.
@@ -592,7 +593,7 @@ impl<'p> Lowering<'p> {
             program,
             pool,
             scopes: vec![Scope {
-                names: HashMap::new(),
+                names: FxHashMap::default(),
                 module: Some(owner),
                 definitions: HashMap::new(),
                 frame: 0,
@@ -826,7 +827,7 @@ impl<'p> Lowering<'p> {
                     return None;
                 }
                 let (names, codes): (Vec<_>, _) = fields.into_iter().unzip();
-                Code::Record(Rc::new(names), codes)
+                Code::Record(super::values::shared(&names), codes)
             }
             Kind::Choice => self.choice(node.children())?,
             Kind::Lambda => {
@@ -947,7 +948,7 @@ impl<'p> Lowering<'p> {
         let child = *self.program.module(owner).blocks.get(&node.text_range())?;
         let mut result = None;
         let mut scope = Scope {
-            names: HashMap::new(),
+            names: FxHashMap::default(),
             module: Some(child),
             definitions: HashMap::new(),
             frame: self.frames.len(),
@@ -1011,7 +1012,7 @@ impl<'p> Lowering<'p> {
             let at = self.place();
             clauses.push(Clause::Each(at, value, self.at(&clause)));
             self.scopes.push(Scope {
-                names: HashMap::from([(name, at)]),
+                names: FxHashMap::from_iter([(name, at)]),
                 module: None,
                 definitions: HashMap::new(),
                 frame: self.frames.len(),
@@ -1054,7 +1055,11 @@ impl<'p> Lowering<'p> {
 
     /// What a name means here.
     fn target(&self, node: &Node, path: &str) -> Option<Found> {
-        let base = path.split("::").next()?;
+        // Most paths are one name, and a character is found faster than a text.
+        let base = match path.find(':') {
+            Some(_) => path.split("::").next()?,
+            None => path,
+        };
         if base.is_empty() || base.starts_with(['$', '<', '?', '_']) && !ebo_name(base) {
             return None;
         }
@@ -1357,7 +1362,7 @@ impl<'p> Lowering<'p> {
         let names = parameters(self.program, id)?;
         let here = self.frames.len();
         let mut scopes = vec![Scope {
-            names: HashMap::new(),
+            names: FxHashMap::default(),
             module: Some(b.owner),
             definitions: HashMap::new(),
             frame: 0,
@@ -1375,7 +1380,7 @@ impl<'p> Lowering<'p> {
             };
             places.push(place);
             scopes.push(Scope {
-                names: HashMap::from([(name, at)]),
+                names: FxHashMap::from_iter([(name, at)]),
                 module: None,
                 definitions: HashMap::new(),
                 frame,

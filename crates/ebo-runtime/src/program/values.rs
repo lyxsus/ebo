@@ -164,7 +164,7 @@ thread_local! {
     static NAMES: RefCell<Vec<Names>> = const { RefCell::new(Vec::new()) };
 }
 
-fn shared<T: AsRef<str>>(names: &[T]) -> Names {
+pub(super) fn shared<T: AsRef<str>>(names: &[T]) -> Names {
     let hash = names.iter().fold(names.len(), |h, name| {
         name.as_ref()
             .bytes()
