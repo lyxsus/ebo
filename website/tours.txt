@@ -1234,6 +1234,13 @@ The lab reaches three ancestors. The school reaches two and the university one. 
 Connect the federation to a council. Four links in a chain now yield ten distinct pairs.
 > island: Organization. ~~ federation parent council.\n    island: Organization. ~~ 10 rows
 
+## features/relations Send query answers through tensors
+Three people know each other and have ages. How do the answers of a pattern become vectors, and how does a computed number return to the graph?
+`rowTensors` gives one vector per column. A column of names holds positions in `terms`, a column of numbers holds the numbers. `tensorGraph` makes one triple per row from such vectors. No list of rows is built on the way.
+The first two lists give who knows whom as positions, followed by the three terms. Then come the ages plus one and the count of new triples.
+Change Cy's age from 29 to 30. The last of the computed ages changes with it.
+> age 29 ~~ age 30 ~~ 31
+
 ## features/strict Keep identical profiles separate
 Do two researchers with equal ages and salaries collapse into one row?
 The row axis uses person identifiers. Fields are aligned by the requested names even when the projection reverses them. The author relation supplies a Boolean matrix.

@@ -14,7 +14,7 @@ fn key(v: &Value) -> Result<Ground> {
     stable(&k)?;
     Ok(k)
 }
-fn digest(data: &crate::view::Data) -> Result<String> {
+pub(super) fn digest(data: &crate::view::Data) -> Result<String> {
     if data.dataset.named_graphs().len() != 0 {
         return Err("select a default graph".into());
     }
@@ -118,6 +118,10 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 .map(|(k, v)| record([("key", Text(k.clone().into())), ("value", v.clone())]))
                 .collect(),
         )),
+        ("rowTensors", [Value::Rows(rows)]) => super::relations::tensors(rows),
+        ("tensorGraph", [List(terms), Value::Dense(subjects), predicate, Value::Dense(objects)]) => {
+            super::relations::graph(terms.as_slice(), subjects, &key(predicate)?, objects)
+        }
         ("materializeCounts", [Value::Watch(w), Value::Iri(predicate)]) => {
             if w.incomplete() || w.unproven() {
                 return Err("unresolved watch obligations".into());

@@ -1,0 +1,53 @@
+# `ebo-parallel`: one local source and one selected value, run by several
+# workers. The host compiles and runs the plan.
+...std::prelude.
+...std::collections.
+...std::json.
+{ fail, ask, finish, follow, isNatural, natural } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+usage() = fail(
+    "usage: ebo-parallel FILE DEFINITION [--workers 1..8] [--device auto|cpu|metal] [--plan]"
+).
+
+pub start(a) = if(
+    count(a) < 2,
+    usage(),
+    options((a: a, at: 2, workers: 2, device: "auto", plan: false))
+).
+
+with(o, at, workers, device, plan) = (
+    a: o::a,
+    at: at,
+    workers: workers,
+    device: device,
+    plan: plan
+).
+
+options(o) = if {
+    o::at == count(o::a) => checked(o);
+    o::a[o::at] == "--plan" => options(with(o, o::at + 1, o::workers, o::device, true));
+    o::at + 1 >= count(o::a) => usage();
+    o::a[o::at] == "--workers" => if(
+        isNatural(o::a[o::at + 1]),
+        options(with(o, o::at + 2, natural(o::a[o::at + 1]), o::device, o::plan)),
+        usage()
+    );
+    o::a[o::at] == "--device" & o::a[o::at + 1] in ["cpu", "auto", "metal"] => options(
+        with(o, o::at + 2, o::workers, o::a[o::at + 1], o::plan)
+    );
+    else => usage()
+}.
+
+checked(o) = if(
+    o::workers < 1 | o::workers > 8,
+    fail("expected 1..8 workers"),
+    ask("compile", (file: o::a[0], name: o::a[1]), o, compiled)
+).
+compiled(o, nothing) = if(
+    o::plan,
+    ask("plan", null(), null(), printed),
+    ask("run", (workers: o::workers, device: o::device), null(), printed)
+).
+printed(s, text) = ask("write", concat(text, "\n"), null(), wrote).
+wrote(s, nothing) = finish(true).

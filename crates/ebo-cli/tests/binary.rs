@@ -288,3 +288,50 @@ fn dynamic_tensor_names_are_data_and_cannot_inject_source() {
     );
     failure(invoke(d, &p, &["package", "link"]), "missing export");
 }
+
+#[test]
+fn query_answers_become_tensors_and_triples() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("rows.ebo");
+    std::fs::write(
+        &file,
+        r#"
+        ...std::prelude.
+        { rowTensors, tensorGraph } = std::collections.
+        { toList } = std::tensor.
+        :: = <urn:t:>.
+        g = graph { x { w 1; v y }. y { w 2.5; v "z" }. u w "many". }.
+        mixed = rowTensors(match(snapshot(g), pattern(?s, ?o) { ?s v ?o. })).
+        numbers = rowTensors(match(snapshot(g), pattern(?n) { x w ?n. })).
+        none = rowTensors(match(snapshot(g), pattern(?n) { u v ?n. })).
+        back = tensorGraph(mixed::terms, mixed::columns::s, ::seen, mixed::columns::o).
+        answer = [
+            mixed::terms,
+            toList(mixed::columns::s),
+            toList(mixed::columns::o),
+            toList(numbers::columns::n),
+            toList(none::columns::n),
+            count(match(snapshot(back), pattern(?s, ?o) { ?s seen ?o. }))
+        ].
+        "#,
+    )
+    .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .args(["run", "--json", "--select", "answer"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let answer = &v["values"]["answer"];
+    assert_eq!(answer[0].as_array().unwrap().len(), 3, "{answer}");
+    assert_eq!(answer[1], serde_json::json!([0, 1]));
+    assert_eq!(answer[2], serde_json::json!([1, 2]));
+    assert_eq!(answer[3], serde_json::json!([1]));
+    assert_eq!(answer[4], serde_json::json!([]));
+    assert_eq!(answer[5], 2);
+}
