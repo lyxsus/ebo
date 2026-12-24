@@ -8,7 +8,7 @@ use super::*;
 use ebo_syntax::image::{put, take};
 
 /// Changes with the form of the code. Other forms are not read.
-const FORM: u8 = 1;
+const FORM: u8 = 2;
 
 /// The bytes of one function or definition: where they start and end.
 #[derive(Clone, Copy)]
@@ -38,7 +38,7 @@ enum Tag {
     Integer,
     Bool,
     Text,
-    Nothing,
+    Items,
     Function,
     Read,
     Demand,
@@ -76,7 +76,7 @@ impl Tag {
         Self::Integer,
         Self::Bool,
         Self::Text,
-        Self::Nothing,
+        Self::Items,
         Self::Function,
         Self::Read,
         Self::Demand,
@@ -285,7 +285,13 @@ impl Writer {
                 let at = self.text(text);
                 put(out, at);
             }
-            Value::List(items) if items.is_empty() => out.push(Tag::Nothing as u8),
+            Value::List(items) => {
+                out.push(Tag::Items as u8);
+                put(out, items.len());
+                for item in items {
+                    self.constant(out, item)?;
+                }
+            }
             Value::Function(instance, id) => {
                 out.push(Tag::Function as u8);
                 put(out, *instance);
@@ -675,7 +681,10 @@ impl Reader<'_> {
                 let shared = shared.get_or_init(|| (*text).into());
                 Code::Constant(Value::String(shared.clone()))
             }
-            Tag::Nothing => Code::Constant(Value::List(vec![].into())),
+            Tag::Items => {
+                let items = constants(&self.all()?)?;
+                Code::Constant(Value::List(items.into()))
+            }
             Tag::Function => Code::Constant(Value::Function(self.number()?, self.number()?)),
             Tag::Read => Code::Read(self.number()?, self.number()?),
             Tag::Demand => Code::Demand(self.number()?, self.number()?, self.definition()?),

@@ -38,16 +38,17 @@ withDepth(s, depth) = state(s::c, s::at, s::out, s::ok, s::diags, depth, s::patt
 withPatterns(s, n) = state(s::c, s::at, s::out, s::ok, s::diags, s::depth, n).
 
 # The context holds the tokens. `c::sig` has the significant ones and ends
-# with Eof. `c::raw` maps each to its position among all tokens.
-kindAt(s, i) = if(i < count(s::c::sig), s::c::sig[i]::kind, "Eof").
+# with Eof. `c::raw` maps each to its position among all tokens. `c::kinds` has
+# only their kinds, with more Eof at the end than any rule looks ahead.
+kindAt(s, i) = s::c::kinds[i].
 
-nth(s, n) = kindAt(s, s::at + n).
+nth(s, n) = s::c::kinds[s::at + n].
 
-kind(s) = nth(s, 0).
+kind(s) = s::c::kinds[s::at].
 
 at(s, k) = kind(s) == k.
 
-textAt(s, i) = if(i < count(s::c::sig), s::c::sig[i]::text, "").
+textAt(s, i) = s::c::sig[i]::text.
 
 text(s) = textAt(s, s::at).
 
@@ -1183,7 +1184,11 @@ pub parse(source, entry) = {
         [tokens[i] for i in body],
         [(kind: "Eof", text: "", start: 0, end: 0)]
     ).
-    c = (sig: sig, raw: raw).
+    kinds = concat(
+        [t::kind for t in sig],
+        ["Eof", "Eof", "Eof", "Eof", "Eof", "Eof", "Eof", "Eof"]
+    ).
+    c = (sig: sig, raw: raw, kinds: kinds).
     start = state(c, 0, [], true, [], 0, 0).
     done = if(entry == "Expression", expression(start), file(start, entry)).
     root = node("Root", done::out).

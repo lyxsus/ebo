@@ -943,6 +943,10 @@ impl<'p> Lowering<'p> {
                 if let Some(d) = domain.and_then(|name| crate::exact::Domain::named(&name)) {
                     let domain = crate::exact::Atom::Domain(d);
                     pair[1] = Code::Constant(Value::Exact(Box::new(domain)));
+                } else if let Code::List(items) = &pair[1]
+                    && let Some(items) = constants(items)
+                {
+                    pair[1] = Code::Constant(Value::List(items.into()));
                 }
                 Code::Within(pair, at)
             }
@@ -1562,6 +1566,15 @@ const PORTABLE: &[&str] = &[
     "upper",
     "words",
 ];
+
+/// The values of code that has nothing left to compute.
+fn constants(codes: &[Code]) -> Option<Vec<Value>> {
+    let known = codes.iter().map(|code| match code {
+        Code::Constant(v) => Some(v.clone()),
+        _ => None,
+    });
+    known.collect()
+}
 
 /// Whether code ends in something other than a call.
 fn simple(code: &Code) -> bool {
@@ -3376,16 +3389,18 @@ fn contains(list: &Value, item: &Value) -> Option<bool> {
     let Value::List(xs) = list else {
         return None;
     };
-    let mut found = false;
     for x in xs {
-        found |= match (x, item) {
+        let equal = match (x, item) {
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Integer(a), Value::Integer(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             _ => return None,
+        };
+        if equal {
+            return Some(true);
         }
     }
-    Some(found)
+    Some(false)
 }
 
 /// The field that a chain of members names, inside the value at its root.
