@@ -107,25 +107,123 @@ fn floor(v: &Value) -> Result<Value> {
     let n = super::tensor::number(v).map_err(|_| "expected a number")?;
     Ok(Value::from_atom(crate::exact::Atom::Num(n.floor())))
 }
-/// Every match in order. Positions count Unicode characters, like `codepoints`.
-fn find(text: &str, pattern: &str) -> Result<Value> {
-    let regex = regex_for(pattern, text)?;
-    let (mut byte, mut position) = (0, 0);
-    let mut advance = |to: usize| {
-        position += text[byte..to].chars().count();
-        byte = to;
-        Value::Integer(position as i64)
+/// A pattern of the form `(a)|(b)|(c)` whose parts hold no groups of their own
+/// and match some text. Which part matched then says what every group holds, and
+/// finding only that is several times faster than following the groups.
+struct Parts {
+    regex: regex_automata::meta::Regex,
+    count: usize,
+}
+fn parts(pattern: &str, ascii: bool) -> Option<Rc<Parts>> {
+    const KEPT: usize = 64;
+    type Seen = std::collections::HashMap<(String, bool), Option<Rc<Parts>>>;
+    thread_local! {
+        static SEEN: std::cell::RefCell<Seen> = std::cell::RefCell::default();
+    }
+    let key = (pattern.to_owned(), ascii);
+    if let Some(known) = SEEN.with_borrow(|seen| seen.get(&key).cloned()) {
+        return known;
+    }
+    let made = split(pattern, ascii).map(Rc::new);
+    SEEN.with_borrow_mut(|seen| {
+        if seen.len() >= KEPT {
+            seen.clear();
+        }
+        seen.insert(key, made.clone());
+    });
+    made
+}
+fn split(pattern: &str, ascii: bool) -> Option<Parts> {
+    use regex_syntax::hir::HirKind;
+    let HirKind::Alternation(choices) = regex_syntax::parse(pattern).ok()?.into_kind() else {
+        return None;
     };
-    let names = Rc::new(
-        ["end", "groups", "start", "text"]
-            .map(String::from)
-            .to_vec(),
-    );
-    let mut found = vec![];
-    for captures in regex.captures_iter(text) {
-        if found.len() == 1 << 22 {
+    let mut bodies = vec![];
+    for choice in choices {
+        let HirKind::Capture(group) = choice.into_kind() else {
+            return None;
+        };
+        let inside = group.sub.properties();
+        if inside.explicit_captures_len() > 0 || inside.minimum_len().is_none_or(|n| n == 0) {
+            return None;
+        }
+        bodies.push(if ascii {
+            narrowed(*group.sub)
+        } else {
+            *group.sub
+        });
+    }
+    Some(Parts {
+        count: bodies.len(),
+        regex: regex_automata::meta::Builder::new()
+            .configure(regex_automata::meta::Config::new().nfa_size_limit(Some(10 << 20)))
+            .build_many_from_hir(&bodies)
+            .ok()?,
+    })
+}
+
+/// Collects matches. Positions count Unicode characters, like `codepoints`.
+struct Found<'t> {
+    source: &'t str,
+    names: Rc<Vec<String>>,
+    byte: usize,
+    position: usize,
+    out: Vec<Value>,
+}
+impl Found<'_> {
+    fn advance(&mut self, to: usize) -> Value {
+        self.position += self.source[self.byte..to].chars().count();
+        self.byte = to;
+        Value::Integer(self.position as i64)
+    }
+    fn add(&mut self, range: std::ops::Range<usize>, text: Text, groups: Vec<Value>) -> Result<()> {
+        if self.out.len() == 1 << 22 {
             return Err("too many matches".into());
         }
+        let start = self.advance(range.start);
+        let end = self.advance(range.end);
+        self.out.push(Value::Record(Fields::shaped(
+            self.names.clone(),
+            vec![end, Value::List(groups.into()), start, Value::String(text)],
+        )));
+        Ok(())
+    }
+}
+/// Every match in order.
+fn find(text: &str, pattern: &str) -> Result<Value> {
+    let mut found = Found {
+        source: text,
+        names: Rc::new(
+            ["end", "groups", "start", "text"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        byte: 0,
+        position: 0,
+        out: vec![],
+    };
+    if let Some(parts) = parts(pattern, text.is_ascii()) {
+        use regex_automata::{Anchored, Input};
+        let mut at = 0;
+        loop {
+            // Matches often touch, and one at a known start is found sooner.
+            let next = Input::new(text).range(at..).anchored(Anchored::Yes);
+            let Some(m) = parts
+                .regex
+                .search(&next)
+                .or_else(|| parts.regex.search(&next.clone().anchored(Anchored::No)))
+            else {
+                return Ok(Value::List(found.out.into()));
+            };
+            let whole = Text::from(&text[m.range()]);
+            let mut groups = vec![Value::String(Text::default()); parts.count];
+            groups[m.pattern().as_usize()] = Value::String(whole.clone());
+            found.add(m.range(), whole, groups)?;
+            at = m.end();
+        }
+    }
+    let regex = regex_for(pattern, text)?;
+    for captures in regex.captures_iter(text) {
         let whole = captures.get(0).unwrap();
         let text = Text::from(whole.as_str());
         // A group that took no part in the match reads as an empty string.
@@ -140,18 +238,9 @@ fn find(text: &str, pattern: &str) -> Result<Value> {
                 })
             })
             .collect();
-        let start = advance(whole.start());
-        found.push(Value::Record(Fields::shaped(
-            names.clone(),
-            vec![
-                advance(whole.end()),
-                Value::List(groups),
-                start,
-                Value::String(text),
-            ],
-        )));
+        found.add(whole.range(), text, groups)?;
     }
-    Ok(Value::List(found.into()))
+    Ok(Value::List(found.out.into()))
 }
 pub fn decode(j: Json) -> Result<Value> {
     Ok(match j {
