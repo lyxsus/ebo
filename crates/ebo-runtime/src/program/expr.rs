@@ -307,9 +307,12 @@ impl Engine<'_> {
             )
         };
         if op.kind() == Kind::Compare && matches!(op.text(), "==" | "!=") {
-            if matches!(left, Value::Function(..) | Value::Partial(_))
-                && matches!(right, Value::Function(..) | Value::Partial(_))
-            {
+            let declared = |v: &Value| match v {
+                Value::Function(..) | Value::Partial(_) => true,
+                Value::Compiled(f) => f.binding().is_some(),
+                _ => false,
+            };
+            if declared(&left) && declared(&right) {
                 return self.finite_equality(env, node, &left, &right, op.text() == "==");
             }
             let equal = match (&left, &right) {

@@ -60,6 +60,14 @@ impl Engine<'_> {
                 0,
             ),
             Value::Partial(p) => (p.frame.clone(), p.binding, p.group),
+            Value::Compiled(f) if let Some(id) = f.binding() => (
+                Env {
+                    instance: self.program.binding(id).owner,
+                    ..Env::default()
+                },
+                id,
+                0,
+            ),
             _ => unreachable!(),
         };
         let binding = self.program.binding(id);

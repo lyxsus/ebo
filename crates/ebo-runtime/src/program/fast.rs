@@ -58,11 +58,17 @@ enum Code {
     Index(Box<[Code; 2]>, At),
     Not(Box<Code>, At),
     Negative(Box<Code>, At),
+    Positive(Box<Code>, At),
     /// Both operands, with the answer that the left one alone can decide.
     Gate(bool, Box<[Code; 2]>, At),
     Equal(bool, Box<[Code; 2]>, At),
     Order(fn(Ordering) -> bool, Box<[Code; 2]>, At),
     Arithmetic(fn(i64, i64) -> Option<i64>, Box<[Code; 2]>, At),
+    /// Whether the right operand holds whenever the left one does.
+    Implies(Box<[Code; 2]>, At),
+    /// A matrix product. The names are those that the right operand reads,
+    /// because a product with a transposed matrix is one step.
+    Product(Box<[Code; 2]>, Vec<(Rc<str>, Code)>, At),
     /// Nested arithmetic, with those of its innermost operands that are names.
     /// Tensors go through all of its steps at once.
     Nested(Box<Code>, Vec<Code>, At),
@@ -174,11 +180,20 @@ struct Frame {
 pub struct Closure {
     body: Rc<Body>,
     frame: Option<Rc<Frame>>,
+    home: Home,
 }
+
+/// The block whose definitions the code of a run reads, with its instance.
+type Home = Option<(ModuleId, Instance)>;
 
 impl Closure {
     pub fn arity(&self) -> usize {
         self.body.parameters
+    }
+
+    /// The definition that it comes from, unless it is a lambda.
+    pub fn binding(&self) -> Option<BindingId> {
+        self.body.id
     }
 }
 
@@ -532,7 +547,7 @@ impl<'p> Lowering<'p> {
     fn outside(&mut self, node: &Node) -> Option<Code> {
         let inner = self.scopes.iter().rev().find_map(|s| s.module)?;
         let blocks = || node.descendants().any(|n| n.kind() == Kind::Block);
-        if !self.pool.hosted || self.program.module(inner).parent.is_some() && blocks() {
+        if !self.pool.hosted || Some(inner) != self.scopes[0].module && blocks() {
             return None;
         }
         // Such code may skip a definition, which could then run forever.
@@ -581,7 +596,7 @@ impl<'p> Lowering<'p> {
             };
             names.push((base.into(), code));
         }
-        if names.is_empty() && node.kind() == Kind::Reference {
+        if names.is_empty() && node.kind() == Kind::Reference && !self.inner(inner) {
             return Some(Code::Name(OnceCell::new(), self.at(node)));
         }
         Some(Code::Outside(names, self.at(node)))
@@ -673,6 +688,7 @@ impl<'p> Lowering<'p> {
                 match node.first_token()?.kind() {
                     Kind::Bang => Code::Not(value, self.at(node)),
                     Kind::Minus => Code::Negative(value, self.at(node)),
+                    _ if self.pool.hosted => Code::Positive(value, self.at(node)),
                     _ => return None,
                 }
             }
@@ -716,6 +732,18 @@ impl<'p> Lowering<'p> {
         Some(match (op.kind(), op.text()) {
             (Kind::Amp, _) => Code::Gate(false, pair, at),
             (Kind::Pipe, _) => Code::Gate(true, pair, at),
+            (Kind::Implies, _) if self.pool.hosted => Code::Implies(pair, at),
+            (Kind::At, _) if self.pool.hosted => {
+                let right = node.last_child()?;
+                let head = right.first_child();
+                let transposed = right.kind() == Kind::Call
+                    && head.and_then(|h| self.native(&h)).as_deref() == Some("transpose");
+                match transposed.then(|| self.outside(&right)) {
+                    None => Code::Combine(pair, at),
+                    Some(Some(Code::Outside(names, _))) => Code::Product(pair, names, at),
+                    Some(_) => return None,
+                }
+            }
             (Kind::Plus, _) => Code::Arithmetic(i64::checked_add, pair, at),
             (Kind::Minus, _) => Code::Arithmetic(i64::checked_sub, pair, at),
             (Kind::Star, _) => Code::Arithmetic(i64::checked_mul, pair, at),
@@ -850,6 +878,11 @@ impl<'p> Lowering<'p> {
         Some(Code::Steps(Box::new(value), body, self.at(clause)))
     }
 
+    /// Whether a module is a block of another.
+    fn inner(&self, module: ModuleId) -> bool {
+        self.program.module(module).parent.is_some()
+    }
+
     /// What a name means here.
     fn target(&self, node: &Node, path: &str) -> Option<Found> {
         let base = path.split("::").next()?;
@@ -868,6 +901,9 @@ impl<'p> Lowering<'p> {
             }
             let id = self.program.lexical(m, base, node).ok()??;
             let b = self.program.binding(id);
+            if m == self.scopes[0].module? && self.inner(m) {
+                break;
+            }
             if b.owner == m && module.parent.is_some() {
                 return Some(Found::Definition(id));
             }
@@ -878,6 +914,8 @@ impl<'p> Lowering<'p> {
         }
         let owner = self.scopes.first()?.module?;
         match self.program.resolve_name(owner, path, node).ok()? {
+            // Each instance of a block has definitions of its own.
+            Target::Declaration(id) if self.inner(self.program.binding(id).owner) => None,
             Target::Declaration(id) => Some(Found::Module(id)),
             Target::Standard(Standard::Declaration(name)) => Some(Found::Native(name)),
             _ => None,
@@ -1210,6 +1248,7 @@ struct Run<'r, 'p> {
     globals: Vec<Option<Value>>,
     /// Whether `why` wants each arithmetic step, so none may be skipped.
     traced: bool,
+    home: Home,
     /// Why the evaluator failed inside this run.
     problem: Option<Problem>,
     /// The function to name in the problem, called from outside this run.
@@ -1247,6 +1286,7 @@ impl<'r, 'p> Run<'r, 'p> {
             host,
             globals: vec![],
             traced,
+            home: None,
             problem: None,
             blamed: None,
             limit,
@@ -1279,17 +1319,26 @@ impl<'r, 'p> Run<'r, 'p> {
         answer
     }
 
+    /// The instance whose definitions code of a module reads.
+    fn instance(&self, module: ModuleId) -> Instance {
+        match self.home {
+            Some((block, instance)) if block == module => instance,
+            _ => module,
+        }
+    }
+
     /// Let the evaluator work in the scope of a module.
     fn ask(
         &mut self,
         module: ModuleId,
         work: impl FnOnce(&mut Engine<'p>, &mut Env) -> ebo_modules::Result<Value>,
     ) -> Option<Value> {
+        let instance = self.instance(module);
         let host = self.host.as_mut()?;
         let before = (host.depth, host.stack);
         (host.depth, host.stack) = (self.depth, self.stack);
         let mut env = Env {
-            instance: module,
+            instance,
             ..Env::default()
         };
         let answer = work(host, &mut env);
@@ -1327,12 +1376,6 @@ impl<'r, 'p> Run<'r, 'p> {
     }
 
     fn combine(&mut self, a: Value, b: Value, at: &At) -> Option<Value> {
-        // Two functions are equal if they agree on all inputs, which needs
-        // their source.
-        let sourced = |v: &Value| matches!(v, Value::Compiled(f) if f.body.id.is_some());
-        if sourced(&a) || sourced(&b) {
-            return None;
-        }
         self.ask(at.0, |host, env| host.combine(env, &at.1, a, b))
     }
 }
@@ -1571,8 +1614,17 @@ impl Run<'_, '_> {
                         return self.miscounted(&f, args.len(), at);
                     }
                     let frame = self.fill(&f.body, f.frame.as_ref(), args, from)?;
-                    self.check(&f.body, &frame, at)?;
-                    self.proceed(f.body.clone(), frame, at)?
+                    if f.home.is_some() && f.home != self.home {
+                        let home = std::mem::replace(&mut self.home, f.home);
+                        let answer = self.check(&f.body, &frame, at);
+                        let answer =
+                            answer.and_then(|()| self.body(&f.body, frame, Some(at.clone())));
+                        self.home = home;
+                        Step::Done(answer?)
+                    } else {
+                        self.check(&f.body, &frame, at)?;
+                        self.proceed(f.body.clone(), frame, at)?
+                    }
                 }
                 other => {
                     let values = self.values(args, from)?;
@@ -1885,6 +1937,7 @@ impl Run<'_, '_> {
                 let home = outward(frame, *up)?;
                 self.keep(home);
                 Value::Compiled(Rc::new(Closure {
+                    home: self.home,
                     body: self.pool.body(*body),
                     frame: Some(home.clone()),
                 }))
@@ -1904,11 +1957,7 @@ impl Run<'_, '_> {
                 v
             }
             Code::Outside(names, at) => {
-                let mut locals = super::values::Locals::default();
-                for (name, code) in names {
-                    let v = self.value(code, frame)?;
-                    locals.insert(name.clone(), v);
-                }
+                let locals = self.locals(names, frame)?;
                 self.ask(at.0, |host, env| {
                     env.locals = locals;
                     host.direct(env, &at.1)
@@ -1944,14 +1993,17 @@ impl Run<'_, '_> {
                         return Some(state);
                     }
                     Callee::Value(code) => match self.value(code, frame)? {
-                        Value::Compiled(f) if f.body.parameters == 2 => {
+                        Value::Compiled(f)
+                            if f.body.parameters == 2
+                                && (f.home.is_none() || f.home == self.home) =>
+                        {
                             held = f.body.clone();
                             (&held, f.frame.clone())
                         }
-                        Value::Compiled(f) if f.body.id.is_some() => {
+                        Value::Compiled(f) if f.arity() != 2 && f.body.id.is_some() => {
                             return self.miscounted(&f, 2, at);
                         }
-                        Value::Compiled(_) => {
+                        Value::Compiled(f) if f.arity() != 2 => {
                             return self.fail(at, "B002", "iterate needs a binary function");
                         }
                         f => {
@@ -1993,7 +2045,7 @@ impl Run<'_, '_> {
                         let head = at.1.first_child()?;
                         let owner = self.host.as_ref()?;
                         let env = Env {
-                            instance: at.0,
+                            instance: self.instance(at.0),
                             ..Env::default()
                         };
                         let name = owner.native_name(&env, &head);
@@ -2067,8 +2119,11 @@ impl Run<'_, '_> {
                     return Some(v);
                 }
                 let base = self.value(&parts[0], frame)?;
-                if matches!(base, Value::Cells(_)) {
-                    return None;
+                if let Value::Cells(cells) = &base {
+                    return match cells.index(std::slice::from_ref(&key)) {
+                        Ok(v) => Some(v),
+                        Err(e) => self.fail(at, "F001", e),
+                    };
                 }
                 if matches!(
                     base,
@@ -2092,6 +2147,10 @@ impl Run<'_, '_> {
                 Value::Integer(n) if n != i64::MIN && !self.traced => Value::Integer(-n),
                 v => self.unary(Op::Neg, v, at)?,
             },
+            Code::Positive(code, at) => {
+                let v = self.value(code, frame)?;
+                self.unary(Op::Pos, v, at)?
+            }
             Code::Gate(decided, parts, at) => match self.value(&parts[0], frame)? {
                 Value::Bool(b) if b == *decided => Value::Bool(b),
                 a @ Value::Residual(_) => {
@@ -2163,12 +2222,17 @@ impl Run<'_, '_> {
                 let mut out = Vec::with_capacity(items.len());
                 for item in &items {
                     let step = match &target {
-                        Value::Compiled(f) if f.body.parameters == 1 => {
+                        Value::Compiled(f)
+                            if f.body.parameters == 1
+                                && (f.home.is_none() || f.home == self.home) =>
+                        {
                             let inner = self.given(&f.body, f.frame.as_ref(), vec![item.clone()]);
                             self.check(&f.body, &inner, at)?;
                             Step::Jump(f.body.clone(), inner, at.clone())
                         }
-                        Value::Compiled(f) => return self.miscounted(f, 1, at),
+                        Value::Compiled(f) if f.arity() != 1 => {
+                            return self.miscounted(f, 1, at);
+                        }
                         other => self.apply(other.clone(), vec![item.clone()], at)?,
                     };
                     let v = self.finish(step)?;
@@ -2181,6 +2245,40 @@ impl Run<'_, '_> {
             }
             Code::Combine(parts, at) => {
                 let (a, b) = (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?);
+                self.combine(a, b, at)?
+            }
+            Code::Implies(parts, at) => {
+                let law = self.host.as_ref()?.demand == Demand::Law;
+                match self.value(&parts[0], frame)? {
+                    Value::Bool(false) if !law => Value::Bool(true),
+                    a @ Value::Residual(_) => {
+                        let b = self.branch(&parts[1], frame, at.0, &at.1.last_child()?)?;
+                        self.combine(a, b, at)?
+                    }
+                    a => {
+                        let b = self.value(&parts[1], frame)?;
+                        self.combine(a, b, at)?
+                    }
+                }
+            }
+            Code::Product(parts, names, at) => {
+                let a = self.value(&parts[0], frame)?;
+                if self.host.as_ref()?.tape.is_none()
+                    && matches!(&a, Value::Dense(t) if t.shape().len() >= 2 && t.dtype().bits() <= 32)
+                {
+                    let locals = self.locals(names, frame)?;
+                    let right = at.1.last_child()?;
+                    let mut found = None;
+                    self.ask(at.0, |host, env| {
+                        env.locals = locals;
+                        found = host.project_transposed(env, &right, &a)?;
+                        Ok(Value::Null)
+                    })?;
+                    if found.is_some() {
+                        return found;
+                    }
+                }
+                let b = self.value(&parts[1], frame)?;
                 self.combine(a, b, at)?
             }
             Code::Nested(code, names, at) => {
@@ -2243,6 +2341,19 @@ impl Run<'_, '_> {
                 Value::List(out.into())
             }
         })
+    }
+
+    fn locals(
+        &mut self,
+        names: &[(Rc<str>, Code)],
+        frame: &Rc<Frame>,
+    ) -> Option<super::values::Locals> {
+        let mut locals = super::values::Locals::default();
+        for (name, code) in names {
+            let v = self.value(code, frame)?;
+            locals.insert(name.clone(), v);
+        }
+        Some(locals)
     }
 
     /// The operands of nested arithmetic, from left to right.
@@ -2622,13 +2733,12 @@ impl Engine<'_> {
                 | Kind::Tuple
                 | Kind::Unary
         ) || !self.plainly()
-            || env.instance != self.module_of(env.instance)
-            || program.module(env.instance).parent.is_some()
         {
             return None;
         }
         let pool = self.shared_pool();
-        let key = (env.instance, node.clone());
+        let owner = self.module_of(env.instance);
+        let key = (owner, node.clone());
         let fits = |s: &&Snippet| s.names.iter().eq(env.locals.names());
         let known = pool.snippets.borrow().get(&key).map(|all| {
             let found = all.iter().find(fits);
@@ -2638,7 +2748,7 @@ impl Engine<'_> {
             Some(body) => body?,
             None => {
                 let names: Vec<_> = env.locals.names().cloned().collect();
-                let body = snippet(program, &pool, env.instance, node, &names);
+                let body = snippet(program, &pool, owner, node, &names);
                 let mut snippets = pool.snippets.borrow_mut();
                 let all = snippets.entry(key).or_default();
                 all.push(Snippet {
@@ -2655,6 +2765,9 @@ impl Engine<'_> {
         let values = env.locals.values().cloned().collect();
         self.quick_depth += 1;
         let mut run = Run::new(program, &pool, Some(self));
+        if program.module(owner).parent.is_some() {
+            run.home = Some((owner, env.instance));
+        }
         let answer = run.start(&body, values);
         let problem = run.problem.take();
         drop(run);
@@ -2683,6 +2796,7 @@ impl Engine<'_> {
         let at: At = Rc::new((self.module_of(env.instance), node.clone()));
         self.quick_depth += 1;
         let mut run = Run::new(program, &pool, Some(self));
+        run.home = f.home;
         let frame = run.given(&f.body, f.frame.as_ref(), values);
         let answer = run.check(&f.body, &frame, &at);
         let answer = answer.and_then(|()| run.body(&f.body, frame, Some(at)));
