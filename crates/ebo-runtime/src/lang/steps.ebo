@@ -50,15 +50,21 @@ pub toMap(record) = {
 }.
 
 # A whole number of an argument that the host's 64 bits hold.
-LARGEST = parseJson("18446744073709551615").
+pub LARGEST = parseJson("18446744073709551615").
 pub isNatural(text) = if(matchesRegex(text, "^[+]?[0-9]{1,40}$"), natural(text) <= LARGEST, false).
 
 # `parseInt` stops at 63 bits.
 pub natural(text) = parseJson(replaceRegex(text, "^[+]?0*([0-9])", "$1")).
-pub badNumber(text) = fail(
-    if {
-        text == "" => "cannot parse integer from empty string";
-        matchesRegex(text, "^[+]?[0-9]+$") => "number too large to fit in target type";
-        else => "invalid digit found in string"
-    }
-).
+pub numberProblem(text) = if {
+    text == "" => "cannot parse integer from empty string";
+    matchesRegex(text, "^[+]?[0-9]+$") => "number too large to fit in target type";
+    else => "invalid digit found in string"
+}.
+pub badNumber(text) = fail(numberProblem(text)).
+
+# An object from names with JSON texts. The names are in order in the answer.
+pub object(fields) = {
+    order = sortOrder([f::name for f in fields]).
+    member(i) = join([toJson(fields[i]::name), ":", fields[i]::value], "").
+    join(["{", join([member(i) for i in order], ","), "}"], "")
+}.

@@ -123,6 +123,8 @@ struct Writer {
     /// Number, height and bytes of each definition that some code reads.
     definitions: Vec<(BindingId, usize, Part)>,
     seen: HashMap<*const Definition, usize>,
+    /// Functions that code uses as values.
+    values: Vec<BindingId>,
 }
 
 /// The code of all functions of a program and of its root module's by name.
@@ -142,6 +144,9 @@ pub(super) fn save(program: &Program) -> Option<Vec<u8>> {
     let (mut bodies, mut globals) = (vec![], vec![]);
     // Lowering one function finds others.
     loop {
+        for id in std::mem::take(&mut writer.values) {
+            pool.routine(program, id);
+        }
         let next = pool.bodies.borrow().get(bodies.len()).cloned();
         if let Some(body) = next {
             bodies.push(writer.body(program, &pool, &body)?);
@@ -296,6 +301,7 @@ impl Writer {
                 out.push(Tag::Function as u8);
                 put(out, *instance);
                 put(out, *id);
+                self.values.push(*id);
             }
             _ => return None,
         }

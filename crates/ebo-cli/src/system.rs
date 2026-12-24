@@ -1,7 +1,11 @@
 //! What the operating system does for the commands written in Ebo. Each
 //! primitive does one thing and decides nothing.
+pub mod graphs;
+mod journal;
 mod session;
+mod tables;
 mod team;
+mod web;
 
 use crate::app::{Result, decode, encode, link};
 use ebo_modules::{Program, Source};
@@ -10,6 +14,7 @@ use ebo_runtime::{
     program::{
         Value, offline_call,
         session::{Checkpoint, Reply},
+        vm::Prepared,
     },
 };
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
@@ -20,14 +25,17 @@ use std::{
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::Path,
     process::{Child, Command, Stdio},
+    rc::Rc,
     sync::{
         Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tables::Tables;
 use team::{Team, spread};
 use tiny_http::{Header, Request, Response, Server};
+use web::Web;
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -36,7 +44,7 @@ fn err(e: impl std::fmt::Display) -> String {
 #[derive(Default)]
 struct System {
     /// The programs that `call` runs functions of.
-    programs: HashMap<String, Program>,
+    programs: HashMap<String, Rc<Program>>,
     log: Option<Database>,
     /// Files that are read line by line, and one that is written so.
     lines: HashMap<String, BufReader<File>>,
@@ -52,6 +60,10 @@ struct System {
     project: Option<(Arc<Inputs>, Option<Program>)>,
     checkpoint: Option<Checkpoint>,
     lanes: Lanes,
+    tables: Option<Tables>,
+    web: Option<Web>,
+    /// A program that runs as machine code where it can.
+    machine: Option<Prepared<'static>>,
 }
 
 impl System {
@@ -59,6 +71,13 @@ impl System {
         let project = self.project.as_ref();
         let (inputs, program) = project.ok_or("no project is linked")?;
         Ok((inputs, program.as_ref().ok_or("the program was not kept")?))
+    }
+
+    fn call(&self, value: &Value) -> Result<Value> {
+        let program = self.programs.get(word(field(value, "slot")?)?);
+        let program = program.ok_or("no program is linked")?;
+        let name = word(field(value, "function")?)?;
+        offline_call(program, name, arguments(value)?).map_err(err)
     }
 
     fn checkpoint(&self) -> Result<&Checkpoint> {
@@ -106,6 +125,17 @@ fn items(value: &Value) -> Result<&[Value]> {
         Value::List(items) => Ok(items),
         _ => Err("expected a list".into()),
     }
+}
+
+/// The arguments of a call. Datasets go as they are, and the rest as JSON.
+fn arguments(value: &Value) -> Result<Vec<Value>> {
+    let arguments = items(field(value, "arguments")?)?.iter();
+    arguments
+        .map(|v| match v {
+            Value::Graph(_) => Ok(v.clone()),
+            v => decode(encode(v.clone())?),
+        })
+        .collect()
 }
 
 /// Create a file that is complete from the start, or fail if it exists.
@@ -422,7 +452,7 @@ impl Host for System {
                 let program = link(word(field(&value, "file")?)?)?;
                 let digests = list(program.modules().iter().map(|m| text(m.digest.clone())));
                 self.programs
-                    .insert(word(field(&value, "slot")?)?.into(), program);
+                    .insert(word(field(&value, "slot")?)?.into(), program.into());
                 return Ok(digests);
             }
             // Link a program that may not import another one.
@@ -433,21 +463,80 @@ impl Host for System {
                 let program = Program::link(source, |_, _| Err(refusal.to_owned())).map_err(err)?;
                 let digests = list(program.modules().iter().map(|m| text(m.digest.clone())));
                 self.programs
-                    .insert(word(field(&value, "slot")?)?.into(), program);
+                    .insert(word(field(&value, "slot")?)?.into(), program.into());
                 return Ok(digests);
             }
             "call" => {
-                let slot = word(field(&value, "slot")?)?;
-                let program = self.programs.get(slot).ok_or("no program is linked")?;
-                let arguments = items(field(&value, "arguments")?)?
-                    .iter()
-                    .map(|v| decode(encode(v.clone())?))
-                    .collect::<Result<_>>()?;
-                let answer = offline_call(program, word(field(&value, "function")?)?, arguments)
-                    .map_err(err)?;
+                let answer = self.call(&value)?;
                 // Only what JSON can hold leaves the program.
                 encode(answer.clone())?;
                 return Ok(answer);
+            }
+            // The answer may have datasets, which only pass through.
+            "callRaw" => return self.call(&value),
+            "encode" => return Ok(text(encode(value)?.to_string())),
+            "portable" => return decode(encode(value)?),
+            // The fields of a record, with the word for each Boolean.
+            "fieldsOf" => {
+                let Value::Record(fields) = value else {
+                    return Ok(Value::Null);
+                };
+                return Ok(list(fields.into_iter().map(|(name, value)| {
+                    let said = match value {
+                        Value::Bool(b) => b.to_string(),
+                        _ => String::new(),
+                    };
+                    record([("name", text(name)), ("text", text(said)), ("value", value)])
+                })));
+            }
+            "openMachine" => {
+                let program = self.programs.get(word(&value)?).cloned();
+                // It stays until the process ends, like the machine code.
+                let program = Box::leak(Box::new(program.ok_or("no program is linked")?));
+                let mut machine = Prepared::new(program);
+                machine.enable_jit();
+                self.machine = Some(machine);
+            }
+            "callMachine" => {
+                let machine = self.machine.as_mut().ok_or("no machine code is open")?;
+                let name = word(field(&value, "function")?)?;
+                let (value, blocks) = machine.call(name, arguments(&value)?).map_err(err)?;
+                let blocks = Value::Integer(blocks as i64);
+                return Ok(record([("value", value), ("newBlocks", blocks)]));
+            }
+            "openTables" => {
+                // The file that was open before is closed first.
+                self.tables = None;
+                let create = matches!(field(&value, "create")?, Value::Bool(true));
+                let write = matches!(field(&value, "write")?, Value::Bool(true));
+                let path = word(field(&value, "path")?)?;
+                self.tables = Some(Tables::open(path, create, write)?);
+            }
+            "commitTables" => self.tables.take().ok_or("no tables are open")?.commit()?,
+            "closeTables" => self.tables = None,
+            "lastRow" | "rowAt" | "addRow" | "textAt" | "setText" | "markOf" | "setMarks"
+            | "keysWith" | "addKeys" | "dropKeys" | "replaceKeys" => {
+                let tables = self.tables.as_ref().ok_or("no tables are open")?;
+                return tables.perform(primitive, &value);
+            }
+            "dataset" | "datasetOf" | "datasetText" | "countRdf" | "quads" | "editText"
+            | "durableData" => return graphs::perform(primitive, &value),
+            "journalHead" | "journalStart" | "journalEdit" | "journalData" | "journalWatch" => {
+                return journal::perform(primitive, &value);
+            }
+            "openWeb" => {
+                let port = u16::try_from(size(field(&value, "port")?)?).map_err(err)?;
+                let web = Web::open(port, size(field(&value, "most")?)?)?;
+                let address = text(web.address.as_str());
+                self.web = Some(web);
+                return Ok(address);
+            }
+            "nextEvent" => return self.web.as_mut().ok_or("nothing listens")?.next(),
+            "readBody" => self.web.as_ref().ok_or("nothing listens")?.read(&value)?,
+            "reply" => self.web.as_mut().ok_or("nothing listens")?.reply(&value)?,
+            "realPath" => {
+                let path = fs::canonicalize(word(&value)?).map_err(err)?;
+                return Ok(text(path.to_str().ok_or("a path is not UTF-8")?));
             }
             "line" => {
                 let limit = (!matches!(value, Value::Null)).then(|| size(&value));
@@ -512,7 +601,7 @@ impl Host for System {
                     "open" => {
                         let restore = matches!(field(order, "restore")?, Value::Bool(true));
                         let state = self.checkpoint.take().filter(|_| restore);
-                        Order::Open(word(field(order, "session")?)?.into(), state)
+                        Order::Open(word(field(order, "session")?)?.into(), state.map(Box::new))
                     }
                     "reply" => {
                         let value = word(field(order, "value")?)?;
@@ -573,13 +662,6 @@ impl Host for System {
             }
             "http" => return http(&value),
             "select" => return select(&value),
-            "countRdf" => {
-                let data = crate::db::parse(word(&value)?).map_err(err)?;
-                return Ok(record([
-                    ("graphs", Value::Integer(data.graphs().len() as i64)),
-                    ("quads", Value::Integer(data.triple_count() as i64)),
-                ]));
-            }
             "openLines" => {
                 let file = File::open(word(field(&value, "path")?)?).map_err(err)?;
                 let slot = word(field(&value, "slot")?)?.to_owned();
@@ -739,4 +821,8 @@ pub fn session(op: &str, args: &[String]) -> Result<bool> {
     let arguments = vec![text(op), texts(args), Value::Bool(false)];
     Tool::named("session").run("start", arguments, &mut System::default())?;
     Ok(true)
+}
+
+pub fn db(args: &[String]) -> Result<bool> {
+    command("db", "start", args, &[])
 }

@@ -18,7 +18,7 @@ pub fn spread(file: &str, workers: usize, jobs: Vec<String>) -> Result<Value> {
     let next = AtomicUsize::new(0);
     let work = || -> Result<Vec<(usize, String)>> {
         let mut system = System {
-            programs: HashMap::from([(String::new(), link(file)?)]),
+            programs: HashMap::from([(String::new(), link(file)?.into())]),
             ..System::default()
         };
         let tool = Tool::named("actors");

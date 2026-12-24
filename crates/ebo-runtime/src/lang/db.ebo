@@ -1,0 +1,321 @@
+# `ebo db`: a dataset with its history, in a file or as a journal in a folder.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ fileName } = std::path.
+{
+    fail, try, ask, finish, finished, usage, follow, badNumber, isNatural, natural
+} = src::steps.
+{ then, head, snapshot, commit, apply, find, axisAt } = src::revisions.
+team = src::functions.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+pub prepare(shared) = team::prepare(shared).
+pub work(c, text) = team::work(c, text).
+
+after(list, n) = [list[i] for i in std::nn::arange(n, max(count(list), n), 1)].
+
+pub start(a) = {
+    n = count(a).
+    journal = if(n == 5, a[0] == "commit" & a[1] == "--journal", false).
+    if {
+        journal & a[3] != "0" => fail(
+            "a journal takes whole data only at base 0. Use ebo db patch to edit it"
+        );
+        journal => document(a[4], a[2], create);
+        n < 2 => usage();
+        else => try("targetKind", a[1], a, kind, file)
+    }
+}.
+
+kind(a, kind) = if(
+    kind == "directory",
+    folder(a[0], a[1], after(a, 2)),
+    file(a, "")
+).
+
+write(content) = ask("write", content, null(), finished).
+
+print(content) = write(concat(content, "\n")).
+
+# ---- One file ----
+
+file(a, message) = {
+    op = a[0].
+    rest = after(a, 1).
+    n = count(rest).
+    calls = [
+        "read",
+        "write",
+        "slice",
+        "decide",
+        "follow",
+        "replay",
+        "session",
+        "serve",
+        "watch"
+    ].
+    if {
+        op == "session" & n == 3 => team::session(rest);
+        op == "follow" & n == 7 => team::follow(rest);
+        op in ["slice", "decide"] & n == 7 => team::within(rest, op == "decide");
+        op == "serve" & n == 4 => team::serve(rest);
+        op == "replay" & n == 5 => team::replay(rest);
+        op == "watch" & n == 6 => team::watch(rest);
+        op in ["read", "write"] & n == 5 => team::once(rest, op == "write");
+        op in calls & n == 5 => fail("expected read or write");
+        op == "patch" & n == 4 => based(rest[1], a, patchBase);
+        op == "restore" & n == 3 => based(rest[1], a, restoreBase);
+        op == "commit" & n == 3 => based(rest[1], a, commitBase);
+        op == "find" & n == 3 => find(then(null(), rows), rest[0], rest[1], rest[2]);
+        op == "find" & n == 4 => snapshot(then(a, findIn), rest[0], rest[3]);
+        op == "show" & (n == 1 | n == 2) =>
+            snapshot(then(null(), show), rest[0], if(n == 1, "head", rest[1]));
+        op == "head" & n == 1 => snapshot(then(null(), describe), rest[0], "head");
+        else => usage()
+    }
+}.
+
+based(base, a, next) = if(isNatural(base), next(a, natural(base)), badNumber(base)).
+
+# The data of a file, or nothing for `-`.
+data(path, s, next) = if(path == "-", next(s, ""), ask("durableData", path, s, next)).
+
+receipt(s, answer) = print(toJson(answer)).
+
+commitBase(a, base) = data(a[3], (a: a, base: base), commitData).
+
+commitData(s, source) = commit(then(null(), receipt), s::a[1], s::base, source).
+
+restoreBase(a, base) = snapshot(then((a: a, base: base), restored), a[1], a[3]).
+
+restored(s, found) = commitData(s, found::source).
+
+patchBase(a, base) = data(a[3], (a: a, base: base), patchDelete).
+
+patchDelete(s, delete) = data(s::a[4], (a: s::a, base: s::base, delete: delete), patchInsert).
+
+patchInsert(s, insert) = apply(
+    then(null(), receipt),
+    s::a[1],
+    s::base,
+    s::delete,
+    insert,
+    null()
+).
+
+show(s, found) = write(found::source).
+
+describe(s, found) = ask("countRdf", found::source, found::revision, described).
+
+described(revision, counts) = print(
+    toJson((revision: revision, triples: counts::quads, namedGraphs: counts::named))
+).
+
+rows(s, found) = if(
+    count(found) == 0,
+    finish(null()),
+    print(join([toJson(r) for r in found], "\n"))
+).
+
+findIn(a, found) = ask("quads", found::source, (axis: a[2], term: a[3]), findRows).
+
+findRows(s, quads) = if(
+    isNull(axisAt(s::axis)),
+    fail("expected s p o or g"),
+    rows(null(), [r for r in quads::rows if r[axisAt(s::axis)] == s::term])
+).
+
+# ---- A journal ----
+
+folder(op, path, rest) = {
+    n = count(rest).
+    if {
+        op == "head" & n == 0 => ask("journalHead", (folder: path), null(), receipt);
+        op == "show" & n < 2 => ask(
+            "journalData",
+            (folder: path, id: if(n == 0, "head", rest[0])),
+            null(),
+            journalText
+        );
+        op == "find" & (n == 2 | n == 3) => ask(
+            "journalData",
+            (folder: path, id: if(n == 2, "head", rest[2])),
+            (axis: rest[0], term: rest[1]),
+            journalFind
+        );
+        op == "patch" & n >= 3 => edit(rest[1], (folder: path, rest: rest), editRemove);
+        op == "watch" & n >= 2 => watch(
+            after(rest, 2),
+            (
+                folder: path,
+                program: rest[0],
+                binding: rest[1],
+                infer: "",
+                graphs: [],
+                complete: [],
+                by: [],
+                shapes: null(),
+                verify: false
+            )
+        );
+        op in ["head", "show", "find", "patch", "watch"] => usage();
+        else => fail(
+            join(
+                [
+                    path,
+                    " is a journal, and db ",
+                    op,
+                    " needs a database file. Journals support head, show, find, patch and watch"
+                ],
+                ""
+            )
+        )
+    }
+}.
+
+journalText(s, data) = ask("datasetText", data, null(), textFound).
+
+textFound(s, source) = write(source).
+
+journalFind(s, data) = ask("quads", data, s, findRows).
+
+# A file with its name.
+document(path, s, next) = try(
+    "read",
+    path,
+    (path: path, s: s, next: next),
+    documentRead,
+    documentLost
+).
+
+documentLost(d, message) = fail(join([d::path, ": ", message], "")).
+
+documentRead(d, content) = {
+    next = d::next.
+    next(d::s, (label: fileName(d::path), text: content))
+}.
+
+create(path, data) = ask("journalStart", (folder: path, data: data), null(), receipt).
+
+edit(path, s, next) = if(path == "-", next(s, null()), document(path, s, next)).
+
+editRemove(s, remove) = edit(
+    s::rest[2],
+    (
+        folder: s::folder,
+        base: s::rest[0],
+        rest: after(s::rest, 3),
+        remove: remove
+    ),
+    editAdd
+).
+
+editAdd(s, add) = editOptions(s, add, s::rest, [], []).
+
+editOptions(s, add, rest, graphs, names) = if {
+    count(rest) == 0 => ask(
+        "journalEdit",
+        (
+            folder: s::folder,
+            base: s::base,
+            remove: s::remove,
+            add: add,
+            within: if(count(graphs) == 0, null(), graphs[0]),
+            name: if(count(names) == 0, "edit", names[0])
+        ),
+        null(),
+        receipt
+    );
+    count(rest) == 1 => usage();
+    rest[0] == "--graph" & count(graphs) == 0 =>
+        editOptions(s, add, after(rest, 2), [rest[1]], names);
+    rest[0] == "--name" & count(names) == 0 =>
+        editOptions(s, add, after(rest, 2), graphs, [rest[1]]);
+    else => usage()
+}.
+
+# The options of `watch`, with a list for those that may come often.
+watch(rest, o) = {
+    flag = if(count(rest) > 0, rest[0], "").
+    value = if(count(rest) > 1, rest[1], "").
+    set(name, value, used) = watch(after(rest, used), with(o, name, value)).
+    checked(name, value) = ask(
+        "checkIri",
+        rest[1],
+        (rest: after(rest, 2), o: with(o, name, value)),
+        watchChecked
+    ).
+    if {
+        count(rest) == 0 => ask(
+            "journalWatch",
+            (
+                folder: o::folder,
+                program: o::program,
+                binding: o::binding,
+                infer: o::infer,
+                within: if(count(o::graphs) == 0, null(), o::graphs[0]),
+                complete: o::complete,
+                by: o::by,
+                shapes: o::shapes,
+                verify: o::verify
+            ),
+            null(),
+            watched
+        );
+        flag == "--verify" & !o::verify => set("verify", true, 1);
+        count(rest) == 1 => usage();
+        flag == "--graph" & count(o::graphs) == 0 => checked("graphs", [value]);
+        flag == "--complete" => checked("complete", concat(o::complete, [value]));
+        flag == "--infer" & o::infer == "" & value == "rdfsClosure" => set("infer", "rdfs", 2);
+        flag == "--infer" & o::infer == "" & value in ["none", "subclass", "rdfs", "owlRL"] =>
+            set("infer", value, 2);
+        flag == "--by" => set(
+            "by",
+            concat(o::by, [concat("?", replaceRegex(value, "^[?]+", ""))]),
+            2
+        );
+        flag == "--shapes" & isNull(o::shapes) =>
+            document(value, (rest: after(rest, 2), o: o), watchShapes);
+        else => usage()
+    }
+}.
+
+with(o, name, value) = {
+    pick(other, old) = if(name == other, value, old).
+    (
+        folder: o::folder,
+        program: o::program,
+        binding: o::binding,
+        infer: pick("infer", o::infer),
+        graphs: pick("graphs", o::graphs),
+        complete: pick("complete", o::complete),
+        by: pick("by", o::by),
+        shapes: pick("shapes", o::shapes),
+        verify: pick("verify", o::verify)
+    )
+}.
+
+watchChecked(w, nothing) = watch(w::rest, w::o).
+
+watchShapes(w, data) = watch(w::rest, with(w::o, "shapes", data)).
+
+watched(s, answer) = ask(
+    "write",
+    concat(answer::report, "\n"),
+    answer::unresolved,
+    watchPrinted
+).
+
+watchPrinted(unresolved, nothing) = if(
+    unresolved,
+    ask(
+        "warn",
+        "[J001] unresolved watch results. Check completeness and signature obligations.",
+        null(),
+        unfinished
+    ),
+    finish(null())
+).
+
+unfinished(s, nothing) = finish(false).

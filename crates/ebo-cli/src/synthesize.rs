@@ -294,7 +294,7 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                 .unwrap();
             }
         }
-        crate::db::parse(&rdf).map_err(|e| e.to_string())?;
+        crate::system::graphs::parse(&rdf)?;
         print!("{rdf}");
         return Ok(true);
     }

@@ -1,0 +1,945 @@
+# Functions of a program over the revisions of a dataset: called once, for each
+# revision, or for each request to a server. A function that writes only
+# proposes an edit, which is checked and applied here.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ fail, try, ask, finish, finished, usage, isNatural, natural, numberProblem } = src::steps.
+{ badNumber, has, isObject, isText, part, same, fromMap, object } = src::steps.
+{
+    then, act, deliver, refuse, head, snapshot, dataset, apply, decline, slice, inside
+} = src::revisions.
+
+passOn(s, message) = {
+    fault = s::k::fault.
+    fault(s::k::s, message)
+}.
+
+# ---- One call ----
+
+# Call `e::name` with the data and the input. The answer has the names and the
+# JSON texts of its fields.
+evaluate(k, e) = act(
+    "callRaw",
+    (slot: "", function: e::name, arguments: [e::data, e::input]),
+    (k: k, e: e),
+    evaluated
+).
+
+evaluated(s, result) = if(
+    s::e::write,
+    act("fieldsOf", result, s, decision),
+    act("encode", result, s, seen)
+).
+
+seen(s, value) = deliver(
+    s::k,
+    [
+        (name: "revision", value: toJson(s::e::revision)),
+        (name: "value", value: value)
+    ]
+).
+
+# What a function that writes may give: a value, and an edit if it commits.
+decision(s, given) = if {
+    isNull(given) => refuse(s::k, "expected a transaction decision");
+    !("value" in [g::name for g in given]) => refuse(s::k, "missing decision value");
+    else => act(
+        "encode",
+        [g::value for g in given if g::name == "value"][0],
+        (k: s::k, e: s::e, given: given),
+        valued
+    )
+}.
+
+valued(s, value) = {
+    e = s::e.
+    names = [g::name for g in s::given].
+    commit = [g::value for g in s::given if g::name == "commit"].
+    agreed(word) = count([g for g in s::given if g::name == "commit" & g::text == word]) > 0.
+    wrong = "expected commit, value and both delta graphs on approval".
+    text = if(
+        isNull(e::request),
+        "null",
+        toJson(toJson([e::revision, e::name, e::input]))
+    ).
+    next = (k: s::k, e: e, given: s::given, value: value, identity: text).
+    if {
+        agreed("false") & count(names) == 2 => declined(next);
+        agreed("true") & count(names) == 4 => delta(next, "delete", removal);
+        else => refuse(s::k, wrong)
+    }
+}.
+
+NODELTA = "expected a graph in the transaction delta".
+
+delta(s, name, next) = {
+    found = [g::value for g in s::given if g::name == name].
+    if(
+        count(found) == 0,
+        refuse(s::k, NODELTA),
+        try("datasetText", found[0], s, next, noDelta)
+    )
+}.
+
+noDelta(s, message) = refuse(s::k, NODELTA).
+
+answerOf(revision, value) = [
+    (name: "committed", value: "false"),
+    (name: "revision", value: toJson(revision)),
+    (name: "value", value: value)
+].
+
+# A refusal must not describe a revision that has been replaced since.
+declined(s) = {
+    e = s::e.
+    receipt = object(
+        [
+            (name: "approved", value: "false"),
+            (name: "revision", value: toJson(e::revision))
+        ]
+    ).
+    fields = answerOf(e::revision, s::value).
+    if(
+        isNull(e::request),
+        head((s: s, done: unchanged, fault: passOn), e::file),
+        decline(
+            (s: s, done: replied, fault: passOn),
+            e::file,
+            e::revision,
+            (
+                id: e::request,
+                body: join(["[", s::identity, ",false,", s::value, "]"], "")
+            ),
+            parseJson(object(concat(fields, [(name: "receipt", value: receipt)])))
+        )
+    )
+}.
+
+unchanged(s, last) = if(
+    last == s::e::revision,
+    deliver(s::k, answerOf(last, s::value)),
+    refuse(s::k, "stale revision")
+).
+
+replied(s, answer) = deliver(
+    s::k,
+    [(name: f::key, value: toJson(f::value)) for f in entries(answer)]
+).
+
+removal(s, delete) = delta(
+    (
+        k: s::k,
+        e: s::e,
+        given: s::given,
+        value: s::value,
+        identity: s::identity,
+        delete: delete
+    ),
+    "insert",
+    addition
+).
+
+addition(s, insert) = {
+    c = (
+        k: s::k,
+        e: s::e,
+        value: s::value,
+        identity: s::identity,
+        delete: s::delete,
+        insert: insert
+    ).
+    limits = s::e::slice.
+    if(
+        isNull(limits),
+        change(c, null()),
+        inside(
+            (s: c, done: deleteInside, fault: passOn),
+            s::delete,
+            limits::axis,
+            limits::term
+        )
+    )
+}.
+
+deleteInside(c, nothing) = inside(
+    (s: c, done: change, fault: passOn),
+    c::insert,
+    c::e::slice::axis,
+    c::e::slice::term
+).
+
+change(c, nothing) = {
+    e = c::e.
+    body = join(
+        [
+            "[",
+            c::identity,
+            ",",
+            toJson(c::delete),
+            ",",
+            toJson(c::insert),
+            ",",
+            c::value,
+            "]"
+        ],
+        ""
+    ).
+    apply(
+        (s: c, done: changed, fault: passOn),
+        e::file,
+        e::revision,
+        c::delete,
+        c::insert,
+        if(isNull(e::request), null(), (id: e::request, body: body))
+    )
+}.
+
+changed(c, receipt) = deliver(
+    c::k,
+    [
+        (name: "committed", value: "true"),
+        (name: "receipt", value: toJson(receipt)),
+        (name: "revision", value: toJson(receipt::revision)),
+        (name: "value", value: c::value)
+    ]
+).
+
+# The same for a revision with a name.
+invoke(k, e) = dataset((s: (k: k, e: e), done: withData, fault: passOn), e::file, e::base).
+
+withData(s, found) = {
+    e = s::e.
+    evaluate(
+        s::k,
+        (
+            file: e::file,
+            name: e::name,
+            input: e::input,
+            write: e::write,
+            request: e::request,
+            slice: null(),
+            data: found::data,
+            revision: found::revision
+        )
+    )
+}.
+
+link(path, s, next) = ask("link", (file: path, slot: ""), s, next).
+
+# `read` and `write` with FILE REVISION PROGRAM FUNCTION INPUT.
+pub once(a, write) = link(a[2], (a: a, write: write), onceLinked).
+
+onceLinked(s, digests) = ask("parse", s::a[4], s, onceParsed).
+
+onceParsed(s, input) = invoke(
+    then(null(), shown),
+    (
+        file: s::a[0],
+        base: s::a[1],
+        name: s::a[3],
+        input: input,
+        write: s::write,
+        request: null()
+    )
+).
+
+shown(s, fields) = ask("print", object(fields), null(), finished).
+
+# `slice` and `decide` with FILE REVISION AXIS TERM PROGRAM FUNCTION INPUT.
+pub within(a, write) = slice(then((a: a, write: write), selected), a[0], a[1], a[2], a[3]).
+
+selected(s, found) = link(s::a[4], (a: s::a, write: s::write, found: found), selectedLinked).
+
+selectedLinked(s, digests) = ask("parse", s::a[6], s, selectedParsed).
+
+selectedParsed(s, input) = evaluate(
+    then(s::found::matched, matched),
+    (
+        file: s::a[0],
+        name: s::a[5],
+        input: input,
+        write: s::write,
+        request: null(),
+        slice: (axis: s::a[2], term: s::a[3]),
+        data: s::found::data,
+        revision: s::found::revision
+    )
+).
+
+matched(n, fields) = shown(null(), concat(fields, [(name: "matched", value: toJson(n))])).
+
+# ---- Each revision as it comes ----
+
+# `follow` with FILE START COUNT MILLISECONDS PROGRAM FUNCTION STATE.
+pub follow(a) = {
+    bad = [t for t in [a[1], a[2], a[3]] if !isNatural(t)].
+    if {
+        count(bad) > 0 => badNumber(bad[0]);
+        natural(a[2]) > 4294967295 => fail("number too large to fit in target type");
+        natural(a[1]) == 0 | natural(a[2]) == 0 => fail("expected positive start and limit");
+        else => link(
+            a[4],
+            (
+                file: a[0],
+                revision: natural(a[1]),
+                left: natural(a[2]),
+                wait: natural(a[3]),
+                name: a[5],
+                initial: a[6]
+            ),
+            followLinked
+        )
+    }
+}.
+
+followLinked(f, digests) = ask("parse", f::initial, f, followFrom).
+
+followFrom(f, value) = followNext((f: f, value: value, revision: f::revision, left: f::left)).
+
+followNext(s) = if(s::left == 0, finish(null()), ask("clock", null(), s, followTimed)).
+
+followTimed(s, clock) = followLook((s: s, since: clock::elapsed), null()).
+
+followLook(w, nothing) = head((s: w, done: followHead, fault: followBusy), w::s::f::file).
+
+# Another process may have the file open for a moment.
+followBusy(w, message) = if(matchesRegex(message, "already open"), followWait(w), fail(message)).
+
+followHead(w, last) = if(
+    last >= w::s::revision,
+    dataset(then(w::s, followData), w::s::f::file, toJson(w::s::revision)),
+    followWait(w)
+).
+
+followWait(w) = ask("clock", null(), w, followPause).
+
+followPause(w, clock) = if(
+    clock::elapsed - w::since >= w::s::f::wait,
+    finish(null()),
+    ask("sleep", 50, w, followLook)
+).
+
+followData(s, found) = ask(
+    "call",
+    (
+        slot: "",
+        function: s::f::name,
+        arguments: [found::data, s::revision, s::value]
+    ),
+    s,
+    followed
+).
+
+followed(s, step) = if {
+    !isObject(step) => fail("missing state");
+    !has(step, "state") => fail("missing state");
+    else => ask("portable", step::state, (s: s, step: step), followStep)
+}.
+
+followStep(t, value) = {
+    step = t::step.
+    stop = part(step, "stop").
+    if {
+        !has(step, "value") => fail("missing value");
+        has(step, "stop") & jsonKind(stop) != "boolean" => fail("expected Boolean stop");
+        else => {
+            s = t::s.
+            line = toJson(
+                (
+                    next: s::revision + 1,
+                    state: value,
+                    value: step::value,
+                    stop: same(stop, true)
+                )
+            ).
+            ask(
+                "print",
+                line,
+                (
+                    f: s::f,
+                    value: value,
+                    revision: s::revision + 1,
+                    left: if(same(stop, true), 0, s::left - 1)
+                ),
+                followPrinted
+            )
+        }
+    }
+}.
+
+followPrinted(s, nothing) = followNext(s).
+
+# ---- Old revisions ----
+
+interval(s, last) = s::start >= 1 & s::start <= last.
+
+# `replay` with FILE START END PROGRAM FUNCTION: the evaluator and the machine
+# code have to agree on every revision.
+pub replay(a) = if(
+    isNatural(a[1]),
+    link(
+        a[3],
+        (file: a[0], start: natural(a[1]), end: a[2], name: a[4]),
+        replayLinked
+    ),
+    fail("invalid start")
+).
+
+replayLinked(s, digests) = ask("openMachine", "", s, replayReady).
+
+replayReady(s, nothing) = snapshot(then(s, replayEnd), s::file, s::end).
+
+replayEnd(s, found) = if(
+    interval(s, found::revision),
+    replayNext((s: s, at: s::start, last: found::revision), null()),
+    fail("invalid revision interval")
+).
+
+replayNext(r, nothing) = if(
+    r::at > r::last,
+    finish(null()),
+    dataset(then(r, replayData), r::s::file, toJson(r::at))
+).
+
+replayData(r, found) = both(
+    (
+        s: r,
+        name: r::s::name,
+        arguments: [found::data, r::at],
+        check: true,
+        done: replayed,
+        problem: join(["VM disagreement at revision ", toJson(r::at)], "")
+    )
+).
+
+replayed(r, value, blocks) = ask(
+    "print",
+    object(
+        [
+            (name: "revision", value: toJson(r::at)),
+            (name: "value", value: value),
+            (name: "newBlocks", value: toJson(blocks))
+        ]
+    ),
+    (s: r::s, at: r::at + 1, last: r::last),
+    replayNext
+).
+
+# Call a function as machine code, and in the evaluator too if it is checked.
+both(b) = ask("callMachine", (function: b::name, arguments: b::arguments), b, machine).
+
+machine(b, answer) = ask("encode", answer::value, (b: b, blocks: answer::newBlocks), compared).
+
+compared(c, value) = {
+    b = c::b.
+    done = b::done.
+    if(
+        b::check,
+        ask(
+            "callRaw",
+            (slot: "", function: b::name, arguments: b::arguments),
+            (b: b, blocks: c::blocks, value: value),
+            reference
+        ),
+        done(b::s, value, c::blocks)
+    )
+}.
+
+reference(c, answer) = ask("encode", answer, c, agreed).
+
+agreed(c, value) = {
+    done = c::b::done.
+    if(value == c::value, done(c::b::s, value, c::blocks), fail(c::b::problem))
+}.
+
+# `session` with FILE PROGRAM POLICY: a call for each line of the input.
+pub session(a) = if(
+    a[2] in ["checked", "vm"],
+    link(a[1], (file: a[0], check: a[2] == "checked"), sessionLinked),
+    fail("expected checked or vm")
+).
+
+sessionLinked(s, digests) = ask("openMachine", "", s, sessionNext).
+
+sessionNext(s, nothing) = ask("line", 65536, s, sessionLine).
+
+sessionLine(s, line) = if {
+    isNull(line) => finish(null());
+    !line::whole => fail("session request exceeds 64 KiB");
+    else => ask("parse", line::text, s, sessionCall)
+}.
+
+sessionCall(s, call) = {
+    fits = if(
+        jsonKind(call) == "array",
+        if(count(call) == 3, isText(call[0]) & isText(call[1]), false),
+        false
+    ).
+    if(
+        fits,
+        dataset(then((s: s, call: call), sessionData), s::file, call[0]),
+        fail("expected a revision, a function and its input")
+    )
+}.
+
+sessionData(c, found) = both(
+    (
+        s: (s: c::s, revision: found::revision),
+        name: c::call[1],
+        arguments: [found::data, c::call[2]],
+        check: c::s::check,
+        done: sessionAnswer,
+        problem: "VM disagreement"
+    )
+).
+
+sessionAnswer(c, value, blocks) = ask(
+    "print",
+    object(
+        [
+            (name: "revision", value: toJson(c::revision)),
+            (name: "value", value: value),
+            (name: "newBlocks", value: toJson(blocks)),
+            (name: "checked", value: toJson(c::s::check))
+        ]
+    ),
+    c::s,
+    sessionNext
+).
+
+# `watch` with FILE START END PROGRAM FUNCTION WORKERS: a team calls the
+# function for several revisions at once.
+pub watch(a) = {
+    workers = if(isNatural(a[5]), natural(a[5]), 0).
+    if {
+        !isNatural(a[1]) => fail("invalid start");
+        !isNatural(a[5]) => fail("invalid workers");
+        workers < 1 | workers > 16 => fail("expected 1..16 workers");
+        else => snapshot(
+            then(
+                (
+                    file: a[0],
+                    start: natural(a[1]),
+                    program: a[3],
+                    name: a[4],
+                    workers: workers
+                ),
+                watchEnd
+            ),
+            a[0],
+            a[2]
+        )
+    }
+}.
+
+watchEnd(s, found) = if(
+    interval(s, found::revision),
+    ask("read", s::program, (s: s, last: found::revision), watchSource),
+    fail("invalid revision interval")
+).
+
+watchSource(w, source) = {
+    s = w::s.
+    shared = (program: s::program, source: source, file: s::file, name: s::name).
+    ask(
+        "team",
+        (tool: "db", workers: s::workers, shared: toJson(shared)),
+        (
+            fixed: (file: s::file, workers: s::workers, last: w::last),
+            at: s::start,
+            previous: ""
+        ),
+        watchTurn
+    )
+}.
+
+watchTurn(w, nothing) = if(w::at > w::fixed::last, finish(null()), watchRead(w, [])).
+
+watchRead(w, sources) = if(
+    count(sources) == w::fixed::workers | w::at + count(sources) > w::fixed::last,
+    watchHand((w: w, sources: sources, at: 0), null()),
+    snapshot(
+        then((w: w, sources: sources), watchFound),
+        w::fixed::file,
+        toJson(w::at + count(sources))
+    )
+).
+
+watchFound(r, found) = watchRead(r::w, concat(r::sources, [found::source])).
+
+watchHand(h, nothing) = if(
+    h::at == count(h::sources),
+    watchTake((w: h::w, used: h::at, rows: [])),
+    ask(
+        "hand",
+        (
+            worker: h::at,
+            job: toJson((revision: h::w::at + h::at, source: h::sources[h::at]))
+        ),
+        (w: h::w, sources: h::sources, at: h::at + 1),
+        watchHand
+    )
+).
+
+watchTake(c) = if(
+    count(c::rows) < c::used,
+    ask("take", count(c::rows), c, watchTook),
+    watchPrint(c)
+).
+
+watchTook(c, row) = watchTake((w: c::w, used: c::used, rows: concat(c::rows, [row]))).
+
+watchPrint(c) = {
+    before(i) = if(i == 0, c::w::previous, c::rows[i - 1]).
+    line(i) = object(
+        [
+            (name: "revision", value: toJson(c::w::at + i)),
+            (name: "value", value: c::rows[i]),
+            (name: "changed", value: toJson(c::rows[i] != before(i)))
+        ]
+    ).
+    ask(
+        "print",
+        join([line(i) for i in std::nn::arange(0, c::used, 1)], "\n"),
+        (fixed: c::w::fixed, at: c::w::at + c::used, previous: c::rows[c::used - 1]),
+        watchTurn
+    )
+}.
+
+# What one worker does.
+pub prepare(shared) = {
+    c = parseJson(shared).
+    ask(
+        "linkAlone",
+        (
+            file: c::program,
+            source: c::source,
+            slot: "",
+            refusal: "watch requires a standalone module"
+        ),
+        (file: c::file, name: c::name),
+        prepared
+    )
+}.
+
+prepared(c, digests) = finish(c).
+pub work(c, text) = {
+    job = parseJson(text).
+    ask(
+        "dataset",
+        (
+            label: join([c::file, "@", toJson(job::revision)], ""),
+            text: job::source
+        ),
+        (name: c::name, revision: job::revision),
+        worked
+    )
+}.
+
+worked(s, data) = ask(
+    "callRaw",
+    (slot: "", function: s::name, arguments: [data, s::revision]),
+    null(),
+    workDone
+).
+
+workDone(s, value) = ask("encode", value, null(), finished).
+
+# ---- The server ----
+
+# `serve` with FILE PROGRAM PORT TOKEN.
+pub serve(a) = if(
+    if(isNatural(a[2]), natural(a[2]) < 65536, false),
+    link(
+        a[1],
+        (file: a[0], port: natural(a[2]), policy: a[3]),
+        serveLinked
+    ),
+    fail("invalid port")
+).
+
+serveLinked(s, digests) = ask("call", (slot: "", function: "routes", arguments: []), s, serveRoutes).
+
+serveRoutes(s, routes) = if(
+    jsonKind(routes) != "array",
+    fail("expected routes list"),
+    {
+        missing = [
+            join(["missing ", name], "") for r in routes for name in ["method", "path", "handler"] if !isText(part(r, name))
+        ].
+        table = [
+            (route: join([r::method, " ", r::path], ""), handler: r::handler) for r in routes if count(missing) == 0
+        ].
+        wrong = [t for t in table if !matchesRegex(t::route, "^(GET|POST) /")].
+        if {
+            count(missing) > 0 => fail(missing[0]);
+            count(wrong) > 0 | count(uniqueKeys([t::route for t in table])) < count(table) =>
+                fail("invalid or duplicate route");
+            else => ask(
+                "realPath",
+                s::policy,
+                (file: s::file, port: s::port, policy: s::policy, table: table),
+                servePolicy
+            )
+        }
+    }
+).
+
+servePolicy(s, path) = ask(
+    "read",
+    s::policy,
+    (s: s, root: replaceRegex(path, "/[^/]*$", "")),
+    serveToken
+).
+
+VERSION = "^ebo-access-v1\n".
+
+serveToken(p, content) = {
+    token = trim(content).
+    routes = [t::route for t in p::s::table].
+    if(
+        matchesRegex(token, VERSION),
+        try("parse", replaceRegex(token, VERSION, ""), p, serveUsers, badPolicy),
+        principals(p, [(name: "", token: token, routes: routes)], false)
+    )
+}.
+
+badPolicy(p, message) = fail("invalid access policy").
+
+serveUsers(p, users) = {
+    known = ["name", "token", "routes", "database"].
+    texts(value) = if(
+        jsonKind(value) == "array",
+        count([v for v in value if !isText(v)]) == 0,
+        false
+    ).
+    fits(u) = if(
+        isObject(u),
+        isText(part(u, "name")) & isText(part(u, "token")) & texts(part(u, "routes")) & (isNull(part(u, "database")) | isText(part(u, "database"))) & count([e for e in entries(u) if !(e::key in known)]) == 0,
+        false
+    ).
+    valid = if(
+        jsonKind(users) == "array",
+        count([u for u in users if !fits(u)]) == 0,
+        false
+    ).
+    if {
+        !valid => fail("invalid access policy");
+        count(users) == 0 => fail("empty access policy");
+        else => principals(p, users, true)
+    }
+}.
+
+# Check the users one by one, with the database of each.
+principals(p, users, named) = principal(
+    (p: p, users: users, named: named, known: [])
+).
+
+principal(c) = {
+    s = c::p::s.
+    i = count(c::known).
+    if(
+        i == count(c::users),
+        ask("openWeb", (port: s::port, most: 64), c, serveOpen),
+        {
+            name = part(c::users[i], "database").
+            if {
+                isNull(name) => ownFile((c: c, file: s::file));
+                !matchesRegex(name, "^[^/]+$") | name in [".", ".."] =>
+                    fail("expected sibling database");
+                else => ask("realPath", join([c::p::root, "/", name], ""), c, sibling)
+            }
+        }
+    )
+}.
+
+sibling(c, path) = if(
+    replaceRegex(path, "/[^/]*$", "") == c::p::root,
+    ownFile((c: c, file: path)),
+    fail("database outside policy root")
+).
+
+ownFile(o) = head(then(o, admitted), o::file).
+
+admitted(o, last) = {
+    c = o::c.
+    u = c::users[count(c::known)].
+    routes = [t::route for t in c::p::s::table].
+    wrong = c::named & u::name == "" | !matchesRegex(u::token, "^[!-~]{32,}$") | count([r for r in u::routes if !(r in routes)]) > 0 | count([k for k in c::known if k::name == u::name | k::token == u::token]) > 0.
+    if(
+        wrong,
+        fail("invalid principal, credential or route"),
+        principal(
+            (
+                p: c::p,
+                users: c::users,
+                named: c::named,
+                known: concat(
+                    c::known,
+                    [(name: u::name, token: u::token, routes: u::routes, file: o::file)]
+                )
+            )
+        )
+    )
+}.
+
+# `waiting` has what is known of the requests whose bodies are still coming.
+serveOpen(c, address) = ask(
+    "warn",
+    concat("http://", address),
+    (
+        gate: (address: address, table: c::p::s::table, users: c::known),
+        waiting: emptyMap()
+    ),
+    listen
+).
+
+listen(w, nothing) = ask("nextEvent", null(), w, event).
+
+event(w, e) = if(e::kind == "request", arrived(w, e), complete(w, e)).
+
+status(w, id, code) = respond(w, id, code, [(name: "status", value: toJson(code))]).
+
+respond(w, id, code, fields) = {
+    revision = [f::value for f in fields if f::name == "revision"].
+    ask(
+        "reply",
+        (
+            id: id,
+            status: code,
+            headers: concat(
+                [
+                    (name: "Content-Type", value: "application/json"),
+                    (name: "Cache-Control", value: "no-store")
+                ],
+                [(name: "ETag", value: join(["\"", r, "\""], "")) for r in revision]
+            ),
+            body: object(fields)
+        ),
+        w,
+        listen
+    )
+}.
+
+# Check a request before its body is read.
+arrived(w, e) = {
+    gate = w::gate.
+    all(name) = [h::value for h in e::headers if h::name == name].
+    first(name) = if(count(all(name)) == 0, "", all(name)[0]).
+    route = join([e::method, " ", e::url], "").
+    users = [
+        u for u in gate::users if concat("Bearer ", u::token) == first("authorization")
+    ].
+    handlers = [t::handler for t in gate::table if t::route == route].
+    match = first("if-match").
+    expected = replaceRegex(match, "^\"(.*)\"$", "$1").
+    if {
+        first("host") != gate::address => status(w, e::id, 403);
+        count(all("authorization")) != 1 | count(users) == 0 => status(w, e::id, 403);
+        count(handlers) == 0 => status(w, e::id, 404);
+        !(route in users[0]::routes) => status(w, e::id, 403);
+        e::method == "GET" => invoke(
+            (s: (w: w, id: e::id), done: answered, fault: broke),
+            (
+                file: users[0]::file,
+                base: "head",
+                name: handlers[0],
+                input: parseJson("{}"),
+                write: false,
+                request: null()
+            )
+        );
+        else => ask(
+            "size",
+            first("idempotency-key"),
+            (
+                w: w,
+                id: e::id,
+                user: users[0],
+                handler: handlers[0],
+                key: first("idempotency-key"),
+                base: if(match != expected & isNatural(expected), toJson(natural(expected)), ""),
+                json: first("content-type") == "application/json"
+            ),
+            keyed
+        )
+    }
+}.
+
+keyed(r, size) = if {
+    size == 0 | size > 128 => status(r::w, r::id, 400);
+    r::base == "" => status(r::w, r::id, 428);
+    !r::json => status(r::w, r::id, 415);
+    else => ask(
+        "readBody",
+        (id: r::id, limit: 65536),
+        (
+            gate: r::w::gate,
+            waiting: put(
+                r::w::waiting,
+                r::id,
+                (user: r::user, handler: r::handler, key: r::key, base: r::base)
+            )
+        ),
+        listen
+    )
+}.
+
+without(map, key) = {
+    kept = [e for e in entries(map) if e::key != key].
+    keep(map, i) = put(map, kept[i]::key, kept[i]::value).
+    iterate(emptyMap(), count(kept), keep)
+}.
+
+complete(w, e) = {
+    r = get(w::waiting, e::id)::value.
+    s = (
+        w: (gate: w::gate, waiting: without(w::waiting, e::id)),
+        id: e::id,
+        r: r
+    ).
+    if {
+        !e::whole => status(s::w, e::id, 413);
+        isNull(e::text) => status(s::w, e::id, 400);
+        else => try("parse", e::text, s, posted, unreadable)
+    }
+}.
+
+unreadable(s, message) = status(s::w, s::id, 400).
+
+posted(s, input) = {
+    r = s::r.
+    invoke(
+        (s: s, done: answered, fault: rejected),
+        (
+            file: r::user::file,
+            base: r::base,
+            name: r::handler,
+            input: input,
+            write: true,
+            request: if(
+                r::user::name == "",
+                r::key,
+                concat(NUL, toJson([r::user::name, r::key]))
+            )
+        )
+    )
+}.
+
+NUL = parseJson("\"\\u0000\"").
+
+answered(s, fields) = respond(s::w, s::id, 200, fields).
+
+broke(s, message) = status(s::w, s::id, 500).
+
+rejected(s, message) = status(
+    s::w,
+    s::id,
+    if {
+        message in ["stale revision", "unknown revision"] => 412;
+        message == "request identity conflict" => 409;
+        else => 422
+    }
+).

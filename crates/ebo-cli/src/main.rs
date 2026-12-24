@@ -1,6 +1,5 @@
 mod accelerate;
 mod app;
-mod application;
 mod batches;
 mod binary;
 mod branch;
@@ -10,7 +9,6 @@ mod cluster;
 mod commands;
 mod contract;
 mod data;
-mod db;
 mod discover;
 mod effects;
 mod exchange;
@@ -35,7 +33,6 @@ mod run;
 mod save;
 mod skill;
 mod system;
-mod store;
 mod synthesize;
 mod tools;
 mod ui;
@@ -145,7 +142,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
             ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string())
         }
         ("", "lsp") => Err(USAGE.into()),
-        ("db", _) => db::run(subcommand(args)),
+        ("db", _) => system::db(&subcommand(args)),
         ("data exchange", _) => exchange::run(subcommand(args)),
         ("package", "build" | "invoke") => bundle::run(args, op == "build"),
         ("package", "release") => project::release(args),

@@ -72,7 +72,7 @@ pub fn write(state: &Checkpoint) -> Result<String> {
 
 /// What a lane is asked to do with its session.
 pub enum Order {
-    Open(String, Option<Checkpoint>),
+    Open(String, Option<Box<Checkpoint>>),
     Reply(String, Reply),
     Show,
     Save,
@@ -125,7 +125,7 @@ impl Lane {
                 runtime: &runtime,
             };
             while let Ok(Order::Open(session, restore)) = desk.orders.recv() {
-                if desk.session(&inputs, &target, &session, restore).is_err() {
+                if desk.session(&inputs, &target, &session, restore.map(|s| *s)).is_err() {
                     break;
                 }
             }

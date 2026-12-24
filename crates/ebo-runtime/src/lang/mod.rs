@@ -23,6 +23,8 @@ const EDITOR: &str = include_str!("editor.ebo");
 const PRINT: &str = include_str!("print.ebo");
 const PACKAGE: &str = include_str!("package.ebo");
 const GRANTS: &str = include_str!("grants.ebo");
+const REVISIONS: &str = include_str!("revisions.ebo");
+const FUNCTIONS: &str = include_str!("functions.ebo");
 const STEPS: &str = include_str!("steps.ebo");
 
 #[cfg(test)]

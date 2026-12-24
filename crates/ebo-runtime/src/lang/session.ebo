@@ -6,7 +6,7 @@
 ...std::text.
 ...std::json.
 { fail, try, ask, finish, finished, usage, follow, natural, isNatural } = src::steps.
-{ isText, toMap } = src::steps.
+{ isText, toMap, object } = src::steps.
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 LIMIT = 67108864.
@@ -399,26 +399,9 @@ told(o, reply) = {
             (name: "worker", value: toJson(o::lane))
         ]
     ).
-    order = sortOrder([f::name for f in fields]).
     if(
         isNull(reply::failure),
-        answer(
-            b,
-            after,
-            join(
-                [
-                    "{",
-                    join(
-                        [
-                            join([toJson(fields[i]::name), ":", fields[i]::value], "") for i in order
-                        ],
-                        ","
-                    ),
-                    "}"
-                ],
-                ""
-            )
-        ),
+        answer(b, after, object(fields)),
         refuse((b: b, session: d::session), reply::failure)
     )
 }.

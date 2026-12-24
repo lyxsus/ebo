@@ -1,0 +1,549 @@
+# The revisions of a dataset in one file, and an index of its current quads.
+# `ebo.source.1` has the data of a revision, or the edit that made it from the
+# one before. `ebo.quad.1` has each current quad four times, starting with each
+# of its terms. `ebo.prefix.revision.1` says when quads with a term changed last.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ floor } = std::math.
+{ try, ask, failed, isNatural, natural, numberProblem, LARGEST } = src::steps.
+SOURCES = "ebo.source.1".
+QUADS = "ebo.quad.1".
+CHANGED = "ebo.prefix.revision.1".
+REQUESTS = "ebo.requests.1".
+NUL = parseJson("\"\\u0000\"").
+PATCH = concat(NUL, "patch:").
+
+# Every function here starts with `k`, which says how to go on: `done` with the
+# state and the answer, or `fault` with the state and the message of a failure.
+# Both are functions of a module. The file is closed before either.
+pub then(s, done) = (s: s, done: done, fault: failed).
+pub act(does, value, s, next) = try(does, value, s, next, broken).
+
+broken(s, message) = refuse(s::k, message).
+pub refuse(k, message) = ask("closeTables", null(), (k: k, message: message), refused).
+
+refused(s, nothing) = {
+    fault = s::k::fault.
+    fault(s::k::s, s::message)
+}.
+pub deliver(k, value) = {
+    done = k::done.
+    done(k::s, value)
+}.
+
+close(k, value) = act("closeTables", null(), (k: k, value: value), closed).
+
+closed(s, nothing) = deliver(s::k, s::value).
+
+open(k, file, write, s, next) = act(
+    "openTables",
+    (path: file, create: false, write: write),
+    s,
+    next
+).
+
+# ---- Reading ----
+
+pub head(k, file) = open(k, file, false, (k: k), headOpen).
+
+headOpen(s, nothing) = act("lastRow", (table: SOURCES), s, headFound).
+
+headFound(s, last) = if(isNull(last), refuse(s::k, "empty database"), close(s::k, last)).
+
+# The number and the source of a revision.
+pub snapshot(k, file, revision) = open(
+    k,
+    file,
+    false,
+    (k: k, revision: revision),
+    snapshotOpen
+).
+
+snapshotOpen(s, nothing) = if {
+    s::revision == "head" => act("lastRow", (table: SOURCES), s, snapshotLast);
+    !isNatural(s::revision) => refuse(s::k, numberProblem(s::revision));
+    else => rowAt((k: s::k, revision: natural(s::revision)))
+}.
+
+snapshotLast(s, last) = if(
+    isNull(last),
+    refuse(s::k, "empty database"),
+    rowAt((k: s::k, revision: last))
+).
+
+rowAt(s) = back((k: s::k, revision: s::revision, at: s::revision, edits: [])).
+
+back(s) = act("rowAt", (table: SOURCES, key: s::at), s, earlier).
+
+earlier(s, source) = if {
+    isNull(source) => refuse(s::k, "unknown revision");
+    matchesRegex(source, "^\\x00patch:") & s::at == 0 => refuse(s::k, "invalid history");
+    matchesRegex(source, "^\\x00patch:") =>
+        further(s, parseJson(replaceRegex(source, "^\\x00patch:", "")));
+    count(s::edits) == 0 => close(s::k, (revision: s::revision, source: source));
+    else => act(
+        "editText",
+        (
+            text: source,
+            edits: [
+                s::edits[count(s::edits) - 1 - i] for i in std::nn::arange(0, count(s::edits), 1)
+            ]
+        ),
+        s,
+        edited
+    )
+}.
+
+further(s, edit) = back(
+    (
+        k: s::k,
+        revision: s::revision,
+        at: s::at - 1,
+        edits: concat(s::edits, [edit])
+    )
+).
+
+edited(s, source) = close(s::k, (revision: s::revision, source: source)).
+
+# A revision as a dataset.
+pub dataset(k, file, revision) = snapshot(
+    (s: (k: k, file: file), done: loadSnapshot, fault: passOn),
+    file,
+    revision
+).
+
+passOn(s, message) = {
+    fault = s::k::fault.
+    fault(s::k::s, message)
+}.
+
+loadSnapshot(s, found) = act(
+    "dataset",
+    (
+        label: join([s::file, "@", toJson(found::revision)], ""),
+        text: found::source
+    ),
+    (k: s::k, revision: found::revision),
+    loaded
+).
+
+loaded(s, data) = deliver(s::k, (revision: s::revision, data: data)).
+
+# ---- The index ----
+
+AXES = ["s", "p", "o", "g"].
+pub axisAt(axis) = {
+    found = [i for i in [0, 1, 2, 3] if AXES[i] == axis].
+    if(count(found) == 0, null(), found[0])
+}.
+
+keys(rows) = [
+    join(key, NUL) for r in rows for key in [
+        ["s", r[0], r[1], r[2], r[3]],
+        ["p", r[1], r[2], r[3], r[0]],
+        ["o", r[2], r[3], r[0], r[1]],
+        ["g", r[3], r[0], r[1], r[2]]
+    ]
+].
+
+tooLong(quads) = quads::longest + 5 > 65536.
+
+LONG = "indexed quad exceeds 64 KiB".
+
+# Remember that these keys changed. The empty key has the last revision before
+# such notes began without a gap.
+mark(s, changed) = act(
+    "markOf",
+    (table: CHANGED, key: "head"),
+    (s: s, changed: changed),
+    marking
+).
+
+marking(m, last) = {
+    base = m::s::base.
+    same = if(isNull(last), false, last == base).
+    if(
+        same,
+        marked(m, null()),
+        act(
+            "setMarks",
+            (table: CHANGED, keys: [""], mark: base),
+            (k: m::s::k, m: m),
+            restarted
+        )
+    )
+}.
+
+restarted(r, nothing) = marked(r::m, null()).
+
+marked(m, nothing) = {
+    stem(key) = {
+        parts = split(key, NUL).
+        join([parts[0], parts[1], ""], NUL)
+    }.
+    next = m::s::next.
+    act(
+        "setMarks",
+        (
+            table: CHANGED,
+            keys: concat(uniqueKeys([stem(k) for k in m::changed]), ["head"]),
+            mark: m::s::base + 1
+        ),
+        m::s,
+        next
+    )
+}.
+
+# ---- Writing ----
+
+# Replace all data. Revision 0 is before the first one.
+pub commit(k, file, base, source) = if(
+    matchesRegex(source, "^\\x00patch:"),
+    refuse(k, "invalid source"),
+    act(
+        "quads",
+        source,
+        (k: k, file: file, base: base, source: source),
+        commitQuads
+    )
+).
+
+commitQuads(s, quads) = if {
+    tooLong(quads) => refuse(s::k, LONG);
+    s::base >= LARGEST => refuse(s::k, "revision overflow");
+    else => act(
+        "openTables",
+        (path: s::file, create: s::base == 0, write: true),
+        (k: s::k, base: s::base, source: s::source, quads: quads),
+        commitOpen
+    )
+}.
+
+commitOpen(s, nothing) = act("lastRow", (table: SOURCES), s, commitLast).
+
+commitLast(s, last) = if(
+    if(isNull(last), 0, last) != s::base,
+    refuse(s::k, "stale revision"),
+    act(
+        "addRow",
+        (table: SOURCES, key: s::base + 1, text: s::source),
+        s,
+        commitAdded
+    )
+).
+
+commitAdded(s, nothing) = act(
+    "replaceKeys",
+    (table: QUADS, keys: keys(s::quads::rows)),
+    s,
+    commitIndexed
+).
+
+commitIndexed(s, changes) = {
+    receipt = (
+        revision: s::base + 1,
+        added: floor(count(changes::added) / 4),
+        removed: floor(count(changes::removed) / 4),
+        graphs: s::quads::graphs,
+        quads: count(s::quads::rows)
+    ).
+    mark(
+        (k: s::k, base: s::base, next: commitMarked, receipt: receipt),
+        concat(changes::removed, changes::added)
+    )
+}.
+
+commitMarked(s, nothing) = act("commitTables", null(), s, committed).
+
+committed(s, nothing) = deliver(s::k, s::receipt).
+
+# Take away and add quads. A request with an identity happens once: the same
+# one gets the same receipt again.
+pub apply(k, file, base, delete, insert, request) = act(
+    "quads",
+    delete,
+    (
+        k: k,
+        file: file,
+        base: base,
+        delete: delete,
+        insert: insert,
+        request: request
+    ),
+    applyDelete
+).
+
+applyDelete(s, minus) = if {
+    minus::blanks != 0 => refuse(s::k, "cannot delete by external blank label");
+    tooLong(minus) => refuse(s::k, LONG);
+    else => act("quads", s::insert, (k: s::k, s: s, minus: minus), applyInsert)
+}.
+
+applyInsert(t, plus) = {
+    s = t::s.
+    rows = concat(t::minus::rows, plus::rows).
+    twice = if(
+        count(t::minus::rows) == 0 | count(plus::rows) == 0,
+        false,
+        count(uniqueKeys([join(r, NUL) for r in rows])) < count(rows)
+    ).
+    if {
+        tooLong(plus) => refuse(s::k, LONG);
+        twice => refuse(s::k, "overlapping delete and insert");
+        s::base >= LARGEST => refuse(s::k, "revision overflow");
+        else => open(
+            s::k,
+            s::file,
+            true,
+            (
+                k: s::k,
+                base: s::base,
+                edit: concat(PATCH, toJson([s::delete, s::insert])),
+                request: s::request,
+                minus: keys(t::minus::rows),
+                plus: keys(plus::rows)
+            ),
+            applyOpen
+        )
+    }
+}.
+
+applyOpen(s, nothing) = if(
+    isNull(s::request),
+    applyNew(s),
+    act("textAt", (table: REQUESTS, key: s::request::id), s, applyKnown)
+).
+
+applyKnown(s, prior) = if(isNull(prior), applyNew(s), again(s, prior)).
+
+again(s, prior) = {
+    known = parseJson(prior).
+    if(
+        known[0] == s::request::body,
+        close(s::k, known[1]),
+        refuse(s::k, "request identity conflict")
+    )
+}.
+
+applyNew(s) = act("lastRow", (table: SOURCES), s, applyLast).
+
+applyLast(s, last) = if {
+    isNull(last) => refuse(s::k, "empty database");
+    last != s::base => refuse(s::k, "stale revision");
+    else => act("dropKeys", (table: QUADS, keys: s::minus), s, applyDropped)
+}.
+
+applyDropped(s, dropped) = if(
+    dropped < count(s::minus),
+    refuse(s::k, "missing deletion, patch rolled back"),
+    act("addKeys", (table: QUADS, keys: s::plus), s, applyAdded)
+).
+
+applyAdded(s, added) = act(
+    "addRow",
+    (table: SOURCES, key: s::base + 1, text: s::edit),
+    (
+        k: s::k,
+        base: s::base,
+        next: applyMarked,
+        request: s::request,
+        changed: concat(s::minus, s::plus),
+        receipt: (
+            revision: s::base + 1,
+            removed: floor(count(s::minus) / 4),
+            added: floor(added / 4),
+            indexProbes: count(s::plus) + count(s::minus)
+        )
+    ),
+    applyWritten
+).
+
+applyWritten(s, nothing) = mark(s, s::changed).
+
+applyMarked(s, nothing) = if(
+    isNull(s::request),
+    commitMarked(s, null()),
+    remember(s, s::receipt)
+).
+
+remember(s, answer) = act(
+    "setText",
+    (
+        table: REQUESTS,
+        key: s::request::id,
+        text: toJson([s::request::body, answer])
+    ),
+    (k: s::k, receipt: answer),
+    commitMarked
+).
+
+# Remember a request that changes nothing.
+pub decline(k, file, base, request, answer) = open(
+    k,
+    file,
+    true,
+    (k: k, base: base, request: request, answer: answer),
+    declineOpen
+).
+
+declineOpen(s, nothing) = act("textAt", (table: REQUESTS, key: s::request::id), s, declineKnown).
+
+declineKnown(s, prior) = if(
+    isNull(prior),
+    act("lastRow", (table: SOURCES), s, declineLast),
+    again(s, prior)
+).
+
+declineLast(s, last) = if {
+    isNull(last) => refuse(s::k, "empty database");
+    last != s::base => refuse(s::k, "stale revision");
+    else => remember(s, s::answer)
+}.
+
+# ---- Quads with one term ----
+
+# The rows of the last revision, as the index has them.
+pub find(k, file, axis, term) = if(
+    isNull(axisAt(axis)),
+    refuse(k, "expected s p o or g"),
+    open(k, file, false, (k: k, axis: axis, term: term), findOpen)
+).
+
+prefixOf(s) = join([s::axis, s::term, ""], NUL).
+
+findOpen(s, nothing) = act("keysWith", (table: QUADS, prefix: prefixOf(s)), s, findRows).
+
+row(axis, key) = {
+    terms = split(key, NUL).
+    n = count(terms) - 1.
+    first = axisAt(axis).
+    [
+        terms[1 + if(i < first, i + n, i) - first] for i in std::nn::arange(0, n, 1)
+    ]
+}.
+
+findRows(s, found) = close(s::k, [row(s::axis, key) for key in found]).
+
+# All quads with a term, from the index. An older revision will do if none of
+# them changed since.
+pub slice(k, file, base, axis, term) = open(
+    k,
+    file,
+    false,
+    (k: k, file: file, base: base, axis: axis, term: term),
+    sliceOpen
+).
+
+sliceOpen(s, nothing) = act("lastRow", (table: SOURCES), s, sliceLast).
+
+sliceLast(s, last) = if {
+    isNull(last) => refuse(s::k, "empty database");
+    isNull(axisAt(s::axis)) => refuse(s::k, "expected s p o or g");
+    matchesRegex(s::term, "\\x00|^_:") => refuse(s::k, "use a ground index term");
+    else => act(
+        "keysWith",
+        (table: QUADS, prefix: prefixOf(s)),
+        (
+            k: s::k,
+            file: s::file,
+            base: s::base,
+            axis: s::axis,
+            term: s::term,
+            revision: last
+        ),
+        sliceRows
+    )
+}.
+
+sliceRows(s, found) = {
+    rows = [row(s::axis, key) for key in found].
+    label = join([s::file, "@", toJson(s::revision), "/", s::axis, "/", s::term], "").
+    if(
+        count([r for r in rows if count(r) != 4]) > 0,
+        refuse(s::k, "invalid quad index"),
+        act(
+            "datasetOf",
+            (label: label, rows: rows),
+            (k: s::k, q: s, rows: rows),
+            sliceData
+        )
+    )
+}.
+
+sliceData(s, data) = {
+    q = s::q.
+    t = (k: s::k, q: q, rows: s::rows, data: data).
+    old = if(isNatural(q::base), natural(q::base), 0).
+    if(
+        old > 0 & old < q::revision,
+        try("markOf", (table: CHANGED, key: "head"), t, sliceHead, sliceDirty),
+        sliceMarked(t, false)
+    )
+}.
+
+sliceDirty(t, message) = sliceMarked(t, false).
+
+sliceHead(t, last) = if(
+    if(isNull(last), false, last == t::q::revision),
+    act("markOf", (table: CHANGED, key: ""), t, sliceStart),
+    sliceMarked(t, false)
+).
+
+sliceStart(t, start) = if(
+    if(isNull(start), false, start <= natural(t::q::base)),
+    act("markOf", (table: CHANGED, key: prefixOf(t::q)), t, sliceTerm),
+    sliceMarked(t, false)
+).
+
+sliceTerm(t, changed) = sliceMarked(
+    t,
+    if(isNull(changed), true, changed <= natural(t::q::base))
+).
+
+sliceMarked(t, clean) = act("closeTables", null(), (k: t::k, t: t, clean: clean), sliceClosed).
+
+sliceClosed(c, nothing) = {
+    t = c::t.
+    base = t::q::base.
+    answer = (revision: t::q::revision, data: t::data::data, matched: t::data::quads).
+    if {
+        t::data::blanks != 0 => refuse(t::k, "use the full dataset for blank-node scope");
+        c::clean | base == "head" => deliver(t::k, answer);
+        !isNatural(base) => refuse(t::k, numberProblem(base));
+        natural(base) == t::q::revision => deliver(t::k, answer);
+        else => snapshot(
+            (s: (k: t::k, t: t, answer: answer), done: slicePrior, fault: passOn),
+            t::q::file,
+            base
+        )
+    }
+}.
+
+slicePrior(s, prior) = act("quads", prior::source, s, sliceCompared).
+
+sliceCompared(s, prior) = {
+    q = s::t::q.
+    at = axisAt(q::axis).
+    text(rows) = uniqueKeys([join(r, NUL) for r in rows]).
+    if(
+        text([r for r in prior::rows if r[at] == q::term]) == text(s::t::rows),
+        deliver(s::k, s::answer),
+        refuse(s::k, "stale index slice")
+    )
+}.
+
+# Check that an edit has only quads with this term.
+pub inside(k, source, axis, term) = act(
+    "quads",
+    source,
+    (k: k, at: axisAt(axis), term: term),
+    insideRows
+).
+
+insideRows(s, quads) = if(
+    quads::blanks != 0 | count([r for r in quads::rows if r[s::at] != s::term]) > 0,
+    refuse(s::k, "delta outside the selected ground slice"),
+    deliver(s::k, null())
+).
