@@ -472,7 +472,8 @@ impl Engine<'_> {
                     if let Some(a) = b.annotation() {
                         self.enforce(&frame, &a, &mut value, b.name.text())?
                     }
-                    return Ok(value.label(b.name.text()));
+                    let value = value.label(b.name.text());
+                    return self.preserve_contracts(&frame, &b.body().unwrap(), value);
                 }
             }
         }
@@ -543,7 +544,8 @@ impl Engine<'_> {
                                 if let Some(a) = b.annotation() {
                                     self.enforce(&frame, &a, &mut value, b.name.text())?
                                 }
-                                return Ok(value.label(b.name.text()));
+                                let value = value.label(b.name.text());
+                                return self.preserve_contracts(&frame, &b.body().unwrap(), value);
                             }
                         }
                     }

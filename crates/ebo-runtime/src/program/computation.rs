@@ -146,6 +146,18 @@ impl Engine<'_> {
     pub(super) fn branch(&mut self, env: &Env, n: &Node) -> Result<Value> {
         let saved = std::mem::take(&mut self.evidence);
         let result = self.suspend(env, n);
+        self.unresolved(env, n, saved, result)
+    }
+
+    /// The value of a branch under an unknown guard. `saved` is the evidence
+    /// from before it ran.
+    pub(super) fn unresolved(
+        &mut self,
+        env: &Env,
+        n: &Node,
+        saved: super::Evidence,
+        result: Result<Value>,
+    ) -> Result<Value> {
         let evidence = std::mem::replace(&mut self.evidence, saved);
         use exact::Failure;
         let (failure, reason) = match result {

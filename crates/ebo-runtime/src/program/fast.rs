@@ -28,7 +28,7 @@ enum Code {
     /// A parameter or loop variable, `up` frames out.
     Read(usize, usize),
     /// A block definition. Its code runs once, when something first reads it.
-    Demand(usize, usize, Rc<(Code, At)>),
+    Demand(usize, usize, Rc<Definition>),
     /// A module definition, kept between calls.
     Global(usize),
     /// A function as a value, with the frame `up` levels out.
@@ -71,6 +71,12 @@ enum Code {
     Collect(Vec<Clause>, Box<Code>),
     /// A loop that calls a body for each item and joins the lists it gives.
     Steps(Box<Code>, usize, At),
+}
+
+struct Definition {
+    id: BindingId,
+    code: Code,
+    at: At,
 }
 
 enum Clause {
@@ -311,7 +317,7 @@ struct Lowering<'p> {
     frames: Vec<usize>,
     /// Bodies of local functions, which may call themselves.
     local: HashMap<BindingId, usize>,
-    values: HashMap<BindingId, Rc<(Code, At)>>,
+    values: HashMap<BindingId, Rc<Definition>>,
     open: Vec<BindingId>,
 }
 
@@ -704,7 +710,15 @@ impl<'p> Lowering<'p> {
             (Kind::Minus, _) => Code::Arithmetic(i64::checked_sub, pair, at),
             (Kind::Star, _) => Code::Arithmetic(i64::checked_mul, pair, at),
             (Kind::Slash | Kind::Caret | Kind::Range, _) => Code::Combine(pair, at),
-            (Kind::In, _) => Code::Within(pair, at),
+            (Kind::In, _) => {
+                let mut pair = pair;
+                let domain = self.native(&node.last_child()?);
+                if let Some(d) = domain.and_then(|name| crate::exact::Domain::named(&name)) {
+                    let domain = crate::exact::Atom::Domain(d);
+                    pair[1] = Code::Constant(Value::Exact(Box::new(domain)));
+                }
+                Code::Within(pair, at)
+            }
             (Kind::Compare, "==") => Code::Equal(true, pair, at),
             (Kind::Compare, "!=") => Code::Equal(false, pair, at),
             (Kind::Compare, "<") => Code::Order(Ordering::is_lt, pair, at),
@@ -946,7 +960,12 @@ impl<'p> Lowering<'p> {
             }
             code = Code::Typed(Box::new(code), Box::new(check), self.scopes[0].module?);
         }
-        let code = Rc::new((code, self.at(&source)));
+        let at_source = self.at(&source);
+        let code = Rc::new(Definition {
+            id,
+            code,
+            at: at_source,
+        });
         self.values.insert(id, code.clone());
         Some(Code::Demand(up, at, code))
     }
@@ -1179,6 +1198,8 @@ struct Run<'r, 'p> {
     host: Option<&'r mut Engine<'p>>,
     /// Values of module definitions, asked from the evaluator once a run.
     globals: Vec<Option<Value>>,
+    /// Whether `why` wants each arithmetic step, so none may be skipped.
+    traced: bool,
     /// Why the evaluator failed inside this run.
     problem: Option<Problem>,
     /// The function to name in the problem, called from outside this run.
@@ -1209,11 +1230,13 @@ impl<'r, 'p> Run<'r, 'p> {
             Some(h) => (h.loop_limit, h.unmeasured, h.depth, h.stack),
             None => (usize::MAX, stack::TRUSTED, 0, 0),
         };
+        let traced = host.as_ref().is_some_and(|h| h.demand == Demand::Trace);
         Self {
             program,
             pool,
             host,
             globals: vec![],
+            traced,
             problem: None,
             blamed: None,
             limit,
@@ -1429,6 +1452,9 @@ impl Run<'_, '_> {
                     }
                     Some(Step::Done(mut v)) => {
                         self.reuse(frame);
+                        if let Some(id) = body.id {
+                            v = self.named(v, id);
+                        }
                         while let Some(last) = ends.pop() {
                             let checked = self.enforce(self.owner(&last)?, v, result(&last)?);
                             let Some(checked) = checked else {
@@ -1484,7 +1510,12 @@ impl Run<'_, '_> {
         loop {
             match code {
                 Code::If(parts, at) => {
-                    let yes = self.decide(&parts[0], frame, at)?;
+                    let yes = match self.value(&parts[0], frame)? {
+                        guard @ Value::Residual(_) if at.1.kind() != Kind::Guard => {
+                            return self.either(guard, parts, frame, at).map(Step::Done);
+                        }
+                        v => self.decided(v, at)?,
+                    };
                     code = &parts[if yes { 1 } else { 2 }];
                 }
                 Code::Fresh(places, inner) => {
@@ -1511,14 +1542,14 @@ impl Run<'_, '_> {
                 self.check(&body, &frame, at)?;
                 match self.machine(&body, &frame) {
                     Some(v) => Step::Done(v),
-                    None => Step::Jump(body, frame, at.clone()),
+                    None => self.proceed(body, frame, at)?,
                 }
             }
             Callee::Local(up, i) => {
                 let body = self.pool.body(*i);
                 let frame = self.fill(&body, Some(outward(from, *up)?), args, from)?;
                 self.check(&body, &frame, at)?;
-                Step::Jump(body, frame, at.clone())
+                self.proceed(body, frame, at)?
             }
             Callee::Foreign(id) => {
                 let values = self.values(args, from)?;
@@ -1531,7 +1562,7 @@ impl Run<'_, '_> {
                     }
                     let frame = self.fill(&f.body, f.frame.as_ref(), args, from)?;
                     self.check(&f.body, &frame, at)?;
-                    Step::Jump(f.body.clone(), frame, at.clone())
+                    self.proceed(f.body.clone(), frame, at)?
                 }
                 other => {
                     let values = self.values(args, from)?;
@@ -1539,6 +1570,39 @@ impl Run<'_, '_> {
                 }
             },
         })
+    }
+
+    /// A pattern takes the name of the definition that made it.
+    fn named(&self, v: Value, id: BindingId) -> Value {
+        match v {
+            Value::Pattern(_) => v.label(self.program.binding(id).key()),
+            v => v,
+        }
+    }
+
+    /// Go on with a call whose arguments were checked. One about an unknown
+    /// also promises that the unknown has its declared type.
+    fn proceed(&mut self, body: Rc<Body>, frame: Rc<Frame>, at: &At) -> Option<Step> {
+        let unknown = |p: &Place| matches!(p, Place::Full(Value::Residual(_)));
+        if !frame.places.borrow()[..body.parameters].iter().any(unknown) {
+            return Some(Step::Jump(body, frame, at.clone()));
+        }
+        let mut locals = super::values::Locals::default();
+        for (i, place) in frame.places.borrow().iter().enumerate() {
+            if let Place::Full(v @ Value::Residual(_)) = place {
+                locals.insert(i.to_string(), v.clone());
+            }
+        }
+        let source = body.id.and_then(|id| self.program.binding(id).body());
+        let v = self.body(&body, frame, Some(at.clone()))?;
+        let Some(source) = source else {
+            return Some(Step::Done(v));
+        };
+        let v = self.ask(at.0, |host, env| {
+            env.locals = locals;
+            host.preserve_contracts(env, &source, v)
+        })?;
+        Some(Step::Done(v))
     }
 
     fn miscounted<T>(&mut self, f: &Closure, given: usize, at: &At) -> Option<T> {
@@ -1558,7 +1622,9 @@ impl Run<'_, '_> {
         {
             let declared = body.declared.as_ref().filter(|d| d.numeric)?;
             let id = body.id?;
-            let host = self.host.as_mut().filter(|h| h.inputs.is_empty())?;
+            let traced = self.traced;
+            let host = self.host.as_mut();
+            let host = host.filter(|h| h.inputs.is_empty() && !traced)?;
             let alone = host.vm.is_none();
             let jit = host.jit.as_mut().filter(|jit| !jit.refuses(id))?;
             let places = frame.places.borrow();
@@ -1668,7 +1734,7 @@ impl Run<'_, '_> {
             self.check(&body, &frame, at)?;
             return Some(match self.machine(&body, &frame) {
                 Some(v) => Step::Done(v),
-                None => Step::Jump(body, frame, at.clone()),
+                None => self.proceed(body, frame, at)?,
             });
         }
         self.foreign(target, values, at).map(Step::Done)
@@ -1767,7 +1833,9 @@ impl Run<'_, '_> {
                         place => *place = Place::Running,
                     }
                 }
-                let v = self.nested(&code.0, home, &code.1)?;
+                // `why` does not look into definitions.
+                let v = self.quietly(|run| run.nested(&code.code, home, &code.at))?;
+                let v = self.named(v, code.id);
                 home.places.borrow_mut()[*at] = Place::Full(v.clone());
                 v
             }
@@ -1839,6 +1907,9 @@ impl Run<'_, '_> {
                     host.direct(env, &at.1)
                 })?
             }
+            Code::Iterate(..) | Code::Map(..) if self.traced => {
+                self.quietly(|run| run.value(code, frame))?
+            }
             Code::Iterate(callee, parts, at) => {
                 let mut state = self.value(&parts[0], frame)?;
                 let Value::Integer(steps) = self.value(&parts[1], frame)? else {
@@ -1908,6 +1979,31 @@ impl Run<'_, '_> {
                 }
                 state
             }
+            Code::Native(native, args, at) if self.traced => {
+                let traces = match native {
+                    Native::Most(_) | Native::Best(_) => true,
+                    Native::Other => {
+                        let head = at.1.first_child()?;
+                        let owner = self.host.as_ref()?;
+                        let env = Env {
+                            instance: at.0,
+                            ..Env::default()
+                        };
+                        let name = owner.native_name(&env, &head);
+                        matches!(name.as_deref(), Some("at" | "signbit"))
+                    }
+                    _ => false,
+                };
+                let run = |run: &mut Self| {
+                    let args = run.values(args, frame)?;
+                    run.standard(args, at)
+                };
+                if traces {
+                    run(self)?
+                } else {
+                    self.quietly(run)?
+                }
+            }
             Code::Native(native, args, at) => {
                 if matches!(native, Native::Count)
                     && let Some(n) = self.peek(&args[0], frame, |v| match v {
@@ -1924,7 +2020,12 @@ impl Run<'_, '_> {
                 }
             }
             Code::If(parts, at) => {
-                let yes = self.decide(&parts[0], frame, at)?;
+                let yes = match self.value(&parts[0], frame)? {
+                    guard @ Value::Residual(_) if at.1.kind() != Kind::Guard => {
+                        return self.either(guard, parts, frame, at);
+                    }
+                    v => self.decided(v, at)?,
+                };
                 self.value(&parts[if yes { 1 } else { 2 }], frame)?
             }
             Code::Fresh(places, inner) => {
@@ -1981,11 +2082,15 @@ impl Run<'_, '_> {
                 v => self.unary(Op::Not, v, at)?,
             },
             Code::Negative(code, at) => match self.value(code, frame)? {
-                Value::Integer(n) if n != i64::MIN => Value::Integer(-n),
+                Value::Integer(n) if n != i64::MIN && !self.traced => Value::Integer(-n),
                 v => self.unary(Op::Neg, v, at)?,
             },
             Code::Gate(decided, parts, at) => match self.value(&parts[0], frame)? {
                 Value::Bool(b) if b == *decided => Value::Bool(b),
+                a @ Value::Residual(_) => {
+                    let b = self.branch(&parts[1], frame, at.0, &at.1.last_child()?)?;
+                    self.combine(a, b, at)?
+                }
                 a => match (a, self.value(&parts[1], frame)?) {
                     (Value::Bool(_), Value::Bool(b)) => Value::Bool(b),
                     (a, b) => self.combine(a, b, at)?,
@@ -2021,7 +2126,7 @@ impl Run<'_, '_> {
             }
             Code::Arithmetic(op, parts, at) => {
                 match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
-                    (Value::Integer(a), Value::Integer(b)) => match op(a, b) {
+                    (Value::Integer(a), Value::Integer(b)) if !self.traced => match op(a, b) {
                         Some(n) => Value::Integer(n),
                         None => self.combine(Value::Integer(a), Value::Integer(b), at)?,
                     },
@@ -2076,7 +2181,7 @@ impl Run<'_, '_> {
                 for name in names {
                     tensor |= self.peek(name, frame, |v| matches!(v, Value::Dense(_)))?;
                 }
-                if !tensor || self.host.as_ref().is_none_or(|h| !h.fusion) {
+                if !tensor || self.traced || self.host.as_ref().is_none_or(|h| !h.fusion) {
                     return self.value(code, frame);
                 }
                 let mut values = vec![];
@@ -2160,13 +2265,75 @@ impl Run<'_, '_> {
     }
 
     /// The answer of a condition or of a loop's guard.
-    fn decide(&mut self, test: &Code, frame: &Rc<Frame>, at: &At) -> Option<bool> {
-        match self.value(test, frame)? {
+    fn decided(&mut self, answer: Value, at: &At) -> Option<bool> {
+        match answer {
             Value::Bool(b) => Some(b),
-            Value::Residual(_) => None,
             _ if at.1.kind() == Kind::Guard => self.fail(at, "P001", "expected Boolean guard"),
             _ => self.fail(at, "K001", "a condition must be a Boolean"),
         }
+    }
+
+    /// Both arms of a condition that is not known yet.
+    fn either(
+        &mut self,
+        guard: Value,
+        parts: &[Code; 3],
+        frame: &Rc<Frame>,
+        at: &At,
+    ) -> Option<Value> {
+        let node = at.1.parent()?;
+        let skip = node.children().count().checked_sub(2)?;
+        let mut arms = node.children().skip(skip);
+        let (then, other) = (arms.next()?, arms.next()?);
+        let host = self.host.as_mut()?;
+        let demand = std::mem::replace(&mut host.demand, Demand::Trace);
+        let traced = std::mem::replace(&mut self.traced, true);
+        let a = self.branch(&parts[1], frame, at.0, &then);
+        let b = a
+            .is_some()
+            .then(|| self.branch(&parts[2], frame, at.0, &other));
+        self.host.as_mut()?.demand = demand;
+        self.traced = traced;
+        let values = [guard, a?, b??];
+        self.ask(at.0, |host, env| host.math_op(env, &node, Op::If, &values))
+    }
+
+    /// Code that may not run, because a condition before it is not known.
+    fn branch(
+        &mut self,
+        code: &Code,
+        frame: &Rc<Frame>,
+        owner: ModuleId,
+        node: &Node,
+    ) -> Option<Value> {
+        let host = self.host.as_mut()?;
+        let saved = std::mem::take(&mut host.evidence);
+        host.suspended += 1;
+        let answer = self.value(code, frame);
+        let host = self.host.as_mut()?;
+        host.suspended -= 1;
+        let result = match (answer, self.problem.take()) {
+            (Some(v), _) => Ok(v),
+            (None, Some(problem)) => Err(problem),
+            (None, None) => {
+                host.evidence = saved;
+                return None;
+            }
+        };
+        self.ask(owner, |host, env| host.unresolved(env, node, saved, result))
+    }
+
+    /// Run the inputs of a standard function, which `why` does not trace.
+    fn quietly<T>(&mut self, work: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        if !self.traced {
+            return work(self);
+        }
+        self.traced = false;
+        self.host.as_mut()?.demand = Demand::Value;
+        let answer = work(self);
+        self.traced = true;
+        self.host.as_mut()?.demand = Demand::Trace;
+        answer
     }
 
     /// Give up a call that used too much of something.
@@ -2254,7 +2421,8 @@ impl Run<'_, '_> {
         };
         match clause {
             Clause::Guard(test, site) => {
-                if self.decide(test, frame, site)? {
+                let answer = self.value(test, frame)?;
+                if self.decided(answer, site)? {
                     self.collect(rest, element, frame, out, budget)?;
                 }
             }
@@ -2394,7 +2562,6 @@ impl Engine<'_> {
     fn plainly(&self) -> bool {
         !(self.slow
             || self.vm.as_ref().is_some_and(|vm| vm.watched())
-            || self.demand != Demand::Value
             || self.symbolic
             || self.fold_trace.is_some())
     }
@@ -2449,7 +2616,6 @@ impl Engine<'_> {
             || !self.plainly()
             || env.instance != self.module_of(env.instance)
             || program.module(env.instance).parent.is_some()
-            || env.locals.values().any(|v| matches!(v, Value::Residual(_)))
         {
             return None;
         }
@@ -2560,9 +2726,6 @@ impl Engine<'_> {
         let Some(arguments) = arguments else {
             return Quick::Unknown;
         };
-        if arguments.iter().any(|v| matches!(v, Value::Residual(_))) {
-            return Quick::Unknown;
-        }
         let (check, mapping) = (self.next_check, self.mapping_remaining);
         self.quick_depth += 1;
         let mut run = Run::new(program, &pool, Some(self));
