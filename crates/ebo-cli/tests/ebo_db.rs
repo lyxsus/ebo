@@ -1153,7 +1153,6 @@ fn derived_quads_follow_every_edit() {
         let done = Command::new(BIN).args(args).output().unwrap();
         assert!(done.status.success(), "{done:?}");
     };
-    let mut fired = BTreeMap::new();
     let rules = rules(&[RDFS]);
     // Constants of reason.ebo set so that small data takes every path: many
     // batches and merged layers, one way of joining or the other, and deriving
@@ -1167,13 +1166,9 @@ fn derived_quads_follow_every_edit() {
         ("FEW_MARKS = 10000.", "FEW_MARKS = 0."),
         ("WHOLE = 8.", "WHOLE = 1000000."),
     ];
-    for (limit, seed, default_shared, changes) in [
-        ("1500", 21, false, &[][..]),
-        ("1000000000", 22, false, &[][..]),
-        ("1500", 23, true, &[][..]),
-        ("1500", 24, false, small),
-        ("1500", 25, true, eager),
-    ] {
+    // Each case has a database of its own, so they run side by side.
+    let case = |limit: &str, seed: u64, default_shared: bool, changes: &[(&str, &str)]| {
+        let mut fired = BTreeMap::new();
         let mut next = dice(seed);
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("db");
@@ -1305,7 +1300,27 @@ fn derived_quads_follow_every_edit() {
         drop(server);
         reason("none");
         assert_eq!(quads(&Server::start(&dir), ""), stated);
-    }
+        fired
+    };
+    let mut fired = BTreeMap::new();
+    std::thread::scope(|scope| {
+        let case = &case;
+        let running = [
+            ("1500", 21, false, &[][..]),
+            ("1000000000", 22, false, &[][..]),
+            ("1500", 23, true, &[][..]),
+            ("1500", 24, false, small),
+            ("1500", 25, true, eager),
+        ]
+        .map(|(limit, seed, default_shared, changes)| {
+            scope.spawn(move || case(limit, seed, default_shared, changes))
+        });
+        for running in running {
+            for (rule, times) in running.join().unwrap() {
+                *fired.entry(rule).or_default() += times;
+            }
+        }
+    });
     for rule in &rules {
         let times = fired.get(rule.name).copied().unwrap_or(0);
         assert!(times > 20, "{} is hardly tried: {fired:?}", rule.name);
