@@ -1,9 +1,13 @@
 use super::{Value, ordered::stable};
 use crate::{Ground, exact::Atom};
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+};
 type Result<T> = std::result::Result<T, String>;
 fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
-    Value::Record(fields.into_iter().map(|(n, v)| (n.to_owned(), v)).collect())
+    Value::Record(super::values::Fields::few(fields))
 }
 fn key(v: &Value) -> Result<Ground> {
     let k = v.as_ground().ok_or("expected an RDF scalar key")?;
@@ -34,7 +38,31 @@ fn triple([s, p, o]: [Ground; 3]) -> Value {
     ])
 }
 /// The parts of an RDF term, for programs that check terms themselves.
+/// Short terms whose parts are remembered.
+const TERMS: usize = 4096;
+
+/// The parts of a term. Programs ask for the same terms again and again.
 fn term_info(term: &Ground) -> Result<Value> {
+    thread_local! {
+        static KNOWN: RefCell<HashMap<Ground, Value>> = RefCell::default();
+    }
+    if term.text().len() > 256 {
+        return term_parts(term);
+    }
+    if let Some(known) = KNOWN.with_borrow(|known| known.get(term).cloned()) {
+        return Ok(known);
+    }
+    let info = term_parts(term)?;
+    KNOWN.with_borrow_mut(|known| {
+        if known.len() >= TERMS {
+            known.clear();
+        }
+        known.insert(term.clone(), info.clone());
+    });
+    Ok(info)
+}
+
+fn term_parts(term: &Ground) -> Result<Value> {
     let text = |s: &str| Value::String(s.into());
     let literal = crate::datatype::literal(term);
     let kind = match term {

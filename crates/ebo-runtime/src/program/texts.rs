@@ -500,7 +500,7 @@ pub struct Test<'a> {
     /// Also read IRIs and typed literals, as STR does.
     any: bool,
     pattern: &'a str,
-    regex: Option<regex::Regex>,
+    regex: Option<std::sync::Arc<regex::Regex>>,
 }
 impl<'a> Test<'a> {
     /// `mode` is "contains", "starts", "ends", "regex" or "language". The

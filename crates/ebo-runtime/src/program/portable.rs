@@ -1,7 +1,7 @@
 use super::{Value, text::Text, values::Fields};
 use num_integer::Integer;
 use serde_json::Value as Json;
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
@@ -37,17 +37,18 @@ fn digest(bytes: &[u8], algorithm: &str) -> Result<String> {
     })
 }
 /// A program tends to test many texts against few patterns, and compiling one
-/// takes far longer than a match.
-pub(super) fn regex(pattern: &str) -> Result<regex::Regex> {
+/// takes far longer than a match. A copy of a `Regex` starts without its
+/// working memory, so callers share one.
+pub(super) fn regex(pattern: &str) -> Result<Arc<regex::Regex>> {
     const KEPT: usize = 64;
     thread_local! {
-        static SEEN: std::cell::RefCell<std::collections::HashMap<String, regex::Regex>> =
+        static SEEN: std::cell::RefCell<std::collections::HashMap<String, Arc<regex::Regex>>> =
             std::cell::RefCell::default();
     }
     if let Some(known) = SEEN.with_borrow(|seen| seen.get(pattern).cloned()) {
         return Ok(known);
     }
-    let made = regex::Regex::new(pattern).map_err(|e| e.to_string())?;
+    let made = Arc::new(regex::Regex::new(pattern).map_err(|e| e.to_string())?);
     SEEN.with_borrow_mut(|seen| {
         if seen.len() >= KEPT {
             seen.clear();

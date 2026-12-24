@@ -151,16 +151,21 @@ thread_local! {
     static NAMES: RefCell<Vec<Names>> = const { RefCell::new(Vec::new()) };
 }
 
-fn shared(names: Vec<String>) -> Names {
+fn shared<T: AsRef<str>>(names: &[T]) -> Names {
     let hash = names.iter().fold(names.len(), |h, name| {
-        name.bytes()
+        name.as_ref()
+            .bytes()
             .fold(h, |h, b| h.wrapping_mul(31).wrapping_add(b.into()))
     });
     NAMES.with_borrow_mut(|recent| {
         recent.resize_with(RECENT, Names::default);
         let slot = &mut recent[hash % RECENT];
-        if **slot != names {
-            *slot = Rc::new(names);
+        if !slot
+            .iter()
+            .map(|n| n.as_str())
+            .eq(names.iter().map(|n| n.as_ref()))
+        {
+            *slot = Rc::new(names.iter().map(|n| n.as_ref().to_owned()).collect());
         }
         slot.clone()
     })
@@ -229,6 +234,12 @@ impl Fields {
         debug_assert!(names.is_sorted_by(|a, b| a < b) && names.len() == values.len());
         Self(Rc::new(Body::new(names, values)))
     }
+    /// A record of a few fields whose names differ.
+    pub(super) fn few<const N: usize>(mut fields: [(&str, Value); N]) -> Self {
+        fields.sort_unstable_by_key(|f| f.0);
+        let names = shared(&fields.each_ref().map(|f| f.0));
+        Self::shaped(names, fields.into_iter().map(|f| f.1).collect())
+    }
     /// A field that probably stands where the last record had it.
     pub(super) fn near(&self, name: &str, hint: &Cell<usize>) -> Option<&Value> {
         let at = hint.get();
@@ -282,7 +293,7 @@ impl Fields {
 impl From<BTreeMap<String, Value>> for Fields {
     fn from(fields: BTreeMap<String, Value>) -> Self {
         let (names, values): (Vec<_>, _) = fields.into_iter().unzip();
-        let names = shared(names);
+        let names = shared(&names);
         Self(Rc::new(Body::new(names, values)))
     }
 }
@@ -301,7 +312,7 @@ impl FromIterator<(String, Value)> for Fields {
         let mut all: Vec<_> = iter.into_iter().collect();
         if all.is_sorted_by(|a, b| a.0 < b.0) {
             let (names, values): (Vec<_>, _) = all.into_iter().unzip();
-            let names = shared(names);
+            let names = shared(&names);
             return Self(Rc::new(Body::new(names, values)));
         }
         // The last value of a repeated name wins, as in an ordinary map.

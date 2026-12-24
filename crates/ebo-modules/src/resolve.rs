@@ -60,6 +60,23 @@ impl Program {
         Ok(None)
     }
 
+    /// Whether several opened modules give this name, so that a lookup can
+    /// fail. Few names are, and the test is much cheaper than a lookup.
+    pub(crate) fn contested(&self, owner: ModuleId, name: &str) -> bool {
+        let mut at = Some(owner);
+        while let Some(id) = at {
+            let m = self.module(id);
+            if m.locals.contains_key(name) {
+                return false;
+            }
+            if let Some(ids) = m.opens.get(name) {
+                return ids.len() > 1;
+            }
+            at = m.parent;
+        }
+        false
+    }
+
     fn unique_id(
         &self,
         owner: ModuleId,
@@ -695,7 +712,10 @@ impl Program {
                     let t = node.first_token().unwrap();
                     if t.kind() == Kind::Path {
                         self.resolve_expr(owner, &node)?;
-                    } else if t.kind() == Kind::Name && !shadowed(&node, t.text()) {
+                    } else if t.kind() == Kind::Name
+                        && self.contested(owner, t.text())
+                        && !shadowed(&node, t.text())
+                    {
                         self.lexical(owner, t.text(), &node)?;
                     }
                 }
