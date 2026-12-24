@@ -36,6 +36,8 @@ enum Code {
     Call(Callee, Vec<Code>, At),
     Iterate(Callee, Box<[Code; 2]>, At),
     Native(Native, Vec<Code>, At),
+    /// A value with a declared type.
+    Typed(Box<Code>, Box<Check>, ModuleId),
     /// A function called for each item of a list.
     Map(Box<[Code; 2]>, At),
     /// An operator that only the evaluator knows, on operands from here.
@@ -130,6 +132,10 @@ struct Check {
 }
 
 impl Check {
+    fn source(&self) -> Node {
+        self.annotation.first_child().expect("a type")
+    }
+
     /// Whether a value certainly has the declared type.
     fn holds(&self, v: &Value) -> bool {
         matches!(
@@ -300,27 +306,29 @@ fn annotated(program: &Program, id: BindingId) -> bool {
             .any(|n| n.descendants().any(|n| n.kind() == Kind::Annotation))
 }
 
+/// The check that an annotation asks for, if its type is a plain name.
+fn check(program: &Program, owner: ModuleId, annotation: Node, name: &str) -> Option<Check> {
+    let source = annotation.first_child()?;
+    if source.kind() != Kind::Reference {
+        return None;
+    }
+    let ty = Type::primitive(&program.native(owner, &source)?)?;
+    (ty != Type::Primitive("Type")).then(|| Check {
+        ty,
+        name: name.to_owned(),
+        annotation,
+        site: OnceCell::new(),
+    })
+}
+
 /// The declared types of a module function, if all are plain names.
 fn declared(program: &Program, id: BindingId) -> Option<Declared> {
     let b = program.binding(id);
     let names = parameters(program, id)?;
-    let plain = |annotation: Node, label: &str| {
-        let name = annotation.first_child()?;
-        if name.kind() != Kind::Reference
-            || names
-                .iter()
-                .any(|n| n == name.first_token().unwrap().text())
-        {
-            return None;
-        }
-        let ty = Type::primitive(&program.native(b.owner, &name)?)
-            .filter(|t| *t != Type::Primitive("Type"))?;
-        Some(Check {
-            ty,
-            name: label.to_owned(),
-            annotation,
-            site: OnceCell::new(),
-        })
+    // A parameter may hide the name of a type.
+    let typed = |annotation: Node, name: &str| {
+        check(program, b.owner, annotation, name)
+            .filter(|c| !names.iter().any(|n| *n == c.source().text().to_string()))
     };
     let mut found = Declared {
         numeric: true,
@@ -332,7 +340,7 @@ fn declared(program: &Program, id: BindingId) -> Option<Declared> {
         .find(|n| n.kind() == Kind::Parameters)?;
     for (i, parameter) in group.children().enumerate() {
         if let Some(annotation) = parameter.first_child() {
-            let check = plain(annotation, &names[i])?;
+            let check = typed(annotation, &names[i])?;
             found.numeric &= matches!(
                 check.ty,
                 Type::Primitive("Int" | "Bool" | "Float32" | "Float64")
@@ -341,7 +349,7 @@ fn declared(program: &Program, id: BindingId) -> Option<Declared> {
         }
     }
     if let Some(annotation) = b.annotation() {
-        found.result = Some(plain(annotation, b.name.text())?);
+        found.result = Some(typed(annotation, b.name.text())?);
     }
     Some(found)
 }
@@ -648,7 +656,7 @@ impl Lowering<'_> {
         let mut fresh = vec![];
         for &id in self.program.module(child).locals.values() {
             let b = self.program.binding(id);
-            if b.owner != child || b.annotation().is_some() {
+            if b.owner != child {
                 return None;
             }
             match b.kind {
@@ -830,8 +838,19 @@ impl Lowering<'_> {
         }
         self.open.push(id);
         let source = self.program.binding(id).body()?;
-        let code = Rc::new(self.inside(id, |l| l.code(&source))?);
+        let mut code = self.inside(id, |l| l.code(&source))?;
         self.open.pop();
+        if let Some(annotation) = self.program.binding(id).annotation() {
+            let name = self.program.binding(id).name.text();
+            let check = check(self.program, owner, annotation, name)?;
+            let ty = check.source();
+            self.inside(id, |l| l.native(&ty))?;
+            if !self.pool.hosted {
+                return None;
+            }
+            code = Code::Typed(Box::new(code), Box::new(check), self.scopes[0].module?);
+        }
+        let code = Rc::new(code);
         self.values.insert(id, code.clone());
         Some(Code::Demand(up, at, code))
     }
@@ -840,12 +859,22 @@ impl Lowering<'_> {
         if let Some(&body) = self.local.get(&id) {
             return Some(body);
         }
+        let mut types = None;
         if annotated(self.program, id) {
-            return None;
+            let mut found = declared(self.program, id).filter(|_| self.pool.hosted)?;
+            found.numeric = false;
+            let checks = found.parameters.iter().map(|(_, c)| c);
+            for check in checks.chain(&found.result) {
+                let ty = check.source();
+                self.inside(id, |l| l.native(&ty))?;
+            }
+            types = Some(found);
         }
         let names = parameters(self.program, id)?;
         let at = self.pool.add(Body {
+            id: Some(id),
             parameters: names.len(),
+            declared: types,
             ..Body::default()
         });
         self.local.insert(id, at);
@@ -1262,7 +1291,7 @@ impl Run<'_, '_> {
                     Step::Done(mut v) => {
                         self.reuse(frame);
                         while let Some(last) = ends.pop() {
-                            v = self.enforce(&last, v, result(&last)?)?;
+                            v = self.enforce(self.owner(&last)?, v, result(&last)?)?;
                         }
                         return Some(v);
                     }
@@ -1333,6 +1362,7 @@ impl Run<'_, '_> {
             Callee::Local(up, i) => {
                 let body = self.pool.body(*i);
                 let frame = self.fill(&body, Some(outward(from, *up)?), args, from)?;
+                self.check(&body, &frame)?;
                 Step::Jump(body, frame)
             }
             Callee::Foreign(id) => {
@@ -1345,6 +1375,7 @@ impl Run<'_, '_> {
                         return None;
                     }
                     let frame = self.fill(&f.body, f.frame.as_ref(), args, from)?;
+                    self.check(&f.body, &frame)?;
                     Step::Jump(f.body.clone(), frame)
                 }
                 other => {
@@ -1379,7 +1410,7 @@ impl Run<'_, '_> {
             });
             let value = jit.call(self.program, id, arguments, alone)?;
             match &declared.result {
-                Some(check) if alone => self.enforce(body, value, check),
+                Some(check) if alone => self.enforce(self.owner(body)?, value, check),
                 _ => Some(value),
             }
         }
@@ -1390,15 +1421,22 @@ impl Run<'_, '_> {
         }
     }
 
+    fn owner(&self, body: &Body) -> Option<ModuleId> {
+        let mut owner = self.program.binding(body.id?).owner;
+        while let Some(parent) = self.program.module(owner).parent {
+            owner = parent;
+        }
+        Some(owner)
+    }
+
     /// Check a value against a declared type. A failure repeats the call in
     /// the evaluator, which says where the value came from.
-    fn enforce(&mut self, body: &Body, value: Value, check: &Check) -> Option<Value> {
-        let owner = self.program.binding(body.id?).owner;
+    fn enforce(&mut self, owner: ModuleId, value: Value, check: &Check) -> Option<Value> {
         if check.holds(&value) {
             let host = self.host.as_mut()?;
             let site = check.site.get_or_init(|| {
                 let source = &host.program.module(owner).source;
-                source.site(check.annotation.first_child().unwrap().text_range())
+                source.site(check.source().text_range())
             });
             if host.evidence.checks.full(site, &check.name) {
                 host.next_check += 1;
@@ -1429,7 +1467,7 @@ impl Run<'_, '_> {
             let Place::Full(value) = place else {
                 return None;
             };
-            let value = self.enforce(body, value, check)?;
+            let value = self.enforce(self.owner(body)?, value, check)?;
             frame.places.borrow_mut()[*i] = Place::Full(value);
         }
         Some(())
@@ -1799,6 +1837,10 @@ impl Run<'_, '_> {
                     (a, b) => self.combine(a, b, at)?,
                 }
             }
+            Code::Typed(code, check, owner) => {
+                let v = self.nested(code, frame)?;
+                self.enforce(*owner, v, check)?
+            }
             Code::Map(parts, at) => {
                 let target = self.value(&parts[0], frame)?;
                 let items = match self.value(&parts[1], frame)? {
@@ -1815,6 +1857,7 @@ impl Run<'_, '_> {
                     let step = match &target {
                         Value::Compiled(f) if f.body.parameters == 1 => {
                             let inner = self.given(&f.body, f.frame.as_ref(), vec![item.clone()]);
+                            self.check(&f.body, &inner)?;
                             Step::Jump(f.body.clone(), inner)
                         }
                         Value::Compiled(_) => return None,

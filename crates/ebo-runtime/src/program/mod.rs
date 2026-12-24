@@ -340,6 +340,12 @@ impl Value {
         match self {
             Self::Iri(i) => Some(Ground::Iri(i.clone())),
             Self::Term(t) => Some(t.clone()),
+            // Most text needs no escapes, and this conversion is frequent.
+            Self::String(s)
+                if (s.bytes()).all(|b| matches!(b, b' '..=b'~') && !matches!(b, b'"' | b'\\')) =>
+            {
+                Some(Ground::Other(format!("\"{}\"", s.as_str()).into()))
+            }
             Self::String(s) => {
                 Some(oxrdf::Term::Literal(oxrdf::Literal::new_simple_literal(s.as_str())).into())
             }
