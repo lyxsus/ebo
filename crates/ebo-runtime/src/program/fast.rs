@@ -55,6 +55,8 @@ enum Code {
     Member(Box<Code>, String, Cell<usize>, At),
     /// A value and a key, with the place of the key.
     Index(Box<[Code; 2]>, At),
+    /// A value with several keys, which feature cells need all at once.
+    Keys(Box<Code>, Vec<(Code, At)>, At),
     Not(Box<Code>, At),
     Negative(Box<Code>, At),
     Positive(Box<Code>, At),
@@ -407,7 +409,6 @@ fn declared(program: &Program, id: BindingId) -> Option<Declared> {
             found.parameters.push((i, check));
         }
     }
-    found.numeric &= !found.parameters.is_empty() || b.annotation().is_some();
     if let Some(annotation) = b.annotation() {
         found.result = Some(typed(annotation, b.name.text())?);
     }
@@ -631,14 +632,21 @@ impl<'p> Lowering<'p> {
             Kind::Index if !super::features::optional(node) => {
                 let mut parts = node.children();
                 let head = parts.next()?;
-                if self.native(&head).is_some() {
+                // Another name for a type builds a tensor too.
+                if self.native(&head).is_some() || self.by_name(&head) {
                     return None;
                 }
-                let mut code = self.code(&head)?;
+                let base = self.code(&head)?;
+                let mut keys = vec![];
                 for key in parts {
-                    code = Code::Index(Box::new([code, self.code(&key)?]), self.at(&key));
+                    keys.push((self.code(&key)?, self.at(&key)));
                 }
-                code
+                if keys.len() == 1 {
+                    let (key, at) = keys.pop()?;
+                    Code::Index(Box::new([base, key]), at)
+                } else {
+                    Code::Keys(Box::new(base), keys, self.at(node))
+                }
             }
             Kind::List if node.children().any(|n| n.kind() == Kind::Generator) => {
                 self.collect(node)?
@@ -1085,6 +1093,57 @@ impl<'p> Lowering<'p> {
         Some(Callee::Value(Box::new(self.code(head)?)))
     }
 
+    fn names_type(&self, node: &Node) -> bool {
+        node.descendants().any(|n| {
+            let native = self.native(&n);
+            native.is_some_and(|name| Type::primitive(&name).is_some())
+        })
+    }
+
+    /// Whether a call reads its arguments as syntax: that of a function with a
+    /// `Type` parameter, and that of another name for a standard function.
+    fn by_name(&self, head: &Node) -> bool {
+        let mut head = head.clone();
+        let mut owner = None;
+        for _ in 0..32 {
+            if head.kind() != Kind::Reference {
+                return false;
+            }
+            let Some(token) = head.first_token() else {
+                return false;
+            };
+            let found = match owner {
+                None => self.target(&head, token.text()),
+                Some(m) => match self.program.resolve_name(m, token.text(), &head) {
+                    Ok(Target::Declaration(id)) => Some(Found::Module(id)),
+                    Ok(Target::Standard(_)) => return true,
+                    _ => None,
+                },
+            };
+            let Some(Found::Module(id) | Found::Definition(id)) = found else {
+                return false;
+            };
+            let b = self.program.binding(id);
+            if b.kind == KindOfBinding::Function {
+                let groups = b.statement.children();
+                return groups
+                    .filter(|n| n.kind() == Kind::Parameters)
+                    .flat_map(|n| n.children().collect::<Vec<_>>())
+                    .filter_map(|p| p.first_child()?.first_child())
+                    .any(|ty| {
+                        let native = self.program.native(b.owner, &ty);
+                        native.as_deref() == Some("Type")
+                    });
+            }
+            let Some(body) = b.body() else {
+                return false;
+            };
+            head = body;
+            owner = Some(b.owner);
+        }
+        false
+    }
+
     fn call(&mut self, node: &Node) -> Option<Code> {
         let mut parts = node.children();
         let head = parts.next()?;
@@ -1103,7 +1162,14 @@ impl<'p> Lowering<'p> {
             return None;
         }
         let Some(name) = self.native(&head) else {
+            if self.by_name(&head) {
+                return None;
+            }
             let callee = self.callee(&head, args.len())?;
+            // A name such as `Int` is a type only where a type is expected.
+            if matches!(callee, Callee::Value(_)) && args.iter().any(|n| self.names_type(n)) {
+                return None;
+            }
             let args = self.all(args.into_iter())?;
             return Some(Code::Call(callee, args, self.at(node)));
         };
@@ -1201,6 +1267,10 @@ fn loop_variable(clause: Node) -> Option<String> {
 
 /// Whether a standard function reads its arguments as values, in order.
 fn eager(name: &str, arguments: usize) -> bool {
+    // Its argument can name a class, which belongs to the module that says so.
+    if name == "shapeOf" {
+        return false;
+    }
     super::portable::signature(name)
         .or_else(|| super::columns::signature(name))
         .or_else(|| super::binary::signature(name, arguments))
@@ -1707,6 +1777,13 @@ impl Run<'_, '_> {
                 Place::Full(v) => Some(v),
                 _ => None,
             });
+            // Without declared types, the arguments say if it can be numeric.
+            if declared.parameters.is_empty()
+                && declared.result.is_none()
+                && !(arguments.clone()).all(|v| matches!(v, Value::Integer(_) | Value::Float(_)))
+            {
+                return None;
+            }
             let value = jit.call(self.program, id, arguments, alone)?;
             match &declared.result {
                 Some(check) if alone => self.enforce(self.owner(body)?, value, check),
@@ -2035,6 +2112,16 @@ impl Run<'_, '_> {
                         Value::Compiled(f) if f.arity() != 2 => {
                             return self.fail(at, "B002", "iterate needs a binary function");
                         }
+                        f if !matches!(
+                            f,
+                            Value::Function(..)
+                                | Value::Partial(_)
+                                | Value::Remembered(_)
+                                | Value::Compiled(_)
+                        ) =>
+                        {
+                            return self.fail(at, "B002", "iterate needs a binary function");
+                        }
                         f => {
                             for i in 0..steps {
                                 self.follow(&state);
@@ -2098,15 +2185,17 @@ impl Run<'_, '_> {
                 }
             }
             Code::Native(native, args, at) => {
-                if matches!(native, Native::Count)
-                    && let Some(n) = self.peek(&args[0], frame, |v| match v {
+                let mut args = if matches!(native, Native::Count) {
+                    match self.find(&args[0], frame, |v| match v {
                         Value::List(xs) => Some(xs.len()),
                         _ => None,
-                    })?
-                {
-                    return Some(Value::Integer(n as i64));
-                }
-                let mut args = self.values(args, frame)?;
+                    })? {
+                        Ok(n) => return Some(Value::Integer(n as i64)),
+                        Err(v) => vec![v],
+                    }
+                } else {
+                    self.values(args, frame)?
+                };
                 match native.apply(&mut args) {
                     Some(v) => v,
                     None => self.standard(args, at)?,
@@ -2131,47 +2220,46 @@ impl Run<'_, '_> {
                 Value::Record(Fields::shaped(names.clone(), self.values(codes, frame)?))
             }
             Code::Member(base, name, hint, at) => {
-                let known = self.peek(base, frame, |v| match v {
+                let base = match self.find(base, frame, |v| match v {
                     Value::Record(fields) => fields.near(name, hint).cloned(),
                     _ => None,
-                })?;
-                if let Some(v) = known {
-                    return Some(v);
-                }
-                let base = self.value(base, frame)?;
+                })? {
+                    Ok(v) => return Some(v),
+                    Err(base) => base,
+                };
                 self.ask(at.0, |host, env| host.member(env, &at.1, base, name))?
             }
             Code::Index(parts, at) => {
                 let key = self.value(&parts[1], frame)?;
-                if let Value::Integer(i) = key
-                    && let Ok(i) = usize::try_from(i)
-                    && let Some(v) = self.peek(&parts[0], frame, |base| match base {
-                        Value::List(xs) | Value::Tuple(xs) => xs.get(i).cloned(),
-                        _ => None,
-                    })?
-                {
-                    return Some(v);
+                let i = match key {
+                    Value::Integer(i) => usize::try_from(i).ok(),
+                    _ => None,
+                };
+                match self.find(&parts[0], frame, |base| match (base, i) {
+                    (Value::List(xs) | Value::Tuple(xs), Some(i)) => xs.get(i).cloned(),
+                    _ => None,
+                })? {
+                    Ok(v) => v,
+                    Err(base) => self.indexed(base, key, at)?,
                 }
-                let base = self.value(&parts[0], frame)?;
-                if let Value::Cells(cells) = &base {
-                    return match cells.index(std::slice::from_ref(&key)) {
+            }
+            Code::Keys(base, keys, at) => {
+                let mut value = self.value(base, frame)?;
+                if let Value::Cells(cells) = &value {
+                    let mut known = vec![];
+                    for (key, _) in keys {
+                        known.push(self.value(key, frame)?);
+                    }
+                    return match cells.index(&known) {
                         Ok(v) => Some(v),
                         Err(e) => self.fail(at, "F001", e),
                     };
                 }
-                if matches!(
-                    base,
-                    Value::Snapshot(_) | Value::Module(_) | Value::Graph(_) | Value::Question(_)
-                ) {
-                    return self.ask(at.0, |host, env| {
-                        let node = at.1.parent().expect("an indexed value");
-                        host.at_key(env, &node, &at.1, base, key)
-                    });
+                for (key, at) in keys {
+                    let key = self.value(key, frame)?;
+                    value = self.indexed(value, key, at)?;
                 }
-                match super::binary::index(&base, &key) {
-                    Ok(v) => v,
-                    Err(e) => return self.fail(at, "B001", e),
-                }
+                value
             }
             Code::Not(code, at) => match self.value(code, frame)? {
                 Value::Bool(b) => Value::Bool(!b),
@@ -2206,17 +2294,18 @@ impl Run<'_, '_> {
                     };
                     Some(Value::Bool(equal == *expected))
                 };
-                if let Code::Constant(b) = &parts[1]
-                    && let Some(v) = self.peek(&parts[0], frame, |a| test(a, b))?
-                {
-                    return Some(v);
+                let a = if let Code::Constant(b) = &parts[1] {
+                    match self.find(&parts[0], frame, |a| test(a, b))? {
+                        Ok(v) => return Some(v),
+                        Err(a) => a,
+                    }
+                } else {
+                    self.value(&parts[0], frame)?
+                };
+                match self.find(&parts[1], frame, |b| test(&a, b))? {
+                    Ok(v) => v,
+                    Err(b) => self.combine(a, b, at)?,
                 }
-                let a = self.value(&parts[0], frame)?;
-                if let Some(v) = self.peek(&parts[1], frame, |b| test(&a, b))? {
-                    return Some(v);
-                }
-                let b = self.value(&parts[1], frame)?;
-                self.combine(a, b, at)?
             }
             Code::Order(test, parts, at) => {
                 match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
@@ -2324,12 +2413,16 @@ impl Run<'_, '_> {
                     return self.value(code, frame);
                 }
                 let mut values = vec![];
-                self.innermost(code, frame, &mut values)?;
+                if self.innermost(code, frame, &mut values).is_none() {
+                    // An earlier step may fail first, so take them one by one.
+                    self.problem = None;
+                    return self.value(code, frame);
+                }
                 self.ask(at.0, |host, env| host.fuse_ready(env, &at.1, values))?
             }
             Code::Within(parts, at) => {
                 let item = self.value(&parts[0], frame)?;
-                let found = self.peek(&parts[1], frame, |list| {
+                let found = self.find(&parts[1], frame, |list| {
                     let Value::List(xs) = list else {
                         return None;
                     };
@@ -2345,11 +2438,8 @@ impl Run<'_, '_> {
                     Some(Value::Bool(found))
                 })?;
                 match found {
-                    Some(v) => v,
-                    None => {
-                        let list = self.value(&parts[1], frame)?;
-                        self.combine(item, list, at)?
-                    }
+                    Ok(v) => v,
+                    Err(list) => self.combine(item, list, at)?,
                 }
             }
             Code::Steps(source, body, at) => {
@@ -2377,6 +2467,31 @@ impl Run<'_, '_> {
         })
     }
 
+    fn indexed(&mut self, base: Value, key: Value, at: &At) -> Option<Value> {
+        if let Value::Cells(cells) = &base {
+            return match cells.index(std::slice::from_ref(&key)) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    let node = at.1.parent().expect("an indexed value");
+                    self.fail(&Rc::new((at.0, node)), "F001", e)
+                }
+            };
+        }
+        if matches!(
+            base,
+            Value::Snapshot(_) | Value::Module(_) | Value::Graph(_) | Value::Question(_)
+        ) {
+            return self.ask(at.0, |host, env| {
+                let node = at.1.parent().expect("an indexed value");
+                host.at_key(env, &node, &at.1, base, key)
+            });
+        }
+        match super::binary::index(&base, &key) {
+            Ok(v) => Some(v),
+            Err(e) => self.fail(at, "B001", e),
+        }
+    }
+
     fn locals(
         &mut self,
         names: &[(Rc<str>, Code)],
@@ -2393,8 +2508,11 @@ impl Run<'_, '_> {
     /// The operands of nested arithmetic, from left to right.
     fn innermost(&mut self, code: &Code, frame: &Rc<Frame>, out: &mut Vec<Value>) -> Option<()> {
         let parts = match code {
-            Code::Arithmetic(_, parts, _) => &parts[..],
-            Code::Combine(parts, at) if super::fuse::operator(&at.1).is_some() => &parts[..],
+            Code::Arithmetic(_, parts, at) | Code::Combine(parts, at)
+                if super::fuse::joins(&at.1) =>
+            {
+                &parts[..]
+            }
             Code::Negative(part, _) => std::slice::from_ref(&**part),
             leaf => {
                 out.push(self.value(leaf, frame)?);
@@ -2538,6 +2656,16 @@ impl Run<'_, '_> {
 
     fn unary(&mut self, op: Op, v: Value, at: &At) -> Option<Value> {
         self.ask(at.0, |host, env| host.math_op(env, &at.1, op, &[v]))
+    }
+
+    /// What `look` finds in a value, or else the value, which is computed once.
+    fn find<R>(
+        &mut self,
+        code: &Code,
+        frame: &Rc<Frame>,
+        look: impl FnOnce(&Value) -> Option<R>,
+    ) -> Option<Result<R, Value>> {
+        self.peek(code, frame, |v| look(v).ok_or_else(|| v.clone()))
     }
 
     /// Look at a value where it is, instead of copying it first.

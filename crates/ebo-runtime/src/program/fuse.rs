@@ -20,7 +20,7 @@ enum Term {
 pub(super) fn operands(node: &Node) -> Option<Vec<Node>> {
     fn walk(node: &Node, depth: usize, out: &mut Vec<Node>) -> Option<()> {
         let node = inner(node.clone());
-        if operator(&node).is_none() {
+        if !joins(&node) {
             out.push(node);
             return Some(());
         }
@@ -31,9 +31,9 @@ pub(super) fn operands(node: &Node) -> Option<Vec<Node>> {
     while above.as_ref().is_some_and(|n| n.kind() == Kind::Group) {
         above = above?.parent();
     }
-    if above.is_some_and(|n| operator(&n).is_some())
-        || operator(node).is_none()
-        || !node.children().any(|n| operator(&inner(n)).is_some())
+    if above.is_some_and(|n| joins(&n))
+        || !joins(node)
+        || !node.children().any(|n| joins(&inner(n)))
     {
         return None;
     }
@@ -61,7 +61,7 @@ impl Engine<'_> {
         values: &mut std::vec::IntoIter<Value>,
     ) -> Result<Term> {
         let node = inner(node.clone());
-        let Some(op) = operator(&node) else {
+        let Some(op) = operator(&node).filter(|_| joins(&node)) else {
             return Ok(Term::Value(
                 values.next().expect("a value for each operand"),
             ));
@@ -153,6 +153,31 @@ fn arithmetic(kind: Kind) -> Option<Op> {
         _ => return None,
     })
 }
+/// Whether an operator can wait for the one around it. A pending step settles
+/// before an operand that calls a function, so that no call overtakes its
+/// failure.
+pub(super) fn joins(node: &Node) -> bool {
+    let quiet = |n: Node| {
+        matches!(
+            n.kind(),
+            Kind::Reference
+                | Kind::Select
+                | Kind::Literal
+                | Kind::Group
+                | Kind::Binary
+                | Kind::Unary
+                | Kind::ArgumentSlot
+                | Kind::Index
+                | Kind::Lookup
+        )
+    };
+    let mut parts = node.children();
+    let first = parts.next().map(inner);
+    operator(node).is_some()
+        && (first.is_none_or(|n| operator(&n).is_none())
+            || parts.all(|n| n.descendants().all(quiet)))
+}
+
 impl Term {
     /// The common precision of positional arrays, which share one kernel.
     fn precision(&self) -> Option<Precision> {

@@ -447,6 +447,7 @@ type Sites = std::collections::HashMap<(ModuleId, ebo_syntax::TextRange), String
 /// What the source alone decides. A prepared program keeps it between calls.
 #[derive(Default)]
 struct Lookups {
+    pool: Option<Rc<fast::Pool>>,
     natives: Natives,
     tails: Tails,
     sites: Sites,
@@ -974,6 +975,7 @@ impl Engine<'_> {
         std::mem::swap(self.natives.get_mut(), &mut kept.natives);
         std::mem::swap(self.tails.get_mut(), &mut kept.tails);
         std::mem::swap(self.sites.get_mut(), &mut kept.sites);
+        std::mem::swap(&mut self.pool, &mut kept.pool);
     }
     pub(crate) fn prepare_skill(&mut self) -> Result<()> {
         self.strict = true;
