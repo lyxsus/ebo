@@ -5,7 +5,7 @@
 //! anything outside this subset, and a run gives up on any value or failure
 //! that it does not know. Nothing here has an effect, so the caller then asks
 //! the evaluator, which also explains the failure.
-use super::{Value, names::same, stack, values::Fields};
+use super::{Value, names::same, stack, text::Text, values::Fields};
 use ebo_modules::{
     BindingId, KindOfBinding, ModuleId, Program, Target, standard::Native as Standard,
 };
@@ -134,6 +134,8 @@ struct Lowering<'p> {
     local: HashMap<BindingId, Rc<Body>>,
     values: HashMap<BindingId, Rc<Code>>,
     open: Vec<BindingId>,
+    /// Equal constants share their characters, so comparing them is quick.
+    texts: HashMap<String, Text>,
     waiting: Vec<(BindingId, Rc<Body>)>,
 }
 
@@ -150,6 +152,7 @@ pub(crate) fn lower(program: &Program, name: &str) -> Option<Unit> {
         local: HashMap::new(),
         values: HashMap::new(),
         open: vec![],
+        texts: HashMap::new(),
         waiting: vec![],
     };
     let entry = lowering.routine(id)?;
@@ -283,7 +286,15 @@ impl Lowering<'_> {
                 Code::Constant(match token.kind() {
                     Kind::Bool => Value::Bool(token.text() == "true"),
                     Kind::Number => Value::Integer(token.text().parse().ok()?),
-                    Kind::StringLit => Value::String(ebo_modules::string(node)?),
+                    Kind::StringLit => {
+                        let text = ebo_modules::string(node)?;
+                        let known = self.texts.entry(text);
+                        Value::String(
+                            known
+                                .or_insert_with_key(|text| text.as_str().into())
+                                .clone(),
+                        )
+                    }
                     _ => return None,
                 })
             }
@@ -1072,7 +1083,13 @@ impl<'u> Run<'u> {
             }
             Code::Equal(expected, parts) => {
                 let test = |a: &Value, b: &Value| {
-                    (data(a) && data(b)).then(|| Value::Bool(same(a, b) == *expected))
+                    let equal = match (a, b) {
+                        (Value::String(a), Value::String(b)) => a == b,
+                        (Value::Integer(a), Value::Integer(b)) => a == b,
+                        _ if data(a) && data(b) => same(a, b),
+                        _ => return None,
+                    };
+                    Some(Value::Bool(equal == *expected))
                 };
                 if let Code::Constant(b) = &parts[1] {
                     self.peek(&parts[0], frame, |a| test(a, b))??
@@ -1241,7 +1258,7 @@ impl Native {
                     };
                     text.push_str(s);
                 }
-                Value::String(text)
+                Value::String(text.into())
             }
             (Self::Take, [Value::List(xs), Value::Integer(n)]) => {
                 let n = usize::try_from(*n).ok()?.min(xs.len());

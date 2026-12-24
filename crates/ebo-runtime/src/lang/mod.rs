@@ -23,7 +23,7 @@ fn library(name: &str, text: &str) -> Result<Program, String> {
 fn formatted(source: &str, entry: Entry) -> Result<String, String> {
     let arguments = vec![
         Value::String(source.into()),
-        Value::String(format!("{entry:?}")),
+        Value::String(format!("{entry:?}").into()),
     ];
     thread_local! {
         static LINKED: Shipped =
@@ -98,8 +98,12 @@ mod tests {
                             (half, "Program"),
                             (text, "Expression"),
                         ] {
-                            let arguments =
-                                || vec![Value::String(source.clone()), Value::String(entry.into())];
+                            let arguments = || {
+                                vec![
+                                    Value::String(source.clone().into()),
+                                    Value::String(entry.into()),
+                                ]
+                            };
                             for (tool, name) in [(&parser, "parse"), (&tool, "formatted")] {
                                 let quick = tool.quick(name, arguments());
                                 let quick = quick.unwrap_or_else(|| {

@@ -567,7 +567,7 @@ pub(super) fn apply(name: &str, args: &[Value]) -> Checked<Value> {
             room(rows.raw().len().saturating_mul(16))?;
             let read = |c| {
                 Ok(Value::String(
-                    stores.get(int(c))?.unwrap_or_default().into_owned(),
+                    stores.get(int(c))?.unwrap_or_default().into_owned().into(),
                 ))
             };
             rows.raw()

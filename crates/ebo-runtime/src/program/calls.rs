@@ -871,7 +871,7 @@ impl Engine<'_> {
                     };
                     s.push_str(t);
                 }
-                Ok(Value::String(s))
+                Ok(Value::String(s.into()))
             }
             ("mergeExports", [Value::List(members)])
                 if members.iter().all(|v| {
@@ -891,7 +891,7 @@ impl Engine<'_> {
             }
             ("moduleOf", [Value::String(key), v]) if !key.is_empty() && !key.contains("::") => {
                 Ok(Value::Single {
-                    name: Box::new(key.clone()),
+                    name: Box::new(key.to_string()),
                     value: Rc::new(v.clone()),
                     origin: Box::new(self.site(env, node)),
                 })

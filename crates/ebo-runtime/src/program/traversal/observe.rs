@@ -16,7 +16,7 @@ pub(in crate::program) fn scalar(value: &Ground) -> Value {
         let dt = literal.datatype();
         let s = literal.value();
         if dt == xsd::STRING {
-            return Value::String(s.to_owned());
+            return Value::String(s.into());
         }
         if (dt == xsd::INTEGER || dt == xsd::DECIMAL)
             && datatype::accepts(value, dt.as_str())

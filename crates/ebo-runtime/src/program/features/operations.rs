@@ -191,7 +191,7 @@ impl Engine<'_> {
                         shape: Some(Vec::new()),
                     };
                     let receipt =
-                        self.typed_request(env, node, channel.clone(), contract, payload)?;
+                        self.typed_request(env, node, channel.to_string(), contract, payload)?;
                     let Value::Dense(t) = receipt else {
                         unreachable!()
                     };

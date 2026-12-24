@@ -40,7 +40,7 @@ fn produce(name: &str, args: Vec<Value>) -> Result<String, String> {
     let Value::String(out) = offline_call(&lib, name, args).map_err(|e| e.to_string())? else {
         return Err("missing certificate".into());
     };
-    Ok(out)
+    Ok(out.to_string())
 }
 fn run() -> Result<(), String> {
     ebo_runtime::memory::configure(None)?;

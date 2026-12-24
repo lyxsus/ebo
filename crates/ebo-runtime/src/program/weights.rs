@@ -156,11 +156,11 @@ impl Weight {
                 Encoding::Affine(a) => Value::Integer(a.group as i64),
                 _ => return Ok(None),
             },
-            "storageDtype" => Value::String(self.codes.dtype().to_string()),
+            "storageDtype" => Value::String(self.codes.dtype().to_string().into()),
             "dtype" if self.affine() => Value::String("UInt4".into()),
             "axes" => self.axes(),
-            "dtype" => Value::String(self.codes.dtype().to_string()),
-            "pin" => Value::String(session::digest(&self.wire()?)?),
+            "dtype" => Value::String(self.codes.dtype().to_string().into()),
+            "pin" => Value::String(session::digest(&self.wire()?)?.into()),
             _ => return Ok(None),
         }))
     }

@@ -15,14 +15,13 @@ type Result<T> = std::result::Result<T, String>;
 
 pub fn compile(source: &str) -> Result<String> {
     let program = library("compiler.ebo", COMPILER)?;
-    let Value::String(wire) =
-        offline_call(&program, "build", vec![Value::String(source.to_owned())])
-            .map_err(|e| e.to_string())?
+    let Value::String(wire) = offline_call(&program, "build", vec![Value::String(source.into())])
+        .map_err(|e| e.to_string())?
     else {
         return Err("compiler did not return an artifact".into());
     };
     ebo_code::verify(source, wire.as_bytes())?;
-    Ok(wire)
+    Ok(wire.to_string())
 }
 
 pub(crate) fn encode(tree: &Syntax, d: &Derivation) -> Result<String> {

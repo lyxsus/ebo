@@ -502,7 +502,7 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
                     _ => return Err("format expects strings and numbers".into()),
                 }
             }
-            Ok(Value::String(text))
+            Ok(Value::String(text.into()))
         }
         ("arange", args) => arange(args),
         ("toFloat32", [Value::List(v)]) => Array {

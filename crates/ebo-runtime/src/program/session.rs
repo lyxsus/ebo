@@ -331,7 +331,7 @@ pub(super) fn wire(v: &Value) -> Checked<Json> {
         Value::Integer(n) => json!(n),
         Value::Null => Json::Null,
         Value::Bool(b) => json!(b),
-        Value::String(s) => json!(s),
+        Value::String(s) => json!(**s),
         Value::Iri(i) => json!({"iri":i.as_str()}),
         Value::Rows(rows) => {
             let keys = rows
@@ -542,7 +542,7 @@ impl Engine<'_> {
             Some(n) => wire(&self.eval(env, n)?).map_err(|e| bad(self, &e))?,
             None => Json::Null,
         };
-        self.typed_request(env, node, channel, contract, payload)
+        self.typed_request(env, node, channel.to_string(), contract, payload)
     }
 
     pub(super) fn typed_request(

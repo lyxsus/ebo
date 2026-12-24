@@ -85,14 +85,16 @@ impl Engine<'_> {
                 Kind::Number => crate::exact::parse_number(first.text())
                     .map(Value::from_atom)
                     .map_err(|e| self.math_error(env, node, e)),
-                _ => string(node).map(Value::String).ok_or_else(|| {
-                    self.error(
-                        env,
-                        node,
-                        "R001",
-                        "expected a plain string in this expression",
-                    )
-                }),
+                _ => string(node)
+                    .map(|s| Value::String(s.into()))
+                    .ok_or_else(|| {
+                        self.error(
+                            env,
+                            node,
+                            "R001",
+                            "expected a plain string in this expression",
+                        )
+                    }),
             },
             Kind::List if node.children().any(|n| n.kind() == Kind::Generator) => {
                 self.comprehension(env, node)

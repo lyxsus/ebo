@@ -153,7 +153,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Iri(i) => json!(i.as_str()),
         Value::Term(t) => json!(t.text()),
         Value::Vocabulary(i) => json!({"kind":"vocabulary","base":i.as_str()}),
-        Value::String(s) => json!(s),
+        Value::String(s) => json!(**s),
         Value::Stream(s) => json!({"kind":"stream","profile":"ebo-stream/1","id":s.id()}),
         Value::Mapped(a, values) => {
             json!({"kind":"keyedMap","axis":tensor::axis(a),"values":values.iter().map(json_value).collect::<Vec<_>>()})

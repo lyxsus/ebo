@@ -316,12 +316,12 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
                 .collect(),
         )),
         ("dtype", [Value::Cells(t)]) => Ok(Value::String(
-            t.dtype().ok_or("untyped feature cells")?.to_string(),
+            t.dtype().ok_or("untyped feature cells")?.to_string().into(),
         )),
         ("fromBase64", [Value::String(s)]) => Bytes::from_base64(s).map(Value::Bytes),
         ("fromHex", [Value::String(s)]) => Bytes::from_hex(s).map(Value::Bytes),
-        ("toHex", [Value::Bytes(b)]) => Ok(Value::String(b.hex())),
-        ("toBase64", [Value::Bytes(b)]) => Ok(Value::String(b.base64())),
+        ("toHex", [Value::Bytes(b)]) => Ok(Value::String(b.hex().into())),
+        ("toBase64", [Value::Bytes(b)]) => Ok(Value::String(b.base64().into())),
         ("byteLength", [Value::Bytes(b)]) => Ok(Value::Integer(b.len() as i64)),
         ("byteLength", [Value::Dense(t)]) => Ok(Value::Integer(t.byte_len() as i64)),
         ("tensor", [Value::String(s), x]) => {
@@ -337,7 +337,7 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
                 .map(|n| Value::Integer(*n as i64))
                 .collect(),
         )),
-        ("dtype", [Value::Dense(t)]) => Ok(Value::String(t.dtype().to_string())),
+        ("dtype", [Value::Dense(t)]) => Ok(Value::String(t.dtype().to_string().into())),
         ("toList", [Value::Dense(t)]) => to_list(t),
         ("toList", [Value::Bytes(b)]) if b.len() <= LIMIT => Ok(Value::List(
             b.as_slice()

@@ -148,7 +148,7 @@ fn depot(program: &Program, device: Device, mut after_tile: Hook) -> Result<Task
         }),
     };
     Ok(Box::new(move |input| {
-        session.call("answer", vec![Value::String(input)])
+        session.call("answer", vec![Value::String(input.into())])
     }))
 }
 
@@ -174,7 +174,7 @@ fn search<'a>(
     };
     let (library, _) = vm.call(library, vec![]).map_err(|e| e.to_string())?;
     Ok(Box::new(move |input| {
-        let args = vec![library.clone(), Value::String(input)];
+        let args = vec![library.clone(), Value::String(input.into())];
         let (value, _) = vm.call("answer", args).map_err(|e| e.to_string())?;
         after();
         Ok(json!({"value": encode(value)?, "device": name}))

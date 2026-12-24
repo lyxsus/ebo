@@ -14,7 +14,7 @@ fn resolved(answer: &Answer) -> Result<Value> {
     Ok(match answer {
         Answer::Member(v) => Value::Bool(*v),
         Answer::Witnesses(v) => Value::Integer(*v as i64),
-        Answer::Decision(v) => Value::String(v.clone()),
+        Answer::Decision(v) => Value::String(v.clone().into()),
         Answer::Unknown { missing } => {
             return Err(format!(
                 "incomplete observation requires {}",

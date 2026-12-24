@@ -35,6 +35,7 @@ mod checks;
 mod collections;
 mod columns;
 mod packed;
+pub mod text;
 mod texts;
 pub use packed::{Packed, Short};
 pub use texts::{Store, Stores, date, moment, pack_texts};
@@ -127,7 +128,7 @@ pub enum Value {
     Iri(Iri),
     Term(Ground),
     Vocabulary(Iri),
-    String(String),
+    String(text::Text),
     Bytes(ebo_binary::Bytes),
     Dense(Box<ebo_binary::Tensor>),
     Stream(Box<stream::Stream>),

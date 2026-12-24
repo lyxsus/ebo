@@ -56,7 +56,7 @@ impl Reader<'_> {
     fn value(&mut self, depth: usize) -> Result<Value> {
         let depth = depth.checked_sub(1).ok_or("JSON is nested too deeply")?;
         Ok(match self.peek() {
-            b'"' => Value::String(self.string()?),
+            b'"' => Value::String(self.string()?.into()),
             b'[' => {
                 self.at += 1;
                 let mut items = vec![];

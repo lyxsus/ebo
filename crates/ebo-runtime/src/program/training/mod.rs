@@ -183,11 +183,12 @@ impl State {
             "rng" => Value::Stream(Box::new(
                 self.seed.substream(&Value::Integer(self.step.into()))?,
             )),
-            "pin" => Value::String(self.pin.clone()),
+            "pin" => Value::String(self.pin.clone().into()),
             "dataPin" => Value::String(
                 self.data_pin
                     .clone()
-                    .ok_or("this optimizer has no declared data input")?,
+                    .ok_or("this optimizer has no declared data input")?
+                    .into(),
             ),
             "algorithm" => Value::String(
                 match self.config.kind {
@@ -278,7 +279,8 @@ impl Engine<'_> {
                 artifact::inspect(bytes).map(|j| Value::Interaction(j.into()))
             }
             ("moduleRevision", [Value::Module(instance)]) => {
-                artifact::revision(self.program, self.module_of(*instance)).map(Value::String)
+                artifact::revision(self.program, self.module_of(*instance))
+                    .map(|s| Value::String(s.into()))
             }
             ("crossEntropy", _) => ad::loss(&xs),
             ("trainingCheckpoint", [Value::Optimizer(s)]) => Ok(Value::Bytes(s.checkpoint())),

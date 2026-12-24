@@ -141,7 +141,7 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
             ],
         ) => Value::Bool(e.verify(s, t, &row(expected)?)),
         ("assembleCode", [Value::Syntax(tree), Value::Derivation(d)]) => {
-            Value::String(crate::compiler::encode(tree, d)?)
+            Value::String(crate::compiler::encode(tree, d)?.into())
         }
         ("verifyCode", [Value::String(src), Value::String(wire)]) => {
             Value::VerifiedCode(Rc::new(ebo_code::verify(src, wire.as_bytes())?))
@@ -155,7 +155,7 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
         ("parseExpression", [Value::String(text)]) => Value::ResourceSyntax(Rc::new(
             crate::syntax_graph::ResourceSyntax::expression(text)?,
         )),
-        ("syntaxText", [Value::ResourceSyntax(tree)]) => Value::String(tree.text()),
+        ("syntaxText", [Value::ResourceSyntax(tree)]) => Value::String(tree.text().into()),
         ("parseSource", [Value::String(src)]) => {
             Value::Syntax(Rc::new(crate::syntax_graph::Syntax::parse(src)?))
         }

@@ -54,7 +54,7 @@ fn program() -> Shipped {
 fn run(program: &Shipped, source: &str, entry: Entry) -> Parse {
     let arguments = vec![
         Value::String(source.into()),
-        Value::String(format!("{entry:?}")),
+        Value::String(format!("{entry:?}").into()),
     ];
     program
         .call("parse", arguments)
@@ -94,7 +94,7 @@ fn answer(program: &Shipped, job: Job) -> Answer {
     match job {
         Job::Parse(source, entry) => Answer::Parse(run(program, &source, entry)),
         Job::IsName(text) => Answer::IsName(matches!(
-            program.call("isName", vec![Value::String(text)]),
+            program.call("isName", vec![Value::String(text.into())]),
             Ok(Value::Bool(true))
         )),
     }

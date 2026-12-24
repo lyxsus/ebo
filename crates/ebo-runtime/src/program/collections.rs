@@ -35,7 +35,7 @@ fn triple([s, p, o]: [Ground; 3]) -> Value {
 }
 /// The parts of an RDF term, for programs that check terms themselves.
 fn term_info(term: &Ground) -> Result<Value> {
-    let text = |s: &str| Value::String(s.to_owned());
+    let text = |s: &str| Value::String(s.into());
     let literal = crate::datatype::literal(term);
     let kind = match term {
         Ground::Iri(_) => "iri",
@@ -87,7 +87,7 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
         ("entries", [Record(fields)]) => Ok(List(
             fields
                 .iter()
-                .map(|(k, v)| record([("key", Text(k.clone())), ("value", v.clone())]))
+                .map(|(k, v)| record([("key", Text(k.clone().into())), ("value", v.clone())]))
                 .collect(),
         )),
         ("materializeCounts", [Value::Watch(w), Value::Iri(predicate)]) => {
@@ -226,8 +226,8 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 )))
             };
             Ok(record([
-                ("base", Text(digest(a)?)),
-                ("target", Text(digest(b)?)),
+                ("base", Text(digest(a)?.into())),
+                ("target", Text(digest(b)?.into())),
                 ("inserted", changes(b, a)),
                 ("removed", changes(a, b)),
             ]))
@@ -241,13 +241,13 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
             ) else {
                 return Err("invalid compact patch".into());
             };
-            if &digest(g)? != base {
+            if *digest(g)? != **base {
                 return Err("stale graph base".into());
             }
             let next = g
                 .difference(remove)?
                 .add(&oxrdf::GraphName::DefaultGraph, add)?;
-            if &digest(&next)? != target {
+            if *digest(&next)? != **target {
                 return Err("graph target mismatch".into());
             }
             Ok(Graph(Rc::new(next)))

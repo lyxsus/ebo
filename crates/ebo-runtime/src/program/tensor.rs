@@ -202,7 +202,7 @@ impl Engine<'_> {
                 && let Some(ty) = self.native_name(env, arg)
                 && matches!(ty.as_str(), "Float32" | "Float64")
             {
-                pos.push(Value::String(ty));
+                pos.push(Value::String(ty.into()));
                 continue;
             }
             if (((name == "tabulate" && i == 4)

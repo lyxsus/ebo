@@ -193,7 +193,7 @@ pub(super) fn apply(name: &str, args: &[Value], opts: &Options) -> Result<Value>
                 index.update(base, &changes(index.plan(), ops)?)?,
             )))
         }
-        ("indexRevision", [Value::Index(index)]) => Ok(Value::String(index.revision().to_owned())),
+        ("indexRevision", [Value::Index(index)]) => Ok(Value::String(index.revision().into())),
         ("contains", [Value::Index(index), key]) => {
             let v = index
                 .observe()
@@ -237,7 +237,7 @@ pub(super) fn apply(name: &str, args: &[Value], opts: &Options) -> Result<Value>
             } else if let Some(v) = a.as_i64() {
                 Ok(Value::Integer(v))
             } else if let Some(v) = a.as_str() {
-                Ok(Value::String(v.to_owned()))
+                Ok(Value::String(v.into()))
             } else {
                 Err("expected a resolved scalar observation".into())
             }

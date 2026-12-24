@@ -234,7 +234,7 @@ impl Engine<'_> {
                     && let Some(ty) = self.native_name(env, x)
                     && ty.parse::<DType>().is_ok()
                 {
-                    return Ok(Value::String(ty));
+                    return Ok(Value::String(ty.into()));
                 }
                 self.eval(env, x)
             })
