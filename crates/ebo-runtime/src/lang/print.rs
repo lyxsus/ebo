@@ -41,25 +41,41 @@ fn word(text: &str) -> Value {
     Value::String(text.into())
 }
 
+thread_local! {
+    static TAGS: RefCell<Vec<(&'static str, Value)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One of the few words of this module, which every value shares.
+fn tag(text: &'static str) -> Value {
+    TAGS.with_borrow_mut(|tags| {
+        if let Some((_, v)) = tags.iter().find(|(known, _)| *known == text) {
+            return v.clone();
+        }
+        let v = word(text);
+        tags.push((text, v.clone()));
+        v
+    })
+}
+
 fn size(text: &str) -> Value {
     Value::Integer(text.chars().count() as i64)
 }
 
 fn plain(text: &str) -> Value {
-    list([word("t"), word(text), size(text)])
+    list([tag("t"), word(text), size(text)])
 }
 
 /// The texts of numbers keep all their digits.
 fn data(v: &Json) -> Value {
     match v {
-        Json::Null => list([word("n"), word("none")]),
-        Json::String(s) => list([word("s"), word(s)]),
-        Json::Array(items) => list([word("a"), list(items.iter().map(data))]),
+        Json::Null => list([tag("n"), tag("none")]),
+        Json::String(s) => list([tag("s"), word(s)]),
+        Json::Array(items) => list([tag("a"), list(items.iter().map(data))]),
         Json::Object(fields) => {
             let fields = fields.iter().map(|(k, v)| list([word(k), data(v)]));
-            list([word("o"), list(fields)])
+            list([tag("o"), list(fields)])
         }
-        _ => list([word("n"), word(&v.to_string())]),
+        _ => list([tag("n"), word(&v.to_string())]),
     }
 }
 
@@ -139,22 +155,22 @@ impl Page {
                 _ => found.push(plain(piece)),
             }
         }
-        list([word("m"), list(found)])
+        list([tag("m"), list(found)])
     }
 
     fn part(&self, n: usize) -> Value {
         let texts = |items: &[String]| list(items.iter().map(|s| self.split(s)));
         match &self.parts.borrow()[n] {
-            Part::Name(how, text) => list([word(how), word(text)]),
-            Part::Flat(d) => list([word("flat"), self.piece(d)]),
+            Part::Name(how, text) => list([tag(how), word(text)]),
+            Part::Flat(d) => list([tag("flat"), self.piece(d)]),
             Part::Line(lead, d) => {
                 let body = list([self.split(lead), self.piece(d)]);
-                list([word("line"), body])
+                list([tag("line"), body])
             }
             Part::Table(rows, columns, cells) => {
                 let cells = list(cells.iter().map(|r| texts(r)));
                 let body = list([texts(rows), texts(columns), cells]);
-                list([word("table"), body])
+                list([tag("table"), body])
             }
         }
     }
@@ -163,12 +179,12 @@ impl Page {
         let all = |items: &[Doc]| list(items.iter().map(|d| self.piece(d)));
         match d {
             Doc::Text(s) => self.split(s),
-            Doc::Field(name, v) => list([word("f"), self.split(name), self.piece(v)]),
+            Doc::Field(name, v) => list([tag("f"), self.split(name), self.piece(v)]),
             Doc::Seq(open, items, close) => {
                 let ends = size(&format!("{open}{close}"));
-                list([word("q"), word(open), all(items), word(close), ends])
+                list([tag("q"), word(open), all(items), tag(close), ends])
             }
-            Doc::Call(name, items) => list([word("c"), word(name), all(items), size(name)]),
+            Doc::Call(name, items) => list([tag("c"), word(name), all(items), size(name)]),
             Doc::Data(v) => data(v),
         }
     }

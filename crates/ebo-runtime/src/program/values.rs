@@ -188,16 +188,29 @@ pub(super) fn shared<T: AsRef<str>>(names: &[T]) -> Names {
 // A value may be nested more deeply than the stack can follow.
 impl Drop for Buffer {
     fn drop(&mut self) {
-        let items = std::mem::take(self.items.get_mut());
-        super::stack::roomy(|| drop(items));
+        let items = self.items.get_mut();
+        if !items.iter().all(simple) {
+            let items = std::mem::take(items);
+            super::stack::roomy(|| drop(items));
+        }
     }
 }
 
 impl Drop for Body {
     fn drop(&mut self) {
-        let values = std::mem::take(&mut self.values);
-        super::stack::roomy(|| drop(values));
+        if !self.values.iter().all(simple) {
+            let values = std::mem::take(&mut self.values);
+            super::stack::roomy(|| drop(values));
+        }
     }
+}
+
+/// Whether a value has no others inside.
+fn simple(v: &Value) -> bool {
+    matches!(
+        v,
+        Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Float(_) | Value::String(_)
+    )
 }
 
 /// Where a field was in the last record. It holds that record's names, so no

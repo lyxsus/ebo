@@ -1,7 +1,12 @@
 //! Successful type checks, bounded by the program text instead of its running
 //! time. A loop repeats the same check at the same place on every step.
 use crate::types::{Check, Status};
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+};
 
 /// Successful checks kept for one variable at one place in the source.
 pub const CHECKS_PER_SITE: usize = 16;
@@ -22,8 +27,24 @@ struct Slot {
     omitted: Option<usize>,
 }
 
+/// Tells one collection of checks from all others.
+struct Stamp(u64);
+
+impl Default for Stamp {
+    fn default() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Relaxed) + 1)
+    }
+}
+
+/// The collection where one check was last found full, so that it needs no
+/// search there. It stays full until something is undone.
+#[derive(Default)]
+pub(super) struct Full(Cell<u64>);
+
 #[derive(Default)]
 pub(super) struct Checks {
+    stamp: Stamp,
     sites: BTreeMap<String, Vec<Slot>>,
     // Anything short of success stays in full.
     open: BTreeMap<usize, Rc<Check>>,
@@ -64,11 +85,20 @@ impl Checks {
     }
 
     /// Whether another success of this variable here would go unreported.
-    pub fn full(&self, site: &str, variable: &str) -> bool {
-        self.sites
+    /// `known` belongs to this variable and place.
+    pub fn full(&self, site: &str, variable: &str, known: &Full) -> bool {
+        if known.0.get() == self.stamp.0 {
+            return true;
+        }
+        let full = self
+            .sites
             .get(site)
             .and_then(|slots| slots.iter().find(|s| s.variable == variable))
-            .is_some_and(|s| s.omitted.is_some() && s.kept.len() == CHECKS_PER_SITE)
+            .is_some_and(|s| s.omitted.is_some() && s.kept.len() == CHECKS_PER_SITE);
+        if full {
+            known.0.set(self.stamp.0);
+        }
+        full
     }
 
     pub fn insert(&mut self, id: usize, check: Check) {
@@ -99,6 +129,7 @@ impl Checks {
 
     /// Forget every check made from `mark` on.
     pub fn undo(&mut self, mark: usize) {
+        self.stamp = Stamp::default();
         self.sites.retain(|_, slots| {
             slots.retain_mut(|s| {
                 s.kept.split_off(&mark);
@@ -202,7 +233,11 @@ mod tests {
     #[test]
     fn a_failed_alternative_takes_its_omissions_with_it() {
         let mut checks = made("loop", 0..CHECKS_PER_SITE + 4);
+        let known = Full::default();
+        assert!(!Checks::default().full("loop", "n", &known));
+        assert!(checks.full("loop", "n", &known) && checks.full("loop", "n", &known));
         checks.undo(CHECKS_PER_SITE);
+        assert!(!checks.full("loop", "n", &known));
         assert_eq!(checks.report().len(), CHECKS_PER_SITE);
         assert!(checks.omitted().is_empty());
         checks.undo(0);

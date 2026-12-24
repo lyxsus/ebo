@@ -18,10 +18,7 @@ use cranelift::{
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use ebo_modules::{BindingId, Program};
-use std::{
-    cell::Cell,
-    collections::{BTreeMap, HashMap, HashSet},
-};
+use std::{cell::Cell, collections::BTreeMap};
 
 type Checked<T> = std::result::Result<T, String>;
 
@@ -813,15 +810,24 @@ enum Entry {
     Refused(String),
 }
 
+/// What is known of one function.
+#[derive(Default)]
+struct Known {
+    /// There are few, one for each choice of argument types.
+    entries: Vec<(Vec<Type>, Entry)>,
+    /// It was refused for the arguments of some call.
+    refused: bool,
+}
+
 /// Compiled functions of one linked program. A program never changes, so the
 /// function and its argument types identify the code. Module definitions stay
 /// valid for the same reason.
 #[derive(Default)]
 pub struct Cache {
-    entries: HashMap<(BindingId, Vec<Type>), Entry>,
+    functions: BTreeMap<BindingId, Known>,
     ready: usize,
-    /// Functions that were refused for the arguments of some call.
-    refused: HashSet<BindingId>,
+    /// The arguments of the current call, to reuse the space.
+    row: Vec<Input>,
     native: u64,
     returned: u64,
 }
@@ -835,7 +841,8 @@ impl Cache {
         arguments: impl Iterator<Item = &'v Value>,
         alone: bool,
     ) -> Option<Value> {
-        let mut row = vec![];
+        let mut row = std::mem::take(&mut self.row);
+        row.clear();
         for value in arguments {
             row.push(match value {
                 Value::Float(x) if x.precision() == Precision::Float32 => {
@@ -847,23 +854,39 @@ impl Cache {
                 _ => return None,
             });
         }
-        let types = row.iter().map(|x| x.ty()).collect::<Vec<_>>();
+        let answer = self.answer(program, id, &row, alone);
+        self.row = row;
+        answer
+    }
+
+    fn answer(
+        &mut self,
+        program: &Program,
+        id: BindingId,
+        row: &[Input],
+        alone: bool,
+    ) -> Option<Value> {
+        let types = || row.iter().map(|x| x.ty());
         let full = self.ready >= KEPT;
-        let entry = self
-            .entries
-            .entry((id, types))
-            .or_insert(Entry::Counting(0));
+        let Known { entries, refused } = self.functions.entry(id).or_default();
+        let found = entries
+            .iter()
+            .position(|(t, _)| types().eq(t.iter().copied()));
+        let found = found.unwrap_or_else(|| {
+            entries.push((types().collect(), Entry::Counting(0)));
+            entries.len() - 1
+        });
+        let (known, entry) = &mut entries[found];
         if let Entry::Counting(n) = entry {
             *n += 1;
             if *n < WARM {
                 return None;
             }
             *entry = if full {
-                self.refused.insert(id);
+                *refused = true;
                 Entry::Refused("the cache is full".into())
             } else {
-                let types = row.iter().map(|x| x.ty()).collect::<Vec<_>>();
-                match lower_binding(program, id, Some(&types))
+                match lower_binding(program, id, Some(known))
                     .map_err(|e| e.to_string())
                     .and_then(|f| {
                         if alone && !f.records_nothing(program, id) {
@@ -876,7 +899,7 @@ impl Cache {
                         Entry::Ready(code.into())
                     }
                     Err(reason) => {
-                        self.refused.insert(id);
+                        *refused = true;
                         Entry::Refused(reason)
                     }
                 }
@@ -886,7 +909,7 @@ impl Cache {
             return None;
         };
         // The virtual machine repeats a failed call and explains it in full.
-        match code.call(&row) {
+        match code.call(row) {
             Ok(Outcome::Value(value)) => {
                 self.native += 1;
                 Some(match value {
@@ -907,13 +930,14 @@ impl Cache {
 
     /// Whether this function was refused before.
     pub(in crate::program) fn refuses(&self, id: BindingId) -> bool {
-        self.refused.contains(&id)
+        self.functions.get(&id).is_some_and(|known| known.refused)
     }
 
     pub fn report(&self, program: &Program) -> serde_json::Value {
         let mut compiled = vec![];
         let mut refused = BTreeMap::new();
-        for ((id, types), entry) in &self.entries {
+        let all = self.functions.iter();
+        for (id, (types, entry)) in all.flat_map(|(id, f)| f.entries.iter().map(move |e| (id, e))) {
             let types = types.iter().map(|t| t.name()).collect::<Vec<_>>();
             let name = format!("{}({})", program.binding(*id).name.text(), types.join(", "));
             match entry {

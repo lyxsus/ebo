@@ -241,6 +241,7 @@ struct Check {
     annotation: Node,
     /// The place that the report gives.
     site: OnceCell<String>,
+    full: super::checks::Full,
 }
 
 impl Check {
@@ -535,6 +536,7 @@ fn check(program: &Program, owner: ModuleId, annotation: Node, name: &str) -> Op
         name: name.to_owned(),
         annotation,
         site: OnceCell::new(),
+        full: Default::default(),
     })
 }
 
@@ -1917,12 +1919,23 @@ impl Run<'_, '_> {
         self.depth += 1;
         let mut first = None;
         // Most calls return at once, and nothing is left to check then.
-        if room == stack::Room::Enough && result(body).is_none() {
+        if room == stack::Room::Enough {
             match self.act(body, &frame) {
                 Some(Some(Step::Done(v))) if !matches!(v, Value::Pattern(_)) => {
-                    self.depth -= 1;
                     self.reuse(frame);
-                    return Some(v);
+                    let answer = match result(body).filter(|_| checks) {
+                        Some(check) => {
+                            let owner = self.owner(body);
+                            let checked = owner.and_then(|owner| self.enforce(owner, v, check));
+                            if checked.is_none() {
+                                self.trace(body, at, vec![]);
+                            }
+                            checked
+                        }
+                        None => Some(v),
+                    };
+                    self.depth -= 1;
+                    return answer;
                 }
                 step => first = Some(step),
             }
@@ -2118,6 +2131,7 @@ impl Run<'_, '_> {
     fn begin(&mut self, body: Rc<Body>, frame: Rc<Frame>, at: &At, module: bool) -> Option<Step> {
         self.check(&body, &frame, at)?;
         if module && let Some(v) = self.machine(&body, &frame) {
+            self.reuse(frame);
             return Some(Step::Done(v));
         }
         self.proceed(body, frame, at)
@@ -2305,7 +2319,7 @@ impl Run<'_, '_> {
                 let source = &host.program.module(owner).source;
                 source.site(check.source().text_range())
             });
-            if host.evidence.checks.full(site, &check.name) {
+            if host.evidence.checks.full(site, &check.name, &check.full) {
                 host.next_check += 1;
                 return Some(value);
             }
@@ -2372,10 +2386,11 @@ impl Run<'_, '_> {
         {
             let frame = self.given(&body, None, values);
             self.check(&body, &frame, at)?;
-            return Some(match self.machine(&body, &frame) {
-                Some(v) => Step::Done(v),
-                None => self.proceed(body, frame, at)?,
-            });
+            if let Some(v) = self.machine(&body, &frame) {
+                self.reuse(frame);
+                return Some(Step::Done(v));
+            }
+            return self.proceed(body, frame, at);
         }
         self.foreign(target, values, at).map(Step::Done)
     }
