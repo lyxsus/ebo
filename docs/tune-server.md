@@ -239,7 +239,7 @@ the GPU costs more than the work it saves.
 
 ## Follow one request
 
-1. The [reactor](../crates/ebo-cli/src/bin/ebo-http/reactor.rs) reads sockets on
+1. The [reactor](../crates/ebo-runtime/src/lang/http.ebo) reads sockets on
    one thread. [server.ebo](../integration/http/server.ebo) parses the request and
    [tunes-server.ebo](../integration/http/tunes-server.ebo) checks the notes.
 2. A free worker takes the job. Each worker has its own thread, its own copy of

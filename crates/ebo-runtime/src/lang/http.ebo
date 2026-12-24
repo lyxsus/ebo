@@ -1,0 +1,245 @@
+# `ebo-http`: serve connections with a program that reads and writes HTTP. This
+# module decides which connection goes on, for how long and with what result.
+# The program of a connection is in integration/http. It answers each event
+# with what it wants next: `read`, `write_close`, `compute` or `close`.
+...std::prelude.
+...std::collections.
+...std::text.
+{ null, isNull } = std::json.
+{
+    fail, try, ask, finish, follow, isNatural, natural, isText
+} = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+# Milliseconds to wait for a client, to read a request, to write a reply and to
+# compute, which includes a cold start of the device.
+IDLE = 30000.
+READ = 3000.
+WRITE = 1000.
+COMPUTE = 15000.
+
+# Bytes that a connection may read or write, and connections at a time.
+BYTES = 8192.
+ACTIVE = 16.
+USAGE = "usage: ebo-http [--async [--metal | --tunes [--metal] [--workers 1..=8]]] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)".
+
+after(list, n) = [list[i] for i in std::nn::arange(n, max(count(list), n), 1)].
+
+# The arguments after a flag, if it is allowed and the next one.
+flag(a, name, allowed) = {
+    found = if(allowed & count(a) > 0, a[0] == name, false).
+    (found: found, rest: if(found, after(a, 1), a))
+}.
+
+# A number up to this limit, or null.
+within(text, low, high) = if(
+    isNatural(text),
+    {
+        n = natural(text).
+        if(n >= low & n <= high, n, null())
+    },
+    null()
+).
+
+pub start(arguments) = {
+    many = flag(arguments, "--async", true).
+    tunes = flag(many::rest, "--tunes", many::found).
+    metal = flag(tunes::rest, "--metal", many::found).
+    size = flag(metal::rest, "--workers", tunes::found).
+    n = count(size::rest).
+    workers = if {
+        !size::found => 4;
+        n == 0 => null();
+        else => within(size::rest[0], 1, 8)
+    }.
+    rest = if(size::found, after(size::rest, 1), size::rest).
+    port = if(count(rest) == 0, null(), within(rest[0], 0, 65535)).
+    connections = if(count(rest) < 2, 1, within(rest[1], 1, 64)).
+    device = if(metal::found, "metal", "cpu").
+    c = (
+        port: port,
+        most: if(many::found, ACTIVE, 1),
+        left: connections
+    ).
+    if {
+        isNull(workers) | isNull(port) | isNull(connections) | count(rest) > 2 => fail(USAGE);
+        tunes::found => app(
+            c,
+            "tunes",
+            (kind: "dense", workers: workers, limit: ACTIVE, device: device)
+        );
+        # The depot refuses overlapping work. Tune requests wait for a worker.
+        metal::found => app(c, "depot", (kind: "keyed", workers: 1, limit: 1, device: device));
+        else => ask("openProgram", (main: "server.ebo", imports: []), c, opened)
+    }
+}.
+
+app(c, name, team) = {
+    task = concat(name, ".ebo").
+    ask(
+        "openWorkers",
+        (...team, task: task),
+        (c: c, main: concat(name, "-server.ebo"), task: task),
+        hired
+    )
+}.
+
+hired(s, nothing) = ask(
+    "openProgram",
+    (main: s::main, imports: ["server.ebo", s::task]),
+    s::c,
+    opened
+).
+
+opened(c, nothing) = ask("listen", c::port, c, listening).
+
+listening(c, address) = ask("print", address, c, begin).
+
+begin(c, nothing) = connections(c::most, c::left).
+
+# ---- Events ----
+
+# Serve this many connections, and at most so many at a time.
+pub connections(most, left) = next((most: most, left: left, peers: [])).
+
+next(s) = if(
+    s::left == 0 & count(s::peers) == 0,
+    finish(null()),
+    ask(
+        "next",
+        (accept: s::left > 0 & count(s::peers) < s::most, idle: IDLE),
+        s,
+        happened
+    )
+).
+
+# A peer has the state that its program wants back, and the bytes it may still
+# read. It is out of the list while something happens to it.
+happened(s, event) = if {
+    event::kind == "idle" => fail("listener idle");
+    event::kind == "opened" => ask(
+        "evaluate",
+        (entry: "start", arguments: []),
+        (
+            s: (most: s::most, left: s::left - 1, peers: s::peers),
+            peer: (id: event::peer, state: null(), budget: BYTES),
+            kind: "opened"
+        ),
+        act
+    );
+    else => {
+        t = (
+            s: (
+                most: s::most,
+                left: s::left,
+                peers: [p for p in s::peers if p::id != event::peer]
+            ),
+            peer: [p for p in s::peers if p::id == event::peer][0],
+            kind: event::kind
+        ).
+        react(t, event::value)
+    }
+}.
+
+react(t, value) = if {
+    t::kind == "closed" => gone(t, value);
+    t::kind == "answer" => continue(t, "ok", value);
+    t::kind == "late" => continue(t, "timeout", false);
+    t::kind == "failed" & isNull(value) => continue(t, "failed", false);
+    t::kind == "failed" => ask("warn", concat("compute failed: ", value), t, unanswered);
+    value::size > t::peer::budget => close(t, "read budget exhausted");
+    else => try(
+        "evaluate",
+        (entry: "step", arguments: [t::peer::state, t::kind, value::bytes]),
+        (
+            s: t::s,
+            peer: (
+                id: t::peer::id,
+                state: null(),
+                budget: t::peer::budget - value::size
+            ),
+            kind: t::kind
+        ),
+        act,
+        close
+    )
+}.
+
+unanswered(t, nothing) = continue(t, "failed", false).
+
+# Tell the program how its job ended.
+continue(t, event, value) = try(
+    "evaluate",
+    (entry: "resume", arguments: [t::peer::state, event, value]),
+    (s: t::s, peer: t::peer, kind: "resumed"),
+    act,
+    close
+).
+
+# ---- What a program wants ----
+
+keep(t, state) = (
+    most: t::s::most,
+    left: t::s::left,
+    peers: concat(t::s::peers, [(id: t::peer::id, state: state, budget: t::peer::budget)])
+).
+
+act(t, action) = if {
+    action::op == "close" => close(t, null());
+    action::op == "write_close" => try(
+        "send",
+        (
+            peer: t::peer::id,
+            bytes: action::value,
+            most: BYTES,
+            milliseconds: WRITE
+        ),
+        (s: t::s, peer: t::peer, state: null()),
+        waiting,
+        close
+    );
+    t::kind == "resumed" => close(t, "invalid job continuation");
+    # Nothing more comes after the end of the input or of the time.
+    action::op == "read" & !(t::kind in ["opened", "bytes"]) => close(t, null());
+    action::op == "read" => ask(
+        "receive",
+        (
+            peer: t::peer::id,
+            milliseconds: if(t::kind == "opened", READ, null())
+        ),
+        (s: t::s, peer: t::peer, state: action::value),
+        waiting
+    );
+    action::op == "compute" & t::kind == "bytes" & isText(action::value) => try(
+        "submit",
+        (peer: t::peer::id, input: action::value, milliseconds: COMPUTE),
+        (s: t::s, peer: t::peer, state: action::state),
+        waiting,
+        refused
+    );
+    else => close(t, "invalid Ebo transport action")
+}.
+
+waiting(t, nothing) = next(keep(t, t::state)).
+
+# There is no worker, or none is free.
+refused(t, reason) = continue(
+    (
+        s: t::s,
+        peer: (id: t::peer::id, state: t::state, budget: t::peer::budget)
+    ),
+    reason,
+    false
+).
+
+close(t, reason) = ask("drop", t::peer::id, (t: t, reason: reason), dropped).
+
+dropped(d, nothing) = gone(d::t, d::reason).
+
+gone(t, reason) = if(
+    isNull(reason),
+    next(t::s),
+    ask("warn", concat("connection closed: ", reason), t::s, warned)
+).
+
+warned(s, nothing) = next(s).

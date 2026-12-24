@@ -7,6 +7,7 @@ mod peers;
 mod session;
 mod tables;
 mod team;
+mod values;
 mod web;
 
 use crate::app::{Result, decode, encode, link};
@@ -39,11 +40,8 @@ use std::{
 use tables::Tables;
 use team::{Team, spread};
 use tiny_http::{Header, Request, Response, Server};
+use values::{err, field, items, list, record, size, text, word};
 use web::Web;
-
-fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
-}
 
 #[derive(Default)]
 struct System {
@@ -89,47 +87,6 @@ impl System {
     fn checkpoint(&self) -> Result<&Checkpoint> {
         let state = self.checkpoint.as_ref();
         state.ok_or_else(|| "no checkpoint is open".into())
-    }
-}
-
-fn text(value: impl Into<String>) -> Value {
-    Value::String(value.into().into())
-}
-
-fn list(items: impl Iterator<Item = Value>) -> Value {
-    Value::List(items.collect::<Vec<_>>().into())
-}
-
-fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
-    Value::Record(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
-}
-
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value> {
-    match value {
-        Value::Record(fields) => fields.get(name),
-        _ => None,
-    }
-    .ok_or_else(|| format!("missing {name}"))
-}
-
-fn word(value: &Value) -> Result<&str> {
-    match value {
-        Value::String(text) => Ok(text.as_str()),
-        _ => Err("expected a text".into()),
-    }
-}
-
-fn size(value: &Value) -> Result<usize> {
-    match value {
-        Value::Integer(n) => usize::try_from(*n).map_err(err),
-        _ => Err("expected a size".into()),
-    }
-}
-
-fn items(value: &Value) -> Result<&[Value]> {
-    match value {
-        Value::List(items) => Ok(items),
-        _ => Err("expected a list".into()),
     }
 }
 

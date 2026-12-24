@@ -1,212 +1,177 @@
-//! A bounded byte transport for the embedded Ebo connection machine.
+//! What the operating system does for `ebo-http`, whose program is
+//! `lang/http.ebo` in ebo-runtime: sockets, workers and the programs that
+//! speak HTTP. It decides nothing.
 #[path = "../contract.rs"]
 mod contract;
 #[path = "ebo-http/jobs.rs"]
 mod jobs;
-#[path = "ebo-http/reactor.rs"]
-mod reactor;
-use ebo_binary::Bytes;
+#[path = "ebo-http/sockets.rs"]
+mod sockets;
+#[path = "../system/values.rs"]
+mod values;
+
 use ebo_modules::{Program, Source};
-use ebo_runtime::program::{Value, offline_call};
-use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
-use std::time::{Duration, Instant};
+use ebo_runtime::{
+    lang::{Host, Tool},
+    program::{Value, offline_call},
+};
+use sockets::Sockets;
+use std::{
+    io::Write,
+    net::{Ipv4Addr, TcpListener},
+    process::ExitCode,
+    time::Duration,
+};
+use values::{err, field, items, list, record, size, text, word};
 
 #[global_allocator]
 static MEMORY: ebo_runtime::memory::Counted = ebo_runtime::memory::Counted;
 
-const PROGRAM: &str = include_str!("../../../../integration/http/server.ebo");
-const USAGE: &str = "usage: ebo-http [--async [--metal | --tunes [--metal] [--workers 1..=8]]] PORT [CONNECTIONS] (port 0 for auto, 1..=64 total, --async up to 16 active)";
-const READ_TIME: Duration = Duration::from_secs(3);
-const IDLE_TIME: Duration = Duration::from_secs(30);
-const WRITE_TIME: Duration = Duration::from_secs(1);
+type Result<T> = std::result::Result<T, String>;
 
-enum Action {
-    Read(Value),
-    WriteAndClose(Bytes),
-    Compute(String, Value),
-    Pending(jobs::Pending),
-    Close,
-}
-
-fn evaluate(program: &Program, entry: &str, args: Vec<Value>) -> io::Result<Action> {
-    let result = offline_call(program, entry, args).map_err(|e| io::Error::other(e.to_string()))?;
-    if let Value::Record(mut record) = result
-        && let Some(Value::String(op)) = record.remove("op")
-    {
-        match (op.as_str(), record.remove("value")) {
-            ("read", Some(state)) => return Ok(Action::Read(state)),
-            ("write_close", Some(Value::Bytes(bytes))) if bytes.len() <= 8192 => {
-                return Ok(Action::WriteAndClose((*bytes).clone()));
-            }
-            ("compute", Some(Value::String(input))) if input.len() <= 64 => {
-                return Ok(Action::Compute(
-                    input.to_string(),
-                    record
-                        .remove("state")
-                        .ok_or_else(|| io::Error::other("missing continuation"))?,
-                ));
-            }
-            ("close", _) => return Ok(Action::Close),
-            _ => {}
-        }
-    }
-    Err(io::Error::other("invalid Ebo transport action"))
-}
-
-fn read_event(stream: &mut TcpStream, deadline: Instant) -> io::Result<(&'static str, Bytes)> {
-    let mut buf = [0; 4096];
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            break;
-        }
-        stream.set_read_timeout(Some(left))?;
-        match stream.read(&mut buf) {
-            Ok(0) => return Ok(("eof", vec![].into())),
-            Ok(n) => return Ok(("bytes", buf[..n].to_vec().into())),
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                ) =>
-            {
-                break;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(("timeout", vec![].into()))
-}
-
-fn exchange(program: &Program, mut stream: TcpStream) -> io::Result<()> {
-    stream.set_nonblocking(false)?;
-    let deadline = Instant::now() + READ_TIME;
-    let mut action = evaluate(program, "start", vec![])?;
-    let mut budget = 8192;
-    while let Action::Read(state) = action {
-        let (event, bytes) = read_event(&mut stream, deadline)?;
-        if bytes.len() > budget {
-            return Err(io::Error::other("transport read budget exhausted"));
-        }
-        budget -= bytes.len();
-        action = evaluate(
-            program,
-            "step",
-            vec![state, Value::String(event.into()), Value::Bytes(bytes.into())],
-        )?;
-        if event != "bytes" && matches!(action, Action::Read(_)) {
-            return Err(io::Error::other("read after terminal event"));
-        }
-    }
-    if let Action::WriteAndClose(bytes) = action {
-        stream.set_write_timeout(Some(WRITE_TIME))?;
-        stream.write_all(bytes.as_slice())?;
-        finish(&mut stream)?;
-    }
-    Ok(())
-}
-
-fn finish(stream: &mut TcpStream) -> io::Result<()> {
-    // Closing with unread input can reset the connection before the
-    // peer sees EOF. Discard at most 64 KiB already queued, never wait.
-    stream.shutdown(Shutdown::Write)?;
-    stream.set_nonblocking(true)?;
-    let mut discard = [0; 4096];
-    for _ in 0..16 {
-        match stream.read(&mut discard) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(()) // Dropping the owned stream closes it on every path.
-}
-
-fn accept(listener: &TcpListener) -> io::Result<TcpStream> {
-    let deadline = Instant::now() + IDLE_TIME;
-    while Instant::now() < deadline {
-        match listener.accept() {
-            Ok((stream, _)) => return Ok(stream),
-            Err(e) if e.kind() == io::ErrorKind::ConnectionAborted => continue,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Err(io::Error::new(io::ErrorKind::TimedOut, "listener idle"))
-}
-
-fn main() -> io::Result<()> {
-    ebo_runtime::memory::configure(None).map_err(io::Error::other)?;
-    let usage = || io::Error::new(io::ErrorKind::InvalidInput, USAGE);
-    let mut args = std::env::args().skip(1).peekable();
-    let asynchronous = args.next_if(|a| a == "--async").is_some();
-    let tunes = asynchronous && args.next_if(|a| a == "--tunes").is_some();
-    let metal = asynchronous && args.next_if(|a| a == "--metal").is_some();
-    let workers = if tunes && args.next_if(|a| a == "--workers").is_some() {
-        args.next()
-            .and_then(|s| s.parse::<usize>().ok())
-            .filter(|n| (1..=8).contains(n))
-            .ok_or_else(usage)?
-    } else {
-        4
+macro_rules! files {
+    ($($name:literal),*) => {
+        [$(($name, include_str!(concat!("../../../../integration/http/", $name)))),*]
     };
-    let port = args
-        .next()
-        .and_then(|s| s.parse::<u16>().ok())
-        .ok_or_else(usage)?;
-    let count = args
-        .next()
-        .as_deref()
-        .unwrap_or("1")
-        .parse::<usize>()
-        .map_err(|_| usage())?;
-    if !(1..=64).contains(&count) || args.next().is_some() {
-        return Err(usage());
+}
+/// The programs that connections and workers may use.
+const FILES: [(&str, &str); 5] = files![
+    "server.ebo",
+    "depot-server.ebo",
+    "depot.ebo",
+    "tunes-server.ebo",
+    "tunes.ebo"
+];
+
+/// Link one of the programs, which may import only these others.
+fn open(main: &str, imports: &[&str]) -> Result<Program> {
+    let find = |name: &str| {
+        let file = FILES.iter().find(|(known, _)| *known == name);
+        let (name, text) = file.ok_or_else(|| format!("no program {name}"))?;
+        Ok(Source::new(*name, *text))
+    };
+    Program::link(find(main)?, |_, path| {
+        let name = path.strip_prefix("./").unwrap_or(path);
+        match imports.contains(&name) {
+            true => find(name),
+            false => Err(format!("ungranted import {path}")),
+        }
+    })
+    .map_err(err)
+}
+
+#[derive(Default)]
+struct Server {
+    program: Option<Program>,
+    pool: Option<jobs::Pool>,
+    sockets: Option<Sockets>,
+}
+
+impl Server {
+    /// What a function of the program wants next.
+    fn evaluate(&self, value: &Value) -> Result<Value> {
+        let program = self.program.as_ref().ok_or("no program is open")?;
+        let arguments = items(field(value, "arguments")?)?.to_vec();
+        let wants = offline_call(program, word(field(value, "entry")?)?, arguments);
+        let Value::Record(mut wants) = wants.map_err(err)? else {
+            return Err("invalid Ebo transport action".into());
+        };
+        let mut part = |name: &str| wants.remove(name).unwrap_or(Value::Null);
+        Ok(record(
+            ["op", "value", "state"].map(|name| (name, part(name))),
+        ))
     }
-    let device = if metal {
-        jobs::Device::Metal
-    } else {
-        jobs::Device::Cpu
-    };
-    // The depot refuses overlapping work. Tune requests wait for a worker.
-    let app = if tunes {
-        Some((jobs::TUNES, workers, reactor::ACTIVE))
-    } else if metal {
-        Some((jobs::DEPOT, 1, 1))
-    } else {
-        None
-    };
-    let (program, pool) = if let Some((app, workers, limit)) = app {
-        let hooks = (0..workers)
-            .map(|_| Box::new(|| {}) as jobs::Hook)
-            .collect();
-        let pool = jobs::Pool::start(app, device, limit, hooks)?;
-        (app.link()?, Some(pool))
-    } else {
-        let program = Program::link(Source::new("server.ebo", PROGRAM), |_, _| {
-            Err("external resources disabled".into())
-        })
-        .map_err(|e| io::Error::other(e.to_string()))?;
-        (program, None)
-    };
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-    listener.set_nonblocking(true)?;
-    println!("{}", listener.local_addr()?);
-    io::stdout().flush()?;
-    if asynchronous {
-        return reactor::run(&program, listener, count, pool.as_ref());
+
+    fn sockets(&mut self) -> Result<&mut Sockets> {
+        self.sockets
+            .as_mut()
+            .ok_or_else(|| "nothing listens".into())
     }
-    for _ in 0..count {
-        let stream = accept(&listener)?;
-        if let Err(e) = exchange(&program, stream) {
-            eprintln!("connection closed: {e}");
+}
+
+impl Host for Server {
+    fn perform(&mut self, primitive: &str, value: Value) -> Result<Value> {
+        let time = |value: &Value| Ok::<_, String>(Duration::from_millis(size(value)? as u64));
+        match primitive {
+            "openProgram" => {
+                let imports = items(field(&value, "imports")?)?;
+                let imports = imports.iter().map(word).collect::<Result<Vec<_>>>()?;
+                self.program = Some(open(word(field(&value, "main")?)?, &imports)?);
+            }
+            "openWorkers" => {
+                let device = match word(field(&value, "device")?)? {
+                    "metal" => jobs::Device::Metal,
+                    _ => jobs::Device::Cpu,
+                };
+                let work = match word(field(&value, "kind")?)? {
+                    "keyed" => jobs::KEYED,
+                    _ => jobs::DENSE,
+                };
+                let hooks = 0..size(field(&value, "workers")?)?;
+                let hooks = hooks.map(|_| Box::new(|| {}) as jobs::Hook).collect();
+                let task = word(field(&value, "task")?)?.to_owned();
+                let limit = size(field(&value, "limit")?)?;
+                self.pool = Some(jobs::Pool::start(task, work, device, limit, hooks)?);
+            }
+            "listen" => {
+                let port = u16::try_from(size(&value)?).map_err(err)?;
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(err)?;
+                let address = listener.local_addr().map_err(err)?.to_string();
+                self.sockets = Some(Sockets::new(listener)?);
+                return Ok(text(address));
+            }
+            "print" => {
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "{}", word(&value)?).map_err(err)?;
+                out.flush().map_err(err)?;
+            }
+            "warn" => eprintln!("{}", word(&value)?),
+            "evaluate" => return self.evaluate(&value),
+            "next" => {
+                let accept = matches!(field(&value, "accept")?, Value::Bool(true));
+                let idle = time(field(&value, "idle")?)?;
+                return self.sockets()?.next(accept, idle);
+            }
+            "receive" => {
+                let most = match field(&value, "milliseconds")? {
+                    Value::Null => None,
+                    most => Some(time(most)?),
+                };
+                self.sockets()?.receive(field(&value, "peer")?, most)?;
+            }
+            "send" => {
+                let most = size(field(&value, "most")?)?;
+                let bytes = match field(&value, "bytes")? {
+                    Value::Bytes(bytes) if bytes.len() <= most => (**bytes).clone(),
+                    _ => return Err("invalid Ebo transport action".into()),
+                };
+                let time = time(field(&value, "milliseconds")?)?;
+                self.sockets()?.send(field(&value, "peer")?, bytes, time)?;
+            }
+            "submit" => {
+                let pool = self.pool.as_ref().ok_or("failed")?;
+                let answer = pool.submit(word(field(&value, "input")?)?.into())?;
+                let time = time(field(&value, "milliseconds")?)?;
+                self.sockets()?.wait(field(&value, "peer")?, answer, time)?;
+            }
+            "drop" => self.sockets()?.drop(&value)?,
+            _ => return Err(format!("unknown primitive {primitive}")),
+        }
+        Ok(Value::Null)
+    }
+}
+
+fn main() -> ExitCode {
+    let arguments = list(std::env::args().skip(1).map(text));
+    let run = || {
+        ebo_runtime::memory::configure(None)?;
+        Tool::named("http").run("start", vec![arguments], &mut Server::default())
+    };
+    match run() {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
         }
     }
-    Ok(())
 }

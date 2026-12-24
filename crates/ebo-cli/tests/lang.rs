@@ -72,6 +72,7 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/stream",
         "lang/session",
         "lang/cluster",
+        "lang/http",
         "lang/db",
         "lang/functions",
         "lang/revisions",
@@ -95,13 +96,14 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
             "{name}.tree is out of date. Run this test with EBO_BOOT=write"
         );
         // Ebo trusts the names in a saved tree, so they are checked here.
-        let program = ebo_modules::Program::link(ebo_modules::Source::new(name, &source), |_, path| {
-            let library = path.strip_prefix("src::").ok_or("not a shipped source")?;
-            let text = std::fs::read_to_string(dir.join(format!("lang/{library}.ebo")))
-                .map_err(|e| e.to_string())?;
-            Ok(ebo_modules::Source::new(library, text))
-        })
-        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let program =
+            ebo_modules::Program::link(ebo_modules::Source::new(name, &source), |_, path| {
+                let library = path.strip_prefix("src::").ok_or("not a shipped source")?;
+                let text = std::fs::read_to_string(dir.join(format!("lang/{library}.ebo")))
+                    .map_err(|e| e.to_string())?;
+                Ok(ebo_modules::Source::new(library, text))
+            })
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         // The tools that run at each start also have their code saved.
         let file = file.with_extension("code");
         if !file.exists() {

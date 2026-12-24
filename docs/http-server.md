@@ -41,7 +41,7 @@ The default handles one connection at a time. A client that pauses halfway throu
 cargo run --locked -p ebo-cli --bin ebo-http -- --async 8080 32
 ```
 
-Here **32 is the total connection budget**. The [reactor](../crates/ebo-cli/src/bin/ebo-http/reactor.rs) handles **up to 16 active connections** at a time. A closed connection frees an active slot. It still counts toward the total, even if the peer disconnected before sending a request. Extra clients may wait in the operating system backlog. Both modes default to one total connection, so pass a larger count for concurrency.
+Here **32 is the total connection budget**. The [reactor](../crates/ebo-runtime/src/lang/http.ebo), an Ebo program, handles **up to 16 active connections** at a time. A closed connection frees an active slot. It still counts toward the total, even if the peer disconnected before sending a request. Extra clients may wait in the operating system backlog. Both modes default to one total connection, so pass a larger count for concurrency.
 
 To see a partial request stay open while another client receives a full response, run the socket test. It completes the first request only after the second has received its reply.
 
@@ -49,7 +49,7 @@ To see a partial request stay open while another client receives a full response
 cargo test --locked -p ebo-cli --test http_transport stalled_peer_cannot_block_later_requests
 ```
 
-Both modes use the same Ebo `start` and `step` functions. Each client keeps its own buffer and write offset. The reactor polls nonblocking sockets on one thread, reading at most 4,096 bytes or writing at most 1,024 bytes per client per turn. It pauses for one millisecond between passes. A blocked socket yields to the next client. CPU-heavy Ebo evaluation still occupies the thread.
+Both modes use the same Ebo `start` and `step` functions. The default mode is the same reactor with one active connection. Each client keeps its own buffer and write offset. The [host](../crates/ebo-cli/src/bin/ebo-http/sockets.rs) polls nonblocking sockets on one thread, reading at most 4,096 bytes or writing at most 1,024 bytes per client per turn. It pauses for one millisecond after a pass in which nothing happened. A blocked socket yields to the next client. CPU-heavy Ebo evaluation still occupies the thread.
 
 ## Serve RDF counts with Metal
 
@@ -126,9 +126,8 @@ consume the connection budget. Keep it out of production.
   to 32 header fields. Exceeding either returns 431. A partial request at
   EOF returns 400. Empty EOF closes silently. A three-second read deadline
   yields 408. A disconnected peer may never receive a reply.
-* The host limits transport input and output to 8 KiB each. Sequential
-  writes use a one-second socket timeout. Async writes have a one-second
-  deadline for the entire reply. The reactor checks deadlines on each
+* The reactor limits transport input and output to 8 KiB each. Writes
+  have a one-second deadline for the entire reply. The reactor checks deadlines on each
   turn. The listener times out after 30 idle seconds waiting for a client. After shutting down output it discards up to 64 KiB of
   queued input without waiting. Unbounded or continuing input can still
   cause a TCP reset.
