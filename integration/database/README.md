@@ -91,6 +91,10 @@ the log. A record that was cut short was never confirmed and is dropped.
 
 ## Differences from other servers
 
+- Numbers are spelled as the W3C tests expect, which differs by operation. SUM
+  and AVG without `DISTINCT` write doubles as `3.21E4`, other arithmetic as
+  `32100`. AVG, COALESCE and casts keep a point in whole decimals. TSV writes a
+  double's exponent as a lower case `e`.
 - Literals are kept as written. `"007"` and `"7"` are two terms, where
   Oxigraph stores one.
 - Not supported: `SERVICE`, custom aggregates, and `LOAD`, which fails unless it

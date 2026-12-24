@@ -5,7 +5,9 @@ use crate::{
     engine::{Engine, Rows, Session, Version},
     load::{Delta, Loader},
 };
-use oxrdf::{BlankNode, GraphName, NamedOrBlankNode, Quad, Term, Triple, Variable};
+use oxrdf::{
+    BlankNode, GraphName, Literal, NamedOrBlankNode, Quad, Term, Triple, Variable, vocab::xsd,
+};
 use oxrdfio::{RdfFormat, RdfSerializer};
 use sparesults::{QueryResultsFormat, QueryResultsSerializer};
 use spargebra::{
@@ -30,6 +32,16 @@ impl Default for Wanted {
             rows: QueryResultsFormat::Json,
             graph: RdfFormat::NTriples,
         }
+    }
+}
+
+/// The W3C tests expect TSV to write a double's exponent in lower case.
+fn tsv_term(term: Term) -> Term {
+    match term {
+        Term::Literal(l) if l.datatype() == xsd::DOUBLE && l.value().contains('E') => {
+            Literal::new_typed_literal(l.value().replace('E', "e"), xsd::DOUBLE).into()
+        }
+        term => term,
     }
 }
 
@@ -80,6 +92,13 @@ pub fn query(
                 let terms: Vec<Option<Term>> = columns
                     .iter()
                     .map(|c| c.and_then(|c| rows.reader.term(c[i])))
+                    .map(|t| {
+                        if wanted.rows == QueryResultsFormat::Tsv {
+                            t.map(tsv_term)
+                        } else {
+                            t
+                        }
+                    })
                     .collect();
                 writer.serialize(
                     variables

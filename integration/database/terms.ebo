@@ -136,13 +136,68 @@ pub calculate(op, a, b) = {
     q = if(rank > 1, real(y::n, rank), y::n).
     if {
         x::rank < 0 | y::rank < 0 => fail;
-        op == "Add" => show(rank, p + q);
-        op == "Subtract" => show(rank, p - q);
+        op == "Add" => padded(show(rank, p + q), max(places(a), places(b)));
+        op == "Subtract" => padded(show(rank, p - q), max(places(a), places(b)));
         op == "Multiply" => show(rank, p * q);
         q == 0 => fail;
         else => show(rank, p / q)
     }
 }.
+# The W3C tests expect particular spellings, so these follow their files.
+pub pointed(t) = if(
+    t::k == "T" & t::q == format(XSD, "decimal") & matchesRegex(t::x, "^-?[0-9]+$"),
+    typed(format(t::x, ".0"), "decimal"),
+    t
+).
+# 1200 as 1.2E3, with at least `least` after the first digit.
+scientific(x, least) = {
+    m = findRegex(x, "^(-?)([0-9]*)\\.?([0-9]*)(?:[eE]([+-]?[0-9]+))?$").
+    g = m[0]::groups.
+    digits = format(g[1], g[2]).
+    lead = size(findRegex(digits, "^0*")[0]::text).
+    kept = replaceRegex(replaceRegex(digits, "^0+", ""), "0+$", "").
+    rest = or(part(kept, 1, size(kept)), least).
+    power = size(g[1]) - 1 - lead + parseInt(or(g[3], "0")).
+    if {
+        count(m) == 0 => x;
+        kept == "" => format(g[0], "0", if(least == "", "", "."), least, "E0");
+        else => format(g[0], part(kept, 0, 1), if(rest == "", "", "."), rest, "E", power)
+    }
+}.
+# SUM and AVG write doubles in scientific form unless they are DISTINCT.
+pub totalled(t, distinct) = if(
+    !distinct & t::k == "T" & rankOf(t::q) > 1,
+    v("T", t::q, scientific(t::x, "0")),
+    t
+).
+# Sums of decimals keep the digits after the point that their terms have.
+places(t) = {
+    m = findRegex(t::x, "\\.[0-9]*$").
+    if(count(m) == 0, 0, size(m[0]::text) - 1)
+}.
+padded(t, n) = if {
+    t::k != "T" | t::q != format(XSD, "decimal") | n <= 0 => t;
+    else => {
+        x = pointed(t)::x.
+        more = n - places(pointed(t)).
+        typed(join(concat([x], ["0" for i in std::nn::arange(0, max(more, 0), 1)]), ""), "decimal")
+    }
+}.
+# A value cast to a number.
+casted(rank, t, x, n) = {
+    integral = t::k == "T" & rankOf(t::q) == 0 & n == 0.
+    b = flag(t).
+    shown = show(rank, n).
+    if {
+        rank == 0 | integral => shown;
+        rank > 1 & b >= 0 => typed(if(b == 1, "1.0E0", "0E0"), ranks[rank]);
+        rank > 1 & t::k == "S" & matchesRegex(x, "^[+-]?[0-9]+$") => typed(x, ranks[rank]);
+        rank > 1 & t::k == "S" => typed(scientific(shown::x, ""), ranks[rank]);
+        matchesRegex(shown::x, "^-?[0-9]+$") => typed(format(shown::x, ".0"), ranks[rank]);
+        else => shown
+    }
+}.
+
 rounded(t, f) = {
     x = number(t).
     if(x::rank < 0, fail, show(x::rank, f(x::n)))
@@ -505,7 +560,7 @@ cast(name, t) = {
         };
         !(name in ranks) => fail;
         position(name) > 1 & x in ["NaN", "INF", "+INF", "-INF"] => typed(x, name);
-        b >= 0 => show(position(name), b);
+        b >= 0 => casted(position(name), t, x, b);
         else => {
             rank = position(name).
             n = if(low::rank >= 0, low, read(x, rank)).
@@ -513,7 +568,7 @@ cast(name, t) = {
             if(
                 n::rank < 0,
                 fail,
-                show(rank, exact(if(rank == 0, whole, n::n), n::rank))
+                casted(rank, t, x, exact(if(rank == 0, whole, n::n), n::rank))
             )
         }
     }

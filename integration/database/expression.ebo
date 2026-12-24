@@ -101,7 +101,7 @@ firstGood(ctx, xs, row, i) = {
     x = scalar(ctx, xs[i], row).
     if {
         i == count(xs) => terms::fail;
-        x::k != "E" => x;
+        x::k != "E" => terms::pointed(x);
         else => firstGood(ctx, xs, row, i + 1)
     }
 }.

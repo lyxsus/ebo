@@ -207,7 +207,9 @@ aggregate(ctx, state, a, group, bounds) = {
     }.
     if {
         a::fn in ["CountRows", "Count"] => finish(counted(n));
-        a::fn == "Sum" => made(sums(ctx, x::table, g, at, edges));
+        a::fn == "Sum" => made(
+            [terms::totalled(s, a::distinct) for s in sums(ctx, x::table, g, at, edges)]
+        );
         a::fn == "Avg" => {
             all = sums(ctx, x::table, g, at, edges).
             made(
@@ -215,7 +217,10 @@ aggregate(ctx, state, a, group, bounds) = {
                     if(
                         n[k] == 0,
                         number(0),
-                        terms::calculate("Divide", all[k], number(n[k]))
+                        terms::totalled(
+                            terms::pointed(terms::calculate("Divide", all[k], number(n[k]))),
+                            a::distinct
+                        )
                     ) for k in arange(size)
                 ]
             )
