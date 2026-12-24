@@ -1,0 +1,123 @@
+# `ebo learn skill`: build, check, unpack and run skill packages. The host
+# reads and verifies packages and banks and runs them. Reports are JSON texts.
+...std::prelude.
+...std::collections.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, finish, usage, follow, object, isNatural, natural, toMap } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+print(text) = ask("write", concat(text, "\n"), null(), wrote).
+wrote(s, nothing) = finish(true).
+printed(s, text) = print(text).
+
+pub start(a) = {
+    n = count(a).
+    op = if(n >= 2, a[0], "").
+    if {
+        op == "pack" & n == 3 => ask("pack", (file: a[1], output: a[2]), null(), printed);
+        op == "witness" & n == 2 => ask("witness", a[1], null(), printed);
+        op == "contract" & n <= 3 => ask(
+            "contract",
+            (bank: a[1], probes: if(n == 3, a[2], null())),
+            null(),
+            printed
+        );
+        op == "inspect" & n == 2 => load(a, null(), inspected);
+        op == "verify" & n == 2 => load(a, null(), verified);
+        op == "verify" & n == 4 => if(
+            a[2] == "--expect",
+            load(a, a[3], verified),
+            usage()
+        );
+        op == "unpack" & n == 3 => load(a, null(), unpacking);
+        op in ["run", "discover", "verify-plan"] => flags(a);
+        else => usage()
+    }
+}.
+
+load(a, pin, next) = ask("load", (file: a[1], pin: pin), a, next).
+
+inspected(a, nothing) = ask("receipt", null(), null(), described).
+described(s, receipt) = ask("spec", null(), receipt, specified).
+specified(receipt, spec) = print(
+    object([(name: "receipt", value: receipt), (name: "spec", value: spec)])
+).
+verified(a, nothing) = ask("receipt", null(), null(), printed).
+unpacking(a, nothing) = ask("unpack", a[2], null(), verified).
+
+# The options of the commands that execute, each with a value.
+flags(a) = {
+    read = pairs(a, 2, emptyMap()).
+    if {
+        get(toMap(read), "odd")::tag == "Some" => usage();
+        get(toMap(read), "twice")::tag == "Some" => fail(
+            concat("duplicate option ", read::twice)
+        );
+        else => checked(a, read::options)
+    }
+}.
+given(map, name) = if(get(map, name)::tag == "Some", get(map, name)::value, null()).
+present(map, name) = get(map, name)::tag == "Some".
+
+pairs(a, at, options) = if {
+    at >= count(a) => (options: options);
+    at + 1 >= count(a) => (odd: true);
+    get(options, a[at])::tag == "Some" => (twice: a[at]);
+    else => pairs(a, at + 2, put(options, a[at], a[at + 1]))
+}.
+
+# Whether the map has no names but these.
+only(o, names) = count([e for e in entries(o) if !(e::key in names)]) == 0.
+
+checked(a, o) = if {
+    !present(o, "--expect") => fail("expected an external --expect SHA256 pin");
+    !present(o, "--bank") => fail("expected --bank BANK");
+    else => ask(
+        "load",
+        (file: a[1], pin: given(o, "--expect")),
+        (a: a, o: o),
+        pinned
+    )
+}.
+pinned(s, nothing) = ask("bank", given(s::o, "--bank"), s, banked).
+banked(s, nothing) = if(s::a[0] == "discover", discover(s), planned(s)).
+
+discover(s) = {
+    o = s::o.
+    uses = if(present(o, "--uses"), given(o, "--uses"), "1").
+    bytes = if(present(o, "--bytes"), given(o, "--bytes"), "16777216").
+    if {
+        !isNatural(uses) => fail("expected integer --uses");
+        natural(uses) > 4294967295 => fail("expected integer --uses");
+        !isNatural(bytes) => fail("expected integer --bytes");
+        !only(o, ["--expect", "--bank", "--uses", "--bytes", "--output"]) => usage();
+        else => ask(
+            "discover",
+            (uses: natural(uses), bytes: natural(bytes), output: given(o, "--output")),
+            null(),
+            printed
+        )
+    }
+}.
+
+planned(s) = if(
+    present(s::o, "--plan"),
+    ask("plan", given(s::o, "--plan"), s, inputs),
+    inputs(s, null())
+).
+inputs(s, nothing) = {
+    o = s::o.
+    op = s::a[0].
+    planned = present(o, "--plan").
+    if {
+        op == "verify-plan" & only(o, ["--expect", "--bank", "--plan"]) => if(
+            planned,
+            ask("planReceipt", null(), null(), printed),
+            fail("expected --plan FILE")
+        );
+        !present(o, "--input") => fail("expected --input INPUT");
+        op != "run" | !only(o, ["--expect", "--bank", "--plan", "--input"]) => usage();
+        else => ask("run", given(o, "--input"), null(), printed)
+    }
+}.

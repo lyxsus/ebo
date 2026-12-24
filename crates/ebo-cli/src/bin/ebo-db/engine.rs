@@ -167,10 +167,7 @@ impl Session<'_, '_> {
         delta: &mut Delta,
     ) -> R<Version> {
         let store = self.store(version);
-        let texts = &version.data.texts;
-        let inference = config.request(full, |key| {
-            Ok(texts.find(key)?.ok_or("a term of the rules is missing")? as i64)
-        })?;
+        let inference = config.request(full, number(&version.data.texts))?;
         let made = Tree::of(&self.call("reason", vec![store, inference, stated.tree.value()])?)?;
         let mut data = (*version.data).clone();
         for (name, stack) in [("derived", Stack::Derived), ("helpers", Stack::Helpers)] {
@@ -196,6 +193,50 @@ impl Session<'_, '_> {
         let version = self.numbered(version, config, &mut delta)?;
         let (version, nothing) = self.change(&version, &Delta::default())?;
         self.reason(&version, &nothing, config, true, &mut delta)
+    }
+    /// The ways in which the rules conclude these quads.
+    pub fn ways(&mut self, version: &Version, config: &Config, goals: &[Row]) -> R<Vec<Way>> {
+        let store = self.store(version);
+        let inference = config.request(false, number(&version.data.texts))?;
+        let goals = quads(goals)?;
+        let made = Tree::of(&self.call("why", vec![store, inference, goals.value()])?)?;
+        let Tree::List(found) = made else {
+            return Err("why returned no list".into());
+        };
+        let mut ways = vec![];
+        for part in &found {
+            let Tree::Number(rule) = part.get("rule")? else {
+                return Err("a way names no rule".into());
+            };
+            let rule = usize::try_from(*rule)?;
+            let columns = columns(part.get("columns")?)?;
+            for row in 0..columns.first().map_or(0, Vec::len) {
+                let words: Vec<i64> = columns[1..].iter().map(|c| c[row]).collect();
+                let mut atoms = words.chunks(3).map(|a| [a[0], a[1], a[2]]);
+                ways.push(Way {
+                    rule,
+                    graph: columns[0][row],
+                    head: atoms.next().ok_or("a way has no conclusion")?,
+                    premises: atoms.collect(),
+                });
+            }
+        }
+        Ok(ways)
+    }
+    /// Whether each quad is stated, and whether it is derived.
+    pub fn kinds(&mut self, version: &Version, asked: &[Row]) -> R<Vec<(bool, bool)>> {
+        let store = self.store(version);
+        let asked = quads(asked)?;
+        let made = Tree::of(&self.call("kinds", vec![store, asked.value()])?)?;
+        let columns = columns(&made)?;
+        let [stated, derived] = columns.as_slice() else {
+            return Err("kinds returned an unexpected shape".into());
+        };
+        Ok(stated
+            .iter()
+            .zip(derived)
+            .map(|(s, d)| (*s > 0, *d > 0))
+            .collect())
     }
     /// The derived quads of both stacks, sorted.
     fn derived(&mut self, version: &Version) -> R<Vec<Row>> {
@@ -364,6 +405,37 @@ impl Session<'_, '_> {
             reader,
         })
     }
+}
+
+/// A conclusion of a rule and the premises that give it.
+pub struct Way {
+    pub rule: usize,
+    pub graph: i64,
+    pub head: [i64; 3],
+    pub premises: Vec<[i64; 3]>,
+}
+
+/// The number that the store has for a term of the rules, by its key.
+fn number(texts: &ebo_runtime::program::Stores) -> impl Fn(&str) -> R<i64> {
+    |key| Ok(texts.find(key)?.ok_or("a term of the rules is missing")? as i64)
+}
+
+/// The cells of a list of columns.
+fn columns(tree: &Tree) -> R<Vec<Vec<i64>>> {
+    let Tree::List(columns) = tree else {
+        return Err("expected columns".into());
+    };
+    let cells = columns.iter().map(|column| match column {
+        Tree::Cells(t) => Ok(data::cells(t)),
+        _ => Err("expected a column".into()),
+    });
+    cells.collect()
+}
+
+/// The four columns of some quads.
+fn quads(rows: &[Row]) -> R<Tree> {
+    let column = |k: usize| Ok(Tree::Cells(data::ints(rows.iter().map(|r| r[k]))?));
+    Ok(Tree::List((0..4).map(column).collect::<R<_>>()?))
 }
 
 /// Quads from their four columns.

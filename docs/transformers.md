@@ -42,9 +42,9 @@ and token list. It evaluates the program's `logits` and the Ebo expression
 `argmax(logits[count(tokens) - 1])`, appends that ID and repeats up to
 the requested number of steps or EOS. Ties select the first index. The
 context limit comes from max_position_embeddings or n_positions. This host
-accepts a single program with no additional imports. The runtime's
-1,048,576-element gather limit also applies to embedding lookups, which
-limits Qwen3-1.7B to 512 positions per pass. Use `ebo run` for
+accepts a single program with no additional imports. Embedding
+lookups, like other dense gathers, may be as large as the memory limit
+allows. Use `ebo run` for
 ordinary Ebo modules, including direct SafeTensors imports.
 
 ### Dense CPU operations

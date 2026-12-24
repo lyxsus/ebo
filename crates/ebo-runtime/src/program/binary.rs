@@ -47,15 +47,18 @@ pub(super) fn integer(v: &Value) -> Checked<usize> {
 pub(super) fn indices(v: &Value) -> Checked<Vec<usize>> {
     match v {
         Value::List(v) if v.len() <= LIMIT => v.iter().map(integer).collect(),
-        Value::Dense(t) if t.shape().len() == 1 && t.dtype().integer() && t.len() <= LIMIT => (0
-            ..t.len())
-            .map(|i| {
-                let Scalar::Int(n) = t.get(i)? else {
-                    unreachable!()
-                };
-                usize::try_from(n).map_err(|_| "expected nonnegative indices".into())
-            })
-            .collect(),
+        Value::Dense(t)
+            if t.shape().len() == 1 && t.dtype().integer() && t.len() <= super::tensor_cells() =>
+        {
+            (0..t.len())
+                .map(|i| {
+                    let Scalar::Int(n) = t.get(i)? else {
+                        unreachable!()
+                    };
+                    usize::try_from(n).map_err(|_| "expected nonnegative indices".into())
+                })
+                .collect()
+        }
         _ => Err("expected a bounded vector of indices".into()),
     }
 }
@@ -198,7 +201,7 @@ pub(super) fn gather(x: &Value, route: &Value, axis: usize) -> Checked<Value> {
         Value::Quantized(q) if axis == 0 => q.gather(&ids),
         Value::Dense(t) => {
             let n = t.shape().get(axis).ok_or("gather axis out of bounds")?;
-            if t.len() / (*n).max(1) > LIMIT / ids.len().max(1) && !ids.is_empty() {
+            if t.len() / (*n).max(1) > super::tensor_cells() / ids.len().max(1) && !ids.is_empty() {
                 return Err("gather exceeds element budget".into());
             }
             t.gather(axis, &ids).map(|v| Value::Dense(Box::new(v)))
