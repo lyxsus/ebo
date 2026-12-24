@@ -156,6 +156,8 @@ struct Hot {
     code: Code,
     #[cfg(not(target_family = "wasm"))]
     machine: emit::Slot,
+    #[cfg(not(target_family = "wasm"))]
+    typed: emit::typed::Slot,
 }
 
 impl From<Code> for Hot {
@@ -164,6 +166,8 @@ impl From<Code> for Hot {
             code,
             #[cfg(not(target_family = "wasm"))]
             machine: emit::Slot::default(),
+            #[cfg(not(target_family = "wasm"))]
+            typed: emit::typed::Slot::default(),
         }
     }
 }
@@ -2037,7 +2041,7 @@ impl Run<'_, '_> {
         #[cfg(not(target_family = "wasm"))]
         if !self.traced
             && !self.watched
-            && let Some(v) = body.typed.call(self, body, frame)
+            && let Some(v) = body.typed.call(self, emit::typed::Root::Body(body), frame)
         {
             return Some(Some(Step::Done(v)));
         }
@@ -2928,7 +2932,15 @@ impl Run<'_, '_> {
                     }
                     return Some(state);
                 }
-                for i in 0..steps {
+                let mut i = 0;
+                while i < steps {
+                    #[cfg(not(target_family = "wasm"))]
+                    if outer.is_none() && !self.watched && self.unfollowed() {
+                        i = body.typed.iterate(self, body, &mut state, i, steps);
+                        if i == steps {
+                            break;
+                        }
+                    }
                     self.follow(&state);
                     let inner = self.frame(body, outer.as_ref());
                     {
@@ -2941,6 +2953,7 @@ impl Run<'_, '_> {
                         Some(v) => v,
                         None => self.body(body, inner, Some(at.clone()))?,
                     };
+                    i += 1;
                 }
                 state
             }
@@ -3145,10 +3158,7 @@ impl Run<'_, '_> {
                 Value::List(out.into())
             }
             Code::Collect(clauses, element) => {
-                let mut out = vec![];
-                let mut budget = super::LIST_LIMIT;
-                self.collect(clauses, element, frame, &mut out, &mut budget)?;
-                Value::List(out.into())
+                Value::List(self.gather(clauses, element, frame)?.into())
             }
         })
     }
@@ -3218,6 +3228,11 @@ impl Run<'_, '_> {
                 Err(e) => self.fail(at, "P001", e),
             },
         }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn unfollowed(&self) -> bool {
+        (self.host.as_ref()).is_none_or(|host| host.fold_trace.is_none())
     }
 
     /// Keep the state of a loop for a caller that wants to see each.
@@ -3382,6 +3397,42 @@ impl Run<'_, '_> {
         self.depth -= 1;
         self.stack -= room.bytes();
         answer
+    }
+
+    fn gather(
+        &mut self,
+        clauses: &[Clause],
+        element: &Hot,
+        frame: &Rc<Frame>,
+    ) -> Option<Vec<Value>> {
+        let mut out = vec![];
+        let mut budget = super::LIST_LIMIT;
+        let Some((Clause::Each(at, source, site), rest)) = clauses.split_first() else {
+            self.collect(clauses, element, frame, &mut out, &mut budget)?;
+            return Some(out);
+        };
+        let items = self.items(source, frame, site)?;
+        let Some(left) = budget.checked_sub(items.len()) else {
+            return self.fail(site, "P001", "generator budget exceeded");
+        };
+        budget = left;
+        for (i, item) in items.iter().enumerate() {
+            #[cfg(not(target_family = "wasm"))]
+            if !self.traced && !self.watched {
+                let root = emit::typed::Root::Loop(*at, rest, &element.code);
+                let more = (element.typed).items(self, root, frame, &items[i..], budget);
+                if let Some(mut more) = more {
+                    if out.is_empty() {
+                        return Some(more);
+                    }
+                    out.append(&mut more);
+                    return Some(out);
+                }
+            }
+            frame.places.borrow_mut()[*at] = Place::Full(item.clone());
+            self.collect(rest, element, frame, &mut out, &mut budget)?;
+        }
+        Some(out)
     }
 
     fn collect(

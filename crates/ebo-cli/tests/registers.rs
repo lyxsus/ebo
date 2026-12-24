@@ -123,3 +123,90 @@ loose(n, name): String = if(n == 0, name, loose(n - 1, name)).";
     ];
     same(functions, "if(loose(2, \"q\") == \"q\", step(i, false, \"x\"), 0)", &calls);
 }
+
+#[test]
+fn made_values() {
+    let functions = "
+move(p, n) = if(n == 0, p, move((x: p::x + n, y: p::x, tag: p::tag), n - 1)).
+nest(p, n) = if(n == 0, p, (inner: nest((n: n, last: p), n - 1), n: n)).
+swap(a, b, n) = if(n == 0, [a, b], swap(b, a, n - 1)).
+mixed(n, v) = if { n == 0 => v; n == 1 => mixed(0, [v, n]); v == n => \"same\"; else => mixed(n - 1, v) }.
+pick(xs, n) = if(xs[0] == n, xs, pick([xs[0] + 1, xs, (n: n)], n)).
+all(n) = [move((x: n, y: 0, tag: \"t\"), 3), nest(n, 3), swap([n], (a: n), 3), mixed(4, 3), mixed(4, 7), mixed(4, \"4\")].";
+    let calls = [
+        "all(1)",
+        "all(2.5)",
+        "move((x: 9223372036854775800, y: 0, tag: null), 9)",
+        "move((x: 1, y: 0, tag: null), 9000)",
+        "count(pick([0], 2500))",
+        "nest([], 200)",
+        "move((x: 1, y: 0), 3)",
+        "move((x: \"a\", y: 0, tag: 1), 3)",
+        "[swap(1, \"a\", 5), swap(1, 2, 4), swap(true, 1, 3)]",
+    ];
+    same(functions, "if(count(all(i)) == 6, count(pick([0], 2)), 0)", &calls);
+}
+
+#[test]
+fn loops_of_steps() {
+    let functions = "
+step(s, i) = if(s::a > 10, (a: 0, b: s::b + 1), (a: s::a + i, b: s::b)).
+add(s, i) = s + i.
+half(s: Int, i): Int = if(s < 2, 1000000, floor(s / 2)).
+turn(s, i) = if(s == i, [s], if(i == 50000, \"end\", s)).
+fall(s, i) = if(i == 50000, s[0], s).";
+    let calls = [
+        "iterate((a: 0, b: 0), 70000, step)",
+        "iterate((a: 0), 70000, step)",
+        "iterate(0, 70000, add)",
+        "iterate(0.5, 70000, add)",
+        "iterate(9223372036854775000, 70000, add)",
+        "iterate(5, 70000, half)",
+        "iterate(1.5, 70000, half)",
+        "iterate(-1, 70000, turn)",
+        "iterate(60000, 70000, turn)",
+        "iterate([[1], 2], 70000, fall)",
+        "iterate(1, 70000, fall)",
+        "iterate(1, 0, add)",
+    ];
+    same(functions, "0", &calls);
+}
+
+#[test]
+fn list_expressions() {
+    let functions = "
+sq(x, k) = if(x > k, x * x, k - x).
+one(xs, k) = [sq(x, k) for x in xs if x > k].
+two(xs, k) = [(a: x, b: [y, k]) for x in xs for y in arange(0, 6, 2) if y > x].
+deep(xs, k) = [count([y for y in xs if y > x]) + k for x in xs].
+back(n, xs) = if(n == 0, xs, back(n - 1, [if(x == n, 0, x) for x in xs])).
+steps(n, a, b) = [x for x in arange(a, b, n)].
+late(xs, k) = {
+    big = [k, count(xs)].
+    [(x: x, at: if(x > 1, big, null), b: [big, x]) for x in xs]
+}.
+all(k) = [one([1, 2, 3], k), two([1, 2, 3], k), deep([1, 2, 3], k), back(3, [1, 2, 3]), late([1, 2], k), steps(2, 1, 8)].";
+    let calls = [
+        "all(1)",
+        "[one([], 1), one([1, 2.5, 3], 0), one([1, 2.5], 0.5)]",
+        "one([1, \"a\"], 0)",
+        "one(\"abc\", 0)",
+        "one((1, 2), 0)",
+        "one([4000000000], 0)",
+        "one([1, 4000000000, 5], 0)",
+        "[two([1, null], 2), 1]",
+        "deep(arange(0, 60, 1), 1)",
+        "deep([true, 1], 1)",
+        "back(4000, [1, 2, \"x\", [3]])",
+        "late(arange(0, 5000, 1), \"k\")[4321]",
+        "late([\"a\"], 1)",
+        "[steps(3, 0, 10), steps(1, 5, 5)]",
+        "steps(0, 0, 5)",
+        "steps(1, 5, 0)",
+        "steps(1, -1, 5)",
+        "steps(1.5, 0, 5)",
+        "steps(1, 0, 4000000)",
+        "one(arange(0, 40000, 1), 39990)",
+    ];
+    same(functions, "count(all(i))", &calls);
+}
