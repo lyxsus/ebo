@@ -51,7 +51,7 @@ impl Weight {
         };
         let mut codes = Vec::with_capacity(a.layout.len());
         let mut scales = Vec::with_capacity(n);
-        for row in a.data.chunks_exact(k) {
+        for row in a.data.wide().chunks_exact(k) {
             let peak = row.iter().map(|x| x.abs()).fold(0., f64::max);
             let scale = if peak == 0. {
                 1.
@@ -73,7 +73,7 @@ impl Weight {
         let max = range(codes.dtype())?;
         if scales.layout.shape != [n]
             || scales.layout.axes[0].is_some()
-            || scales.data.iter().any(|&s| s <= 0.)
+            || scales.data.iter().any(|s| s <= 0.)
         {
             return Err("expected one positive finite scale per output".into());
         }
@@ -84,7 +84,7 @@ impl Weight {
             if q.abs() > max {
                 return Err("code outside symmetric range".into());
             }
-            if !layout.p.round(q as f64 * scales.data[i / k]).is_finite() {
+            if !layout.p.round(q as f64 * scales.data.at(i / k)).is_finite() {
                 return Err("nonfinite dequantized weight".into());
             }
         }
@@ -119,7 +119,7 @@ impl Weight {
             let Scalar::Int(q) = self.codes.get(i)? else {
                 unreachable!()
             };
-            data.push(q as f64 * scales.data[i / k]);
+            data.push(q as f64 * scales.data.at(i / k));
         }
         Array::new(self.layout.clone(), data)
     }

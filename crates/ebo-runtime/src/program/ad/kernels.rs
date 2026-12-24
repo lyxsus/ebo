@@ -111,16 +111,16 @@ impl Kernels {
                 a.layout.shape[r - 1],
                 b.layout.shape[r - 1],
             );
+            let (array::Data::Single(left), array::Data::Single(right)) = (&a.data, &b.data) else {
+                return Err("floating dtype mismatch".into());
+            };
             let mut y = vec![0f32; out.len()];
-            for ((x, w), z) in a
-                .data
+            for ((x, w), z) in left
                 .chunks_exact(m * k)
-                .zip(b.data.chunks_exact(k * n))
+                .zip(right.chunks_exact(k * n))
                 .zip(y.chunks_exact_mut(m * n))
             {
-                let x: Vec<_> = x.iter().map(|&v| v as f32).collect();
-                let w: Vec<_> = w.iter().map(|&v| v as f32).collect();
-                let bytes = crate::neural::device::dense(&x, &w, z, k, false)?;
+                let bytes = crate::neural::device::dense(x, w, z, k, false)?;
                 self.note(Some(bytes), false);
             }
             Array::new(out, y.into_iter().map(f64::from).collect())

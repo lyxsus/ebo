@@ -140,17 +140,17 @@ impl Params {
                 let (mut next, mut mm, mut vv) = (vec![], vec![], vec![]);
                 let factor1 = 1. - c.beta1.powf(f64::from(step));
                 let factor2 = 1. - c.beta2.powf(f64::from(step));
-                for (i, &x) in p.data.iter().enumerate() {
+                for (i, x) in p.data.iter().enumerate() {
                     let round = |v| p.layout.p.round(v);
-                    let g = grad.data[i];
+                    let g = grad.data.at(i);
                     let (value, first, second) = match c.kind {
                         Algorithm::Sgd => {
-                            let first = round(c.momentum * m.data[i] + (g + c.decay * x));
+                            let first = round(c.momentum * m.data.at(i) + (g + c.decay * x));
                             (x - c.rate * first, first, 0.)
                         }
                         Algorithm::Adamw => {
-                            let first = round(c.beta1 * m.data[i] + (1. - c.beta1) * g);
-                            let second = round(c.beta2 * v.data[i] + (1. - c.beta2) * g * g);
+                            let first = round(c.beta1 * m.data.at(i) + (1. - c.beta1) * g);
+                            let second = round(c.beta2 * v.data.at(i) + (1. - c.beta2) * g * g);
                             let dir = (first / factor1) / ((second / factor2).sqrt() + c.epsilon);
                             (x * (1. - c.rate * c.decay) - c.rate * dir, first, second)
                         }
@@ -173,7 +173,7 @@ impl Params {
             Self::List(xs) => xs.iter().for_each(|x| x.encode(out, moments)),
             Self::Leaf(xs) => {
                 for x in xs.iter().take(if moments { 3 } else { 1 }) {
-                    for &n in x.data.iter() {
+                    for n in x.data.iter() {
                         match x.layout.p {
                             Precision::Float64 => out.extend(n.to_le_bytes()),
                             Precision::Float32 => out.extend((n as f32).to_le_bytes()),
@@ -218,7 +218,7 @@ impl Params {
                 if result[2]
                     .data
                     .iter()
-                    .any(|&x| x < 0. || (cfg.kind == Algorithm::Sgd && x != 0.))
+                    .any(|x| x < 0. || (cfg.kind == Algorithm::Sgd && x != 0.))
                 {
                     return Err("invalid optimizer second moment".into());
                 }

@@ -42,7 +42,7 @@ fn matrix(a: &Array) -> Result<DMatrix<f64>> {
     if m == 0 || n == 0 || m.saturating_mul(n).saturating_mul(m.min(n)) > 1 << 27 {
         return Err("empty matrix or factorization work budget exceeded".into());
     }
-    Ok(DMatrix::from_row_slice(m, n, &a.data))
+    Ok(DMatrix::from_row_slice(m, n, &a.data.wide()))
 }
 fn pack(a: &DMatrix<f64>, layout: Layout) -> Result<Array> {
     let mut data = Vec::with_capacity(a.len());
@@ -64,7 +64,7 @@ fn symmetric(mut a: Array) -> Result<Array> {
     // only the lower triangle, silently changing the problem.
     for i in 0..n {
         for j in 0..i {
-            if a.data[i * n + j] != a.data[j * n + i] {
+            if a.data.at(i * n + j) != a.data.at(j * n + i) {
                 return Err("expected a real symmetric matrix".into());
             }
         }
@@ -212,7 +212,7 @@ pub(super) fn factor(
             if n.saturating_mul(c) > LIMIT || n.saturating_mul(c).saturating_mul(m) > 1 << 27 {
                 return Err("solve work budget exceeded".into());
             }
-            let rhs = DMatrix::from_row_slice(m, c, &b.data);
+            let rhs = DMatrix::from_row_slice(m, c, &b.data.wide());
             let solution = svd.solve(&rhs, cutoff).map_err(str::to_owned)?;
             target.shape[0] = n;
             target.axes[0] = axes[1].clone();
@@ -221,7 +221,7 @@ pub(super) fn factor(
                 return x.value();
             }
             // Report the residual of the actual returned bits.
-            let fitted = DMatrix::from_row_slice(n, c, &x.data);
+            let fitted = DMatrix::from_row_slice(n, c, &x.data.wide());
             let residual = (&mat * &fitted - &rhs).norm();
             let scale = mat.norm() * fitted.norm() + rhs.norm();
             if !residual.is_finite() || !scale.is_finite() {
@@ -280,7 +280,7 @@ fn apply(name: &str, xs: &[Value], rcond: Option<&Value>) -> Result<Value> {
     let p = x.layout.p;
     match name {
         "norm" => {
-            let length = x.data.iter().fold(0.0_f64, |z, &v| z.hypot(v));
+            let length = x.data.iter().fold(0.0_f64, |z, v| z.hypot(v));
             Float::new(p, length)
                 .map(Value::Float)
                 .map_err(|e| e.message)
@@ -294,7 +294,7 @@ fn apply(name: &str, xs: &[Value], rcond: Option<&Value>) -> Result<Value> {
             let layout = Layout::new(vec![n, n], vec![x.layout.axes[0].clone(); 2], p)?;
             let mut v = vec![0.; layout.len()];
             for i in 0..n {
-                v[i * n + i] = x.data[i]
+                v[i * n + i] = x.data.at(i)
             }
             Array::new(layout, v)?.value()
         }
