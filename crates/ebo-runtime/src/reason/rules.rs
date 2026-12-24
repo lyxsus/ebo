@@ -59,6 +59,13 @@ fn written() -> &'static Profiles {
             let rules = read(export);
             for rule in &rules {
                 assert!(rule.body.len() <= 4, "{} has too many premises", rule.name);
+                let mut names = std::collections::BTreeSet::new();
+                for part in rule.body.iter().flatten() {
+                    if let Part::Var(v) = part {
+                        names.insert(v.as_str());
+                    }
+                }
+                assert!(names.len() <= 6, "{} has too many variables", rule.name);
             }
             rules
         };
@@ -152,7 +159,7 @@ fn constant(name: &NamedNode) -> Term {
 fn number<'a>(seen: &mut Vec<&'a str>, variable: &'a str) -> usize {
     seen.iter().position(|v| *v == variable).unwrap_or_else(|| {
         seen.push(variable);
-        assert!(seen.len() <= 6, "too many variables");
+        assert!(seen.len() <= 16, "too many variables");
         seen.len() - 1
     })
 }

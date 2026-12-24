@@ -110,12 +110,32 @@ impl Delta {
             };
             vec![data::term_columns(self.first as i64, &self.terms, find)?]
         };
+        // What only rules see is told apart by its predicate.
+        let helping = crate::reason::HELPERS
+            .iter()
+            .map(|name| -> R<Option<i64>> {
+                let key = data::key(&NamedNode::new(*name)?.into())?;
+                let here = self.terms.iter().position(|t| **t == *key);
+                let found = match here {
+                    Some(i) => Some(self.first + i),
+                    None => texts.find(&key)?,
+                };
+                Ok(found.map(|id| id as i64))
+            })
+            .collect::<R<Vec<_>>>()?;
+        let split = |rows: &[Row]| -> (Vec<Row>, Vec<Row>) {
+            rows.iter().partition(|row| helping.contains(&Some(row[1])))
+        };
+        let (helper_added, derived_added) = split(&self.derived_added);
+        let (helper_removed, derived_removed) = split(&self.derived_removed);
         Ok(Tree::record([
             ("terms", Tree::List(terms)),
             ("added", quads(&self.added)?),
             ("removed", quads(&self.removed)?),
-            ("derivedAdded", quads(&self.derived_added)?),
-            ("derivedRemoved", quads(&self.derived_removed)?),
+            ("derivedAdded", quads(&derived_added)?),
+            ("derivedRemoved", quads(&derived_removed)?),
+            ("helperAdded", quads(&helper_added)?),
+            ("helperRemoved", quads(&helper_removed)?),
         ]))
     }
 }

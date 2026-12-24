@@ -171,21 +171,23 @@ impl Session<'_, '_> {
         let inference = config.request(full, |key| {
             Ok(texts.find(key)?.ok_or("a term of the rules is missing")? as i64)
         })?;
-        let made = self.call("reason", vec![store, inference, stated.tree.value()])?;
-        let layer = Part::layer(Tree::of(&made)?, None)?;
-        if layer.is_empty() {
-            return Ok(version.clone());
-        }
-        delta.derived_added.extend(rows(&layer.added()?));
-        delta.derived_removed.extend(rows(&layer.removed()?));
+        let made = Tree::of(&self.call("reason", vec![store, inference, stated.tree.value()])?)?;
         let mut data = (*version.data).clone();
-        data.derived.push(layer);
+        for (name, stack) in [("derived", Stack::Derived), ("helpers", Stack::Helpers)] {
+            let layer = Part::layer(made.get(name)?.clone(), None)?;
+            if !layer.is_empty() {
+                delta.derived_added.extend(rows(&layer.added()?));
+                delta.derived_removed.extend(rows(&layer.removed()?));
+                stack.of_mut(&mut data).push(layer);
+            }
+        }
         Ok(Version::new(data))
     }
     /// Derive everything again by these rules, or nothing without rules.
     pub fn rederive(&mut self, version: &Version, reasoning: Option<&Config>) -> R<Version> {
         let mut data = (*version.data).clone();
         data.derived.clear();
+        data.helpers.clear();
         let version = Version::new(data);
         let Some(config) = reasoning else {
             return Ok(version);
@@ -195,20 +197,23 @@ impl Session<'_, '_> {
         let (version, nothing) = self.change(&version, &Delta::default())?;
         self.reason(&version, &nothing, config, true, &mut delta)
     }
-    /// The derived quads, sorted.
+    /// The derived quads of both stacks, sorted.
     fn derived(&mut self, version: &Version) -> R<Vec<Row>> {
-        let joined;
-        let layer = match version.data.derived.as_slice() {
-            [] => return Ok(vec![]),
-            [layer] => layer,
-            many => {
-                joined = self.join(many, Stack::Derived)?;
-                &joined
-            }
-        };
-        let mut rows = rows(&layer.added()?);
-        rows.sort_unstable();
-        Ok(rows)
+        let mut found = vec![];
+        for stack in [Stack::Derived, Stack::Helpers] {
+            let joined;
+            let layer = match stack.of(&version.data).as_slice() {
+                [] => continue,
+                [layer] => layer,
+                many => {
+                    joined = self.join(many, stack)?;
+                    &joined
+                }
+            };
+            found.extend(rows(&layer.added()?));
+        }
+        found.sort_unstable();
+        Ok(found)
     }
     /// Derive everything afresh and compare: how many derived quads there
     /// are, how many are missing and how many are too many.
@@ -240,11 +245,13 @@ impl Session<'_, '_> {
         if !stated.is_empty() {
             data.layers.push(stated.clone());
         }
-        let derived = Part::layer(made.get("derived")?.clone(), None)?;
-        if !derived.is_empty() {
-            data.derived.push(derived);
+        for (name, stack) in [("derived", Stack::Derived), ("helpers", Stack::Helpers)] {
+            let layer = Part::layer(made.get(name)?.clone(), None)?;
+            if !layer.is_empty() {
+                stack.of_mut(&mut data).push(layer);
+            }
         }
-        let data = Data::new(data.terms, data.layers, data.derived)?;
+        let data = Data::new(data.terms, data.layers, data.derived, data.helpers)?;
         Ok((Version::new(data), stated))
     }
     /// Neighbouring parts as one.
@@ -263,7 +270,7 @@ impl Session<'_, '_> {
             [] | [_] => data.layers.clone(),
             many => vec![self.join(many, Stack::Layers)?],
         };
-        Data::new(data.terms.clone(), layers, vec![])
+        Data::new(data.terms.clone(), layers, vec![], vec![])
     }
     pub fn summary(&mut self, version: &Version) -> R<serde_json::Value> {
         let store = self.store(version);
@@ -282,7 +289,7 @@ impl Session<'_, '_> {
             "namedGraphs": number("graphs")?,
             "bytes": data.bytes(),
             "indexBytes": data.index_bytes(),
-            "layers": data.layers.len() + data.derived.len(),
+            "layers": data.layers.len() + data.derived.len() + data.helpers.len(),
         }))
     }
     /// The triples of some subjects, as identifiers.
@@ -467,15 +474,17 @@ enum Stack {
     Terms,
     Layers,
     Derived,
+    Helpers,
 }
 impl Stack {
-    const ALL: [Self; 3] = [Self::Terms, Self::Layers, Self::Derived];
+    const ALL: [Self; 4] = [Self::Terms, Self::Layers, Self::Derived, Self::Helpers];
     /// What its files are called.
     fn kind(self) -> &'static str {
         match self {
             Self::Terms => "terms",
             Self::Layers => "facts",
             Self::Derived => "derived",
+            Self::Helpers => "helpers",
         }
     }
     fn of(self, data: &Data) -> &Vec<Part> {
@@ -483,6 +492,7 @@ impl Stack {
             Self::Terms => &data.terms,
             Self::Layers => &data.layers,
             Self::Derived => &data.derived,
+            Self::Helpers => &data.helpers,
         }
     }
     fn of_mut(self, data: &mut Data) -> &mut Vec<Part> {
@@ -490,6 +500,7 @@ impl Stack {
             Self::Terms => &mut data.terms,
             Self::Layers => &mut data.layers,
             Self::Derived => &mut data.derived,
+            Self::Helpers => &mut data.helpers,
         }
     }
 }
@@ -611,7 +622,7 @@ impl Engine {
         let mut data = (*self.version().data).clone();
         let merged = merged.into_iter().filter(|p| !p.is_empty());
         stack.of_mut(&mut data).splice(from..to, merged);
-        Data::new(data.terms, data.layers, data.derived)
+        Data::new(data.terms, data.layers, data.derived, data.helpers)
     }
     /// Merge small parts in memory. True when there was something to do.
     fn tidy(&self, worker: &Workers) -> R<bool> {

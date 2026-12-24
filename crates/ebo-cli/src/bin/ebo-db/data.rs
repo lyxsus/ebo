@@ -460,10 +460,17 @@ pub struct Data {
     pub terms: Vec<Part>,
     pub layers: Vec<Part>,
     pub derived: Vec<Part>,
+    /// Derived quads that only the rules see.
+    pub helpers: Vec<Part>,
     pub texts: Arc<Stores>,
 }
 impl Data {
-    pub fn new(terms: Vec<Part>, layers: Vec<Part>, derived: Vec<Part>) -> R<Self> {
+    pub fn new(
+        terms: Vec<Part>,
+        layers: Vec<Part>,
+        derived: Vec<Part>,
+        helpers: Vec<Part>,
+    ) -> R<Self> {
         let read = |part: &Part| -> R<Store> {
             let texts = part.tree.get("texts")?;
             Ok(Store::read(|name| match texts.get(name) {
@@ -480,18 +487,20 @@ impl Data {
             terms,
             layers,
             derived,
+            helpers,
         })
     }
     pub fn empty() -> R<Self> {
-        Self::new(vec![], vec![], vec![])
+        Self::new(vec![], vec![], vec![], vec![])
     }
     pub fn bytes(&self) -> usize {
         let parts = self.terms.iter().chain(&self.layers).chain(&self.derived);
+        let parts = parts.chain(&self.helpers);
         parts.map(|p| p.tree.bytes()).sum()
     }
     /// The bytes of the sorted quads alone.
     pub fn index_bytes(&self) -> usize {
-        let layers = self.layers.iter().chain(&self.derived);
+        let layers = self.layers.iter().chain(&self.derived).chain(&self.helpers);
         layers.map(|p| p.tree.bytes()).sum()
     }
     /// The record that store.ebo and sparql.ebo work on.
@@ -502,6 +511,7 @@ impl Data {
                 ("terms".to_owned(), list(&self.terms)),
                 ("layers".to_owned(), list(&self.layers)),
                 ("derived".to_owned(), list(&self.derived)),
+                ("helpers".to_owned(), list(&self.helpers)),
             ]
             .into_iter()
             .collect(),

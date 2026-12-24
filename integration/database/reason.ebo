@@ -22,14 +22,16 @@ ints = store::ints.
 # The graph of a match that has used shared facts only.
 UNSET = -3.
 POSITIONS = [0, 1, 2].
-VARS = [0, 1, 2, 3, 4, 5].
+VARS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].
 # A premise that matches no more than this many facts for each row to extend is
 # joined by sorting those facts. Otherwise each row looks its facts up.
 WHOLE = 8.
 # How many new facts go through the rules at a time.
 BATCH = 1000000.
-# Round layers are merged once there are this many.
+# Round layers are merged once there are this many, and after every round while
+# they hold few facts, since each layer makes every look up dearer.
 ROUNDS = 8.
+SMALL = 100000.
 # Deleting and rederiving goes on while no more than half of the derived quads
 # are marked, or this many.
 FEW_MARKS = 10000.
@@ -244,6 +246,16 @@ conclusions(rule, t, local) = {
 }.
 hitsOf(q, n) = (parent: repeated(0, n), s: q[0], p: q[1], o: q[2], g: q[3]).
 
+# False if the constants of some premise match no fact, so that no join is tried.
+# Most rules are about words that a dataset never uses.
+possible(view, premises) = {
+    missing(atom) = {
+        slots = constants(atom).
+        store::total(store::sizes(store::locate(view, slots[0], slots[1], slots[2], free))) == 0
+    }.
+    count([i for i in arange(count(premises)) if missing(premises[i])]) == 0
+}.
+
 # The conclusions of a rule with one premise among these facts. `mine` says
 # that they are outside the shared graphs, `local` that a conclusion needs a
 # fact from outside them.
@@ -252,7 +264,7 @@ fire(view, rule, i, facts, mine, shared, local) = {
     few = matchable(rule::premises[i], facts).
     n = count(few[0]).
     if(
-        n == 0,
+        n == 0 | possible(view, rule::premises) == false,
         empty(4),
         {
             start = bind(unit, rule::premises[i], hitsOf(few, n), mine).
@@ -318,27 +330,52 @@ batched(quads, run) = {
     }
 }.
 
+# Which atoms of a list some of these quads could match, judged by the constant
+# predicates and objects, all at once. A variable is UNSET in a column.
+constantAt(atom, k) = if(atom[k]::var < 0, atom[k]::id, UNSET).
+columnsOf(atoms) = (p: ints([constantAt(a, 1) for a in atoms]), o: ints([constantAt(a, 2) for a in atoms])).
+reachable(columns, quads) = {
+    fits(wanted, found) = store::either(
+        combine("==", wanted, UNSET),
+        member(wanted, rising(found))
+    ).
+    whereTrue(store::both(fits(columns::p, quads[1]), fits(columns::o, quads[2])))
+}.
+# The premises and heads of the rules, laid out to be searched.
+indexedRules(inference) = {
+    uses = [(rule: r, i: i) for r in inference::rules for i in arange(count(r::premises))].
+    (
+        ...inference,
+        uses: uses,
+        premises: columnsOf([u::rule::premises[u::i] for u in uses]),
+        heads: columnsOf([r::head for r in inference::rules])
+    )
+}.
+
 # The conclusions of every rule from these facts. They may repeat.
 derive(view, inference, delta, mine, shared, local) = {
-    rules = inference::rules.
-    run(part) = wellFormed(
-        view,
-        stacked(
-            [
-                fire(view, r, i, part, mine, shared, local) for r in rules for i in arange(count(r::premises))
-            ]
-        ),
-        inference::same
-    ).
+    run(part) = {
+        found = reachable(inference::premises, part).
+        uses = [inference::uses[found[k]] for k in arange(count(found))].
+        wellFormed(
+            view,
+            stacked([fire(view, u::rule, u::i, part, mine, shared, local) for u in uses]),
+            inference::same
+        )
+    }.
     batched(delta, run)
 }.
 # Those of these quads that still follow from the facts in the view.
 rederive(view, inference, quads, shared, local) = {
-    run(part) = wellFormed(
-        view,
-        stacked([support(view, r, part, shared, local) for r in inference::rules]),
-        inference::same
-    ).
+    run(part) = {
+        found = reachable(inference::heads, part).
+        rules = [inference::rules[found[k]] for k in arange(count(found))].
+        wellFormed(
+            view,
+            stacked([support(view, r, part, shared, local) for r in rules]),
+            inference::same
+        )
+    }.
     batched(quads, run)
 }.
 
@@ -380,9 +417,10 @@ grow(state, found, inference, shared, local) = {
             ).
             layer = layerOf(fresh, empty(4)).
             layers = concat(state::layers, [layer]).
-            merged = if(count(layers) < ROUNDS, layers, [store::joinLayers(layers)]).
+            keep = count(layers) == 1 | count(layers) < ROUNDS & total > SMALL.
+            merged = if(keep, layers, [store::joinLayers(layers)]).
             view = if(
-                count(layers) < ROUNDS,
+                keep,
                 with_(state::view, layer),
                 with_(state::base, merged[0])
             ).
@@ -474,20 +512,43 @@ all(view) = {
 # The change to the derived stack that follows from a change of the stated one,
 # which `db` already has. `inference` holds the rules, the shared graphs, the
 # limit and whether to derive everything again.
-pub reason(db, inference, change) = if(
-    inference::full,
-    everything(db, inference),
-    changed(db, inference, change)
-).
+pub reason(db, request, change) = {
+    inference = indexedRules(request).
+    split(
+        if(inference::full, everything(db, inference), changed(db, inference, change)),
+        inference::helping
+    )
+}.
 
-# All derived quads go, and what follows from the stated ones comes.
+# The layers of the derived facts that queries see and of those that only rules
+# see, and the store with all of them.
+beneath(db) = concat(db::derived, db::helpers).
+all_of(db) = store::viewed(
+    db,
+    concat(db::layers, beneath(db)),
+    concat([0 for l in db::layers], [1 for l in beneath(db)])
+).
+# A layer as two: what queries see, and the rest.
+split(layer, helping) = {
+    set = rising(ints(helping)).
+    part(want) = {
+        side(q) = store::side(chosen(q, combine("==", member(q[1], set), want))).
+        (added: side(quadsOf(layer::added)), removed: side(quadsOf(layer::removed)))
+    }.
+    if(
+        count(helping) == 0,
+        (derived: layer, helpers: layerOf(empty(4), empty(4))),
+        (derived: part(0), helpers: part(1))
+    )
+}.
+
 everything(db, inference) = {
     shared = inference::shared.
     set = rising(ints(shared)).
     stated = all(store::viewed(db, db::layers, [0 for l in db::layers])).
-    old = store::viewed(db, db::derived, [1 for l in db::derived]).
+    old = store::viewed(db, beneath(db), [1 for l in beneath(db)]).
     removal = layerOf(empty(4), all(old)).
-    view = with_(store::opened(db, true), removal).
+    view = with_(all_of(db), removal).
     given = chosen(stated, member(stated[3], set)).
     first = grow(
         begin(view, 0),
@@ -521,8 +582,8 @@ changed(db, inference, change) = {
     set = rising(ints(shared)).
     added = quadsOf(change::added).
     removed = quadsOf(change::removed).
-    old = store::viewed(db, db::derived, [1 for l in db::derived]).
-    total = sum([l::added::size - l::removed::size for l in db::derived]).
+    old = store::viewed(db, beneath(db), [1 for l in beneath(db)]).
+    total = sum([l::added::size - l::removed::size for l in beneath(db)]).
     inverse = (added: change::removed, removed: change::added).
     ctx = (
         inference: inference,
@@ -530,16 +591,16 @@ changed(db, inference, change) = {
         # The store as it was before the change.
         before: store::viewed(
             db,
-            concat(concat(db::layers, [inverse]), db::derived),
-            concat(concat([0 for l in db::layers], [0]), [1 for l in db::derived])
+            concat(concat(db::layers, [inverse]), beneath(db)),
+            concat(concat([0 for l in db::layers], [0]), [1 for l in beneath(db)])
         ),
         stated: db::layers,
-        depth: count(db::derived),
+        depth: count(beneath(db)),
         cap: max(total / 2, FEW_MARKS)
     ).
 
     # Quads that were derived and are stated now leave the derived stack.
-    now = chosen(added, combine(">", store::holds(db::derived, added), 0)).
+    now = chosen(added, combine(">", store::holds(beneath(db), added), 0)).
     sharedRemoved = chosen(removed, member(removed[3], set)).
     localRemoved = chosen(removed, store::negate(member(removed[3], set))).
 
@@ -556,7 +617,7 @@ changed(db, inference, change) = {
         {
             marked = stacked(sharedGone::marks).
             removal = layerOf(empty(4), store::unique(stacked([marked, now]))).
-            view = with_(store::opened(db, true), removal).
+            view = with_(all_of(db), removal).
             candidates = store::unique(inGraph(stacked([marked, sharedRemoved]), store::NONE)).
             back = rederive(view, inference, candidates, shared, false).
             given = chosen(added, member(added[3], set)).

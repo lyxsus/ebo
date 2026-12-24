@@ -8,6 +8,15 @@ use ebo_runtime::{
 use oxrdf::{NamedNode, Term};
 use serde::{Deserialize, Serialize};
 
+/// The predicates of derived quads that rules see and queries do not.
+pub const HELPERS: [&str; 5] = [
+    "urn:ebo:logic:under",
+    "urn:ebo:logic:has",
+    "urn:ebo:logic:apart",
+    "urn:ebo:logic:and",
+    "urn:ebo:logic:all",
+];
+
 /// The most facts that one change may derive, unless the database says.
 pub const LIMIT: u64 = 100_000_000;
 
@@ -106,8 +115,16 @@ impl Config {
         } else {
             -2
         };
+        let mut helping = vec![];
+        for name in HELPERS {
+            let name: Term = NamedNode::new(name)?.into();
+            if self.names()?.contains(&name) {
+                helping.push(Value::Integer(id(&name)?));
+            }
+        }
         Ok(record([
             ("same", Value::Integer(same)),
+            ("helping", Value::List(helping.into())),
             ("rules", Value::List(rules.into())),
             ("shared", Value::List(shared.collect::<R<Vec<_>>>()?.into())),
             ("full", Value::Bool(full)),

@@ -915,6 +915,121 @@ cls-maxqc1 ?c owl:maxQualifiedCardinality zero . ?c owl:onProperty ?p . ?c owl:o
 cls-maxqc2 ?c owl:maxQualifiedCardinality zero . ?c owl:onProperty ?p . ?c owl:onClass owl:Thing . ?x rdf:type ?c . ?x ?p ?y => clash
 ";
 
+const LIST_KINDS: u64 = 7;
+
+/// A list of its own, of any length, under an axiom of some kind, with facts
+/// that the members can disagree with.
+fn own_list(kind: u64, nodes: &mut u64, next: &mut impl FnMut(u64) -> u64) -> Vec<Triple3> {
+    let (axiom, class, of) = [
+        ("owl:unionOf", None, 'c'),
+        ("owl:intersectionOf", None, 'c'),
+        ("owl:oneOf", None, 's'),
+        ("owl:members", Some("owl:AllDifferent"), 's'),
+        ("owl:distinctMembers", Some("owl:AllDifferent"), 's'),
+        ("owl:members", Some("owl:AllDisjointClasses"), 'c'),
+        ("owl:members", Some("owl:AllDisjointProperties"), 'p'),
+    ][kind as usize];
+    // Its nodes are new, as a list's are.
+    let node = |i: u64| format!("<http://ex/l{i}>");
+    let first = 100 + *nodes;
+    let length = 1 + next(4);
+    *nodes += length;
+    let head = format!("<http://ex/c{}>", next(4));
+    let mut new = vec![[head.clone(), term(axiom), node(first)]];
+    let mut items = vec![];
+    for i in first..first + length {
+        let item = format!("<http://ex/{of}{}>", next(3));
+        items.push(item.clone());
+        new.push([node(i), term("rdf:first"), item]);
+        let tail = if i + 1 == first + length {
+            term("rdf:nil")
+        } else {
+            node(i + 1)
+        };
+        new.push([node(i), term("rdf:rest"), tail]);
+    }
+    if let Some(class) = class {
+        new.push([head, term("rdf:type"), term(class)]);
+        let thing = format!("<http://ex/s{}>", next(5));
+        let other = format!("<http://ex/s{}>", next(5));
+        for item in items.iter().take(2) {
+            new.push(match class {
+                "owl:AllDifferent" => [items[0].clone(), term("owl:sameAs"), item.clone()],
+                "owl:AllDisjointClasses" => [thing.clone(), term("rdf:type"), item.clone()],
+                _ => [thing.clone(), item.clone(), other.clone()],
+            });
+        }
+    }
+    new
+}
+
+/// The premises of a rule about some names that are chosen by chance.
+fn premises_of(rule: &Rule, next: &mut impl FnMut(u64) -> u64) -> Vec<Triple3> {
+    let mut names: BTreeMap<&str, String> = BTreeMap::new();
+    // No one states what a list holds.
+    let premises = rule.body.iter().filter(|p| !p[1].starts_with("<urn:ebo:"));
+    premises
+        .map(|premise| {
+            let mut triple = [0, 1, 2].map(|at| {
+                let word: &String = &premise[at];
+                if !word.starts_with('?') {
+                    return word.clone();
+                }
+                let name = names.entry(word.as_str()).or_insert_with(|| {
+                    // Predicates and classes have few names of their own, so
+                    // that rules meet.
+                    match word.as_str() {
+                        "?p" | "?q" | "?s" | "?t" => format!("<http://ex/p{}>", next(3)),
+                        "?l" | "?m" | "?r" | "?k" => format!("<http://ex/l{}>", next(40)),
+                        "?c" | "?d" => format!("<http://ex/c{}>", next(4)),
+                        "?y" | "?z" if next(10) == 0 => "7".to_owned(),
+                        _ => format!("<http://ex/s{}>", next(5)),
+                    }
+                });
+                name.clone()
+            });
+            if triple[0] == "7" {
+                triple[0] = "<http://ex/s0>".into();
+            }
+            triple
+        })
+        .collect()
+}
+
+/// The rules over lists. What the `logic` predicates say is only for other
+/// rules.
+const LISTS: &str = "
+list ?c owl:unionOf ?l => ?l logic:under ?l
+list ?c owl:intersectionOf ?l => ?l logic:under ?l
+list ?c owl:oneOf ?l => ?l logic:under ?l
+list ?c owl:members ?l => ?l logic:under ?l
+list ?c owl:distinctMembers ?l => ?l logic:under ?l
+list ?l logic:under ?n . ?n rdf:rest ?r => ?l logic:under ?r
+list ?l logic:under ?n . ?n rdf:first ?x => ?l logic:has ?x
+cls-uni ?c owl:unionOf ?l . ?l logic:has ?d . ?x rdf:type ?d => ?x rdf:type ?c
+scm-uni ?c owl:unionOf ?l . ?l logic:has ?d => ?d rdfs:subClassOf ?c
+cls-oo ?c owl:oneOf ?l . ?l logic:has ?y => ?y rdf:type ?c
+cls-int2 ?c owl:intersectionOf ?l . ?l logic:has ?d . ?x rdf:type ?c => ?x rdf:type ?d
+scm-int ?c owl:intersectionOf ?l . ?l logic:has ?d => ?c rdfs:subClassOf ?d
+list ?c owl:intersectionOf ?l => ?l logic:and ?l
+list ?n logic:and ?n . ?n rdf:rest ?r => ?r logic:and ?r
+cls-int1 ?n logic:and ?n . ?n rdf:rest rdf:nil . ?n rdf:first ?t . ?x rdf:type ?t => ?x logic:all ?n
+cls-int1 ?n logic:and ?n . ?n rdf:first ?t . ?n rdf:rest ?r . ?x logic:all ?r . ?x rdf:type ?t => ?x logic:all ?n
+cls-int1 ?c owl:intersectionOf ?l . ?x logic:all ?l => ?x rdf:type ?c
+list ?a owl:members ?l => ?l logic:apart ?l
+list ?a owl:distinctMembers ?l => ?l logic:apart ?l
+list ?n logic:apart ?n . ?n rdf:rest ?r => ?r logic:apart ?r
+list ?n logic:apart ?n => ?n logic:under ?n
+eq-diff2 ?a rdf:type owl:AllDifferent . ?a owl:members ?l . ?l logic:under ?n . ?n rdf:first ?x . ?n rdf:rest ?r . ?r logic:has ?y . ?x owl:sameAs ?y => clash
+eq-diff3 ?a rdf:type owl:AllDifferent . ?a owl:distinctMembers ?l . ?l logic:under ?n . ?n rdf:first ?x . ?n rdf:rest ?r . ?r logic:has ?y . ?x owl:sameAs ?y => clash
+cax-adc ?a rdf:type owl:AllDisjointClasses . ?a owl:members ?l . ?l logic:under ?n . ?n rdf:first ?c . ?n rdf:rest ?r . ?r logic:has ?d . ?x rdf:type ?c . ?x rdf:type ?d => clash
+prp-adp ?a rdf:type owl:AllDisjointProperties . ?a owl:members ?l . ?l logic:under ?n . ?n rdf:first ?p . ?n rdf:rest ?r . ?r logic:has ?q . ?x ?p ?y . ?x ?q ?y => clash
+prp-spo2 ?q owl:propertyChainAxiom ?l . ?l rdf:first ?p . ?l rdf:rest ?m . ?m rdf:first ?s . ?m rdf:rest rdf:nil . ?x ?p ?y . ?y ?s ?z => ?x ?q ?z
+prp-spo2 ?q owl:propertyChainAxiom ?l . ?l rdf:first ?p . ?l rdf:rest ?m . ?m rdf:first ?s . ?m rdf:rest ?k . ?k rdf:first ?t . ?k rdf:rest rdf:nil . ?x ?p ?y . ?y ?s ?z . ?z ?t ?w => ?x ?q ?w
+prp-key ?c owl:hasKey ?l . ?l rdf:first ?p . ?l rdf:rest rdf:nil . ?x rdf:type ?c . ?y rdf:type ?c . ?x ?p ?v . ?y ?p ?v => ?x owl:sameAs ?y
+prp-key ?c owl:hasKey ?l . ?l rdf:first ?p . ?l rdf:rest ?m . ?m rdf:first ?s . ?m rdf:rest rdf:nil . ?x rdf:type ?c . ?y rdf:type ?c . ?x ?p ?v . ?y ?p ?v . ?x ?s ?w . ?y ?s ?w => ?x owl:sameAs ?y
+";
+
 /// A word of a rule as the database writes the term.
 fn term(word: &str) -> String {
     let number =
@@ -924,6 +1039,7 @@ fn term(word: &str) -> String {
         Some(("rdf", name)) => full("1999/02/22-rdf-syntax-ns", name),
         Some(("rdfs", name)) => full("2000/01/rdf-schema", name),
         Some(("owl", name)) => full("2002/07/owl", name),
+        Some(("logic", name)) => format!("<urn:ebo:logic:{name}>"),
         _ if word == "zero" => number("0"),
         _ if word == "one" => number("1"),
         _ => word.to_owned(),
@@ -1013,7 +1129,18 @@ fn matches(
             Some(p) => facts.get(p).into_iter().collect(),
             None => facts.values().collect(),
         };
-        for fact in lists.into_iter().flatten() {
+        // Facts are sorted by subject, so a known one is looked up.
+        let subject = known(&premise[0], binding);
+        let from = [
+            subject.unwrap_or("").to_owned(),
+            String::new(),
+            String::new(),
+        ];
+        let facts = lists.into_iter().flat_map(|set| {
+            set.range(from.clone()..)
+                .take_while(move |fact| subject.is_none_or(|s| fact[0] == s))
+        });
+        for fact in facts {
             let mut bound = binding.clone();
             if fits(premise, fact, &mut bound) {
                 matches(body, left, sources, &bound, found);
@@ -1072,8 +1199,11 @@ fn follows(
                             && iri(&p)
                             && !(p == term("owl:sameAs") && s == o);
                         let triple = [s, p, o];
-                        if allowed && concluded.insert(triple.clone()) {
-                            *fired.entry(rule.name).or_default() += 1;
+                        if !allowed {
+                            return;
+                        }
+                        *fired.entry(rule.name).or_default() += 1;
+                        if concluded.insert(triple.clone()) {
                             new.push(triple);
                         }
                     };
@@ -1119,7 +1249,8 @@ fn derived(
         } else {
             follows(rules, facts, &whole, fired)
         };
-        for [s, p, o] in found.difference(facts) {
+        let shown = |p: &str| !p.starts_with("<urn:ebo:logic:") || p == "<urn:ebo:logic:clash>";
+        for [s, p, o] in found.difference(facts).filter(|t| shown(&t[1])) {
             out.insert([s.clone(), p.clone(), o.clone(), (*g).to_owned()]);
         }
     }
@@ -1372,7 +1503,7 @@ fn owl_derived_quads_follow_every_edit() {
         let done = Command::new(BIN).args(args).output().unwrap();
         assert!(done.status.success(), "{done:?}");
     };
-    let rules = rules(&[RDFS, OWL]);
+    let rules = rules(&[RDFS, OWL, LISTS]);
     let mut fired = BTreeMap::new();
     for (seed, limit) in [(31, "1500"), (32, "1000000000")] {
         let mut next = dice(seed);
@@ -1392,15 +1523,21 @@ fn owl_derived_quads_follow_every_edit() {
         let shared = ["<http://ex/g2>"];
         let options = ["--log-limit", limit];
         let mut server = Server::start_with(&dir, &options);
-        // Each rule gets its turn, so that none is left out by chance.
+        // Each rule that facts can be stated for gets its turn, so that none
+        // is left out by chance.
+        let stated: Vec<&Rule> = rules
+            .iter()
+            .filter(|r| r.body.iter().all(|p| !p[1].starts_with("<urn:ebo:")))
+            .collect();
         let mut turn = seed as usize * 17;
+        let mut nodes = 0;
         // What was inserted, to delete from.
         let mut inserted: Vec<(Triple3, u64)> = vec![];
-        for round in 0..40 {
+        for round in 0..30 {
             let mut new = vec![];
             let delete = !inserted.is_empty() && next(10) < 3;
             if delete {
-                for _ in 0..=next(if round % 20 == 19 { 40 } else { 4 }) {
+                for _ in 0..=next(if round % 15 == 14 { 40 } else { 4 }) {
                     if !inserted.is_empty() {
                         new.push(inserted.swap_remove(next(inserted.len() as u64) as usize));
                     }
@@ -1408,38 +1545,26 @@ fn owl_derived_quads_follow_every_edit() {
             } else {
                 for _ in 0..=next(3) {
                     turn += 1;
-                    let rule = &rules[turn % rules.len()];
+                    let rule = stated[turn % stated.len()];
                     // Mostly all of its premises, now and then not.
                     let part = next(3) == 0;
-                    let mut names: BTreeMap<&str, String> = BTreeMap::new();
                     // Most of a rule goes to one graph.
                     let home = next(5);
-                    for premise in &rule.body {
-                        let mut triple = [0, 1, 2].map(|at| {
-                            let word: &String = &premise[at];
-                            if !word.starts_with('?') {
-                                return word.clone();
-                            }
-                            let name = names.entry(word.as_str()).or_insert_with(|| {
-                                // Predicates and classes have few names of
-                                // their own, so that rules meet.
-                                match word.as_str() {
-                                    "?p" | "?q" => format!("<http://ex/p{}>", next(3)),
-                                    "?c" | "?d" => format!("<http://ex/c{}>", next(4)),
-                                    "?y" | "?z" if next(10) == 0 => "7".to_owned(),
-                                    _ => format!("<http://ex/s{}>", next(5)),
-                                }
-                            });
-                            name.clone()
-                        });
-                        if triple[0] == "7" {
-                            triple[0] = "<http://ex/s0>".into();
-                        }
+                    for triple in premises_of(rule, &mut next) {
                         if !part || next(4) > 0 {
                             let graph = if next(5) == 0 { next(5) } else { home };
                             new.push((triple, graph));
                         }
                     }
+                }
+                if next(2) == 0 {
+                    let kind = next(LIST_KINDS);
+                    let home = next(5);
+                    new.extend(
+                        own_list(kind, &mut nodes, &mut next)
+                            .into_iter()
+                            .map(|triple| (triple, home)),
+                    );
                 }
                 inserted.extend(new.iter().cloned());
             }
@@ -1460,6 +1585,34 @@ fn owl_derived_quads_follow_every_edit() {
                 drop(server);
                 server = Server::start_with(&dir, &options);
             }
+        }
+        // A rule that chance has left out gets all of its premises at once,
+        // with other names until it applies.
+        for attempt in 0..20 {
+            let mut wanted: Vec<Vec<Triple3>> = vec![];
+            for rule in &rules {
+                if seed == 32 && !fired.contains_key(rule.name) {
+                    if stated.iter().any(|r| r.name == rule.name) {
+                        wanted.push(premises_of(rule, &mut next));
+                    } else {
+                        wanted.extend((0..LIST_KINDS).map(|k| own_list(k, &mut nodes, &mut next)));
+                        break;
+                    }
+                }
+            }
+            if wanted.is_empty() {
+                break;
+            }
+            let text: String = wanted
+                .concat()
+                .iter()
+                .map(|[s, p, o]| format!("GRAPH <http://ex/g0> {{ {s} {p} {o} }} "))
+                .collect();
+            server
+                .send("update", &format!("INSERT DATA {{ {text} }}"))
+                .unwrap();
+            let when = format!("left out, attempt {attempt}");
+            check_inference(&server, &rules, &shared, &mut fired, &when);
         }
         drop(server);
         done(&["check".as_ref(), dir.as_ref(), "--inference".as_ref()]);

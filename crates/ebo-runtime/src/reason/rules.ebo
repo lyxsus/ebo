@@ -165,6 +165,9 @@ pub owlRL() = concat(rdfsClosure(), [
 # The database's OWL RL rules. It does not copy facts between equal things yet,
 # and never derives that a thing equals itself, so those rules are left out.
 # `logic::zero` and `logic::one` stand for the non-negative integers 0 and 1.
+# The rules named `list` find what a list holds, in facts that queries do not
+# see: under, has, apart, and, all. Chains and keys are matched up to three and
+# two properties.
 pub databaseOwl() = concat(
     [r for r in owlRL() if !(r::name in ["eq-ref", "eq-rep-s", "eq-rep-p", "eq-rep-o"])],
     [
@@ -324,6 +327,35 @@ pub databaseOwl() = concat(
                 ],
                 [?d, rdfs::subClassOf, ?c]
             )
-        )
+        ),
+        named("list", rule([[?c, owl::unionOf, ?l]], [?l, logic::under, ?l])),
+        named("list", rule([[?c, owl::intersectionOf, ?l]], [?l, logic::under, ?l])),
+        named("list", rule([[?c, owl::oneOf, ?l]], [?l, logic::under, ?l])),
+        named("list", rule([[?c, owl::members, ?l]], [?l, logic::under, ?l])),
+        named("list", rule([[?c, owl::distinctMembers, ?l]], [?l, logic::under, ?l])),
+        named("list", rule([[?l, logic::under, ?n], [?n, rdf::rest, ?r]], [?l, logic::under, ?r])),
+        named("list", rule([[?l, logic::under, ?n], [?n, rdf::first, ?x]], [?l, logic::has, ?x])),
+        named("cls-uni", rule([[?c, owl::unionOf, ?l], [?l, logic::has, ?d], [?x, rdf::type, ?d]], [?x, rdf::type, ?c])),
+        named("scm-uni", rule([[?c, owl::unionOf, ?l], [?l, logic::has, ?d]], [?d, rdfs::subClassOf, ?c])),
+        named("cls-oo", rule([[?c, owl::oneOf, ?l], [?l, logic::has, ?y]], [?y, rdf::type, ?c])),
+        named("cls-int2", rule([[?c, owl::intersectionOf, ?l], [?l, logic::has, ?d], [?x, rdf::type, ?c]], [?x, rdf::type, ?d])),
+        named("scm-int", rule([[?c, owl::intersectionOf, ?l], [?l, logic::has, ?d]], [?c, rdfs::subClassOf, ?d])),
+        named("list", rule([[?c, owl::intersectionOf, ?l]], [?l, logic::and, ?l])),
+        named("list", rule([[?n, logic::and, ?n], [?n, rdf::rest, ?r]], [?r, logic::and, ?r])),
+        named("cls-int1", rule([[?n, logic::and, ?n], [?n, rdf::rest, rdf::nil], [?n, rdf::first, ?t], [?x, rdf::type, ?t]], [?x, logic::all, ?n])),
+        named("cls-int1", rule([[?n, logic::and, ?n], [?n, rdf::first, ?t], [?n, rdf::rest, ?r], [?x, logic::all, ?r], [?x, rdf::type, ?t]], [?x, logic::all, ?n])),
+        named("cls-int1", rule([[?c, owl::intersectionOf, ?l], [?x, logic::all, ?l]], [?x, rdf::type, ?c])),
+        named("list", rule([[?a, owl::members, ?l]], [?l, logic::apart, ?l])),
+        named("list", rule([[?a, owl::distinctMembers, ?l]], [?l, logic::apart, ?l])),
+        named("list", rule([[?n, logic::apart, ?n], [?n, rdf::rest, ?r]], [?r, logic::apart, ?r])),
+        named("list", rule([[?n, logic::apart, ?n]], [?n, logic::under, ?n])),
+        clash("eq-diff2", [[?a, rdf::type, owl::AllDifferent], [?a, owl::members, ?l], [?l, logic::under, ?n], [?n, rdf::first, ?x], [?n, rdf::rest, ?r], [?r, logic::has, ?y], [?x, owl::sameAs, ?y]]),
+        clash("eq-diff3", [[?a, rdf::type, owl::AllDifferent], [?a, owl::distinctMembers, ?l], [?l, logic::under, ?n], [?n, rdf::first, ?x], [?n, rdf::rest, ?r], [?r, logic::has, ?y], [?x, owl::sameAs, ?y]]),
+        clash("cax-adc", [[?a, rdf::type, owl::AllDisjointClasses], [?a, owl::members, ?l], [?l, logic::under, ?n], [?n, rdf::first, ?c], [?n, rdf::rest, ?r], [?r, logic::has, ?d], [?x, rdf::type, ?c], [?x, rdf::type, ?d]]),
+        clash("prp-adp", [[?a, rdf::type, owl::AllDisjointProperties], [?a, owl::members, ?l], [?l, logic::under, ?n], [?n, rdf::first, ?p], [?n, rdf::rest, ?r], [?r, logic::has, ?q], [?x, ?p, ?y], [?x, ?q, ?y]]),
+        named("prp-spo2", rule([[?q, owl::propertyChainAxiom, ?l], [?l, rdf::first, ?p], [?l, rdf::rest, ?m], [?m, rdf::first, ?s], [?m, rdf::rest, rdf::nil], [?x, ?p, ?y], [?y, ?s, ?z]], [?x, ?q, ?z])),
+        named("prp-spo2", rule([[?q, owl::propertyChainAxiom, ?l], [?l, rdf::first, ?p], [?l, rdf::rest, ?m], [?m, rdf::first, ?s], [?m, rdf::rest, ?k], [?k, rdf::first, ?t], [?k, rdf::rest, rdf::nil], [?x, ?p, ?y], [?y, ?s, ?z], [?z, ?t, ?w]], [?x, ?q, ?w])),
+        named("prp-key", rule([[?c, owl::hasKey, ?l], [?l, rdf::first, ?p], [?l, rdf::rest, rdf::nil], [?x, rdf::type, ?c], [?y, rdf::type, ?c], [?x, ?p, ?v], [?y, ?p, ?v]], [?x, owl::sameAs, ?y])),
+        named("prp-key", rule([[?c, owl::hasKey, ?l], [?l, rdf::first, ?p], [?l, rdf::rest, ?m], [?m, rdf::first, ?s], [?m, rdf::rest, rdf::nil], [?x, rdf::type, ?c], [?y, rdf::type, ?c], [?x, ?p, ?v], [?y, ?p, ?v], [?x, ?s, ?w], [?y, ?s, ?w]], [?x, owl::sameAs, ?y]))
     ]
 ).

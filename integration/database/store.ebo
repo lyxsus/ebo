@@ -155,11 +155,13 @@ effect(layers, added, removed) = {
 
 # The new layers and term file of a commit. The host names each quad to add
 # and to remove, and no quad is in both lists. Stated quads go to `layer`. The
-# derived ones, which a log replays, go to `derived`.
+# derived ones, which a log replays, go to `derived`, and those that only rules
+# see to `helpers`.
 pub change(db, raw) = (
     terms: if(count(raw::terms) == 0, [], [joinTerms(raw::terms)]),
     layer: effect(db::layers, raw::added, raw::removed),
-    derived: effect(db::derived, raw::derivedAdded, raw::derivedRemoved)
+    derived: effect(db::derived, raw::derivedAdded, raw::derivedRemoved),
+    helpers: effect(db::helpers, raw::helperAdded, raw::helperRemoved)
 ).
 
 # Neighbouring layers as one. What they add and remove again leaves no trace.
