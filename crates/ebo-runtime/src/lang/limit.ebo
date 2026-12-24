@@ -1,0 +1,29 @@
+# `ebo inspect limit`: call a function in a process of its own, which ends when
+# its time is over.
+...std::prelude.
+...std::collections.
+...std::json.
+{ fail, ask, finish, usage, follow, isNatural, natural } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+pub start(arguments) = if {
+    count(arguments) != 4 => usage();
+    !isNatural(arguments[0]) => fail("invalid milliseconds");
+    else => ask(
+        "runSelf",
+        (
+            arguments: ["apply", arguments[1], arguments[2], arguments[3]],
+            milliseconds: min(natural(arguments[0]), 4611686018427387904)
+        ),
+        null(),
+        ended
+    )
+}.
+
+ended(nothing, run) = if {
+    isNull(run) => fail("execution deadline exceeded");
+    run::succeeded => ask("write", run::output, true, answered);
+    else => finish(false)
+}.
+
+answered(ok, nothing) = finish(ok).

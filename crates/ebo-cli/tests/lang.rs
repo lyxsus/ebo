@@ -68,6 +68,8 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/io",
         "lang/steps",
         "lang/actors",
+        "lang/limit",
+        "lang/stream",
         "lang/maintain",
         "lang/process",
         "lang/state",

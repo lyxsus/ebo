@@ -1,0 +1,537 @@
+# `ebo app stream`: a job for each line of the input, done by a team of workers
+# in turns. A job is a program that asks for outside values.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ fail, try, ask, finish, usage, follow, natural, isNatural } = src::steps.
+{ has, isObject, isText, part, same, fromMap } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+# ---- Options ----
+
+pub start(arguments) = {
+    n = count(arguments).
+    if {
+        n < 3 => usage();
+        !isNatural(arguments[2]) => fail("expected 1..16 workers");
+        natural(arguments[2]) < 1 | natural(arguments[2]) > 16 => fail("expected 1..16 workers");
+        else => options(
+            (
+                file: arguments[0],
+                name: arguments[1],
+                workers: natural(arguments[2]),
+                rest: [arguments[i] for i in std::nn::arange(3, n, 1)]
+            ),
+            (
+                contract: null(),
+                history: "",
+                replies: null(),
+                handlers: null(),
+                files: emptyMap(),
+                stop: (file: null(), at: null())
+            )
+        )
+    }
+}.
+
+# The policy with one part replaced.
+with(p, name, value) = {
+    pick(other, old) = if(name == other, value, old).
+    (
+        contract: pick("contract", p::contract),
+        history: pick("history", p::history),
+        replies: pick("replies", p::replies),
+        handlers: pick("handlers", p::handlers),
+        files: pick("files", p::files),
+        stop: pick("stop", p::stop)
+    )
+}.
+
+options(run, p) = {
+    flag = if(count(run::rest) > 0, run::rest[0], "").
+    value = if(count(run::rest) > 1, run::rest[1], "").
+    later = (
+        file: run::file,
+        name: run::name,
+        workers: run::workers,
+        rest: [run::rest[i] for i in std::nn::arange(2, max(count(run::rest), 2), 1)]
+    ).
+    set(name, value) = options(later, with(p, name, value)).
+    json(name) = ask("read", value, (run: later, p: p, name: name), parse).
+    if {
+        count(run::rest) == 0 => ask("stopped", p::stop, (run: run, p: p), begin);
+        count(run::rest) == 1 => fail("missing stream option value");
+        flag == "--history" & p::history == "" & (value == "record" | value == "replay") =>
+            set("history", value);
+        flag == "--contract" & isNull(p::contract) => json("contract");
+        flag == "--handlers" & !isNull(p::handlers) => fail("duplicate handler file");
+        flag == "--handlers" => json("handlers");
+        flag == "--replies" => json("replies");
+        flag == "--cancel-file" => set("stop", (file: value, at: p::stop::at));
+        flag == "--timeout-ms" & !isNatural(value) => fail("invalid timeout");
+        flag == "--timeout-ms" =>
+            ask("clock", null(), (run: later, p: p, time: natural(value)), timed);
+        flag == "--read" & !matchesRegex(value, "=") => fail("expected key=path");
+        flag == "--read" => {
+            key = replaceRegex(value, "(?s)=.*$", "").
+            if(
+                get(p::files, key)::tag == "Some",
+                fail("duplicate file grant"),
+                set("files", put(p::files, key, replaceRegex(value, "(?s)^[^=]*=", "")))
+            )
+        };
+        else => fail("unknown stream option")
+    }
+}.
+
+parse(o, content) = ask("parse", content, o, parsed).
+
+parsed(o, value) = if {
+    o::name == "handlers" & !isObject(value) => fail("expected handler grants");
+    o::name == "contract" & !areTexts(value) => fail("expected a list of effects");
+    else => options(o::run, with(o::p, o::name, value))
+}.
+
+areTexts(value) = if(
+    jsonKind(value) == "array",
+    count([v for v in value if !isText(v)]) == 0,
+    false
+).
+
+timed(o, clock) = {
+    at = min(clock::elapsed + min(o::time, 4611686018427387904), 4611686018427387904).
+    options(o::run, with(o::p, "stop", (file: o::p::stop::file, at: at)))
+}.
+
+# ---- The team ----
+
+begin(o, stopped) = if(
+    stopped,
+    fail("task group cancelled"),
+    ask("read", o::run::file, o, gather)
+).
+
+gather(o, content) = {
+    p = o::p.
+    shared = (
+        file: o::run::file,
+        source: content,
+        name: o::run::name,
+        contract: p::contract,
+        history: p::history,
+        replies: p::replies,
+        handlers: p::handlers,
+        files: fromMap(p::files),
+        stop: p::stop
+    ).
+    ask(
+        "team",
+        (tool: "stream", workers: o::run::workers, shared: toJson(shared)),
+        (
+            workers: o::run::workers,
+            limit: if(p::history == "replay", 16777216, 1048576),
+            stop: p::stop,
+            count: 0
+        ),
+        turn
+    )
+}.
+
+turn(t, nothing) = ask("stopped", t::stop, t, turned).
+
+turned(t, stopped) = if(stopped, fail("task group cancelled"), read((t: t, used: 0), null())).
+
+# Give every worker a line, or fewer at the end.
+read(r, nothing) = if(
+    r::used == r::t::workers,
+    collect((t: r::t, used: r::used, rows: [])),
+    ask("line", r::t::limit, r, given)
+).
+
+at(t, i, message) = fail(join(["line ", toJson(t::count + i + 1), ": ", message], "")).
+
+given(r, line) = if {
+    isNull(line) => collect((t: r::t, used: r::used, rows: []));
+    !line::whole => fail("row exceeds 1 MiB");
+    else => try(
+        "parse",
+        line::text,
+        (t: r::t, used: r::used, text: line::text),
+        hand,
+        badLine
+    )
+}.
+
+badLine(r, message) = at(r::t, r::used, message).
+
+hand(r, value) = ask(
+    "hand",
+    (worker: r::used, job: r::text),
+    (t: r::t, used: r::used + 1),
+    read
+).
+
+collect(c) = if {
+    count(c::rows) < c::used => try("take", count(c::rows), c, took, badRow);
+    c::used == 0 => finish(null());
+    else => ask("print", join(c::rows, "\n"), c, printed)
+}.
+
+took(c, row) = collect((t: c::t, used: c::used, rows: concat(c::rows, [row]))).
+
+badRow(c, message) = at(c::t, count(c::rows), message).
+
+printed(c, nothing) = {
+    t = c::t.
+    after = (workers: t::workers, limit: t::limit, stop: t::stop, count: t::count + c::used).
+    if(c::used < t::workers, finish(null()), turn(after, null()))
+}.
+
+# ---- One worker ----
+
+# What a worker keeps for all its jobs.
+pub prepare(shared) = {
+    c = parseJson(shared).
+    ask(
+        "linkAlone",
+        (
+            file: c::file,
+            source: c::source,
+            slot: "",
+            refusal: "stream requires a standalone module"
+        ),
+        c,
+        prepared
+    )
+}.
+
+prepared(c, digests) = finish((...c, program: digests[0])).
+
+# The state of a job: `log` has what a record of it needs, `reader` the open
+# file and `live` the handle of a replayed one. Each handle is used once, so
+# `generation` is the only one that is valid.
+pub work(c, text) = ask("stopped", c::stop, (c: c, row: parseJson(text)), started).
+
+started(j, stopped) = {
+    replay = j::c::history == "replay".
+    known = if(isObject(j::row), has(j::row, "input"), false).
+    if {
+        stopped => fail("task group cancelled");
+        replay & !known => fail("missing recorded input");
+        else => {
+            input = if(replay, j::row::input, j::row).
+            fixed = (c: j::c, row: j::row, input: input, replay: replay).
+            files = (reader: false, live: null(), generation: 0).
+            log = (steps: [], effects: emptyMap(), bytes: 0).
+            ask(
+                "call",
+                (slot: "", function: j::c::name, arguments: [input]),
+                (fixed: fixed, files: files, log: log, step: 0),
+                acted
+            )
+        }
+    }
+}.
+
+acted(s, action) = if(
+    s::step == 64,
+    fail("transition limit exceeded"),
+    ask(
+        "stopped",
+        s::fixed::c::stop,
+        (
+            fixed: s::fixed,
+            files: s::files,
+            log: s::log,
+            step: s::step + 1,
+            action: action
+        ),
+        allowed
+    )
+).
+
+# Whether the contract has the effect of an action.
+allowed(s, stopped) = {
+    tag = part(s::action, "tag").
+    key = part(s::action, "key").
+    contract = s::fixed::c::contract.
+    effect = join([if(isText(tag), tag, ""), ":", if(isText(key), key, "*")], "").
+    any = join([if(isText(tag), tag, ""), ":*"], "").
+    if {
+        stopped => fail("task group cancelled");
+        !isText(tag) => fail("expected action");
+        tag == "Done" => done(s);
+        if(
+            isNull(contract),
+            false,
+            count([e for e in contract if e == effect | e == any]) == 0
+        ) => fail(concat("undeclared effect ", effect));
+        else => {
+            log = (
+                steps: s::log::steps,
+                effects: put(s::log::effects, effect, true),
+                bytes: s::log::bytes
+            ).
+            next = (
+                fixed: s::fixed,
+                files: s::files,
+                log: log,
+                step: s::step,
+                action: s::action
+            ).
+            if(s::fixed::replay, replayed(next, tag), live(next, tag))
+        }
+    }
+}.
+
+done(s) = {
+    c = s::fixed::c.
+    log = s::log.
+    if {
+        s::files::reader => fail("unclosed reader");
+        !has(s::action, "value") => fail("missing result");
+        !isNull(s::files::live) => fail("unclosed replay handle");
+        c::history == "" => finish(toJson(s::action::value));
+        else => {
+            envelope = (
+                program: c::program,
+                entry: c::name,
+                input: s::fixed::input,
+                steps: log::steps,
+                effects: [e::key for e in entries(fromMap(log::effects))],
+                value: s::action::value
+            ).
+            if {
+                !s::fixed::replay => finish(toJson(envelope));
+                same(envelope, s::fixed::row) => finish(toJson(s::action::value));
+                else => fail("history mismatch")
+            }
+        }
+    }
+}.
+
+# Go on with the reply to an action.
+answered(s, files, row, bytes) = ask(
+    "call",
+    (
+        slot: "",
+        function: "resume",
+        arguments: [part(s::action, "state"), row::reply]
+    ),
+    (
+        fixed: s::fixed,
+        files: files,
+        log: (
+            steps: concat(s::log::steps, row::kept),
+            effects: s::log::effects,
+            bytes: bytes
+        ),
+        step: s::step
+    ),
+    acted
+).
+
+changed(files, name, value) = {
+    pick(other, old) = if(name == other, value, old).
+    (
+        reader: pick("reader", files::reader),
+        live: pick("live", files::live),
+        generation: files::generation
+    )
+}.
+
+used(files) = (
+    reader: files::reader,
+    live: files::live,
+    generation: files::generation + 1
+).
+
+isCount(value) = matchesRegex(toJson(value), "^[0-9]+$").
+
+# ---- A recorded job ----
+
+replayed(s, tag) = {
+    recorded = part(s::fixed::row, "steps").
+    i = count(s::log::steps).
+    row = if(
+        jsonKind(recorded) == "array",
+        if(i < count(recorded), recorded[i], null()),
+        null()
+    ).
+    reply = part(row, "reply").
+    kind = jsonKind(reply).
+    file = tag == "Open" | tag == "ReadLine" | tag == "Close".
+    files = if(file, used(s::files), s::files).
+    live = files::live.
+    holds = !isNull(live) & same(live, part(s::action, "handle")).
+    go(files) = answered(s, files, (reply: reply, kept: [row]), 0).
+    if {
+        !same(part(row, "request"), s::action) => fail("replay request mismatch");
+        tag == "Open" & isNull(live) & same(reply, files::generation) =>
+            go(changed(files, "live", reply));
+        tag == "ReadLine" & holds & same(part(reply, "handle"), files::generation) & isText(part(reply, "line")) & jsonKind(part(reply, "eof")) == "boolean" =>
+            go(changed(files, "live", reply::handle));
+        tag == "Close" & holds & same(reply, true) => go(changed(files, "live", null()));
+        tag == "Get" & kind == "string" | tag == "Process" & kind == "boolean" | tag == "Clock" & isCount(reply) | tag == "Ask" & isObject(row) & if(isObject(row), has(row, "reply"), false) =>
+            go(files);
+        else => fail("invalid replay resource or observation type")
+    }
+}.
+
+# ---- A job with real answers ----
+
+# Keep the reply for the record, then go on.
+reply(s, files, value) = {
+    row = (request: s::action, reply: value).
+    if(
+        s::fixed::c::history == "record",
+        ask("size", toJson(row), (s: s, files: files, row: row), measured),
+        answered(s, files, (reply: value, kept: []), 0)
+    )
+}.
+
+measured(m, size) = {
+    bytes = m::s::log::bytes + size.
+    if(
+        bytes > 8388608,
+        fail("history exceeds 8 MiB"),
+        answered(m::s, m::files, (reply: m::row::reply, kept: [m::row]), bytes)
+    )
+}.
+
+live(s, tag) = {
+    c = s::fixed::c.
+    key = part(s::action, "key").
+    observed = tag == "Clock" | tag == "Get" | tag == "Process".
+    known(name) = if(isObject(c::replies), get(c::replies, name), (tag: "None")).
+    if {
+        tag == "Open" & s::files::reader => fail("reader already open");
+        tag == "Open" & !isText(key) => fail("missing file key");
+        tag == "Open" & !has(c::files, key) => fail("missing read grant");
+        tag == "Open" => {
+            path = get(c::files, key)::value.
+            ask("targetKind", path, (s: s, path: path), open)
+        };
+        tag == "ReadLine" | tag == "Close" => if {
+            !s::files::reader => fail("consumed reader");
+            !same(part(s::action, "handle"), s::files::generation) => fail("consumed reader");
+            tag == "Close" => reply(s, changed(used(s::files), "reader", false), true);
+            else => ask("lineFrom", (slot: "reader", limit: 1048576), s, lineRead)
+        };
+        observed & !isText(key) => fail("expected observation key");
+        observed => {
+            name = join([tag, ":", key], "").
+            if(
+                known(name)::tag == "Some",
+                observe(s, known(name)::value),
+                acquire(s, tag, key)
+            )
+        };
+        tag == "Ask" & !isText(key) => fail("expected a reply key");
+        tag == "Ask" & known(key)::tag == "None" => fail(concat("blocked observation ", key));
+        tag == "Ask" => reply(s, s::files, known(key)::value);
+        else => fail("unknown stream action")
+    }
+}.
+
+open(o, kind) = if(
+    kind == "file",
+    ask("openLines", (path: o::path, slot: "reader"), o::s, opened),
+    fail("expected regular input")
+).
+
+opened(s, nothing) = {
+    files = changed(used(s::files), "reader", true).
+    reply(s, files, files::generation)
+}.
+
+lineRead(s, line) = {
+    files = used(s::files).
+    text = if(isNull(line), "", replaceRegex(line::text, "[\\r\\n]+$", "")).
+    if(
+        if(isNull(line), false, !line::whole),
+        fail("file row exceeds 1 MiB"),
+        reply(s, files, (line: text, eof: isNull(line), handle: files::generation))
+    )
+}.
+
+# ---- Observations ----
+
+observe(s, value) = {
+    tag = s::action::tag.
+    fits = tag == "Get" & isText(value) | tag == "Process" & jsonKind(value) == "boolean" | tag == "Clock" & isCount(value).
+    if(
+        fits,
+        ask("stopped", s::fixed::c::stop, (s: s, value: value), settled),
+        fail("invalid handler reply type")
+    )
+}.
+
+settled(o, stopped) = if(
+    stopped,
+    fail("task group cancelled"),
+    reply(o::s, o::s::files, o::value)
+).
+
+acquire(s, tag, key) = {
+    grants = part(s::fixed::c::handlers, tag).
+    known = if(isObject(grants), has(grants, key), false).
+    if(
+        known,
+        ask("clock", null(), (s: s, grant: part(grants, key)), timely),
+        fail(join(["no ", tag, " grant for ", key], ""))
+    )
+}.
+
+timely(o, clock) = {
+    tag = o::s::action::tag.
+    stop = o::s::fixed::c::stop.
+    left = if(isNull(stop::at), 10000, min(stop::at - clock::elapsed, 10000)).
+    g = (s: o::s, grant: o::grant, left: left).
+    if {
+        left <= 0 => fail("deadline expired");
+        tag == "Clock" & same(o::grant, true) => observe(o::s, clock::seconds);
+        tag == "Get" & !isText(o::grant) => fail("expected URL grant");
+        tag == "Get" => ask("parseUrl", o::grant, g, address);
+        tag == "Process" & !areTexts(o::grant) => fail("expected a command as a list of texts");
+        tag == "Process" => {
+            absolute = if(count(o::grant) == 0, false, matchesRegex(o::grant[0], "^/")).
+            if(
+                absolute,
+                ask(
+                    "runProcess",
+                    (command: o::grant, milliseconds: left, stop: stop),
+                    o::s,
+                    ran
+                ),
+                fail("expected absolute executable path")
+            )
+        };
+        else => fail("invalid observation grant")
+    }
+}.
+
+ran(s, succeeded) = if(isNull(succeeded), fail("process interrupted"), observe(s, succeeded)).
+
+address(g, url) = if(
+    url::scheme != "http" & url::scheme != "https" | url::user != "" | url::password,
+    fail("expected HTTP(S) URL without credentials"),
+    try(
+        "http",
+        (url: g::grant, post: null(), limit: 1048576, milliseconds: g::left),
+        g::s,
+        fetched,
+        unfetched
+    )
+).
+
+unfetched(s, message) = fail(
+    if(message == "stream did not contain valid UTF-8", message, "GET failed")
+).
+
+fetched(s, response) = if {
+    response::status < 200 | response::status >= 300 => fail("non-success HTTP response");
+    !response::whole => fail("response exceeds 1 MiB");
+    else => observe(s, response::text)
+}.

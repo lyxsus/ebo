@@ -15,7 +15,7 @@ use std::{
     sync::mpsc::{Receiver, Sender, channel},
 };
 
-const SHIPPED: [(&str, &[u8]); 15] = [
+const SHIPPED: [(&str, &[u8]); 17] = [
     ("lexer.ebo", include_bytes!("boot/lexer.tree")),
     ("parser.ebo", include_bytes!("boot/parser.tree")),
     ("format.ebo", include_bytes!("boot/format.tree")),
@@ -23,6 +23,8 @@ const SHIPPED: [(&str, &[u8]); 15] = [
     ("print.ebo", include_bytes!("boot/print.tree")),
     ("package.ebo", include_bytes!("boot/package.tree")),
     ("actors.ebo", include_bytes!("boot/actors.tree")),
+    ("limit.ebo", include_bytes!("boot/limit.tree")),
+    ("stream.ebo", include_bytes!("boot/stream.tree")),
     ("maintain.ebo", include_bytes!("boot/maintain.tree")),
     ("process.ebo", include_bytes!("boot/process.tree")),
     ("grants.ebo", include_bytes!("boot/grants.tree")),

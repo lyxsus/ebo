@@ -14,7 +14,6 @@ mod discover;
 mod effects;
 mod exchange;
 mod executable;
-mod flow;
 mod generate;
 mod host;
 mod infer;
@@ -155,7 +154,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
             system::state(&args, op == "serve", op == "transaction")
         }
         ("app", "subscribe") => system::subscribe(&args),
-        ("app", "stream") => flow::run(args),
+        ("app", "stream") => system::stream(&args),
         ("app", "actors") => system::actors(&args),
         ("app", "io") => system::io(&args),
         ("app process", _) => system::process(&subcommand(args)),
@@ -191,7 +190,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("inspect", "infer") => infer::run(args),
         ("inspect", "vm") => profile::vm(args),
         ("inspect", "profile") => profile::run(args),
-        ("inspect", "limit") => flow::limit(args),
+        ("inspect", "limit") => system::limit(&args),
         ("inspect", "maintain") => system::maintain(&args),
         ("device", "compute") => accelerate::compute(args),
         ("device", "accelerate") => accelerate::run(args),

@@ -1,7 +1,9 @@
 //! What the operating system does for the commands written in Ebo. Each
 //! primitive does one thing and decides nothing.
+mod team;
+
 use crate::app::{Result, decode, encode, link};
-use ebo_modules::Program;
+use ebo_modules::{Program, Source};
 use ebo_runtime::{
     lang::{Host, Tool},
     program::{Value, offline_call},
@@ -10,11 +12,16 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableErro
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::Path,
-    sync::atomic::{AtomicUsize, Ordering},
-    time::Duration,
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use team::{Team, spread};
 use tiny_http::{Header, Request, Response, Server};
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -33,6 +40,9 @@ struct System {
     server: Option<Server>,
     /// The request that waits for its response.
     request: Option<Request>,
+    team: Option<Team>,
+    /// Set when another worker of the same team failed.
+    cancelled: Arc<AtomicBool>,
 }
 
 fn text(value: impl Into<String>) -> Value {
@@ -169,6 +179,12 @@ fn bounded(input: impl Read, limit: usize, raw: bool) -> Result<Value> {
     Ok(record([(name, found), ("whole", Value::Bool(whole))]))
 }
 
+fn kind(found: &fs::Metadata) -> &'static str {
+    let kinds = [(found.is_file(), "file"), (found.is_dir(), "directory")];
+    let kind = kinds.iter().find(|(is, _)| *is);
+    kind.map_or("other", |(_, kind)| kind)
+}
+
 fn http(value: &Value) -> Result<Value> {
     let url = word(field(value, "url")?)?;
     let time = Duration::from_millis(size(field(value, "milliseconds")?)? as u64);
@@ -213,41 +229,98 @@ fn select(value: &Value) -> Result<Value> {
     ]))
 }
 
-/// Do each job in a copy of the tool on one of several threads. The answers
-/// have the order of the jobs.
-fn spread(file: &str, workers: usize, jobs: Vec<String>) -> Result<Value> {
-    let next = AtomicUsize::new(0);
-    let work = || -> Result<Vec<(usize, String)>> {
-        let mut system = System {
-            programs: HashMap::from([(String::new(), link(file)?)]),
-            ..System::default()
-        };
-        let tool = Tool::named("actors");
-        let mut done = vec![];
-        loop {
-            let at = next.fetch_add(1, Ordering::Relaxed);
-            let Some(job) = jobs.get(at) else {
-                return Ok(done);
-            };
-            let answer = tool.run("work", vec![text(job.as_str())], &mut system)?;
-            done.push((at, word(&answer)?.to_owned()));
-        }
+/// Milliseconds since the first call.
+fn elapsed() -> i64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    START.elapsed().as_millis() as i64
+}
+
+/// Whether the work has to end: another worker failed, a file with this name
+/// exists, or it is this time.
+fn stopped(cancelled: &AtomicBool, stop: &Value) -> Result<bool> {
+    let marked = match field(stop, "file")? {
+        Value::String(file) => Path::new(file.as_str()).exists(),
+        _ => false,
     };
-    let mut done = std::thread::scope(|scope| -> Result<Vec<_>> {
-        let workers: Vec<_> = (0..workers)
-            .map(|_| {
-                let thread = std::thread::Builder::new().stack_size(32 << 20);
-                thread.spawn_scoped(scope, work).map_err(err)
-            })
-            .collect::<Result<_>>()?;
-        let mut done = vec![];
-        for worker in workers {
-            done.extend(worker.join().map_err(|_| "worker failed")??);
+    let late = match field(stop, "at")? {
+        Value::Integer(at) => elapsed() >= *at,
+        _ => false,
+    };
+    Ok(cancelled.load(Ordering::Acquire) || marked || late)
+}
+
+/// Wait for a process, but end it when `over` says so.
+fn wait(
+    child: &mut Child,
+    pause: Duration,
+    mut over: impl FnMut() -> Result<bool>,
+) -> Result<Option<bool>> {
+    loop {
+        let ended = child.try_wait().map_err(err);
+        if let Ok(Some(status)) = ended {
+            return Ok(Some(status.success()));
         }
-        Ok(done)
+        if ended.is_err() || over().unwrap_or(true) {
+            let _ = child.kill();
+            child.wait().map_err(err)?;
+            return Ok(None);
+        }
+        std::thread::sleep(pause);
+    }
+}
+
+/// Run a program without input, output or environment. The answer says whether
+/// it succeeded, or is null if it had to end early.
+fn run_process(value: &Value, cancelled: &AtomicBool) -> Result<Value> {
+    let words = items(field(value, "command")?)?;
+    let words = words.iter().map(word).collect::<Result<Vec<_>>>()?;
+    let (program, arguments) = words.split_first().ok_or("expected a command")?;
+    let most = Duration::from_millis(size(field(value, "milliseconds")?)? as u64);
+    let stop = field(value, "stop")?;
+    let start = Instant::now();
+    let mut child = Command::new(program)
+        .args(arguments)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(err)?;
+    let ended = wait(&mut child, Duration::from_millis(5), || {
+        Ok(start.elapsed() >= most || stopped(cancelled, stop)?)
     })?;
-    done.sort();
-    Ok(list(done.into_iter().map(|(_, answer)| text(answer))))
+    Ok(ended.map_or(Value::Null, Value::Bool))
+}
+
+/// Run another command of this program and keep its output. The answer is null
+/// if the time was over first.
+fn run_self(value: &Value) -> Result<Value> {
+    let arguments = items(field(value, "arguments")?)?;
+    let arguments = arguments.iter().map(word).collect::<Result<Vec<_>>>()?;
+    let most = Duration::from_millis(size(field(value, "milliseconds")?)? as u64);
+    let start = Instant::now();
+    let mut out = tempfile::tempfile().map_err(err)?;
+    let mut child = Command::new(std::env::current_exe().map_err(err)?)
+        .args(arguments)
+        .env(
+            ebo_runtime::memory::VARIABLE,
+            ebo_runtime::memory::inherited(),
+        )
+        .stdin(Stdio::null())
+        .stdout(out.try_clone().map_err(err)?)
+        .spawn()
+        .map_err(err)?;
+    let over = || Ok(start.elapsed() >= most);
+    let Some(succeeded) = wait(&mut child, Duration::from_millis(1), over)? else {
+        return Ok(Value::Null);
+    };
+    let mut output = String::new();
+    out.seek(SeekFrom::Start(0)).map_err(err)?;
+    out.read_to_string(&mut output).map_err(err)?;
+    Ok(record([
+        ("succeeded", Value::Bool(succeeded)),
+        ("output", text(output)),
+    ]))
 }
 
 impl Host for System {
@@ -295,10 +368,26 @@ impl Host for System {
                 writeln!(out, "{}", word(&value)?).map_err(err)?;
                 out.flush().map_err(err)?;
             }
+            "write" => {
+                let mut out = std::io::stdout().lock();
+                out.write_all(word(&value)?.as_bytes()).map_err(err)?;
+                out.flush().map_err(err)?;
+            }
             "warn" => eprintln!("{}", word(&value)?),
             "sleep" => std::thread::sleep(Duration::from_millis(size(&value)? as u64)),
             "link" => {
                 let program = link(word(field(&value, "file")?)?)?;
+                let digests = list(program.modules().iter().map(|m| text(m.digest.clone())));
+                self.programs
+                    .insert(word(field(&value, "slot")?)?.into(), program);
+                return Ok(digests);
+            }
+            // Link a program that may not import another one.
+            "linkAlone" => {
+                let source = word(field(&value, "source")?)?;
+                let source = Source::new(word(field(&value, "file")?)?, source);
+                let refusal = word(field(&value, "refusal")?)?;
+                let program = Program::link(source, |_, _| Err(refusal.to_owned())).map_err(err)?;
                 let digests = list(program.modules().iter().map(|m| text(m.digest.clone())));
                 self.programs
                     .insert(word(field(&value, "slot")?)?.into(), program);
@@ -343,9 +432,12 @@ impl Host for System {
             )?,
             "kindOf" => {
                 let found = fs::symlink_metadata(word(&value)?).map_err(err)?;
-                let kinds = [(found.is_file(), "file"), (found.is_dir(), "directory")];
-                let kind = kinds.iter().find(|(is, _)| *is);
-                return Ok(text(kind.map_or("other", |(_, kind)| kind)));
+                return Ok(text(kind(&found)));
+            }
+            // The same for what a link points to.
+            "targetKind" => {
+                let found = fs::metadata(word(&value)?).map_err(err)?;
+                return Ok(text(kind(&found)));
             }
             "readText" | "readBytes" => {
                 let file = File::open(word(field(&value, "path")?)?).map_err(err)?;
@@ -395,6 +487,36 @@ impl Host for System {
                     size(field(&value, "workers")?)?,
                     jobs.collect::<Result<_>>()?,
                 );
+            }
+            // Milliseconds of this process, and seconds since 1970.
+            "clock" => {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH);
+                return Ok(record([
+                    ("elapsed", Value::Integer(elapsed())),
+                    (
+                        "seconds",
+                        Value::Integer(now.map_err(err)?.as_secs() as i64),
+                    ),
+                ]));
+            }
+            "stopped" => return Ok(Value::Bool(stopped(&self.cancelled, &value)?)),
+            "runProcess" => return run_process(&value, &self.cancelled),
+            "runSelf" => return run_self(&value),
+            "team" => {
+                self.team = Some(Team::new(
+                    word(field(&value, "tool")?)?,
+                    size(field(&value, "workers")?)?,
+                    word(field(&value, "shared")?)?,
+                )?);
+            }
+            "hand" => {
+                let team = self.team.as_ref().ok_or("there is no team")?;
+                let job = word(field(&value, "job")?)?;
+                team.hand(size(field(&value, "worker")?)?, job)?;
+            }
+            "take" => {
+                let team = self.team.as_ref().ok_or("there is no team")?;
+                return team.take(size(&value)?);
             }
             "listen" => {
                 let port = word(&value)?.parse::<u16>().map_err(err)?;
@@ -453,12 +575,13 @@ fn texts(args: &[String]) -> Value {
     list(args.iter().map(|a| text(a.as_str())))
 }
 
-/// Run a command that gets all its arguments as one list.
+/// Run a command that gets all its arguments as one list. False as the answer
+/// means that it failed and said why.
 fn command(name: &str, start: &'static str, args: &[String], more: &[bool]) -> Result<bool> {
     let mut arguments = vec![texts(args)];
     arguments.extend(more.iter().map(|b| Value::Bool(*b)));
-    Tool::named(name).run(start, arguments, &mut System::default())?;
-    Ok(true)
+    let answer = Tool::named(name).run(start, arguments, &mut System::default())?;
+    Ok(!matches!(answer, Value::Bool(false)))
 }
 
 pub fn state(args: &[String], serve: bool, multi: bool) -> Result<bool> {
@@ -483,4 +606,12 @@ pub fn maintain(args: &[String]) -> Result<bool> {
 
 pub fn actors(args: &[String]) -> Result<bool> {
     command("actors", "start", args, &[])
+}
+
+pub fn stream(args: &[String]) -> Result<bool> {
+    command("stream", "start", args, &[])
+}
+
+pub fn limit(args: &[String]) -> Result<bool> {
+    command("limit", "start", args, &[])
 }
