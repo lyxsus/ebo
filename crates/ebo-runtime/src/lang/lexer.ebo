@@ -167,6 +167,5 @@ pub lex(source) = {
     tokens = [
         token(kindOf(m), m::text, m::start, m::end) for m in findRegex(source, PATTERN)
     ].
-    quoted = count([1 for t in tokens if t::kind == "QuoteClose"]) > 0.
-    if(quoted, balance(tokens), tokens)
+    if(matchesRegex(source, "\\)>>"), balance(tokens), tokens)
 }.

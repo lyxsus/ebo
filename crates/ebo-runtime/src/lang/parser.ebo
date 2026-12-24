@@ -154,6 +154,7 @@ isClose(k) = k in ["RBrace", "RParen", "RBracket"].
 definitionScan(s, i, depth) = {
     k = kindAt(s, i).
     if {
+        k in ["Name", "Comma", "Path"] => definitionScan(s, i + 1, depth);
         i >= count(s::c::sig) => false;
         isOpen(k) => definitionScan(s, i + 1, depth + 1);
         isClose(k) & depth == 0 => false;
@@ -372,11 +373,38 @@ binding(k) = if {
     else => []
 }.
 
-expr(s, min) = nested(s, x => pratt(x, min)).
+expr(s, min) = if(
+    isOperand(s) & nth(s, 1) in endings,
+    operand(s),
+    nested(s, x => pratt(x, min))
+).
+
+# A single name or literal is the most common operand. It takes one step
+# instead of the way through every rule, which would build the same.
+referring = ["Name", "Path", "Iri", "Blank", "Var"].
+
+operands = ["Name", "Path", "Iri", "Blank", "Var", "StringLit", "Localized", "Number", "Bool"].
+
+# What can continue such an operand.
+continuations = ["LParen", "LBracket", "LBrace", "Question", "Scope", "Path", "Datatype"].
+
+endings = ["Comma", "RParen", "Dot", "Semi", "RBrace", "RBracket"].
+
+isOperand(s) = kind(s) in operands & s::ok & s::depth < 95.
+
+operand(s) = moved(
+    s,
+    s::at + 1,
+    concat(
+        s::out,
+        [node(if(kind(s) in referring, "Reference", "Literal"), [leaf(s::at)])]
+    )
+).
 
 # Everything in `s::out` is the left operand. `previous` is the last power.
 operators(s, min, previous) = {
-    power = binding(kind(s)).
+    k = kind(s).
+    power = if(k in endings, [], binding(k)).
     if {
         !s::ok => s;
         count(power) == 0 => s;
@@ -412,11 +440,13 @@ pratt(s, min) = if {
 # follows.
 attachedPath(s) = at(s, "Path") & matchesRegex(text(s), "^::") & s::c::raw[s::at] == s::c::raw[s::at - 1] + 1.
 
+suffixStarts = ["LParen", "LBracket", "Question", "Scope", "Path"].
+
 # Each suffix wraps everything read so far.
 wrap(s, k) = withOut(s, [node(k, s::out)]).
 
 suffixes(s) = if {
-    !s::ok => s;
+    !s::ok | !(kind(s) in suffixStarts) => s;
     at(s, "Scope") | attachedPath(s) => {
         projection = at(s, "Scope") & nth(s, 1) == "LBrace".
         x = if {
@@ -451,8 +481,18 @@ argument(s) = if {
     else => expr(s, 0)
 }.
 
-postfix(s) = {
-    head = atom(withOut(s, [])).
+postfix(s) = if(
+    isOperand(s) & !(nth(s, 1) in continuations),
+    operand(s),
+    suffixed(s)
+).
+
+suffixed(s) = {
+    head = if(
+        isOperand(s) & !(nth(s, 1) in ["LBrace", "Scope", "Datatype"]),
+        operand(withOut(s, [])),
+        atom(withOut(s, []))
+    ).
     all = then(spacedIfFailed(head), suffixes).
     withOut(all, concat(s::out, all::out))
 }.
@@ -1100,7 +1140,7 @@ checkTree(c, n) = {
     here = if(n::node == "Root" | n::node == "Block", checkScope(c, n), []).
     inner = [k for k in n::kids if !(k::node in scopeless)].
     down(acc, i) = concat(acc, checkTree(c, inner[i])).
-    iterate(here, count(inner), down)
+    if(count(inner) == 0, here, iterate(here, count(inner), down))
 }.
 
 # Whether a text is one bare name that is not reserved.
