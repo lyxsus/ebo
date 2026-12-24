@@ -1,0 +1,1823 @@
+# The page that `ebo run` prints. The host gives a word for the kind of each
+# value and then its parts. Every other word is written here.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ floor } = std::math.
+{
+    size, glue, vocabularies, plain, quoted, written, short, shorten, textual, sequence, named, flat, called, word, list, data, line, spaces, table, largest
+} = src::print.
+
+several(n, one, many) = format(n, " ", if(n == 1, one, many)).
+
+listed(texts) = join(texts, ", ").
+
+# A text with the IRIs in it shortened.
+names(vs, text) = shorten(vs, text, w => short(vs, w)).
+
+# A source position without its directory.
+place(site) = replaceRegex(site, "(?s:^.*[/\\\\])", "").
+
+field(name) = if(plain(name), name, quoted(name)).
+
+bindings(vs, columns, key) = listed(
+    [
+        glue([columns[i], " = ", written(vs, key[i])]) for i in std::nn::arange(0, count(key), 1) if i < count(columns)
+    ]
+).
+
+# ---- Reports as data ----
+
+# A field of a report that the host gave with the digits of its numbers.
+at(d, name) = {
+    found = if(d[0] == "object", [f[1] for f in d[1] if f[0] == name], []).
+    if(count(found) == 0, ["none"], found[0])
+}.
+
+items(d) = if(d[0] == "array", d[1], []).
+
+label(d) = if(d[0] == "string", d[1], "?").
+
+# The JSON text of data.
+compact(d) = if {
+    d[0] == "none" => "null";
+    d[0] == "string" => quoted(d[1]);
+    d[0] == "array" => glue(["[", join([compact(x) for x in d[1]], ","), "]"]);
+    d[0] == "object" => glue(
+        [
+            "{",
+            join(
+                [glue([quoted(f[0]), ":", compact(f[1])]) for f in d[1]],
+                ","
+            ),
+            "}"
+        ]
+    );
+    else => d[1]
+}.
+
+part(d, name) = compact(at(d, name)).
+
+counted(text, noun) = glue([text, " ", noun, if(text == "1", "", "s")]).
+
+# ---- Values in a line ----
+
+# The cells of a tensor from one on, along its axes from `d` on.
+nested(cells, shape, d, start) = if(
+    d == count(shape),
+    word(cells[start]),
+    {
+        width(i) = if(i == count(shape), 1, shape[i] * width(i + 1)).
+        list(
+            [
+                nested(cells, shape, d + 1, start + i * width(d + 1)) for i in std::nn::arange(0, shape[d], 1)
+            ]
+        )
+    }
+).
+
+dense(dtype, shape, whole, cells) = if {
+    !whole => word(
+        glue(
+            [
+                dtype,
+                toJsonList(shape),
+                if(count(cells) == 0, "", concat(" starting ", listed(cells)))
+            ]
+        )
+    );
+    count(shape) == 0 => called(dtype, [word(cells[0])], size(dtype));
+    else => sequence(
+        concat(dtype, "["),
+        nested(cells, shape, 0, 0)::items,
+        "]",
+        size(dtype) + 2
+    )
+}.
+
+toJsonList(ns) = glue(["[", listed([format(n) for n in ns]), "]"]).
+
+mark(least, most) = if {
+    isNull(most) => if(least == 0, "*", "+");
+    least == 0 & most == 1 => "?";
+    else => ""
+}.
+
+derivation(r) = {
+    firings = if(
+        r::shortcutFirings == 0,
+        "",
+        glue(
+            [
+                " · ",
+                several(r::shortcutFirings, "shortcut used", "shortcuts used")
+            ]
+        )
+    ).
+    glue(
+        [
+            format(r::given, " given · "),
+            format(max(r::facts - r::given, 0), " derived in "),
+            several(r::rounds, "round", "rounds"),
+            firings
+        ]
+    )
+}.
+
+description(text, parameters, captures, form) = {
+    filled(body, i) = {
+        n = count(parameters) - 1 - i.
+        replace(body, format("@", n), parameters[n][0])
+    }.
+    captured(body, i) = replace(body, concat("#", captures[i][0]), captures[i][0]).
+    body = iterate(
+        iterate(text, count(parameters), filled),
+        count(captures),
+        captured
+    ).
+    heads = listed(
+        [
+            if(isNull(p[1]), p[0], glue([p[0], ": ", p[1]])) for p in parameters
+        ]
+    ).
+    glue(
+        concat(
+            [
+                if {
+                    form == "Exists" => glue(["exists ", heads, " · ", body]);
+                    count(parameters) == 0 => body;
+                    else => glue(["(", heads, ") → ", body])
+                }
+            ],
+            [glue([" · ", c[0], " = ", c[1]]) for c in captures]
+        )
+    )
+}.
+
+terms(vs, all) = [word(written(vs, t)) for t in all].
+
+pieces(vs, items) = [piece(vs, i) for i in items].
+
+# Most parts of a long value are plain texts.
+piece(vs, v) = if(v[0] == "text", textual(v[1], v[2]), other(vs, v)).
+
+other(vs, v) = {
+    kind = v[0].
+    if {
+        kind == "term" => word(written(vs, v[1]));
+        kind == "list" => list(pieces(vs, v[1]));
+        kind == "record" => called(
+            "",
+            [named(f[0][1], f[0][2], piece(vs, f[1])) for f in v[1]],
+            0
+        );
+        # One item keeps its comma, as in source.
+        kind == "tuple" => sequence(
+            "(",
+            if(
+                count(v[1]) == 1,
+                [word(concat(flat(piece(vs, v[1][0])), ","))],
+                pieces(vs, v[1])
+            ),
+            ")",
+            2
+        );
+        kind == "map" => called(
+            "map",
+            [
+                list(
+                    [
+                        if(p[0] == "more", other(vs, p), list(pieces(vs, p))) for p in v[1]
+                    ]
+                )
+            ],
+            3
+        );
+        kind == "more" => word(format("… ", v[1], " more"));
+        kind == "set" => word(glue(["{", listed([written(vs, t) for t in v[1]]), "}"]));
+        kind == "dense" => dense(v[1], v[2], v[3], v[4]);
+        kind == "bytes" => word(
+            if(
+                v[2] > 32,
+                format("hex\"", v[1], "…\" of ", v[2], " bytes"),
+                format("hex\"", v[1], "\"")
+            )
+        );
+        kind == "axis" => called("axis", [list(terms(vs, v[1]))], 4);
+        kind == "keyed" => called("keyed", [list(terms(vs, v[1])), list(pieces(vs, v[2]))], 5);
+        kind == "rule" => called("rule", [list(pieces(vs, v[1])), piece(vs, v[2])], 4);
+        kind == "theory" => called("theory", [list(pieces(vs, v[1]))], 6);
+        # The endpoints of a finished path. One that can have at most one
+        # endpoint reads as that value.
+        kind == "path" => if(
+            v[2] & count(v[1]) == 1,
+            piece(vs, v[1][0]),
+            list(pieces(vs, v[1]))
+        );
+        kind == "derivation" => word(derivation(v[1]));
+        kind == "relationship" => word(
+            shorten(vs, v[1], w => glue(["edge(", written(vs, w), ")"]))
+        );
+        kind == "shape" => sequence(
+            "shape { ",
+            [word(concat(f[0], mark(f[1], f[2]))) for f in v[1]],
+            " }",
+            10
+        );
+        kind == "projection" => sequence("{ ", [word(k) for k in v[1]], " }", 4);
+        kind == "pattern" => word(glue(["pattern(", listed(v[1]), ")"]));
+        kind == "type" => word(names(vs, v[1]));
+        kind == "operation" => word(
+            concat(
+                lower(replaceRegex(v[1], "(?s:^(.).*$)", "$1")),
+                replaceRegex(v[1], "(?s:^.)", "")
+            )
+        );
+        kind == "linear" => word(glue([v[1], " in ", v[2]]));
+        kind == "of" => called(v[1], [piece(vs, v[2])], size(v[1]));
+        kind == "dotCheck" => word(
+            glue(
+                [
+                    v[1],
+                    " in ",
+                    v[2],
+                    " · ",
+                    if(v[3], "accepted", "rejected"),
+                    " · error ",
+                    v[4],
+                    " · bound ",
+                    v[5]
+                ]
+            )
+        );
+        kind == "names" => word(concat("names from ", several(v[1], "source", "sources")));
+        kind == "from" => word(
+            glue(
+                [
+                    flat(piece(vs, v[1])),
+                    " from ",
+                    join([place(o) for o in v[2]], " and ")
+                ]
+            )
+        );
+        kind == "description" => word(description(v[1], v[2], v[3], v[4]));
+        kind == "syntax" => word(
+            glue(
+                ["syntax of ", listed(v[1]), " · ", several(v[2], "node", "nodes")]
+            )
+        );
+        kind == "resourceSyntax" => word(concat("syntax ", quoted(trim(v[1]))));
+        kind == "verified" => word(
+            glue(
+                [
+                    flat(data(vs, at(v[1], "result"))),
+                    " · ",
+                    label(at(v[1], "resultType")),
+                    " · verified · ",
+                    part(v[1], "instructions"),
+                    " instructions"
+                ]
+            )
+        );
+        kind == "graph" => word(
+            glue(
+                [
+                    several(v[1], "triple", "triples"),
+                    " · ",
+                    several(v[2], "blank node", "blank nodes")
+                ]
+            )
+        );
+        kind == "snapshot" => word(
+            glue([v[1], " · ", v[2], " · ", several(v[3], "triple", "triples")])
+        );
+        else => data(vs, v)
+    }
+}.
+
+# ---- Facts and proofs ----
+
+row(vs, triple) = join([short(vs, t) for t in triple], " ").
+
+# Follow a conclusion back to stated facts. Numbers are local to it.
+lineage(vs, facts, indent) = glue(
+    [
+        glue(
+            concat(
+                [
+                    format(indent, f::id, " ", row(vs, f::triple), "."),
+                    if(has(f, "origins"), " asserted\n", "\n")
+                ],
+                [
+                    format(
+                        indent,
+                        "  from ",
+                        toJsonList(s::inputs),
+                        " by rule ",
+                        s::rule,
+                        " · ",
+                        listed([row(vs, t) for t in s::body]),
+                        " → ",
+                        row(vs, s::head),
+                        "\n"
+                    ) for s in if(has(f, "supports"), f::supports, [])
+                ]
+            )
+        ) for f in facts
+    ]
+).
+
+has(r, name) = get(r, name)::tag == "Some".
+
+fact(vs, f, indent) = {
+    start = format(indent, "#", f::id, " ", row(vs, f::triple), ".").
+    if {
+        f::rule == "derived" & has(f, "lineage") => glue(
+            [
+                start,
+                " derived by rules\n",
+                lineage(vs, f::lineage, concat(indent, "  "))
+            ]
+        );
+        f::rule == "asserted" & has(f, "origins") => concat(start, " asserted\n");
+        else => glue([start, " ", f::rule, " from ", toJsonList(f::premises), "\n"])
+    }
+}.
+
+# Traces of one evaluation in one snapshot share their fact numbers.
+derivations(vs, traces, indent) = {
+    steps = [f for t in traces for f in t::steps].
+    add(done, i) = if(
+        get(done::seen, steps[i]::id)::tag == "Some",
+        done,
+        (
+            seen: put(done::seen, steps[i]::id, true),
+            out: concat(done::out, [fact(vs, steps[i], indent)])
+        )
+    ).
+    glue(iterate((seen: emptyMap(), out: []), count(steps), add)::out)
+}.
+
+decision(vs, c, indent) = glue(
+    [
+        indent,
+        names(vs, c::column),
+        " = ",
+        written(vs, c::value),
+        " · ",
+        c::status,
+        " as ",
+        names(vs, c::expected),
+        if(c::status == "established", "", concat(" · ", c::reason)),
+        if(
+            isNull(c::evidence),
+            "",
+            if(
+                count(c::evidence::roots) == 0,
+                "",
+                concat(" from ", toJsonList(c::evidence::roots))
+            )
+        ),
+        "\n"
+    ]
+).
+
+traced(c) = if(isNull(c::evidence), [], [c::evidence]).
+
+check(vs, c, indent) = concat(
+    decision(vs, c, indent),
+    derivations(vs, traced(c), concat(indent, "  "))
+).
+
+body(vs, s, indent) = {
+    deeper = concat(indent, "    ").
+    traces = concat(s::derivations, [t for c in s::checks for t in traced(c)]).
+    bound = entries(s::bindings).
+    glue(
+        concat(
+            [
+                indent,
+                "  ",
+                listed(
+                    [
+                        glue([bound[i]::key, " = ", written(vs, bound[i]::value)]) for i in sortOrder([b::key for b in bound])
+                    ]
+                ),
+                "\n",
+                derivations(vs, traces, deeper)
+            ],
+            [decision(vs, c, deeper) for c in s::checks]
+        )
+    )
+}.
+
+step(vs, s, indent) = if {
+    s::kind == "body" => body(vs, s, indent);
+    s::kind == "atLeast" => glue(
+        concat(
+            [
+                format(
+                    indent,
+                    "  ",
+                    s::count,
+                    " distinct ",
+                    s::column,
+                    ", need ",
+                    s::required,
+                    "\n"
+                )
+            ],
+            [
+                glue(
+                    [
+                        indent,
+                        "    ",
+                        s::column,
+                        " = ",
+                        written(vs, g::value),
+                        "\n",
+                        proofs(vs, g::witnesses, concat(indent, "      "))
+                    ]
+                ) for g in s::groups
+            ]
+        )
+    );
+    else => glue(
+        [
+            indent,
+            "  no ",
+            s::pattern,
+            " match under complete predicates ",
+            listed(s::complete),
+            "\n"
+        ]
+    )
+}.
+
+proofs(vs, all, indent) = glue(
+    [
+        glue(
+            concat(
+                [if(count(all) > 1, format(indent, "witness ", i + 1, "\n"), "")],
+                [step(vs, s, indent) for s in all[i]]
+            )
+        ) for i in std::nn::arange(0, count(all), 1)
+    ]
+).
+
+why(vs, op, v) = glue(
+    [
+        op,
+        "(",
+        bindings(vs, v::columns, v::selected),
+        ")\n",
+        if(
+            isNull(v::reason),
+            proofs(vs, v::witnesses, "  "),
+            reason(vs, v::reason)
+        )
+    ]
+).
+
+reason(vs, r) = if {
+    r::kind == "missing_positive_evidence" => "  missing positive evidence\n";
+    r::kind == "insufficient_count" => glue(
+        concat(
+            [
+                format("  ", r::count, " distinct ", r::column, ", need ", r::required, "\n")
+            ],
+            [
+                format(
+                    "    ",
+                    r::column,
+                    " = ",
+                    written(vs, g::value),
+                    " (",
+                    count(g::witnesses),
+                    " witnesses)\n"
+                ) for g in r::groups
+            ]
+        )
+    );
+    r::kind == "excluded" =>
+        glue(["  excluded by ", r::pattern, "\n", proofs(vs, r::witnesses, "  ")]);
+    else => glue(
+        [
+            "  unresolved ",
+            r::pattern,
+            " · need completeness of ",
+            listed(r::missing),
+            "\n"
+        ]
+    )
+}.
+
+# The rows that agree with a part of a key.
+whys(vs, v) = {
+    given = [
+        i for i in std::nn::arange(0, count(v::selected), 1) if !isNull(v::selected[i])
+    ].
+    glue(
+        concat(
+            [
+                "why(",
+                bindings(
+                    vs,
+                    [v::columns[i] for i in given],
+                    [v::selected[i] for i in given]
+                ),
+                ") · ",
+                several(count(v::rows), "row", "rows"),
+                "\n"
+            ],
+            [
+                glue(
+                    [
+                        "  ",
+                        bindings(vs, v::columns, r::key),
+                        "\n",
+                        proofs(vs, r::witnesses, "    ")
+                    ]
+                ) for r in v::rows
+            ]
+        )
+    )
+}.
+
+rows(vs, name, columns, witnesses, keys, unproven, open) = glue(
+    concat(
+        [
+            glue(
+                [
+                    name,
+                    " · ",
+                    several(count(keys), "row", "rows"),
+                    " · ",
+                    several(witnesses, "witness", "witnesses"),
+                    "\n"
+                ]
+            )
+        ],
+        [glue(["  ", bindings(vs, columns, k), "\n"]) for k in keys],
+        [
+            glue(
+                [
+                    "  ",
+                    o[0],
+                    " = ",
+                    written(vs, o[1]),
+                    " · ",
+                    o[2],
+                    " · ",
+                    o[3],
+                    "\n"
+                ]
+            ) for o in unproven
+        ],
+        [
+            glue(
+                [
+                    "  unresolved ",
+                    bindings(vs, columns, o[0]),
+                    " · ",
+                    o[1],
+                    " needs ",
+                    listed(o[2]),
+                    "\n"
+                ]
+            ) for o in open
+        ]
+    )
+).
+
+# ---- Validation ----
+
+target(vs, t) = glue(
+    [
+        "  ",
+        short(vs, t::focus),
+        " · ",
+        short(vs, t::shape),
+        " · ",
+        if(t::conforms, "pass", "fail"),
+        # Policy and data traces can use the same fact numbers.
+        "\n    selected by policy\n",
+        derivations(vs, [t::selection], "      "),
+        if(
+            count(t::evidence::roots) == 0,
+            "",
+            concat("    data evidence\n", derivations(vs, [t::evidence], "      "))
+        )
+    ]
+).
+
+violation(vs, v) = {
+    path = if {
+        isNull(v::path) => "";
+        !matchesRegex(v::path, "^_:") => concat(" ", short(vs, v::path));
+        else => concat(" ", if(isNull(v::pathText), "", v::pathText))
+    }.
+    glue(
+        concat(
+            [
+                "  [V004] ",
+                short(vs, v::focus),
+                path,
+                " · ",
+                replaceRegex(v::component, "(?s:^.*#)", ""),
+                " · ",
+                short(vs, v::severity),
+                " · ",
+                v::message,
+                "\n",
+                if(
+                    isNull(v::value),
+                    "",
+                    glue(["    affected value · ", short(vs, v::value), "\n"])
+                ),
+                if(
+                    count(v::values) > 1 | count(v::values) == 1 & isNull(v::value),
+                    glue(["    values · ", listed([short(vs, x) for x in v::values]), "\n"]),
+                    ""
+                ),
+                "    shape · ",
+                short(vs, v::sourceShape),
+                "\n",
+                derivations(vs, [v::source], "      ")
+            ],
+            [
+                glue(
+                    [
+                        "    ",
+                        short(vs, b::value),
+                        " · ",
+                        short(vs, b::shape),
+                        " · ",
+                        if(b::conforms, "pass", listed(b::problems)),
+                        "\n",
+                        derivations(vs, [b::evidence], "      ")
+                    ]
+                ) for b in v::branches
+            ]
+        )
+    )
+}.
+
+validation(vs, name, r) = glue(
+    concat(
+        [
+            glue(
+                [
+                    name,
+                    " · ",
+                    if(r::conforms, "conforms", "does not conform"),
+                    " · ",
+                    several(count(r::targets), "target", "targets"),
+                    " · ",
+                    several(count(r::results), "violation", "violations"),
+                    "\n"
+                ]
+            )
+        ],
+        [target(vs, t) for t in r::targets],
+        [violation(vs, v) for v in r::results]
+    )
+).
+
+# ---- Mathematics ----
+
+solution(vs, name, s) = {
+    assigned(pair) = glue([pair[0], " = ", flat(piece(vs, pair[1]))]).
+    glue(
+        concat(
+            [glue([name, " · ", s::status, " · ", s::method, "\n"])],
+            [
+                if(
+                    count(a) == 0,
+                    "  empty assignment\n",
+                    glue(["  ", listed([assigned(p) for p in a]), "\n"])
+                ) for a in s::answers
+            ],
+            if(
+                isNull(s::family),
+                [],
+                concat(
+                    [glue(["  ", assigned(p), "\n"]) for p in s::fixed],
+                    [glue(["  ", s::family[0], " over ", s::family[1], "\n"])]
+                )
+            ),
+            [glue(["  ", x, "\n"]) for x in s::steps],
+            [if(s::resolved, "", glue(["  residual · ", s::goal, "\n"]))]
+        )
+    )
+}.
+
+fixed(vs, name, s) = glue(
+    concat(
+        [
+            glue(
+                [
+                    name,
+                    " = {",
+                    listed([written(vs, t) for t in s::values]),
+                    "} · least fixed point\n"
+                ]
+            )
+        ],
+        [
+            glue(
+                concat(
+                    [
+                        format(
+                            "  round ",
+                            i + 1,
+                            " adds ",
+                            listed([written(vs, t) for t in s::rounds[i]::added]),
+                            "\n"
+                        )
+                    ],
+                    [
+                        derivations(vs, e::evidence, "    ") for p in s::rounds[i]::supports for e in p::path
+                    ]
+                )
+            ) for i in std::nn::arange(0, count(s::rounds), 1)
+        ],
+        ["  next round adds nothing\n"]
+    )
+).
+
+reductions(all) = glue(
+    [
+        glue(
+            concat(
+                [glue(["  reduce ", r[0], " → ", r[1], "\n"])],
+                [
+                    glue(
+                        [
+                            "    #",
+                            s::id,
+                            " ",
+                            s::operation,
+                            " ",
+                            s::inputs,
+                            " → ",
+                            s::value,
+                            if(s::reused == "0", "", glue([" · reused ", s::reused, "×"])),
+                            "\n"
+                        ]
+                    ) for s in r[2]
+                ]
+            )
+        ) for r in all
+    ]
+).
+
+# ---- Tables ----
+
+headings(vs, keys, n) = if(
+    isNull(keys),
+    [format(i) for i in std::nn::arange(0, n, 1)],
+    [short(vs, k) for k in keys]
+).
+
+cut(cells, width) = [
+    [cells[i * width + j] for j in std::nn::arange(0, width, 1)] for i in std::nn::arange(0, floor(count(cells) / width), 1)
+].
+
+labeled(vs, name, dtype, shape, axes, cells) = {
+    width = if(count(shape) == 2, shape[1], 1).
+    glue(
+        [
+            name,
+            " · ",
+            dtype,
+            toJsonList(shape),
+            "\n",
+            table(
+                headings(vs, axes[0], shape[0]),
+                if(count(shape) == 2, headings(vs, axes[1], shape[1]), []),
+                if(
+                    width == 0,
+                    [[] for i in std::nn::arange(0, shape[0], 1)],
+                    cut(cells, width)
+                )
+            )
+        ]
+    )
+}.
+
+cells(vs, name, dtype, shape, axes, found) = {
+    n = shape[1].
+    first = format(name, " · cells ", dtype, "[", shape[0], ", ", n, "]\n").
+    if(
+        n == 0 | count(axes) == 0 | count(found) < shape[0] * n,
+        first,
+        {
+            beside = headings(vs, axes[0], shape[0]).
+            above = headings(vs, axes[1], n).
+            shown = [if(isNull(c[1]), c[0], flat(piece(vs, c[1]))) for c in found].
+            notes = [
+                glue(
+                    [
+                        "  ",
+                        beside[floor(i / n)],
+                        " ",
+                        above[i - n * floor(i / n)],
+                        " · ",
+                        found[i][0],
+                        " · ",
+                        names(vs, found[i][2]),
+                        "\n"
+                    ]
+                ) for i in std::nn::arange(0, count(found), 1) if !isNull(found[i][2])
+            ].
+            glue(concat([first, table(beside, above, cut(shown, n))], notes))
+        }
+    )
+}.
+
+relation(vs, name, t) = glue(
+    concat(
+        [
+            format(
+                name,
+                " · ",
+                t::algebra,
+                " ",
+                t::rows,
+                "×",
+                t::columns,
+                " · ",
+                t::nonzero,
+                " nonzero"
+            ),
+            if(
+                isNull(t::chosen),
+                "",
+                glue([" · ", t::chosen[0], " · ", t::chosen[1], " work units"])
+            ),
+            "\n",
+            if(
+                isNull(t::cells),
+                "",
+                table(
+                    headings(vs, t::beside, 0),
+                    if(isNull(t::above), [], headings(vs, t::above, 0)),
+                    t::cells
+                )
+            )
+        ],
+        [
+            glue(["  ", p[0], " · ", p[1], " layout bytes · ", p[2], " ns\n"]) for p in t::timed
+        ]
+    )
+).
+
+placement(vs, name, cached, direct, kept, refused, outputs) = glue(
+    concat(
+        [
+            glue(
+                [
+                    name,
+                    " · ",
+                    if(cached, "cached", "direct"),
+                    " · ",
+                    direct,
+                    " work units direct · ",
+                    kept,
+                    " cached",
+                    if(isNull(refused), "", concat(" · ", refused)),
+                    "\n"
+                ]
+            )
+        ],
+        [
+            relation(vs, format(name, "[", i, "]"), outputs[i]) for i in std::nn::arange(0, count(outputs), 1)
+        ]
+    )
+).
+
+# ---- Rules ----
+
+ruleProof(vs, name, status, claim, r) = {
+    fresh(x) = if(
+        x[0] == "object",
+        concat("x", part(x, "fresh")),
+        short(vs, label(x))
+    ).
+    cells(t) = join([fresh(x) for x in items(t)], " ").
+    steps = items(at(r, "proof")).
+    found = at(r, "counterexample").
+    missing = at(found, "missing").
+    # One row or several rows, depending on the claim.
+    lost = if {
+        count(items(missing)) == 0 => [];
+        items(missing)[0][0] == "array" => items(missing);
+        else => [missing]
+    }.
+    stated(s) = if(
+        at(s, "assume")[0] == "number",
+        format("premise ", parseInt(part(s, "assume")) + 1),
+        glue(
+            [
+                "rule ",
+                part(at(s, "apply"), "rule"),
+                " from ",
+                part(at(s, "apply"), "inputs")
+            ]
+        )
+    ).
+    glue(
+        concat(
+            [line(glue([name, " · ", status, " · "]), piece(vs, claim))],
+            [
+                format("  #", i, " ", stated(steps[i]), "\n") for i in std::nn::arange(0, count(steps), 1)
+            ],
+            [
+                glue(["  given ", cells(t), ".\n"]) for t in items(at(found, "premises"))
+            ],
+            [glue(["  no ", cells(t), ".\n"]) for t in lost]
+        )
+    )
+}.
+
+rules(vs, all) = [line("  ", piece(vs, r)) for r in all].
+
+ruleDiscovery(vs, name, r, proved) = glue(
+    concat(
+        [
+            glue(
+                [
+                    name,
+                    " · ",
+                    label(at(r, "status")),
+                    " · ",
+                    part(r, "proved"),
+                    " of ",
+                    part(r, "checked"),
+                    " rules proved\n"
+                ]
+            )
+        ],
+        rules(vs, proved)
+    )
+).
+
+rulePlan(vs, name, r, shortcuts) = glue(
+    concat(
+        [
+            glue(
+                [
+                    name,
+                    " · ",
+                    part(r, "base"),
+                    " rules · ",
+                    several(count(shortcuts), "shortcut", "shortcuts"),
+                    "\n"
+                ]
+            )
+        ],
+        rules(vs, shortcuts)
+    )
+).
+
+evidence(vs, name, r) = {
+    cells(t) = join([short(vs, label(x)) for x in items(t)], " ").
+    node(n) = {
+        supports = items(at(n, "supports")).
+        stated = count(supports) == 0 | at(n, "origins")[0] == "array".
+        glue(
+            concat(
+                [
+                    "  #",
+                    part(n, "id"),
+                    " ",
+                    cells(at(n, "triple")),
+                    ".",
+                    if(stated, " asserted", "")
+                ],
+                [
+                    glue(
+                        [
+                            if(i == 0, "", " or"),
+                            " rule ",
+                            part(supports[i], "rule"),
+                            " from ",
+                            flat(data(vs, at(supports[i], "inputs")))
+                        ]
+                    ) for i in std::nn::arange(0, count(supports), 1)
+                ],
+                ["\n"]
+            )
+        )
+    }.
+    glue(
+        concat(
+            [
+                glue(
+                    [
+                        name,
+                        " · ",
+                        label(at(r, "status")),
+                        " · ",
+                        cells(at(r, "goal")),
+                        ".\n"
+                    ]
+                )
+            ],
+            [node(n) for n in items(at(r, "nodes"))]
+        )
+    )
+}.
+
+# ---- Paths ----
+
+traversal(vs, name, done, status, empty, found, issues, why) = glue(
+    concat(
+        [
+            if {
+                empty => glue([name, " · ", status, "\n"]);
+                done => trailed(name, " = ", piece(vs, found));
+                else => trailed(glue([name, " · ", status]), " · found ", piece(vs, found))
+            }
+        ],
+        [
+            glue(["  ", i[0], " · ", names(vs, r), "\n"]) for i in issues for r in i[1]
+        ],
+        if(
+            isNull(why),
+            [],
+            concat(
+                [
+                    glue(["  why ", written(vs, k[0]), "\n", proofs(vs, k[1], "  ")]) for k in why[0]
+                ],
+                [derivations(vs, why[1], "  ")],
+                [check(vs, c, "  ") for c in why[2]]
+            )
+        )
+    )
+).
+
+# The width of the first part does not count.
+trailed(first, lead, p) = concat(first, line(lead, p)).
+
+# ---- Discovery ----
+
+query(name, report) = {
+    learning = at(report, "learning").
+    unresolved = count(items(at(learning, "unresolved"))).
+    reuse = at(report, "reuse").
+    halves = at(report, "independentHalves").
+    policy(p) = {
+        status = label(at(p, "status")).
+        glue(
+            [
+                "  round limit ",
+                part(p, "rounds"),
+                " · ",
+                status,
+                " · ",
+                if {
+                    status == "verified" => glue(
+                        [
+                            "expected reads ",
+                            label(at(p, "expectedReads")),
+                            " · worst case ",
+                            part(p, "worst")
+                        ]
+                    );
+                    status == "impossible" => glue(
+                        [
+                            "indistinguishable masks ",
+                            part(p, "indistinguishable"),
+                            " give ",
+                            part(p, "answers")
+                        ]
+                    );
+                    else => glue([label(at(p, "reason")), " · ", label(at(p, "fallback"))])
+                },
+                "\n"
+            ]
+        )
+    }.
+    glue(
+        concat(
+            [
+                name,
+                " · ",
+                several(count(items(at(report, "bits"))), "assertion", "assertions"),
+                " · ",
+                several(count(items(at(learning, "questions"))), "question", "questions"),
+                " · ",
+                label(at(learning, "status")),
+                "\n  candidate matches ",
+                part(learning, "candidateCorrect"),
+                "/",
+                part(report, "worlds"),
+                format(" · ", unresolved, " unresolved\n"),
+                if(
+                    unresolved == 0,
+                    "",
+                    glue(["  fallback · ", label(at(learning, "fallback")), "\n"])
+                ),
+                if(
+                    part(reuse, "preservesWitnesses") == "false",
+                    glue(
+                        [
+                            "  self-join keeps membership · witnesses ",
+                            part(reuse, "one"),
+                            " → ",
+                            part(reuse, "two"),
+                            " at mask ",
+                            part(reuse, "mask"),
+                            "\n"
+                        ]
+                    ),
+                    ""
+                ),
+                if(
+                    at(halves, "clippedRelu")[0] == "string",
+                    glue(
+                        [
+                            "  independent fair bits · probability ",
+                            label(at(halves, "exact")),
+                            " · clipped ReLU ",
+                            label(at(halves, "clippedRelu")),
+                            "\n"
+                        ]
+                    ),
+                    ""
+                )
+            ],
+            [policy(p) for p in items(at(report, "policies"))]
+        )
+    )
+}.
+
+execution(name, status, r) = {
+    p = at(r, "policy").
+    glue(
+        [
+            name,
+            " · ",
+            label(at(r, "observe")),
+            " · ",
+            status,
+            " · ",
+            part(r, "worlds"),
+            format(" worlds · ", count(items(at(r, "classes"))), " answers\n"),
+            if {
+                status == "verified" => glue(
+                    [
+                        "  ",
+                        part(p, "rounds"),
+                        " rounds · expected reads ",
+                        label(at(p, "expectedReads")),
+                        " · worst ",
+                        part(p, "worst"),
+                        "\n"
+                    ]
+                );
+                status == "impossible" => glue(
+                    [
+                        "  indistinguishable masks ",
+                        part(p, "indistinguishable"),
+                        " · permitted reads ",
+                        part(p, "allowed"),
+                        "\n"
+                    ]
+                );
+                else => glue(["  ", label(at(p, "reason")), " · reference required\n"])
+            }
+        ]
+    )
+}.
+
+distinguish(vs, name, r) = {
+    edits = items(at(r, "edits")).
+    edit(e) = glue(
+        [
+            label(items(e)[0]),
+            " ",
+            if(
+                items(e)[1][0] == "array",
+                join([label(x) for x in items(items(e)[1])], " "),
+                short(vs, label(items(e)[1]))
+            )
+        ]
+    ).
+    if(
+        part(r, "equivalent") == "true",
+        concat(name, " · equivalent under the declared edits\n"),
+        glue(
+            [
+                name,
+                " · ",
+                if(
+                    count(edits) == 0,
+                    "already distinct",
+                    join([edit(e) for e in edits], " → ")
+                ),
+                " → ",
+                flat(data(vs, at(r, "answers"))),
+                "\n"
+            ]
+        )
+    )
+}.
+
+# Show the decision and a small witness. `ebo run --json` has the complete
+# certificates and policy tables.
+discovery(vs, name, r) = {
+    domain = label(at(r, "domain")).
+    status = label(at(r, "status")).
+    p(key) = part(r, key).
+    l(key) = label(at(r, key)).
+    one(key) = flat(data(vs, at(r, key))).
+    if {
+        status == "residual" & at(r, "unit")[0] == "string" => glue(
+            [
+                name,
+                " · ",
+                domain,
+                " · residual · ",
+                l("unit"),
+                " limited to ",
+                p("limit"),
+                "\n  fallback · ",
+                l("fallback"),
+                "\n"
+            ]
+        );
+        domain == "poolExecution" => glue(
+            [
+                name,
+                " · ",
+                status,
+                " · ",
+                p("pools"),
+                " pools · mean ",
+                l("answer"),
+                "\n"
+            ]
+        );
+        domain == "representation" => glue(
+            [
+                name,
+                " · ",
+                l("edits"),
+                " · ",
+                p("initialStates"),
+                " observations → ",
+                p("states"),
+                " states · ",
+                l("strategy"),
+                " · ",
+                p("width"),
+                " bits max\n  ",
+                p("costBytes"),
+                " bytes for the program and ",
+                p("copies"),
+                " packed records at worst\n"
+            ]
+        );
+        domain == "index" => glue(
+            [
+                name,
+                " · ",
+                l("strategy"),
+                " · ",
+                one("answer"),
+                if(p("corrected") == "true", " · corrected prediction\n", "\n")
+            ]
+        );
+        domain == "packed" => glue(
+            [
+                name,
+                " · ",
+                status,
+                " · ",
+                p("records"),
+                " records · ",
+                counted(p("bytes"), "byte"),
+                " of payload\n"
+            ]
+        );
+        domain == "deployment" => glue(
+            [
+                name,
+                " · ",
+                status,
+                " · ",
+                p("tested"),
+                " placements tested · assigned ",
+                p("assignments"),
+                " · total modeled cost ",
+                p("totalCost"),
+                " · optimal ",
+                p("optimal"),
+                "\n"
+            ]
+        );
+        domain == "preview" => glue(
+            [
+                name,
+                " · ",
+                label(at(at(r, "result"), "status")),
+                " · ",
+                flat(data(vs, at(at(r, "result"), "answer"))),
+                format(
+                    " · ",
+                    count(items(at(at(r, "progress"), "events"))),
+                    " deliveries · cost "
+                ),
+                p("cost"),
+                "\n"
+            ]
+        );
+        domain == "execution" => execution(name, status, r);
+        domain == "executionResult" => glue(
+            [
+                name,
+                " · ",
+                status,
+                " · ",
+                p("reads"),
+                format(" reads · ", count(items(at(r, "receipts"))), " rounds · "),
+                one("answer"),
+                "\n",
+                if(
+                    at(r, "reason")[0] == "string",
+                    glue(["  ", l("reason"), "\n"]),
+                    ""
+                )
+            ]
+        );
+        domain == "count" => glue(
+            [
+                name,
+                " · ",
+                l("profile"),
+                " / ",
+                l("policy"),
+                " · ",
+                status,
+                " · ",
+                counted(p("states"), "state"),
+                " · ",
+                counted(p("bits"), "bit"),
+                " · ",
+                counted(p("dimensions"), "linear coordinate"),
+                "\n"
+            ]
+        );
+        domain == "distinguish" => distinguish(vs, name, r);
+        domain == "query" => query(name, r);
+        domain == "shared choice" => glue(
+            [
+                name,
+                " · shared choice · ",
+                status,
+                " · ",
+                counted(p("calls"), "call"),
+                " · ",
+                p("singleDimensions"),
+                " → ",
+                p("dimensions"),
+                " linear coordinates\n",
+                if(
+                    at(at(r, "collision"), "delta")[0] == "string",
+                    glue(
+                        [
+                            "  equal one-call marginals · output probability delta ",
+                            label(at(at(r, "collision"), "delta")),
+                            "\n"
+                        ]
+                    ),
+                    ""
+                )
+            ]
+        );
+        domain == "weighted pool" => {
+            plan = at(r, "plan").
+            code = [label(x) for x in items(at(plan, "encoder"))].
+            glue(
+                [
+                    name,
+                    " · ",
+                    status,
+                    " · exact forward mean · ",
+                    part(plan, "extraScalars"),
+                    " extra scalar\n  x = ",
+                    code[0],
+                    " · y = ",
+                    code[1],
+                    " · add both coordinates · decode ",
+                    label(at(plan, "decoder")),
+                    "\n  p and q append a unit-weight token of value 0 or 1 respectively\n",
+                    "  equal local means can merge to ",
+                    flat(data(vs, at(at(r, "meanOnlyCollision"), "merged"))),
+                    "\n"
+                ]
+            )
+        };
+        domain == "top two" => {
+            audit = at(r, "audit").
+            glue(
+                [
+                    name,
+                    " · score-only shortcut ",
+                    label(at(at(r, "shortcut"), "status")),
+                    " · merged means ",
+                    flat(data(vs, at(at(r, "shortcut"), "merged"))),
+                    "\n  ",
+                    status,
+                    " · ",
+                    part(audit, "partitions"),
+                    " partitions · modeled bytes ",
+                    part(at(audit, "payloadBytes"), "oneRound"),
+                    " in one round, ",
+                    part(at(audit, "payloadBytes"), "twoRounds"),
+                    " in two\n"
+                ]
+            )
+        };
+        domain == "cut" => glue(
+            [
+                name,
+                " · drop both ",
+                status,
+                " · can drop left ",
+                p("canDropLeft"),
+                " · can drop right ",
+                p("canDropRight"),
+                "\n"
+            ]
+        );
+        domain == "retry" => glue(
+            [
+                name,
+                " · single increment ",
+                status,
+                " · final counts ",
+                flat(
+                    data(
+                        vs,
+                        [
+                            "array",
+                            [at(h, "afterRetryAndDrain") for h in items(at(r, "histories"))]
+                        ]
+                    )
+                ),
+                "\n"
+            ]
+        );
+        else => line(concat(name, " = "), data(vs, r))
+    }
+}.
+
+# ---- Values under a name ----
+
+watch(name, w) = glue(
+    [
+        format(
+            name,
+            " · ",
+            w::strategy,
+            " watch · ",
+            w::keys,
+            " keys · ",
+            w::witnesses,
+            " witnesses · +",
+            w::added,
+            " −",
+            w::removed,
+            " · proof changes ",
+            w::proofs,
+            " · rejection changes ",
+            w::rejections
+        ),
+        if(
+            w::strategy == "partitioned",
+            glue([" · groups updated ", w::evaluated, " · reused ", w::reused]),
+            ""
+        ),
+        if(isNull(w::fallback), "", concat(" · ", w::fallback)),
+        if(w::incomplete, " · incomplete exclusion", ""),
+        if(w::unproven, " · unmet signature", ""),
+        "\n"
+    ]
+).
+
+cards(vs, name, ranking, work, found) = glue(
+    concat(
+        [
+            format(name, " · ", count(found), " eligible · ", ranking),
+            if(
+                isNull(work),
+                "",
+                glue([" · scored ", work[0], " · reused ", work[1]])
+            ),
+            "\n"
+        ],
+        [
+            glue(
+                [
+                    "  ",
+                    i[0],
+                    ". ",
+                    join([short(vs, t) for t in i[1]], " / "),
+                    if(isNull(i[2]), "", concat(" · score ", i[2])),
+                    "\n"
+                ]
+            ) for i in found
+        ]
+    )
+).
+
+describe(vs, name, v) = {
+    kind = v[0].
+    if {
+        kind == "is" => line(concat(name, " = "), piece(vs, v[1]));
+        kind == "about" => line(concat(name, " · "), piece(vs, v[1]));
+        kind == "items" => glue(
+            concat(
+                [
+                    describe(vs, format(name, "[", i, "]"), v[1][i]) for i in std::nn::arange(0, count(v[1]), 1)
+                ],
+                if(v[2] == 0, [], [format(name, " · … ", v[2], " more\n")])
+            )
+        );
+        kind == "fields" => glue(
+            [
+                describe(vs, glue([name, "::", field(f[0])]), f[1]) for f in v[1]
+            ]
+        );
+        kind == "rows" => rows(vs, name, v[1], v[2], v[3], v[4], v[5]);
+        kind == "why" | kind == "whyNot" =>
+            if(has(v[1], "rows"), whys(vs, v[1]), why(vs, kind, v[1]));
+        kind == "signature" => glue([name, " · ", v[1], "\n"]);
+        kind == "vocabulary" => glue([name, ":: = ", v[1], "\n"]);
+        kind == "typeCheck" => check(vs, v[1], "");
+        kind == "validation" => validation(vs, name, v[1]);
+        kind == "watch" => watch(name, v[1]);
+        kind == "cards" => cards(vs, name, v[1], v[2], v[3]);
+        kind == "residual" => glue(
+            concat(
+                [glue([name, " = ", v[1]::expression, "\n"])],
+                [glue(["  requires ", o, "\n"]) for o in v[1]::obligations]
+            )
+        );
+        kind == "claim" => glue(
+            concat(
+                [
+                    glue(
+                        [
+                            name,
+                            " · ",
+                            v[1]::status,
+                            " over ",
+                            v[1]::domain,
+                            " · ",
+                            v[1]::body,
+                            "\n"
+                        ]
+                    )
+                ],
+                [glue(["  ", s, "\n"]) for s in v[1]::steps]
+            )
+        );
+        kind == "proof" => glue(
+            [
+                name,
+                " · certified ",
+                v[1]::law::body,
+                " over ",
+                v[1]::law::domain,
+                "\n"
+            ]
+        );
+        kind == "rule" =>
+            glue([name, " · ", v[1]::direction, " rule · ", v[1]::law::body, "\n"]);
+        kind == "solution" => solution(vs, name, v[1]);
+        kind == "least" => fixed(vs, name, v[1]);
+        kind == "calculation" => concat(describe(vs, "why", v[1]), reductions(v[2]));
+        kind == "training" => glue(
+            [
+                name,
+                " · loss ",
+                v[1],
+                " → ",
+                v[2],
+                " · learning rate ",
+                v[3],
+                " · ",
+                v[4],
+                "\n"
+            ]
+        );
+        kind == "lookup" => glue(
+            [
+                name,
+                " · finite lookup · cases ",
+                part(v[1], "cases"),
+                format(" · blocks ", count(items(at(v[1], "records"))), " · "),
+                part(v[1], "recordBytes"),
+                " B\n"
+            ]
+        );
+        kind == "discovery" => discovery(vs, name, v[1]);
+        kind == "relation" => relation(vs, name, v[1]);
+        kind == "placement" => placement(vs, name, v[1], v[2], v[3], v[4], v[5]);
+        kind == "labeled" => labeled(vs, name, v[1], v[2], v[3], v[4]);
+        kind == "cells" => cells(vs, name, v[1], v[2], v[3], v[4]);
+        kind == "ruleProof" => ruleProof(vs, name, v[1], v[2], v[3]);
+        kind == "ruleDiscovery" => ruleDiscovery(vs, name, v[1], v[2]);
+        kind == "rulePlan" => rulePlan(vs, name, v[1], v[2]);
+        kind == "evidence" => evidence(vs, name, v[1]);
+        else => traversal(vs, name, v[1], v[2], v[3], v[4], v[5], v[6])
+    }
+}.
+
+# ---- Pages ----
+
+receipt(r) = {
+    lead = if(
+        label(at(r, "kind")) == "tensorKernels",
+        glue(
+            [
+                "  AD and adapter products · CPU ",
+                part(r, "cpuProducts"),
+                " · Metal ",
+                part(r, "metalProducts"),
+                " · packed ",
+                part(r, "packedProducts"),
+                " · peak tape cells ",
+                part(r, "peakTapeCells"),
+                " · chunks ",
+                part(r, "chunks"),
+                "\n",
+                if(
+                    matchesRegex(part(r, "peakMetalScratchBytes"), "^[1-9][0-9]*$"),
+                    glue(
+                        [
+                            "    peak temporary Metal buffers · ",
+                            part(r, "peakMetalScratchBytes"),
+                            " bytes\n"
+                        ]
+                    ),
+                    ""
+                )
+            ]
+        ),
+        glue(
+            [
+                "  ",
+                label(at(r, "actual")),
+                " · ",
+                label(at(r, "device")),
+                " · ",
+                part(r, "passes"),
+                " · max error ",
+                part(r, "maxAbsError"),
+                "\n"
+            ]
+        )
+    ).
+    if(
+        at(r, "fallback")[0] == "string",
+        glue([lead, "    fallback · ", label(at(r, "fallback")), "\n"]),
+        lead
+    )
+}.
+
+pub page(p) = {
+    vs = vocabularies(p::own, p::shared).
+    glue(
+        concat(
+            [describe(vs, v[0], v[1]) for v in p::values],
+            [receipt(r) for r in p::receipts],
+            [reductions(p::reductions)],
+            [check(vs, c, "") for c in p::checks],
+            [
+                glue(
+                    [
+                        "  ",
+                        o[0],
+                        " · more checks succeeded at ",
+                        o[1],
+                        ". Showing the first ",
+                        p::limit,
+                        "\n"
+                    ]
+                ) for o in p::omitted
+            ],
+            [describe(vs, "result", v) for v in p::observations]
+        )
+    )
+}.
+
+# ---- A review of one pattern ----
+
+pub selection(own, columns, values) = glue(["(", bindings(own, columns, values), ")"]).
+
+RDFTYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type".
+SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf".
+
+statement(own, s, p, o) = {
+    named = count([1 for v in own if v[0] == "rdfs"]) > 0.
+    glue(
+        if {
+            p == RDFTYPE => [short(own, s), ": ", short(own, o), "."];
+            p == SUBCLASS & !named => [short(own, s), " rdfs::subClassOf ", short(own, o), "."];
+            else => [short(own, s), " ", short(own, p), " ", short(own, o), "."]
+        }
+    )
+}.
+
+# The facts of a path. One that infers a class says so first.
+trail(own, facts) = {
+    inferred = count(facts) > 1.
+    glue(
+        concat(
+            [
+                if(
+                    inferred,
+                    glue(
+                        [
+                            "     ",
+                            statement(own, facts[0][1], facts[0][2], facts[count(facts) - 1][3]),
+                            "  (by subclass)\n"
+                        ]
+                    ),
+                    ""
+                )
+            ],
+            [
+                format(
+                    if(inferred, "       #", "     #"),
+                    f[0],
+                    "  ",
+                    statement(own, f[1], f[2], f[3]),
+                    "\n"
+                ) for f in facts
+            ]
+        )
+    )
+}.
+
+pub review(p) = {
+    own = p::own.
+    shown = concat([p::columns], [[short(own, t) for t in k] for k in p::keys]).
+    last = count(p::columns) - 1.
+    widths = [
+        largest([size(r[i]) for r in shown]) for i in std::nn::arange(0, last + 1, 1)
+    ].
+    cell(r, i) = if(
+        i == last,
+        r[i],
+        glue([r[i], spaces(widths[i] - size(r[i])), "  "])
+    ).
+    glue(
+        concat(
+            [
+                several(count(p::keys), "row", "rows"),
+                " · ",
+                several(p::witnesses, "witness", "witnesses"),
+                glue([" · ", p::source, " (infer: ", p::profile, ")\n"])
+            ],
+            [
+                glue(
+                    concat(
+                        if(
+                            last < 0,
+                            ["()"],
+                            [cell(r, i) for i in std::nn::arange(0, last + 1, 1)]
+                        ),
+                        ["\n"]
+                    )
+                ) for r in shown
+            ],
+            [
+                "\nwhy",
+                selection(own, p::columns, p::selected),
+                " · ",
+                several(count(p::proofs), "witness", "witnesses"),
+                "\n"
+            ],
+            [
+                glue(
+                    concat(
+                        [format("  ", i + 1)],
+                        [
+                            glue(["  ", h[0], " = ", written(own, h[1])]) for h in p::proofs[i][0]
+                        ],
+                        ["\n"],
+                        [trail(own, f) for f in p::proofs[i][1]]
+                    )
+                ) for i in std::nn::arange(0, count(p::proofs), 1)
+            ]
+        )
+    )
+}.

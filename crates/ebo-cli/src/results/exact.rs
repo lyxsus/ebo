@@ -1,12 +1,12 @@
 //! Preserve exact fractions and large integers in JSON. Never pass a
 //! certificate or a family coefficient through floating point.
-use super::{Json, Render, json_value, trace};
+use super::{Json, json_value, trace};
 use ebo_runtime::{
     exact::{Atom, Claim, Expr, Family, Number, Reduction, RowOp, Solution},
     program::Value,
 };
 use serde_json::json;
-use std::{collections::BTreeMap, fmt::Write, rc::Rc};
+use std::{collections::BTreeMap, rc::Rc};
 
 pub(super) fn number(q: &Number) -> Json {
     let s = q.to_string();
@@ -115,167 +115,5 @@ pub(super) fn json_exact(v: &Value) -> Json {
             reductions: rs,
         } => json!({"kind":"why","subject":json_value(subject),"reductions":reductions(rs)}),
         _ => unreachable!("expected an exact observation"),
-    }
-}
-
-impl Render<'_> {
-    pub(super) fn display_atom(&self, a: &Atom) -> String {
-        match a {
-            Atom::Term(t) => self.value_term(t),
-            Atom::Set(values) => format!(
-                "{{{}}}",
-                values
-                    .iter()
-                    .map(|v| self.value_term(v))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-            _ => a.to_string(),
-        }
-    }
-    pub(super) fn calculation(&self, text: &mut String, name: &str, v: &Value) {
-        match v {
-            Value::Residual(x) => {
-                writeln!(text, "{name} = {x}").unwrap();
-                for need in x.obligations() {
-                    writeln!(text, "  requires {need}").unwrap()
-                }
-            }
-            Value::Exact(a) => writeln!(text, "{name} = {}", self.display_atom(a)).unwrap(),
-            Value::Partial(_) => writeln!(text, "{name} · partial function").unwrap(),
-            Value::Claim(c) => {
-                writeln!(
-                    text,
-                    "{name} · {} over {} · {}",
-                    c.verdict.name(),
-                    c.domain,
-                    c.body
-                )
-                .unwrap();
-                for step in &c.steps {
-                    writeln!(text, "  {step}").unwrap()
-                }
-            }
-            Value::Proof(p) => writeln!(
-                text,
-                "{name} · certified {} over {}",
-                p.claim().body,
-                p.claim().domain
-            )
-            .unwrap(),
-            Value::Rule(r) => writeln!(
-                text,
-                "{name} · {} rule · {}",
-                if r.reverse() { "backward" } else { "forward" },
-                r.proof().claim().body
-            )
-            .unwrap(),
-            Value::Solution(s) => {
-                writeln!(text, "{name} · {} · {}", s.status.name(), s.method).unwrap();
-                for a in &s.answers {
-                    if a.is_empty() {
-                        text.push_str("  empty assignment\n");
-                        continue;
-                    }
-                    writeln!(
-                        text,
-                        "  {}",
-                        a.iter()
-                            .map(|(k, v)| format!("{k} = {}", self.display_atom(v)))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                    .unwrap()
-                }
-                if s.family.is_some() {
-                    for (k, v) in &s.fixed {
-                        writeln!(text, "  {k} = {}", self.display_atom(v)).unwrap();
-                    }
-                }
-                match &s.family {
-                    Some(Family::Interval { variable, interval }) => writeln!(
-                        text,
-                        "  {} over {}",
-                        interval.describe(variable),
-                        interval.domain
-                    )
-                    .unwrap(),
-                    Some(Family::Linear(f)) => {
-                        let m = s.linear.as_ref().unwrap();
-                        let name = m
-                            .vector
-                            .clone()
-                            .unwrap_or_else(|| format!("[{}]", m.variables.join(", ")));
-                        writeln!(
-                            text,
-                            "  {name} = {} over {}",
-                            f,
-                            if f.integral { "Int" } else { "Rational" }
-                        )
-                        .unwrap()
-                    }
-                    None => (),
-                }
-                for step in &s.steps {
-                    writeln!(text, "  {step}").unwrap()
-                }
-                if !s.status.resolved() {
-                    writeln!(text, "  residual · {}", s.goal).unwrap()
-                }
-            }
-            Value::Fixed(s) => {
-                writeln!(
-                    text,
-                    "{name} = {} · least fixed point",
-                    self.display_atom(&Atom::Set(s.values.clone()))
-                )
-                .unwrap();
-                for (i, round) in s.rounds.iter().enumerate() {
-                    writeln!(
-                        text,
-                        "  round {} adds {}",
-                        i + 1,
-                        round
-                            .added
-                            .iter()
-                            .map(|v| self.value_term(v))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                    .unwrap();
-                    for path in round.supports.values() {
-                        for edge in path {
-                            self.derivations(text, &edge.evidence, "    ")
-                        }
-                    }
-                }
-                text.push_str("  next round adds nothing\n");
-            }
-            Value::Calculation {
-                subject,
-                reductions,
-            } => {
-                self.describe(text, "why", subject);
-                for r in reductions.iter() {
-                    steps(text, r)
-                }
-            }
-            _ => unreachable!(),
-        }
-    }
-}
-pub(super) fn steps(text: &mut String, r: &Reduction) {
-    writeln!(text, "  reduce {} → {}", r.input, r.result).unwrap();
-    for s in &r.steps {
-        write!(
-            text,
-            "    #{} {} {:?} → {}",
-            s.id, s.operation, s.inputs, s.value
-        )
-        .unwrap();
-        if s.reused != 0 {
-            write!(text, " · reused {}×", s.reused).unwrap()
-        }
-        text.push('\n')
     }
 }

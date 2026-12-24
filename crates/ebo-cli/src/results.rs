@@ -1,15 +1,13 @@
-//! Render named observations alongside explicit why/whyNot requests.
+//! Named observations as JSON, and as the text that `report.ebo` writes.
 //! Keys remain small. Expand complete proof assignments only on demand.
-mod discovery;
 mod exact;
-mod print;
 mod tensor;
+mod view;
 use crate::write_stdout;
 use ebo_modules::Program;
 use ebo_runtime::{
     Ground,
-    algebra::{Absent, Assertion, Group, Proof, Reason, Step, listed},
-    lang::Page,
+    algebra::{Proof, Reason, Step, listed},
     logic,
     program::{CHECKS_PER_SITE, Omitted, Report, Value},
     reason::{Basis, Trace},
@@ -18,8 +16,9 @@ use ebo_runtime::{
 use serde_json::{Value as Json, json};
 use std::{
     collections::{BTreeMap, HashSet},
-    fmt::Write,
+    rc::Rc,
 };
+use view::{View, list, record, text};
 
 fn key<'a>(row: impl IntoIterator<Item = &'a Ground>) -> Vec<&'a str> {
     row.into_iter().map(Ground::text).collect()
@@ -147,6 +146,13 @@ fn path_report(path: &ebo_runtime::program::traversal::Traversal) -> Json {
         report["checks"] = Json::Array(path.checks.iter().map(type_check).collect());
     }
     report
+}
+
+/// A name the source could use without quotes.
+fn plain(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with(|c: char| c.is_ascii_digit())
+        && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
 pub(crate) fn json_value(value: &Value) -> Json {
@@ -351,551 +357,6 @@ pub(crate) fn json_value(value: &Value) -> Json {
     }
 }
 
-struct Render<'a> {
-    program: &'a Program,
-    /// The default vocabulary of the first import that has one, when the
-    /// entry file declares none.
-    shared: Option<&'a str>,
-    page: Page,
-    /// How many items of a list or map the text shows.
-    shown: usize,
-}
-
-/// Longer lists are cut in the printed text, unless `--full` asks for all.
-const SHOWN: usize = 100;
-
-impl<'a> Render<'a> {
-    fn new(program: &'a Program) -> Self {
-        let own = program.module(0).vocabulary("").is_some();
-        let shared = program
-            .modules()
-            .iter()
-            .find_map(|m| m.vocabulary(""))
-            .filter(|_| !own)
-            .map(|i| i.as_str());
-        Self {
-            program,
-            shared,
-            page: Page::default(),
-            shown: SHOWN,
-        }
-    }
-}
-
-/// A name the source could use without quotes.
-fn plain(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with(|c: char| c.is_ascii_digit())
-        && s.chars().all(|c| c.is_alphanumeric() || c == '_')
-}
-
-impl Render<'_> {
-    /// Fill in the names and lay out the values that the text asks for.
-    fn finish(&self, text: String) -> Result<String, String> {
-        let own = &self.program.module(0).vocabularies;
-        let own = own.iter().map(|(p, i)| (p, i.as_str()));
-        self.page.finish(text, own, self.shared)
-    }
-
-    /// A term as facts and headings write it: `bo`.
-    fn short(&self, name: &str) -> String {
-        self.page.short(name)
-    }
-
-    /// A term as an expression writes it: `::bo`.
-    fn written(&self, name: &str) -> String {
-        self.page.written(name)
-    }
-
-    /// Shorten the IRIs inside a label or message.
-    fn names(&self, text: &str) -> String {
-        self.page.names(text)
-    }
-
-    /// Write a relationship's label as the expression that makes it.
-    fn relationship(&self, label: &str) -> String {
-        self.page.edge(label)
-    }
-
-    /// Show a source position without its directory.
-    fn place<'s>(&self, site: &'s str) -> &'s str {
-        site.rsplit(['/', '\\']).next().unwrap_or(site)
-    }
-
-    fn term(&self, g: &Ground) -> String {
-        self.short(g.text())
-    }
-
-    fn value_term(&self, g: &Ground) -> String {
-        self.written(g.text())
-    }
-
-    fn bindings<'g>(&self, columns: &[String], k: impl IntoIterator<Item = &'g Ground>) -> String {
-        columns
-            .iter()
-            .zip(k)
-            .map(|(n, v)| format!("{n} = {}", self.value_term(v)))
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    fn derivation(&self, text: &mut String, t: &Trace, indent: &str) {
-        self.derivations(text, [t], indent);
-    }
-
-    // Fact numbers are local to one body evaluation in one snapshot.
-    fn derivations<'t>(
-        &self,
-        text: &mut String,
-        traces: impl IntoIterator<Item = &'t Trace>,
-        indent: &str,
-    ) {
-        let mut seen = HashSet::new();
-        for (id, f) in traces.into_iter().flat_map(Trace::steps) {
-            if !seen.insert(id) {
-                continue;
-            }
-            let [s, p, o] = f.triple;
-            write!(
-                text,
-                "{indent}#{id} {} {} {}.",
-                self.term(s),
-                self.term(p),
-                self.term(o)
-            )
-            .unwrap();
-            match f.basis() {
-                Basis::Asserted(a) if logic::is_derived(a) => {
-                    text.push_str(" derived by rules\n");
-                    self.lineage(text, a, &format!("{indent}  "));
-                }
-                Basis::Asserted(_) => text.push_str(" asserted\n"),
-                Basis::Derived { rule, premises } => {
-                    writeln!(text, " {rule} from {premises:?}").unwrap()
-                }
-            }
-        }
-    }
-
-    /// Follow a conclusion back to stated facts. Numbers are local to it.
-    fn lineage(&self, text: &mut String, a: &std::rc::Rc<Assertion>, indent: &str) {
-        let atom = |t: &logic::Template| t.each_ref().map(|p| self.short(p.text())).join(" ");
-        for (id, fact) in logic::lineage(a).iter().enumerate() {
-            let triple = fact.triple.each_ref().map(|g| self.term(g)).join(" ");
-            write!(text, "{indent}{id} {triple}.").unwrap();
-            if !fact.sources.is_empty() {
-                text.push_str(" asserted");
-            }
-            text.push('\n');
-            for s in &fact.supports {
-                let clause = s.clause();
-                let body = clause
-                    .body()
-                    .iter()
-                    .map(atom)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                writeln!(
-                    text,
-                    "{indent}  from {:?} by rule {} · {body} → {}",
-                    s.inputs,
-                    s.rule,
-                    atom(clause.head())
-                )
-                .unwrap();
-            }
-        }
-    }
-
-    fn proofs<'p>(
-        &self,
-        text: &mut String,
-        proofs: impl ExactSizeIterator<Item = &'p [Step]>,
-        indent: &str,
-    ) {
-        let count = proofs.len();
-        for (index, proof) in proofs.enumerate() {
-            if count > 1 {
-                writeln!(text, "{indent}witness {}", index + 1).unwrap();
-            }
-            for step in proof {
-                match step {
-                    Step::Body { matches, row } => {
-                        let body = matches.at(*row);
-                        let (derivations, checks) = (body.derivations(), body.checks());
-                        let terms = body
-                            .terms()
-                            .into_iter()
-                            .map(|(name, v)| format!("{name} = {}", self.value_term(v)))
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        writeln!(text, "{indent}  {terms}").unwrap();
-                        let nested = format!("{indent}    ");
-                        self.derivations(
-                            text,
-                            derivations
-                                .iter()
-                                .chain(checks.iter().filter_map(|c| c.evidence.as_ref())),
-                            &nested,
-                        );
-                        for check in checks {
-                            self.decision(text, check, &nested);
-                        }
-                    }
-                    Step::Group(group) => {
-                        let Group {
-                            column,
-                            required,
-                            groups,
-                        } = group.as_ref();
-                        writeln!(
-                            text,
-                            "{indent}  {} distinct {column}, need {required}",
-                            groups.len()
-                        )
-                        .unwrap();
-                        for (v, w) in groups {
-                            writeln!(text, "{indent}    {column} = {}", self.value_term(v))
-                                .unwrap();
-                            self.proofs(text, listed(w), &format!("{indent}      "));
-                        }
-                    }
-                    Step::Absent(absent) => {
-                        let Absent { pattern, complete } = absent.as_ref();
-                        let predicates = complete
-                            .iter()
-                            .map(|i| i.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        writeln!(
-                            text,
-                            "{indent}  no {pattern} match under complete predicates {predicates}"
-                        )
-                        .unwrap();
-                    }
-                }
-            }
-        }
-    }
-
-    fn decision(&self, text: &mut String, c: &Check, indent: &str) {
-        write!(
-            text,
-            "{indent}{} = {} · {} as {}",
-            self.names(&c.variable),
-            self.written(&c.value),
-            c.status.name(),
-            self.names(&c.expected),
-        )
-        .unwrap();
-        if c.status != Status::Established {
-            write!(text, " · {}", c.reason).unwrap();
-        }
-        if let Some(t) = &c.evidence
-            && !t.roots().is_empty()
-        {
-            write!(text, " from {:?}", t.roots()).unwrap();
-        }
-        text.push('\n');
-    }
-
-    fn check(&self, text: &mut String, c: &Check, indent: &str) {
-        self.decision(text, c, indent);
-        if let Some(e) = &c.evidence {
-            self.derivation(text, e, &format!("{indent}  "));
-        }
-    }
-
-    fn describe(&self, text: &mut String, name: &str, value: &Value) {
-        match value {
-            Value::Training(step) => writeln!(
-                text,
-                "{name} · loss {} → {} · learning rate {} · {}",
-                step.before, step.after, step.rate, step.model.expected.revision
-            )
-            .unwrap(),
-            Value::Watch(w) => {
-                let delta = w.changes();
-                write!(text, "{name} · {} watch · {} keys · {} witnesses · +{} −{} · proof changes {} · rejection changes {}",
-                    w.strategy(), w.keys().len(), w.witness_count(), delta.added.len(), delta.removed.len(),
-                    delta.evidence.len(), delta.reason_changed.len()).unwrap();
-                if w.strategy() == "partitioned" {
-                    write!(
-                        text,
-                        " · groups updated {} · reused {}",
-                        delta.partitions_evaluated, delta.partitions_reused
-                    )
-                    .unwrap();
-                }
-                if let Some(cause) = w.fallback() {
-                    write!(text, " · {cause}").unwrap();
-                }
-                if w.incomplete() {
-                    text.push_str(" · incomplete exclusion");
-                }
-                if w.unproven() {
-                    text.push_str(" · unmet signature");
-                }
-                text.push('\n');
-            }
-            Value::Cards(c) => {
-                let render = c.render();
-                write!(
-                    text,
-                    "{name} · {} eligible · {}",
-                    render.items.len(),
-                    render.ranking
-                )
-                .unwrap();
-                if let Some((evaluated, reused)) = c.rank_work() {
-                    write!(text, " · scored {evaluated} · reused {reused}").unwrap();
-                }
-                text.push('\n');
-                for item in &render.items {
-                    let key = item
-                        .key
-                        .iter()
-                        .map(|s| self.short(s))
-                        .collect::<Vec<_>>()
-                        .join(" / ");
-                    write!(text, "  {}. {key}", item.rank).unwrap();
-                    if let Some(score) = item.score {
-                        write!(text, " · score {score}").unwrap();
-                    }
-                    text.push('\n');
-                }
-            }
-            Value::Exact(_)
-            | Value::Residual(_)
-            | Value::Solution(_)
-            | Value::Fixed(_)
-            | Value::Proof(_)
-            | Value::Claim(_)
-            | Value::Partial(_)
-            | Value::Rule(_)
-            | Value::Calculation { .. } => self.calculation(text, name, value),
-            Value::Check(c) => self.check(text, c, ""),
-            Value::Validation(report) => {
-                writeln!(
-                    text,
-                    "{name} · {} · {} target{} · {} violation{}",
-                    if report.conforms() {
-                        "conforms"
-                    } else {
-                        "does not conform"
-                    },
-                    report.targets.len(),
-                    if report.targets.len() == 1 { "" } else { "s" },
-                    report.results.len(),
-                    if report.results.len() == 1 { "" } else { "s" }
-                )
-                .unwrap();
-                for t in &report.targets {
-                    writeln!(
-                        text,
-                        "  {} · {} · {}",
-                        self.term(&t.focus),
-                        self.term(&t.shape),
-                        if t.conforms { "pass" } else { "fail" }
-                    )
-                    .unwrap();
-                    // Policy and data traces can use the same fact numbers.
-                    text.push_str("    selected by policy\n");
-                    self.derivation(text, &t.selection, "      ");
-                    if !t.evidence.roots().is_empty() {
-                        text.push_str("    data evidence\n");
-                        self.derivation(text, &t.evidence, "      ");
-                    }
-                }
-                for v in &report.results {
-                    let component = v.component.rsplit('#').next().unwrap();
-                    let path = match &v.path {
-                        Some(Ground::Iri(i)) => format!(" {}", self.short(i.as_str())),
-                        Some(_) => format!(" {}", v.path_text.as_deref().unwrap_or("")),
-                        None => String::new(),
-                    };
-                    writeln!(
-                        text,
-                        "  [V004] {}{path} · {component} · {} · {}",
-                        self.term(&v.focus),
-                        self.term(&v.severity),
-                        v.message
-                    )
-                    .unwrap();
-                    if let Some(value) = &v.value {
-                        writeln!(text, "    affected value · {}", self.term(value)).unwrap();
-                    }
-                    if !v.values.is_empty() && (v.value.is_none() || v.values.len() > 1) {
-                        writeln!(
-                            text,
-                            "    values · {}",
-                            v.values
-                                .iter()
-                                .map(|n| self.term(n))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
-                        .unwrap();
-                    }
-                    writeln!(text, "    shape · {}", self.term(&v.shape)).unwrap();
-                    self.derivation(text, &v.source, "      ");
-                    for b in &v.branches {
-                        writeln!(
-                            text,
-                            "    {} · {} · {}",
-                            self.term(&b.value),
-                            self.term(&b.shape),
-                            if b.conforms {
-                                "pass".to_owned()
-                            } else {
-                                b.problems.join(", ")
-                            }
-                        )
-                        .unwrap();
-                        self.derivation(text, &b.evidence, "      ");
-                    }
-                }
-            }
-            Value::Rows(rows) => {
-                writeln!(
-                    text,
-                    "{name} · {} {} · {} {}",
-                    rows.keys.len(),
-                    if rows.keys.len() == 1 { "row" } else { "rows" },
-                    rows.witness_count(),
-                    if rows.witness_count() == 1 {
-                        "witness"
-                    } else {
-                        "witnesses"
-                    }
-                )
-                .unwrap();
-                for k in rows.keys.keys() {
-                    writeln!(text, "  {}", self.bindings(&rows.columns, k)).unwrap();
-                }
-                for o in rows.unproven() {
-                    writeln!(
-                        text,
-                        "  {} = {} · {} · {}",
-                        o.variable,
-                        self.value_term(&o.value),
-                        o.status.name(),
-                        o.reason
-                    )
-                    .unwrap();
-                }
-                for (k, r) in &rows.rejected {
-                    if let Reason::Incomplete { pattern, missing } = r {
-                        writeln!(
-                            text,
-                            "  unresolved {} · {pattern} needs {}",
-                            self.bindings(&rows.columns, k),
-                            missing
-                                .iter()
-                                .map(|p| p.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
-                        .unwrap();
-                    }
-                }
-            }
-            Value::Explanation {
-                negative,
-                rows,
-                key,
-            } => {
-                let op = if *negative { "whyNot" } else { "why" };
-                writeln!(text, "{op}({})", self.bindings(&rows.columns, &**key)).unwrap();
-                match rows.reason(key) {
-                    None => self.proofs(text, rows.keys.get(key).unwrap().iter(), "  "),
-                    Some(Reason::Missing) => writeln!(text, "  missing positive evidence").unwrap(),
-                    Some(Reason::Count {
-                        column,
-                        required,
-                        groups,
-                    }) => {
-                        writeln!(
-                            text,
-                            "  {} distinct {column}, need {required}",
-                            groups.len()
-                        )
-                        .unwrap();
-                        for (term, proofs) in groups {
-                            writeln!(
-                                text,
-                                "    {column} = {} ({} witnesses)",
-                                self.value_term(term),
-                                proofs.len()
-                            )
-                            .unwrap();
-                        }
-                    }
-                    Some(Reason::Excluded { pattern, witnesses }) => {
-                        writeln!(text, "  excluded by {pattern}").unwrap();
-                        self.proofs(text, listed(witnesses), "  ");
-                    }
-                    Some(Reason::Incomplete { pattern, missing }) => {
-                        writeln!(
-                            text,
-                            "  unresolved {pattern} · need completeness of {}",
-                            missing
-                                .iter()
-                                .map(|p| p.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        )
-                        .unwrap();
-                    }
-                }
-            }
-            Value::Explanations { rows, selection } => {
-                let (columns, terms): (Vec<_>, Vec<_>) = rows
-                    .columns
-                    .iter()
-                    .zip(selection.iter())
-                    .filter_map(|(c, t)| Some((c.clone(), t.clone()?)))
-                    .unzip();
-                let count = rows.matching(selection).count();
-                writeln!(
-                    text,
-                    "why({}) · {count} row{}",
-                    self.bindings(&columns, &terms),
-                    if count == 1 { "" } else { "s" }
-                )
-                .unwrap();
-                for (key, proofs) in rows.matching(selection) {
-                    writeln!(text, "  {}", self.bindings(&rows.columns, key)).unwrap();
-                    self.proofs(text, proofs.iter(), "    ");
-                }
-            }
-            Value::PoolPlan(p) => self.discovery(text, name, p.report()),
-            Value::PoolRun(e) => self.discovery(text, name, e.report()),
-            Value::Representation(p) => self.discovery(text, name, p.report()),
-            Value::LookupTable(t) => {
-                let info = &t.report()["layout"];
-                writeln!(
-                    text,
-                    "{name} · finite lookup · cases {} · blocks {} · {} B",
-                    info["cases"],
-                    info["records"].as_array().unwrap().len(),
-                    info["recordBytes"]
-                )
-                .unwrap()
-            }
-            Value::Index(e) => self.discovery(text, name, &e.report()),
-            Value::Deployment(p) => self.discovery(text, name, p.report()),
-            Value::QueryPlan(p) => self.discovery(text, name, p.report()),
-            Value::Execution(e) => self.discovery(text, name, &e.report()),
-            Value::CountPlan(p) => self.discovery(text, name, &p.summary()),
-            Value::Discovery(r) => self.discovery(text, name, r),
-            Value::Preview(p) => self.discovery(text, name, p.report()),
-            Value::Tensor(t) => self.relation(text, name, t),
-            _ => self.block(text, name, value),
-        }
-    }
-}
-
 fn incomplete(value: &Value) -> bool {
     match value {
         Value::Watch(w) => w.incomplete(),
@@ -920,6 +381,69 @@ fn unproven(v: &Value) -> bool {
         Value::List(vs) | Value::Tuple(vs) => vs.iter().any(unproven),
         _ => false,
     }
+}
+
+/// Longer lists are cut in the printed text, unless `--full` asks for all.
+const SHOWN: usize = 100;
+
+/// The page for people.
+fn written(
+    program: &Program,
+    report: &Report,
+    receipts: Option<&[Json]>,
+    full: bool,
+) -> Result<String, String> {
+    let shown = if full { usize::MAX } else { SHOWN };
+    let view = View { program, shown };
+    // The explicit why block will render its traces in context.
+    let values = report.values.iter().map(|(_, v)| v);
+    let explained: HashSet<_> = values
+        .chain(&report.observations)
+        .filter_map(|v| match v {
+            Value::Calculation { reductions, .. } => Some(reductions.iter()),
+            _ => None,
+        })
+        .flatten()
+        .map(Rc::as_ptr)
+        .collect();
+    let reductions = report.reductions.iter();
+    let reductions = reductions.filter(|r| !explained.contains(&Rc::as_ptr(r)));
+    // The default vocabulary of the first import that has one serves an entry
+    // file that declares none.
+    let entry = program.module(0);
+    let shared = program.modules().iter().find_map(|m| m.vocabulary(""));
+    let shared = shared.filter(|_| entry.vocabulary("").is_none());
+    let own = entry.vocabularies.iter();
+    let pair = |name: &str, value: Value| list([text(name), value]);
+    let page = record([
+        (
+            "values",
+            list(report.values.iter().map(|(n, v)| pair(n, view.describe(v)))),
+        ),
+        (
+            "receipts",
+            list(receipts.into_iter().flatten().map(view::data)),
+        ),
+        ("reductions", view::reductions(reductions)),
+        ("checks", view::checks(&report.checks)),
+        (
+            "omitted",
+            list(
+                report
+                    .omitted
+                    .iter()
+                    .map(|o| list([text(&*o.variable), text(o.site.to_string())])),
+            ),
+        ),
+        ("limit", text(CHECKS_PER_SITE.to_string())),
+        (
+            "observations",
+            list(report.observations.iter().map(|v| view.describe(v))),
+        ),
+        ("own", list(own.map(|(p, i)| pair(p, text(i.as_str()))))),
+        ("shared", list(shared.map(|i| text(i.as_str())))),
+    ]);
+    ebo_runtime::lang::write("page", vec![page])
 }
 
 pub fn emit(
@@ -952,77 +476,7 @@ pub fn emit(
         }
         format!("{doc}\n")
     } else {
-        let mut text = String::new();
-        let mut render = Render::new(program);
-        if full {
-            render.shown = usize::MAX;
-        }
-        for (name, v) in &report.values {
-            render.describe(&mut text, name, v);
-        }
-        if let Some(receipts) = receipts {
-            for r in receipts {
-                if r["kind"] == "tensorKernels" {
-                    writeln!(text,"  AD and adapter products · CPU {} · Metal {} · packed {} · peak tape cells {} · chunks {}",
-                        r["cpuProducts"],r["metalProducts"],r["packedProducts"],r["peakTapeCells"], r["chunks"]).unwrap();
-                    if let Some(bytes) = r["peakMetalScratchBytes"].as_u64().filter(|n| *n > 0) {
-                        writeln!(text, "    peak temporary Metal buffers · {bytes} bytes").unwrap();
-                    }
-                    if let Some(reason) = r["fallback"].as_str() {
-                        writeln!(text, "    fallback · {reason}").unwrap();
-                    }
-                    continue;
-                }
-                writeln!(
-                    text,
-                    "  {} · {} · {} · max error {}",
-                    r["actual"].as_str().unwrap_or("?"),
-                    r["device"].as_str().unwrap_or("?"),
-                    r["passes"],
-                    r["maxAbsError"]
-                )
-                .unwrap();
-                if let Some(reason) = r["fallback"].as_str() {
-                    writeln!(text, "    fallback · {reason}").unwrap();
-                }
-            }
-        }
-        // The explicit why block will render its traces in context.
-        let explained: HashSet<_> = report
-            .values
-            .iter()
-            .map(|(_, v)| v)
-            .chain(&report.observations)
-            .filter_map(|v| {
-                if let Value::Calculation { reductions, .. } = v {
-                    Some(reductions.iter())
-                } else {
-                    None
-                }
-            })
-            .flatten()
-            .map(std::rc::Rc::as_ptr)
-            .collect();
-        for r in &report.reductions {
-            if !explained.contains(&std::rc::Rc::as_ptr(r)) {
-                exact::steps(&mut text, r)
-            }
-        }
-        for check in &report.checks {
-            render.check(&mut text, check, "");
-        }
-        for o in &report.omitted {
-            writeln!(
-                text,
-                "  {} · more checks succeeded at {}. Showing the first {CHECKS_PER_SITE}",
-                o.variable, o.site
-            )
-            .unwrap();
-        }
-        for v in &report.observations {
-            render.describe(&mut text, "result", v);
-        }
-        render.finish(text)?
+        written(program, report, receipts, full)?
     };
     write_stdout(&text)?;
     let mut checked = true;

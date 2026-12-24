@@ -10,7 +10,7 @@ pub mod trees;
 pub(crate) use boot::shipped;
 pub use editor::editor;
 pub use host::{Host, Tool};
-pub use print::{Doc, Page};
+pub use print::write;
 
 use crate::program::{Value, fast::Shipped};
 use ebo_modules::Program;
@@ -21,6 +21,7 @@ const PARSER: &str = include_str!("parser.ebo");
 const FORMAT: &str = include_str!("format.ebo");
 const EDITOR: &str = include_str!("editor.ebo");
 const PRINT: &str = include_str!("print.ebo");
+const REPORT: &str = include_str!("report.ebo");
 const PACKAGE: &str = include_str!("package.ebo");
 const GRANTS: &str = include_str!("grants.ebo");
 const REVISIONS: &str = include_str!("revisions.ebo");

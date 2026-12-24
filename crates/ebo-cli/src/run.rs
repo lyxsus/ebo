@@ -53,7 +53,7 @@ pub fn execute(path: &str, analysis: &Analysis, json: bool, strict: bool) -> Res
                 range: request.why_range,
                 message: format!(
                     "no matching row for {} in this snapshot",
-                    output::selection(request)
+                    output::selection(request)?
                 ),
             })
         );
@@ -82,7 +82,7 @@ pub fn execute(path: &str, analysis: &Analysis, json: bool, strict: bool) -> Res
     let written = if json {
         output::json(&mut stdout, &result, &proofs)
     } else {
-        output::human(&mut stdout, &result, &proofs)
+        stdout.write_all(output::human(&result, &proofs)?.as_bytes())
     };
     written
         .and_then(|_| stdout.flush())

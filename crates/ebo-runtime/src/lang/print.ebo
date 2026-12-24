@@ -1,5 +1,4 @@
-# Printed results. The host gives a page in parts: plain texts, names to write
-# as the program would, and values to lay out in lines.
+# How printed results write names, and how they break long values into lines.
 ...std::prelude.
 ...std::collections.
 ...std::text.
@@ -7,12 +6,12 @@
 
 WIDTH = 100.
 
-size(text) = {
+pub size(text) = {
     all = findRegex(text, "((?s:.+))").
     if(count(all) == 0, 0, all[0]::end)
 }.
 
-glue(parts) = join(parts, "").
+pub glue(parts) = join(parts, "").
 
 # ---- Names ----
 
@@ -28,7 +27,7 @@ STANDARD = [
 
 # The vocabularies that a program declares, then well-known ones whose prefix
 # it leaves free, then the default one of an import.
-vocabularies(own, shared) = {
+pub vocabularies(own, shared) = {
     taken = [v[0] for v in own].
     concat(
         own,
@@ -38,11 +37,11 @@ vocabularies(own, shared) = {
 }.
 
 # A name that a program could use without quotes.
-plain(text) = matchesRegex(text, "^[[\\p{Alphabetic}\\p{N}_]--[0-9]][\\p{Alphabetic}\\p{N}_]*$").
+pub plain(text) = matchesRegex(text, "^[[\\p{Alphabetic}\\p{N}_]--[0-9]][\\p{Alphabetic}\\p{N}_]*$").
 
 absolute(text) = matchesRegex(text, "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\s<>\"{}|^`]*$").
 
-quoted(text) = toJson(text).
+pub quoted(text) = toJson(text).
 
 # What follows a namespace in a name, or nothing if it is not a plain word.
 local(name, ns) = {
@@ -51,7 +50,7 @@ local(name, ns) = {
 }.
 
 # A term as an expression writes it: `::bo`.
-written(vs, name) = {
+pub written(vs, name) = {
     known(i) = if {
         i == count(vs) => "";
         local(name, vs[i][1]) != "" => glue([vs[i][0], "::", local(name, vs[i][1])]);
@@ -67,7 +66,7 @@ written(vs, name) = {
 }.
 
 # A term as facts and headings write it: `bo`.
-short(vs, name) = replaceRegex(written(vs, name), "^::", "").
+pub short(vs, name) = replaceRegex(written(vs, name), "^::", "").
 
 literal(vs, text) = {
     parts = findRegex(text, "^(?s:\"(.*))\"\\^\\^<(.*)>$").
@@ -91,7 +90,7 @@ literal(vs, text) = {
 
 # Shorten the names inside a text. A lone one is written by `alone`. A step of
 # a path is always short, and a path joins its steps as names join their parts.
-shorten(vs, text, alone) = {
+pub shorten(vs, text, alone) = {
     word(w) = if {
         !matchesRegex(w, ":") => w;
         absolute(w) & !matchesRegex(w, "::") => alone(w);
@@ -103,10 +102,10 @@ shorten(vs, text, alone) = {
 # ---- Layout ----
 
 # A piece knows its size on one line. A sequence can also break into lines.
-textual(text, size) = (text: text, name: "", open: "", items: [], close: "", size: size).
+pub textual(text, size) = (text: text, name: "", open: "", items: [], close: "", size: size).
 
 # `ends` is the size of both brackets.
-sequence(open, items, close, ends) = {
+pub sequence(open, items, close, ends) = {
     add(n, i) = n + items[i]::size + 2.
     (
         text: "",
@@ -122,7 +121,7 @@ sequence(open, items, close, ends) = {
     )
 }.
 
-named(name, length, value) = (
+pub named(name, length, value) = (
     text: "",
     name: name,
     open: "",
@@ -131,51 +130,34 @@ named(name, length, value) = (
     size: length + 2 + value::size
 ).
 
-flat(p) = if {
+pub flat(p) = if {
     p::name != "" => glue([p::name, ": ", flat(p::items[0])]);
     p::open == "" => p::text;
     else => glue([p::open, join([flat(i) for i in p::items], ", "), p::close])
 }.
 
 # A lone list breaks inside its own brackets, not around them.
-called(name, items, length) = if(
+pub called(name, items, length) = if(
     count(items) == 1 & items[0]::open == "[" & items[0]::close == "]",
     sequence(glue([name, "(["]), items[0]::items, "])", length + 4),
     sequence(glue([name, "("]), items, ")", length + 2)
 ).
 
-# What the host sends as an array with a letter first. It counts the characters
-# of a plain text.
-piece(vs, d) = {
-    all(items) = [piece(vs, i) for i in items].
-    if {
-        d[0] == "t" => textual(d[1], d[2]);
-        d[0] == "m" => {
-            shown = filled(vs, d).
-            textual(shown, size(shown))
-        };
-        d[0] == "f" => {
-            name = piece(vs, d[1]).
-            named(name::text, name::size, piece(vs, d[2]))
-        };
-        d[0] == "q" => sequence(d[1], all(d[2]), d[3], d[4]);
-        d[0] == "c" => called(d[1], all(d[2]), d[3]);
-        else => data(vs, d)
-    }
-}.
+pub word(text) = textual(text, size(text)).
+pub list(items) = sequence("[", items, "]", 2).
 
 # Reports with no notation of their own read as named arguments.
 entry(name, value) = named(name, size(name), value).
 
-data(vs, d) = if {
-    d[0] == "s" => {
+pub data(vs, d) = if {
+    d[0] == "string" => {
         name = written(vs, d[1]).
         shown = if(name == d[1] | matchesRegex(name, "^<"), quoted(d[1]), name).
-        textual(shown, size(shown))
+        word(shown)
     };
-    d[0] == "a" => sequence("[", [data(vs, x) for x in d[1]], "]", 2);
-    d[0] == "o" => {
-        kinds = [f[1][1] for f in d[1] if f[0] == "kind" & f[1][0] == "s"].
+    d[0] == "array" => list([data(vs, x) for x in d[1]]);
+    d[0] == "object" => {
+        kinds = [f[1][1] for f in d[1] if f[0] == "kind" & f[1][0] == "string"].
         kind = if(count(kinds) == 1, if(plain(kinds[0]), kinds[0], ""), "").
         field(key) = {
             name = short(vs, key).
@@ -190,10 +172,11 @@ data(vs, d) = if {
             size(kind) + 2
         )
     };
-    else => textual(d[1], size(d[1]))
+    d[0] == "none" => word("none");
+    else => word(d[1])
 }.
 
-spaces(n) = glue([" " for i in std::nn::arange(0, n, 1)]).
+pub spaces(n) = glue([" " for i in std::nn::arange(0, n, 1)]).
 
 # Write a piece from a column on, inside lines that start with `indent` spaces.
 laid(p, indent, column) = if {
@@ -231,23 +214,19 @@ laid(p, indent, column) = if {
     }
 }.
 
-lined(vs, d) = {
-    lead = filled(vs, d[0]).
+# Lines with a value after a lead.
+pub line(lead, p) = {
     indent = size(lead) - size(replaceRegex(lead, "^\\s+", "")).
-    glue([lead, laid(piece(vs, d[1]), indent, size(lead)), "\n"])
+    glue([lead, laid(p, indent, size(lead)), "\n"])
 }.
 
-largest(ns) = {
+pub largest(ns) = {
     more(best, i) = if(ns[i] > best, ns[i], best).
     iterate(0, count(ns), more)
 }.
 
 # Rows with a heading each, under columns that may have one.
-table(vs, d) = {
-    texts(xs) = [filled(vs, x) for x in xs].
-    heads = texts(d[0]).
-    columns = texts(d[1]).
-    rows = [texts(r) for r in d[2]].
+pub table(heads, columns, rows) = {
     lead = largest([size(h) for h in heads]).
     over = if(count(columns) == 0, [], [columns]).
     widths = if(
@@ -257,39 +236,21 @@ table(vs, d) = {
             largest([size(r[j]) for r in concat(rows, over) if j < count(r)]) for j in std::nn::arange(0, count(rows[0]), 1)
         ]
     ).
-    line(head, row) = glue(
+    row(head, cells) = glue(
         concat(
             ["  ", head, spaces(lead - size(head))],
             [
-                glue(["  ", spaces(widths[j] - size(row[j])), row[j]]) for j in std::nn::arange(0, count(row), 1) if j < count(widths)
+                glue(["  ", spaces(widths[j] - size(cells[j])), cells[j]]) for j in std::nn::arange(0, count(cells), 1) if j < count(widths)
             ],
             ["\n"]
         )
     ).
     glue(
         concat(
-            [line("", c) for c in over],
+            [row("", c) for c in over],
             [
-                line(heads[i], rows[i]) for i in std::nn::arange(0, count(rows), 1) if i < count(heads)
+                row(heads[i], rows[i]) for i in std::nn::arange(0, count(rows), 1) if i < count(heads)
             ]
         )
     )
 }.
-
-# ---- Pages ----
-
-# A text, or one with parts to fill in.
-filled(vs, d) = if(d[0] == "t", d[1], glue([part(vs, p) for p in d[1]])).
-
-part(vs, p) = if {
-    p[0] == "t" => p[1];
-    p[0] == "written" => written(vs, p[1]);
-    p[0] == "short" => short(vs, p[1]);
-    p[0] == "names" => shorten(vs, p[1], w => short(vs, w));
-    p[0] == "edge" => shorten(vs, p[1], w => glue(["edge(", written(vs, w), ")"]));
-    p[0] == "flat" => flat(piece(vs, p[1]));
-    p[0] == "line" => lined(vs, p[1]);
-    else => table(vs, p[1])
-}.
-
-pub page(text, own, shared) = filled(vocabularies(own, shared), text).
