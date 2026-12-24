@@ -139,3 +139,10 @@ half(x: Int): String = "ok".
 half(3).
 v: Int = 4.
 v.
+# --- Fields that have names of their own.
+one = 1.
+f(x) = x.
+r = (a: one, f: f, sub: (f: f, m: map)).
+s = r.
+y = s::a.
+[r::a, y, s::f(2), r::sub::f(3), r::sub::m(r::f, [4])].

@@ -79,6 +79,11 @@ tensors, and [Dense.lean](Ebo/Dense.lean) says what Ebo does with them:
 The other dtypes, groups of weights with offsets, labelled axes, `exp`, `softmax`,
 gradients and arithmetic on decimal numbers are `unknown`.
 
+A record has a value only if all its fields have one. Ebo is not consistent here
+for a record with a name: with `r = (a: one, b: 1 / 0)`, `r::a` ends with the error
+in `b`, but `r::a + 1` is computed. So a field of a named record that fails is
+`unknown`.
+
 ### What is proved
 
 Each theorem holds for all inputs of the kind that it names, and uses no axiom

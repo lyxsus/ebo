@@ -13,6 +13,23 @@ sortOrder([2, 1]).
 count(sortOrder([2, 1])).
 # --- An error beside an unknown result stays unknown, as Ebo may fail first.
 [sortOrder([1]), 1 / 0].
+# --- A field of a record that fails. Ebo fails here, but computes `r::a + 1`.
+one = 1.
+r = (a: one, b: 1 / 0).
+r::a.
+# ---
+one = 1.
+r = (a: one, b: 1 / 0).
+r::a + 1.
+# ---
+one = 1.
+r = (a: one, b: 1 / 0).
+x = r::a.
+x + 1.
+# ---
+f(x) = x.
+r = (f: f, b: 1 / 0).
+r::f(1).
 # --- Whether a pattern without a closed predicate is missing something.
 match(g, pattern(?x, ?y) { ?x p ?y. } - pattern(?x) { ?x q ?z. }).
 # --- A pattern with a class in its signature adds an obligation.

@@ -12,6 +12,25 @@ x = 1 / 0.
 [1, 1 / 0][0].
 # ---
 (a: 1, b: 1 / 0)::a.
+# --- A field that has a name of its own does not hide the other fields.
+one = 1.
+(a: one, b: 1 / 0)::a.
+# ---
+one = 1.
+(p: (a: one), b: 1 / 0)::p::a.
+# ---
+f(x) = x.
+(f: f, b: 1 / 0)::f(1).
+# ---
+one = 1.
+[(a: one, b: [5, 6][2])::a for i in [1]].
+# ---
+one = 1.
+(a: one, b: 1 / 0)["a"].
+# ---
+one = 1.
+make() = (a: one, b: 1 / 0).
+make()::a.
 # --- The arguments of a function are computed before the call.
 (x => 5)(1 / 0).
 # ---
