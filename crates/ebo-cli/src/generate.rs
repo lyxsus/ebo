@@ -3,7 +3,7 @@ use choices::{Choices, Form};
 use ebo_binary::{Archive, Bytes, Tensor};
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
-    program::{Engine, Value, weights::ModelCache},
+    program::{Engine, Named, Value, weights::ModelCache},
     tensor::{Float, Precision},
 };
 use serde_json::{Value as Json, json};
@@ -24,12 +24,13 @@ fn namespace(items: BTreeMap<String, Value>, origin: &str) -> Value {
     Value::Namespace(
         items
             .into_iter()
-            .map(|(name, v)| Value::Single {
-                name: Box::new(name),
-                origin: Box::new(origin.into()),
+            .map(|(name, v)| Value::Single(Box::new(Named {
+                name,
+                origin: origin.into(),
                 value: Rc::new(v),
-            })
-            .collect(),
+            })))
+            .collect::<Vec<_>>()
+            .into(),
     )
 }
 // The packed arrays have no mode tag of their own. A declared

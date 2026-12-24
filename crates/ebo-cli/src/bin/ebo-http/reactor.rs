@@ -78,7 +78,7 @@ impl Peer {
                     vec![
                         state,
                         Value::String(event.into()),
-                        Value::Bytes(buf[..n].to_vec().into()),
+                        Value::Bytes(ebo_binary::Bytes::from(buf[..n].to_vec()).into()),
                     ],
                 )?;
                 self.action = match next {

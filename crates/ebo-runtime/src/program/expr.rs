@@ -79,7 +79,7 @@ impl Engine<'_> {
             Kind::Index => self.index_expr(env, node),
             Kind::Literal => match first.kind() {
                 Kind::ByteLiteral => super::binary::literal(first.text())
-                    .map(Value::Bytes)
+                    .map(|b| Value::Bytes(b.into()))
                     .map_err(|e| self.error(env, node, "B001", e)),
                 Kind::Bool => Ok(Value::Bool(first.text() == "true")),
                 Kind::Number => crate::exact::parse_number(first.text())
@@ -98,7 +98,7 @@ impl Engine<'_> {
             },
             Kind::Graph => self.graph(env, &node.first_child().unwrap()),
             Kind::Shape => self.shape(env, node),
-            Kind::Structure => self.type_expr(env, node).map(Value::Type),
+            Kind::Structure => self.type_expr(env, node).map(|t| Value::Type(t.into())),
             Kind::Pattern
                 if node
                     .children()
@@ -149,7 +149,7 @@ impl Engine<'_> {
                         .map(Value::Bool)
                         .map_err(|f| self.fault(env, node, f));
                 }
-                self.type_expr(env, node).map(Value::Type)
+                self.type_expr(env, node).map(|t| Value::Type(t.into()))
             }
             _ => Err(self.error(
                 env,
@@ -284,7 +284,7 @@ impl Engine<'_> {
                     crate::types::Type::Both(a, b)
                 };
                 ty.bounded()
-                    .map(Value::Type)
+                    .map(|t| Value::Type(t.into()))
                     .map_err(|f| self.fault(env, node, f))
             }
             (Value::Pattern(l), Value::Pattern(r)) => l

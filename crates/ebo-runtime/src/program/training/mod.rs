@@ -270,7 +270,8 @@ impl Engine<'_> {
         };
         let result = match (name, xs.as_slice()) {
             ("modelBundle", [params, contract]) => {
-                artifact::bundle(params, contract, opts.get("provenance")).map(Value::Bytes)
+                artifact::bundle(params, contract, opts.get("provenance"))
+                    .map(|b| Value::Bytes(b.into()))
             }
             ("restoreModel", [template, contract, Value::Bytes(bytes)]) => {
                 artifact::restore(template, contract, bytes)
@@ -283,7 +284,9 @@ impl Engine<'_> {
                     .map(|s| Value::String(s.into()))
             }
             ("crossEntropy", _) => ad::loss(&xs),
-            ("trainingCheckpoint", [Value::Optimizer(s)]) => Ok(Value::Bytes(s.checkpoint())),
+            ("trainingCheckpoint", [Value::Optimizer(s)]) => {
+                Ok(Value::Bytes(s.checkpoint().into()))
+            }
             ("restoreTraining", [Value::Optimizer(s), Value::Bytes(b)]) => s.restore(b).map(opt),
             ("sgd" | "adamw", [x]) => State::new(self.program, kind, x, &opts).map(opt),
             ("sgd" | "adamw", [Value::Optimizer(s), g]) => s.update(kind, g).map(opt),

@@ -1,4 +1,4 @@
-use super::{Candidate, Engine, Env, Instance, Value};
+use super::{Candidate, Engine, Env, Instance, Named, Value};
 use ebo_core::Iri;
 use ebo_modules::{BindingId, KindOfBinding, Result, Target};
 use ebo_syntax::{Kind, Node};
@@ -214,11 +214,13 @@ impl Engine<'_> {
                         pending.push(source);
                     }
                 }
-                Value::Type(crate::types::Type::Product(fields)) => {
-                    if let Some(ty) = fields.get(name) {
+                Value::Type(ty) => {
+                    if let crate::types::Type::Product(fields) = &**ty
+                        && let Some(ty) = fields.get(name)
+                    {
                         add(
                             &mut out,
-                            Value::Type(ty.clone()),
+                            Value::Type(ty.clone().into()),
                             format!("type field {name}"),
                         );
                     }
@@ -311,13 +313,14 @@ impl Engine<'_> {
                     }
                 }
                 Value::Namespace(values) => pending.extend(values.iter().rev()),
-                Value::Single {
-                    name: key,
-                    value,
-                    origin,
-                } => {
-                    if name == **key {
-                        add(&mut out, value.as_ref().clone(), *origin.clone());
+                Value::Single(one) => {
+                    let Named {
+                        name: key,
+                        value,
+                        origin,
+                    } = &**one;
+                    if name == key {
+                        add(&mut out, value.as_ref().clone(), origin.clone());
                     }
                 }
                 Value::Quantized(q) => {
@@ -404,9 +407,9 @@ impl Engine<'_> {
                         ));
                     }
                     Value::Namespace(parts) => pending.extend(parts.iter().rev()),
-                    Value::Single { name, origin, .. } => {
-                        e.notes.push(format!("exports {name} at {origin}"))
-                    }
+                    Value::Single(one) => e
+                        .notes
+                        .push(format!("exports {} at {}", one.name, one.origin)),
                     _ => (),
                 }
             }

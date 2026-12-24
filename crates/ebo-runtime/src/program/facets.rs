@@ -106,7 +106,7 @@ impl Engine<'_> {
                     if let Some(archive) = module.source.archive() {
                         keys.extend(archive.tensors().keys().cloned())
                     }
-                    Ok(Value::Projection(Rc::new(Value::Module(id)), keys))
+                    Ok(Value::Projection(Rc::new(Value::Module(id)), keys.into()))
                 }
                 v @ (Value::Projection(..)
                 | Value::Native(ebo_modules::standard::Native::Namespace(_))) => Ok(v),

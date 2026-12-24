@@ -286,9 +286,10 @@ mod tests {
                 initial,
                 Value::String("bytes".into()),
                 Value::Bytes(
-                    b"GET /depot/a HTTP/1.1\r\nHost: localhost\r\n\r\n"
-                        .to_vec()
-                        .into(),
+                    ebo_binary::Bytes::from(
+                        b"GET /depot/a HTTP/1.1\r\nHost: localhost\r\n\r\n".to_vec(),
+                    )
+                    .into(),
                 ),
             ],
         )

@@ -111,7 +111,19 @@ pub struct Candidate {
     pub origins: Vec<String>,
 }
 
+/// One name of a namespace, with the place that gave it.
 #[derive(Clone)]
+pub struct Named {
+    pub name: String,
+    pub value: Rc<Value>,
+    pub origin: String,
+}
+
+/// Lists, frames and records hold values in place, so a kind of value that
+/// needs more than two words keeps them behind a pointer. The layout is fixed
+/// for the machine code in `fast`.
+#[derive(Clone)]
+#[repr(u8)]
 pub enum Value {
     RuleProof(Rc<crate::logic::RuleProof>),
     RuleDiscovery(Rc<crate::logic::RuleDiscovery>),
@@ -129,7 +141,7 @@ pub enum Value {
     Term(Ground),
     Vocabulary(Iri),
     String(text::Text),
-    Bytes(ebo_binary::Bytes),
+    Bytes(Rc<ebo_binary::Bytes>),
     Dense(Box<ebo_binary::Tensor>),
     Stream(Box<stream::Stream>),
     Optimizer(Rc<training::State>),
@@ -181,7 +193,7 @@ pub enum Value {
     Remembered(Rc<remember::Remembered>),
     Calculation {
         subject: Rc<Value>,
-        reductions: Vec<Rc<crate::exact::Reduction>>,
+        reductions: Box<Vec<Rc<crate::exact::Reduction>>>,
     },
     /// JSON null. A missing field has no value at all.
     Null,
@@ -191,16 +203,12 @@ pub enum Value {
     Map(values::Map),
     Record(Fields),
     Native(ebo_modules::standard::Native),
-    ResourceRoot(Instance, String),
-    Projection(Rc<Value>, std::collections::BTreeSet<String>),
+    ResourceRoot(Instance, Box<String>),
+    Projection(Rc<Value>, Box<std::collections::BTreeSet<String>>),
     Module(Instance),
-    Namespace(Vec<Value>),
-    Single {
-        name: Box<String>,
-        value: Rc<Value>,
-        origin: Box<String>,
-    },
-    Candidates(Vec<Candidate>),
+    Namespace(Box<Vec<Value>>),
+    Single(Box<Named>),
+    Candidates(Box<Vec<Candidate>>),
     Function(Instance, BindingId),
     Graph(Rc<Data>),
     Description(Rc<crate::exchange::Description>),
@@ -215,7 +223,7 @@ pub enum Value {
     Relationship(Rc<traversal::Relation>),
     Rows(Rc<Rows>),
     Validation(Rc<crate::validation::Report>),
-    Type(crate::types::Type),
+    Type(Box<crate::types::Type>),
     Check(Rc<crate::types::Check>),
     Explanation {
         negative: bool,
@@ -225,9 +233,10 @@ pub enum Value {
     /// Every row that agrees with the chosen columns. The rows stay shared.
     Explanations {
         rows: Rc<Rows>,
-        selection: Rc<crate::algebra::Selection>,
+        selection: Box<Rc<crate::algebra::Selection>>,
     },
 }
+const _: () = assert!(size_of::<Value>() == 24);
 
 impl Value {
     pub fn kind(&self) -> &'static str {
@@ -306,7 +315,7 @@ impl Value {
             Self::Native(ebo_modules::standard::Native::Declaration(_)) => "function",
             Self::ResourceRoot(..) | Self::Projection(..) | Self::Native(_) => "namespace",
             Self::Module(_) => "module",
-            Self::Namespace(_) | Self::Single { .. } => "namespace",
+            Self::Namespace(_) | Self::Single(_) => "namespace",
             Self::Candidates(_) => "candidates",
             Self::Function(_, _) => "function",
             Self::Graph(_) => "graph",

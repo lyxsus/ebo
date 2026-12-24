@@ -359,7 +359,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         ("codepoints", [S(x)]) if x.chars().count() <= 65536 => {
             L(x.chars().map(|c| I(c as i64)).collect())
         }
-        ("toUtf8", [S(x)]) => Value::Bytes(x.as_bytes().to_vec().into()),
+        ("toUtf8", [S(x)]) => Value::Bytes(ebo_binary::Bytes::from(x.as_bytes().to_vec()).into()),
         ("fromUtf8", [Value::Bytes(b)]) => S(std::str::from_utf8(b.as_slice())
             .map_err(|e| e.to_string())?
             .into()),

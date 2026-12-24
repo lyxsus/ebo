@@ -155,7 +155,7 @@ impl Program {
 
     pub fn native(&self, owner: ModuleId, node: &Node) -> Option<String> {
         match self.resolve_expr(owner, node).ok()? {
-            Target::Standard(Native::Declaration(name)) => Some(name),
+            Target::Standard(Native::Declaration(name)) => Some(*name),
             _ => None,
         }
     }
@@ -188,7 +188,7 @@ impl Program {
         let mut base = if !sealed && let Some(id) = self.lexical_at(owner, name, site, depth)? {
             self.target_of(id, depth + 1)?
         } else if matches!(name, "std" | "host") {
-            Target::Standard(Native::Namespace(name.into()))
+            Target::Standard(Native::Namespace(Box::new(name.into())))
         } else if name == "self" && m.explicit() {
             let mut scope = owner;
             while !self.module(scope).is_resource() {
@@ -222,7 +222,7 @@ impl Program {
                 Target::Resources(owner, name.into())
             }
         } else if !m.explicit() && standard::is_builtin(name) {
-            Target::Standard(Native::Declaration(name.into()))
+            Target::Standard(Native::Declaration(Box::new(name.into())))
         } else {
             return Ok(Target::Dynamic);
         };
@@ -321,7 +321,7 @@ impl Program {
                 if matches!(head.kind(), Kind::Reference | Kind::Lookup | Kind::Select)
                     && let Target::Standard(Native::Declaration(op)) =
                         self.expr_target(owner, &head, depth + 1)?
-                    && op == "exports"
+                    && op.as_str() == "exports"
                 {
                     let ns = self.expr_target(owner, &parts.next().unwrap(), depth + 1)?;
                     match ns {

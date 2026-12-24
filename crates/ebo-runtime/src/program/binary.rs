@@ -129,7 +129,7 @@ fn infer(v: &Value, flat: &mut Vec<Scalar>, depth: usize) -> Checked<Vec<usize>>
 pub(super) fn tensor(dtype: DType, shape: Option<Vec<usize>>, v: &Value) -> Checked<Tensor> {
     if let Value::Bytes(b) = v {
         let shape = shape.ok_or("binary construction requires explicit dimensions")?;
-        return Tensor::new(dtype, shape, b.clone());
+        return Tensor::new(dtype, shape, (**b).clone());
     }
     if let Value::Dense(t) = v {
         if dtype != t.dtype() || shape.as_ref().is_some_and(|s| s != t.shape()) {
@@ -225,7 +225,7 @@ pub(super) fn gather(x: &Value, route: &Value, axis: usize) -> Checked<Value> {
                     .ok_or_else(|| "gather index out of bounds".into())
             })
             .collect::<Checked<Vec<_>>>()
-            .map(|v| Value::Bytes(v.into())),
+            .map(|v| Value::Bytes(Bytes::from(v).into())),
         _ => Err("gather needs a tensor, list or byte vector and a valid axis".into()),
     }
 }
@@ -284,7 +284,7 @@ pub(super) fn concat(parts: &[Value]) -> Checked<Value> {
                 .map_err(|_| "byte length overflow")?;
             out.extend_from_slice(b.as_slice())
         }
-        return Ok(Value::Bytes(out.into()));
+        return Ok(Value::Bytes(Bytes::from(out).into()));
     }
     let ts = parts
         .iter()
@@ -318,8 +318,8 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         ("dtype", [Value::Cells(t)]) => Ok(Value::String(
             t.dtype().ok_or("untyped feature cells")?.to_string().into(),
         )),
-        ("fromBase64", [Value::String(s)]) => Bytes::from_base64(s).map(Value::Bytes),
-        ("fromHex", [Value::String(s)]) => Bytes::from_hex(s).map(Value::Bytes),
+        ("fromBase64", [Value::String(s)]) => Bytes::from_base64(s).map(|b| Value::Bytes(b.into())),
+        ("fromHex", [Value::String(s)]) => Bytes::from_hex(s).map(|b| Value::Bytes(b.into())),
         ("toHex", [Value::Bytes(b)]) => Ok(Value::String(b.hex().into())),
         ("toBase64", [Value::Bytes(b)]) => Ok(Value::String(b.base64().into())),
         ("byteLength", [Value::Bytes(b)]) => Ok(Value::Integer(b.len() as i64)),
@@ -330,7 +330,7 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         ("tensor", [Value::String(s), shape, x]) => {
             tensor(s.parse()?, Some(indices(shape)?), x).map(|v| Value::Dense(Box::new(v)))
         }
-        ("tensorBytes", [Value::Dense(t)]) => Ok(Value::Bytes(t.bytes())),
+        ("tensorBytes", [Value::Dense(t)]) => Ok(Value::Bytes(t.bytes().into())),
         ("shapeOf", [Value::Dense(t)]) => Ok(Value::List(
             t.shape()
                 .iter()
@@ -348,7 +348,9 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
         ("reshape", [Value::Dense(t), shape]) => t
             .reshape(indices(shape)?)
             .map(|v| Value::Dense(Box::new(v))),
-        ("slice", [Value::Bytes(b), a, z]) => b.slice(integer(a)?..integer(z)?).map(Value::Bytes),
+        ("slice", [Value::Bytes(b), a, z]) => b
+            .slice(integer(a)?..integer(z)?)
+            .map(|b| Value::Bytes(b.into())),
         ("slice", [Value::Dense(t), a, z]) => t
             .slice(0, integer(a)?..integer(z)?)
             .map(|v| Value::Dense(Box::new(v))),
@@ -509,7 +511,7 @@ fn closed(node: &Node) -> Option<Checked<Value>> {
                 .map(Value::List),
         ),
         Kind::Literal if node.first_child().is_none() => Some(match first.kind() {
-            Kind::ByteLiteral => literal(first.text()).map(Value::Bytes),
+            Kind::ByteLiteral => literal(first.text()).map(|b| Value::Bytes(b.into())),
             Kind::Bool => Ok(Value::Bool(first.text() == "true")),
             Kind::Number => exact::parse_number(first.text())
                 .map(Value::from_atom)

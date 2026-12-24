@@ -980,7 +980,7 @@ impl<'p> Lowering<'p> {
                 calls.then_some(Found::Module(id))
             }
             Target::Declaration(id) => Some(Found::Module(id)),
-            Target::Standard(Standard::Declaration(name)) => Some(Found::Native(name)),
+            Target::Standard(Standard::Declaration(name)) => Some(Found::Native(*name)),
             _ => None,
         }
     }

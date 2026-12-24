@@ -16,13 +16,13 @@ fn runtime_and_standard_library_agree_in_both_directions() {
         for (label, binding) in standard::members(&ns).unwrap() {
             assert_eq!(Some(binding.clone()), standard::resolve(&ns, label));
             match binding {
-                Native::Namespace(n) => pending.push(n.clone()),
+                Native::Namespace(n) => pending.push(n.to_string()),
                 Native::Declaration(name) => {
                     assert!(
                         standard::is_type(name) || builtin_signature(name, 1).is_some(),
                         "{ns}::{label} has no implementation"
                     );
-                    exported.insert(name.clone());
+                    exported.insert(name.to_string());
                 }
             }
         }

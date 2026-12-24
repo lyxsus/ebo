@@ -45,7 +45,7 @@ fn standard_library() -> Result<Value, String> {
             let target = match item {
                 Native::Declaration(name) => json!({"name": name}),
                 Native::Namespace(ns) => {
-                    remaining.push(ns.clone());
+                    remaining.push(ns.to_string());
                     json!({"scope": ns})
                 }
             };

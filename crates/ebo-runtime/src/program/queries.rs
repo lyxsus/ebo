@@ -790,7 +790,7 @@ impl Engine<'_> {
             _ if !negative && args.named.is_empty() => {
                 return Ok(Value::Calculation {
                     subject: Rc::new(subject),
-                    reductions,
+                    reductions: Box::new(reductions),
                 });
             }
             _ => return Err(self.error(env, node, "P001", "expected rows, a watch or cards")),
@@ -851,7 +851,7 @@ impl Engine<'_> {
             }
             return Ok(Value::Explanations {
                 rows,
-                selection: selection.into(),
+                selection: Box::new(selection.into()),
             });
         };
         let from_watch = matches!(subject, Value::Watch(_));

@@ -254,8 +254,8 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Function(i, id) => json!({"kind":"function","instance":i,"binding":id}),
         Value::Module(i) => json!({"kind":"module","instance":i}),
         Value::Namespace(v) => json!({"kind":"namespace","sources":v.len()}),
-        Value::Single { name, origin, .. } => {
-            json!({"kind":"namespace","name":name,"origin":origin})
+        Value::Single(one) => {
+            json!({"kind":"namespace","name":one.name,"origin":one.origin})
         }
         Value::Candidates(c) => Json::Array(
             c.iter()
@@ -1058,7 +1058,7 @@ pub fn emit(
             .chain(&report.observations)
             .filter_map(|v| {
                 if let Value::Calculation { reductions, .. } = v {
-                    Some(reductions)
+                    Some(reductions.iter())
                 } else {
                     None
                 }

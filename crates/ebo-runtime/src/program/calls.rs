@@ -1,4 +1,4 @@
-use super::{Engine, Env, Value, fast::Quick};
+use super::{Engine, Env, Named, Value, fast::Quick};
 use crate::types::Type;
 use ebo_modules::{BindingId, ModuleId, Problem, Result};
 use ebo_syntax::{Kind, Node};
@@ -415,7 +415,7 @@ impl Engine<'_> {
                 let ty = infer_type(&value).ok_or_else(|| {
                     self.error(env, arg, "T003", "supply an explicit type for this value")
                 })?;
-                frame.locals.insert(name.clone(), Value::Type(ty));
+                frame.locals.insert(name.clone(), Value::Type(ty.into()));
             }
             if let Some(ann) = annotation {
                 self.enforce(&frame, &ann, &mut value, token.text())
@@ -758,21 +758,22 @@ impl Engine<'_> {
                             | Value::Record(_)
                             | Value::Vocabulary(_)
                             | Value::Namespace(_)
-                            | Value::Single { .. }
+                            | Value::Single(_)
                     )
                 }) =>
             {
-                Ok(Value::Namespace(members.to_vec()))
+                Ok(Value::Namespace(members.to_vec().into()))
             }
             ("moduleOf", [Value::String(key), v]) if !key.is_empty() && !key.contains("::") => {
-                Ok(Value::Single {
-                    name: Box::new(key.to_string()),
+                Ok(Value::Single(Box::new(Named {
+                    name: key.to_string(),
                     value: Rc::new(v.clone()),
-                    origin: Box::new(self.site(env, node)),
-                })
+                    origin: self.site(env, node),
+                })))
             }
             ("candidates", [ns, Value::String(key)]) if !key.is_empty() && !key.contains("::") => {
-                self.candidates(env, node, ns, key).map(Value::Candidates)
+                self.candidates(env, node, ns, key)
+                    .map(|c| Value::Candidates(c.into()))
             }
             _ => Err(self.error(env, node, "M007", format!("invalid arguments to {name}"))),
         }

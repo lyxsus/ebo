@@ -452,8 +452,8 @@ impl Render<'_> {
                 "names from {}",
                 count(v.len(), "source", "sources")
             )),
-            Value::Single { name, origin, .. } => {
-                text(format!("{name} from {}", self.place(origin)))
+            Value::Single(one) => {
+                text(format!("{} from {}", one.name, self.place(&one.origin)))
             }
             Value::Candidates(c) => list(c.iter().map(|x| {
                 let from: Vec<_> = x.origins.iter().map(|o| self.place(o)).collect();
@@ -550,7 +550,7 @@ impl Render<'_> {
             | Value::Derivation(_)
             | Value::Module(_)
             | Value::Namespace(_)
-            | Value::Single { .. }
+            | Value::Single(_)
             | Value::Description(_)
             | Value::DotCheck(_)
             | Value::Syntax(_)

@@ -12,7 +12,7 @@ impl Engine<'_> {
             if let Some(primitive) = crate::types::Type::primitive(name)
                 && crate::exact::Domain::named(name).is_none()
             {
-                return Value::Type(primitive);
+                return Value::Type(primitive.into());
             }
             if let Some(domain) = crate::exact::Domain::named(name) {
                 return Value::Exact(Box::new(crate::exact::Atom::Domain(domain)));
@@ -26,7 +26,7 @@ impl Engine<'_> {
             && let Some(v) = env.locals.get(token.text())
         {
             return if let Value::Native(Native::Declaration(name)) = v {
-                Some(name.clone())
+                Some(name.to_string())
             } else {
                 None
             };
@@ -57,7 +57,10 @@ impl Engine<'_> {
                     Some(Kind::Destructure | Kind::Projection)
                 ))
         {
-            return Ok(Some(Value::ResourceRoot(env.instance, name.into())));
+            return Ok(Some(Value::ResourceRoot(
+                env.instance,
+                Box::new(name.into()),
+            )));
         }
         let mut frame = env;
         loop {
@@ -81,8 +84,10 @@ impl Engine<'_> {
             frame = outer;
         }
         Ok(match name {
-            "std" | "host" => Some(Value::Native(Native::Namespace(name.into()))),
-            "src" | "project" | "packages" => Some(Value::ResourceRoot(env.instance, name.into())),
+            "std" | "host" => Some(Value::Native(Native::Namespace(Box::new(name.into())))),
+            "src" | "project" | "packages" => {
+                Some(Value::ResourceRoot(env.instance, Box::new(name.into())))
+            }
             _ => None,
         })
     }
@@ -248,7 +253,7 @@ impl Engine<'_> {
                 .module(self.module_of(*instance))
                 .resources
                 .contains_key(&format!("{root}::{key}")),
-            Value::Single { name, .. } => **name == key,
+            Value::Single(one) => one.name == key,
             _ => {
                 return Err(self.error(
                     env,
@@ -295,7 +300,7 @@ impl Engine<'_> {
                 map.retain(|k, _| keys.contains(k));
                 return Ok(Value::Record(map));
             }
-            return Ok(Value::Projection(Rc::new(base), keys));
+            return Ok(Value::Projection(Rc::new(base), keys.into()));
         }
         if let Some(key) = kids.next() {
             let selector = self.eval(env, &key)?;

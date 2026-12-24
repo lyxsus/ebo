@@ -65,7 +65,7 @@ impl Engine<'_> {
             .and_then(|n| self.primitive(decl, &n))
             == Some(Type::Primitive("Type"))
         {
-            self.type_expr(env, expr).map(Value::Type)
+            self.type_expr(env, expr).map(|t| Value::Type(t.into()))
         } else {
             self.eval(env, expr)
         }
@@ -174,7 +174,7 @@ impl Engine<'_> {
 
     pub(super) fn as_type(&self, env: &Env, node: &Node, value: Value) -> Result<Type> {
         match value {
-            Value::Type(t) => Ok(t),
+            Value::Type(t) => Ok(*t),
             Value::Tuple(items) => {
                 let types = items
                     .into_iter()
@@ -203,10 +203,14 @@ impl Engine<'_> {
                     )
                 })
             }
-            Value::Native(ebo_modules::standard::Native::Declaration(ty)) if ty == "Float32" => {
+            Value::Native(ebo_modules::standard::Native::Declaration(ty))
+                if ty.as_str() == "Float32" =>
+            {
                 Ok(Type::Primitive("Float32"))
             }
-            Value::Native(ebo_modules::standard::Native::Declaration(ty)) if ty == "Float64" => {
+            Value::Native(ebo_modules::standard::Native::Declaration(ty))
+                if ty.as_str() == "Float64" =>
+            {
                 Ok(Type::Primitive("Float64"))
             }
             Value::Iri(i) => Type::named(i).map_err(|f| self.fault(env, node, f)),
@@ -297,11 +301,9 @@ impl Engine<'_> {
         if matches!(ty, Type::Primitive("Type"))
             && matches!(value, Value::Record(_) | Value::Tuple(_))
         {
-            *value = Value::Type(
-                self.as_type(env, target, value.clone())?
-                    .bounded()
-                    .map_err(|f| self.fault(env, target, f))?,
-            );
+            let ty = self.as_type(env, target, value.clone())?;
+            let ty = ty.bounded().map_err(|f| self.fault(env, target, f))?;
+            *value = Value::Type(ty.into());
         }
         if let Type::Tuple(types) = ty {
             let Value::Tuple(items) = value else {

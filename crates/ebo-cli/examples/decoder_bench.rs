@@ -4,7 +4,7 @@
 use ebo_binary::{Archive, Bytes};
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
-    program::{Engine, Value, weights::ModelCache},
+    program::{Engine, Named, Value, weights::ModelCache},
     tensor::{Float, Precision},
 };
 use serde_json::{Value as Json, json};
@@ -25,12 +25,13 @@ fn namespace(items: BTreeMap<String, Value>, origin: &str) -> Value {
     Value::Namespace(
         items
             .into_iter()
-            .map(|(name, v)| Value::Single {
+            .map(|(name, v)| Value::Single(Box::new(Named {
                 name,
                 origin: origin.into(),
                 value: Rc::new(v),
-            })
-            .collect(),
+            })))
+            .collect::<Vec<_>>()
+            .into(),
     )
 }
 fn weights(root: &Path, config: &Json) -> Result<(Value, ModelCache)> {

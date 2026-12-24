@@ -165,7 +165,7 @@ impl Program {
                     Target::Standard(Native::Declaration(n)) => crate::library::entry(&n)
                         .and_then(|d| d.signature.clone())
                         .unwrap_or_else(|| format!("standard declaration {n}")),
-                    Target::Standard(Native::Namespace(n)) => n,
+                    Target::Standard(Native::Namespace(n)) => *n,
                     _ => definitions
                         .iter()
                         .filter_map(|s| self.detail(*s))

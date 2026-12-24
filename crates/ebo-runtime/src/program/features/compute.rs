@@ -144,7 +144,7 @@ impl Engine<'_> {
         };
         let mut columns = vec![];
         let mut identities = BTreeMap::new();
-        for name in names {
+        for name in names.iter() {
             let key = self.feature_key(env, node, name)?;
             let function = self.member(env, node, features.clone(), name)?;
             let function = self.call_target(env, node, function)?;

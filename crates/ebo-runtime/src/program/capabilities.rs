@@ -16,7 +16,7 @@ impl Engine<'_> {
                 | Value::Record(_)
                 | Value::Projection(..)
                 | Value::Namespace(_)
-                | Value::Single { .. }
+                | Value::Single(_)
                 | Value::Native(Native::Namespace(_))
         ) {
             return Ok(target);

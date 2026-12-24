@@ -396,7 +396,7 @@ impl Locals {
 /// A sorted map. Versions share every part of the tree that did not change.
 #[derive(Clone)]
 pub struct Map {
-    tree: rpds::RedBlackTreeMap<Ground, (Value, Value)>,
+    tree: Rc<rpds::RedBlackTreeMap<Ground, (Value, Value)>>,
     /// No value in it reaches a block instance.
     plain: Cell<bool>,
 }
@@ -431,13 +431,13 @@ impl Map {
         let mut found = Vec::new();
         let plain = self.plain.get() && value.reach(&mut found).is_some() && found.is_empty();
         Self {
-            tree: self.tree.insert(key, (original.clone(), value.clone())),
+            tree: Rc::new(self.tree.insert(key, (original.clone(), value.clone()))),
             plain: Cell::new(plain),
         }
     }
     pub(super) fn without(&self, key: &Ground) -> Self {
         Self {
-            tree: self.tree.remove(key),
+            tree: Rc::new(self.tree.remove(key)),
             plain: self.plain.clone(),
         }
     }
@@ -496,7 +496,7 @@ impl Value {
             Self::Record(r) => all(r.values(), &r.0.plain, out)?,
             Self::Map(m) => all(m.values().map(|(_, v)| v), &m.plain, out)?,
             Self::Gradient(v) | Self::Jacobian(v) | Self::Projection(v, _) => v.reach(out)?,
-            Self::Single { value, .. } => value.reach(out)?,
+            Self::Single(one) => one.value.reach(out)?,
             Self::Calculation { subject, .. } => subject.reach(out)?,
             Self::Mapped(_, vs) | Self::Distribution(vs) => {
                 for v in vs.iter() {
@@ -504,7 +504,7 @@ impl Value {
                 }
             }
             Self::Namespace(vs) => {
-                for v in vs {
+                for v in vs.iter() {
                     v.reach(out)?;
                 }
             }

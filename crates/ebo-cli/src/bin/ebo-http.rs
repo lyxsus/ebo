@@ -37,7 +37,7 @@ fn evaluate(program: &Program, entry: &str, args: Vec<Value>) -> io::Result<Acti
         match (op.as_str(), record.remove("value")) {
             ("read", Some(state)) => return Ok(Action::Read(state)),
             ("write_close", Some(Value::Bytes(bytes))) if bytes.len() <= 8192 => {
-                return Ok(Action::WriteAndClose(bytes));
+                return Ok(Action::WriteAndClose((*bytes).clone()));
             }
             ("compute", Some(Value::String(input))) if input.len() <= 64 => {
                 return Ok(Action::Compute(
@@ -94,7 +94,7 @@ fn exchange(program: &Program, mut stream: TcpStream) -> io::Result<()> {
         action = evaluate(
             program,
             "step",
-            vec![state, Value::String(event.into()), Value::Bytes(bytes)],
+            vec![state, Value::String(event.into()), Value::Bytes(bytes.into())],
         )?;
         if event != "bytes" && matches!(action, Action::Read(_)) {
             return Err(io::Error::other("read after terminal event"));

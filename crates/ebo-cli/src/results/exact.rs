@@ -256,7 +256,7 @@ impl Render<'_> {
                 reductions,
             } => {
                 self.describe(text, "why", subject);
-                for r in reductions {
+                for r in reductions.iter() {
                     steps(text, r)
                 }
             }

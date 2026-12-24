@@ -7,8 +7,8 @@ pub const REVISION: &str = "ebo-std/1";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Native {
-    Namespace(String),
-    Declaration(String),
+    Namespace(Box<String>),
+    Declaration(Box<String>),
 }
 
 /// The one namespace that declares each name.
@@ -620,7 +620,7 @@ type Library = BTreeMap<String, Members>;
 fn declare(names: &[&str]) -> impl Iterator<Item = (String, Native)> {
     names
         .iter()
-        .map(|n| (n.to_string(), Native::Declaration(n.to_string())))
+        .map(|n| (n.to_string(), Native::Declaration(Box::new(n.to_string()))))
 }
 fn library() -> &'static Library {
     static INDEX: OnceLock<Library> = OnceLock::new();
@@ -646,12 +646,12 @@ fn library() -> &'static Library {
                 let mut opened = exports.clone();
                 opened.extend(declare(bundle));
                 index.insert(prelude.clone(), opened);
-                exports.insert("prelude".into(), Native::Namespace(prelude));
+                exports.insert("prelude".into(), Native::Namespace(prelude.into()));
             }
             index
                 .entry("std".into())
                 .or_default()
-                .insert(group.into(), Native::Namespace(ns.clone()));
+                .insert(group.into(), Native::Namespace(ns.clone().into()));
             index.insert(ns, exports);
         }
         index

@@ -163,7 +163,7 @@ pub(super) fn apply(name: &str, args: &[Value], opts: &Options) -> Result<Value>
         }
         ("lookup", [Value::LookupTable(t), key]) => t.lookup(key),
         ("verifyTable", [Value::LookupTable(t), source]) => t.verify(source).map(Value::Bool),
-        ("tableBytes", [Value::LookupTable(t)]) => Ok(Value::Bytes(t.bytes())),
+        ("tableBytes", [Value::LookupTable(t)]) => Ok(Value::Bytes(t.bytes().into())),
         ("discoverGather", [bank, actions]) => {
             crate::representation::lookup::compose(bank, actions)
         }

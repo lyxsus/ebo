@@ -430,7 +430,7 @@ impl Contract {
             "Int" => Value::Integer(v.as_i64().ok_or_else(bad)?),
             "String" => Value::String(v.as_str().ok_or_else(bad)?.into()),
             "Bool" => Value::Bool(v.as_bool().ok_or_else(bad)?),
-            "Bytes" => Value::Bytes(Bytes::from_base64(v.as_str().ok_or_else(bad)?)?),
+            "Bytes" => Value::Bytes(Bytes::from_base64(v.as_str().ok_or_else(bad)?)?.into()),
             "IRI" => Value::Iri(Arc::new(
                 oxrdf::NamedNode::new(v.as_str().ok_or_else(bad)?).map_err(|e| e.to_string())?,
             )),

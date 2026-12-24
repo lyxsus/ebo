@@ -2,7 +2,7 @@
 use ebo_binary::{Scalar, Tensor};
 use ebo_modules::Program;
 use ebo_runtime::{
-    program::{Engine, KvCache, Value, quantize_rows},
+    program::{Engine, KvCache, Named, Value, quantize_rows},
     tensor::{Float, Precision},
 };
 use serde_json::Value as Json;
@@ -44,13 +44,13 @@ fn namespace(
         .as_object()
         .ok_or_else(|| format!("Expected {key} in the teaching checkpoint"))?
     {
-        entries.push(Value::Single {
-            name: Box::new(name.clone()),
-            origin: Box::new(key.to_owned()),
+        entries.push(Value::Single(Box::new(Named {
+            name: name.clone(),
+            origin: key.to_owned(),
             value: Rc::new(read(v)?),
-        });
+        })));
     }
-    Ok(Value::Namespace(entries))
+    Ok(Value::Namespace(entries.into()))
 }
 
 pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, String> {
@@ -115,14 +115,14 @@ pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, Strin
     if int8 && let Value::Namespace(entries) = &mut weights {
         let mut scales = Vec::new();
         for entry in entries.iter_mut() {
-            let Value::Single {
+            let Value::Single(one) = entry else {
+                continue;
+            };
+            let Named {
                 name,
                 origin,
                 value,
-            } = entry
-            else {
-                continue;
-            };
+            } = &mut **one;
             let gpt = name.starts_with("h.")
                 && [
                     ".attn.c_attn.weight",
@@ -145,11 +145,11 @@ pub fn inputs(files: &Json, name: &str) -> Result<BTreeMap<String, Value>, Strin
             }
             let (q, s) = quantize_rows(tensor, gpt)?;
             *value = Rc::new(Value::Dense(Box::new(q)));
-            scales.push(Value::Single {
-                name: Box::new(key),
+            scales.push(Value::Single(Box::new(Named {
+                name: key,
                 origin: origin.clone(),
                 value: Rc::new(Value::Dense(Box::new(s))),
-            });
+            })));
         }
         entries.extend(scales);
     }

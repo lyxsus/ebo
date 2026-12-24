@@ -1,4 +1,4 @@
-use super::{Engine, Env, Value, calls::Args};
+use super::{Engine, Env, Named, Value, calls::Args};
 use crate::{
     exact::{self, Atom, Number},
     reason::Fault,
@@ -294,12 +294,15 @@ fn evaluate(name: &str, args: &[Value], opts: &BTreeMap<&str, Value>) -> Checked
             Ok(Value::Namespace(
                 [LinearOp::Norm, LinearOp::Add]
                     .into_iter()
-                    .map(|op| Value::Single {
-                        name: Box::new(op.name().to_owned()),
-                        value: Value::Linear(dtype, op).into(),
-                        origin: Box::new(format!("linearAlgebra({dtype:?})")),
+                    .map(|op| {
+                        Value::Single(Box::new(Named {
+                            name: op.name().to_owned(),
+                            value: Value::Linear(dtype, op).into(),
+                            origin: format!("linearAlgebra({dtype:?})"),
+                        }))
                     })
-                    .collect(),
+                    .collect::<Vec<_>>()
+                    .into(),
             ))
         }
         ("axis", [space, v]) => Ok(Value::Axis(
