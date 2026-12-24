@@ -112,8 +112,9 @@ codes of one, two or four bytes, whichever is smallest, and can still be read at
 any row.
 
 **Derived quads** are a second stack of layers (`derived-N`), and a quad is in
-at most one stack. With inference on, the manifest says what is derived by and
-the database is in format `ebo.database.4`.
+at most one stack. With inference on, the manifest says what is derived by. The
+format is `ebo.database.4`. A database in `ebo.database.3` is still read, and
+turns into format 4 when it is first opened for writing.
 
 **Commits.** An update becomes a small layer. Its record, with what it derived,
 goes to the log and is flushed to disk before the server confirms it. A query
@@ -124,8 +125,9 @@ files once it has 16 MB (`--log-limit`).
 **Files.** Term files (`terms-N`) and layers (`facts-N`) are safetensors files that
 never change and are read in place. `CURRENT` names the manifest that lists them
 with their checksums. After a crash, the server reads the manifest and replays
-the log, without deriving anything again. A record that was cut short was never
-confirmed and is dropped. Damage with commits after it stops the program.
+the log, without deriving anything again. Power loss can leave only the last record
+incomplete. It was never confirmed and is dropped. A damaged record with whole
+commits after it stops the program.
 
 ## Differences from other servers
 

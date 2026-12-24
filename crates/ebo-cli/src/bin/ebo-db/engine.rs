@@ -539,6 +539,15 @@ impl Engine {
             writer: Mutex::new(disk),
             dir,
         };
+        // A database of the earlier format gets a log of the current one
+        // before anything is added to it.
+        let earlier = engine
+            .writer
+            .lock()
+            .is_ok_and(|w| w.as_ref().is_some_and(|d| !d.current()));
+        if earlier {
+            engine.save(&engine.workers)?;
+        }
         // Other rules derive other quads.
         if let Some(config) = &engine.reasoning
             && config.rules != config.digest()?

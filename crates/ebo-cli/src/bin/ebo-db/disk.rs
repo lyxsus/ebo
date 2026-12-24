@@ -20,8 +20,8 @@ use std::{
 };
 
 const FORMAT: &str = "ebo.database.4";
-/// The format before there was inference. Its log records have no derived
-/// quads and no checksum of their length.
+/// The earlier format, which is still read. Its log records have no derived
+/// quads and no checksum of their length. Writing turns it into the current one.
 const PLAIN: &str = "ebo.database.3";
 const CURRENT: &str = "CURRENT";
 /// The length and a checksum come before each record of the log.
@@ -50,7 +50,7 @@ struct Manifest {
 impl Manifest {
     fn empty() -> Self {
         Self {
-            format: PLAIN.into(),
+            format: FORMAT.into(),
             next: 1,
             terms: vec![],
             layers: vec![],
@@ -58,11 +58,6 @@ impl Manifest {
             derived: vec![],
             reasoning: None,
         }
-    }
-    fn set_reasoning(&mut self, reasoning: Option<Config>) {
-        let format = if reasoning.is_some() { FORMAT } else { PLAIN };
-        self.format = format.into();
-        self.reasoning = reasoning;
     }
     /// Whether the logs check the length of a record.
     fn checked(&self) -> bool {
@@ -101,6 +96,17 @@ fn settle(dir: &Path) -> R<()> {
     #[cfg(not(unix))]
     let _ = dir;
     Ok(())
+}
+/// Make a directory and whatever it lacks above it, each to stay.
+fn create(dir: &Path) -> R<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let parent = dir.parent().filter(|p| !p.as_os_str().is_empty());
+    let parent = parent.unwrap_or(Path::new("."));
+    create(parent)?;
+    fs::create_dir_all(dir)?;
+    settle(parent)
 }
 fn log_path(dir: &Path, number: u64) -> PathBuf {
     dir.join(format!("log-{number}"))
@@ -196,25 +202,27 @@ fn decode(body: &[u8], checked: bool) -> Option<Delta> {
         derived_removed,
     })
 }
-/// The commits in a log and the length of the part that is whole. A record
-/// that a crash cut short was never confirmed, so it does not count. Damage
-/// with more after it is not a cut: the later commits were confirmed.
+/// The commits in a log and the length of the part that is whole. A commit is
+/// appended only once the one before it is on disk, so power loss can leave
+/// only the last record incomplete, in any way, and it was never confirmed. A
+/// bad record with a whole one after it is damage, and the later commits were
+/// confirmed.
 fn read_log(path: &Path, checked: bool) -> R<(Vec<Delta>, u64)> {
     let bytes = fs::read(path)?;
     let mut found = vec![];
     let mut at = 0;
     while let Some(head) = bytes[at..].first_chunk::<HEAD>() {
-        let blank = |from: usize| bytes[from..].iter().all(|b| *b == 0);
         let damaged = || -> R<(Vec<Delta>, u64)> {
             let name = path.display();
             Err(format!("{name} is damaged at byte {at}, with commits after it").into())
         };
         let size = if checked {
             if length_check(head) != head[4..8] {
-                if blank(at) {
-                    break;
+                // Where this record ends is unknown, so look everywhere.
+                if (at + 1..bytes.len()).any(|i| whole(&bytes[i..])) {
+                    return damaged();
                 }
-                return damaged();
+                break;
             }
             head.first_chunk().map(|n| u32::from_le_bytes(*n) as usize)
         } else {
@@ -226,15 +234,26 @@ fn read_log(path: &Path, checked: bool) -> R<(Vec<Delta>, u64)> {
             break;
         };
         if check(record) != record[8..HEAD] {
-            if blank(end) {
+            if bytes[end..].iter().all(|b| *b == 0) {
                 break;
             }
             return damaged();
         }
         found.push(decode(&record[HEAD..], checked).ok_or("the log is damaged")?);
-        at += record.len();
+        at = end;
     }
     Ok((found, at as u64))
+}
+/// Whether a whole checked record starts here.
+fn whole(bytes: &[u8]) -> bool {
+    let Some(head) = bytes.first_chunk::<HEAD>() else {
+        return false;
+    };
+    length_check(head) == head[4..8]
+        && head
+            .first_chunk()
+            .and_then(|n| bytes.get(..HEAD + u32::from_le_bytes(*n) as usize))
+            .is_some_and(|record| check(record) == record[8..HEAD])
 }
 
 /// What the files of a database hold.
@@ -339,7 +358,7 @@ impl Disk {
     /// Take over a database, or start one. Without `keep` it starts empty, and
     /// the old files go once the first new ones are saved.
     pub fn claim(dir: &Path, keep: bool) -> R<(Self, Opened)> {
-        fs::create_dir_all(dir)?;
+        create(dir)?;
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -363,7 +382,7 @@ impl Disk {
                 // it derives by stays.
                 let mut manifest = Manifest::empty();
                 if let Ok(Some(old)) = Manifest::read(dir) {
-                    manifest.set_reasoning(old.reasoning);
+                    manifest.reasoning = old.reasoning;
                 }
                 for entry in fs::read_dir(dir)? {
                     let name = entry?.file_name().to_string_lossy().into_owned();
@@ -408,6 +427,11 @@ impl Disk {
         Ok((disk, opened))
     }
     /// How much the current log holds.
+    /// Whether the log is in the current format. If not, `adopt` must run
+    /// before anything is appended.
+    pub fn current(&self) -> bool {
+        self.manifest.checked()
+    }
     pub fn log_size(&self) -> u64 {
         self.size
     }
@@ -461,7 +485,7 @@ impl Disk {
     /// Change what the database derives by. It lasts once `adopt` has run,
     /// and nothing may be appended before that.
     pub fn set_reasoning(&mut self, reasoning: Option<Config>) {
-        self.manifest.set_reasoning(reasoning);
+        self.manifest.reasoning = reasoning;
     }
     /// Switch to the files of this store. The logs before `log` are no longer
     /// needed.
@@ -490,6 +514,8 @@ impl Disk {
             layers,
             derived,
             log,
+            // Logs from here on check the length of a record.
+            format: FORMAT.into(),
             ..self.manifest.clone()
         };
         self.manifest.next += 1;
@@ -503,6 +529,8 @@ impl Disk {
         let mut current = tempfile::NamedTempFile::new_in(&self.dir)?;
         writeln!(current, "{name}")?;
         current.as_file().sync_all()?;
+        // The manifest is there before anything names it.
+        settle(&self.dir)?;
         current.persist(self.dir.join(CURRENT))?;
         settle(&self.dir)?;
         self.sweep();
@@ -645,6 +673,31 @@ mod tests {
         bad[records[0].len() + 2] ^= 1;
         fs::write(&path, &bad).unwrap();
         assert!(read_log(&path, true).is_err());
+        // Power loss can write any pieces of the last record and not others,
+        // its header included.
+        let bytes = records.concat();
+        let last = bytes.len() - records[2].len();
+        for piece in [1, 7, 16, 40] {
+            let starts: Vec<usize> = (last..bytes.len()).step_by(piece).collect();
+            for (i, start) in starts.iter().enumerate() {
+                for fill in [0, 0xa5] {
+                    let lost = *start..bytes.len().min(start + piece);
+                    let mut torn = bytes.clone();
+                    torn[lost.clone()].fill(fill);
+                    // All but one piece lost, too.
+                    let mut only = bytes.clone();
+                    only[last..].fill(fill);
+                    only[lost.clone()].copy_from_slice(&bytes[lost]);
+                    for bytes in [torn, only] {
+                        let whole = bytes == records.concat();
+                        fs::write(&path, &bytes).unwrap();
+                        let (found, _) = read_log(&path, true)
+                            .unwrap_or_else(|e| panic!("piece {i} of {piece}: {e}"));
+                        assert_eq!(found.len(), if whole { 3 } else { 2 });
+                    }
+                }
+            }
+        }
 
         let all = Delta::joined(deltas.into()).unwrap();
         assert_eq!(all.terms.len(), 3);
