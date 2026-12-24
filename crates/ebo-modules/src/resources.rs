@@ -1,7 +1,7 @@
 //! Static dependency discovery. Neither a computed selector nor an RDF name
 //! authorizes an I/O operation. The host resolves one literal request at a time.
 use crate::{import_path, string};
-use ebo_syntax::{Kind, Node, TextRange, labels};
+use ebo_syntax::{Kind, Node, NodeOrToken, TextRange, labels};
 
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -136,6 +136,18 @@ pub fn requests(root: &Node) -> std::result::Result<Vec<Request>, TextRange> {
     }
     Ok(out)
 }
+/// The deepest node that covers exactly this range.
+fn innermost(root: &Node, range: TextRange) -> Option<Node> {
+    if !root.text_range().contains_range(range) {
+        return None;
+    }
+    let found = match root.covering_element(range) {
+        NodeOrToken::Node(n) => n,
+        NodeOrToken::Token(t) => t.parent()?,
+    };
+    (found.text_range() == range).then_some(found)
+}
+
 // Demand the source alone if every syntactically observed use asks exclusively
 // for its graph or syntax. Unknown consumers require the full namespace. A
 // second full edge can upgrade this request before resolution is finalized.
@@ -146,61 +158,66 @@ impl crate::Program {
         requests: &[Request],
         linked: bool,
     ) -> std::collections::HashSet<String> {
-        use std::collections::{HashMap, HashSet};
+        use std::{
+            cell::LazyCell,
+            collections::{HashMap, HashSet},
+        };
         if requests.is_empty() {
             return HashSet::new();
         }
         let module = self.module(owner);
         let root = &module.root;
-        let mut sites = HashMap::new();
-        // Linker bindings do not exist yet in the provisional pass. Index the
-        // explicit declarations by lexical scope so two blocks using the
-        // same local spelling do not promote each other's data-only imports.
-        let mut locals = HashMap::<TextRange, HashMap<String, TextRange>>::new();
-        for n in root.descendants() {
-            sites.insert(n.text_range(), n.clone());
-            if matches!(
-                n.kind(),
-                Kind::Definition | Kind::Namespace | Kind::Destructure | Kind::Import
-            ) && let Some(parent) = n
-                .parent()
-                .filter(|p| matches!(p.kind(), Kind::Root | Kind::Block))
-            {
-                let names = locals.entry(parent.text_range()).or_default();
-                for label in labels(&n) {
-                    names.insert(label.text().to_owned(), n.text_range());
-                }
-            }
-        }
-        let declaration = |node: &Node, name: &str| {
-            for n in node.ancestors().skip(1) {
-                match n.kind() {
-                    Kind::Root | Kind::Block => {
-                        if let Some(&range) = locals.get(&n.text_range()).and_then(|m| m.get(name))
-                        {
-                            return Some(range);
-                        }
+        // Most imports are settled by where they stand, without these walks.
+        let known = LazyCell::new(|| {
+            // Linker bindings do not exist yet in the provisional pass. Index the
+            // explicit declarations by lexical scope so two blocks using the
+            // same local spelling do not promote each other's data-only imports.
+            let mut locals = HashMap::<TextRange, HashMap<String, TextRange>>::new();
+            for n in root.descendants() {
+                if matches!(
+                    n.kind(),
+                    Kind::Definition | Kind::Namespace | Kind::Destructure | Kind::Import
+                ) && let Some(parent) = n
+                    .parent()
+                    .filter(|p| matches!(p.kind(), Kind::Root | Kind::Block))
+                {
+                    let names = locals.entry(parent.text_range()).or_default();
+                    for label in labels(&n) {
+                        names.insert(label.text().to_owned(), n.text_range());
                     }
-                    _ if super::scope::parameter_of(&n, name).is_some() => return None,
-                    _ => {}
                 }
             }
-            None
-        };
-        let mut uses = HashMap::<TextRange, Vec<Node>>::new();
-        let mut public = HashSet::new();
-        for n in root.descendants() {
-            if n.kind() == Kind::Expose {
-                public.extend(labels(&n).filter_map(|t| declaration(&n, t.text())));
-            }
-            if matches!(n.kind(), Kind::Reference | Kind::Lookup) && !is_structural(&n) {
-                let token = n.first_token().unwrap();
-                let base = token.text().split("::").next().unwrap();
-                if let Some(def) = declaration(&n, base) {
-                    uses.entry(def).or_default().push(n);
+            let declaration = |node: &Node, name: &str| {
+                for n in node.ancestors().skip(1) {
+                    match n.kind() {
+                        Kind::Root | Kind::Block => {
+                            if let Some(&range) = locals.get(&n.text_range()).and_then(|m| m.get(name))
+                            {
+                                return Some(range);
+                            }
+                        }
+                        _ if super::scope::parameter_of(&n, name).is_some() => return None,
+                        _ => {}
+                    }
+                }
+                None
+            };
+            let mut uses = HashMap::<TextRange, Vec<Node>>::new();
+            let mut public = HashSet::new();
+            for n in root.descendants() {
+                if n.kind() == Kind::Expose {
+                    public.extend(labels(&n).filter_map(|t| declaration(&n, t.text())));
+                }
+                if matches!(n.kind(), Kind::Reference | Kind::Lookup) && !is_structural(&n) {
+                    let token = n.first_token().unwrap();
+                    let base = token.text().split("::").next().unwrap();
+                    if let Some(def) = declaration(&n, base) {
+                        uses.entry(def).or_default().push(n);
+                    }
                 }
             }
-        }
+            (uses, public)
+        });
         let consumes = |site: &Node| {
             let mut site = site.clone();
             while let Some(p) = site.parent()
@@ -249,7 +266,7 @@ impl crate::Program {
             }
         };
         let is_facet = |req: &Request| {
-            let Some(node) = sites.get(&req.range) else {
+            let Some(node) = innermost(root, req.range) else {
                 return false;
             };
             if node.kind() == Kind::Reference
@@ -263,7 +280,7 @@ impl crate::Program {
             }
             // Follow private aliases in the defining file. Reaching even
             // one public, opaque or qualified use requires a full namespace.
-            let mut pending = vec![node];
+            let mut pending = vec![&node];
             let mut visited = HashSet::new();
             while let Some(site) = pending.pop() {
                 if consumes(site) {
@@ -283,6 +300,7 @@ impl crate::Program {
                     return false;
                 }
                 let label = def.first_token().unwrap();
+                let (uses, public) = &*known;
                 if public.contains(&def.text_range()) || !visited.insert(def.text_range()) {
                     return false;
                 }

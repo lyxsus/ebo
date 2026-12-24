@@ -15,7 +15,7 @@ is retained verbatim as the reference. The example pin below was computed
 from this complete fixture. Changing even whitespace changes the package ID.
 
 ```sh
-cargo build --locked -p ebo-cli -p ebo-skill
+cargo build --locked -p ebo-cli --bins
 d=crates/ebo-cli/tests/fixtures/e183
 out=$(mktemp -d target/ebo-skills.XXXXXX)
 p="$out/skill.ebob"

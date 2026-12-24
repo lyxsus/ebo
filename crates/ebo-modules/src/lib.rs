@@ -16,7 +16,7 @@ pub use resources::{Request, is_structural, requests};
 pub use scope::{Site, Usage};
 
 use ebo_core::{Iri, Vocabularies};
-use ebo_syntax::{Diagnostic, Kind, Node, Parse, TextRange, Token};
+use ebo_syntax::{Diagnostic, Kind, Node, Parse, TextRange, Token, WalkEvent};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -270,13 +270,23 @@ impl Module {
         self.profile == Profile::Explicit
     }
     pub fn nodes(&self) -> impl Iterator<Item = Node> + '_ {
-        self.root.descendants().filter(|n| {
-            !self.facet_only
-                && n != &self.root
-                && n.ancestors()
-                    .skip(1)
-                    .find(|a| matches!(a.kind(), Kind::Root | Kind::Block))
-                    .is_some_and(|a| a == self.root)
+        let mut walk = self.root.preorder();
+        let done = self.facet_only;
+        std::iter::from_fn(move || {
+            while !done {
+                let WalkEvent::Enter(n) = walk.next()? else {
+                    continue;
+                };
+                if n == self.root {
+                    continue;
+                }
+                // The inside of a block belongs to a module of its own.
+                if matches!(n.kind(), Kind::Root | Kind::Block) {
+                    walk.skip_subtree();
+                }
+                return Some(n);
+            }
+            None
         })
     }
     pub fn is_resource(&self) -> bool {

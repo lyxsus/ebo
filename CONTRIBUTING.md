@@ -85,7 +85,6 @@ optional. Run these commands from the Ebo checkout.
 ```sh
 cargo build --locked
 cargo build --locked --release
-cargo build --locked -p ebo-code
 uv run --locked python -m conformance.compare_compiler target/debug/ebo target/debug/ebo-verify
 uv run --locked --group conformance python -m conformance.request
 uv run --locked --group conformance python -m conformance.compare_datasets target/debug/ebo

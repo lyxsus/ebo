@@ -4,7 +4,7 @@
 //! test that parses must link that crate, with `use ebo_runtime as _;` if it
 //! uses nothing else from it.
 pub mod image;
-pub use rowan::{TextRange, TextSize};
+pub use rowan::{NodeOrToken, TextRange, TextSize, WalkEvent};
 
 unsafe extern "Rust" {
     safe fn ebo_parse_source(source: &str, entry: Entry) -> Parse;

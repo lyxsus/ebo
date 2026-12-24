@@ -19,7 +19,7 @@ use ebo_syntax::{Kind, Node};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     cmp::Ordering,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::{Rc, Weak},
 };
 
@@ -262,6 +262,8 @@ pub(super) struct Pool {
     snippets: RefCell<HashMap<(ModuleId, Node), Vec<Snippet>>>,
     /// Equal constants share their characters, so comparing them is quick.
     texts: RefCell<HashMap<String, Text>>,
+    /// Functions that no caller gains from copying in.
+    apart: RefCell<HashSet<BindingId>>,
 }
 
 /// An expression as the body of a function of the names that it can read.
@@ -1218,6 +1220,7 @@ impl<'p> Lowering<'p> {
         let source = b.body()?;
         if self.inlined.len() == DEPTH
             || self.inlined.contains(&id)
+            || self.pool.apart.borrow().contains(&id)
             || annotated(self.program, id)
             || self.program.module(b.owner).parent.is_some()
         {
@@ -1227,6 +1230,7 @@ impl<'p> Lowering<'p> {
         for n in source.descendants() {
             nodes += 1;
             if nodes > NODES || matches!(n.kind(), Kind::Lambda | Kind::Block | Kind::Generator) {
+                self.pool.apart.borrow_mut().insert(id);
                 return None;
             }
         }
@@ -1270,6 +1274,9 @@ impl<'p> Lowering<'p> {
         let useful = self.shaped;
         self.shaped |= shaped;
         self.scopes = scopes;
+        if code.is_some() && !useful {
+            self.pool.apart.borrow_mut().insert(id);
+        }
         Some((places, code.filter(|_| useful)?))
     }
 

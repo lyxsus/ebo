@@ -52,7 +52,7 @@ stay unchanged. The plan is a separate file that can be inspected or
 discarded.
 
 ```sh
-cargo build --locked -p ebo-cli -p ebo-skill
+cargo build --locked -p ebo-cli --bins
 d=crates/ebo-cli/tests/fixtures/e183
 out=$(mktemp -d target/ebo-discovery.XXXXXX)
 p="$out/skill.ebob"

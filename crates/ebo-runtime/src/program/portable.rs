@@ -40,22 +40,63 @@ fn digest(bytes: &[u8], algorithm: &str) -> Result<String> {
 /// takes far longer than a match. A copy of a `Regex` starts without its
 /// working memory, so callers share one.
 pub(super) fn regex(pattern: &str) -> Result<Arc<regex::Regex>> {
+    kept(pattern, false)
+}
+/// The pattern for one text. Classes such as `\p{Alphabetic}` are thousands of
+/// states, almost all of them for characters that an ASCII text cannot hold.
+fn regex_for(pattern: &str, text: &str) -> Result<Arc<regex::Regex>> {
+    kept(pattern, text.is_ascii())
+}
+fn kept(pattern: &str, ascii: bool) -> Result<Arc<regex::Regex>> {
     const KEPT: usize = 64;
+    type Seen = std::collections::HashMap<String, Arc<regex::Regex>>;
     thread_local! {
-        static SEEN: std::cell::RefCell<std::collections::HashMap<String, Arc<regex::Regex>>> =
-            std::cell::RefCell::default();
+        static SEEN: std::cell::RefCell<[Seen; 2]> = std::cell::RefCell::default();
     }
-    if let Some(known) = SEEN.with_borrow(|seen| seen.get(pattern).cloned()) {
+    let kind = usize::from(ascii);
+    if let Some(known) = SEEN.with_borrow(|seen| seen[kind].get(pattern).cloned()) {
         return Ok(known);
     }
-    let made = Arc::new(regex::Regex::new(pattern).map_err(|e| e.to_string())?);
+    let narrow = ascii
+        .then(|| regex_syntax::parse(pattern).ok())
+        .flatten()
+        .and_then(|hir| regex::Regex::new(&narrowed(hir).to_string()).ok());
+    let made = Arc::new(match narrow {
+        Some(made) => made,
+        None => regex::Regex::new(pattern).map_err(|e| e.to_string())?,
+    });
     SEEN.with_borrow_mut(|seen| {
+        let seen = &mut seen[kind];
         if seen.len() >= KEPT {
             seen.clear();
         }
         seen.insert(pattern.to_owned(), made.clone());
     });
     Ok(made)
+}
+/// The same pattern with only the ASCII part of every class.
+fn narrowed(pattern: regex_syntax::hir::Hir) -> regex_syntax::hir::Hir {
+    use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, Hir, HirKind};
+    match pattern.into_kind() {
+        HirKind::Empty => Hir::empty(),
+        HirKind::Literal(l) => Hir::literal(l.0),
+        HirKind::Look(l) => Hir::look(l),
+        HirKind::Class(Class::Unicode(mut class)) => {
+            class.intersect(&ClassUnicode::new([ClassUnicodeRange::new('\0', '\x7f')]));
+            Hir::class(Class::Unicode(class))
+        }
+        HirKind::Class(class) => Hir::class(class),
+        HirKind::Repetition(mut r) => {
+            r.sub = Box::new(narrowed(*r.sub));
+            Hir::repetition(r)
+        }
+        HirKind::Capture(mut c) => {
+            c.sub = Box::new(narrowed(*c.sub));
+            Hir::capture(c)
+        }
+        HirKind::Concat(parts) => Hir::concat(parts.into_iter().map(narrowed).collect()),
+        HirKind::Alternation(parts) => Hir::alternation(parts.into_iter().map(narrowed).collect()),
+    }
 }
 fn floor(v: &Value) -> Result<Value> {
     if let Value::Float(x) = v {
@@ -68,7 +109,7 @@ fn floor(v: &Value) -> Result<Value> {
 }
 /// Every match in order. Positions count Unicode characters, like `codepoints`.
 fn find(text: &str, pattern: &str) -> Result<Value> {
-    let regex = regex(pattern)?;
+    let regex = regex_for(pattern, text)?;
     let (mut byte, mut position) = (0, 0);
     let mut advance = |to: usize| {
         position += text[byte..to].chars().count();
@@ -235,10 +276,10 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             .into()),
         ("sha256", [Value::Bytes(b)]) => S(b.sha256().into()),
         ("digest", [Value::Bytes(b), S(name)]) => S(digest(b.as_slice(), name)?.into()),
-        ("matchesRegex", [S(x), S(p)]) => Value::Bool(regex(p)?.is_match(x)),
+        ("matchesRegex", [S(x), S(p)]) => Value::Bool(regex_for(p, x)?.is_match(x)),
         ("floor", [x]) => floor(x)?,
         ("replaceRegex", [S(x), S(p), S(with)]) => {
-            let regex = regex(p)?;
+            let regex = regex_for(p, x)?;
             if (regex.find_iter(x).count()).saturating_mul(with.len()) > 16 << 20 {
                 return Err("replacement exceeds 16 MiB".into());
             }
