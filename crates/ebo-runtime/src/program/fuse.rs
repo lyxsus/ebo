@@ -18,6 +18,33 @@ enum Term {
 /// Deepest nesting at which arithmetic is still fused.
 const DEPTH: usize = 72;
 
+/// The innermost operands of the outermost nested arithmetic. Nothing for
+/// other code, and for arithmetic nested too deeply to fuse.
+pub(super) fn operands(node: &Node) -> Option<Vec<Node>> {
+    fn walk(node: &Node, depth: usize, out: &mut Vec<Node>) -> Option<()> {
+        let node = inner(node.clone());
+        if operator(&node).is_none() {
+            out.push(node);
+            return Some(());
+        }
+        let deeper = depth.checked_sub(1)?;
+        node.children().try_for_each(|n| walk(&n, deeper, out))
+    }
+    let mut above = node.parent();
+    while above.as_ref().is_some_and(|n| n.kind() == Kind::Group) {
+        above = above?.parent();
+    }
+    if above.is_some_and(|n| operator(&n).is_some())
+        || operator(node).is_none()
+        || !node.children().any(|n| operator(&inner(n)).is_some())
+    {
+        return None;
+    }
+    let mut out = vec![];
+    walk(node, 32, &mut out)?;
+    Some(out)
+}
+
 impl Engine<'_> {
     /// Evaluate nested arithmetic. None leaves a node that has no nested
     /// arithmetic, or a mode that observes every step, to the caller.
@@ -47,6 +74,36 @@ impl Engine<'_> {
         let args = self.operands(env, &node);
         self.depth -= 1;
         self.join(env, op, node, args?)
+    }
+
+    /// Evaluate nested arithmetic whose innermost operands are known.
+    pub(super) fn fuse_ready(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        values: Vec<Value>,
+    ) -> Result<Value> {
+        let term = self.ready(env, node, &mut values.into_iter())?;
+        self.settle(env, term)
+    }
+
+    fn ready(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        values: &mut std::vec::IntoIter<Value>,
+    ) -> Result<Term> {
+        let node = inner(node.clone());
+        let Some(op) = operator(&node) else {
+            return Ok(Term::Value(
+                values.next().expect("a value for each operand"),
+            ));
+        };
+        let args = node
+            .children()
+            .map(|n| self.ready(env, &n, values))
+            .collect::<Result<_>>()?;
+        self.join(env, op, node, args)
     }
 
     /// Operands run from left to right. A pending step settles before an
@@ -132,7 +189,7 @@ fn inner(mut node: Node) -> Node {
     }
     node
 }
-fn operator(node: &Node) -> Option<Op> {
+pub(super) fn operator(node: &Node) -> Option<Op> {
     match node.kind() {
         Kind::Unary => (node.first_token()?.kind() == Kind::Minus).then_some(Op::Neg),
         Kind::Binary => arithmetic(super::expr::infix(node).kind()),

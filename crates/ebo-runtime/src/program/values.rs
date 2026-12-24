@@ -366,6 +366,9 @@ impl Locals {
             Err(i) => self.0.insert(i, (name.into(), value)),
         }
     }
+    pub fn names(&self) -> impl Iterator<Item = &Rc<str>> {
+        self.0.iter().map(|(n, _)| n)
+    }
     pub fn values(&self) -> impl Iterator<Item = &Value> {
         self.0.iter().map(|(_, v)| v)
     }

@@ -831,6 +831,15 @@ impl<'p> Engine<'p> {
     }
 
     fn eval(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        self.work(env, node, true)
+    }
+
+    /// Evaluate a node that has no compact form of its own.
+    fn direct(&mut self, env: &Env, node: &Node) -> Result<Value> {
+        self.work(env, node, false)
+    }
+
+    fn work(&mut self, env: &Env, node: &Node, compact: bool) -> Result<Value> {
         if self.depth == 0 {
             self.mapping_remaining = neural::LIMIT;
         }
@@ -847,6 +856,8 @@ impl<'p> Engine<'p> {
         let result = more.run(|| {
             if self.vm.is_some() && self.tape.is_none() && !self.differentiating {
                 self.bytecode(env, node)
+            } else if compact && let Some(answer) = self.compact(env, node) {
+                answer
             } else {
                 self.expression(env, node)
             }

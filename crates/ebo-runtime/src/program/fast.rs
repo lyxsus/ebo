@@ -12,7 +12,7 @@ use crate::{exact::Op, types::Type};
 use ebo_modules::{
     BindingId, KindOfBinding, ModuleId, Problem, Program, Target, standard::Native as Standard,
 };
-use ebo_syntax::{Kind, Node};
+use ebo_syntax::{Kind, Node, TextRange};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     cmp::Ordering,
@@ -63,6 +63,9 @@ enum Code {
     Equal(bool, Box<[Code; 2]>, At),
     Order(fn(Ordering) -> bool, Box<[Code; 2]>, At),
     Arithmetic(fn(i64, i64) -> Option<i64>, Box<[Code; 2]>, At),
+    /// Nested arithmetic, with those of its innermost operands that are names.
+    /// Tensors go through all of its steps at once.
+    Nested(Box<Code>, Vec<Code>, At),
     Within(Box<[Code; 2]>, At),
     /// Loop variables and guards from left to right, then the element.
     Collect(Vec<Clause>, Box<Code>),
@@ -206,8 +209,17 @@ pub(super) struct Pool {
     known: RefCell<HashMap<BindingId, usize>>,
     globals: RefCell<Vec<Rc<Global>>>,
     global: RefCell<HashMap<BindingId, usize>>,
+    /// Expressions that the evaluator reached, by their local names.
+    snippets: RefCell<HashMap<(ModuleId, TextRange), Vec<Snippet>>>,
     /// Equal constants share their characters, so comparing them is quick.
     texts: RefCell<HashMap<String, Text>>,
+}
+
+/// An expression as the body of a function of the names that it can read.
+struct Snippet {
+    names: Vec<Rc<str>>,
+    /// Nothing if the evaluator has to take it.
+    body: Option<Rc<Body>>,
 }
 
 /// Failed runs after which a function stays with the evaluator.
@@ -379,6 +391,29 @@ fn declared(program: &Program, id: BindingId) -> Option<Declared> {
     Some(found)
 }
 
+/// Lower an expression of a module that reads some local names.
+fn snippet(
+    program: &Program,
+    pool: &Pool,
+    owner: ModuleId,
+    node: &Node,
+    names: &[Rc<str>],
+) -> Option<Rc<Body>> {
+    let names: Vec<_> = names.iter().map(|n| n.to_string()).collect();
+    let parameters = names.len();
+    let (code, places) = Lowering::new(program, pool, owner).function(names, node)?;
+    // The evaluator would hand such code straight back.
+    if matches!(code, Code::Outside(..) | Code::Name(..)) {
+        return None;
+    }
+    Some(Rc::new(Body {
+        parameters,
+        places: Cell::new(places),
+        code: OnceCell::from(Some(code)),
+        ..Body::default()
+    }))
+}
+
 /// Lower a definition of a module, which sees nothing but its module.
 fn lower(program: &Program, pool: &Pool, body: &Body) -> Option<Code> {
     let id = body.id?;
@@ -386,20 +421,7 @@ fn lower(program: &Program, pool: &Pool, body: &Body) -> Option<Code> {
     if !pool.hosted && annotated(program, id) {
         return None;
     }
-    let mut lowering = Lowering {
-        program,
-        pool,
-        scopes: vec![Scope {
-            names: HashMap::new(),
-            module: Some(b.owner),
-            definitions: HashMap::new(),
-            frame: 0,
-        }],
-        frames: vec![],
-        local: HashMap::new(),
-        values: HashMap::new(),
-        open: vec![],
-    };
+    let mut lowering = Lowering::new(program, pool, b.owner);
     let names = match b.kind {
         KindOfBinding::Function => parameters(program, id)?,
         KindOfBinding::Value => vec![],
@@ -410,7 +432,24 @@ fn lower(program: &Program, pool: &Pool, body: &Body) -> Option<Code> {
     Some(code)
 }
 
-impl Lowering<'_> {
+impl<'p> Lowering<'p> {
+    fn new(program: &'p Program, pool: &'p Pool, owner: ModuleId) -> Self {
+        Self {
+            program,
+            pool,
+            scopes: vec![Scope {
+                names: HashMap::new(),
+                module: Some(owner),
+                definitions: HashMap::new(),
+                frame: 0,
+            }],
+            frames: vec![],
+            local: HashMap::new(),
+            values: HashMap::new(),
+            open: vec![],
+        }
+    }
+
     fn at(&self, node: &Node) -> At {
         let owner = self.scopes[0].module.expect("a module");
         Rc::new((owner, node.clone()))
@@ -621,7 +660,24 @@ impl Lowering<'_> {
                     _ => return None,
                 }
             }
-            Kind::Binary => self.binary(node)?,
+            Kind::Binary => {
+                let code = self.binary(node)?;
+                match super::fuse::operands(node) {
+                    Some(leaves) if self.pool.hosted => {
+                        let names = leaves
+                            .into_iter()
+                            .filter(|n| matches!(n.kind(), Kind::Reference | Kind::Select));
+                        let mut names = self.all(names)?;
+                        names.retain(readable);
+                        if names.is_empty() {
+                            code
+                        } else {
+                            Code::Nested(Box::new(code), names, self.at(node))
+                        }
+                    }
+                    _ => code,
+                }
+            }
             Kind::Block => self.block(node)?,
             Kind::Call => self.call(node)?,
             _ => return None,
@@ -630,6 +686,15 @@ impl Lowering<'_> {
 
     fn binary(&mut self, node: &Node) -> Option<Code> {
         let op = super::expr::infix(node);
+        // Types combine without becoming values.
+        if matches!(op.kind(), Kind::Amp | Kind::Pipe)
+            && node.children().any(|part| {
+                let native = self.native(&part);
+                native.is_some_and(|name| Type::primitive(&name).is_some())
+            })
+        {
+            return None;
+        }
         let pair = self.pair(node)?;
         let at = self.at(node);
         Some(match (op.kind(), op.text()) {
@@ -1048,6 +1113,15 @@ const PORTABLE: &[&str] = &[
     "upper",
     "words",
 ];
+
+/// Code that finds a value without computing it.
+fn readable(code: &Code) -> bool {
+    match code {
+        Code::Read(..) | Code::Global(_) => true,
+        Code::Member(base, ..) => readable(base),
+        _ => false,
+    }
+}
 
 fn loop_variable(clause: Node) -> Option<String> {
     let names = clause
@@ -1745,7 +1819,7 @@ impl Run<'_, '_> {
                 if let Some(v) = known.get() {
                     return Some(v.clone());
                 }
-                let v = self.ask(at.0, |host, env| host.eval(env, &at.1))?;
+                let v = self.ask(at.0, |host, env| host.direct(env, &at.1))?;
                 if matches!(v, Value::Iri(_)) {
                     let _ = known.set(v.clone());
                 }
@@ -1762,7 +1836,7 @@ impl Run<'_, '_> {
                 }
                 self.ask(at.0, |host, env| {
                     env.locals = locals;
-                    host.eval(env, &at.1)
+                    host.direct(env, &at.1)
                 })?
             }
             Code::Iterate(callee, parts, at) => {
@@ -1997,6 +2071,18 @@ impl Run<'_, '_> {
                 let (a, b) = (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?);
                 self.combine(a, b, at)?
             }
+            Code::Nested(code, names, at) => {
+                let mut tensor = false;
+                for name in names {
+                    tensor |= self.peek(name, frame, |v| matches!(v, Value::Dense(_)))?;
+                }
+                if !tensor || self.host.as_ref().is_none_or(|h| !h.fusion) {
+                    return self.value(code, frame);
+                }
+                let mut values = vec![];
+                self.innermost(code, frame, &mut values)?;
+                self.ask(at.0, |host, env| host.fuse_ready(env, &at.1, values))?
+            }
             Code::Within(parts, at) => {
                 let item = self.value(&parts[0], frame)?;
                 let found = self.peek(&parts[1], frame, |list| {
@@ -2045,6 +2131,22 @@ impl Run<'_, '_> {
                 Value::List(out.into())
             }
         })
+    }
+
+    /// The operands of nested arithmetic, from left to right.
+    fn innermost(&mut self, code: &Code, frame: &Rc<Frame>, out: &mut Vec<Value>) -> Option<()> {
+        let parts = match code {
+            Code::Arithmetic(_, parts, _) => &parts[..],
+            Code::Combine(parts, at) if super::fuse::operator(&at.1).is_some() => &parts[..],
+            Code::Negative(part, _) => std::slice::from_ref(&**part),
+            leaf => {
+                out.push(self.value(leaf, frame)?);
+                return Some(());
+            }
+        };
+        parts
+            .iter()
+            .try_for_each(|part| self.innermost(part, frame, out))
     }
 
     fn items(&mut self, source: &Code, frame: &Rc<Frame>, at: &At) -> Option<super::values::Items> {
@@ -2337,6 +2439,70 @@ impl Engine<'_> {
             self.mapping_remaining = mapping;
         }
         answer
+    }
+
+    /// Evaluate an expression in the compact form, if it has one.
+    pub(super) fn compact(&mut self, env: &Env, node: &Node) -> Option<ebo_modules::Result<Value>> {
+        let program = self.program;
+        if !matches!(
+            node.kind(),
+            Kind::Binary
+                | Kind::Block
+                | Kind::Call
+                | Kind::Choice
+                | Kind::Index
+                | Kind::List
+                | Kind::Unary
+        ) || !env.slots.is_empty()
+            || !self.plainly()
+            || env.instance != self.module_of(env.instance)
+            || program.module(env.instance).parent.is_some()
+            || env.locals.values().any(|v| matches!(v, Value::Residual(_)))
+        {
+            return None;
+        }
+        let pool = self.shared_pool();
+        let key = (env.instance, node.text_range());
+        let fits = |s: &&Snippet| s.names.iter().eq(env.locals.names());
+        let known = pool.snippets.borrow().get(&key).map(|all| {
+            let found = all.iter().find(fits);
+            found.map(|s| s.body.clone())
+        });
+        let body = match known.flatten() {
+            Some(body) => body?,
+            None => {
+                let names: Vec<_> = env.locals.names().cloned().collect();
+                let body = snippet(program, &pool, env.instance, node, &names);
+                let mut snippets = pool.snippets.borrow_mut();
+                let all = snippets.entry(key).or_default();
+                all.push(Snippet {
+                    names,
+                    body: body.clone(),
+                });
+                body?
+            }
+        };
+        if body.failures.get() >= TRIES {
+            return None;
+        }
+        let (check, mapping) = (self.next_check, self.mapping_remaining);
+        let values = env.locals.values().cloned().collect();
+        self.quick_depth += 1;
+        let mut run = Run::new(program, &pool, Some(self));
+        let answer = run.start(&body, values);
+        let problem = run.problem.take();
+        drop(run);
+        self.quick_depth -= 1;
+        if let Some(v) = answer {
+            return Some(Ok(v));
+        }
+        if let Some(problem) = problem {
+            return Some(Err(problem));
+        }
+        body.failures.set(body.failures.get() + 1);
+        self.evidence.checks.undo(check);
+        self.mapping_remaining = mapping;
+        None
     }
 
     /// Call a function value that the compact form made.
