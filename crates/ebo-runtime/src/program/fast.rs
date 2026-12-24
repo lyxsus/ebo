@@ -1606,6 +1606,7 @@ const PORTABLE: &[&str] = &[
     "join",
     "jsonKind",
     "lcm",
+    "lexRegex",
     "lines",
     "lower",
     "matchesRegex",
@@ -3649,6 +3650,7 @@ impl Native {
                     | "extension"
                     | "fileName"
                     | "findRegex"
+                    | "lexRegex"
                     | "gcd"
                     | "isNull"
                     | "join"

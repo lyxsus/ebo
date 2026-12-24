@@ -28,6 +28,7 @@ const HOMES: &[(&str, &[&str])] = &[
             "findRegex",
             "format",
             "join",
+            "lexRegex",
             "lines",
             "lower",
             "matchesRegex",

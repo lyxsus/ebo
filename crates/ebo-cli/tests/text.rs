@@ -34,3 +34,20 @@ fn regex_matches_carry_text_positions_and_groups() {
     );
     failure(invoke(dir.path(), &bad, &["run"]), "regex");
 }
+
+#[test]
+fn a_tokenizer_returns_parallel_lists_without_its_first_group() {
+    let dir = tempdir().unwrap();
+    let file = put(
+        dir.path(),
+        "main.ebo",
+        r#"...std::text.
+        found = lexRegex("é ab 12", "([ ]+)|([0-9]+)|([^ ]+)").
+        "#,
+    );
+    let v = &report(dir.path(), &file, &["run", "--checked", "--json"])["values"];
+    assert_eq!(
+        v["found"],
+        json!({"groups": [2, 2, 1], "texts": ["é", "ab", "12"], "starts": [0, 2, 5], "ends": [1, 4, 7]})
+    );
+}

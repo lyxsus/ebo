@@ -16,7 +16,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
         | "fromUtf8" | "sha256" | "parseJson" | "toJson" | "isNull" | "jsonKind" | "parseCsv"
         | "toCsv" | "fileName" | "extension" => (1, &[]),
-        "split" | "join" | "matchesRegex" | "findRegex" | "digest" | "gcd" | "lcm" => (2, &[]),
+        "split" | "join" | "matchesRegex" | "findRegex" | "lexRegex" | "digest" | "gcd" | "lcm" => (2, &[]),
         "floor" => (1, &[]),
         "replace" | "replaceRegex" => (3, &[]),
         _ => return None,
@@ -234,6 +234,47 @@ impl Found<'_> {
         Ok(())
     }
 }
+/// The matches of a tokenizer as parallel lists, without those of its first
+/// group. One record for each match would cost several times as much.
+fn lex(text: &str, pattern: &str) -> Result<Value> {
+    use regex_automata::{Anchored, Input};
+    let parts = parts(pattern, text.is_ascii())
+        .ok_or("lexRegex needs a pattern of the form (a)|(b)|(c), without groups inside")?;
+    let [mut groups, mut starts, mut ends, mut texts] = [vec![], vec![], vec![], vec![]];
+    // Where the last match ended, in bytes and in characters.
+    let (mut at, mut position) = (0, 0);
+    loop {
+        let next = Input::new(text).range(at..).anchored(Anchored::Yes);
+        let Some(m) = parts
+            .regex
+            .search(&next)
+            .or_else(|| parts.regex.search(&next.clone().anchored(Anchored::No)))
+        else {
+            break;
+        };
+        let start = position + text[at..m.start()].chars().count();
+        position = start + text[m.range()].chars().count();
+        at = m.end();
+        let group = m.pattern().as_usize();
+        if group == 0 {
+            continue;
+        }
+        if texts.len() == 1 << 22 {
+            return Err("too many matches".into());
+        }
+        groups.push(Value::Integer(group as i64));
+        starts.push(Value::Integer(start as i64));
+        ends.push(Value::Integer(position as i64));
+        texts.push(Value::String(text[m.range()].into()));
+    }
+    let names = ["ends", "groups", "starts", "texts"].map(String::from);
+    Ok(Value::Record(Fields::shaped(
+        Rc::new(names.to_vec()),
+        [ends, groups, starts, texts]
+            .into_iter()
+            .map(|list| Value::List(list.into())),
+    )))
+}
 /// Every match in order.
 fn find(text: &str, pattern: &str) -> Result<Value> {
     let mut found = Found {
@@ -420,6 +461,7 @@ pub(crate) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             S(regex.replace_all(x, with.as_str()).into_owned().into())
         }
         ("findRegex", [S(x), S(p)]) => find(x, p)?,
+        ("lexRegex", [S(x), S(p)]) => lex(x, p)?,
         ("parseJson", [S(x)]) => return super::json::parse(x),
         ("toJson", [v]) => return super::json::serialize(v).map(|s| S(s.into())),
         ("null", []) => Value::Null,

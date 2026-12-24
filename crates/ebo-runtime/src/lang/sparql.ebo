@@ -68,40 +68,33 @@ PATTERN = join(
 ).
 
 # The most frequent ones come first. A word's kind is it in upper case, and a
-# mark's kind is itself.
-kindOf(m) = {
-    g = m::groups.
-    if {
-        g[0] != "" => "";
-        g[11] != "" => g[11];
-        g[2] != "" => "pname";
-        g[4] != "" => "var";
-        g[10] != "" => upper(g[10]);
-        g[1] != "" => "iri";
-        g[9] != "" => "str";
-        g[8] != "" => "int";
-        g[7] != "" => "dec";
-        g[5] != "" => "lang";
-        g[3] != "" => "bnode";
-        g[6] != "" => "dbl";
-        else => "bad"
-    }
+# mark's kind is itself. Groups are numbered as in PATTERN.
+kindOf(g, t) = if {
+    g == 11 => t;
+    g == 2 => "pname";
+    g == 4 => "var";
+    g == 10 => upper(t);
+    g == 1 => "iri";
+    g == 9 => "str";
+    g == 8 => "int";
+    g == 7 => "dec";
+    g == 5 => "lang";
+    g == 3 => "bnode";
+    g == 6 => "dbl";
+    else => "bad"
 }.
 
-# `k` has the kinds, `t` the texts, `s` and `e` the ends in the source.
+# `k` has the kinds, `t` the texts and `s` where each starts.
 context(source) = {
-    found = [
-        (kind: kindOf(m), text: m::text, start: m::start, end: m::end)
-        for m in findRegex(source, PATTERN)
-    ].
-    tokens = [x for x in found if x::kind != ""].
-    n = count(tokens).
-    size = if(n == 0, 0, tokens[n - 1]::end).
+    found = lexRegex(source, PATTERN).
+    groups = found::groups.
+    texts = found::texts.
+    n = count(texts).
+    size = if(n == 0, 0, found::ends[n - 1]).
     (
-        k: concat([x::kind for x in tokens], ["EOF"]),
-        t: concat([x::text for x in tokens], [""]),
-        s: concat([x::start for x in tokens], [size]),
-        e: concat([x::end for x in tokens], [size]),
+        k: concat([kindOf(groups[i], texts[i]) for i in std::nn::arange(0, n, 1)], ["EOF"]),
+        t: concat(texts, [""]),
+        s: concat(found::starts, [size]),
         n: n + 1,
         bases: [],
         names: [],
@@ -184,7 +177,6 @@ addBase(c, raw) = (
     k: c::k,
     t: c::t,
     s: c::s,
-    e: c::e,
     n: c::n,
     bases: concat(c::bases, [[raw, count(c::bases) - 1]]),
     names: c::names,
@@ -195,7 +187,6 @@ addPrefix(c, name, raw) = (
     k: c::k,
     t: c::t,
     s: c::s,
-    e: c::e,
     n: c::n,
     bases: c::bases,
     names: concat(c::names, [name]),

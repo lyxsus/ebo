@@ -126,6 +126,14 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:scopes/logs>
 }.
 
+<urn:ebo:std:text#lexRegex>: ebo::Function {
+    rdfs::label "lexRegex";
+    rdfs::comment "Split a text into tokens with a pattern of the form (spaces)|(kind)|(kind), without groups inside them. The result is a record of parallel lists, without the matches of the first group: groups has the number of the group that matched, texts what it matched, and starts and ends the places, counted in Unicode characters.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "lexRegex(text, pattern) → Record"
+}.
+
 <urn:ebo:std:text#findRegex>: ebo::Function {
     rdfs::label "findRegex";
     rdfs::comment "Find every match of a Rust regular expression in order. Each match has its text, the start and end counted in Unicode characters, and the text of its groups. A group without a match is an empty string.";
