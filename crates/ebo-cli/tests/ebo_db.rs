@@ -560,12 +560,54 @@ fn random_edits_equal_a_store_built_at_once() {
         "SELECT * { ?s ?p ?o FILTER(?o >= \"2020-01-05\"^^xsd:date) }",
         "SELECT ?s ?x { ?s :p1/:p2* ?x }",
         "ASK { GRAPH :g1 { ?s ?p ?o } }",
+        "SELECT * { GRAPH :g1 { :s1 ?p ?o } }",
+        "SELECT * { GRAPH :g4 { ?s :p1 ?o } }",
+        "SELECT * { GRAPH :g2 { ?s ?p :s2 } }",
+        "SELECT * { GRAPH ?g { :s1 ?p ?o } }",
+        "SELECT * { GRAPH ?g { ?s :p1 :s2 } }",
+        "SELECT * { ?s :p1 ?o . GRAPH ?g { ?o ?p ?x } }",
+        "SELECT * { GRAPH ?g { ?s :p1 ?o OPTIONAL { ?o :p2 ?x } } }",
+        "SELECT * { GRAPH ?g { ?s :p1 ?o MINUS { ?s :p2 ?y } } }",
+        "SELECT ?g ?s (COUNT(*) AS ?n) { GRAPH ?g { ?s :p3 ?o } } GROUP BY ?g ?s",
+        "SELECT DISTINCT * FROM :g0 FROM :g3 { ?s :p1 ?o }",
+        "SELECT * { ?s ?p <<( ?a ?b ?c )>> }",
+        "SELECT * { GRAPH ?g { ?s ?p <<( :s1 ?b ?c )>> } }",
+        "SELECT * { ?s ?p <<( ?a ?b <<( ?d ?e ?f )>> )>> }",
+        "SELECT (isTRIPLE(?o) AS ?i) (SUBJECT(?o) AS ?a) (OBJECT(?o) AS ?c) { ?s :p0 ?o }",
+        "=SELECT DISTINCT ?o { ?s :p0 ?o FILTER(isTRIPLE(?o)) } ORDER BY ?o",
     ];
+    // The store keeps named graphs in one of two ways, by how many there are.
+    // The same edits must give the same answers either way and when mixed.
+    let programs = tempfile::tempdir().unwrap();
+    let database = concat!(env!("CARGO_MANIFEST_DIR"), "/../../integration/database");
+    for few in ["0", "3"] {
+        let dir = programs.path().join(few);
+        std::fs::create_dir(&dir).unwrap();
+        for file in std::fs::read_dir(database).unwrap() {
+            let file = file.unwrap();
+            let mut text = std::fs::read_to_string(file.path()).unwrap();
+            if file.file_name() == "store.ebo" {
+                assert!(text.contains("pub FEW = 16."));
+                text = text.replace("pub FEW = 16.", &format!("pub FEW = {few}."));
+            }
+            std::fs::write(dir.join(file.file_name()), text).unwrap();
+        }
+    }
     // A small log goes into files every few commits, a large one never does.
-    for (limit, seed) in [("1500", 11), ("1000000000", 12)] {
+    for (limit, seed, few) in [
+        ("1500", 11, ""),
+        ("1000000000", 12, ""),
+        ("1500", 13, "0"),
+        ("1500", 14, "3"),
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("db");
-        let options = ["--log-limit", limit];
+        let program = programs.path().join(few);
+        let program = program.to_str().unwrap();
+        let mut options = vec!["--log-limit", limit];
+        if !few.is_empty() {
+            options.extend(["--program", program]);
+        }
         let mut server = Server::start_with(&dir, &options);
         let store = Store::new().unwrap();
         let mut next = dice(seed);
@@ -574,18 +616,23 @@ fn random_edits_equal_a_store_built_at_once() {
             for _ in 0..=next(3) {
                 let mut quads = String::new();
                 for _ in 0..=next(if round % 40 == 0 { 400 } else { 6 }) {
-                    let object = match next(8) {
+                    let object = match next(9) {
                         0 => format!("{}", next(9)),
                         1 => format!("\"text {}\"", next(40)),
                         2 => format!("\"text {}\"@en", next(9)),
                         3 => format!("\"2020-01-0{}\"^^xsd:date", 1 + next(9)),
                         4 => format!("{}.5", next(9)),
                         5 => "true".to_owned(),
+                        6 => match next(3) {
+                            0 => format!("<<( :s{} :p{} {} )>>", next(3), next(4), next(3)),
+                            1 => format!("<<( :s{} :p1 \"text {}\" )>>", next(3), next(3)),
+                            _ => format!("<<( :s1 :p2 <<( :s{} :p3 :s2 )>> )>>", next(3)),
+                        },
                         _ => format!(":s{}", next(12)),
                     };
                     let quad = format!(":s{} :p{} {object} .", next(12), next(4));
-                    match next(5) {
-                        n @ (0 | 1) => {
+                    match next(9) {
+                        n @ 0..=4 => {
                             let _ = write!(quads, "GRAPH :g{n} {{ {quad} }} ");
                         }
                         _ => quads += &quad,
@@ -637,7 +684,11 @@ fn random_edits_equal_a_store_built_at_once() {
         run(&["import".as_ref(), fresh.as_ref(), file.as_ref()]);
         assert_eq!(everything(&Server::start(&fresh)), before);
         run(&["check".as_ref(), dir.as_ref()]);
-        run(&["compact".as_ref(), dir.as_ref()]);
+        let mut compact: Vec<&std::ffi::OsStr> = vec!["compact".as_ref(), dir.as_ref()];
+        if !few.is_empty() {
+            compact.extend(["--program".as_ref(), std::ffi::OsStr::new(program)]);
+        }
+        run(&compact);
         assert_eq!(everything(&Server::start(&dir)), before);
     }
 }

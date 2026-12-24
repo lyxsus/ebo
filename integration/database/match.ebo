@@ -10,7 +10,8 @@ table = src::table.
 
 free = (bound: false, constant: false, at: store::NONE).
 fixed(at) = (bound: true, constant: false, at: at).
-one(ctx, slot) = (bound: true, constant: true, at: store::idOf(ctx::db, slot)).
+pub idAt(ctx, slot) = if(slot::current, ctx::current, store::idOf(ctx::db, slot)).
+one(ctx, slot) = (bound: true, constant: true, at: idAt(ctx, slot)).
 want(ctx, t, slot) = if {
     !slot::open => one(ctx, slot);
     slot::name in table::names(t) => fixed(table::column(t, slot::name));
@@ -19,7 +20,11 @@ want(ctx, t, slot) = if {
 
 # A graph is the default graph, one term, any named graph or a chosen set.
 # The dataset clause of the query decides what each of them means.
-graphSlot(ctx, t, g) = if(g::kind == "slot", want(ctx, t, g::slot), free).
+graphSlot(ctx, t, g) = if {
+    g::kind == "slot" => want(ctx, t, g::slot);
+    !ctx::dataset::union & ctx::db::named => (bound: true, constant: true, at: store::NONE);
+    else => free
+}.
 openGraph(t, g) = g::kind == "slot" & g::slot::open & !(g::slot::name in table::names(t)).
 orIs(at, ids)(m, i) = store::either(m, combine("==", at, ids[i])).
 anyOf(at, ids) = iterate(repeated(0, count(at)), count(ids), orIs(at, ids)).
@@ -139,6 +144,45 @@ cheapest(ctx, t, goals) = {
     )
 }.
 except(xs, k) = [xs[i] for i in arange(count(xs)) if i != k].
+
+# Keep the rows whose hidden column holds a triple term that fits the goal,
+# binding what the goal leaves open.
+taken(ctx, goals)(t, i) = {
+    q = goals[i].
+    all = store::unquoted(ctx::db, table::column(t, q::name)).
+    fit(state, k) = {
+        slot = [q::s, q::p, q::o][k].
+        cell = all[k].
+        if {
+            !slot::open => (
+                table: state::table,
+                mask: store::both(
+                    state::mask,
+                    combine("==", gather(cell, state::rows), store::idOf(ctx::db, slot))
+                ),
+                rows: state::rows
+            );
+            slot::name in table::names(state::table) => (
+                table: state::table,
+                mask: store::both(
+                    state::mask,
+                    combine("==", gather(cell, state::rows), table::column(state::table, slot::name))
+                ),
+                rows: state::rows
+            );
+            else => (
+                table: table::with(state::table, slot::name, gather(cell, state::rows)),
+                mask: state::mask,
+                rows: state::rows
+            )
+        }
+    }.
+    mine = whereTrue(combine(">=", all[0], 0)).
+    start = table::rows(t, mine).
+    done = iterate((table: start, mask: repeated(1, count(mine)), rows: mine), 3, fit).
+    table::without(table::keep(done::table, done::mask), q::name)
+}.
+pub unquoted(ctx, t, goals) = iterate(t, count(goals), taken(ctx, goals)).
 
 # Join patterns, applying each test as soon as its variables are bound.
 pub patterns(ctx, t, goals, tests) = {

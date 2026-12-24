@@ -274,7 +274,7 @@ tested(ctx, mode, str, at, wanted) = {
             string = store::either(combine("==", c, store::TAGGED), combine("==", c, store::PLAIN)).
             span = equalRange(hits, at, 0, count(hits)).
             strings = choose(string, combine("<", span::low, span::high), -1).
-            other = store::both(known, store::negate(string)).
+            other = store::both(known, store::both(store::negate(string), combine("!=", c, store::QUOTED))).
             if(
                 str & store::total(other) > 0,
                 choose(other, match(other, format("str:", mode)), strings),
@@ -288,7 +288,7 @@ kindTest(ctx, t, name, variable) = {
     hit = if {
         name == "isIRI" => combine("==", c, store::IRI);
         name == "isBlank" => combine("==", c, store::BLANK);
-        else => combine(">=", c, store::TAGGED)
+        else => store::both(combine(">=", c, store::TAGGED), combine("<=", c, store::OTHER))
     }.
     found(choose(combine("<", c, 0), -1, hit))
 }.
@@ -358,6 +358,7 @@ kindOf(key) = {
         k == "I" => store::IRI;
         k == "L" => store::TAGGED;
         k == "S" => store::PLAIN;
+        k == "Q" => store::QUOTED;
         else => store::OTHER
     }
 }.

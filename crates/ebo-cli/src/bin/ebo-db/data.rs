@@ -8,6 +8,11 @@ use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 /// Separates the fields of a term's key. IRIs and language tags never hold it.
 const MARK: char = '\u{1}';
+/// Separates the three keys inside the key of a triple term. Only the last of
+/// them can itself be a triple term or a literal, so it may hold it too.
+const PART: char = '\u{2}';
+/// The kind code of a triple term.
+const QUOTED: u8 = 13;
 /// These match the names in store.ebo, which describes them.
 const INLINE: i64 = 16 << 56;
 const INTEGER: i64 = INLINE + (1 << 55);
@@ -38,8 +43,17 @@ pub fn key(term: &Term) -> R<String> {
                 format!("T{MARK}{}{MARK}{}", l.datatype().as_str(), l.value())
             }
         }
-        Term::Triple(_) => return Err("triple terms are not supported".into()),
+        Term::Triple(t) => {
+            let s = key(&t.subject.clone().into())?;
+            let p = key(&t.predicate.clone().into())?;
+            format!("Q{MARK}{s}{PART}{p}{PART}{}", key(&t.object)?)
+        }
     })
+}
+/// The keys of the subject, predicate and object, if this is a triple term.
+pub fn parts(key: &str) -> Option<[&str; 3]> {
+    let mut parts = key.strip_prefix("Q\u{1}")?.splitn(3, PART);
+    Some([parts.next()?, parts.next()?, parts.next()?])
 }
 /// The identifier of a value in its usual spelling, which needs no text.
 pub fn inline(term: &Term) -> Option<i64> {
@@ -107,6 +121,15 @@ pub fn stored(id: i64) -> bool {
 fn unkey(key: &str) -> Term {
     let (kind, rest) = key.split_at(1);
     let rest = &rest[1..];
+    if let Some([s, p, o]) = parts(key) {
+        let subject = match unkey(s) {
+            Term::BlankNode(b) => b.into(),
+            Term::NamedNode(n) => n.into(),
+            _ => oxrdf::NamedOrBlankNode::from(NamedNode::new_unchecked("")),
+        };
+        let predicate = NamedNode::new_unchecked(&p[2..]);
+        return oxrdf::Triple::new(subject, predicate, unkey(o)).into();
+    }
     match kind {
         "B" => BlankNode::new_unchecked(rest).into(),
         "I" => NamedNode::new_unchecked(rest).into(),
@@ -182,6 +205,7 @@ fn describe(key: &str) -> (u8, f64) {
         "I" => 1,
         "L" => 2,
         "S" => 3,
+        "Q" => return (QUOTED, f64::NAN),
         _ => 12,
     };
     if kind < 12 {
@@ -365,7 +389,15 @@ pub struct Part {
     pub file: Option<Arc<str>>,
 }
 impl Part {
-    pub fn terms(tree: Tree, file: Option<Arc<str>>) -> R<Self> {
+    pub fn terms(mut tree: Tree, file: Option<Arc<str>>) -> R<Self> {
+        // Files written before there were triple terms have none.
+        if let Tree::Record(fields) = &mut tree
+            && !fields.contains_key("quoted")
+        {
+            let none = || ints([]).map(Tree::Cells);
+            let columns = (0..4).map(|_| none()).collect::<R<_>>()?;
+            fields.insert("quoted".to_owned(), Tree::List(columns));
+        }
         let Tree::Cells(classes) = tree.get("classes")? else {
             return Err("a term file has no classes".into());
         };
@@ -375,7 +407,18 @@ impl Part {
             file,
         })
     }
-    pub fn layer(tree: Tree, file: Option<Arc<str>>) -> R<Self> {
+    pub fn layer(mut tree: Tree, file: Option<Arc<str>>) -> R<Self> {
+        // Layers written before there were two layouts keep the graph last.
+        if let Tree::Record(sides) = &mut tree {
+            for side in sides.values_mut() {
+                if let Tree::Record(fields) = side
+                    && !fields.contains_key("few")
+                {
+                    fields.insert("few".to_owned(), Tree::Flag(false));
+                    fields.insert("graphs".to_owned(), Tree::Cells(ints([])?));
+                }
+            }
+        }
         let side = |name: &str| tree.get(name)?.get("size")?.number();
         Ok(Self {
             size: side("added")? + side("removed")?,
@@ -394,6 +437,10 @@ impl Part {
             let cells = Packed::read(&c.value())?.span(0, size)?;
             Ok(cells.into_iter().map(i64::from_le_bytes).collect())
         };
+        if let Tree::Flag(true) = side.get("few")? {
+            let order = side.get("gspo")?.list()?;
+            return [1, 2, 3, 0].iter().map(|k| read(&order[*k])).collect();
+        }
         side.get("spo")?.list()?.iter().map(read).collect()
     }
 }
@@ -478,12 +525,24 @@ impl Reader {
 }
 
 /// The columns about new terms that store.ebo joins into a term file.
-pub fn term_columns(first: i64, keys: &[impl AsRef<str>]) -> R<Tree> {
+pub fn term_columns(
+    first: i64,
+    keys: &[impl AsRef<str>],
+    mut find: impl FnMut(&str) -> R<i64>,
+) -> R<Tree> {
     let (mut classes, mut numbers) = (vec![], vec![]);
+    // Each triple term and its three parts, by rising identifier.
+    let mut quoted: [Vec<i64>; 4] = Default::default();
     let mut from = None;
     for (i, key) in keys.iter().enumerate() {
         let (class, number) = describe(key.as_ref());
         classes.push(class);
+        if let Some(parts) = parts(key.as_ref()) {
+            quoted[0].push(first + i as i64);
+            for (column, part) in quoted[1..].iter_mut().zip(parts) {
+                column.push(find(part)?);
+            }
+        }
         if number.is_nan() {
             continue;
         }
@@ -516,6 +575,15 @@ pub fn term_columns(first: i64, keys: &[impl AsRef<str>]) -> R<Tree> {
             )?),
         ),
         ("first", Tree::Number(first + from.unwrap_or(0) as i64)),
+        (
+            "quoted",
+            Tree::List(
+                quoted
+                    .into_iter()
+                    .map(|c| Ok(Tree::Cells(ints(c)?)))
+                    .collect::<R<_>>()?,
+            ),
+        ),
     ]))
 }
 

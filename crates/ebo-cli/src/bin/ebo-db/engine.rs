@@ -121,7 +121,10 @@ impl Session<'_, '_> {
     /// The store after a change, with one more layer.
     pub fn change(&mut self, version: &Version, delta: &Delta) -> R<Version> {
         let store = self.store(version);
-        let made = Tree::of(&self.call("change", vec![store, delta.columns()?.value()])?)?;
+        let made = Tree::of(&self.call(
+            "change",
+            vec![store, delta.columns(&version.data.texts)?.value()],
+        )?)?;
         let mut data = (*version.data).clone();
         if let Tree::List(files) = made.get("terms")? {
             for file in files {

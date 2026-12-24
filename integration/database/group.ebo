@@ -22,7 +22,7 @@ rank(c) = choose(
         choose(
             store::both(combine(">=", c, store::ZONED), combine("<=", c, store::DATE)),
             3,
-            4
+            choose(combine("==", c, store::QUOTED), 5, 4)
         )
     )
 ).
@@ -33,12 +33,37 @@ level(term) = {
         term::k == "E" => (rank: -1, n: 0);
         term::k == "B" => (rank: 0, n: 0);
         term::k == "I" => (rank: 1, n: 0);
+        term::k == "Q" => (rank: 5, n: 0);
         n::rank >= 0 => (rank: 2, n: n::n);
         term::k == "T" & terms::holds(term) >= 0 & !(n::rank >= 0) & term::q == format(terms::XSD, "boolean") =>
             (rank: 2, n: terms::holds(term));
         m::ok => (rank: 3, n: m::at * 1000);
         else => (rank: 4, n: 0)
     }
+}.
+# Where each triple term stands among them, by subject, then predicate, then
+# object. Other rows get zero.
+placed(ctx, t, at, triples) = {
+    rows = whereTrue(triples).
+    g = table::grouping([gather(at, rows)], count(rows)).
+    values = expression::decode(ctx, t, gather(gather(at, rows), g::first)).
+    n = count(values).
+    collect(state, k) = {
+        made = expression::intern(ctx, state::table, [terms::partOf(x, k) for x in values]).
+        (
+            table: made::table,
+            columns: concat(state::columns, order(ctx, made::table, made::at))
+        )
+    }.
+    done = iterate((table: t, columns: []), 3, collect).
+    by = sortIndex(done::columns).
+    where = sortIndex([by]).
+    spread = gather(where, g::group).
+    combine(
+        "*",
+        1.0,
+        choose(triples, gather(spread, choose(triples, slice(runningSum(triples), 0, count(at)), 0)), 0)
+    )
 }.
 pub order(ctx, t, at) = {
     c = expression::kinds(ctx, t, at).
@@ -62,7 +87,13 @@ pub order(ctx, t, at) = {
     # Terms of one kind can often be ranked without reading them.
     texts(mask) = store::ranks(ctx::db, t::texts::extra, choose(mask, at, -1)).
     iris = combine("==", r, 1).
-    [r, n, choose(iris, texts(iris), texts(combine("==", r, 4))), at]
+    triples = combine("==", r, 5).
+    [
+        r,
+        if(store::total(triples) == 0, n, choose(triples, placed(ctx, t, at, triples), n)),
+        choose(iris, texts(iris), texts(combine("==", r, 4))),
+        at
+    ]
 }.
 pub sorted(ctx, t, keys) = {
     collect(state, i) = {

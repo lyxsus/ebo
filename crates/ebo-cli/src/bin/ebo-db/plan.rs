@@ -2,7 +2,7 @@
 //! is optimised here. GRAPH moves down into the patterns it contains.
 use crate::{R, data};
 use ebo_runtime::program::Value;
-use oxrdf::{BlankNode, Literal, NamedNode, Term, Variable, vocab::xsd};
+use oxrdf::{BlankNode, Literal, NamedNode, NamedOrBlankNode, Term, Triple, Variable, vocab::xsd};
 use spargebra::{
     algebra::{
         AggregateExpression, AggregateFunction, Expression, Function, GraphPattern,
@@ -37,6 +37,7 @@ fn slot(open: Option<&str>, term: Option<&Term>) -> R<Value> {
         ("name", text(open.unwrap_or(""))),
         ("key", text(&term.map_or(Ok(String::new()), data::key)?)),
         ("inline", Value::Integer(inline.unwrap_or(data::NONE))),
+        ("current", Value::Bool(false)),
     ]))
 }
 fn constant(term: impl Into<Term>) -> R<Value> {
@@ -46,7 +47,9 @@ fn ground(term: &GroundTerm) -> R<Term> {
     Ok(match term {
         GroundTerm::NamedNode(n) => n.clone().into(),
         GroundTerm::Literal(l) => l.clone().into(),
-        GroundTerm::Triple(_) => return Err("triple terms are not supported".into()),
+        GroundTerm::Triple(t) => {
+            Triple::new(t.subject.clone(), t.predicate.clone(), ground(&t.object)?).into()
+        }
     })
 }
 /// The variable that a blank node of a pattern stands for.
@@ -60,6 +63,8 @@ enum Graph {
     Default,
     Named(NamedNode),
     Open(String),
+    /// The one graph that EachGraph is looking at.
+    Current,
 }
 
 /// A translated operator with the variables it mentions and always binds.
@@ -102,6 +107,9 @@ pub struct Planner {
     /// Variables of an inner SELECT that must not meet a graph variable of the
     /// same name outside it.
     renamed: Vec<(String, String)>,
+    /// Triple term patterns that the patterns being read contain. Each is
+    /// matched by taking apart what a hidden variable holds.
+    quoted: Vec<(String, Value)>,
 }
 impl Planner {
     pub fn new(base: Option<String>) -> Self {
@@ -109,6 +117,7 @@ impl Planner {
             base,
             ids: 0,
             renamed: vec![],
+            quoted: vec![],
         }
     }
     /// The record for `answer` of main.ebo.
@@ -169,11 +178,30 @@ impl Planner {
             .map_or_else(|| v.as_str().to_owned(), |(_, new)| new.clone())
     }
 
-    fn term(&self, t: &TermPattern, vars: &mut Names) -> R<Value> {
+    fn term(&mut self, t: &TermPattern, vars: &mut Names) -> R<Value> {
         let name = match t {
             TermPattern::NamedNode(n) => return constant(n.clone()),
             TermPattern::Literal(l) => return constant(l.clone()),
-            TermPattern::Triple(_) => return Err("triple terms are not supported".into()),
+            TermPattern::Triple(t) => {
+                if let Some(ground) = fixed(t) {
+                    return constant(ground);
+                }
+                self.ids += 1;
+                let name = format!("?{}", self.ids);
+                // Outer patterns go before the ones inside them.
+                let at = self.quoted.len();
+                self.quoted.push((name.clone(), Value::Bool(false)));
+                let s = self.term(&t.subject, vars)?;
+                let p = match &t.predicate {
+                    NamedNodePattern::NamedNode(n) => constant(n.clone())?,
+                    NamedNodePattern::Variable(v) => {
+                        self.term(&TermPattern::Variable(v.clone()), vars)?
+                    }
+                };
+                let o = self.term(&t.object, vars)?;
+                self.quoted[at].1 = record([("name", text(&name)), ("s", s), ("p", p), ("o", o)]);
+                return slot(Some(&name), None);
+            }
             TermPattern::BlankNode(b) => blank(b),
             TermPattern::Variable(v) => self.var(v),
         };
@@ -185,6 +213,13 @@ impl Planner {
         let (kind, slot) = match graph {
             Graph::Default => return Ok(record([("kind", text("default"))])),
             Graph::Named(n) => ("slot", constant(n.clone())?),
+            Graph::Current => {
+                let mut current = slot(None, None)?;
+                if let Value::Record(fields) = &mut current {
+                    fields.insert("current".to_owned(), Value::Bool(true));
+                }
+                ("slot", current)
+            }
             Graph::Open(v) => {
                 vars.insert(v.clone());
                 ("slot", slot(Some(v), None)?)
@@ -260,7 +295,10 @@ impl Planner {
                         ("g", Self::graph(graph, &mut vars)?),
                     ]));
                 }
-                Node::new("Bgp", vars.clone(), vars).with("patterns", list(goals))
+                let hidden: Names = self.quoted.iter().map(|q| q.0.clone()).collect();
+                let all = &vars | &hidden;
+                let node = Node::new("Bgp", all.clone(), all).with("patterns", list(goals));
+                self.unquoted(node, vars)
             }
             G::Path {
                 subject,
@@ -271,11 +309,14 @@ impl Planner {
                 let s = self.term(subject, &mut vars)?;
                 let o = self.term(object, &mut vars)?;
                 let g = Self::graph(graph, &mut vars)?;
-                Node::new("Path", vars.clone(), vars)
+                let hidden: Names = self.quoted.iter().map(|q| q.0.clone()).collect();
+                let all = &vars | &hidden;
+                let node = Node::new("Path", all.clone(), all)
                     .with("s", s)
                     .with("o", o)
                     .with("g", g)
-                    .with("path", Self::path(path)?)
+                    .with("path", Self::path(path)?);
+                self.unquoted(node, vars)
             }
             G::Join { left, right } => self.both("Join", left, right, graph)?,
             G::Union { left, right } => self.both("Union", left, right, graph)?,
@@ -333,6 +374,16 @@ impl Planner {
                         // matched to it only after the pattern is solved.
                         let used = format!("{v:?}");
                         let v = self.var(v);
+                        if !at_once(inner, &used) {
+                            let node = self.pattern(inner, &Graph::Current)?;
+                            let mut vars = node.vars.clone();
+                            let mut sure = node.sure.clone();
+                            vars.insert(v.clone());
+                            sure.insert(v.clone());
+                            return Ok(Node::new("EachGraph", vars, sure)
+                                .with("name", text(&v))
+                                .with("inner", self.finish(node)));
+                        }
                         if !format!("{inner:?}").contains(&used) {
                             return self.in_graphs(inner, v);
                         }
@@ -460,6 +511,16 @@ impl Planner {
             _ => return Err("LATERAL is not supported".into()),
         };
         Ok(node)
+    }
+    /// Take apart the triple terms that `node` bound, leaving `vars`.
+    fn unquoted(&mut self, node: Node, vars: Names) -> Node {
+        if self.quoted.is_empty() {
+            return node;
+        }
+        let goals = std::mem::take(&mut self.quoted);
+        Node::new("Unquote", vars.clone(), vars)
+            .with("goals", list(goals.into_iter().map(|g| g.1).collect()))
+            .with("inner", self.finish(node))
     }
     /// A pattern inside each named graph, with the graph in the variable `v`.
     fn in_graphs(&mut self, inner: &GraphPattern, v: String) -> R<Node> {
@@ -644,6 +705,54 @@ impl Planner {
     }
 }
 
+/// Whether GRAPH around this pattern can be answered for all graphs at once.
+/// The rest is answered one graph at a time. `used` is how the debug form of
+/// the pattern writes the graph variable.
+fn at_once(p: &GraphPattern, used: &str) -> bool {
+    use GraphPattern as G;
+    let absent = |x: &dyn std::fmt::Debug| !format!("{x:?}").contains(used);
+    match p {
+        G::Bgp { .. } | G::Path { .. } | G::Values { .. } => true,
+        G::Join { left, right } | G::Union { left, right } => {
+            at_once(left, used) && at_once(right, used)
+        }
+        G::LeftJoin { left, right, .. } => absent(p) && at_once(left, used) && at_once(right, used),
+        G::Filter { expr, inner } => absent(expr) && at_once(inner, used),
+        G::Extend {
+            inner, expression, ..
+        } => absent(expression) && at_once(inner, used),
+        G::Graph { inner, .. }
+        | G::Distinct { inner }
+        | G::Reduced { inner }
+        | G::OrderBy { inner, .. }
+        | G::Project { inner, .. } => at_once(inner, used),
+        G::Group {
+            inner, variables, ..
+        } => !variables.is_empty() && at_once(inner, used),
+        _ => false,
+    }
+}
+
+/// The triple term that a pattern without variables names.
+fn fixed(t: &spargebra::term::TriplePattern) -> Option<Term> {
+    let part = |t: &TermPattern| -> Option<Term> {
+        match t {
+            TermPattern::NamedNode(n) => Some(n.clone().into()),
+            TermPattern::Literal(l) => Some(l.clone().into()),
+            TermPattern::Triple(t) => fixed(t),
+            _ => None,
+        }
+    };
+    let subject: NamedOrBlankNode = match part(&t.subject)? {
+        Term::NamedNode(n) => n.into(),
+        _ => return None,
+    };
+    let NamedNodePattern::NamedNode(predicate) = &t.predicate else {
+        return None;
+    };
+    Some(Triple::new(subject, predicate.clone(), part(&t.object)?).into())
+}
+
 /// Whether every solution needs a triple of the active graph.
 fn needs_triple(p: &GraphPattern) -> bool {
     use GraphPattern as G;
@@ -714,6 +823,11 @@ fn function(f: &Function) -> R<String> {
         | F::StrLang
         | F::StrDt
         | F::IsIri
+        | F::Triple
+        | F::Subject
+        | F::Predicate
+        | F::Object
+        | F::IsTriple
         | F::Regex => f.to_string(),
         _ => return Err(format!("the function {f} is not supported").into()),
     })

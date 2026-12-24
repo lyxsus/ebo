@@ -70,8 +70,9 @@ impl Delta {
         self.first = known;
         Ok(self)
     }
-    /// The columns that `change` of store.ebo reads.
-    pub fn columns(&self) -> R<Tree> {
+    /// The columns that `change` of store.ebo reads. `texts` are those of the
+    /// store that this changes.
+    pub fn columns(&self, texts: &Stores) -> R<Tree> {
         let quads = |rows: &[Row]| -> R<Tree> {
             let column = |k: usize| Ok(Tree::Cells(data::ints(rows.iter().map(|r| r[k]))?));
             Ok(Tree::List((0..4).map(column).collect::<R<_>>()?))
@@ -79,7 +80,18 @@ impl Delta {
         let terms = if self.terms.is_empty() {
             vec![]
         } else {
-            vec![data::term_columns(self.first as i64, &self.terms)?]
+            let new: HashMap<&str, usize> = self.terms.iter().map(|t| &**t).zip(0..).collect();
+            let find = |key: &str| -> R<i64> {
+                if let Some(id) = data::inline_key(key) {
+                    return Ok(id);
+                }
+                let found = match new.get(key) {
+                    Some(i) => Some(self.first + i),
+                    None => texts.find(key)?,
+                };
+                Ok(found.ok_or("a part of a triple term is missing")? as i64)
+            };
+            vec![data::term_columns(self.first as i64, &self.terms, find)?]
         };
         Ok(Tree::record([
             ("terms", Tree::List(terms)),
@@ -115,6 +127,12 @@ impl Loader {
     fn id(&mut self, term: &Term) -> R<i64> {
         if let Some(id) = data::inline(term) {
             return Ok(id);
+        }
+        // The parts of a triple term are terms of the store too.
+        if let Term::Triple(t) = term {
+            self.id(&t.subject.clone().into())?;
+            self.id(&t.predicate.clone().into())?;
+            self.id(&t.object)?;
         }
         let key = data::key(term)?;
         if let Some(id) = self.ids.get(key.as_str()) {
@@ -278,13 +296,31 @@ impl Loader {
 
 /// Number a whole store again, without the terms that no quad uses. `text`
 /// reads the key of an old identifier, and `columns` hold the old quads.
-fn renumbered(columns: &[Vec<i64>], text: impl Fn(i64) -> R<String>) -> R<Delta> {
+fn renumbered(
+    columns: &[Vec<i64>],
+    text: impl Fn(i64) -> R<String>,
+    find: impl Fn(&str) -> R<i64>,
+) -> R<Delta> {
     let mut used: Vec<i64> = columns
         .iter()
         .flatten()
         .copied()
         .filter(|id| data::stored(*id))
         .collect();
+    used.sort_unstable();
+    used.dedup();
+    // A triple term that is used keeps its parts.
+    let mut inside: Vec<String> = used.iter().map(|id| text(*id)).collect::<R<_>>()?;
+    let mut held = HashSet::new();
+    while let Some(key) = inside.pop() {
+        for part in data::parts(&key).into_iter().flatten() {
+            if data::inline_key(part).is_none() {
+                held.insert(find(part)?);
+                inside.push(part.to_owned());
+            }
+        }
+    }
+    used.extend(held);
     used.sort_unstable();
     used.dedup();
     let mut ids = HashMap::with_capacity(used.len());
@@ -318,9 +354,11 @@ pub fn compacted(data: &Data) -> R<Delta> {
         [layer] => layer.added()?,
         _ => return Err("the layers have to be joined first".into()),
     };
-    renumbered(&columns, |id| {
-        Ok(data.texts.get(id)?.ok_or("a term is missing")?.into_owned())
-    })
+    renumbered(
+        &columns,
+        |id| Ok(data.texts.get(id)?.ok_or("a term is missing")?.into_owned()),
+        |key| Ok(data.texts.find(key)?.ok_or("a term is missing")? as i64),
+    )
 }
 
 /// The one file of a database written before there were layers.
@@ -355,7 +393,9 @@ pub fn converted(dir: &Path) -> R<Delta> {
                 .collect(),
         );
     }
-    renumbered(&columns, |id| {
-        Ok(texts.get(id)?.ok_or("a term is missing")?.into_owned())
-    })
+    renumbered(
+        &columns,
+        |id| Ok(texts.get(id)?.ok_or("a term is missing")?.into_owned()),
+        |key| Ok(texts.find(key)?.ok_or("a term is missing")? as i64),
+    )
 }

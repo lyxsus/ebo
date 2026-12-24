@@ -39,6 +39,19 @@ pub spell(t) = if {
 }.
 
 literal(t) = t::k in ["S", "L", "T"].
+
+# A triple term holds the three spellings of its parts.
+PART = "\u0002".
+pub tripled(s, p, o) = v("Q", "", join([spell(s), spell(p), spell(o)], PART)).
+pub partOf(t, k) = {
+    all = split(t::x, PART).
+    if {
+        t::k != "Q" => fail;
+        k < 2 => parse(all[k]);
+        else => parse(join([all[i] for i in std::nn::arange(2, count(all), 1)], PART))
+    }
+}.
+bothTrue(a, b) = if(a == 0 | b == 0, 0, min(a, b)).
 textual(t) = t::k in ["S", "L"].
 like(x, t) = if(t::k == "L", tagged(x, t::q), text(x)).
 
@@ -260,8 +273,12 @@ pub equal(a, b) = {
     if {
         a::k == "E" | b::k == "E" => -1;
         same(a, b) => 1;
+        a::k == "Q" & b::k == "Q" => bothTrue(
+            equal(partOf(a, 0), partOf(b, 0)),
+            bothTrue(equal(partOf(a, 1), partOf(b, 1)), equal(partOf(a, 2), partOf(b, 2)))
+        );
         a::k != "T" & b::k != "T" => 0;
-        a::k in ["I", "B", "L"] | b::k in ["I", "B", "L"] => 0;
+        a::k in ["I", "B", "L", "Q"] | b::k in ["I", "B", "L", "Q"] => 0;
         o != 2 => if(o == 0, 1, 0);
         (a::k == "S" | known(a)) & (b::k == "S" | known(b)) => 0;
         else => -1
@@ -422,7 +439,7 @@ cast(name, t) = {
     low = number(t).
     b = flag(t).
     if {
-        t::k == "E" | t::k == "B" => fail;
+        t::k == "E" | t::k == "B" | t::k == "Q" => fail;
         name == "string" => text(spelled(t));
         t::k == "I" | t::k == "L" => fail;
         name == "boolean" => if {
@@ -471,7 +488,16 @@ pub call(ctx, name, xs) = {
         name == "isLiteral" => if(a::k == "E", fail, truth(literal(a)));
         name == "isNumeric" => if(a::k == "E", fail, truth(number(a)::rank >= 0));
         count([x for x in xs if x::k == "E"]) > 0 => fail;
-        name == "STR" => if(a::k == "B", fail, text(a::x));
+        name == "isTRIPLE" => truth(a::k == "Q");
+        name == "TRIPLE" => if(
+            a::k in ["I", "B"] & b::k == "I",
+            tripled(a, b, xs[2]),
+            fail
+        );
+        name == "SUBJECT" => partOf(a, 0);
+        name == "PREDICATE" => partOf(a, 1);
+        name == "OBJECT" => partOf(a, 2);
+        name == "STR" => if(a::k == "B" | a::k == "Q", fail, text(a::x));
         name == "LANG" => if(literal(a), text(if(a::k == "L", a::q, "")), fail);
         name == "LANGMATCHES" => if(a::k == "S" & b::k == "S", truth(ranges(a::x, b::x)), fail);
         name == "DATATYPE" => if {

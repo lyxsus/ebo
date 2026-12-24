@@ -60,11 +60,19 @@ Each term file has a kind for every row, listed in `store.ebo`:
 | 3 | plain string | 10 | time without a zone |
 | 4 | boolean | 11 | date without a zone |
 | 5 | integer | 12 | anything else |
-| 6 | decimal | | |
+| 6 | decimal | 13 | triple term |
+
+**Triple terms.** `<<( s p o )>>` is a term of its own, spelled from the three
+terms in it, and the term file also lists their identifiers. A pattern with
+variables inside a triple term finds the term first and then takes it apart.
+Quoting a triple does not assert it.
 
 **Quads.** The store is a list of layers. The oldest holds almost everything. Each
 newer one lists the quads it adds and the quads it removes, in the orders SPO,
-POS and OSP, and GSPO when it has named graphs. A layer never adds a quad that
+POS and OSP, and GSPO when it has named graphs. A layer with named graphs and at
+most 16 graphs in all, the default graph included, starts every order with the
+graph instead (GSPO, GPOS, GOSP). That takes about a fifth less space, and a
+lookup across graphs is one range per graph. A layer never adds a quad that
 is already there or removes one that is not, so reading needs no check for
 repeats. Every column is packed on its own, as the first row of each value or as
 codes of one, two or four bytes, whichever is smallest, and can still be read at
@@ -85,9 +93,12 @@ the log. A record that was cut short was never confirmed and is dropped.
 
 - Literals are kept as written. `"007"` and `"7"` are two terms, where
   Oxigraph stores one.
-- Not supported: `SERVICE`, `LOAD`, RDF-star triple terms, `RAND`, `UUID`,
+- Not supported: `SERVICE`, `LOAD`, `RAND`, `UUID`,
   `BNODE`, `MD5`, `SHA1`, `SHA384`, `SHA512`, custom aggregates, and functions
   beyond the XSD casts.
+- Inside `GRAPH ?g`, sub-queries with `LIMIT`, aggregates without `GROUP BY`,
+  `MINUS` and patterns that use `?g` in `OPTIONAL` or `FILTER` run once for each
+  graph, so they are slow with many graphs.
 - `EXISTS` works in a filter, alone or with `&&`, `||` and `!`.
 - Empty named graphs are not kept.
 - There is no query time limit.

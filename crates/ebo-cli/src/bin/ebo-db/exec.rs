@@ -192,7 +192,12 @@ fn instance(
     row: usize,
     fresh: &mut HashMap<String, BlankNode>,
 ) -> Option<Triple> {
-    let mut fill = |t: &TermPattern| -> Option<Term> {
+    fn fill(
+        t: &TermPattern,
+        rows: &Rows,
+        row: usize,
+        fresh: &mut HashMap<String, BlankNode>,
+    ) -> Option<Term> {
         match t {
             TermPattern::NamedNode(n) => Some(n.clone().into()),
             TermPattern::Literal(l) => Some(l.clone().into()),
@@ -204,12 +209,11 @@ fn instance(
                     .into(),
             ),
             TermPattern::Variable(v) => rows.reader.term(rows.id(v.as_str(), row)),
-            #[allow(unreachable_patterns)]
-            _ => None,
+            TermPattern::Triple(t) => instance(t, rows, row, fresh).map(Term::from),
         }
-    };
-    let subject = resource(fill(&t.subject)?)?;
-    let object = fill(&t.object)?;
+    }
+    let subject = resource(fill(&t.subject, rows, row, fresh)?)?;
+    let object = fill(&t.object, rows, row, fresh)?;
     let predicate = match &t.predicate {
         NamedNodePattern::NamedNode(n) => n.clone(),
         NamedNodePattern::Variable(v) => match rows.reader.term(rows.id(v.as_str(), row))? {
@@ -224,8 +228,7 @@ fn ground(t: GroundTerm) -> R<Term> {
     Ok(match t {
         GroundTerm::NamedNode(n) => n.into(),
         GroundTerm::Literal(l) => l.into(),
-        #[allow(unreachable_patterns)]
-        _ => return Err("triple terms are not supported".into()),
+        GroundTerm::Triple(t) => Triple::new(t.subject, t.predicate, ground(t.object)?).into(),
     })
 }
 fn template_graph(g: TemplateGraph) -> GraphName {
@@ -250,8 +253,12 @@ fn delete_term(t: &GroundTermPattern) -> Option<TermPattern> {
         GroundTermPattern::NamedNode(n) => n.clone().into(),
         GroundTermPattern::Literal(l) => l.clone().into(),
         GroundTermPattern::Variable(v) => v.clone().into(),
-        #[allow(unreachable_patterns)]
-        _ => return None,
+        GroundTermPattern::Triple(t) => TriplePattern {
+            subject: delete_term(&t.subject)?,
+            predicate: t.predicate.clone(),
+            object: delete_term(&t.object)?,
+        }
+        .into(),
     })
 }
 
@@ -308,16 +315,27 @@ fn apply(
         U::InsertData { data } => {
             // Blank nodes of the request are new ones.
             let mut fresh: HashMap<BlankNode, BlankNode> = HashMap::new();
-            let mut renamed = |b: BlankNode| fresh.entry(b).or_default().clone();
+            fn renamed(t: Term, fresh: &mut HashMap<BlankNode, BlankNode>) -> Term {
+                match t {
+                    Term::BlankNode(b) => fresh.entry(b).or_default().clone().into(),
+                    Term::Triple(t) => {
+                        let subject = match t.subject {
+                            NamedOrBlankNode::BlankNode(b) => {
+                                fresh.entry(b).or_default().clone().into()
+                            }
+                            s => s,
+                        };
+                        Triple::new(subject, t.predicate, renamed(t.object, fresh)).into()
+                    }
+                    t => t,
+                }
+            }
             for q in data {
                 let subject = match q.subject {
-                    NamedOrBlankNode::BlankNode(b) => renamed(b).into(),
+                    NamedOrBlankNode::BlankNode(b) => fresh.entry(b).or_default().clone().into(),
                     s => s,
                 };
-                let object = match q.object {
-                    Term::BlankNode(b) => renamed(b).into(),
-                    o => o,
-                };
+                let object = renamed(q.object, &mut fresh);
                 let graph = template_graph(q.graph_name);
                 loader.insert(Quad::new(subject, q.predicate, object, graph))?;
             }

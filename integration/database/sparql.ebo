@@ -69,7 +69,7 @@ held(ctx, t, slot, name) = if(
         made = expression::intern(ctx, t, [src::terms::parse(slot::key)]).
         (
             table: table::with(made::table, name, repeated(made::at[0], t::size)),
-            slot: (open: true, name: name, key: "", inline: store::NONE)
+            slot: (open: true, name: name, key: "", inline: store::NONE, current: false)
         )
     },
     (table: t, slot: slot)
@@ -124,6 +124,12 @@ pub solve(ctx, node, t) = {
             matching::graphs(ctx, t, node::slot),
             onlyIf(ctx, t, node)
         );
+        node::op == "EachGraph" => table::opened(table::join(t, eachGraph(ctx, node, start(t))), t::open);
+        node::op == "Unquote" => if(
+            full(t, node::vars),
+            matching::unquoted(ctx, inner, node::goals),
+            alone(ctx, node, t)
+        );
         node::op == "Join" => solve(ctx, node::right, left);
         node::op == "Union" => {
             b = solve(ctx, node::right, table::carry(t, left)).
@@ -161,10 +167,32 @@ pub solve(ctx, node, t) = {
         else => require(false, t, message: format("unsupported operator ", node::op))
     }
 }.
+# The pattern inside each named graph on its own, with the graph's name added.
+within(ctx, id) = (
+    db: ctx::db,
+    dataset: ctx::dataset,
+    now: ctx::now,
+    filter: ctx::filter,
+    exists: ctx::exists,
+    current: id
+).
+eachGraph(ctx, node, t) = {
+    ids = table::column(matching::graphs(ctx, t, (open: true, name: "#g")), "#g").
+    step(all, i) = {
+        g = toList(slice(ids, i, i + 1))[0].
+        x = solve(within(ctx, g), node::inner, start(all)).
+        # A sub-query inside may bind the graph's variable itself.
+        mine = table::column(x, node::name).
+        kept = table::keep(x, store::either(combine("<", mine, 0), combine("==", mine, g))).
+        table::append(all, table::with(kept, node::name, repeated(g, kept::size)))
+    }.
+    none = table::make(t, 0, [(name: node::name, at: store::ints([]))]).
+    iterate(none, count(ids), step)
+}.
 # GRAPH <g> {} holds when the graph has a quad.
 onlyIf(ctx, t, node) = {
     all = matching::graphs(ctx, start(t), (open: true, name: "#g")).
-    id = store::idOf(ctx::db, node::slot).
+    id = matching::idAt(ctx, node::slot).
     found = store::total(combine("==", table::column(all, "#g"), id)) > 0.
     if(found, t, table::span(t, 0, 0))
 }.
@@ -175,7 +203,8 @@ pub answer(db, request) = {
         dataset: request::dataset,
         now: src::terms::parse(request::now),
         filter: expression::filter,
-        exists: exists
+        exists: exists,
+        current: src::store::NONE
     ).
     t = solve(ctx, request::node, start(table::unit)).
     (size: t::size, columns: t::columns, extra: t::texts::extra)
