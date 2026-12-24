@@ -679,6 +679,11 @@ theorem decode_binary {op : Op} (k : n.kind = "Binary") (h : n.children = [a, b]
     decode c (d + 1) n = .bin op (decode c d a) (decode c d b) := by simp [decode, k, h, t]
 theorem decode_index (k : n.kind = "Index") (h : n.children = [a, b]) :
     decode c (d + 1) n = .index (decode c d a) (decode c d b) := by simp [decode, k, h]
+theorem decode_items {keys : List Node} (k : n.kind = "Index")
+    (h : n.children = a :: b :: e :: keys) :
+    decode c (d + 1) n
+      = .items (decode c d a) (decode c d b :: decode c d e :: keys.map (decode c d)) := by
+  simp [decode, k, h]
 theorem decode_choice (k : n.kind = "Choice") (h : n.children = [a, b, e]) :
     decode c (d + 1) n = .ite (decode c d a) (decode c d b) (decode c d e) := by
   simp [decode, k, h]

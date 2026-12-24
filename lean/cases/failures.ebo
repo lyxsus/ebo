@@ -57,3 +57,369 @@ match(g, pattern(?x) { ?x q $t. }).
 # ---
 t = 1 / 2.
 match(g, pattern(?x) { ?x q $t. }).
+# --- A failing tensor beside a good one.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+[Float32[1], Float32[1] / 0][0].
+# --- A cell outside its dtype.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[128].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+UInt8[-1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[1.5].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[1 / 2].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[true].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32["a"].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[Float32[1][0]].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[Float32[1, 2]].
+# --- Rows of different lengths.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[[1, 2], [3]].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[[1], 2].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[[], [1]].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[[1, [2]]].
+# --- A result that is not finite.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2] / 0.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2] / Float32[0, 1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float64[1, 2] / 0.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1e38] * 10.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1] + 1e39.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+sum(Float32[1e38, 1] * 3 + 1e38).
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1e38, 1e38, -1e38] * 3 @ Float32[1, 1, 1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32(1e38) * 10.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32(1) / 0.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32(1) == 1e39.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+mean(Float32[[]]).
+# --- Shapes that do not fit.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2] + Float32[1, 2, 3].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float64[1, 2] + Float64[1, 2, 3].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2] @ Float32[1, 2, 3].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[[1, 2]] @ Float32[[1, 2]].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+reshape(Float32[1, 2], [3]).
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+reshape(Float32[1, 2], [-1, 2]).
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+transpose(Float32[1, 2]).
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+transpose(Float32[[1, 2]], 0, 2).
+# --- Two precisions, or a dtype without arithmetic.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1] + Float64[1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1] @ Float64[1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32(1) + Float64(1).
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[1] + 1.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[1] + Int8[1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+-Int8[1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+sum(Int8[1]).
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[1] @ Int8[1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+transpose(Int8[[1]]).
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+reduceSum(Float32[1], "odd").
+# --- A place outside a tensor.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2][2].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2][-1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[[1, 2]][0, 2].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2][0, 0].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2][0.0].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2][1 / 2].
+# --- Operations that a tensor does not have.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1] < 2.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Int8[1] < Int8[2].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1] + "a".
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1] + true.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1] + [1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32(1) == "a".
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32(1) == [1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32(1) == ().
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32(1) < true.
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32("a").
+# --- Weights that do not quantize.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+quantize(Float32[[1, 2]], "Int16").
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+quantize(Float32[1, 2], "Int8").
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+quantize(Int8[[1]], "Int8").

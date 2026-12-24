@@ -377,7 +377,9 @@ A [Lean model](lean/README.md) of the kernel is proved sound and compared with
 the Rust code on valid and damaged certificates. `ebo proof lean` writes any
 program as Lean, where its answers and its properties can be proved. Matching
 in RDF graphs is proved sound and complete there, and compared with the runtime
-on random programs. Tensors, rules and decimals have no definition in Lean yet.
+on random programs. So are the exact bits of small tensors on the CPU, and there
+are error bounds for other orders of addition. Rules, decimals and functions such
+as `exp` have no definition in Lean yet.
 
 ## M17 · Rules and reflection
 

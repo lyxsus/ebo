@@ -1,7 +1,8 @@
 """Random Ebo programs for programs.py. A seed always gives the same ones.
 
-Half of them query random graphs. The others compute with functions, blocks and
-lists, whose names often shadow each other, and some of them fail.
+A third of them query random graphs. A third compute with functions, blocks and
+lists, whose names often shadow each other. The last third compute with tensors.
+Some programs of each kind fail.
 """
 
 import random
@@ -224,7 +225,114 @@ def computation(r):
     return "...std::prelude.\n...std::collections.\n" + "\n".join(lines) + "\n"
 
 
+# ---- Tensors ----
+
+TENSORS = """...std::prelude.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+"""
+# Numbers that lose digits, are too small for all digits or come near the largest one.
+EDGES = ["0", "1", "-1", "2", "3", "0.1", "0.2", "-0.3", "1 / 3", "16777217", "-16777216", "1e-3",
+         "1e-30", "1e-45", "3e-45", "1.1754942e-38", "7e37", "-1e38", "0.5", "2.5", "123.456"]
+
+
+def number(r):
+    return r.choice(EDGES) if r.random() < 0.6 else f"{r.uniform(-9, 9):.{r.randint(1, 9)}f}"
+
+
+def nested(r, shape, cell):
+    if not shape:
+        return cell(r)
+    return "[" + ", ".join(nested(r, shape[1:], cell) for _ in range(shape[0])) + "]"
+
+
+def dense(r, dtype, shape):
+    return dtype + (nested(r, shape, number) if shape else "[1][0]")
+
+
+def stretched(r, shape):
+    """A shape that broadcasts with this one, or sometimes another one."""
+    if r.random() < 0.05:
+        return [r.randint(1, 4) for _ in shape]
+    out = [1 if r.random() < 0.3 else d for d in shape]
+    return out[r.randint(0, len(out) - 1) :]
+
+
+def tensor(r, dtype, shape, depth):
+    """An expression that has this dtype and shape, unless it fails."""
+    kind = r.random() if depth else 0
+    e = lambda s: tensor(r, dtype, s, depth - 1)
+    if kind < 0.2:
+        other = "Float64" if dtype == "Float32" else "Float32"
+        return dense(r, other if r.random() < 0.02 else dtype, shape)
+    if kind < 0.45:
+        a, b = e(shape), e(stretched(r, shape))
+        if r.random() < 0.5:
+            a, b = b, a
+        return f"({a} {r.choice('+-*/')} {b})"
+    if kind < 0.6:
+        a, b = e(shape), number(r)
+        if r.random() < 0.5:
+            a, b = b, a
+        return f"(({a}) {r.choice('+-**/')} ({b}))"
+    if kind < 0.65:
+        return f"(-{e(shape)})"
+    if kind < 0.75 and len(shape) >= 2:
+        i, j = r.randrange(len(shape)), r.randrange(len(shape))
+        inner = list(shape)
+        inner[i], inner[j] = inner[j], inner[i]
+        return f"transpose({e(inner)}, {i}, {j})"
+    if kind < 0.9 and len(shape) >= 2:
+        k = r.randint(1, 9)
+        *batch, m, n = shape
+        return f"({e([*batch, m, k])} @ {e([*(batch if r.random() < 0.6 else []), k, n])})"
+    if kind < 0.95 and len(shape) == 2:
+        return f'dequantize(quantize({e(shape)}, "{r.choice(["Int4", "Int8"])}"))'
+    size = 1
+    for d in shape:
+        size *= d
+    return f"reshape({e([size])}, {shape})"
+
+
+def reduced(r, value, shape):
+    kind = r.randint(0, 7)
+    if kind < 3:
+        return f'reduceSum({value}, "{["left", "pairwise", "wide"][kind]}")'
+    if kind == 3:
+        return f"(mean({value}) * {number(r)} - sum({value}))"
+    if kind == 4:
+        return f"{value}[{', '.join(str(r.randrange(d + (r.random() < 0.1))) for d in shape)}]"
+    if kind == 5:
+        return f"({value} == {value})"
+    if kind == 6:
+        return f"toList({value})"
+    return value
+
+
+def dense_program(r):
+    lines = []
+    for i in range(4):
+        if r.random() < 0.15:
+            sign, bits = r.choice(["", "U"]), r.choice([1, 3, 4, 8, 16, 32, 64])
+            top = 2 ** (bits if sign else bits - 1)
+            low = 0 if sign else -top
+            pick = lambda r: str(r.choice([low, top - 1, 0 if sign else -1, low + r.randrange(top - low)]) + (r.random() < 0.02))
+            value = f"{sign}Int{bits}" + nested(r, [r.randint(1, 3) for _ in range(r.randint(1, 3))], pick)
+            lines.append(f"r{i} = {r.choice(['', 'toFloat32'])}({value}).")
+            continue
+        dtype = r.choice(["Float32", "Float32", "Float64"])
+        shape = [r.randint(1, 4) for _ in range(r.randint(1, 3))]
+        lines.append(f"t{i} = {tensor(r, dtype, shape, 3)}.")
+        lines.append(f"r{i} = {reduced(r, f't{i}', shape)}.")
+    return TENSORS + "\n".join(lines) + "\n"
+
+
+# ---- All kinds ----
+
+
 def programs(seed, count):
     for i in range(count):
         r = random.Random(f"{seed}/{i}")
-        yield query(r) if i % 2 else computation(r)
+        yield (computation, query, dense_program)[i % 3](r)

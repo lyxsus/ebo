@@ -159,7 +159,13 @@ impl Program {
             Target::Declaration(id) => return self.declared(*id),
             Target::Module(m) => Meaning::Place(self.module(*m).root.clone()),
             Target::Standard(name) => Meaning::Standard(match library::of(target) {
-                Some(entry) => entry.iri.clone(),
+                // One entry describes all widths of a whole number.
+                Some(entry) => match (entry.label.as_str(), name) {
+                    ("IntN" | "UIntN", Native::Declaration(name)) => {
+                        entry.iri.replace(&entry.label, name)
+                    }
+                    _ => entry.iri.clone(),
+                },
                 None => match name {
                     Native::Declaration(name) | Native::Namespace(name) => {
                         format!("urn:ebo:std:{name}")

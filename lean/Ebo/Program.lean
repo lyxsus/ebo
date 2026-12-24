@@ -17,90 +17,9 @@ every host holds for Ebo.
 Ebo also stops a program that uses too much memory, too many steps or numbers
 that are too large. Those limits are not part of this file.
 -/
-import Ebo.Match
+import Ebo.Dense
 
 namespace Ebo
-
-inductive Op where
-  | add | sub | mul | div | eq | ne | lt | le | gt | ge | and | or | implies
-  deriving DecidableEq, Repr
-
-/-- One node of a program. Names are the numbers of the nodes that declare
-them, so no two declarations share a name. -/
-inductive Expr where
-  | int (n : Int)
-  | str (s : String)
-  | bool (b : Bool)
-  | iri (s : String)
-  /-- A definition, a parameter or a loop variable. -/
-  | name (id : Nat)
-  /-- A name of the standard library. -/
-  | std (iri : String)
-  | member (e : Expr) (field : String)
-  | call (f : Expr) (args : List Expr)
-  | index (e key : Expr)
-  | not (e : Expr)
-  | neg (e : Expr)
-  | bin (op : Op) (a b : Expr)
-  | ite (c a b : Expr)
-  | lam (params : List Nat) (body : Expr)
-  /-- Definitions that are computed when something reads them. -/
-  | block (defs : List (Nat × Expr)) (body : Expr)
-  | list (items : List Expr)
-  | tuple (items : List Expr)
-  | record (fields : List (String × Expr))
-  /-- `body` gives a list for each item, and the lists are joined. -/
-  | each (id : Nat) (items body : Expr)
-  /-- A value with a declared type. -/
-  | typed (e type : Expr)
-  /-- Check the type of a parameter, then go on. -/
-  | check (id : Nat) (type next : Expr)
-  /-- A variable such as `?x`, where a function takes the name of a column. -/
-  | variable (name : String)
-  /-- An RDF term in a graph or a pattern. -/
-  | term (t : Rdf.Term)
-  /-- `graph { … }`. It has no variables and no captured values. -/
-  | graph (facts : List Rdf.Triple)
-  /-- `pattern(…) { … }`. Each atom is a tuple of a subject, a predicate and an
-  object. `$name` is the expression that the name stands for. -/
-  | pattern (columns : List String) (atoms : List Expr)
-  /-- Any other syntax, with its own words and its parts. -/
-  | other (kind text : String) (parts : List Expr)
-  deriving Repr, Inhabited
-
-mutual
-inductive Value where
-  | int (n : Int)
-  /-- A fraction in lowest terms, with a denominator above 1. -/
-  | frac (n : Int) (d : Nat)
-  | str (s : String)
-  | bool (b : Bool)
-  | iri (s : String)
-  | list (items : List Value)
-  | tuple (items : List Value)
-  | record (fields : List (String × Value))
-  | function (params : List Nat) (body : Expr) (env : List Frame)
-  | std (iri : String)
-  | variable (name : String)
-  | term (t : Rdf.Term)
-  | graph (g : Rdf.Graph)
-  /-- The default graph of a snapshot without inference, and what it covers. -/
-  | snapshot (g : Rdf.Graph) (coverage : Rdf.Coverage)
-  | pattern (p : Rdf.Plan)
-  | rows (r : Rdf.Rows)
-  /-- A value that only the host knows, such as a tensor. -/
-  | foreign (id : Nat)
-
-/-- Names that become known together. -/
-inductive Frame where
-  | values (known : List (Nat × Value))
-  /-- These definitions see each other and what is around them. -/
-  | defs (known : List (Nat × Expr))
-end
-
-instance : Inhabited Value := ⟨.int 0⟩
-
-abbrev Env := List Frame
 
 inductive Outcome where
   | ok (v : Value)
@@ -122,13 +41,6 @@ def Outcome.bind : Outcome → (Value → Outcome) → Outcome
 def Outcome.settled : Outcome → Bool
   | .ok _ | .failed _ => true
   | _ => false
-
-/-- What this file says about one operation. -/
-inductive Reply where
-  | value (v : Value)
-  | fails (why : String)
-  /-- Nothing. Ask the host. -/
-  | ask
 
 /-- Everything that Ebo does and this file does not define. -/
 structure Host where
@@ -176,39 +88,6 @@ def field : List (String × Value) → String → Option Value
   | [], _ => none
   | (k, v) :: rest, name => bif k == name then some v else field rest name
 
-/-- The number `n / d` for `d` above 0. -/
-def ratio (n : Int) (d : Nat) : Value :=
-  let g := Nat.gcd n.natAbs d
-  bif d / g == 1 then .int (n / g) else .frac (n / g) (d / g)
-
-def quotient (n d : Int) : Value :=
-  ratio (bif decide (d < 0) then -n else n) d.natAbs
-
-/-- The numerator and denominator of a number. -/
-def Value.number : Value → Option (Int × Int)
-  | .int n => some (n, 1)
-  | .frac n d => some (n, d)
-  | _ => none
-
-/-- Numbers, texts, Booleans and IRIs. No operation gives them a second meaning. -/
-def Value.simple : Value → Bool
-  | .int _ | .frac .. | .str _ | .bool _ | .iri _ => true
-  | _ => false
-
-/-- The simple values and those made of parts. -/
-def Value.inert : Value → Bool
-  | .list _ | .tuple _ | .record _ => true
-  | v => v.simple
-
-def order (op : Op) (a b : Int) : Reply := match op with
-  | .eq => .value (.bool (decide (a = b)))
-  | .ne => .value (.bool (decide (a ≠ b)))
-  | .lt => .value (.bool (decide (a < b)))
-  | .le => .value (.bool (decide (a ≤ b)))
-  | .gt => .value (.bool (decide (a > b)))
-  | .ge => .value (.bool (decide (a ≥ b)))
-  | _ => .ask
-
 def zero : Reply := .fails "division by zero"
 
 /-- Operators on whole numbers. -/
@@ -227,13 +106,6 @@ def fractions (op : Op) : Int × Int → Int × Int → Reply
     | .mul => .value (quotient (a * c) (b * d))
     | .div => bif decide (c = 0) then zero else .value (quotient (a * d) (b * c))
     | op => order op (a * d) (c * b)
-
-/-- `==` and `!=` once the answer is known. Nothing else applies to values
-that are not numbers. -/
-def same (op : Op) (equal : Bool) : Reply := match op with
-  | .eq => .value (.bool equal)
-  | .ne => .value (.bool !equal)
-  | _ => .fails "expected numbers"
 
 /-- Whether two lists are equal in every place, where `eq` may not know. One
 place that differs is enough. -/
@@ -255,6 +127,10 @@ def alike : (depth : Nat) → Value → Value → Option Bool
     | .frac a b, .frac c d => some (decide (a = c) && b == d)
     | .str a, .str b | .iri a, .iri b => some (a == b)
     | .bool a, .bool b => some (a == b)
+    | .tensor a, .tensor b => some (a == b)
+    | .float p a, .float q b => bif p == q then some (a.same b) else none
+    | .float .., b | b, .float .. | .tensor _, b | b, .tensor _ =>
+      bif b.inert then some false else none
     | .list as, .list bs | .tuple as, .tuple bs => pairwise (alike d) as bs
     | .record as, .record bs =>
       bif as.length == bs.length then
@@ -270,8 +146,8 @@ def union (a b : Rdf.Plan) : Reply :=
   bif namesDiffer a.columns b.columns then .fails "union needs the same columns"
   else .value (.pattern (.union a b))
 
-/-- An operator on values other than `&`, `|` and `implies`. -/
-def binary (op : Op) : Value → Value → Reply
+/-- An operator on values other than numbers with rounding and tensors. -/
+def plain (op : Op) : Value → Value → Reply
   | .int a, .int b => integers op a b
   | .str a, .str b => same op (a == b)
   | .bool a, .bool b => same op (a == b)
@@ -295,8 +171,14 @@ def binary (op : Op) : Value → Value → Reply
         | none => .ask
       | _ => bif a.inert && b.inert then .fails "expected numbers" else .ask
 
+/-- An operator on values other than `&`, `|` and `implies`. -/
+def binary (op : Op) (a b : Value) : Reply := match op with
+  | .dot => Dense.times a b
+  | op => bif Dense.Value.dense a || Dense.Value.dense b then Dense.calculate op a b
+    else plain op a b
+
 def Op.name : Op → String
-  | .add => "+" | .sub => "-" | .mul => "*" | .div => "/"
+  | .add => "+" | .sub => "-" | .mul => "*" | .div => "/" | .dot => "@"
   | .eq => "==" | .ne => "!=" | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">="
   | .and => "&" | .or => "|" | .implies => "implies"
 
@@ -328,19 +210,16 @@ def second (op : Op) : Value → Value → Reply
     | _ => .ask
   | .bool _, b | b, _ => bif b.inert then .fails "expected a Boolean" else .ask
 
-/-- An error, but only if `sure`. -/
-def Reply.need (what : String) (sure : Bool) : Reply :=
-  bif sure then .fails s!"expected {what}" else .ask
-
 def negated : Value → Reply
   | .int n => .value (.int (-n))
   | .frac n d => .value (.frac (-n) d)
-  | v => .need "a number" v.inert
+  | v => bif v.inert then .fails "expected a number" else Dense.negated v
 
 def member (name : String) : Value → Reply
   | .record fields => match field fields name with
     | some v => .value v
     | none => .fails s!"no field {name}"
+  | .weights w => Dense.member w name
   | v => .need "a record" v.inert
 
 def at_ : Value → Value → Reply
@@ -348,7 +227,8 @@ def at_ : Value → Value → Reply
     | some v => .value v
     | none => .fails "out of bounds"
   | .list _, k | .tuple _, k => .need "a whole number" k.inert
-  | v, k => .need "a list" ((match v with | .iri _ => false | v => v.simple) && k.inert)
+  | v, k => bif (match v with | .iri _ => false | v => v.simple) && k.inert
+    then .fails "expected a list" else Dense.select v [k]
 
 /-- The types that this file defines. -/
 def typeOf : Expr → Option (Value → Bool)
@@ -423,7 +303,7 @@ def covered : List Value → Option (List String)
   | .iri p :: rest => (covered rest).map (p :: ·)
   | _ => none
 
-/-- The standard functions of graphs, patterns and rows. The name lists the
+/-- The standard functions of graphs, patterns and rows, and then those of tensors. The name lists the
 named arguments, which follow the others. -/
 def relational (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -449,7 +329,7 @@ def relational (iri : String) (args : List Value) : Reply :=
     | .inr by_, .inr _ => bif decide (n ≤ 0) then .fails "expected a positive threshold"
       else .value (.pattern (.atLeast n.toNat by_ d p))
     | .inl r, _ | _, .inl r => r
-  | _, _ => .ask
+  | iri, args => Dense.function iri args
 
 /-- Evaluate a list of things from left to right. -/
 def all {α : Type} (f : α → Outcome) : List α → (List Value → Outcome) → Outcome
@@ -474,7 +354,7 @@ def defined : List String :=
   ["urn:ebo:std:collections#count", "urn:ebo:std:collections#map",
     "urn:ebo:std:collections#iterate", "urn:ebo:std:rdf#snapshot",
     "urn:ebo:std:rdf#snapshot(complete)", "urn:ebo:std:rdf#match", "urn:ebo:std:rdf#project",
-    "urn:ebo:std:rdf#atLeast(by,distinct)"]
+    "urn:ebo:std:rdf#atLeast(by,distinct)"] ++ Dense.names
 
 /-- Standard functions. `f` calls a function value. -/
 def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
@@ -484,6 +364,7 @@ def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     | .list items => .value (.int items.length)
     | .rows r => .value (.int r.keys.length)
     | .graph g => .value (.int g.length)
+    | .tensor ⟨_, d :: _, _⟩ => .value (.int d)
     | v => .need "a list" v.inert
   | "urn:ebo:std:collections#map", [g, v] => match v with
     | .list items => all (fun v => f g [v]) items fun vs => .ok (.list vs)
@@ -518,6 +399,7 @@ def Rdf.Term.closed : Rdf.Term → Bool
 def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) : Outcome :=
   match e with
   | .int n => .ok (.int n)
+  | .decimal s => (Dense.literal s).outcome h s!"the number {s}" []
   | .str s => .ok (.str s)
   | .bool b => .ok (.bool b)
   | .iri s => .ok (.iri s)
@@ -534,6 +416,8 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
     | f => all (ev env) args (apply h ev f)
   | .index e key => (ev env e).bind fun v => (ev env key).bind fun k =>
     (at_ v k).outcome h "index" [v, k]
+  | .items e keys => (ev env e).bind fun v => all (ev env) keys fun ks =>
+    (Dense.select v ks).outcome h "index" (v :: ks)
   | .not e => (ev env e).bind fun
     | .bool b => .ok (.bool !b)
     | v => (Reply.need "a Boolean" v.inert).outcome h "!" [v]
@@ -697,6 +581,8 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
       · exact le_all (le _) _ fun _ => le_standard h (le_apply h le) _ _
     · exact le_all (le _) _ fun _ => le_apply h le _ _
   case index => exact le_bind (le _ _) fun _ => le_bind (le _ _) fun _ => le_reply _ _ _ _
+  case decimal => exact le_reply _ _ _ _
+  case items => exact le_bind (le _ _) fun _ => le_all (le _) _ fun _ => le_reply _ _ _ _
   case not =>
     refine le_bind (le _ _) fun v => ?_
     split

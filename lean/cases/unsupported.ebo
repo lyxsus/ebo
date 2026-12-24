@@ -30,3 +30,63 @@ f == f.
 # ---
 f(x) = x.
 [1, f] == [1, f].
+# --- A dtype without a definition.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float16[1].
+# ---
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Bool[true].
+# --- Some indices of a tensor at once.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float32[1, 2][[1, 0]].
+# --- A function of a tensor without a definition.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+softmax(Float32[1, 2]).
+# --- Arithmetic without cells.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+Float64[[]] + 1.
+# --- Groups of weights with a scale and an offset.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+quantize(Float32[[1, 2]], "Int4", groupSize: 32).
+# --- A sum of tensors in a list.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+sum([Float32[1], Float32[2]]).
+# --- The sign of a decimal zero.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+-0.0.
+# --- An unsupported part leaves the others settled.
+...std::types.
+...std::tensor.
+...std::math.
+...std::nn.
+[Float32[1] + 1, exp(Float32[1])].
+# --- Arithmetic on decimal numbers, and a whole number of 128 bits in a tensor.
+...std::types.
+Float32[1e38 * 10].
+# ---
+...std::types.
+Float32[1e39].

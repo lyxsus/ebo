@@ -13,7 +13,7 @@ the Rust runtime. It is not a proof about the Rust runtime.
 
 Each file in lean/cases says by its name what must happen to its programs:
 
-- answers, patterns: Ebo and Lean give the same answer to every result.
+- answers, patterns, tensors: Ebo and Lean give the same answer to every result.
 - failures: Ebo refuses or fails, and Lean proves that the program fails.
 - unsupported: Lean says that a result is unknown.
 - rejected: Ebo's linker or checker refuses. The linker's refusal means that there
@@ -27,9 +27,11 @@ import argparse
 import collections
 import itertools
 import json
+import math
 import os
 import random
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -117,12 +119,31 @@ def matching(ours, theirs, names):
     return any(matching(rest, theirs[:i] + theirs[i + 1 :], n) for i, n in options[at])
 
 
+def bits(value):
+    """A finite number with its sign, so that the two zeros differ."""
+    return struct.pack("<d", value) if type(value) is float else None
+
+
+def real(parts):
+    """The number that Lean gives by its sign, its digits and its exponent."""
+    value = math.ldexp(parts["man"], parts["exp"])
+    return -value if parts["neg"] else value
+
+
 def same(expected, answer):
     """Whether Ebo's JSON says what Lean's does."""
     if isinstance(expected, list) and isinstance(answer, list):
         return len(expected) == len(answer) and all(map(same, expected, answer))
     if isinstance(expected, dict) and isinstance(answer, dict):
         kind = answer.get("kind")
+        if kind == "tensor":
+            # Ebo shows the first cells of a large tensor.
+            cells, shown = answer["cells"], expected.get("preview", [])
+            return (
+                all(expected.get(k) == answer[k] for k in ("kind", "dtype", "shape"))
+                and (len(shown) == len(cells) or expected["truncated"] and shown)
+                and all(map(same, shown, cells))
+            )
         if kind == "rows":
             return (
                 expected.get("kind") == "rows"
@@ -135,15 +156,18 @@ def same(expected, answer):
             return all(k not in expected or expected[k] == answer[k] for k in shared)
         keys = expected.keys() == answer.keys()
         return keys and all(same(expected[k], answer[k]) for k in answer)
-    # Ebo prints a whole number beyond 64 bits as text.
-    if type(answer) is int and abs(answer) >= 2**63 - 1:
-        return str(expected) == str(answer)
+    if isinstance(answer, dict) and answer.get("kind") == "float":
+        return bits(expected) == bits(real(answer))
+    # Ebo prints a whole number as text where JSON readers may round it: in a tensor
+    # from 2^53 on, elsewhere beyond 64 bits.
+    if type(answer) is int and abs(answer) >= 2**53 and isinstance(expected, str):
+        return expected == str(answer)
     return type(expected) is type(answer) and expected == answer
 
 
 def comparable(answer):
     """Ebo prints functions and names such as `Int` in forms of their own."""
-    return not any(f'"kind": "{k}"' in json.dumps(answer) for k in ("function", "standard"))
+    return not any(f'"kind": "{k}"' in json.dumps(answer) for k in ("function", "standard", "weights"))
 
 
 # ---- One program ----
@@ -280,7 +304,7 @@ def whole(program, answers):
 def judge(program):
     """Whether a case ended as the name of its file says."""
     c = program.counts
-    if program.expect in ("answers", "patterns"):
+    if program.expect in ("answers", "patterns", "tensors"):
         good = program.state == "certified" and not c["failing"] | c["unknown"] | c["limit"]
     elif program.expect == "failures":
         good = program.state == "certified" and c["agreed failures"] and not c["not compared"]

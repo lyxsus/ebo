@@ -96,6 +96,7 @@ operators = [
     ("-", ".sub"),
     ("*", ".mul"),
     ("/", ".div"),
+    ("@", ".dot"),
     ("==", ".eq"),
     ("!=", ".ne"),
     ("<", ".lt"),
@@ -134,6 +135,7 @@ literal(t, n) = {
         value::datatype == xsd::integer & matchesRegex(value::value, "^[0-9]+$") => term("int", [value::value]);
         value::datatype == xsd::boolean => term("bool", [value::value]);
         value::datatype == xsd::string => term("str", [string(value::value)]);
+        value::datatype in [xsd::decimal, xsd::double] => term("decimal", [string(value::value)]);
         else => other(t, n)
     }
 }.
@@ -544,6 +546,13 @@ expr(t, n) = {
         k in ["Reference", "Select", "Lookup"] => name(t, n);
         k == "Call" => call(t, n);
         k == "Index" & count(parts) == 2 => term("index", exprs(t, parts));
+        k == "Index" & count(parts) > 2 => term(
+            "items",
+            [
+                expr(t, parts[0]),
+                list([expr(t, parts[i]) for i in std::nn::arange(1, count(parts), 1)])
+            ]
+        );
         k == "Unary" => unary(t, n);
         k == "Binary" => binary(t, n);
         k == "Choice" & count(parts) == 3 => term("ite", exprs(t, parts));

@@ -169,6 +169,7 @@ def literal (n : Node) (otherwise : Expr) : Expr :=
       | none => otherwise
     else if d = xsd "boolean" then .bool (s == "true")
     else if d = xsd "string" then .str s
+    else if d = xsd "decimal" ∨ d = xsd "double" then .decimal s
     else otherwise
   | _, _ => otherwise
 
@@ -331,6 +332,7 @@ def call (c : Context) (n : Node) (parts : List (Node × Expr)) : Expr :=
 
 def operator (s : String) : Option Op := match s with
   | "+" => some .add | "-" => some .sub | "*" => some .mul | "/" => some .div
+  | "@" => some .dot
   | "==" => some .eq | "!=" => some .ne | "<" => some .lt | "<=" => some .le
   | ">" => some .gt | ">=" => some .ge | "&" => some .and | "|" => some .or
   | "implies" => some .implies | _ => none
@@ -379,6 +381,7 @@ def decode (c : Context) : Nat → Node → Expr
     | "Reference", _ | "Select", _ | "Lookup", _ => reference c n sub
     | "Call", parts => call c n (parts.map fun p => (p, ex p))
     | "Index", [a, b] => .index (ex a) (ex b)
+    | "Index", a :: b :: c :: keys => .items (ex a) (ex b :: ex c :: keys.map ex)
     | "Unary", [a] => match n.text with
       | "!" => .not (ex a)
       | "-" => .neg (ex a)

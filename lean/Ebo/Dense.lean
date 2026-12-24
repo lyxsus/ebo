@@ -1,0 +1,397 @@
+/-
+What Ebo does with tensors, floating point numbers and quantized weights. The
+mathematics is in `Ebo/Tensor.lean` and `Ebo/Float.lean`. This file says when an
+operation is an error and when these definitions do not know, which is `ask`.
+
+It is about the dtypes `Int1` to `Int64`, `UInt1` to `UInt64`, `Float32` and
+`Float64`. It asks about labelled axes, gradients, arithmetic on tensors
+without cells, and every function that it does not name.
+-/
+import Ebo.Value
+
+namespace Ebo.Dense
+open Tensor
+open Float (Num)
+
+/-! ## Decimal numbers -/
+
+def number (cs : List Char) : Option Nat :=
+  bif cs.isEmpty || !cs.all Char.isDigit then none
+  else some (cs.foldl (fun n c => 10 * n + (c.toNat - 48)) 0)
+
+def exponent : List Char → Option Int
+  | [] => some 0
+  | '-' :: cs => (number cs).map fun n => -(n : Int)
+  | '+' :: cs | cs => (number cs).map Int.ofNat
+
+/-- Read `12.50` or `1e-3`. -/
+def decimal (text : String) : Option (Int × Nat) := do
+  let cs := text.toList
+  let isE (c : Char) : Bool := c == 'e' || c == 'E'
+  let front := cs.takeWhile (!isE ·)
+  let e ← exponent ((cs.dropWhile (!isE ·)).drop 1)
+  let left := front.takeWhile (· != '.')
+  let right := (front.dropWhile (· != '.')).drop 1
+  let n ← number (left ++ right)
+  let e := e - right.length
+  -- An exponent that no number of Ebo reaches stays open.
+  if e.natAbs > 5000 then none
+  let (n, d) := (n * 10 ^ e.toNat, 10 ^ (-e).toNat)
+  let g := Nat.gcd n d
+  return (Int.ofNat (n / g), d / g)
+
+def literal (text : String) : Reply := match decimal text with
+  | some (n, d) => .value (.decimal n d)
+  | none => .ask
+
+/-! ## Making tensors -/
+
+inductive Got where
+  | cells (shape : Shape) (leaves : List Value)
+  | ragged
+  | open_
+
+def join : List Got → Got
+  | [] => .cells [0] []
+  | [.cells s vs] => .cells (1 :: s) vs
+  | .cells s vs :: rest => match join rest with
+    | .cells (n :: t) ws => bif s == t then .cells ((n + 1) :: t) (vs ++ ws) else .ragged
+    | .cells [] _ => .ragged
+    | g => g
+  | g :: _ => g
+
+def isList : Value → Bool
+  | .list _ => true
+  | _ => false
+
+/-- The shape of nested lists, and what they hold in order. All lists on one level need
+the same length. -/
+def collect : Nat → List Value → Got
+  | 0, _ => .open_
+  | d + 1, vs =>
+    bif vs.isEmpty then .cells [0] []
+    else bif vs.all isList then
+      join (vs.map fun | .list xs => collect d xs | _ => .open_)
+    else bif vs.any isList then .ragged
+    else .cells [vs.length] vs
+
+/-- A cell of a new tensor. Nothing means that this file cannot tell. -/
+inductive Leaf where
+  | whole (n : Int)
+  | real (x : Num)
+  | bad
+  | open_
+
+def fraction (t : Dtype) (n : Int) (d : Nat) : Leaf :=
+  match t with
+  | .float p =>
+    -- Ebo refuses a whole number of 128 bits, also where the dtype could hold it.
+    bif d == 1 && decide (n.natAbs ≥ 2 ^ 127) then .open_
+    else match Float.ofFraction p.format n d with
+      | some x => .real x
+      | none => .bad
+  | t => bif d == 1 && t.holds n then .whole n else .bad
+
+def leaf (t : Dtype) : Value → Leaf
+  | .int n => fraction t n 1
+  | .frac n d | .decimal n d => fraction t n d
+  | .float _ x => match t with
+    | .float p => match x.to p.format with
+      | some x => .real x
+      | none => .bad
+    | _ => .bad
+  | .tensor _ => .bad
+  | v => bif v.inert then .bad else .open_
+
+def leaves (t : Dtype) (vs : List Value) : Option (Option Cells) :=
+  let ls := vs.map (leaf t)
+  bif ls.any (fun | .bad => true | _ => false) then some none
+  else match t with
+    | .float p => (every (fun | .real x => some x | _ => none) ls).map (some <| .real p ·)
+    | _ => (every (fun | .whole n => some n | _ => none) ls).map (some <| .whole ·)
+
+/-- `Float32[…]` and `tensor("Float32", […])`. -/
+def build (t : Dtype) (vs : List Value) : Reply :=
+  match collect 64 vs with
+  | .ragged => .fails "ragged tensor"
+  | .open_ => .ask
+  | .cells shape vs => match leaves t vs with
+    | some (some cells) => .value (.tensor ⟨t, shape, cells⟩)
+    | some none => .fails "a cell is outside the dtype"
+    | none => .ask
+
+/-- The dtype with the name of a type in the standard library. -/
+def dtype (iri : String) : Option Dtype :=
+  let home := "urn:ebo:std:types#".toList
+  let cs := iri.toList
+  bif cs.take home.length == home then named (cs.drop home.length) else none
+
+/-! ## Reading tensors -/
+
+def Cells.map (f : {α : Type} → List α → List α) : Cells → Cells
+  | .whole l => .whole (f l)
+  | .real p l => .real p (f l)
+
+def Cells.values : Cells → List Value
+  | .whole l => l.map .int
+  | .real p l => l.map (.float p)
+
+/-- A tensor without axes is a number. -/
+def number! (t : Tensor) : Value := match t.shape, Cells.values t.cells with
+  | [], [v] => v
+  | _, _ => .tensor t
+
+/-- `t[i, j, …]`: one key for each axis from the first on. -/
+def pick : Tensor → List Value → Reply
+  | t, [] => .value (number! t)
+  | ⟨_, [], _⟩, _ => .fails "a number has no axis"
+  | ⟨t, d :: ds, cells⟩, .int n :: keys =>
+    bif decide (n < 0) || decide (n ≥ d) then .fails "out of bounds"
+    else pick ⟨t, ds, Cells.map (fun l => (l.drop (n.toNat * size ds)).take (size ds)) cells⟩ keys
+  | _, .frac .. :: _ | _, .str _ :: _ | _, .bool _ :: _ | _, .decimal .. :: _ | _, .float .. :: _ =>
+    .fails "expected a whole number"
+  | _, _ => .ask
+
+/-- `v[k, …]` for a value that is not a list. -/
+def select (v : Value) (keys : List Value) : Reply := match v with
+  | .std iri => match dtype iri with
+    | some t => build t keys
+    | none => .ask
+  | .tensor t => pick t keys
+  | _ => .ask
+
+/-- Nested lists of the cells. -/
+def nested : Shape → List Value → Value
+  | [], vs => vs.headD (.list [])
+  | d :: ds, vs =>
+    .list ((List.range d).map fun i => nested ds ((vs.drop (i * size ds)).take (size ds)))
+
+/-! ## Arithmetic -/
+
+def nonfinite : Reply := .fails "the result is not finite"
+
+/-- The operations that give a number. -/
+def step (p : Precision) : Op → Option (Num → Num → Option Num)
+  | .add => some (Float.add p.format)
+  | .sub => some (Float.sub p.format)
+  | .mul => some (Float.mul p.format)
+  | .div => some (Float.div p.format)
+  | _ => none
+
+def compare (op : Op) (x y : Num) : Reply :=
+  order op (x.units Float.binary64) (y.units Float.binary64)
+
+/-- An operator on two numbers of one precision. -/
+def scalars (p : Precision) (op : Op) (x y : Num) : Reply := match step p op with
+  | some f => bif (match op with | .div => y.man == 0 | _ => false) then .fails "division by zero"
+    else match f x y with
+      | some z => .value (.float p z)
+      | none => nonfinite
+  | none => compare op x y
+
+/-- A number that meets a tensor or a floating point number takes its precision. -/
+def meet (p : Precision) : Value → Option (Option Num)
+  | .float _ x => some (x.to p.format)
+  | .int n => some (Float.ofFraction p.format n 1)
+  | .frac n d | .decimal n d => some (Float.ofFraction p.format n d)
+  | _ => none
+
+def filled (p : Precision) (op : Op) (a b : Shape) (xs ys : List Num) : Reply :=
+  bif size a == 0 || size b == 0 then .ask
+  else match step p op with
+    | none => .ask
+    | some f => match broadcast a b with
+      | none => .fails "the shapes do not broadcast"
+      | some _ => match elementwise f a b xs ys with
+        | some (out, zs) => .value (.tensor ⟨.float p, out, .real p zs⟩)
+        | none => nonfinite
+
+def Op.arithmetic : Op → Bool
+  | .add | .sub | .mul | .div => true
+  | _ => false
+
+/-- An operator where one side is a tensor or a floating point number. -/
+def calculate (op : Op) : Value → Value → Reply
+  | .float p x, .float q y => bif p == q then scalars p op x y
+    else .fails "the precisions differ"
+  | .tensor s, .tensor t => match op with
+    | .eq => .value (.bool (s == t))
+    | .ne => .value (.bool !(s == t))
+    | .lt | .le | .gt | .ge => .fails "tensors have no order"
+    | op => bif !Op.arithmetic op then .ask else match s.cells, t.cells with
+      | .real p xs, .real q ys => bif p == q then filled p op s.shape t.shape xs ys
+        else .fails "the precisions differ"
+      | _, _ => .fails "only Float32 and Float64 tensors have arithmetic"
+  | .float p x, .tensor t => scaled op t (.float p x) true
+  | .float p x, v => match meet p v with
+    | some (some y) => scalars p op x y
+    | some none => nonfinite
+    | none => .need "numbers" v.inert
+  | v, .float p y => match v with
+    | .tensor t => scaled op t (.float p y) false
+    | v => match meet p v with
+      | some (some x) => scalars p op x y
+      | some none => nonfinite
+      | none => .need "numbers" v.inert
+  | .tensor t, v => scaled op t v false
+  | v, .tensor t => scaled op t v true
+  | _, _ => .ask
+where
+  /-- An operator on a tensor and a value that is not one. -/
+  scaled (op : Op) (t : Tensor) (v : Value) (swapped : Bool) : Reply := match op with
+    | .eq | .ne => match v with
+      | .int _ | .str _ | .bool _ | .list _ | .record _ => same op false
+      | _ => .ask
+    | .lt | .le | .gt | .ge => .need "numbers" (match v with | .int _ => true | _ => false)
+    | op => bif !Op.arithmetic op then .ask else match t.cells with
+      | .whole _ => match v with
+        | .decimal .. | .float .. => .fails "only Float32 and Float64 tensors have arithmetic"
+        | v => .need "a floating point tensor" v.inert
+      | .real p xs => match meet p v with
+        | some (some y) => bif swapped then filled p op [] t.shape [y] xs
+          else filled p op t.shape [] xs [y]
+        | some none => nonfinite
+        | none => .need "numbers" v.inert
+
+def Value.dense : Value → Bool
+  | .tensor _ | .float .. => true
+  | _ => false
+
+/-- `a @ b`. -/
+def times : Value → Value → Reply
+  | .tensor s, .tensor t => match s.cells, t.cells with
+    | .real p xs, .real q ys =>
+      bif p != q then .fails "the precisions differ"
+      else bif size s.shape == 0 || size t.shape == 0 then .ask
+      else match product s.shape t.shape with
+        | none => .fails "the shapes have no product"
+        | some r => match matmul (floating p.format) s.shape t.shape xs ys with
+          | some zs => .value (number! ⟨.float p, r.out, .real p zs⟩)
+          | none => nonfinite
+    | _, _ => .fails "only Float32 and Float64 tensors have products"
+  | _, _ => .ask
+
+def negated : Value → Reply
+  | .decimal n d => bif n == 0 then .ask else .value (.decimal (-n) d)
+  | .float p x => .value (.float p x.negate)
+  | .tensor ⟨t, s, .real p xs⟩ => bif size s == 0 then .ask
+    else .value (.tensor ⟨t, s, .real p (xs.map (·.negate))⟩)
+  | .tensor ⟨_, _, .whole _⟩ => .fails "only Float32 and Float64 tensors have arithmetic"
+  | _ => .ask
+
+/-! ## Functions -/
+
+def finite (p : Precision) : Option Num → Reply
+  | some x => .value (.float p x)
+  | none => nonfinite
+
+/-- A sum of all cells. Ebo names the three ways to add. -/
+def reduce (p : Precision) (xs : List Num) : String → Reply
+  | "left" => finite p (sum (floating p.format) xs)
+  | "pairwise" => finite p (pairwise (floating p.format) 64 xs)
+  | "wide" => finite p ((sum (floating Float.binary64) xs).bind (Num.to p.format))
+  | _ => .fails "a sum is left, pairwise or wide"
+
+def mean (p : Precision) (xs : List Num) : Reply :=
+  bif xs.isEmpty then .fails "mean of an empty tensor"
+  else finite p <| ((sum (floating p.format) xs).bind
+    (Float.div Float.binary64 · (ofWhole xs.length))).bind (Num.to p.format)
+
+def quantize (p : Precision) (n k : Nat) (xs : List Num) (name : String) : Reply :=
+  match (match name with | "Int8" => some (8, 127) | "Int4" => some (4, 7) | _ => none) with
+  | none => .fails "weights are Int4 or Int8"
+  | some (bits, max) =>
+    let f := p.format
+    let rows := (List.range n).map fun i => (xs.drop (i * k)).take k
+    let made := every (fun row => (scale f max row).bind fun s =>
+      (every (code f max s) row).bind fun cs =>
+        (every (weight f s) cs).map fun _ => (s, cs)) rows
+    match made with
+    | none => nonfinite
+    | some rs => .value (.weights
+        ⟨⟨.int bits, [n, k], .whole (rs.flatMap (·.2))⟩, ⟨.float p, [n], .real p (rs.map (·.1))⟩⟩)
+
+def dequantize (w : Weights) : Reply := match w.codes, w.scales.cells with
+  | ⟨_, [n, k], .whole cs⟩, .real p ss =>
+    match every (fun i => ss[i / k]?.bind fun s => cs[i]?.bind (weight p.format s))
+        (List.range (n * k)) with
+    | some xs => .value (.tensor ⟨.float p, [n, k], .real p xs⟩)
+    | none => nonfinite
+  | _, _ => .ask
+
+def exchange (t : Tensor) (i j : Nat) : Reply :=
+  bif size t.shape == 0 then .ask else match t.cells with
+  | .whole _ => .fails "expected a Float32 or Float64 tensor"
+  | .real p xs => bif decide (i ≥ t.shape.length) || decide (j ≥ t.shape.length)
+    then .fails "no such axis"
+    else match Tensor.transpose i j t.shape xs with
+      | some (out, ys) => .value (.tensor ⟨t.dtype, out, .real p ys⟩)
+      | none => .ask
+
+def extents : List Value → Option (Option Shape)
+  | [] => some (some [])
+  | .int n :: rest => bif decide (n < 0) then some none
+    else (extents rest).map (·.map (n.toNat :: ·))
+  | v :: rest => bif v.inert then some none else (extents rest).bind fun _ => none
+
+def reshape (t : Tensor) (keys : List Value) : Reply := match extents keys with
+  | some (some s) => bif size s == size t.shape then .value (.tensor { t with shape := s })
+    else .fails "the number of cells changes"
+  | some none => .fails "expected whole numbers"
+  | none => .ask
+
+def member (w : Weights) : String → Reply
+  | "codes" => .value (.tensor w.codes)
+  | "scales" => .value (.tensor w.scales)
+  | _ => .ask
+
+/-- The standard functions of tensors that this file defines. -/
+def names : List String :=
+  ["urn:ebo:std:math#sum", "urn:ebo:std:math#mean", "urn:ebo:std:tensor#reduceSum",
+    "urn:ebo:std:tensor#shapeOf", "urn:ebo:std:tensor#toList", "urn:ebo:std:tensor#reshape",
+    "urn:ebo:std:tensor#transpose", "urn:ebo:std:tensor#matmul", "urn:ebo:std:tensor#tensor",
+    "urn:ebo:std:nn#toFloat32", "urn:ebo:std:nn#quantize", "urn:ebo:std:nn#dequantize",
+    "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
+
+def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
+  | _, some x => finite p x
+  | .tensor _, none => .fails "expected a number"
+  | v, none => .need "a number" v.inert
+
+def function (iri : String) (args : List Value) : Reply := match iri, args with
+  | "urn:ebo:std:math#sum", [.tensor ⟨_, _, .real p xs⟩] => reduce p xs "left"
+  | "urn:ebo:std:math#sum", [.tensor _] => .fails "expected a Float32 or Float64 tensor"
+  | "urn:ebo:std:math#mean", [.tensor ⟨_, _, .real p xs⟩] => mean p xs
+  | "urn:ebo:std:math#mean", [.tensor _] => .fails "expected a Float32 or Float64 tensor"
+  | "urn:ebo:std:tensor#reduceSum", [.tensor ⟨_, _, .real p xs⟩, .str policy] => reduce p xs policy
+  | "urn:ebo:std:tensor#reduceSum", [.tensor ⟨_, _, .whole _⟩, .str _] =>
+    .fails "expected a Float32 or Float64 tensor"
+  | "urn:ebo:std:tensor#shapeOf", [.tensor t] => .value (.list (t.shape.map fun (n : Nat) => .int n))
+  | "urn:ebo:std:tensor#toList", [.tensor t] => bif t.shape.isEmpty then .ask
+    else .value (nested t.shape (Cells.values t.cells))
+  | "urn:ebo:std:tensor#reshape", [.tensor t, .list keys] => reshape t keys
+  | "urn:ebo:std:tensor#transpose", [.tensor t] =>
+    bif decide (t.shape.length < 2) then .fails "expected two axes or more"
+    else exchange t (t.shape.length - 2) (t.shape.length - 1)
+  | "urn:ebo:std:tensor#transpose", [.tensor t, .int (.ofNat i), .int (.ofNat j)] => exchange t i j
+  | "urn:ebo:std:tensor#matmul", [a, b] => times a b
+  | "urn:ebo:std:tensor#tensor", [.str name, .list vs] => match named name.toList with
+    | some t => build t vs
+    | none => .ask
+  | "urn:ebo:std:nn#toFloat32", [.tensor ⟨_, s, cells⟩] => bif size s == 0 then .ask else
+    match (match cells with
+      | .whole ns => every (fun n =>
+          Float.round Float.binary32 (decide (n < 0)) n.natAbs 1 0) ns
+      | .real _ xs => every (Num.to Float.binary32) xs) with
+    | some ys => .value (.tensor ⟨.float .float32, s, .real .float32 ys⟩)
+    | none => nonfinite
+  | "urn:ebo:std:nn#quantize", [.tensor ⟨_, s, cells⟩, .str name] => match s, cells with
+    | [n, k], .real p xs => bif n * k == 0 then .fails "a weight matrix has cells"
+      else quantize p n k xs name
+    | _, _ => .fails "expected a Float32 or Float64 matrix"
+  | "urn:ebo:std:nn#dequantize", [.weights w] => dequantize w
+  | "urn:ebo:std:types#Float32", [v] => cast .float32 v
+  | "urn:ebo:std:types#Float64", [v] => cast .float64 v
+  | _, _ => .ask
+
+end Ebo.Dense

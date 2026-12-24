@@ -26,8 +26,9 @@ definitions here. Lean sorts every result into one of these:
 | `unknown` | It needs something that is not defined here. The first such thing is named |
 | `limit` | It did not end within 1,000 nested steps |
 
-In the 171 example programs, 149 of 1,183 results are proved and 1,032 are
-unknown. Most of those need tensors, rules, files or decimal numbers.
+In the 171 example programs, 194 of 1,192 results are proved and 996 are
+unknown, because they need something that is not defined here, such as rules,
+files or `exp`.
 
 ### What is defined
 
@@ -59,6 +60,24 @@ SPARQL does:
   one, the result is `unknown`.
 - An output that no fact binds, a wrong column and a capture that is no RDF term
   are errors. A variable without a value never reaches a result.
+
+[Float.lean](Ebo/Float.lean) and [Tensor.lean](Ebo/Tensor.lean) define numbers and
+tensors, and [Dense.lean](Ebo/Dense.lean) says what Ebo does with them:
+
+- `Int1` to `Int64` and `UInt1` to `UInt64` hold exact whole numbers. A cell outside
+  its dtype is an error, and so is any arithmetic, because Ebo has none for these
+  tensors.
+- `Float32` and `Float64` hold finite IEEE 754 numbers. `+ - * /` round the exact
+  result once, to the nearest number and to an even last digit in a tie. A result that
+  is not finite is an error. A number that meets a tensor takes its dtype.
+- Shapes are row-major and broadcast from their last axes. `sum`, `mean`, `@` and
+  `reduceSum(…, "left")` add from left to right and round after each step.
+  `"pairwise"` adds halves, and `"wide"` adds in `Float64`.
+- `quantize` to `Int4` and `Int8` gives one scale for each row, and `dequantize`
+  brings the weights back.
+
+The other dtypes, groups of weights with offsets, labelled axes, `exp`, `softmax`,
+gradients and arithmetic on decimal numbers are `unknown`.
 
 ### What is proved
 
@@ -113,6 +132,40 @@ read and paint a grid. They assume that `sortOrder` is a stable sort, that
 module does. `programs.py` tests the first two. The last was tested once, on 200
 random rule programs against the module at commit 196cb8f, which is not public.
 
+### Tensors on real hardware
+
+These theorems are in [Float.lean](Ebo/Float.lean), [Tensor.lean](Ebo/Tensor.lean) and
+[Backend.lean](Ebo/Backend.lean):
+
+| Theorem | What it says |
+| --- | --- |
+| `Float.nearest_best`, `nearest_even` | Rounding picks the nearest number, and the even one in a tie |
+| `Float.add_close` | A finite sum of two numbers is off by at most the share 2⁻²⁴ of the exact sum in `Float32`, or 2⁻⁵³ in `Float64`, also for the smallest numbers |
+| `Tensor.offset_place`, `place_offset`, `expand_total` | Each index has one cell, and broadcasting fills every cell of the common shape |
+| `Tensor.exact_sum_perm` | Exact sums do not depend on the order. `Float.add_not_associative` shows that rounded ones do |
+| `Tensor.quantize_close` | A weight comes back within half a scale, plus what rounding the quotient adds, unless its code was cut off |
+| `Backend.tiled_product`, `byPanel_product` | **CPU.** A matrix product in blocks, panels and groups of rows has the bits of the plain sums, however the loops are cut |
+| `Backend.same_order` | **Threads.** So has any schedule that keeps the order of the terms of each cell |
+| `Backend.fused`, `in_parts` | **Fused steps and vector lanes.** One pass over the cells, in parts of any size, has the bits and the errors of one array for each step |
+| `Backend.Faithful.same` | **Compiled code.** Operations that give the right bits give the right products and sums |
+| `Backend.sum_close` | The error of `sum` over n numbers is at most ((1 + u)ⁿ − 1) times the sum of their sizes, where u is the share above |
+| `Backend.Order.certificate`, `two_backends` | **GPU.** The same bound for any order of additions, by the number of roundings on the longest path, and for the difference of two backends |
+| `Backend.Order.metal4_close`, `metal16_sum` | The bound for the four and sixteen partial totals of the Metal kernels |
+
+They are about models of the kernels that are written in Lean, not about the Rust,
+Metal or WebGPU code. For real code they hold under these assumptions:
+
+- The code adds in the order of its model.
+- Each instruction, and each lane of a vector instruction, rounds as IEEE 754 says, to
+  the nearest number. The CPU code does not fuse a product with a sum.
+- For partial totals, no product is so small that it loses digits. This is the
+  condition `Near` of the theorems. A fused product and sum is allowed there.
+
+Results of Metal, WebGPU or generated code have not been compared with
+Lean. The CPU has, with small tensors, as the next section says. The larger blocks
+are compared with plain sums by the tests in
+[dense.rs](../crates/ebo-runtime/src/program/dense.rs).
+
 ### What is tested
 
 Nothing here is a proof about the Rust runtime. [programs.py](programs.py) tests
@@ -127,7 +180,8 @@ It takes the programs in [cases](cases), the examples and random programs from
 with the graph that `ebo proof lean --graph` prints, every proved answer with
 `ebo run`, and every proved error with an error of `ebo run`. A program that fails
 while Lean has all of its answers is a problem, and so is the opposite. The report
-counts the results that could not be compared.
+counts the results that could not be compared. Floating point answers must have the same
+bits, including the sign of zero.
 
 ### What stays trusted
 
@@ -209,6 +263,11 @@ floating-point numbers, or the exact rational laws of `prove` and `orient`.
 | [Ebo/Program.lean](Ebo/Program.lean) | What Ebo programs mean |
 | [Ebo/Rdf.lean](Ebo/Rdf.lean) | Terms, graphs, datasets and isomorphism |
 | [Ebo/Match.lean](Ebo/Match.lean) | Patterns and plans, and the proof that matching is sound and complete |
+| [Ebo/Float.lean](Ebo/Float.lean) | Rounding of `Float32` and `Float64`, and its error |
+| [Ebo/Tensor.lean](Ebo/Tensor.lean) | Shapes, broadcasting, sums, products and quantization |
+| [Ebo/Dense.lean](Ebo/Dense.lean) | Ebo's operations on tensors, with their errors |
+| [Ebo/Backend.lean](Ebo/Backend.lean) | What kernels must keep, and error bounds for other orders |
+| [Ebo/Value.lean](Ebo/Value.lean) | Expressions and values |
 | [Ebo/RuleIr.lean](Ebo/RuleIr.lean) | Ebobo's joins, and the proof that they find what the reference finds |
 | [Ebo/Syntax.lean](Ebo/Syntax.lean) | The syntax tree, the program that it means and the check of its names |
 | [Ebo/Translation.lean](Ebo/Translation.lean) | What the certificate of a translation is worth |

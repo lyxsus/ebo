@@ -1,5 +1,10 @@
 import Ebo.Kernel
 import Ebo.Polynomial
+import Ebo.Float
+import Ebo.Tensor
+import Ebo.Backend
+import Ebo.Value
+import Ebo.Dense
 import Ebo.Program
 import Ebo.Rdf
 import Ebo.Match

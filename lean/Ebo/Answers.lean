@@ -23,12 +23,22 @@ deriving instance ToExpr for Rdf.Pattern
 deriving instance ToExpr for Rdf.Plan
 deriving instance ToExpr for Rdf.Coverage
 deriving instance ToExpr for Rdf.Rows
+deriving instance ToExpr for Float.Num
+deriving instance ToExpr for Tensor.Precision
+deriving instance ToExpr for Tensor.Dtype
+deriving instance ToExpr for Tensor.Cells
+deriving instance ToExpr for Tensor
+deriving instance ToExpr for Weights
 
 /-- A value as a Lean term. A function has none, because it carries every
 definition around it. -/
 partial def Value.quoted : Value → Option Quoted
   | .int n => some <| mkApp (mkConst ``Value.int) (toExpr n)
   | .frac n d => some <| mkApp2 (mkConst ``Value.frac) (toExpr n) (toExpr d)
+  | .decimal n d => some <| mkApp2 (mkConst ``Value.decimal) (toExpr n) (toExpr d)
+  | .float p x => some <| mkApp2 (mkConst ``Value.float) (toExpr p) (toExpr x)
+  | .tensor t => some <| mkApp (mkConst ``Value.tensor) (toExpr t)
+  | .weights w => some <| mkApp (mkConst ``Value.weights) (toExpr w)
   | .str s => some <| mkApp (mkConst ``Value.str) (toExpr s)
   | .bool b => some <| mkApp (mkConst ``Value.bool) (toExpr b)
   | .iri s => some <| mkApp (mkConst ``Value.iri) (toExpr s)
@@ -60,11 +70,27 @@ def Rdf.Term.shown : Rdf.Term → String
   | .iri s => s
   | t => t.text
 
+/-- A floating point number by its parts, since its decimal digits are not part of
+the definitions. -/
+def Float.Num.json (x : Float.Num) : Json :=
+  Json.mkObj [("exp", toJson x.exp), ("kind", "float"), ("man", x.man), ("neg", x.neg)]
+
+def Tensor.json (t : Tensor) : Json :=
+  let cells := match t.cells with
+    | .whole ns => ns.map toJson
+    | .real _ xs => xs.map Float.Num.json
+  Json.mkObj [("cells", Json.arr cells.toArray), ("dtype", t.dtype.name), ("kind", "tensor"),
+    ("shape", toJson t.shape)]
+
 /-- A value as JSON, in the form of `ebo run --json`. A graph carries its
 triples, and rows the number of their witnesses. -/
 partial def Value.json : Value → Json
   | .int n => toJson n
   | .frac n d => s!"{n}/{d}"
+  | .decimal n d => if n = 0 then "0.0" else if d = 1 then s!"decimal({n})" else s!"decimal({n}/{d})"
+  | .float _ x => x.json
+  | .tensor t => t.json
+  | .weights w => Json.mkObj [("codes", w.codes.json), ("kind", "weights"), ("scales", w.scales.json)]
   | .str s => s
   | .bool b => b
   | .iri s => s
@@ -87,9 +113,10 @@ partial def Value.json : Value → Json
 /-- The standard functions and the syntax in an expression that only the host
 knows. -/
 partial def Expr.unknown : Ebo.Expr → List String
-  | .std s => if defined.contains s || (typeOf (.std s)).isSome then [] else [s]
+  | .std s => if defined.contains s || (typeOf (.std s)).isSome
+      || (Dense.dtype s).isSome then [] else [s]
   | .member e _ | .not e | .neg e | .lam _ e => e.unknown
-  | .call f es => (f :: es).flatMap unknown
+  | .call f es | .items f es => (f :: es).flatMap unknown
   | .index a b | .bin _ a b | .each _ a b | .typed a b | .check _ a b => a.unknown ++ b.unknown
   | .ite a b c => [a, b, c].flatMap unknown
   | .block defs e => (e :: defs.map (·.2)).flatMap unknown
