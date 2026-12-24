@@ -190,6 +190,8 @@ pub(super) struct Pool {
 
 /// Failed runs after which a function stays with the evaluator.
 const TRIES: u32 = 3;
+/// Calls that a problem names.
+const NAMED: usize = 16;
 /// Calls after which lowering a function pays off.
 const WARM: u32 = 2;
 
@@ -348,6 +350,7 @@ fn declared(program: &Program, id: BindingId) -> Option<Declared> {
             found.parameters.push((i, check));
         }
     }
+    found.numeric &= !found.parameters.is_empty() || b.annotation().is_some();
     if let Some(annotation) = b.annotation() {
         found.result = Some(typed(annotation, b.name.text())?);
     }
@@ -1087,6 +1090,8 @@ struct Run<'r, 'p> {
     globals: Vec<Option<Value>>,
     /// Why the evaluator failed inside this run.
     problem: Option<Problem>,
+    /// The function to name in the problem, called from outside this run.
+    blamed: Option<BindingId>,
     /// Steps that one loop may take.
     limit: usize,
     fixed: usize,
@@ -1103,7 +1108,8 @@ struct Run<'r, 'p> {
 
 enum Step {
     Done(Value),
-    Jump(Rc<Body>, Rc<Frame>),
+    /// A call to run, with the place that makes it.
+    Jump(Rc<Body>, Rc<Frame>, At),
 }
 
 impl<'r, 'p> Run<'r, 'p> {
@@ -1118,6 +1124,7 @@ impl<'r, 'p> Run<'r, 'p> {
             host,
             globals: vec![],
             problem: None,
+            blamed: None,
             limit,
             fixed,
             depth,
@@ -1136,7 +1143,7 @@ impl<'r, 'p> Run<'r, 'p> {
         }
         body.code(self.program, self.pool)?;
         let frame = self.given(body, None, arguments);
-        let answer = self.run(body, frame, false);
+        let answer = self.run(body, frame, None, false);
         let made = !self.kept.is_empty();
         for frame in self.kept.iter().filter_map(Weak::upgrade) {
             let places = std::mem::take(&mut *frame.places.borrow_mut());
@@ -1260,12 +1267,56 @@ fn data(v: &Value) -> bool {
 }
 
 impl Run<'_, '_> {
-    fn body(&mut self, body: &Rc<Body>, frame: Rc<Frame>) -> Option<Value> {
-        self.run(body, frame, true)
+    fn body(&mut self, body: &Rc<Body>, frame: Rc<Frame>, at: Option<At>) -> Option<Value> {
+        self.run(body, frame, at, true)
+    }
+
+    /// Say in the problem which calls led to it. A call that ends a function
+    /// of the same module took the place of its caller.
+    fn trace(&mut self, body: &Body, at: Option<At>, earlier: Vec<(Rc<Body>, Option<At>)>) {
+        if self.problem.is_none() {
+            return;
+        }
+        self.name(body, at);
+        for (body, at) in earlier.into_iter().rev() {
+            self.name(&body, at);
+        }
+    }
+
+    fn name(&mut self, body: &Body, at: Option<At>) {
+        let (Some(id), Some(host), Some(problem)) = (body.id, &self.host, &mut self.problem) else {
+            return;
+        };
+        let b = self.program.binding(id);
+        if b.kind != KindOfBinding::Function || b.body().is_some_and(|n| host.jumps(b.owner, &n)) {
+            return;
+        }
+        match at {
+            Some(at) => {
+                let env = Env {
+                    instance: at.0,
+                    ..Env::default()
+                };
+                host.called(problem, id, &env, &at.1);
+            }
+            None => self.blamed = Some(id),
+        }
+    }
+
+    /// Whether a call from one function to another can replace its caller.
+    fn replaces(&self, from: &Body, to: &Body) -> bool {
+        let owner = |b: &Body| b.id.map(|id| self.program.binding(id).owner);
+        owner(from) == owner(to) && result(from).map(|r| &r.ty) == result(to).map(|r| &r.ty)
     }
 
     /// `checks` is false where the caller checks the declared result itself.
-    fn run(&mut self, body: &Rc<Body>, mut frame: Rc<Frame>, checks: bool) -> Option<Value> {
+    fn run(
+        &mut self,
+        body: &Rc<Body>,
+        mut frame: Rc<Frame>,
+        mut at: Option<At>,
+        checks: bool,
+    ) -> Option<Value> {
         self.steps += 1;
         if self.steps.is_multiple_of(1024) && crate::memory::exceeded().is_some() {
             return None;
@@ -1278,6 +1329,7 @@ impl Run<'_, '_> {
         let answer = room.run(|| {
             let mut body = body.clone();
             let mut jumps = 0;
+            let mut earlier = vec![];
             // Functions whose declared result is still to be checked. A chain
             // of calls with one type is checked once, for the last of them.
             let mut ends: Vec<Rc<Body>> = vec![];
@@ -1287,15 +1339,33 @@ impl Run<'_, '_> {
             let mut kind = result(&body).map(|r| r.ty.clone());
             loop {
                 let step = self.step(body.code(self.program, self.pool)?, &frame);
-                let (next, inner) = match step? {
-                    Step::Done(mut v) => {
+                let (next, inner) = match step {
+                    None => {
+                        self.trace(&body, at, earlier);
+                        return None;
+                    }
+                    Some(Step::Done(mut v)) => {
                         self.reuse(frame);
                         while let Some(last) = ends.pop() {
-                            v = self.enforce(self.owner(&last)?, v, result(&last)?)?;
+                            let checked = self.enforce(self.owner(&last)?, v, result(&last)?);
+                            let Some(checked) = checked else {
+                                self.trace(&body, at, earlier);
+                                return None;
+                            };
+                            v = checked;
                         }
                         return Some(v);
                     }
-                    Step::Jump(next, inner) => (next, inner),
+                    Some(Step::Jump(next, inner, site)) => {
+                        if !self.replaces(&body, &next) {
+                            earlier.push((body.clone(), at.replace(site)));
+                            // A problem names no more calls than this.
+                            if earlier.len() > 2 * NAMED {
+                                earlier.drain(..NAMED);
+                            }
+                        }
+                        (next, inner)
+                    }
                 };
                 if jumps == self.limit {
                     return None;
@@ -1353,17 +1423,17 @@ impl Run<'_, '_> {
                         .map(Step::Done);
                 }
                 let frame = self.fill(&body, None, args, from)?;
-                self.check(&body, &frame)?;
+                self.check(&body, &frame, at)?;
                 match self.machine(&body, &frame) {
                     Some(v) => Step::Done(v),
-                    None => Step::Jump(body, frame),
+                    None => Step::Jump(body, frame, at.clone()),
                 }
             }
             Callee::Local(up, i) => {
                 let body = self.pool.body(*i);
                 let frame = self.fill(&body, Some(outward(from, *up)?), args, from)?;
-                self.check(&body, &frame)?;
-                Step::Jump(body, frame)
+                self.check(&body, &frame, at)?;
+                Step::Jump(body, frame, at.clone())
             }
             Callee::Foreign(id) => {
                 let values = self.values(args, from)?;
@@ -1375,8 +1445,8 @@ impl Run<'_, '_> {
                         return None;
                     }
                     let frame = self.fill(&f.body, f.frame.as_ref(), args, from)?;
-                    self.check(&f.body, &frame)?;
-                    Step::Jump(f.body.clone(), frame)
+                    self.check(&f.body, &frame, at)?;
+                    Step::Jump(f.body.clone(), frame, at.clone())
                 }
                 other => {
                     let values = self.values(args, from)?;
@@ -1396,9 +1466,6 @@ impl Run<'_, '_> {
         #[cfg(not(target_family = "wasm"))]
         {
             let declared = body.declared.as_ref().filter(|d| d.numeric)?;
-            if declared.result.is_none() && declared.parameters.is_empty() {
-                return None;
-            }
             let id = body.id?;
             let host = self.host.as_mut()?;
             let alone = host.vm.is_none();
@@ -1429,8 +1496,7 @@ impl Run<'_, '_> {
         Some(owner)
     }
 
-    /// Check a value against a declared type. A failure repeats the call in
-    /// the evaluator, which says where the value came from.
+    /// Check a value against a declared type.
     fn enforce(&mut self, owner: ModuleId, value: Value, check: &Check) -> Option<Value> {
         if check.holds(&value) {
             let host = self.host.as_mut()?;
@@ -1446,19 +1512,15 @@ impl Run<'_, '_> {
         if !self.known(std::slice::from_ref(&value)) {
             return None;
         }
-        let answer = self.ask(owner, |host, env| {
+        self.ask(owner, |host, env| {
             let mut value = value;
             host.enforce(env, &check.annotation, &mut value, &check.name)?;
             Ok(value)
-        });
-        if answer.is_none() {
-            self.problem = None;
-        }
-        answer
+        })
     }
 
     /// Check the arguments in a new frame.
-    fn check(&mut self, body: &Body, frame: &Frame) -> Option<()> {
+    fn check(&mut self, body: &Body, frame: &Frame, at: &At) -> Option<()> {
         let Some(declared) = &body.declared else {
             return Some(());
         };
@@ -1467,10 +1529,40 @@ impl Run<'_, '_> {
             let Place::Full(value) = place else {
                 return None;
             };
-            let value = self.enforce(self.owner(body)?, value, check)?;
+            let Some(value) = self.enforce(self.owner(body)?, value, check) else {
+                self.point(*i, check, at);
+                return None;
+            };
             frame.places.borrow_mut()[*i] = Place::Full(value);
         }
         Some(())
+    }
+
+    /// Say in the problem where a refused argument stands.
+    fn point(&mut self, i: usize, check: &Check, at: &At) {
+        let (Some(host), Some(problem)) = (&self.host, &mut self.problem) else {
+            return;
+        };
+        let mut parts = at.1.children();
+        let head = parts.next();
+        let native = head.and_then(|head| self.program.native(at.0, &head));
+        let args: Vec<_> = parts.collect();
+        let labeled = args.iter().find(|n| {
+            n.kind() == Kind::NamedArgument
+                && n.first_token().is_some_and(|t| t.text() == check.name)
+        });
+        let arg = match native.as_deref() {
+            Some("map") => None,
+            _ => labeled
+                .and_then(|n| n.first_child())
+                .or_else(|| args.get(i).cloned()),
+        };
+        let env = Env {
+            instance: at.0,
+            ..Env::default()
+        };
+        let site = host.site(&env, arg.as_ref().unwrap_or(&at.1));
+        problem.notes.push(format!("argument at {site}"));
     }
 
     /// Call a function value of the evaluator.
@@ -1485,10 +1577,10 @@ impl Run<'_, '_> {
             && body.code(self.program, self.pool).is_some()
         {
             let frame = self.given(&body, None, values);
-            self.check(&body, &frame)?;
+            self.check(&body, &frame, at)?;
             return Some(match self.machine(&body, &frame) {
                 Some(v) => Step::Done(v),
-                None => Step::Jump(body, frame),
+                None => Step::Jump(body, frame, at.clone()),
             });
         }
         self.foreign(target, values, at).map(Step::Done)
@@ -1497,7 +1589,7 @@ impl Run<'_, '_> {
     fn finish(&mut self, step: Step) -> Option<Value> {
         match step {
             Step::Done(v) => Some(v),
-            Step::Jump(body, frame) => self.body(&body, frame),
+            Step::Jump(body, frame, at) => self.body(&body, frame, Some(at)),
         }
     }
 
@@ -1614,7 +1706,7 @@ impl Run<'_, '_> {
                 }
                 *place.borrow_mut() = Place::Running;
                 let inner = self.frame(body, None);
-                let answer = self.body(body, inner);
+                let answer = self.body(body, inner, None);
                 // A function here would outlive the run that made it.
                 let answer = answer.filter(plain);
                 *place.borrow_mut() = match &answer {
@@ -1714,10 +1806,10 @@ impl Run<'_, '_> {
                         places[0] = Place::Full(state);
                         places[1] = Place::Full(Value::Integer(i));
                     }
-                    self.check(body, &inner)?;
+                    self.check(body, &inner, at)?;
                     state = match self.machine(body, &inner) {
                         Some(v) => v,
-                        None => self.body(body, inner)?,
+                        None => self.body(body, inner, Some(at.clone()))?,
                     };
                 }
                 state
@@ -1857,8 +1949,8 @@ impl Run<'_, '_> {
                     let step = match &target {
                         Value::Compiled(f) if f.body.parameters == 1 => {
                             let inner = self.given(&f.body, f.frame.as_ref(), vec![item.clone()]);
-                            self.check(&f.body, &inner)?;
-                            Step::Jump(f.body.clone(), inner)
+                            self.check(&f.body, &inner, at)?;
+                            Step::Jump(f.body.clone(), inner, at.clone())
                         }
                         Value::Compiled(_) => return None,
                         other => self.apply(other.clone(), vec![item.clone()], at)?,
@@ -1906,7 +1998,7 @@ impl Run<'_, '_> {
                 let mut out = vec![];
                 for item in &items {
                     let inner = self.given(&body, Some(frame), vec![item.clone()]);
-                    let Value::List(found) = self.body(&body, inner)? else {
+                    let Value::List(found) = self.body(&body, inner, None)? else {
                         return None;
                     };
                     out.extend(found.iter().cloned());
@@ -2122,8 +2214,9 @@ impl Native {
 /// What a call from the evaluator came to.
 pub(super) enum Quick {
     Answer(Value),
-    /// Another run wants to know only that this call failed.
-    Fails(Problem),
+    /// What went wrong, and the function that this call reached, if the
+    /// caller is to name it.
+    Fails(Problem, Option<BindingId>),
     /// The evaluator has to repeat the call.
     Again,
     Unknown,
@@ -2224,17 +2317,15 @@ impl Engine<'_> {
         self.quick_depth += 1;
         let mut run = Run::new(program, &pool, Some(self));
         let answer = run.start(&body, arguments);
-        let problem = run.problem.take();
+        let (problem, blamed) = (run.problem.take(), run.blamed);
         drop(run);
         self.quick_depth -= 1;
         if let Some(v) = answer {
             return Quick::Answer(v);
         }
         body.failures.set(body.failures.get() + 1);
-        if self.quick_depth > 0
-            && let Some(problem) = problem
-        {
-            return Quick::Fails(problem);
+        if let Some(problem) = problem {
+            return Quick::Fails(problem, blamed);
         }
         self.evidence.checks.undo(check);
         self.mapping_remaining = mapping;

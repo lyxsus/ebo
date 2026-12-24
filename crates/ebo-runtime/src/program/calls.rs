@@ -1,6 +1,6 @@
 use super::{Engine, Env, Value, fast::Quick};
 use crate::types::Type;
-use ebo_modules::{BindingId, ModuleId, Result};
+use ebo_modules::{BindingId, ModuleId, Problem, Result};
 use ebo_syntax::{Kind, Node};
 use oxrdf::NamedNode;
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
@@ -444,7 +444,12 @@ impl Engine<'_> {
         if group == 0 && implicit.is_none() {
             match self.quick(&frame, id, &params) {
                 Quick::Unknown => {}
-                Quick::Fails(problem) => return Err(problem),
+                Quick::Fails(mut problem, blamed) => {
+                    if let Some(id) = blamed {
+                        self.called(&mut problem, id, env, node);
+                    }
+                    return Err(problem);
+                }
                 Quick::Again => {
                     let slow = std::mem::replace(&mut self.slow, true);
                     let answer = self.run_body(env, node, frame, id, group);
@@ -468,7 +473,7 @@ impl Engine<'_> {
         env: &Env,
         node: &Node,
         mut frame: Env,
-        id: BindingId,
+        mut id: BindingId,
         group: usize,
     ) -> Result<Value> {
         let b = self.program.binding(id);
@@ -505,7 +510,8 @@ impl Engine<'_> {
                     }
                     Tail::Jump(callee, next) => {
                         remaining -= 1;
-                        b = self.program.binding(callee);
+                        id = callee;
+                        b = self.program.binding(id);
                         frame = next;
                         // A long loop moves to the compact form midway.
                         let params = b
@@ -515,7 +521,12 @@ impl Engine<'_> {
                             .unwrap();
                         match self.quick(&frame, callee, &params) {
                             Quick::Unknown | Quick::Again => {}
-                            Quick::Fails(problem) => return Err(problem),
+                            Quick::Fails(mut problem, blamed) => {
+                                if let Some(id) = blamed {
+                                    self.called(&mut problem, id, env, node);
+                                }
+                                return Err(problem);
+                            }
                             Quick::Answer(mut value) => {
                                 if let Some(a) = b.annotation() {
                                     self.enforce(&frame, &a, &mut value, b.name.text())?
@@ -541,22 +552,27 @@ impl Engine<'_> {
                 self.preserve_contracts(&frame, &b.body().unwrap(), value.label(b.name.text()))
             })
             .map_err(|mut e| {
-                // Deep recursion would list the same call thousands of times.
-                match e.notes.len() {
-                    0..16 => e.notes.push(format!(
-                        "calling {} at {}",
-                        b.name.text(),
-                        self.site(env, node)
-                    )),
-                    16 => e.notes.push("and earlier calls".into()),
-                    _ => {}
-                }
+                self.called(&mut e, id, env, node);
                 e
             })
     }
 
+    /// Name a call that led to a problem.
+    pub(super) fn called(&self, e: &mut Problem, id: BindingId, env: &Env, node: &Node) {
+        // Deep recursion would list the same call thousands of times.
+        match e.notes.len() {
+            0..16 => e.notes.push(format!(
+                "calling {} at {}",
+                self.program.binding(id).name.text(),
+                self.site(env, node)
+            )),
+            16 => e.notes.push("and earlier calls".into()),
+            _ => {}
+        }
+    }
+
     /// Whether a function body can end in a call to a function of its module.
-    fn jumps(&self, owner: ModuleId, body: &Node) -> bool {
+    pub(super) fn jumps(&self, owner: ModuleId, body: &Node) -> bool {
         let place = (owner, body.clone());
         if let Some(&known) = self.tails.borrow().get(&place) {
             return known;
