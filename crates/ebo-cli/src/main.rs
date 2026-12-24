@@ -163,7 +163,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("model", "branch") => branch::run(args),
         ("model", "document" | "tokenize" | "investigate") => system::model(op, &args),
         ("model tensor", _) => binary::run(subcommand(args)),
-        ("model neural", _) => neural::run(subcommand(args)),
+        ("model neural", _) => system::neural(&subcommand(args)),
         ("learn", "discover") => discover::run(args),
         ("learn", "synthesize") => synthesize::run(args),
         ("learn skill", _) => skill::run(subcommand(args)),
