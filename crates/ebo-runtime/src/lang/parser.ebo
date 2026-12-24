@@ -967,6 +967,36 @@ statement(s, entry) = {
 # Keep the partial tree and resume on the next statement.
 skip(s) = if(kind(s) in ["Dot", "Eof"], s, skip(bump(s))).
 
+# `a b c.` with one token for each part. Data files hold little else, so it
+# takes one step instead of the way through every rule.
+plainFact(s) = nth(s, 3) == "Dot" & kind(s) in ["Path", "Name", "Iri", "Blank"] & nth(s, 1) in ["Path", "Name", "Iri"] & nth(s, 2) in ["Path", "Name", "Iri", "Blank", "StringLit", "Localized", "Number", "Bool"].
+
+plain(s) = moved(
+    s,
+    s::at + 4,
+    concat(
+        s::out,
+        [
+            node(
+                "Fact",
+                [
+                    node("Reference", [leaf(s::at)]),
+                    node("Reference", [leaf(s::at + 1)]),
+                    node(
+                        if(
+                            nth(s, 2) in ["StringLit", "Localized", "Number", "Bool"],
+                            "Literal",
+                            "Reference"
+                        ),
+                        [leaf(s::at + 2)]
+                    )
+                ]
+            ),
+            leaf(s::at + 3)
+        ]
+    )
+).
+
 # Returns the top-level nodes and what failed.
 topStatement(s, entry) = {
     start = withOut(s, []).
@@ -982,10 +1012,12 @@ topStatement(s, entry) = {
     )
 }.
 
-# One statement for each step, so a long file does not grow the stack.
-file(s, entry) = {
-    one(x, i) = if(at(x, "Eof"), x, topStatement(x, entry)).
-    iterate(s, count(s::c::sig), one)
+# The next statement is always the last call, so a long file does not grow the
+# stack.
+file(s, entry) = if {
+    at(s, "Eof") => s;
+    plainFact(s) => file(plain(s), entry);
+    else => file(topStatement(s, entry), entry)
 }.
 
 discard(s) = if(
@@ -1052,25 +1084,30 @@ checkScope(c, scope) = {
     iterate((names: [], diags: []), count(items), add)::diags
 }.
 
+# Nodes without a scope inside.
+scopeless = [
+    "",
+    "QuotedText",
+    "PubKw",
+    "Reference",
+    "Literal",
+    "Fact",
+    "Namespace"
+].
+
 # Scopes in the order that a walk from the root meets them.
 checkTree(c, n) = {
     here = if(n::node == "Root" | n::node == "Block", checkScope(c, n), []).
-    down(acc, i) = if(
-        n::kids[i]::node in ["", "QuotedText", "PubKw"],
-        acc,
-        concat(acc, checkTree(c, n::kids[i]))
-    ).
-    iterate(here, count(n::kids), down)
+    inner = [k for k in n::kids if !(k::node in scopeless)].
+    down(acc, i) = concat(acc, checkTree(c, inner[i])).
+    iterate(here, count(inner), down)
 }.
 
 pub parse(source, entry) = {
     tokens = lexer::lex(source).
-    number(acc, i) = if(
-        tokens[i]::kind == "Space" | tokens[i]::kind == "Comment",
-        acc,
-        concat(acc, [i])
-    ).
-    body = iterate([], count(tokens), number).
+    body = [
+        i for i in std::nn::arange(0, count(tokens), 1) if !(tokens[i]::kind in ["Space", "Comment"])
+    ].
     raw = concat(body, [count(tokens)]).
     sig = concat(
         [tokens[i] for i in body],

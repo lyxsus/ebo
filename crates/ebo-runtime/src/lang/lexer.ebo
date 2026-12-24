@@ -49,7 +49,21 @@ byteKind(text) = if(
     "Invalid"
 ).
 
+keywords = [
+    "true",
+    "false",
+    "namespace",
+    "import",
+    "as",
+    "from",
+    "graph",
+    "pattern",
+    "in",
+    "implies"
+].
+
 word(text) = if {
+    !(text in keywords) => "Name";
     text == "true" | text == "false" => "Bool";
     text == "namespace" => "NamespaceKw";
     text == "import" => "ImportKw";
@@ -62,7 +76,17 @@ word(text) = if {
     else => "Name"
 }.
 
+# The most frequent ones come first.
 punct(text) = if {
+    text == "." => "Dot";
+    text == "," => "Comma";
+    text == "(" => "LParen";
+    text == ")" => "RParen";
+    text == ";" => "Semi";
+    text == ":" => "Colon";
+    text == "=" => "Equal";
+    text == "{" => "LBrace";
+    text == "}" => "RBrace";
     text == "<<(" => "QuoteOpen";
     text == ")>>" => "QuoteClose";
     text == "<<" => "ExpressionOpen";
@@ -74,17 +98,8 @@ punct(text) = if {
     text == ".." => "Range";
     text == "=>" => "FatArrow";
     text == "->" => "Arrow";
-    text == "(" => "LParen";
-    text == ")" => "RParen";
-    text == "{" => "LBrace";
-    text == "}" => "RBrace";
     text == "[" => "LBracket";
     text == "]" => "RBracket";
-    text == "," => "Comma";
-    text == ";" => "Semi";
-    text == ":" => "Colon";
-    text == "." => "Dot";
-    text == "=" => "Equal";
     text == "<" | text == ">" => "Compare";
     text == "!" => "Bang";
     text == "+" => "Plus";
@@ -104,14 +119,15 @@ kindOf(m) = {
     t = m::text.
     if {
         g[0] != "" => "Space";
+        g[7] != "" => "Path";
+        g[11] != "" => punct(t);
+        g[8] != "" => word(t);
         g[1] != "" => "Comment";
         g[2] != "" => byteKind(t);
         g[3] != "" => stringKind(t);
         g[4] != "" => "Blank";
         g[5] != "" => "Var";
         g[6] != "" => "Capture";
-        g[7] != "" => "Path";
-        g[8] != "" => word(t);
         g[9] != "" => "Number";
         g[10] != "" => "Iri";
         else => punct(t)
