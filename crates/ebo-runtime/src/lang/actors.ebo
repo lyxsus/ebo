@@ -1,0 +1,154 @@
+# `ebo app actors`: a mailbox for each key. Messages to one key run in order,
+# and the replies keep the order of the input.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+
+# What the host does next. It then calls `next` with the state and the answer,
+# or `otherwise` with the state and the message of a failure. Both are functions
+# of this module: one made inside a function ends with the call that made it.
+fail(message) = (does: "fail", value: message).
+
+failed(s, message) = fail(message).
+
+try(does, value, s, next, otherwise) = (
+    does: does,
+    value: value,
+    state: s,
+    next: next,
+    otherwise: otherwise
+).
+
+ask(does, value, s, next) = try(does, value, s, next, failed).
+
+finish(value) = (does: "return", value: value).
+
+finished(s, answer) = finish(answer).
+pub resume(step, ok, answer) = {
+    next = if(ok, step::next, step::otherwise).
+    next(step::state, answer)
+}.
+
+has(record, name) = get(record, name)::tag == "Some".
+
+member(pair) = join([toJson(pair::key), ":", toJson(pair::value)], "").
+
+# A record from pairs of a name and a value.
+fromPairs(pairs) = parseJson(join(["{", join([member(p) for p in pairs], ","), "}"], "")).
+
+pub start(file, handler, workers, input) = {
+    known = matchesRegex(workers, "^[+]?[0-9]{1,9}$").
+    n = if(known, parseInt(replace(workers, "+", "")), 0).
+    if {
+        !known => fail("invalid workers");
+        n < 1 | n > 16 => fail("expected 1..16 workers");
+        else => ask("read", input, (file: file, handler: handler, workers: n), parse)
+    }
+}.
+
+parse(s, content) = ask("parse", content, s, dispatch).
+
+# The problem with one message, or an empty text.
+problem(message) = if {
+    jsonKind(message) != "object" => "expected actor key";
+    !has(message, "to") => "expected actor key";
+    jsonKind(message::to) != "string" => "expected actor key";
+    !has(message, "body") => "missing body";
+    else => ""
+}.
+
+dispatch(s, batch) = if {
+    jsonKind(batch) != "object" => fail("expected messages");
+    !has(batch, "messages") => fail("expected messages");
+    jsonKind(batch::messages) != "array" => fail("expected messages");
+    count(batch::messages) > 65536 => fail("mailbox budget exceeded");
+    else => {
+        messages = batch::messages.
+        problems = [p for p in map(problem, messages) if p != ""].
+        if {
+            count(problems) > 0 => fail(problems[0]);
+            !has(batch, "states") => fail("expected states");
+            jsonKind(batch::states) != "object" => fail("expected states");
+            else => {
+                numbered = [
+                    (to: messages[i]::to, at: i, body: messages[i]::body) for i in std::nn::arange(0, count(messages), 1)
+                ].
+                boxes = groupByKey(numbered, "to").
+                unknown = [b for b in boxes if !has(batch::states, b::key)].
+                job(box) = toJson(
+                    (
+                        handler: s::handler,
+                        key: box::key,
+                        state: get(batch::states, box::key)::value,
+                        items: box::items
+                    )
+                ).
+                if(
+                    count(unknown) > 0,
+                    fail("unknown actor"),
+                    ask(
+                        "spread",
+                        (program: s::file, workers: s::workers, jobs: map(job, boxes)),
+                        batch::states,
+                        report
+                    )
+                )
+            }
+        }
+    }
+}.
+
+report(states, texts) = {
+    results = map(parseJson, texts).
+    keep(map, pair) = put(map, pair::key, pair::value).
+    before = entries(states).
+    addBefore(map, i) = keep(map, before[i]).
+    addAfter(map, i) = put(map, results[i]::key, results[i]::state).
+    known = iterate(emptyMap(), count(before), addBefore).
+    after = iterate(known, count(results), addAfter).
+    replies = [o for r in results for o in r::replies].
+    order = sortOrder([o::at for o in replies]).
+    line = toJson(
+        (
+            states: fromPairs(entries(after)),
+            replies: [replies[i]::value for i in order]
+        )
+    ).
+    ask("print", line, null(), finished)
+}.
+
+# The messages to one key, one after another.
+pub work(text) = turn((...parseJson(text), replies: [])).
+
+turn(s) = if(
+    count(s::replies) == count(s::items),
+    finish(toJson((key: s::key, state: s::state, replies: s::replies))),
+    ask(
+        "call",
+        (
+            function: s::handler,
+            arguments: [s::state, s::items[count(s::replies)]::body]
+        ),
+        s,
+        handled
+    )
+).
+
+handled(s, reply) = if {
+    jsonKind(reply) != "object" => fail("missing state");
+    !has(reply, "state") => fail("missing state");
+    !has(reply, "value") => fail("missing value");
+    else => {
+        at = s::items[count(s::replies)]::at.
+        turn(
+            (
+                handler: s::handler,
+                key: s::key,
+                items: s::items,
+                state: reply::state,
+                replies: concat(s::replies, [(at: at, value: reply::value)])
+            )
+        )
+    }
+}.

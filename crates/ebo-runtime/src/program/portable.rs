@@ -341,7 +341,7 @@ fn row(xs: &[Value]) -> Result<Vec<&str>> {
         })
         .collect()
 }
-pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
+pub(crate) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
     use Value::{Integer as I, List as L, String as S};
     Ok(match (op, xs) {
         ("parseXml", [S(s)]) => return super::xml::parse(s),

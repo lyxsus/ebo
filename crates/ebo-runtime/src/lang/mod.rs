@@ -2,10 +2,12 @@
 //! work, the parser that loads every program among them.
 mod boot;
 mod editor;
+mod host;
 mod package;
 mod print;
 pub(crate) use boot::shipped;
 pub use editor::editor;
+pub use host::{Host, Tool};
 pub use print::{Doc, Page};
 
 use crate::program::{Value, fast::Shipped};

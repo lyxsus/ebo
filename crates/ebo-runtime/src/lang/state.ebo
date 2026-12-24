@@ -1,0 +1,552 @@
+# `ebo app state`, `transaction`, `serve` and `subscribe`: one writer keeps a
+# folder with a file for each revision of an application's state.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+
+# What the host does next. It then calls `next` with the state and the answer,
+# or `otherwise` with the state and the message of a failure. Both are functions
+# of this module: one made inside a function ends with the call that made it.
+fail(message) = (does: "fail", value: message).
+
+failed(s, message) = fail(message).
+
+try(does, value, s, next, otherwise) = (
+    does: does,
+    value: value,
+    state: s,
+    next: next,
+    otherwise: otherwise
+).
+
+ask(does, value, s, next) = try(does, value, s, next, failed).
+
+finish(value) = (does: "return", value: value).
+
+finished(s, answer) = finish(answer).
+pub resume(step, ok, answer) = {
+    next = if(ok, step::next, step::otherwise).
+    next(step::state, answer)
+}.
+
+has(record, name) = get(record, name)::tag == "Some".
+
+isObject(value) = jsonKind(value) == "object".
+
+member(pair) = join([toJson(pair::key), ":", toJson(pair::value)], "").
+
+# A record from the entries of a map with texts as keys.
+fromMap(map) = parseJson(
+    join(["{", join([member(p) for p in entries(map)], ","), "}"], "")
+).
+
+toMap(record) = {
+    pairs = entries(record).
+    keep(map, i) = put(map, pairs[i]::key, pairs[i]::value).
+    iterate(emptyMap(), count(pairs), keep)
+}.
+
+within(folder, name) = join([replaceRegex(folder, "([^/])$", "$1/"), name], "").
+
+# The file of a revision has 20 digits, so names sort by revision.
+revisionFile(folder, n) = {
+    digits = toJson(n).
+    zeros = join(
+        ["0" for i in std::nn::arange(0, 20 - count(codepoints(digits)), 1)],
+        ""
+    ).
+    within(folder, join([zeros, digits, ".json"], ""))
+}.
+
+revisionFiles(folder, names) = [
+    within(folder, n) for n in names if matchesRegex(n, "(?s)^.+\\.json$")
+].
+
+# ---- Requests ----
+
+# The first problem with the fields of a record, or an empty text.
+fieldProblem(value, names) = if {
+    !isObject(value) => "expected an object";
+    else => {
+        extra = [
+            e::key for e in entries(value) if count([n for n in names if n == e::key]) == 0
+        ].
+        missing = [n for n in names if !has(value, n)].
+        if {
+            count(extra) > 0 => join(["unknown field `", extra[0], "`"], "");
+            count(missing) > 0 => join(["missing field `", missing[0], "`"], "");
+            else => ""
+        }
+    }
+}.
+
+requestProblem(value) = {
+    fields = fieldProblem(value, ["id", "base", "event"]).
+    if {
+        fields != "" => fields;
+        jsonKind(value::id) != "string" => "expected a text as id";
+        jsonKind(value::base) != "integer" => "expected a revision as base";
+        !matchesRegex(toJson(value::base), "^[0-9]+$") => "expected a revision as base";
+        else => ""
+    }
+}.
+
+operationProblem(value) = {
+    fields = fieldProblem(value, ["store", "event"]).
+    if {
+        fields != "" => fields;
+        jsonKind(value::store) != "string" => "expected a text as store";
+        else => ""
+    }
+}.
+
+# ---- The journal ----
+
+# The state `s` of a command has its settings in `app` and an open journal in
+# `log`: a view for each revision in `views`, and in `seen` the text and the
+# revision of each request by its id. `current` is the latest state, or a map
+# of stores with `multi`. Steps add what they need to these two.
+kept(s) = (app: s::app, log: s::log).
+
+receipt(s, i) = (revision: i, view: s::log::views[i]).
+
+last(s) = count(s::log::views) - 1.
+
+# The same with one more revision.
+added(s, request, current, view) = {
+    log = s::log.
+    (
+        app: s::app,
+        log: (
+            program: log::program,
+            current: current,
+            views: concat(log::views, [view]),
+            seen: if(
+                isNull(request),
+                log::seen,
+                put(
+                    log::seen,
+                    request::id,
+                    (text: toJson(request), revision: count(log::views))
+                )
+            )
+        )
+    )
+}.
+
+# Write the next revision. Every store has its own view.
+commit(s, request, current) = {
+    new = (...kept(s), request: request, new: current).
+    if(
+        s::app::multi,
+        draw((...new, drawn: emptyMap())),
+        try("call", (function: "view", arguments: [current]), new, write, refuse)
+    )
+}.
+
+draw(s) = {
+    stores = entries(s::new).
+    i = count(entries(s::drawn)).
+    if(
+        i == count(stores),
+        write(s, fromMap(s::drawn)),
+        try(
+            "call",
+            (function: "view", arguments: [stores[i]::value]),
+            (...s, store: stores[i]::key),
+            drawn,
+            refuse
+        )
+    )
+}.
+
+drawn(s, view) = draw(
+    (
+        ...kept(s),
+        request: s::request,
+        new: s::new,
+        drawn: put(s::drawn, s::store, view)
+    )
+).
+
+write(s, view) = {
+    row = (
+        multi: s::app::multi,
+        program: s::log::program,
+        request: s::request,
+        state: if(s::app::multi, fromMap(s::new), s::new),
+        view: view
+    ).
+    try(
+        "publish",
+        (
+            path: revisionFile(s::app::folder, count(s::log::views)),
+            text: toJson(row)
+        ),
+        (...kept(s), request: s::request, new: s::new, view: view),
+        written,
+        refuse
+    )
+}.
+
+written(s, nothing) = {
+    after = added(s, s::request, s::new, s::view).
+    if(
+        isNull(s::request),
+        ready(after),
+        reply(after, receipt(after, last(after)))
+    )
+}.
+
+# Answer a request, once for each id.
+execute(s, request) = {
+    problem = requestProblem(request).
+    old = if(problem == "", get(s::log::seen, request::id), (tag: "None")).
+    if {
+        problem != "" => refuse(s, problem);
+        request::id == "" => refuse(s, "empty request id");
+        old::tag == "Some" => if(
+            old::value::text == toJson(request),
+            reply(s, receipt(s, old::value::revision)),
+            refuse(s, "id conflict")
+        );
+        request::base != last(s) => refuse(s, "stale revision");
+        !s::app::multi => update(
+            (...kept(s), request: request),
+            s::log::current,
+            request::event,
+            updated
+        );
+        jsonKind(request::event) != "array" => refuse(s, "expected a list of operations");
+        count(request::event) == 0 => refuse(s, "empty transaction");
+        else => {
+            problems = [p for p in map(operationProblem, request::event) if p != ""].
+            if(
+                count(problems) > 0,
+                refuse(s, problems[0]),
+                operate((...kept(s), request: request, new: s::log::current, done: 0))
+            )
+        }
+    }
+}.
+
+update(s, current, event, next) = try(
+    "call",
+    (function: "update", arguments: [current, event]),
+    s,
+    next,
+    refuse
+).
+
+updated(s, outcome) = {
+    problem = outcomeProblem(outcome).
+    if(problem != "", refuse(s, problem), commit(s, s::request, outcome::value))
+}.
+
+outcomeProblem(outcome) = {
+    part(name) = if(
+        isObject(outcome) & has(outcome, name),
+        toJson(get(outcome, name)::value),
+        "null"
+    ).
+    if {
+        part("tag") != "\"Ok\"" => join(["rejected: ", part("value")], "");
+        !has(outcome, "value") => "missing state";
+        else => ""
+    }
+}.
+
+# All operations of a transaction, or none of them.
+operate(s) = if(
+    s::done == count(s::request::event),
+    commit(s, s::request, s::new),
+    {
+        store = s::request::event[s::done]::store.
+        known = get(s::new, store).
+        if {
+            store == "" => refuse(s, "empty store key");
+            known::tag == "Some" => begun(s, known::value);
+            else => try("call", (function: "initial", arguments: []), s, begun, refuse)
+        }
+    }
+).
+
+begun(s, current) = update(s, current, s::request::event[s::done]::event, operated).
+
+operated(s, outcome) = {
+    problem = outcomeProblem(outcome).
+    store = s::request::event[s::done]::store.
+    if(
+        problem != "",
+        refuse(s, problem),
+        operate(
+            (
+                ...kept(s),
+                request: s::request,
+                new: put(s::new, store, outcome::value),
+                done: s::done + 1
+            )
+        )
+    )
+}.
+
+# ---- Opening a journal ----
+
+pub start(arguments, serve, multi) = {
+    rest = [arguments[i] for i in std::nn::arange(2, max(count(arguments), 2), 1)].
+    users = serve & count(rest) == 3 & take(rest, 2) == [rest[0], "--users"].
+    if {
+        count(arguments) < 2 => ask("usage", null(), null(), finished);
+        !users & (count(rest) > 1 | serve & count(rest) == 0) => fail("invalid argument count");
+        else => {
+            app = (
+                file: arguments[0],
+                folder: arguments[1],
+                rest: rest,
+                serve: serve,
+                multi: multi
+            ).
+            if(
+                users,
+                ask("read", rest[2], app, parseUsers),
+                open((...app, users: null()))
+            )
+        }
+    }
+}.
+
+parseUsers(app, content) = try("parse", content, app, checkUsers, invalidUsers).
+
+invalidUsers(app, message) = fail("invalid users file").
+
+checkUsers(app, users) = {
+    rows = if(isObject(users), entries(users), []).
+    if {
+        !isObject(users) | count([e for e in rows if jsonKind(e::value) != "string"]) > 0 =>
+            invalidUsers(app, "");
+        count(rows) == 0 | count([e for e in rows if !isUser(e)]) > 0 =>
+            fail("expected long bearer tokens mapped to actors");
+        else => open((...app, users: users))
+    }
+}.
+
+isUser(entry) = matchesRegex(entry::key, "^[!-~]{32,}$") & trim(entry::value) != "".
+
+open(app) = ask("link", app::file, app, linked).
+
+linked(app, digests) = {
+    log = (program: digests, current: null(), views: [], seen: emptyMap()).
+    ask("makeFolder", app::folder, (app: app, log: log), made)
+}.
+
+made(s, nothing) = ask("lock", within(s::app::folder, "writer.lock"), s, locked).
+
+locked(s, free) = if(
+    free,
+    ask("list", s::app::folder, s, listed),
+    fail("state directory busy")
+).
+
+listed(s, names) = {
+    files = revisionFiles(s::app::folder, names).
+    if {
+        count(files) > 0 => load(s, files);
+        s::app::multi => commit(s, null(), emptyMap());
+        else => ask("call", (function: "initial", arguments: []), s, created)
+    }
+}.
+
+created(s, current) = commit(s, null(), current).
+
+load(s, files) = {
+    i = count(s::log::views).
+    if {
+        i == count(files) => ready(s);
+        files[i] != revisionFile(s::app::folder, i) => fail("noncontiguous revision history");
+        else => ask("read", files[i], (...kept(s), files: files), parseRow)
+    }
+}.
+
+parseRow(s, content) = ask("parse", content, s, loaded).
+
+loaded(s, row) = {
+    multi = s::app::multi.
+    if {
+        toJson(if(has(row, "multi"), row::multi, false)) != toJson(multi) =>
+            fail("wrong store mode");
+        row::program != s::log::program => fail("program revision changed");
+        else => load(
+            added(s, row::request, if(multi, toMap(row::state), row::state), row::view),
+            s::files
+        )
+    }
+}.
+
+ready(s) = ask("exists", within(s::app::folder, "authenticated"), s, marked).
+
+marked(s, exists) = if {
+    exists & isNull(s::app::users) & (s::app::serve | count(s::app::rest) > 0) =>
+        fail("authenticated journal requires --users for serving or edits");
+    exists | isNull(s::app::users) => run(s, null());
+    last(s) > 0 => fail("start authenticated serving with a fresh journal");
+    else => ask("mark", within(s::app::folder, "authenticated"), s, run)
+}.
+
+run(s, nothing) = if {
+    s::app::serve => ask("listen", s::app::rest[0], s, listening);
+    count(s::app::rest) == 0 => reply(s, receipt(s, last(s)));
+    else => ask("parse", s::app::rest[0], s, execute)
+}.
+
+# ---- Answers ----
+
+# The only answer of a command, or the response of a server.
+reply(s, body) = if(
+    !has(s::app, "address"),
+    ask("print", toJson(body), null(), finished),
+    respond(s, 200, body)
+).
+
+refuse(s, message) = if(
+    !has(s::app, "address"),
+    fail(message),
+    respond(s, 409, (error: message))
+).
+
+respond(s, status, body) = try(
+    "respond",
+    (status: status, body: toJson(body)),
+    s,
+    serve,
+    lost
+).
+
+lost(s, message) = ask(
+    "warn",
+    join(["response delivery failed: ", message], ""),
+    s,
+    serve
+).
+
+listening(s, address) = ask(
+    "warn",
+    join(["http://", address], ""),
+    (app: (...s::app, address: address), log: s::log),
+    serve
+).
+
+serve(s, nothing) = ask("accept", null(), s, received).
+
+header(request, name) = [h::value for h in request::headers if h::name == name].
+
+is(request, name, value) = {
+    found = header(request, name).
+    if(count(found) == 0, false, found[0] == value)
+}.
+
+# The user of a request as Some or None.
+userOf(s, request) = {
+    keys = [
+        replaceRegex(v, "^Bearer ", "") for v in take(header(request, "authorization"), 1) if matchesRegex(v, "^Bearer ")
+    ].
+    if(
+        isNull(s::app::users) | count(keys) == 0,
+        (tag: "None"),
+        get(s::app::users, keys[0])
+    )
+}.
+
+received(s, request) = {
+    user = userOf(s, request).
+    since = matchesRegex(request::url, "^/\\?from=[+]?[0-9]{1,18}$") & request::method == "GET".
+    if {
+        !isNull(s::app::users) & user::tag == "None" => respond(s, 401, (error: "unauthorized"));
+        request::url != "/" & !since | !is(request, "host", s::app::address) | count(header(request, "origin")) > 0 =>
+            refuse(s, "local client required");
+        since => receipts(
+            s,
+            parseInt(replaceRegex(request::url, "^/\\?from=[+]?", ""))
+        );
+        request::method == "GET" => reply(s, receipt(s, last(s)));
+        request::method != "POST" | !is(request, "content-type", "application/json") =>
+            refuse(s, "expected GET or JSON POST");
+        else => try("body", 1048576, (...kept(s), user: user), parseBody, refuse)
+    }
+}.
+
+receipts(s, low) = {
+    high = min(low + 128, count(s::log::views)).
+    if(
+        low > count(s::log::views),
+        refuse(s, "unknown revision"),
+        reply(s, [receipt(s, i) for i in std::nn::arange(low, high, 1)])
+    )
+}.
+
+# A request of a known user. Two users can use the same id.
+parseBody(s, content) = try("parse", content, s, posted, refuse).
+
+posted(s, request) = {
+    problem = requestProblem(request).
+    if {
+        isNull(s::app::users) => execute(s, request);
+        problem != "" => refuse(s, problem);
+        request::id == "" => refuse(s, "empty request id");
+        !isObject(request::event) => refuse(s, "expected event object");
+        has(request::event, "actor") => refuse(s, "actor supplied by server");
+        else => execute(
+            s,
+            (
+                id: toJson([s::user::value, request::id]),
+                base: request::base,
+                event: (...request::event, actor: s::user::value)
+            )
+        )
+    }
+}.
+
+# ---- Subscriptions ----
+
+# Print the revisions of a folder, and with `--follow` the later ones too.
+pub subscribe(arguments) = if {
+    count(arguments) < 2 => ask("usage", null(), null(), finished);
+    count(arguments) > 3 | count(arguments) == 3 & arguments[count(arguments) - 1] != "--follow" =>
+        fail("invalid subscription");
+    !matchesRegex(arguments[1], "^[+]?[0-9]{1,18}$") =>
+        fail("invalid digit found in string");
+    else => look(
+        (
+            folder: arguments[0],
+            at: parseInt(replace(arguments[1], "+", "")),
+            forever: count(arguments) == 3
+        ),
+        null()
+    )
+}.
+
+look(s, nothing) = ask("list", s::folder, s, found).
+
+found(s, names) = {
+    files = revisionFiles(s::folder, names).
+    if(
+        s::at > count(files),
+        fail("cursor past history"),
+        show((folder: s::folder, at: s::at, forever: s::forever, files: files), null())
+    )
+}.
+
+show(s, nothing) = if {
+    s::at == count(s::files) => if(s::forever, ask("sleep", 100, s, look), finish(null()));
+    s::files[s::at] != revisionFile(s::folder, s::at) => fail("revision gap");
+    else => ask("read", s::files[s::at], s, parseShown)
+}.
+
+parseShown(s, content) = ask("parse", content, s, shown).
+
+shown(s, row) = ask(
+    "print",
+    toJson((revision: s::at, view: row::view)),
+    (folder: s::folder, at: s::at + 1, forever: s::forever, files: s::files),
+    show
+).

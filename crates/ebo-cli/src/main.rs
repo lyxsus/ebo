@@ -1,5 +1,4 @@
 mod accelerate;
-mod actors;
 mod app;
 mod application;
 mod batches;
@@ -39,7 +38,7 @@ mod run;
 mod save;
 mod session;
 mod skill;
-mod state;
+mod system;
 mod store;
 mod synthesize;
 mod tools;
@@ -153,11 +152,11 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("package", "release") => project::release(args),
         ("package", "publish") => project::publish(args),
         ("app", "serve" | "state" | "transaction") => {
-            state::run(args, op == "serve", op == "transaction")
+            system::state(&args, op == "serve", op == "transaction")
         }
-        ("app", "subscribe") => state::subscribe(args),
+        ("app", "subscribe") => system::subscribe(&args),
         ("app", "stream") => flow::run(args),
-        ("app", "actors") => actors::run(args),
+        ("app", "actors") => system::actors(&args),
         ("app", "io") => provider::run(args),
         ("app process", _) => process::run(subcommand(args)),
         ("app session", _) => session::run(op, args),
