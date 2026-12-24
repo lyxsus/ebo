@@ -464,7 +464,6 @@ impl Value {
             Self::Function(i, _) | Self::Module(i) | Self::ResourceRoot(i, _) => out.push(*i),
             Self::Partial(p) => p.frame.reach(out)?,
             Self::Remembered(memo) => memo.function.reach(out)?,
-            Self::Lambda(l) => l.frame.reach(out)?,
             Self::List(xs) | Self::Tuple(xs) => {
                 let plain = &xs.buffer.plain;
                 for (i, v) in xs.iter().enumerate().skip(plain.get()) {

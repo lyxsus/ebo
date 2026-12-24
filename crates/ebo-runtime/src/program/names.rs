@@ -143,11 +143,6 @@ impl Engine<'_> {
             KindOfBinding::Member => self.opened_member(&env, id),
             KindOfBinding::Selective(_) => unreachable!("selective import has a forwarding edge"),
             KindOfBinding::Value => {
-                if b.annotation().is_none()
-                    && let Some(value) = self.quick_value(instance, id)
-                {
-                    return Ok(value);
-                }
                 let mut value =
                     self.argument(&env, &b.body().unwrap(), &env, b.annotation().as_ref())?;
                 if let Some(ann) = b.annotation() {
@@ -633,7 +628,6 @@ fn same_parts(a: &Value, b: &Value) -> bool {
                         .all(|(l, r)| l.to_bits() == r.to_bits()))
         }
         (Value::Backward(a), Value::Backward(b)) => Rc::ptr_eq(a, b),
-        (Value::Lambda(a), Value::Lambda(b)) => Rc::ptr_eq(a, b),
         (Value::Compiled(a), Value::Compiled(b)) => Rc::ptr_eq(a, b),
         (Value::Gradient(a), Value::Gradient(b)) | (Value::Jacobian(a), Value::Jacobian(b)) => {
             Rc::ptr_eq(a, b)

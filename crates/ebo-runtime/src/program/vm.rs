@@ -48,12 +48,13 @@ pub(super) struct Vm {
     events: Vec<serde_json::Value>,
     observer: Option<Observer>,
     trace: bool,
+    /// Whether to run instruction by instruction, for a report or debugger.
+    steps: bool,
 }
 impl Vm {
-    /// Whether someone follows the instructions, which machine code skips.
-    #[cfg(not(target_family = "wasm"))]
+    /// Whether someone follows the instructions, which other code skips.
     pub(super) fn watched(&self) -> bool {
-        self.trace || self.observer.is_some()
+        self.steps
     }
 }
 fn compile(p: &Program, module: ModuleId, node: Node, code: &mut Vec<Code>) {
@@ -187,11 +188,13 @@ impl Engine<'_> {
                         .pop()
                         .ok_or_else(|| self.error(env, node, "M008", "empty bytecode stack"));
                 }
-                Code::Load(n) | Code::Eval(n) => stack.push(self.expression(env, n)?),
-                Code::Closure(n) => stack.push(Value::Lambda(Rc::new(Lambda {
-                    frame: env.clone(),
-                    syntax: n.clone(),
-                }))),
+                Code::Load(n) | Code::Eval(n) | Code::Closure(n) => {
+                    let value = match self.compact(env, n) {
+                        Some(value) => value?,
+                        None => self.expression(env, n)?,
+                    };
+                    stack.push(value)
+                }
                 Code::Call(n) => stack.push(self.call(env, n)?),
                 Code::Binary(n, op) => {
                     let b = stack.pop().unwrap();
@@ -248,6 +251,7 @@ pub fn observe(
     e.vm = Some(Vm {
         trace,
         observer,
+        steps: true,
         ..Vm::default()
     });
     let value = e.skill_call(name, values)?;
@@ -319,9 +323,8 @@ impl<'a> Prepared<'a> {
             engine.kernels.enable_metal();
         }
         engine.swap_lookups(&mut self.lookups);
-        let before = self.vm.cache.len();
+        let before = engine.lowered();
         engine.vm = Some(Vm {
-            cache: std::mem::take(&mut self.vm.cache),
             kernel: self.vm.kernel.take(),
             ..Vm::default()
         });
@@ -331,11 +334,12 @@ impl<'a> Prepared<'a> {
         }
         let value = engine.skill_call(name, values);
         self.vm = engine.vm.take().unwrap();
+        let lowered = engine.lowered() - before;
         engine.swap_lookups(&mut self.lookups);
         #[cfg(not(target_family = "wasm"))]
         {
             self.jit = engine.jit.take();
         }
-        Ok((value?, self.vm.cache.len() - before))
+        Ok((value?, lowered))
     }
 }

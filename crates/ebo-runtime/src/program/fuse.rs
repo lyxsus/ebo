@@ -6,7 +6,7 @@ use super::{Engine, Env, Value, tensor, transformer};
 use crate::{exact::Op, tensor::Precision};
 use ebo_binary::{Bytes, Tensor, elements};
 use ebo_modules::Result;
-use ebo_syntax::{Kind, Node, Token};
+use ebo_syntax::{Kind, Node};
 use rayon::prelude::*;
 
 /// A value, or arithmetic on arrays that has not run yet.
@@ -14,9 +14,6 @@ enum Term {
     Value(Value),
     Step { op: Op, node: Node, args: Vec<Term> },
 }
-
-/// Deepest nesting at which arithmetic is still fused.
-const DEPTH: usize = 72;
 
 /// The innermost operands of the outermost nested arithmetic. Nothing for
 /// other code, and for arithmetic nested too deeply to fuse.
@@ -46,36 +43,6 @@ pub(super) fn operands(node: &Node) -> Option<Vec<Node>> {
 }
 
 impl Engine<'_> {
-    /// Evaluate nested arithmetic. None leaves a node that has no nested
-    /// arithmetic, or a mode that observes every step, to the caller.
-    pub(super) fn fuse(&mut self, env: &Env, node: &Node, op: &Token) -> Result<Option<Value>> {
-        if arithmetic(op.kind()).is_none()
-            || !node.children().any(|n| operator(&inner(n)).is_some())
-            || !self.fusion
-            // Past this depth `term` evaluates a node instead of fusing it,
-            // which would come straight back here.
-            || self.depth >= DEPTH
-            || self.tape.is_some()
-            || self.suspended > 0
-            || self.demand != super::Demand::Value
-        {
-            return Ok(None);
-        }
-        let term = self.term(env, node)?;
-        self.settle(env, term).map(Some)
-    }
-
-    fn term(&mut self, env: &Env, node: &Node) -> Result<Term> {
-        let node = inner(node.clone());
-        let Some(op) = operator(&node).filter(|_| self.depth < DEPTH) else {
-            return self.eval(env, &node).map(Term::Value);
-        };
-        self.depth += 1;
-        let args = self.operands(env, &node);
-        self.depth -= 1;
-        self.join(env, op, node, args?)
-    }
-
     /// Evaluate nested arithmetic whose innermost operands are known.
     pub(super) fn fuse_ready(
         &mut self,
@@ -104,26 +71,6 @@ impl Engine<'_> {
             .map(|n| self.ready(env, &n, values))
             .collect::<Result<_>>()?;
         self.join(env, op, node, args)
-    }
-
-    /// Operands run from left to right. A pending step settles before an
-    /// operand that calls a function, so that no call overtakes its failure.
-    fn operands(&mut self, env: &Env, node: &Node) -> Result<Vec<Term>> {
-        let mut children = node.children();
-        let mut left = self.term(env, &children.next().unwrap())?;
-        let Some(rhs) = children.next() else {
-            return Ok(vec![left]);
-        };
-        if matches!(left, Term::Step { .. }) && rhs.descendants().any(|n| !quiet(n.kind())) {
-            left = Term::Value(self.settle(env, left)?);
-        }
-        match self.term(env, &rhs) {
-            Ok(right) => Ok(vec![left, right]),
-            Err(error) => {
-                self.settle(env, left)?;
-                Err(error)
-            }
-        }
     }
 
     fn join(&mut self, env: &Env, op: Op, node: Node, args: Vec<Term>) -> Result<Term> {
@@ -206,20 +153,6 @@ fn arithmetic(kind: Kind) -> Option<Op> {
         _ => return None,
     })
 }
-fn quiet(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Reference
-            | Kind::Literal
-            | Kind::Group
-            | Kind::Binary
-            | Kind::Unary
-            | Kind::ArgumentSlot
-            | Kind::Index
-            | Kind::Lookup
-    )
-}
-
 impl Term {
     /// The common precision of positional arrays, which share one kernel.
     fn precision(&self) -> Option<Precision> {

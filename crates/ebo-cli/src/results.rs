@@ -186,7 +186,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Tracked(x) => json_value(&x.primal().expect("validated array")),
         Value::Dual(d) => json!({"primal":d.primal(),"derivative":d.derivative()}),
         Value::Unary(op) => json!({"kind":"function","native":format!("{op:?}")}),
-        Value::Lambda(_) | Value::Compiled(_) => json!({"kind":"lambda"}),
+        Value::Compiled(_) => json!({"kind":"lambda"}),
         Value::Remembered(_) => json!({"kind":"remembered"}),
         Value::Gradient(_) | Value::Jacobian(_) => {
             let mut derivative = value;

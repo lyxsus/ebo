@@ -1,9 +1,8 @@
 //! Functions in a compact form. Names become numbered places once, before the
 //! function runs, so a call neither walks the source nor looks up a name.
 //!
-//! The evaluator stays the reference. A run hands it any expression, value or
-//! call that this module does not know, and gives up on a failure. The caller
-//! then repeats the call in the evaluator, which also explains the failure.
+//! A run hands the engine any expression, value or call that needs the source,
+//! such as a query, and stops at the first problem.
 use super::{
     Demand, Engine, Env, Instance, Value, calls::Args, names::same, stack, text::Text,
     values::Fields,
@@ -124,9 +123,6 @@ struct Body {
     places: Cell<usize>,
     /// Nothing until the first run, then `None` if lowering refused.
     code: OnceCell<Option<Code>>,
-    /// Calls seen before this form took over, and runs that gave up.
-    calls: Cell<u32>,
-    failures: Cell<u32>,
 }
 
 /// Declared types that are plain names such as `Int`. The evaluator checks
@@ -253,12 +249,8 @@ struct Snippet {
     body: Option<Rc<Body>>,
 }
 
-/// Failed runs after which a function stays with the evaluator.
-const TRIES: u32 = 3;
 /// Calls that a problem names.
 const NAMED: usize = 16;
-/// Calls after which lowering a function pays off.
-const WARM: u32 = 2;
 
 impl Pool {
     pub fn hosted() -> Self {
@@ -434,7 +426,9 @@ fn snippet(
     let parameters = names.len();
     let (code, places) = Lowering::new(program, pool, owner).function(names, node)?;
     // The evaluator would hand such code straight back.
-    if matches!(code, Code::Outside(..) | Code::Name(..)) {
+    if let Code::Outside(_, at) | Code::Name(_, at) = &code
+        && at.1 == *node
+    {
         return None;
     }
     Some(Rc::new(Body {
@@ -915,7 +909,11 @@ impl<'p> Lowering<'p> {
         let owner = self.scopes.first()?.module?;
         match self.program.resolve_name(owner, path, node).ok()? {
             // Each instance of a block has definitions of its own.
-            Target::Declaration(id) if self.inner(self.program.binding(id).owner) => None,
+            Target::Declaration(id) if self.inner(self.program.binding(id).owner) => {
+                let b = self.program.binding(id);
+                let calls = b.kind == KindOfBinding::Function && b.owner == owner;
+                calls.then_some(Found::Module(id))
+            }
             Target::Declaration(id) => Some(Found::Module(id)),
             Target::Standard(Standard::Declaration(name)) => Some(Found::Native(name)),
             _ => None,
@@ -940,6 +938,9 @@ impl<'p> Lowering<'p> {
             Found::Definition(id) => (self.definition(id)?, true),
             Found::Module(id) => (
                 match self.program.binding(id).kind {
+                    KindOfBinding::Function if self.inner(self.program.binding(id).owner) => {
+                        return None;
+                    }
                     KindOfBinding::Function => {
                         Code::Constant(Value::Function(self.program.binding(id).owner, id))
                     }
@@ -1246,8 +1247,12 @@ struct Run<'r, 'p> {
     host: Option<&'r mut Engine<'p>>,
     /// Values of module definitions, asked from the evaluator once a run.
     globals: Vec<Option<Value>>,
+    /// The block definitions that are being computed.
+    defining: Vec<BindingId>,
     /// Whether `why` wants each arithmetic step, so none may be skipped.
     traced: bool,
+    /// Whether a debugger follows the calls of this run.
+    watched: bool,
     home: Home,
     /// Why the evaluator failed inside this run.
     problem: Option<Problem>,
@@ -1279,13 +1284,16 @@ impl<'r, 'p> Run<'r, 'p> {
             Some(h) => (h.loop_limit, h.unmeasured, h.depth, h.stack),
             None => (usize::MAX, stack::TRUSTED, 0, 0),
         };
+        let watched = host.as_ref().is_some_and(|h| h.watched());
         let traced = host.as_ref().is_some_and(|h| h.demand == Demand::Trace);
         Self {
             program,
             pool,
             host,
             globals: vec![],
+            defining: vec![],
             traced,
+            watched,
             home: None,
             problem: None,
             blamed: None,
@@ -1308,6 +1316,11 @@ impl<'r, 'p> Run<'r, 'p> {
         body.code(self.program, self.pool)?;
         let frame = self.given(body, None, arguments);
         let answer = self.run(body, frame, None, false);
+        self.close(answer)
+    }
+
+    /// Empty the frames of this run, unless its answer needs them.
+    fn close(&mut self, answer: Option<Value>) -> Option<Value> {
         let kept = Frames(std::mem::take(&mut self.kept));
         let escapes = !kept.0.is_empty() && answer.as_ref().is_some_and(|v| !plain(v));
         match &mut self.host {
@@ -1585,7 +1598,7 @@ impl Run<'_, '_> {
         Some(match callee {
             Callee::Routine(i) => {
                 let body = self.pool.body(*i);
-                if body.code(self.program, self.pool).is_none() {
+                if self.watched || body.code(self.program, self.pool).is_none() {
                     let values = self.values(args, from)?;
                     return self
                         .foreign(self.function(body.id?), values, at)
@@ -1674,7 +1687,7 @@ impl Run<'_, '_> {
     }
 
     fn function(&self, id: BindingId) -> Value {
-        Value::Function(self.program.binding(id).owner, id)
+        Value::Function(self.instance(self.program.binding(id).owner), id)
     }
 
     /// The answer of machine code for a typed function, if there is any. The
@@ -1686,7 +1699,7 @@ impl Run<'_, '_> {
             let id = body.id?;
             let traced = self.traced;
             let host = self.host.as_mut();
-            let host = host.filter(|h| h.inputs.is_empty() && !traced)?;
+            let host = host.filter(|h| h.inputs.is_empty() && !traced && !h.watched())?;
             let alone = host.vm.is_none();
             let jit = host.jit.as_mut().filter(|jit| !jit.refuses(id))?;
             let places = frame.places.borrow();
@@ -1891,12 +1904,17 @@ impl Run<'_, '_> {
                     let mut places = home.places.borrow_mut();
                     match &mut places[*at] {
                         Place::Full(v) => return Some(v.clone()),
-                        Place::Running => return None,
+                        Place::Running => {
+                            drop(places);
+                            return self.cycle(code.id);
+                        }
                         place => *place = Place::Running,
                     }
                 }
                 // `why` does not look into definitions.
+                self.defining.push(code.id);
                 let v = self.quietly(|run| run.nested(&code.code, home, &code.at))?;
+                self.defining.pop();
                 let v = self.named(v, code.id);
                 home.places.borrow_mut()[*at] = Place::Full(v.clone());
                 v
@@ -1968,10 +1986,20 @@ impl Run<'_, '_> {
             }
             Code::Iterate(callee, parts, at) => {
                 let mut state = self.value(&parts[0], frame)?;
-                let Value::Integer(steps) = self.value(&parts[1], frame)? else {
-                    return None;
+                let steps = match self.value(&parts[1], frame)? {
+                    Value::Integer(steps) if steps >= 0 => steps,
+                    // An optimizer steps through a list. The rest is an error.
+                    steps => {
+                        let f = match callee {
+                            Callee::Routine(i) => self.function(self.pool.body(*i).id?),
+                            Callee::Foreign(id) => self.function(*id),
+                            Callee::Local(up, i) => self.value(&Code::Closure(*up, *i), frame)?,
+                            Callee::Value(code) => self.value(code, frame)?,
+                        };
+                        return self.standard(vec![state, steps, f], at);
+                    }
                 };
-                if usize::try_from(steps).ok()? > self.limit {
+                if usize::try_from(steps).is_ok_and(|n| n > self.limit) {
                     let message = format!("this host limits iterate to {} steps", self.limit);
                     return self.fail(at, "M008", message);
                 }
@@ -1988,6 +2016,7 @@ impl Run<'_, '_> {
                     Callee::Foreign(id) => {
                         let f = self.function(*id);
                         for i in 0..steps {
+                            self.follow(&state);
                             state = self.foreign(f.clone(), vec![state, Value::Integer(i)], at)?;
                         }
                         return Some(state);
@@ -2008,6 +2037,7 @@ impl Run<'_, '_> {
                         }
                         f => {
                             for i in 0..steps {
+                                self.follow(&state);
                                 let step =
                                     self.apply(f.clone(), vec![state, Value::Integer(i)], at)?;
                                 state = self.finish(step)?;
@@ -2016,14 +2046,18 @@ impl Run<'_, '_> {
                         }
                     },
                 };
-                if body.code(self.program, self.pool).is_none() {
+                if self.watched && body.id.is_some() && outer.is_none()
+                    || body.code(self.program, self.pool).is_none()
+                {
                     let f = self.function(body.id?);
                     for i in 0..steps {
+                        self.follow(&state);
                         state = self.foreign(f.clone(), vec![state, Value::Integer(i)], at)?;
                     }
                     return Some(state);
                 }
                 for i in 0..steps {
+                    self.follow(&state);
                     let inner = self.frame(body, outer.as_ref());
                     {
                         let mut places = inner.places.borrow_mut();
@@ -2382,6 +2416,33 @@ impl Run<'_, '_> {
         }
     }
 
+    /// Keep the state of a loop for a caller that wants to see each.
+    fn follow(&mut self, state: &Value) {
+        if let Some(host) = &mut self.host
+            && let Some(trace) = &mut host.fold_trace
+            && let Value::Dense(t) = state
+        {
+            trace.push(*t.clone());
+        }
+    }
+
+    /// A definition reads itself before it has a value.
+    fn cycle<T>(&mut self, id: BindingId) -> Option<T> {
+        let b = self.program.binding(id);
+        let message = format!("strict initialization cycle for {}", b.key());
+        let mut problem = self.program.error(b.owner, &b.statement, "M006", message);
+        let start = self.defining.iter().position(|d| *d == id).unwrap_or(0);
+        for &d in &self.defining[start..] {
+            problem.notes.push(format!(
+                "{} at {}",
+                self.program.binding(d).name.text(),
+                self.program.site(d)
+            ));
+        }
+        self.problem = Some(problem);
+        None
+    }
+
     /// The answer of a condition or of a loop's guard.
     fn decided(&mut self, answer: Value, at: &At) -> Option<bool> {
         match answer {
@@ -2670,51 +2731,15 @@ pub(super) enum Quick {
     /// What went wrong, and the function that this call reached, if the
     /// caller is to name it.
     Fails(Problem, Option<BindingId>),
-    /// The evaluator has to repeat the call.
-    Again,
     Unknown,
 }
 
+/// A run gave up without saying why.
+fn lost(program: &Program, node: &Node) -> Problem {
+    program.error(0, node, "M008", "this expression could not be evaluated")
+}
+
 impl Engine<'_> {
-    /// Whether nothing watches or changes how expressions run.
-    fn plainly(&self) -> bool {
-        !(self.slow || self.vm.as_ref().is_some_and(|vm| vm.watched()) || self.fold_trace.is_some())
-    }
-
-    /// The value of a module definition that loops. Others gain nothing.
-    pub(super) fn quick_value(&mut self, instance: Instance, id: BindingId) -> Option<Value> {
-        let program = self.program;
-        let b = program.binding(id);
-        if !self.plainly() || instance != b.owner || program.module(b.owner).parent.is_some() {
-            return None;
-        }
-        let loops = b.body()?.descendants().any(|n| match n.kind() {
-            Kind::Generator => true,
-            Kind::Call => n
-                .first_child()
-                .is_some_and(|f| program.native(b.owner, &f).as_deref() == Some("iterate")),
-            _ => false,
-        });
-        if !loops {
-            return None;
-        }
-        let pool = self.shared_pool();
-        let body = Rc::new(Body {
-            id: Some(id),
-            ..Body::default()
-        });
-        body.code(program, &pool)?;
-        let (check, mapping) = (self.next_check, self.mapping_remaining);
-        self.quick_depth += 1;
-        let answer = Run::new(program, &pool, Some(self)).start(&body, vec![]);
-        self.quick_depth -= 1;
-        if answer.is_none() {
-            self.evidence.checks.undo(check);
-            self.mapping_remaining = mapping;
-        }
-        answer
-    }
-
     /// Evaluate an expression in the compact form, if it has one.
     pub(super) fn compact(&mut self, env: &Env, node: &Node) -> Option<ebo_modules::Result<Value>> {
         let program = self.program;
@@ -2732,8 +2757,7 @@ impl Engine<'_> {
                 | Kind::Select
                 | Kind::Tuple
                 | Kind::Unary
-        ) || !self.plainly()
-        {
+        ) {
             return None;
         }
         let pool = self.shared_pool();
@@ -2758,30 +2782,33 @@ impl Engine<'_> {
                 body?
             }
         };
-        if body.failures.get() >= TRIES {
-            return None;
-        }
-        let (check, mapping) = (self.next_check, self.mapping_remaining);
         let values = env.locals.values().cloned().collect();
-        self.quick_depth += 1;
+        let home = self.home(env.instance);
+        Some(self.attempt(node, |run| {
+            run.home = home;
+            run.start(&body, values)
+        }))
+    }
+
+    /// The block that an instance belongs to, if it is one.
+    fn home(&self, instance: Instance) -> Home {
+        let module = self.module_of(instance);
+        let inner = self.program.module(module).parent.is_some();
+        inner.then_some((module, instance))
+    }
+
+    /// Run code of the compact form for an expression in the source.
+    fn attempt(
+        &mut self,
+        node: &Node,
+        work: impl FnOnce(&mut Run) -> Option<Value>,
+    ) -> ebo_modules::Result<Value> {
+        let pool = self.shared_pool();
+        let program = self.program;
         let mut run = Run::new(program, &pool, Some(self));
-        if program.module(owner).parent.is_some() {
-            run.home = Some((owner, env.instance));
-        }
-        let answer = run.start(&body, values);
+        let answer = work(&mut run);
         let problem = run.problem.take();
-        drop(run);
-        self.quick_depth -= 1;
-        if let Some(v) = answer {
-            return Some(Ok(v));
-        }
-        if let Some(problem) = problem {
-            return Some(Err(problem));
-        }
-        body.failures.set(body.failures.get() + 1);
-        self.evidence.checks.undo(check);
-        self.mapping_remaining = mapping;
-        None
+        answer.ok_or_else(|| problem.unwrap_or_else(|| lost(program, node)))
     }
 
     /// Call a function value that the compact form made.
@@ -2792,23 +2819,13 @@ impl Engine<'_> {
         f: &Closure,
         values: Vec<Value>,
     ) -> ebo_modules::Result<Value> {
-        let (program, pool) = (self.program, self.shared_pool());
         let at: At = Rc::new((self.module_of(env.instance), node.clone()));
-        self.quick_depth += 1;
-        let mut run = Run::new(program, &pool, Some(self));
-        run.home = f.home;
-        let frame = run.given(&f.body, f.frame.as_ref(), values);
-        let answer = run.check(&f.body, &frame, &at);
-        let answer = answer.and_then(|()| run.body(&f.body, frame, Some(at)));
-        let (problem, kept) = (run.problem.take(), std::mem::take(&mut run.kept));
-        drop(run);
-        self.quick_depth -= 1;
-        match &answer {
-            Some(v) if !plain(v) => self.frames.keep(Frames(kept)),
-            _ => drop(Frames(kept)),
-        }
-        answer.ok_or_else(|| {
-            problem.unwrap_or_else(|| self.error(env, node, "M006", "strict initialization cycle"))
+        self.attempt(node, |run| {
+            run.home = f.home;
+            let frame = run.given(&f.body, f.frame.as_ref(), values);
+            let answer = run.check(&f.body, &frame, &at);
+            let answer = answer.and_then(|()| run.body(&f.body, frame, Some(at)));
+            run.close(answer)
         })
     }
 
@@ -2822,11 +2839,8 @@ impl Engine<'_> {
     /// parameter types.
     pub(super) fn quick(&mut self, frame: &Env, id: BindingId, params: &Node) -> Quick {
         let program = self.program;
-        if !self.plainly() {
-            return Quick::Unknown;
-        }
-        let b = program.binding(id);
-        if frame.instance != b.owner || program.module(b.owner).parent.is_some() {
+        // The debugger follows each step of a body.
+        if self.watched() {
             return Quick::Unknown;
         }
         let pool = self.shared_pool();
@@ -2834,11 +2848,7 @@ impl Engine<'_> {
             return Quick::Unknown;
         };
         let body = pool.body(at);
-        if body.calls.get() < WARM && !pool.checked.get() {
-            body.calls.set(body.calls.get() + 1);
-            return Quick::Unknown;
-        }
-        if body.failures.get() >= TRIES || body.code(program, &pool).is_none() {
+        if body.code(program, &pool).is_none() {
             return Quick::Unknown;
         }
         let arguments: Option<Vec<_>> = params
@@ -2848,23 +2858,25 @@ impl Engine<'_> {
         let Some(arguments) = arguments else {
             return Quick::Unknown;
         };
-        let (check, mapping) = (self.next_check, self.mapping_remaining);
-        self.quick_depth += 1;
+        let home = self.home(frame.instance);
         let mut run = Run::new(program, &pool, Some(self));
+        run.home = home;
         let answer = run.start(&body, arguments);
         let (problem, blamed) = (run.problem.take(), run.blamed);
-        drop(run);
-        self.quick_depth -= 1;
-        if let Some(v) = answer {
-            return Quick::Answer(v);
+        match answer {
+            Some(v) => Quick::Answer(v),
+            None => Quick::Fails(problem.unwrap_or_else(|| lost(program, params)), blamed),
         }
-        body.failures.set(body.failures.get() + 1);
-        if let Some(problem) = problem {
-            return Quick::Fails(problem, blamed);
-        }
-        self.evidence.checks.undo(check);
-        self.mapping_remaining = mapping;
-        Quick::Again
+    }
+
+    /// How many functions and expressions have a compact form so far.
+    pub(super) fn lowered(&self) -> usize {
+        let count = |pool: &Rc<Pool>| pool.bodies.borrow().len() + pool.snippets.borrow().len();
+        self.pool.as_ref().map_or(0, count)
+    }
+
+    pub(super) fn watched(&self) -> bool {
+        self.vm.as_ref().is_some_and(|vm| vm.watched())
     }
 }
 
@@ -2880,10 +2892,6 @@ impl Shipped {
     /// Call a function in an evaluator, which starts with the functions that
     /// earlier calls lowered.
     pub fn evaluate(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
-        // Bad input to one call says nothing about the next.
-        for body in self.shared.bodies.borrow().iter() {
-            body.failures.set(0);
-        }
         super::call_within(
             stack::TRUSTED,
             &self.program,

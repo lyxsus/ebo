@@ -96,15 +96,6 @@ impl Engine<'_> {
                         )
                     }),
             },
-            Kind::List if node.children().any(|n| n.kind() == Kind::Generator) => {
-                self.comprehension(env, node)
-            }
-            Kind::List => node
-                .children()
-                .map(|v| self.eval(env, &v))
-                .collect::<Result<_>>()
-                .map(Value::List),
-            Kind::Group => self.eval(env, &node.first_child().unwrap()),
             Kind::Graph => self.graph(env, &node.first_child().unwrap()),
             Kind::Shape => self.shape(env, node),
             Kind::Structure => self.type_expr(env, node).map(Value::Type),
@@ -148,33 +139,8 @@ impl Engine<'_> {
                 ))))
             }
             Kind::Call => self.call(env, node),
-            Kind::Choice => self.conditional(env, node, &node.children().collect::<Vec<_>>()),
-            Kind::Lambda => Ok(Value::Lambda(Rc::new(super::Lambda {
-                frame: env.clone(),
-                syntax: node.clone(),
-            }))),
-            Kind::Unary => {
-                let v = self.eval(env, &node.first_child().unwrap())?;
-                let op = match first.kind() {
-                    Kind::Bang => crate::exact::Op::Not,
-                    Kind::Minus => crate::exact::Op::Neg,
-                    _ => crate::exact::Op::Pos,
-                };
-                self.math_op(env, node, op, &[v])
-            }
             Kind::Binary => {
                 let op = infix(node);
-                if let Some(value) = self.fuse(env, node, &op)? {
-                    return Ok(value);
-                }
-                if op.kind() == Kind::Arrow
-                    || (matches!(op.kind(), Kind::Amp | Kind::Pipe)
-                        && node
-                            .children()
-                            .any(|part| self.primitive(env, &part).is_some()))
-                {
-                    return self.type_expr(env, node).map(Value::Type);
-                }
                 if op.text() == "<:" {
                     let a = self.type_expr(env, &node.first_child().unwrap())?;
                     let b = self.type_expr(env, &node.last_child().unwrap())?;
@@ -183,33 +149,7 @@ impl Engine<'_> {
                         .map(Value::Bool)
                         .map_err(|f| self.fault(env, node, f));
                 }
-                let left = self.eval(env, &node.first_child().unwrap())?;
-                let rhs = node.last_child().unwrap();
-                let gate = matches!(op.kind(), Kind::Amp | Kind::Pipe | Kind::Implies);
-                match (&left, op.kind()) {
-                    (Value::Bool(false), Kind::Amp) => return Ok(Value::Bool(false)),
-                    (Value::Bool(false), Kind::Implies) if self.demand == super::Demand::Law => (),
-                    (Value::Bool(true), Kind::Pipe) | (Value::Bool(false), Kind::Implies) => {
-                        return Ok(Value::Bool(true));
-                    }
-                    _ => (),
-                }
-                if op.kind() == Kind::At
-                    && self.tape.is_none()
-                    && matches!(&left,Value::Dense(t) if t.shape().len()>=2 && t.dtype().bits()<=32)
-                    && rhs.kind() == Kind::Call
-                    && let Some(value) = self.project_transposed(env, &rhs, &left)?
-                {
-                    return Ok(value);
-                }
-                let right = if op.kind() == Kind::In {
-                    self.domain_arg(env, &rhs)?
-                } else if gate && matches!(left, Value::Residual(_)) {
-                    self.branch(env, &rhs)?
-                } else {
-                    self.eval(env, &rhs)?
-                };
-                self.combine(env, node, left, right)
+                self.type_expr(env, node).map(Value::Type)
             }
             _ => Err(self.error(
                 env,
@@ -410,59 +350,6 @@ impl Engine<'_> {
                 .map_err(|e| self.error(env, &spread, "D004", e))?;
         }
         Ok(self.own_graph(env, data))
-    }
-}
-
-impl Engine<'_> {
-    fn comprehension(&mut self, env: &Env, node: &Node) -> Result<Value> {
-        let body = node.first_child().unwrap();
-        let clauses = node.children().skip(1).collect::<Vec<_>>();
-        if clauses.len() > 32 {
-            return Err(self.error(env, node, "P001", "too many generators"));
-        }
-        let mut out = vec![];
-        let mut budget = super::LIST_LIMIT;
-        self.generate(env, &body, &clauses, &mut out, &mut budget)?;
-        Ok(Value::List(out.into()))
-    }
-    fn generate(
-        &mut self,
-        env: &Env,
-        body: &Node,
-        clauses: &[Node],
-        out: &mut Vec<Value>,
-        budget: &mut usize,
-    ) -> Result<()> {
-        let Some((clause, rest)) = clauses.split_first() else {
-            out.push(self.eval(env, body)?);
-            return Ok(());
-        };
-        let value = self.eval(env, &clause.first_child().unwrap())?;
-        if clause.kind() == Kind::Guard {
-            return match value {
-                Value::Bool(true) => self.generate(env, body, rest, out, budget),
-                Value::Bool(false) => Ok(()),
-                _ => Err(self.error(env, clause, "P001", "expected Boolean guard")),
-            };
-        }
-        let name = clause
-            .children_with_tokens()
-            .filter_map(|n| n.into_token())
-            .filter(|t| t.kind() == Kind::Name)
-            .nth(1)
-            .unwrap()
-            .text()
-            .to_owned();
-        let items = elements(value).map_err(|e| self.error(env, clause, "P001", e))?;
-        *budget = budget
-            .checked_sub(items.len())
-            .ok_or_else(|| self.error(env, clause, "P001", "generator budget exceeded"))?;
-        let mut inner = env.clone();
-        for item in items {
-            inner.locals.insert(name.clone(), item);
-            self.generate(&inner, body, rest, out, budget)?
-        }
-        Ok(())
     }
 }
 

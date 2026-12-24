@@ -78,13 +78,6 @@ pub(crate) fn builtin_signature(
     })
 }
 
-/// How the last step of a function ends.
-enum Tail {
-    Done(Value),
-    /// Continue with this function in this frame.
-    Jump(BindingId, Env),
-}
-
 fn arms(node: &Node, is_if: impl Fn(&Node) -> bool) -> Option<Vec<Node>> {
     let mut parts: Vec<_> = node.children().collect();
     let choice = match node.kind() {
@@ -321,7 +314,7 @@ impl Engine<'_> {
             ),
             Value::Remembered(memo) => return self.recall(env, node, &memo, args, ready),
             Value::Partial(p) => (p.frame.clone(), p.binding, p.group),
-            Value::Unary(_) | Value::Lambda(_) | Value::Gradient(_) | Value::Jacobian(_) => {
+            Value::Unary(_) | Value::Gradient(_) | Value::Jacobian(_) => {
                 self.signature(env, node, args, 1, &[])?;
                 let x = match ready {
                     Some(mut xs) => xs.pop().unwrap(),
@@ -462,12 +455,6 @@ impl Engine<'_> {
                     }
                     return Err(problem);
                 }
-                Quick::Again => {
-                    let slow = std::mem::replace(&mut self.slow, true);
-                    let answer = self.run_body(env, node, frame, id, group);
-                    self.slow = slow;
-                    return answer;
-                }
                 Quick::Answer(mut value) => {
                     if let Some(a) = b.annotation() {
                         self.enforce(&frame, &a, &mut value, b.name.text())?
@@ -477,87 +464,12 @@ impl Engine<'_> {
                 }
             }
         }
-        self.run_body(env, node, frame, id, group)
+        self.run_body(env, node, frame, id)
     }
 
     /// Evaluate the body of a function whose parameters are bound in `frame`.
-    fn run_body(
-        &mut self,
-        env: &Env,
-        node: &Node,
-        mut frame: Env,
-        mut id: BindingId,
-        group: usize,
-    ) -> Result<Value> {
+    fn run_body(&mut self, env: &Env, node: &Node, frame: Env, id: BindingId) -> Result<Value> {
         let b = self.program.binding(id);
-        // Only jump between module functions with no captured parameter groups.
-        // Differentiation and symbolic values keep their original call path.
-        let mut b = b;
-        let result_type = |binding: &ebo_modules::Binding| {
-            binding
-                .annotation()
-                .and_then(|a| self.primitive(&frame, &a.first_child()?))
-        };
-        let common = result_type(b);
-        if group == 0
-            && !self.differentiating
-            && self.tape.is_none()
-            && self.suspended == 0
-            && (b.annotation().is_none() || common.is_some())
-            && common != Some(Type::Primitive("Type"))
-        {
-            let mut remaining = self.loop_limit;
-            loop {
-                let body = b.body().unwrap();
-                if !self.jumps(b.owner, &body)
-                    || frame
-                        .locals
-                        .values()
-                        .any(|v| matches!(v, Value::Residual(_)))
-                {
-                    break;
-                }
-                match self.tail(&frame, &frame, &body, &common)? {
-                    Tail::Jump(..) if remaining == 0 => {
-                        return Err(self.error(env, node, "M008", "tail call budget exhausted"));
-                    }
-                    Tail::Jump(callee, next) => {
-                        remaining -= 1;
-                        id = callee;
-                        b = self.program.binding(id);
-                        frame = next;
-                        // A long loop moves to the compact form midway.
-                        let params = b
-                            .statement
-                            .children()
-                            .find(|n| n.kind() == Kind::Parameters)
-                            .unwrap();
-                        match self.quick(&frame, callee, &params) {
-                            Quick::Unknown | Quick::Again => {}
-                            Quick::Fails(mut problem, blamed) => {
-                                if let Some(id) = blamed {
-                                    self.called(&mut problem, id, env, node);
-                                }
-                                return Err(problem);
-                            }
-                            Quick::Answer(mut value) => {
-                                if let Some(a) = b.annotation() {
-                                    self.enforce(&frame, &a, &mut value, b.name.text())?
-                                }
-                                let value = value.label(b.name.text());
-                                return self.preserve_contracts(&frame, &b.body().unwrap(), value);
-                            }
-                        }
-                    }
-                    Tail::Done(mut result) => {
-                        if let Some(a) = b.annotation() {
-                            self.enforce(&frame, &a, &mut result, b.name.text())?
-                        }
-                        return self.preserve_contracts(&frame, &body, result.label(b.name.text()));
-                    }
-                }
-            }
-        }
         self.argument(&frame, &b.body().unwrap(), &frame, b.annotation().as_ref())
             .and_then(|mut value| {
                 if let Some(ann) = b.annotation() {
@@ -623,126 +535,6 @@ impl Engine<'_> {
         let groups = callee.statement.children();
         let groups = groups.filter(|n| n.kind() == Kind::Parameters).count();
         (callee.owner == owner && groups == 1).then_some(id)
-    }
-
-    /// Evaluate `node`, the last step of the function that runs in `home`.
-    /// `env` is `home` or a block inside it.
-    fn tail(&mut self, home: &Env, env: &Env, node: &Node, common: &Option<Type>) -> Result<Tail> {
-        if let Some(mut parts) = self.arms(env, node) {
-            return match self.eval(env, &parts[0])? {
-                Value::Bool(yes) => {
-                    let arm = parts.swap_remove(if yes { 1 } else { 2 });
-                    self.tail(home, env, &arm, common)
-                }
-                other => self
-                    .conditional_value(env, node, &parts, other)
-                    .map(Tail::Done),
-            };
-        }
-        if node.kind() == Kind::Block {
-            let child =
-                self.program.module(self.module_of(env.instance)).blocks[&node.text_range()];
-            if self.block_result(child).is_some() {
-                return self.block_with(
-                    env,
-                    node,
-                    |engine, inside, result| engine.tail(home, inside, result, common),
-                    |step, out| match step {
-                        Tail::Done(value) => value.reach(out),
-                        Tail::Jump(_, next) => next.reach(out),
-                    },
-                );
-            }
-        }
-        if node.kind() == Kind::Call
-            && let Some((callee, args)) = self.jump_arguments(home, env, node, common)
-        {
-            let mut next = Env {
-                instance: home.instance,
-                ..Env::default()
-            };
-            for (param, arg) in args {
-                let token = param.first_token().unwrap();
-                let ann = param.first_child();
-                let mut v = self.argument(env, &arg, &next, ann.as_ref())?;
-                if let Some(a) = ann {
-                    self.enforce(&next, &a, &mut v, token.text())?;
-                }
-                next.locals.insert(token.text().to_owned(), v);
-            }
-            return Ok(Tail::Jump(callee, next));
-        }
-        self.eval(env, node).map(Tail::Done)
-    }
-
-    /// The callee and its arguments by parameter, or `None` to make an
-    /// ordinary call, which also reports any mistake in the arguments.
-    fn jump_arguments(
-        &self,
-        home: &Env,
-        env: &Env,
-        call: &Node,
-        common: &Option<Type>,
-    ) -> Option<(BindingId, Vec<(Node, Node)>)> {
-        let owner = self.module_of(home.instance);
-        let id = self.jump_target(self.module_of(env.instance), owner, call)?;
-        let head = call.first_child()?.first_token()?;
-        // A parameter with the same name hides the function.
-        let mut scope = env;
-        loop {
-            if scope.locals.contains_key(head.text()) {
-                return None;
-            }
-            if scope.instance == home.instance {
-                break;
-            }
-            scope = self.captures.get(&scope.instance)?;
-        }
-        let callee = self.program.binding(id);
-        let result = callee.annotation();
-        let same = match common {
-            None => result.is_none(),
-            Some(_) => result.and_then(|a| self.primitive(home, &a.first_child()?)) == *common,
-        };
-        if !same {
-            return None;
-        }
-        let params = callee
-            .statement
-            .children()
-            .find(|n| n.kind() == Kind::Parameters)?;
-        let mut args: Vec<_> = call.children().skip(1).collect();
-        let count = params.children().count();
-        if args.len() != count || args.iter().any(|a| a.kind() == Kind::Spread) {
-            return None;
-        }
-        let first = args
-            .iter()
-            .position(|a| a.kind() == Kind::NamedArgument)
-            .unwrap_or(count);
-        let mut named = args.split_off(first);
-        let mut pairs = Vec::with_capacity(count);
-        for (i, param) in params.children().enumerate() {
-            let arg = if i < first {
-                args[i].clone()
-            } else {
-                let name = param.first_token()?;
-                let at = named.iter().position(|a| {
-                    a.kind() == Kind::NamedArgument
-                        && a.first_token().is_some_and(|t| t.text() == name.text())
-                })?;
-                named.swap_remove(at).first_child()?
-            };
-            pairs.push((param, arg));
-        }
-        Some((id, pairs))
-    }
-
-    /// The test, value and remainder of a choice, or of its form if(a, b, c).
-    fn arms(&self, env: &Env, node: &Node) -> Option<Vec<Node>> {
-        arms(node, |head| {
-            self.native_name(env, head).as_deref() == Some("if")
-        })
     }
 
     pub(super) fn signature(

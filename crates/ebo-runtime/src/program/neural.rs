@@ -61,7 +61,6 @@ pub(super) fn callable(v: &Value) -> bool {
         Value::Function(..)
             | Value::Partial(_)
             | Value::Remembered(_)
-            | Value::Lambda(_)
             | Value::Compiled(_)
             | Value::Unary(_)
             | Value::Gradient(_)
@@ -100,13 +99,6 @@ impl Engine<'_> {
                 super::ad::apply(name, &[input]).map_err(|e| self.error(env, node, "N003", e))
             }
             Value::Unary(f) => f.apply(&input).map_err(|e| self.fault(env, node, e)),
-            Value::Lambda(f) => {
-                let mut frame = f.frame.clone();
-                frame
-                    .locals
-                    .insert(f.syntax.first_token().unwrap().text(), input);
-                self.eval(&frame, &f.syntax.first_child().unwrap())
-            }
             Value::Jacobian(f) => self.differentiate_array(env, node, "jacobian", f, &input, None),
             Value::Gradient(f) => self.differentiate_array(env, node, "gradient", f, &input, None),
             _ => Err(self.error(env, node, "N003", "expected a unary callable")),

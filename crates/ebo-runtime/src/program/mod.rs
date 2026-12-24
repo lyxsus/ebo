@@ -149,7 +149,6 @@ pub enum Value {
     Dual(Dual),
     Tracked(Box<ad::Var>),
     Unary(Unary),
-    Lambda(Rc<Lambda>),
     Gradient(Rc<Value>),
     Jacobian(Rc<Value>),
     Distribution(Rc<Vec<Value>>),
@@ -267,7 +266,7 @@ impl Value {
             Self::Dual(_) => "dual number",
             Self::Tracked(x) if x.layout().rank() == 0 => "floating scalar",
             Self::Tracked(_) => "tensor",
-            Self::Unary(_) | Self::Lambda(_) | Self::Gradient(_) | Self::Jacobian(_) => "function",
+            Self::Unary(_) | Self::Gradient(_) | Self::Jacobian(_) => "function",
             Self::Distribution(_) => "distribution",
             Self::Shard(_) => "scored shard",
             Self::Training(_) => "training step",
@@ -396,11 +395,6 @@ enum Demand {
     Law,
 }
 
-pub struct Lambda {
-    frame: Env,
-    syntax: Node,
-}
-
 #[derive(Default, Clone)]
 struct Env {
     instance: Instance,
@@ -464,11 +458,9 @@ pub struct Engine<'p> {
     jit: Option<native::jit::Cache>,
     /// Functions in their compact form, and runs of it that are open.
     pool: Option<Rc<fast::Pool>>,
-    quick_depth: usize,
     /// Frames of functions that outlived the run that made them.
     frames: fast::Frames,
     /// Leave every call to the evaluator.
-    slow: bool,
     program: &'p Program,
     read: &'p mut Reader<'p>,
     instances: Vec<ModuleId>,
@@ -536,9 +528,7 @@ impl<'p> Engine<'p> {
             #[cfg(not(target_family = "wasm"))]
             jit: None,
             pool: None,
-            quick_depth: 0,
             frames: fast::Frames::default(),
-            slow: false,
             instances: (0..program.modules().len()).collect(),
             captures: HashMap::new(),
             forced: vec![],
@@ -854,7 +844,7 @@ impl<'p> Engine<'p> {
         };
         self.depth += 1;
         let result = more.run(|| {
-            if self.vm.is_some() && self.tape.is_none() && !self.differentiating {
+            if self.watched() && self.tape.is_none() && !self.differentiating {
                 self.bytecode(env, node)
             } else if compact && let Some(answer) = self.compact(env, node) {
                 answer
