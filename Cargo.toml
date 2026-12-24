@@ -45,8 +45,9 @@ serde_json = "1"
 spargebra = { path = "vendor/spargebra" }
 
 # Every program is read by the parser written in Ebo, so a debug build needs a
-# quick evaluator too.
+# quick evaluator too, and quick dependencies: the tests start these binaries
+# hundreds of times, and each start makes machine code with Cranelift.
 [profile.dev.package.ebo-runtime]
 opt-level = 1
-[profile.dev.package.regex-automata]
+[profile.dev.package."*"]
 opt-level = 2
