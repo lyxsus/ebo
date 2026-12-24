@@ -3,7 +3,7 @@
 //
 // `ebo_syntax::parse` and `ebo_syntax::is_name` are declared there and defined
 // here, because the evaluator that runs them sits above that crate.
-use crate::program::{Value, fast::Shipped};
+use crate::program::{Near, Value, fast::Shipped};
 use ebo_modules::{Program, Source};
 use ebo_syntax::{
     Diagnostic, Entry, Kind, Parse, TextRange, TextSize,
@@ -164,20 +164,31 @@ fn ebo_is_name(text: &str) -> bool {
 
 const BAD: &str = "the parser returned an unexpected value";
 
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
-    match value {
-        Value::Record(fields) => fields.get(name).ok_or_else(|| BAD.into()),
-        _ => Err(BAD.into()),
+/// A field by its name. The records of one kind keep it in the same place.
+struct Field(&'static str, Near);
+impl Field {
+    fn new(name: &'static str) -> Self {
+        Self(name, Near::default())
+    }
+    fn of<'a>(&self, value: &'a Value) -> Result<&'a Value, String> {
+        match value {
+            Value::Record(fields) => fields.near(self.0, &self.1).ok_or_else(|| BAD.into()),
+            _ => Err(BAD.into()),
+        }
     }
 }
-fn list<'a>(value: &'a Value, name: &str) -> Result<&'a [Value], String> {
-    match field(value, name)? {
+
+fn field<'a>(value: &'a Value, name: &'static str) -> Result<&'a Value, String> {
+    Field::new(name).of(value)
+}
+fn list(value: &Value) -> Result<&[Value], String> {
+    match value {
         Value::List(items) => Ok(items),
         _ => Err(BAD.into()),
     }
 }
-fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
-    match field(value, name)? {
+fn text(value: &Value) -> Result<&str, String> {
+    match value {
         Value::String(s) => Ok(s),
         _ => Err(BAD.into()),
     }
@@ -198,6 +209,9 @@ struct Weave {
     raw: Vec<usize>,
     next: usize,
     pieces: Vec<Piece>,
+    name: Field,
+    at: Field,
+    kids: Field,
 }
 
 impl Weave {
@@ -216,8 +230,8 @@ impl Weave {
         }
     }
     fn node(&mut self, node: &Value, parent: Option<Kind>, entry: Entry) -> Result<(), String> {
-        let name = text(node, "node")?;
-        let at = number(field(node, "at")?)?;
+        let name = text(self.name.of(node)?)?;
+        let at = number(self.at.of(node)?)?;
         match name {
             "" | "PubKw" => {
                 let position = *self.raw.get(at).ok_or(BAD)?;
@@ -231,7 +245,7 @@ impl Weave {
                 self.take();
             }
             "QuotedText" => {
-                let end = number(list(node, "kids")?.first().ok_or(BAD)?)?;
+                let end = number(list(self.kids.of(node)?)?.first().ok_or(BAD)?)?;
                 let body = self.tokens.get(at..end).ok_or(BAD)?;
                 let body = body.iter().map(|(_, t)| t.as_str()).collect();
                 self.pieces.push(Piece::Token(Kind::QuotedText, body));
@@ -247,7 +261,7 @@ impl Weave {
                     self.trivia();
                 }
                 self.pieces.push(Piece::Open(kind));
-                for child in list(node, "kids")? {
+                for child in list(self.kids.of(node)?)? {
                     self.node(child, Some(kind), entry)?;
                 }
                 if parent.is_none() {
@@ -262,33 +276,34 @@ impl Weave {
 
 fn tree(answer: &Value, entry: Entry) -> Result<Parse, String> {
     let mut tokens = vec![];
-    for token in list(answer, "tokens")? {
-        let kind = Kind::named(text(token, "kind")?).ok_or(BAD)?;
-        tokens.push((kind, text(token, "text")?.to_string()));
+    let (kind, body) = (Field::new("kind"), Field::new("text"));
+    for token in list(field(answer, "tokens")?)? {
+        let kind = Kind::named(text(kind.of(token)?)?).ok_or(BAD)?;
+        tokens.push((kind, text(body.of(token)?)?.to_string()));
     }
     let mut starts = vec![0];
     for (_, text) in &tokens {
         starts.push(starts[starts.len() - 1] + text.len());
     }
-    let raw = list(answer, "raw")?
+    let raw = list(field(answer, "raw")?)?
         .iter()
         .map(number)
         .collect::<Result<Vec<_>, _>>()?;
     let mut diagnostics = vec![];
-    for d in list(answer, "diagnostics")? {
+    for d in list(field(answer, "diagnostics")?)? {
         let at = *raw.get(number(field(d, "token")?)?).ok_or(BAD)?;
         let start = *starts.get(at).ok_or(BAD)?;
         // A name bound twice by `::` marks its whole statement.
         let length = tokens.get(at).map_or(0, |(_, t)| t.len());
         let size = |n: usize| TextSize::try_from(n).map_err(|_| "source too long");
         diagnostics.push(Diagnostic {
-            code: match text(d, "code")? {
+            code: match text(field(d, "code")?)? {
                 "S001" => "S001",
                 "S002" => "S002",
                 _ => return Err(BAD.into()),
             },
             range: TextRange::at(size(start)?, size(length)?),
-            message: text(d, "message")?.to_string(),
+            message: text(field(d, "message")?)?.to_string(),
         });
     }
     let mut weave = Weave {
@@ -296,6 +311,9 @@ fn tree(answer: &Value, entry: Entry) -> Result<Parse, String> {
         raw,
         next: 0,
         pieces: vec![],
+        name: Field::new("node"),
+        at: Field::new("at"),
+        kids: Field::new("kids"),
     };
     weave.node(field(answer, "root")?, None, entry)?;
     Ok(image::build(entry, weave.pieces, diagnostics)?)

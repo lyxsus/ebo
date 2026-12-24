@@ -53,6 +53,7 @@ mod values;
 pub mod vm;
 pub(crate) use calls::builtin_signature;
 pub use checks::{CHECKS_PER_SITE, Omitted};
+pub(crate) use values::Near;
 pub use values::{Fields, Items, Map};
 mod expr;
 mod facets;

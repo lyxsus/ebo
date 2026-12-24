@@ -203,7 +203,7 @@ impl Drop for Body {
 /// Where a field was in the last record. It holds that record's names, so no
 /// other names can take their address.
 #[derive(Default)]
-pub(super) struct Near {
+pub(crate) struct Near {
     /// The address of `names`, to compare without a borrow.
     known: Cell<Option<NonNull<Vec<String>>>>,
     at: Cell<usize>,
@@ -265,7 +265,7 @@ impl Fields {
         Self::shaped(names, fields.into_iter().map(|f| f.1).collect())
     }
     /// A field that stands where the last record with these names had it.
-    pub(super) fn near(&self, name: &str, hint: &Near) -> Option<&Value> {
+    pub(crate) fn near(&self, name: &str, hint: &Near) -> Option<&Value> {
         let names = NonNull::from(&*self.0.names);
         if hint.known.get() == Some(names) {
             return self.0.values.get(hint.at.get());
