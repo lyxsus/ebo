@@ -232,6 +232,43 @@ fn the_differentiation_limit_can_change() {
     assert!(run("100000000").status.success());
 }
 
+// Each array here is past the sizes that used to be refused: 2^20 cells, 2^20
+// trainable elements, 2^27 products and a 64 MiB checkpoint.
+#[test]
+fn a_large_model_trains_and_restores() {
+    let dir = tempdir().unwrap();
+    let source = "
+        x = normal(substream(random(1), \"x\"), [33, 2048]).
+        p0 = normal(substream(random(2), \"w\"), [2048, 2048]) * 0.001.
+        loss(p) = mean(square(x @ p)).
+        start = adamw(p0, rate: 0.0001, data: x).
+        update(s, i) = adamw(s, gradient(loss, s::params)).
+        trained = iterate(start, 2, update).
+        resumed = restoreTraining(start, trainingCheckpoint(trained)).
+        lower = loss(trained::params) < loss(p0).
+        same = loss(resumed::params) == loss(trained::params).
+        answer = [lower, same].
+    ";
+    let file = put(dir.path(), "train.ebo", source);
+    let out = limited(
+        &[
+            "run",
+            "--json",
+            "--select",
+            "answer",
+            file.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["values"]["answer"], serde_json::json!([true, true]));
+}
+
 #[test]
 fn a_last_call_reuses_its_frame_in_blocks_and_with_names() {
     let dir = tempdir().unwrap();

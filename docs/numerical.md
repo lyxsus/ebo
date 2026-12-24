@@ -32,7 +32,7 @@ The SVD path scales by maximum absolute entry, checks thin-factor orthogonality 
 - `rcond` on `solve`, `solveReport`, `leastSquares`, `rank` and `pinv` sets the relative singular value cutoff. The default is `max(rows,columns) * epsilon(input dtype)`. The absolute cutoff is `rcond * largest singular value`. A smaller threshold admits weaker directions and can amplify noise. Use a value in [0,1).
 - `solveReport(A,b)` reports rank, shape, cutoff, condition number (null when rank deficient), uniqueness and the Frobenius residual of the rounded least-squares solution. The relative residual divides by `norm(A)*norm(x)+norm(b)`, with zero for the all-zero case. A strong residual alone cannot prove uniqueness.
 - `@` handles vectors, matrices and broadcast batches. `transpose(x)` swaps the last two axes and `transpose(x,i,j)` selects a pair. `diag` expands a vector. `sum`, `mean`, `square`, `norm`, `onesLike` and `zerosLike` support dense real inputs. Use [axis keys](order.md) to align a right-hand side with observations. Solution coordinates inherit the column keys. Missing keys, incompatible scope or dtype, nonfinite inputs and shape mismatches fail.
-- Reference arrays are bounded to rank 64 and 1,048,576 elements. Factorizations require nonempty matrices and limit `m*n*min(m,n)` to 134,217,728. The specialized [Transformer path](transformers.md) continues to handle larger FP32 inference kernels.
+- Reference arrays are bounded to rank 64 and by the memory limit. Factorizations require nonempty matrices and limit `m*n*min(m,n)` to 134,217,728. The specialized [Transformer path](transformers.md) continues to handle larger FP32 inference kernels.
 
 ## Reproduction
 

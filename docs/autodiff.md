@@ -68,10 +68,12 @@ matrix products and packed affine contractions in the primal and their
 derivatives. The tape, Float64 work, elementwise operations, reductions and
 optimizer remain on the host. `--device auto` allows a reported CPU fallback.
 
-Each dense array is capped at 1,048,576 cells and each arena at 65,536
-nodes. The combined outer and chunk traces share a 16,777,216-cell budget
-including route entries. Put `--gradient-cells N` before the command to
-change it. Above the default, the node limit grows to N / 256. A failure returns no partial gradient. For row
+Arrays and traces are bounded by the [memory limit](../website/guides/cli.md):
+each dense array may hold the limit in bytes divided by 8 cells, and the
+combined outer and chunk traces share a budget of the same size, including
+route entries. Put `--gradient-cells N` before the command to set the trace
+budget. Each arena holds N / 256 nodes, and at least 65,536. A failure returns
+no partial gradient. For row
 means, [batchMean](higher.md#chunked-means-and-second-derivatives) frees
 each local tape and replays it only when a second derivative is requested.
 

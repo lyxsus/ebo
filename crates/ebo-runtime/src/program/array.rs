@@ -369,9 +369,6 @@ impl Product {
             axes.push(b.axes[j + 1].clone())
         }
         let output = Layout::new(shape, axes, x.p)?;
-        if output.len().saturating_mul(a.shape[i + 1]) > 1 << 27 {
-            return Err("matmul work budget exceeded".into());
-        }
         Ok(Self {
             left: a.route(&u)?,
             right: b.route(&v)?,

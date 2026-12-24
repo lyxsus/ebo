@@ -166,7 +166,7 @@ k = Float32[[[1], [2], [3], [4]]].
 answer = toList(causalAttention(q, k, k)).
 ```
 
-Two queries aligned to the end of four keys see three and four values respectively. Their means are 2 and 2.5. For larger numerical arrays use `ebo --tensor-cells 4194304 run FILE`. The default is 1,048,576 cells, with an opt-in maximum of 16,777,216. Tape and matrix work limits still apply.
+Two queries aligned to the end of four keys see three and four values respectively. Their means are 2 and 2.5. A numerical array may be as large as the memory limit allows, one cell for each 8 bytes of it. Use `ebo --memory-limit 32G run FILE` to raise the limit, or `ebo --tensor-cells N run FILE` to cap arrays below it.
 
 ## Ask a question about a PDF
 

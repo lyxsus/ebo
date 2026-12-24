@@ -21,10 +21,10 @@ on the live frontier and prefix lengths. Schedule depth first when feasible.
 suffix queries to four keys. The first sees three values, the last four.
 Keys and values share a shape, and queries end at the last key position.
 
-Use `ebo --tensor-cells 4194304 run FILE` to opt into larger numerical
-arrays. The same prefix works with branch. The default is 1048576 and
-the maximum is 16777216 per numerical array. The aggregate AD tape,
-matrix work, sequence and serialization budgets remain separate.
+A numerical array may hold one cell for each 8 bytes of the memory limit,
+which `--memory-limit SIZE` sets. `ebo --tensor-cells N run FILE` caps arrays
+below that, and the same prefix works with branch. The AD tape and sequence
+budgets remain separate.
 
 ## M36 · Local evidence selection
 

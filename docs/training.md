@@ -31,7 +31,8 @@ including keyed tensors. Combine parameters into nested nonempty lists or
 Only the values placed in this tree are trainable. A gradient must match
 its structure, precision, shapes and key sets. Permuted keys are realigned.
 Neither singleton broadcasting nor an implicit dtype change is legal.
-One state may hold up to 1,048,576 trainable elements.
+One state may hold as many trainable elements as one array, which the memory
+limit decides.
 
 `crossEntropy(logits, labels)` uses a detached row maximum and log-sum-exp
 along the last dimension. Supply logits directly. It returns the mean over

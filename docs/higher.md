@@ -54,7 +54,7 @@ closure graphs as source is outside this interface.
 
 `hvp(f, x, d)` computes `jvp(gradient(f), x, d)` directly. Use this when a
 full matrix would be wasteful. Materialization is bounded to 1,024 output
-coordinates, 4,096 blocks and 1,048,576 total entries. The trace budget
+coordinates, 4,096 blocks and as many total entries as one array may hold. The trace budget
 applies too. Each basis sweep reuses the same primal evaluation.
 
 ```ebo

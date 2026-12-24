@@ -43,7 +43,11 @@ fn rectangular_suffix_and_explicit_budget() {
         "x=repeatAxis(Float32[2],1048577,0). answer=mean(square(x)).",
     )
     .unwrap();
-    for (args, ok) in [(vec![], false), (vec!["--tensor-cells", "1048577"], true)] {
+    for (args, ok) in [
+        (vec![], true),
+        (vec!["--tensor-cells", "1048576"], false),
+        (vec!["--memory-limit", "16M"], false),
+    ] {
         let r = cli()
             .args(args)
             .args(["run", "--select", "answer"])
