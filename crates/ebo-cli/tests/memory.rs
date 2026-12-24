@@ -269,6 +269,25 @@ fn a_large_model_trains_and_restores() {
     assert_eq!(v["values"]["answer"], serde_json::json!([true, true]));
 }
 
+// 1,300 rows of 2,048 is past the 2^20 elements that a gather could return.
+#[test]
+fn a_large_gather_fits_in_memory() {
+    let dir = tempdir().unwrap();
+    let source = "
+        t = normal(substream(random(1), \"t\"), [1000, 2048]).
+        ids = map(i => if(i >= 1000, i - 1000, i), arange(0, 1300, 1)).
+        answer = shapeOf(gather(t, ids)).
+    ";
+    let file = put(dir.path(), "gather.ebo", source);
+    let out = limited(
+        &["run", "--json", "--select", "answer", file.to_str().unwrap()],
+        None,
+    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["values"]["answer"], serde_json::json!([1300, 2048]));
+}
+
 #[test]
 fn a_last_call_reuses_its_frame_in_blocks_and_with_names() {
     let dir = tempdir().unwrap();
