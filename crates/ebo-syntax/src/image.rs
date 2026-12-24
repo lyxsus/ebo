@@ -71,7 +71,8 @@ pub fn build(
 
 const TOKEN: u8 = 255;
 
-fn put(out: &mut Vec<u8>, mut n: usize) {
+/// Write a number in as few bytes as it needs.
+pub fn put(out: &mut Vec<u8>, mut n: usize) {
     while n > 127 {
         out.push(n as u8 | 128);
         n >>= 7;
@@ -79,7 +80,8 @@ fn put(out: &mut Vec<u8>, mut n: usize) {
     out.push(n as u8);
 }
 
-fn take(bytes: &mut &[u8]) -> Option<usize> {
+/// Read a number that `put` wrote.
+pub fn take(bytes: &mut &[u8]) -> Option<usize> {
     let mut n = 0;
     for shift in (0..usize::BITS).step_by(7) {
         let (&byte, rest) = bytes.split_first()?;

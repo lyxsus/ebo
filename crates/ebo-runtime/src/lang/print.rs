@@ -1,7 +1,6 @@
 //! Names and line breaks of printed results, written by `print.ebo`.
-use super::boot::saved;
+use super::boot::link;
 use crate::program::{Value, fast::Shipped};
-use ebo_modules::Program;
 use serde_json::Value as Json;
 use std::cell::RefCell;
 
@@ -186,13 +185,9 @@ impl Page {
             return Ok(text);
         }
         thread_local! {
-            static PROGRAM: Shipped = Shipped::new(
-                saved("print.ebo", super::PRINT)
-                    .and_then(|root| {
-                        Program::link(root, |_, path| Err(format!("no source {path}")))
-                            .map_err(|e| e.to_string())
-                    })
-                    .expect("the printer loads"),
+            static PROGRAM: Shipped = Shipped::saved(
+                include_bytes!("boot/print.code"),
+                || link("print.ebo", super::PRINT),
             );
         }
         let arguments = vec![

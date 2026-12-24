@@ -45,17 +45,24 @@ pub(super) fn saved(name: &str, text: &str) -> Result<Source, String> {
     Ok(Source::parsed(name, text, tree))
 }
 
-fn program() -> Shipped {
-    let program = saved("parser.ebo", super::PARSER)
+/// Link one of the tools beside this file from its saved trees.
+pub(super) fn link(name: &str, text: &str) -> Program {
+    saved(name, text)
         .and_then(|root| {
             Program::link(root, |_, path| match path {
                 "src::lexer" => saved("lexer.ebo", super::LEXER),
+                "src::parser" => saved("parser.ebo", super::PARSER),
                 _ => Err(format!("unsupported embedded dependency {path}")),
             })
             .map_err(|e| e.to_string())
         })
-        .expect("the saved parser loads");
-    Shipped::new(program)
+        .unwrap_or_else(|e| panic!("{name} does not load: {e}"))
+}
+
+fn program() -> Shipped {
+    Shipped::saved(include_bytes!("boot/parser.code"), || {
+        link("parser.ebo", super::PARSER)
+    })
 }
 
 fn run(program: &Shipped, source: &str, entry: Entry) -> Parse {

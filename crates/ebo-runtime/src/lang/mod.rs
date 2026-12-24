@@ -19,6 +19,7 @@ const EDITOR: &str = include_str!("editor.ebo");
 const PRINT: &str = include_str!("print.ebo");
 const PACKAGE: &str = include_str!("package.ebo");
 
+#[cfg(test)]
 fn library(name: &str, text: &str) -> Result<Program, String> {
     Program::link(shipped(name, text), |_, path| match path {
         "src::lexer" => Ok(shipped("lexer.ebo", LEXER)),
@@ -28,16 +29,24 @@ fn library(name: &str, text: &str) -> Result<Program, String> {
     .map_err(|e| e.to_string())
 }
 
+/// The code that a tool in this directory starts from, saved beside the trees.
+/// Nothing if the program needs more than such code can hold.
+pub fn prepared(program: &Program) -> Option<Vec<u8>> {
+    crate::program::fast::prepared(program)
+}
+
 fn formatted(source: &str, entry: Entry) -> Result<String, String> {
     let arguments = vec![
         Value::String(source.into()),
         Value::String(format!("{entry:?}").into()),
     ];
     thread_local! {
-        static LINKED: Shipped =
-            Shipped::new(library("format.ebo", FORMAT).expect("the formatter links"));
+        static PROGRAM: Shipped = Shipped::saved(
+            include_bytes!("boot/format.code"),
+            || boot::link("format.ebo", FORMAT),
+        );
     }
-    let answer = LINKED.with(|program| program.call("formatted", arguments));
+    let answer = PROGRAM.with(|program| program.call("formatted", arguments));
     let Value::Record(answer) = answer.map_err(|e| e.to_string())? else {
         return Err("the formatter returned no record".into());
     };

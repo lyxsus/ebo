@@ -26,6 +26,7 @@ use std::{
 
 #[cfg(not(target_family = "wasm"))]
 mod emit;
+mod image;
 
 /// A place in the source, for the evaluator.
 type At = Rc<(ModuleId, Node)>;
@@ -215,6 +216,8 @@ struct Body {
     /// Runs until the function is lowered again, with the small functions that
     /// it calls in its code. Most functions of a short program never get there.
     plain: Cell<u32>,
+    /// Where the saved code of a shipped program has this function.
+    saved: Option<image::Part>,
     /// Nothing until the first run, then `None` if lowering refused.
     code: OnceCell<Option<Code>>,
     #[cfg(not(target_family = "wasm"))]
@@ -338,6 +341,10 @@ pub(super) struct Pool {
     texts: RefCell<HashMap<String, Text>>,
     /// Functions that no caller gains from copying in.
     apart: RefCell<HashSet<BindingId>>,
+    /// Whether functions are lowered once, with all that a second time adds.
+    whole: bool,
+    /// The code of a shipped program, lowered when Ebo was built.
+    saved: Option<image::Saved>,
 }
 
 /// An expression as the body of a function of the names that it can read.
@@ -382,7 +389,7 @@ impl Pool {
             id: Some(id),
             parameters: parameters(program, id)?.len(),
             declared: declared(program, id),
-            plain: Cell::new(AGAIN),
+            plain: Cell::new(if self.whole { 0 } else { AGAIN }),
             ..Body::default()
         });
         self.known.borrow_mut().insert(id, at);
@@ -423,10 +430,31 @@ impl Pool {
 }
 
 impl Body {
-    fn code(&self, program: &Program, pool: &Pool) -> Option<&Code> {
+    fn code(&self, program: Linked, pool: &Pool) -> Option<&Code> {
         self.code
-            .get_or_init(|| lower(program, pool, self))
+            .get_or_init(|| match (&pool.saved, &self.saved) {
+                (Some(saved), Some(part)) => saved.code(part),
+                _ => lower(&program, pool, self),
+            })
             .as_ref()
+    }
+}
+
+/// The program of a run. A shipped one is linked only if its saved code cannot
+/// give the answer.
+#[derive(Clone, Copy)]
+enum Linked<'r> {
+    Now(&'r Program),
+    Later(&'r Shipped),
+}
+
+impl std::ops::Deref for Linked<'_> {
+    type Target = Program;
+    fn deref(&self) -> &Program {
+        match self {
+            Self::Now(program) => program,
+            Self::Later(shipped) => shipped.program(),
+        }
     }
 }
 
@@ -1611,7 +1639,7 @@ fn ebo_name(text: &str) -> bool {
 // ---- Running ----
 
 struct Run<'r, 'p> {
-    program: &'r Program,
+    program: Linked<'r>,
     pool: &'r Pool,
     host: Option<&'r mut Engine<'p>>,
     /// Values of module definitions, asked from the evaluator once a run.
@@ -1651,7 +1679,7 @@ enum Step {
 }
 
 impl<'r, 'p> Run<'r, 'p> {
-    fn new(program: &'r Program, pool: &'r Pool, host: Option<&'r mut Engine<'p>>) -> Self {
+    fn new(program: Linked<'r>, pool: &'r Pool, host: Option<&'r mut Engine<'p>>) -> Self {
         let (limit, fixed, depth, stack) = match &host {
             Some(h) => (h.loop_limit, h.unmeasured, h.depth, h.stack),
             None => (usize::MAX, stack::TRUSTED, 0, 0),
@@ -1923,7 +1951,7 @@ impl Run<'_, '_> {
                         return Some(v);
                     }
                     Some(Step::Jump(next, inner, site)) => {
-                        if !self.replaces(&body, &next) {
+                        if self.host.is_some() && !self.replaces(&body, &next) {
                             earlier.push((body.clone(), at.replace(site)));
                             // A problem names no more calls than this.
                             if earlier.len() > 2 * NAMED {
@@ -1968,7 +1996,7 @@ impl Run<'_, '_> {
         if let Some(left) = body.plain.get().checked_sub(1) {
             body.plain.set(left);
             if left == 0 {
-                self.pool.renew(self.program, body);
+                self.pool.renew(&self.program, body);
             }
         }
         #[cfg(not(target_family = "wasm"))]
@@ -2235,7 +2263,7 @@ impl Run<'_, '_> {
             {
                 return None;
             }
-            let value = jit.call(self.program, id, arguments, alone)?;
+            let value = jit.call(&self.program, id, arguments, alone)?;
             match &declared.result {
                 Some(check) if alone => self.enforce(self.owner(body)?, value, check),
                 _ => Some(value),
@@ -2327,7 +2355,7 @@ impl Run<'_, '_> {
         if let Value::Function(instance, id) = &target
             && *instance == self.program.binding(*id).owner
             && self.program.module(*instance).parent.is_none()
-            && let Some(i) = self.pool.routine(self.program, *id)
+            && let Some(i) = self.pool.routine(&self.program, *id)
             && let body = self.pool.body(i)
             && body.declared.is_some()
             && body.parameters == values.len()
@@ -3126,6 +3154,7 @@ impl Run<'_, '_> {
 
     /// A definition reads itself before it has a value.
     fn cycle<T>(&mut self, id: BindingId) -> Option<T> {
+        self.host.as_ref()?;
         let b = self.program.binding(id);
         let message = format!("strict initialization cycle for {}", b.key());
         let mut problem = self.program.error(b.owner, &b.statement, "M006", message);
@@ -3221,6 +3250,7 @@ impl Run<'_, '_> {
         code: &'static str,
         message: impl Into<String>,
     ) -> Option<T> {
+        self.host.as_ref()?;
         let at = match at {
             Some(at) => at.clone(),
             None => Rc::new((self.owner(body)?, self.program.binding(body.id?).body()?)),
@@ -3230,6 +3260,8 @@ impl Run<'_, '_> {
 
     /// Give up with a problem at a place in the source.
     fn fail<T>(&mut self, at: &At, code: &'static str, message: impl Into<String>) -> Option<T> {
+        // Without an evaluator, one runs the call again and finds the problem.
+        self.host.as_ref()?;
         self.problem = Some(self.program.error(at.0, &at.1, code, message));
         None
     }
@@ -3530,7 +3562,7 @@ impl Engine<'_> {
     ) -> ebo_modules::Result<Value> {
         let pool = self.shared_pool();
         let program = self.program;
-        let mut run = Run::new(program, &pool, Some(self));
+        let mut run = Run::new(Linked::Now(program), &pool, Some(self));
         let answer = work(&mut run);
         let problem = run.problem.take();
         answer.ok_or_else(|| problem.unwrap_or_else(|| lost(program, node)))
@@ -3573,7 +3605,7 @@ impl Engine<'_> {
             return Quick::Unknown;
         };
         let body = pool.body(at);
-        if body.code(program, &pool).is_none() {
+        if body.code(Linked::Now(program), &pool).is_none() {
             return Quick::Unknown;
         }
         let arguments: Option<Vec<_>> = params
@@ -3584,7 +3616,7 @@ impl Engine<'_> {
             return Quick::Unknown;
         };
         let home = self.home(frame.instance);
-        let mut run = Run::new(program, &pool, Some(self));
+        let mut run = Run::new(Linked::Now(program), &pool, Some(self));
         run.home = home;
         let answer = run.start(&body, arguments);
         let (problem, blamed) = (run.problem.take(), run.blamed);
@@ -3605,30 +3637,21 @@ impl Engine<'_> {
     }
 }
 
-/// A program that ships with Ebo, with its functions lowered on first use.
+/// A program that ships with Ebo. Its code was lowered when Ebo was built, or
+/// else is lowered on first use.
 pub(crate) struct Shipped {
-    program: Program,
+    program: OnceCell<Program>,
+    link: fn() -> Program,
     pool: Pool,
     /// Functions lowered for an evaluator to run.
     shared: Rc<Pool>,
 }
 
 impl Shipped {
-    /// Call a function in an evaluator, which starts with the functions that
-    /// earlier calls lowered.
-    pub fn evaluate(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
-        super::call_within(
-            stack::TRUSTED,
-            &self.program,
-            Some(self.shared.clone()),
-            name,
-            values,
-        )
-    }
-
     pub fn new(program: Program) -> Self {
         Self {
-            program,
+            program: OnceCell::from(program),
+            link: || unreachable!("a program that is linked already"),
             pool: Pool::default(),
             // The program ships with Ebo, so a run does not check it again.
             shared: Rc::new(Pool {
@@ -3639,6 +3662,35 @@ impl Shipped {
         }
     }
 
+    /// A program with the code that `prepared` gave for it.
+    pub fn saved(code: &'static [u8], link: fn() -> Program) -> Self {
+        let Some(pool) = image::load(code) else {
+            return Self::new(link());
+        };
+        Self {
+            program: OnceCell::new(),
+            link,
+            pool,
+            ..Self::new(Program::default())
+        }
+    }
+
+    fn program(&self) -> &Program {
+        self.program.get_or_init(self.link)
+    }
+
+    /// Call a function in an evaluator, which starts with the functions that
+    /// earlier calls lowered.
+    pub fn evaluate(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
+        super::call_within(
+            stack::TRUSTED,
+            self.program(),
+            Some(self.shared.clone()),
+            name,
+            values,
+        )
+    }
+
     pub fn call(&self, name: &'static str, values: Vec<Value>) -> ebo_modules::Result<Value> {
         match self.quick(name, values.clone()) {
             Some(answer) => Ok(answer),
@@ -3647,16 +3699,27 @@ impl Shipped {
     }
 
     pub fn quick(&self, name: &str, values: Vec<Value>) -> Option<Value> {
-        let id = *self.program.module(0).locals.get(name)?;
-        let body = self.pool.body(self.pool.routine(&self.program, id)?);
-        Run::new(&self.program, &self.pool, None).start(&body, values)
+        let at = match &self.pool.saved {
+            Some(saved) => saved.entry(name)?,
+            None => {
+                let id = *self.program().module(0).locals.get(name)?;
+                self.pool.routine(self.program(), id)?
+            }
+        };
+        let body = self.pool.body(at);
+        Run::new(Linked::Later(self), &self.pool, None).start(&body, values)
     }
 
     /// The evaluator's answer, to compare with.
     #[cfg(test)]
     pub fn reference(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
-        super::call_within(stack::TRUSTED, &self.program, None, name, values)
+        super::call_within(stack::TRUSTED, self.program(), None, name, values)
     }
+}
+
+/// The code of a program that ships with Ebo, for `Shipped::saved`.
+pub(crate) fn prepared(program: &Program) -> Option<Vec<u8>> {
+    image::save(program)
 }
 
 #[cfg(test)]
