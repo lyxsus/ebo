@@ -114,14 +114,15 @@ punct(text) = if {
     else => "Invalid"
 }.
 
+# Only one group matches, so the most frequent ones come first.
 kindOf(m) = {
     g = m::groups.
     t = m::text.
     if {
         g[0] != "" => "Space";
-        g[7] != "" => "Path";
-        g[11] != "" => punct(t);
+        g[12] != "" => punct(t);
         g[8] != "" => word(t);
+        g[7] != "" => "Path";
         g[1] != "" => "Comment";
         g[2] != "" => byteKind(t);
         g[3] != "" => stringKind(t);
