@@ -90,6 +90,24 @@ ebo:: = <urn:ebo:doc:>.
     ebo::example <urn:ebo:example:scopes/directory>
 }.
 
+<urn:ebo:std:collections#rowTensors>: ebo::Function {
+    rdfs::label "rowTensors";
+    rdfs::comment "Turn answers into one vector per column: values of numeric columns, else positions in a list of terms.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "rowTensors(rows) → Record";
+    ebo::example <urn:ebo:example:features/relations>
+}.
+
+<urn:ebo:std:collections#tensorGraph>: ebo::Function {
+    rdfs::label "tensorGraph";
+    rdfs::comment "Make one triple per row from a vector of subjects and a vector of objects or numbers.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "tensorGraph(terms, subjects, predicate, objects) → Graph";
+    ebo::example <urn:ebo:example:features/relations>
+}.
+
 <urn:ebo:std:collections#materializeCounts>: ebo::Function {
     rdfs::label "materializeCounts";
     rdfs::comment "Emit a derived graph of distinct answer counts grouped by one IRI.";
