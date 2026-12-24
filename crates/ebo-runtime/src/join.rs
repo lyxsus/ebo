@@ -357,7 +357,7 @@ impl Visitor for Collect<'_> {
     }
 }
 
-fn cores() -> usize {
+pub(crate) fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
     *CORES.get_or_init(|| thread::available_parallelism().map_or(1, |n| n.get().min(8)))
 }

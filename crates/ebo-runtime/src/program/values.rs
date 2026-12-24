@@ -666,4 +666,8 @@ impl Near {
         self.known.get()?;
         Some((self.names.borrow().clone(), self.at.get()))
     }
+    /// Where machine code finds the names and the place of the field.
+    pub(super) fn cells(&self) -> (*const Names, *const usize) {
+        (self.names.as_ptr(), self.at.as_ptr())
+    }
 }

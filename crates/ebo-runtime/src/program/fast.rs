@@ -65,7 +65,7 @@ enum Code {
     List(Vec<Code>),
     Tuple(Vec<Code>),
     Record(Rc<Vec<String>>, Vec<Code>),
-    Member(Box<Code>, String, Near, At),
+    Member(Box<Code>, String, Rc<Near>, At),
     /// A value and a key, with the place of the key.
     Index(Box<[Code; 2]>, At),
     /// A value with several keys, which feature cells need all at once.
@@ -206,6 +206,8 @@ enum Native {
     Arange,
     Format,
     Portable(&'static str),
+    /// Rounds a quotient of names down. Of other quotients it is `Code::Floor`.
+    Floor,
     Other,
 }
 
@@ -819,8 +821,7 @@ impl<'p> Lowering<'p> {
                 }
                 let mut code = self.code(&node.first_child()?)?;
                 for part in node.last_token()?.text().split("::").skip(1) {
-                    code =
-                        Code::Member(Box::new(code), part.into(), Near::default(), self.at(node));
+                    code = Code::Member(Box::new(code), part.into(), Rc::default(), self.at(node));
                 }
                 code
             }
@@ -1187,7 +1188,7 @@ impl<'p> Lowering<'p> {
         if members {
             self.shaped |= path.contains("::");
             for part in path.split("::").skip(1) {
-                code = Code::Member(Box::new(code), part.into(), Near::default(), self.at(node));
+                code = Code::Member(Box::new(code), part.into(), Rc::default(), self.at(node));
             }
         }
         Some(code)
@@ -1541,6 +1542,11 @@ impl<'p> Lowering<'p> {
             };
             return Some(Code::Floor(parts, division, self.at(node)));
         }
+        let quotient = |code: &Code| matches!(code, Code::Arithmetic(Math::Divide, ..));
+        let native = match &args[..] {
+            [Code::Nested(inner, ..)] if name == "floor" && quotient(inner) => Native::Floor,
+            _ => native,
+        };
         if let (Native::Concat, [_, Code::List(_)]) = (&native, &args[..])
             && let (Some(Code::List(items)), Some(list)) = (args.pop(), args.pop())
         {
@@ -3424,6 +3430,9 @@ impl Run<'_, '_> {
             return self.fail(site, "P001", "generator budget exceeded");
         };
         budget = left;
+        // Most lists are short, and a look at the clock is not free.
+        #[cfg(not(target_family = "wasm"))]
+        let start = (items.len() >= 8 && !element.typed.hurried()).then(std::time::Instant::now);
         #[cfg_attr(target_family = "wasm", expect(unused_variables))]
         for (i, item) in items.iter().enumerate() {
             #[cfg(not(target_family = "wasm"))]
@@ -3440,6 +3449,13 @@ impl Run<'_, '_> {
             }
             frame.places.borrow_mut()[*at] = Place::Full(item.clone());
             self.collect(rest, element, frame, &mut out, &mut budget)?;
+            // A few slow items are worth compiling for as well as many.
+            #[cfg(not(target_family = "wasm"))]
+            if let Some(start) = start
+                && (i + 1).is_power_of_two()
+            {
+                element.typed.hurry(start.elapsed(), i + 1, items.len());
+            }
         }
         Some(out)
     }
@@ -3547,6 +3563,15 @@ fn clear(frame: &Frame, places: &[usize]) {
 }
 
 impl Native {
+    /// Whether it only reads its arguments, and its answer has no part of them.
+    #[cfg(not(target_family = "wasm"))]
+    fn reads(&self) -> bool {
+        matches!(
+            self,
+            Self::Sum | Self::Most(_) | Self::Best(_) | Self::Format
+        )
+    }
+
     fn apply(&self, args: &mut [Value]) -> Option<Value> {
         Some(match (self, args) {
             (Self::Concat, all @ [Value::List(_), ..]) => {

@@ -284,3 +284,37 @@ all(k) = [flat([[k], [2, 3]]), hunt([1, 2, 3], k), turns(3, k), deep([1, 2, 3], 
     ];
     same(functions, "count(all(i))", &calls);
 }
+
+/// Loops that take long enough to run on several cores.
+#[test]
+fn long_loops() {
+    let functions = "
+steps(n, k) = if {
+    n == 1 => k;
+    n - 2 * floor(n / 2) == 0 => steps(floor(n / 2), k + 1);
+    else => steps(3 * n + 1, k + 1)
+}.
+rows = [(id: i, at: (i - 5 * floor(i / 5), \"x\")) for i in arange(0, 3000, 1)].
+xs = [n + 0 * steps(n, 0) for n in arange(1, 100001, 1)].
+";
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("main.ebo");
+    let run = |code: &str| outcome(&file, &format!("{NAMES}{functions}\n{code}.\n"));
+    let calls = [
+        ("max([steps(n, 0) for n in arange(1, 100000, 1)])", "350"),
+        (
+            "sum([sum([s::id for s in rows if s::at == r::at]) for r in rows])",
+            "2699100000",
+        ),
+        // The items stay in order.
+        ("(xs[0], xs[77777], xs[99999])", "(1, 77778, 100000)"),
+        ("[r for r in rows if steps(r::id + 1, 0) == 0][0]::id", "0"),
+    ];
+    for (call, expected) in calls {
+        assert_eq!(run(call).trim(), format!("result = {expected}"), "{call}");
+    }
+    let late = run("[floor(steps(n, 0) / (n - 90000)) for n in arange(1, 100000, 1)]");
+    assert!(late.contains("[K002]"), "{late}");
+    let many = "count([1 for a in arange(0, 6000, 1) for b in arange(0, 3000, 1) if b == a])";
+    assert!(run(many).contains("generator budget exceeded"));
+}

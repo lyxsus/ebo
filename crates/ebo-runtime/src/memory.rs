@@ -95,6 +95,12 @@ fn count(change: isize) {
     })
 }
 
+/// Share the count of a thread that is about to end.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn settle() {
+    LIVE.fetch_add(PENDING.replace(0), Relaxed);
+}
+
 /// What a block of `n` bytes takes from the system: small ones carry a header
 /// and round up, which adds a third to a heap full of short strings.
 #[inline]

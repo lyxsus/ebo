@@ -255,7 +255,7 @@ impl Writer {
             Native::Arange => 8,
             Native::Format => 9,
             Native::Portable(_) => 10,
-            Native::Other => return None,
+            Native::Floor | Native::Other => return None,
         });
         if let Native::Portable(name) = native {
             let at = self.text(name);
@@ -740,7 +740,7 @@ impl Reader<'_> {
             }
             Tag::Member => {
                 let base = self.boxed()?;
-                Code::Member(base, self.text()?.into(), Near::default(), self.at())
+                Code::Member(base, self.text()?.into(), Rc::default(), self.at())
             }
             Tag::Index => Code::Index(self.pair()?, self.at()),
             Tag::Keys => {
