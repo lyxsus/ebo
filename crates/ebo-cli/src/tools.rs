@@ -1,172 +1,186 @@
-use crate::app::{Result, call, link};
+//! What the commands of `lang/tools.ebo` need from the host, and the debugger
+//! and the timing of calls, which run inside the machine.
+use crate::{
+    app::{Result, call, link},
+    system::values::{field, record, text, word},
+};
 use ebo_modules::{Program, Source};
+use ebo_runtime::{
+    lang::{Host, Tool},
+    program::Value as Held,
+};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{self, BufRead, IsTerminal, Write},
+    io::{self, IsTerminal, Write},
     path::Path,
     time::Instant,
 };
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn create(path: &str) -> Result<bool> {
-    let d = Path::new(path);
-    let name = d
-        .file_name()
-        .and_then(|n| n.to_str())
-        .filter(|n| {
-            n.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        })
-        .ok_or("expected a package name")?;
-    fs::create_dir(d).map_err(err)?;
-    fs::write(
-        d.join("main.ebo"),
-        include_str!("../../../integration/general/starter.ebo"),
-    )
-    .map_err(err)?;
-    fs::write(d.join("package.ebo"),format!(":: = <ebo:project/>.\nproject: Package {{ name \"{name}\"; version \"0.1.0\"; edition \"2027\"; entry \"main.ebo\" }}.\n")).map_err(err)?;
-    install_std(&d.join("stdlib"))?;
-    println!("Created {}", d.display());
-    Ok(true)
+
+const STARTER: &str = include_str!("../../../integration/general/starter.ebo");
+const FILES: [(&str, &str); 6] = [
+    (
+        "collections.ebo",
+        include_str!("../../../integration/general/stdlib/collections.ebo"),
+    ),
+    (
+        "result.ebo",
+        include_str!("../../../integration/general/result.ebo"),
+    ),
+    (
+        "stats.ebo",
+        include_str!("../../../integration/general/stdlib/stats.ebo"),
+    ),
+    (
+        "groups.ebo",
+        include_str!("../../../integration/general/stdlib/groups.ebo"),
+    ),
+    (
+        "relations.ebo",
+        include_str!("../../../integration/general/stdlib/relations.ebo"),
+    ),
+    (
+        "numerics.ebo",
+        include_str!("../../../integration/general/stdlib/numerics.ebo"),
+    ),
+];
+
+#[derive(Default)]
+struct Programs {
+    /// The program whose tests run, and how often each line was reached.
+    tests: Option<Program>,
+    hits: Hits,
+    system: crate::system::System,
 }
-pub(super) fn suite(path: &str, coverage: bool) -> Result<bool> {
-    let p = link(path)?;
-    let hits = Hits::default();
-    let mut passed = 0;
-    let mut total = 0;
-    'suite: for name in p
-        .module(0)
-        .locals
-        .keys()
-        .filter(|n| n.starts_with("test_") || n.starts_with("property_"))
-    {
-        total += 1;
-        let property = name.starts_with("property_");
-        for i in 0..if property { 65 } else { 1 } {
-            let n = if i % 2 == 0 { -(i / 2) } else { (i + 1) / 2 };
-            let list = name.starts_with("property_list_");
-            let items: Vec<i32> = (0..i % 13).map(|j| (i * 31 + j * 17) % 65 - 32).collect();
-            let args = if list {
-                vec![json!(items)]
-            } else if property {
-                vec![json!(n)]
-            } else {
-                vec![]
-            };
-            let outcome = if coverage {
-                let h = hits.clone();
-                instrument(
-                    &p,
-                    name,
-                    args,
-                    Box::new(move |v| {
-                        *h.borrow_mut()
-                            .entry(format!("{}:{}", v["source"], v["line"]))
-                            .or_default() += 1;
-                        true
-                    }),
-                )
-            } else {
-                call(&p, name, args)
-            };
-            if !matches!(outcome, Ok(Value::Bool(true))) {
-                let detail = if list && matches!(outcome, Ok(Value::Bool(false))) {
-                    format!(
-                        " shrunk {}",
-                        json!(shrink(items, |xs| matches!(
-                            call(&p, name, vec![json!(xs)]),
-                            Ok(Value::Bool(false))
-                        )))
-                    )
-                } else if property {
-                    format!(" input {n}")
-                } else {
-                    String::new()
-                };
-                eprintln!(
-                    "FAIL {name}{detail}: {}",
-                    match outcome {
-                        Ok(v) => v.to_string(),
-                        Err(e) => e,
-                    }
-                );
-                continue 'suite;
-            }
-        }
-        passed += 1;
-        println!("ok {name}");
-    }
-    if coverage {
-        println!(
-            "{}",
-            json!({"lineHits":*hits.borrow(),"sources":p.modules().iter().map(|m|&m.source.location).collect::<Vec<_>>()})
-        )
-    }
-    println!("{passed}/{total} passed");
-    Ok(total > 0 && total == passed)
-}
-fn repl() -> Result<bool> {
-    let mut defs = String::new();
-    let mut lines = io::stdin().lock().lines();
-    loop {
-        if io::stdin().is_terminal() {
-            print!("ebo> ");
-            io::stdout().flush().map_err(err)?;
-        }
-        let Some(line) = lines.next() else { break };
-        let line = line.map_err(err)?;
-        let text = line.trim();
-        match text {
-            ":quit" => break,
-            ":reset" => {
-                defs.clear();
-                continue;
-            }
-            "" => continue,
-            _ => {}
-        }
-        let inspect = text == ":types";
-        let decl = text.ends_with('.');
-        let next = if inspect {
-            String::new()
-        } else if decl {
-            text.to_owned()
+
+impl Programs {
+    fn test(&mut self, value: &Held) -> Result<Held> {
+        let p = self.tests.as_ref().ok_or("no program is linked")?;
+        let name = word(field(value, "function")?)?;
+        let args: Vec<Value> = serde_json::from_str(word(field(value, "args")?)?).map_err(err)?;
+        let outcome = if matches!(field(value, "coverage")?, Held::Bool(true)) {
+            let h = self.hits.clone();
+            instrument(
+                p,
+                name,
+                args,
+                Box::new(move |v| {
+                    *h.borrow_mut()
+                        .entry(format!("{}:{}", v["source"], v["line"]))
+                        .or_default() += 1;
+                    true
+                }),
+            )
         } else {
-            format!("pub replAnswer() = {text}.")
+            call(p, name, args)
         };
-        let source = Source::new(
-            "interactive.ebo",
-            format!("...std::prelude.\n{defs}\n{next}"),
-        );
-        match Program::link(source, |_, _| Err("no interactive imports".into())) {
-            Err(e) => eprintln!("{e}"),
-            Ok(p) if inspect => {
-                crate::modules::typecheck(&p, false)?;
-            }
-            Ok(_) if decl => {
-                defs.push_str(text);
-                defs.push('\n');
-            }
-            Ok(p) => match call(&p, "replAnswer", vec![]) {
-                Ok(v) => println!("{v}"),
-                Err(e) => eprintln!("{e}"),
-            },
-        }
+        let pass = matches!(outcome, Ok(Value::Bool(true)));
+        let no = matches!(outcome, Ok(Value::Bool(false)));
+        let said = match outcome {
+            Ok(v) => v.to_string(),
+            Err(e) => e,
+        };
+        Ok(record([
+            ("pass", Held::Bool(pass)),
+            ("no", Held::Bool(no)),
+            ("text", text(said)),
+        ]))
     }
-    Ok(true)
+
+    /// Link what the interactive loop has typed, and print what it asks for.
+    /// The answer says whether it linked.
+    fn repl(&mut self, value: &Held) -> Result<Held> {
+        let source = Source::new("interactive.ebo", word(field(value, "source")?)?.to_owned());
+        let flag = |name| Ok::<_, String>(matches!(field(value, name)?, Held::Bool(true)));
+        let (types, declaration) = (flag("types")?, flag("declaration")?);
+        let linked = match Program::link(source, |_, _| Err("no interactive imports".into())) {
+            Err(e) => {
+                eprintln!("{e}");
+                false
+            }
+            Ok(p) => {
+                if types {
+                    crate::modules::typecheck(&p, false)?;
+                } else if !declaration {
+                    match call(&p, "replAnswer", vec![]) {
+                        Ok(v) => println!("{v}"),
+                        Err(e) => eprintln!("{e}"),
+                    }
+                }
+                true
+            }
+        };
+        Ok(Held::Bool(linked))
+    }
 }
+
+impl Host for Programs {
+    fn perform(&mut self, primitive: &str, value: Held) -> Result<Held> {
+        Ok(match primitive {
+            "createFolder" => {
+                fs::create_dir(word(&value)?).map_err(err)?;
+                Held::Null
+            }
+            "writeFile" => {
+                let path = word(field(&value, "path")?)?;
+                fs::write(path, word(field(&value, "text")?)?).map_err(err)?;
+                Held::Null
+            }
+            "builtinText" => {
+                let name = word(&value)?;
+                let found = FILES.iter().find(|(known, _)| *known == name);
+                text(found.map_or(STARTER, |(_, source)| *source))
+            }
+            "isFolder" => Held::Bool(Path::new(word(&value)?).is_dir()),
+            "projectTests" => Held::Bool(crate::project::tests(Path::new(word(&value)?))?),
+            "linkTests" => {
+                let p = link(word(&value)?)?;
+                let names = p.module(0).locals.keys().map(|n| text(n.to_string()));
+                let names = Held::List(names.collect::<Vec<_>>().into());
+                self.tests = Some(p);
+                names
+            }
+            "testCall" => self.test(&value)?,
+            "lineHits" => {
+                let p = self.tests.as_ref().ok_or("no program is linked")?;
+                let sources = p.modules().iter().map(|m| &m.source.location);
+                text(
+                    json!({"lineHits": *self.hits.borrow(),
+                        "sources": sources.collect::<Vec<_>>()})
+                    .to_string(),
+                )
+            }
+            "replPrompt" => {
+                if io::stdin().is_terminal() {
+                    print!("ebo> ");
+                    io::stdout().flush().map_err(err)?;
+                }
+                Held::Null
+            }
+            "replRun" => self.repl(&value)?,
+            _ => return ebo_runtime::lang::Host::perform(&mut self.system, primitive, value),
+        })
+    }
+}
+
+fn tool(command: &str, args: &[String]) -> Result<bool> {
+    let args = args.iter().map(|a| text(a.as_str())).collect::<Vec<_>>();
+    let arguments = vec![text(command), Held::List(args.into())];
+    let answer = Tool::named("tools").run("start", arguments, &mut Programs::default())?;
+    Ok(!matches!(answer, Held::Bool(false)))
+}
+
+/// Run the tests of one file.
+pub(super) fn suite(path: &str) -> Result<bool> {
+    tool("test", &[path.to_owned()])
+}
+
 pub fn run(command: &str, args: Vec<String>) -> Result<bool> {
     match (command, args.as_slice()) {
-        ("std", [path]) => install_std(Path::new(path)),
-        ("new", [path]) => create(path),
-        ("test", []) => crate::project::tests(Path::new(".")),
-        ("test", [dir]) if Path::new(dir).is_dir() => crate::project::tests(Path::new(dir)),
-        ("test", [path]) => suite(path, false),
-        ("coverage", [path]) => suite(path, true),
         ("debug", [path, f, args]) => debug(path, f, args),
-        ("repl", []) => repl(),
         ("bench", [path, f, input, count]) => {
             let p = link(path)?;
             let args: Vec<Value> = serde_json::from_str(input).map_err(err)?;
@@ -188,45 +202,8 @@ pub fn run(command: &str, args: Vec<String>) -> Result<bool> {
             );
             Ok(true)
         }
-        _ => Err(crate::USAGE.into()),
+        _ => tool(command, &args),
     }
-}
-
-fn install_std(path: &Path) -> Result<bool> {
-    fs::create_dir(path).map_err(err)?;
-    for (name, src) in [
-        (
-            "collections.ebo",
-            include_str!("../../../integration/general/stdlib/collections.ebo"),
-        ),
-        (
-            "result.ebo",
-            include_str!("../../../integration/general/result.ebo"),
-        ),
-        (
-            "stats.ebo",
-            include_str!("../../../integration/general/stdlib/stats.ebo"),
-        ),
-        (
-            "groups.ebo",
-            include_str!("../../../integration/general/stdlib/groups.ebo"),
-        ),
-        (
-            "relations.ebo",
-            include_str!("../../../integration/general/stdlib/relations.ebo"),
-        ),
-        (
-            "numerics.ebo",
-            include_str!("../../../integration/general/stdlib/numerics.ebo"),
-        ),
-        (
-            "prelude.ebo",
-            "# The standard prelude and every module beside this one.\n\npub ...std::prelude.\npub collections = src::collections.\npub groups = src::groups.\npub relations = src::relations.\npub numerics = src::numerics.\npub stats = src::stats.\npub result = src::result.\n",
-        ),
-    ] {
-        fs::write(path.join(name), src).map_err(err)?;
-    }
-    Ok(true)
 }
 
 type Hits = std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<String, usize>>>;
@@ -243,27 +220,6 @@ fn instrument(
     let (v, _) =
         ebo_runtime::program::vm::observe(p, name, values, false, Some(observer)).map_err(err)?;
     crate::app::encode(v)
-}
-fn shrink(mut xs: Vec<i32>, mut fails: impl FnMut(&[i32]) -> bool) -> Vec<i32> {
-    'next: loop {
-        for i in 0..xs.len() {
-            let mut trial = xs.clone();
-            trial.remove(i);
-            if fails(&trial) {
-                xs = trial;
-                continue 'next;
-            }
-            for n in 0..xs[i].abs() {
-                let mut trial = xs.clone();
-                trial[i] = n * xs[i].signum();
-                if fails(&trial) {
-                    xs = trial;
-                    continue 'next;
-                }
-            }
-        }
-        return xs;
-    }
 }
 fn debug(path: &str, f: &str, args: &str) -> Result<bool> {
     let p = link(path)?;

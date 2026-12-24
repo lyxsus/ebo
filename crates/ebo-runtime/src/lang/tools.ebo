@@ -1,0 +1,303 @@
+# `ebo new`, `package std`, `test`, `inspect coverage` and `repl`. The host
+# links and calls programs.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+...std::path.
+{ arange } = std::nn.
+{ floor } = std::math.
+{ fail, ask, try, finish, usage, follow } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+mod(a, b) = a - floor(a / b) * b.
+
+pub start(command, a) = {
+    n = count(a).
+    if {
+        command == "std" & n == 1 => install(a[0], installed);
+        command == "new" & n == 1 => create(a[0]);
+        command == "test" & n == 0 => ask("projectTests", ".", null(), ended);
+        command == "test" & n == 1 => ask("isFolder", a[0], a[0], tested);
+        command == "coverage" & n == 1 => suite(a[0], true);
+        command == "repl" & n == 0 => prompt("", null());
+        else => usage()
+    }
+}.
+
+ended(s, ok) = finish(ok).
+tested(path, folder) = if(
+    folder,
+    ask("projectTests", path, null(), ended),
+    suite(path, false)
+).
+
+# A new project with the standard modules.
+create(path) = {
+    name = fileName(path).
+    if(
+        !matchesRegex(name, "^[A-Za-z0-9_-]+$"),
+        fail("expected a package name"),
+        ask("createFolder", path, (path: path, name: name), folderMade)
+    )
+}.
+folderMade(s, nothing) = ask("builtinText", "starter.ebo", s, starter).
+starter(s, text) = ask(
+    "writeFile",
+    (path: join([s::path, "main.ebo"], "/"), text: text),
+    s,
+    mainWritten
+).
+mainWritten(s, nothing) = ask(
+    "writeFile",
+    (
+        path: join([s::path, "package.ebo"], "/"),
+        text: join(
+            [
+                ":: = <ebo:project/>.\nproject: Package { name \"",
+                s::name,
+                "\"; version \"0.1.0\"; edition \"2027\"; entry \"main.ebo\" }.\n"
+            ],
+            ""
+        )
+    ),
+    s,
+    packageWritten
+).
+packageWritten(s, nothing) = install(join([s::path, "stdlib"], "/"), created).
+created(s, nothing) = ask("print", concat("Created ", s::up), null(), done).
+done(s, nothing) = finish(true).
+
+PRELUDE = "# The standard prelude and every module beside this one.\n\npub ...std::prelude.\npub collections = src::collections.\npub groups = src::groups.\npub relations = src::relations.\npub numerics = src::numerics.\npub stats = src::stats.\npub result = src::result.\n".
+FILES = [
+    "collections.ebo",
+    "result.ebo",
+    "stats.ebo",
+    "groups.ebo",
+    "relations.ebo",
+    "numerics.ebo"
+].
+
+install(folder, next) = ask(
+    "createFolder",
+    folder,
+    (folder: folder, at: 0, next: next, up: parent(folder)),
+    copy
+).
+installed(s, nothing) = finish(true).
+
+# The folder of the project, as the person wrote it.
+parent(folder) = replaceRegex(folder, "/stdlib$", "").
+
+copy(s, nothing) = if(
+    s::at == count(FILES),
+    ask(
+        "writeFile",
+        (path: join([s::folder, "prelude.ebo"], "/"), text: PRELUDE),
+        s,
+        copied
+    ),
+    ask("builtinText", FILES[s::at], s, fetched)
+).
+fetched(s, text) = ask(
+    "writeFile",
+    (path: join([s::folder, FILES[s::at]], "/"), text: text),
+    s,
+    written
+).
+written(s, nothing) = copy(
+    (folder: s::folder, at: s::at + 1, next: s::next, up: s::up),
+    null()
+).
+copied(s, nothing) = {
+    next = s::next.
+    next(s, null())
+}.
+
+# The `test_` and `property_` functions of a file. A property gets 65 inputs,
+# and a property of lists is shrunk to a smaller one that fails.
+suite(path, coverage) = ask("linkTests", path, coverage, linked).
+linked(coverage, names) = tests((
+    coverage: coverage,
+    names: [n for n in names if matchesRegex(n, "^(test_|property_)")],
+    at: 0,
+    input: 0,
+    passed: 0
+)).
+
+tests(s) = if {
+    s::at == count(s::names) => {
+        total = count(s::names).
+        summary = join([toJson(s::passed), "/", toJson(total), " passed"], "").
+        t = (summary: summary, ok: total > 0 & total == s::passed).
+        if(s::coverage, ask("lineHits", null(), t, hits), hits(t, null()))
+    };
+    else => trial(s)
+}.
+hits(t, text) = if(
+    isNull(text),
+    summed(t, null()),
+    ask("print", text, t, summed)
+).
+summed(t, nothing) = ask("print", t::summary, t, finishedTests).
+finishedTests(t, nothing) = finish(t::ok).
+
+sign(i) = if(mod(i, 2) == 0, 0 - floor(i / 2), floor((i + 1) / 2)).
+
+trial(s) = {
+    name = s::names[s::at].
+    property = matchesRegex(name, "^property_").
+    list = matchesRegex(name, "^property_list_").
+    i = s::input.
+    items = [mod(i * 31 + j * 17, 65) - 32 for j in arange(0, mod(i, 13), 1)].
+    args = if {
+        list => [items];
+        property => [sign(i)];
+        else => []
+    }.
+    t = (s: s, name: name, property: property, list: list, items: items).
+    check(name, args, s::coverage, t, tried)
+}.
+check(name, args, coverage, t, next) = ask(
+    "testCall",
+    (function: name, args: toJson(args), coverage: coverage),
+    t,
+    next
+).
+
+# An answer has whether it was true, and its text or the failure.
+tried(t, found) = {
+    s = t::s.
+    if {
+        !found::pass => if(
+            t::list & found::no,
+            shrinking((t: t, found: found, items: t::items, at: 0, n: 0)),
+            report(
+                t,
+                found,
+                if(t::property, concat(" input ", toJson(sign(s::input))), "")
+            )
+        );
+        t::property & s::input < 64 => tests(move(s, s::at, s::input + 1, s::passed));
+        else => ask("print", concat("ok ", t::name), s, passed)
+    }
+}.
+move(s, at, input, passed) = (
+    coverage: s::coverage,
+    names: s::names,
+    at: at,
+    input: input,
+    passed: passed
+).
+passed(s, nothing) = tests(move(s, s::at + 1, 0, s::passed + 1)).
+report(t, found, detail) = ask(
+    "warn",
+    join(["FAIL ", t::name, detail, ": ", found::text], ""),
+    t::s,
+    failedTest
+).
+failedTest(s, nothing) = tests(move(s, s::at + 1, 0, s::passed)).
+
+# Drop an item, or else make one smaller, while the property stays false.
+shrinking(c) = {
+    xs = c::items.
+    n = count(xs).
+    if {
+        c::at == n => report(
+            c::t,
+            c::found,
+            concat(" shrunk ", toJson(xs))
+        );
+        else => {
+            trial = if(
+                c::n == 0,
+                [xs[i] for i in arange(0, n, 1) if i != c::at],
+                [
+                    if(i == c::at, smaller(xs[i], c::n - 1), xs[i])
+                    for i in arange(0, n, 1)
+                ]
+            ).
+            check(
+                c::t::name,
+                [trial],
+                false,
+                (c: c, trial: trial),
+                shrunk
+            )
+        }
+    }
+}.
+magnitude(x) = if(x < 0, 0 - x, x).
+smaller(x, k) = if(x < 0, 0 - k, k).
+shrunk(s, found) = {
+    c = s::c.
+    if {
+        found::no => shrinking((
+            t: c::t,
+            found: c::found,
+            items: s::trial,
+            at: 0,
+            n: 0
+        ));
+        c::n < magnitude(c::items[c::at]) => shrinking((
+            t: c::t,
+            found: c::found,
+            items: c::items,
+            at: c::at,
+            n: c::n + 1
+        ));
+        else => shrinking((
+            t: c::t,
+            found: c::found,
+            items: c::items,
+            at: c::at + 1,
+            n: 0
+        ))
+    }
+}.
+
+# The interactive loop. `definitions` has the declarations so far.
+prompt(definitions, nothing) = ask("replPrompt", null(), definitions, listen).
+listen(definitions, nothing) = ask("line", null(), definitions, heard).
+heard(definitions, line) = if(
+    isNull(line),
+    finish(true),
+    {
+        text = trim(line::text).
+        if {
+            text == ":quit" => finish(true);
+            text == ":reset" => prompt("", null());
+            text == "" => prompt(definitions, null());
+            else => evaluate(definitions, text)
+        }
+    }
+).
+
+evaluate(definitions, text) = {
+    types = text == ":types".
+    declaration = matchesRegex(text, "\\.$").
+    next = if {
+        types => "";
+        declaration => text;
+        else => join(["pub replAnswer() = ", text, "."], "")
+    }.
+    source = join(["...std::prelude.\n", definitions, "\n", next], "").
+    ask(
+        "replRun",
+        (source: source, types: types, declaration: declaration),
+        (
+            definitions: definitions,
+            text: text,
+            kept: declaration & !types
+        ),
+        ran
+    )
+}.
+ran(s, linked) = prompt(
+    if(
+        linked & s::kept,
+        join([s::definitions, s::text, "\n"], ""),
+        s::definitions
+    ),
+    null()
+).

@@ -37,7 +37,7 @@ pub fn tests(root: &Path) -> Result<bool> {
             .any(|n| n.starts_with("test_") || n.starts_with("property_"))
         {
             println!("{name}");
-            passed &= crate::tools::suite(name, false)?;
+            passed &= crate::tools::suite(name)?;
             suites += 1;
         }
     }

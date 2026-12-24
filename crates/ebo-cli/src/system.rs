@@ -49,7 +49,7 @@ use values::{err, field, items, list, record, size, text, word};
 use web::Web;
 
 #[derive(Default)]
-struct System {
+pub(crate) struct System {
     /// The programs that `call` runs functions of.
     programs: HashMap<String, Rc<Program>>,
     log: Option<Database>,
