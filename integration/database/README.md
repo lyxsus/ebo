@@ -40,7 +40,15 @@ target/release/ebo-db reason data.db --profile rdfs --shared http://example.org/
 This derives what follows by the six RDFS rules of
 `crates/ebo-runtime/src/reason/rules.ebo` (subclasses, subproperties, domains and
 ranges), stores it, and from then on keeps it right in every import and update.
-`--profile none` drops it.
+`--profile owl-rl` adds the rules of OWL 2 RL that need no RDF list, listed as
+`databaseOwl` in the same file. `--profile none` drops it.
+
+With `owl-rl`, a contradiction does not stop an update. The graph gets
+`?x <urn:ebo:logic:clash> "rule-name"`, which goes when its cause does. Which
+things are equal is derived (`owl:sameAs`), but equal things do not share their
+facts yet. Still missing are the rules over lists (`intersectionOf`, `unionOf`,
+`oneOf`, property chains, keys, all-different and all-disjoint groups) and the
+datatype rules.
 
 - Each graph reasons on its own facts plus those of the shared graphs, which you
   name with `--shared`, once for each (`default` is the default graph). None is

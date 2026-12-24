@@ -5,7 +5,7 @@ use ebo_runtime::{
     program::Value,
     reason::{Regime, RuleTerm, rule_clauses},
 };
-use oxrdf::NamedNode;
+use oxrdf::{NamedNode, Term};
 use serde::{Deserialize, Serialize};
 
 /// The most facts that one change may derive, unless the database says.
@@ -39,7 +39,8 @@ impl Config {
     fn regime(&self) -> R<Regime> {
         match self.profile.as_str() {
             "rdfs" => Ok(Regime::Rdfs),
-            other => Err(format!("unknown profile {other}; there is rdfs").into()),
+            "owl-rl" => Ok(Regime::OwlRl),
+            other => Err(format!("unknown profile {other}; there are rdfs and owl-rl").into()),
         }
     }
     /// A digest of the rules that this program derives by.
@@ -49,10 +50,10 @@ impl Config {
     }
     /// The terms that the store must number for reasoning: the names in the
     /// rules and the shared graphs.
-    pub fn names(&self) -> R<Vec<NamedNode>> {
+    pub fn names(&self) -> R<Vec<Term>> {
         let mut names = vec![];
         for rule in rule_clauses(self.regime()?) {
-            for atom in rule.body.iter().chain(&rule.head) {
+            for atom in rule.body.iter().chain([&rule.head]) {
                 for part in atom {
                     if let RuleTerm::Name(name) = part {
                         names.push(name.clone());
@@ -61,16 +62,16 @@ impl Config {
             }
         }
         for graph in self.shared.iter().filter(|g| *g != "default") {
-            names.push(NamedNode::new(graph.as_str())?);
+            names.push(NamedNode::new(graph.as_str())?.into());
         }
-        names.sort();
+        names.sort_by_cached_key(ToString::to_string);
         names.dedup();
         Ok(names)
     }
     /// The record that `reason` of reason.ebo takes. `find` gives the number
     /// of a term by its key.
     pub fn request(&self, full: bool, find: impl Fn(&str) -> R<i64>) -> R<Value> {
-        let id = |name: &NamedNode| find(&data::key(&name.clone().into())?);
+        let id = |term: &Term| find(&data::key(term)?);
         let atom = |atom: &[RuleTerm; 3]| -> R<Value> {
             let slots = atom.iter().map(|part| -> R<Value> {
                 let (var, id) = match part {
@@ -86,22 +87,27 @@ impl Config {
         };
         let mut rules = vec![];
         for rule in rule_clauses(self.regime()?) {
-            let Some(head) = &rule.head else {
-                return Err("the database cannot report contradictions yet".into());
-            };
             let premises = rule.body.iter().map(atom).collect::<R<Vec<_>>>()?;
             rules.push(record([
                 ("premises", Value::List(premises.into())),
-                ("head", atom(head)?),
+                ("head", atom(&rule.head)?),
             ]));
         }
         let shared = self.shared.iter().map(|g| -> R<Value> {
             Ok(Value::Integer(match g.as_str() {
                 "default" => data::NONE,
-                g => id(&NamedNode::new(g)?)?,
+                g => id(&NamedNode::new(g)?.into())?,
             }))
         });
+        // The number of `owl:sameAs`, when a rule names it.
+        let same: Term = NamedNode::new("http://www.w3.org/2002/07/owl#sameAs")?.into();
+        let same = if self.names()?.contains(&same) {
+            id(&same)?
+        } else {
+            -2
+        };
         Ok(record([
+            ("same", Value::Integer(same)),
             ("rules", Value::List(rules.into())),
             ("shared", Value::List(shared.collect::<R<Vec<_>>>()?.into())),
             ("full", Value::Bool(full)),

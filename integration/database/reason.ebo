@@ -285,15 +285,18 @@ support(view, rule, quads, shared, local) = {
 }.
 
 # A conclusion must be a triple that RDF allows: no literal or triple term as
-# its subject, and an IRI as its predicate.
-wellFormed(view, q) = {
+# its subject, and an IRI as its predicate. That a thing is the same as itself
+# is left unsaid; `same` is the number of that predicate.
+wellFormed(view, q, same) = {
     subject = store::classes(view, q[0]).
     predicate = store::classes(view, q[1]).
     node = store::either(
         combine("==", subject, store::BLANK),
         combine("==", subject, store::IRI)
     ).
-    chosen(q, store::both(node, combine("==", predicate, store::IRI)))
+    reflexive = store::both(combine("==", q[1], same), combine("==", q[0], q[2])).
+    allowed = store::both(node, combine("==", predicate, store::IRI)).
+    chosen(q, store::both(allowed, store::negate(reflexive)))
 }.
 
 # The quads a batch at a time, to bound the memory that joining them takes.
@@ -316,20 +319,26 @@ batched(quads, run) = {
 }.
 
 # The conclusions of every rule from these facts. They may repeat.
-derive(view, rules, delta, mine, shared, local) = {
+derive(view, inference, delta, mine, shared, local) = {
+    rules = inference::rules.
     run(part) = wellFormed(
         view,
         stacked(
             [
                 fire(view, r, i, part, mine, shared, local) for r in rules for i in arange(count(r::premises))
             ]
-        )
+        ),
+        inference::same
     ).
     batched(delta, run)
 }.
 # Those of these quads that still follow from the facts in the view.
-rederive(view, rules, quads, shared, local) = {
-    run(part) = stacked([support(view, r, part, shared, local) for r in rules]).
+rederive(view, inference, quads, shared, local) = {
+    run(part) = wellFormed(
+        view,
+        stacked([support(view, r, part, shared, local) for r in inference::rules]),
+        inference::same
+    ).
     batched(quads, run)
 }.
 
@@ -357,7 +366,7 @@ with_(view, layer) = store::viewed(
 # Add the conclusions that are new, and apply the rules to them until nothing
 # new follows. `state` holds the store as it was at the start, the store now,
 # the layers made so far and how many facts they hold.
-grow(state, found, rules, shared, local, limit) = {
+grow(state, found, inference, shared, local) = {
     fresh = unknown(state::view, store::unique(found), shared, local).
     n = count(fresh[0]).
     if(
@@ -365,7 +374,7 @@ grow(state, found, rules, shared, local, limit) = {
         state,
         {
             total = require(
-                state::total + n <= limit,
+                state::total + n <= inference::limit,
                 state::total + n,
                 message: "the update derives more facts than the limit allows"
             ).
@@ -383,7 +392,7 @@ grow(state, found, rules, shared, local, limit) = {
                 layers: merged,
                 total: total
             ).
-            grow(next, derive(view, rules, fresh, local, shared, local), rules, shared, local, limit)
+            grow(next, derive(view, inference, fresh, local, shared, local), inference, shared, local)
         }
     )
 }.
@@ -395,7 +404,7 @@ begin(view, total) = (base: view, view: view, layers: [], total: total).
 # deriving everything again is cheaper.
 overdelete(state, deltas, ctx, local) = {
     found = stacked(
-        [derive(ctx::before, ctx::rules, d::facts, d::mine, ctx::shared, local) for d in deltas]
+        [derive(ctx::before, ctx::inference, d::facts, d::mine, ctx::shared, local) for d in deltas]
     ).
     heads = store::unique(found).
     triples = store::unique(inGraph(heads, store::NONE)).
@@ -473,7 +482,6 @@ pub reason(db, inference, change) = if(
 
 # All derived quads go, and what follows from the stated ones comes.
 everything(db, inference) = {
-    rules = inference::rules.
     shared = inference::shared.
     set = rising(ints(shared)).
     stated = all(store::viewed(db, db::layers, [0 for l in db::layers])).
@@ -483,20 +491,18 @@ everything(db, inference) = {
     given = chosen(stated, member(stated[3], set)).
     first = grow(
         begin(view, 0),
-        derive(view, rules, given, false, shared, false),
-        rules,
+        derive(view, inference, given, false, shared, false),
+        inference,
         shared,
-        false,
-        inference::limit
+        false
     ).
     local = chosen(stated, store::negate(member(stated[3], set))).
     second = grow(
         begin(first::view, first::total),
-        derive(first::view, rules, local, true, shared, true),
-        rules,
+        derive(first::view, inference, local, true, shared, true),
+        inference,
         shared,
-        true,
-        inference::limit
+        true
     ).
     combined(removal, concat(first::layers, second::layers))
 }.
@@ -511,7 +517,6 @@ combined(removal, layers) = {
 
 # Only what the change can reach is looked at.
 changed(db, inference, change) = {
-    rules = inference::rules.
     shared = inference::shared.
     set = rising(ints(shared)).
     added = quadsOf(change::added).
@@ -520,7 +525,7 @@ changed(db, inference, change) = {
     total = sum([l::added::size - l::removed::size for l in db::derived]).
     inverse = (added: change::removed, removed: change::added).
     ctx = (
-        rules: rules,
+        inference: inference,
         shared: shared,
         # The store as it was before the change.
         before: store::viewed(
@@ -553,15 +558,14 @@ changed(db, inference, change) = {
             removal = layerOf(empty(4), store::unique(stacked([marked, now]))).
             view = with_(store::opened(db, true), removal).
             candidates = store::unique(inGraph(stacked([marked, sharedRemoved]), store::NONE)).
-            back = rederive(view, rules, candidates, shared, false).
+            back = rederive(view, inference, candidates, shared, false).
             given = chosen(added, member(added[3], set)).
             first = grow(
                 begin(view, 0),
-                stacked([back, derive(view, rules, given, false, shared, false)]),
-                rules,
+                stacked([back, derive(view, inference, given, false, shared, false)]),
+                inference,
                 shared,
-                false,
-                inference::limit
+                false
             ).
 
             # Then the others. A shared fact that is gone for good can take
@@ -584,7 +588,7 @@ changed(db, inference, change) = {
                     removal2 = layerOf(empty(4), store::unique(localMarked)).
                     view2 = with_(first::view, removal2).
                     candidates2 = store::unique(stacked([localMarked, localRemoved])).
-                    back2 = rederive(view2, rules, candidates2, shared, true).
+                    back2 = rederive(view2, inference, candidates2, shared, true).
                     fresh = chosen(added, store::negate(member(added[3], set))).
                     # What is new in the shared graphs can complete a match in
                     # the others.
@@ -597,14 +601,13 @@ changed(db, inference, change) = {
                         stacked(
                             [
                                 back2,
-                                derive(view2, rules, fresh, true, shared, true),
-                                derive(view2, rules, news, false, shared, true)
+                                derive(view2, inference, fresh, true, shared, true),
+                                derive(view2, inference, news, false, shared, true)
                             ]
                         ),
-                        rules,
+                        inference,
                         shared,
-                        true,
-                        inference::limit
+                        true
                     ).
                     combined(removal, concat(concat(first::layers, [removal2]), second::layers))
                 }

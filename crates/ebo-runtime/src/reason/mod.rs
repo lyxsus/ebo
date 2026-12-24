@@ -47,7 +47,7 @@ impl From<Profile> for Regime {
 #[derive(Clone, Debug)]
 pub enum RuleTerm {
     Var(usize),
-    Name(oxrdf::NamedNode),
+    Name(oxrdf::Term),
 }
 /// A rule of a profile, for an engine that numbers names itself. A clash has
 /// no conclusion.
@@ -55,7 +55,7 @@ pub enum RuleTerm {
 pub struct RuleClause {
     pub name: &'static str,
     pub body: Vec<[RuleTerm; 3]>,
-    pub head: Option<[RuleTerm; 3]>,
+    pub head: [RuleTerm; 3],
 }
 /// The rules of a profile as `rules.ebo` writes them.
 pub fn rule_clauses(profile: Regime) -> Vec<RuleClause> {
