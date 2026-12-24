@@ -44,6 +44,8 @@ struct Manifest {
     /// The layers of derived quads, and what they are derived by.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     derived: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    helpers: Vec<Entry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reasoning: Option<Config>,
 }
@@ -56,6 +58,7 @@ impl Manifest {
             layers: vec![],
             log: 1,
             derived: vec![],
+            helpers: vec![],
             reasoning: None,
         }
     }
@@ -64,7 +67,11 @@ impl Manifest {
         self.format == FORMAT
     }
     fn files(&self) -> impl Iterator<Item = &Entry> {
-        self.terms.iter().chain(&self.layers).chain(&self.derived)
+        self.terms
+            .iter()
+            .chain(&self.layers)
+            .chain(&self.derived)
+            .chain(&self.helpers)
     }
     fn read(dir: &Path) -> R<Option<Self>> {
         let name = match fs::read_to_string(dir.join(CURRENT)) {
@@ -286,6 +293,7 @@ fn load(dir: &Path, manifest: &Manifest) -> R<(Opened, u64, u64)> {
         read(&manifest.terms, Part::terms)?,
         read(&manifest.layers, Part::layer)?,
         read(&manifest.derived, Part::layer)?,
+        read(&manifest.helpers, Part::layer)?,
     )?;
     let mut pending = vec![];
     let (mut number, mut whole) = (manifest.log, 0);
@@ -509,10 +517,12 @@ impl Disk {
         };
         let (terms, layers) = (entries(&data.terms)?, entries(&data.layers)?);
         let derived = entries(&data.derived)?;
+        let helpers = entries(&data.helpers)?;
         self.manifest = Manifest {
             terms,
             layers,
             derived,
+            helpers,
             log,
             // Logs from here on check the length of a record.
             format: FORMAT.into(),
@@ -566,7 +576,7 @@ fn numbered(name: &str) -> Option<u64> {
     let end = match kind {
         "log" => "",
         "manifest" => ".json",
-        "terms" | "facts" | "derived" => ".safetensors",
+        "terms" | "facts" | "derived" | "helpers" => ".safetensors",
         _ => return None,
     };
     rest.strip_suffix(end)?.parse().ok()
