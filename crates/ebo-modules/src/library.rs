@@ -75,8 +75,10 @@ fn library() -> &'static Library {
     LIBRARY.get_or_init(|| {
         let mut entries = BTreeMap::<String, Doc>::new();
         let mut triples = String::new();
-        for (file, source) in SOURCES {
-            let data = ebo_data::Dataset::parse(source)
+        let texts: Vec<_> = SOURCES.iter().map(|(_, source)| *source).collect();
+        let parsed = ebo_syntax::parse_all(&texts, ebo_syntax::Entry::Dataset);
+        for ((file, _), tree) in SOURCES.iter().zip(&parsed) {
+            let data = ebo_data::Dataset::from_parse(tree)
                 .unwrap_or_else(|e| panic!("library/{file}.ebo: {e:?}"));
             for t in data.default_graph().triples() {
                 writeln!(triples, "{t}.").unwrap();

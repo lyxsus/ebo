@@ -2,7 +2,7 @@ use crate::{
     Binding, KindOfBinding, Module, ModuleId, Profile, Program, Result, Source, requests, string,
     tokens,
 };
-use ebo_syntax::{Entry, Kind, Node, Parse, is_public, parse, parse_programs};
+use ebo_syntax::{Entry, Kind, Node, Parse, is_public, parse, parse_all};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -447,7 +447,7 @@ pub fn import_path(node: &Node) -> Option<String> {
 fn parse_ahead(sources: &[Rc<Source>]) {
     if sources.len() > 1 {
         let texts: Vec<_> = sources.iter().map(|s| s.text.as_str()).collect();
-        for (source, tree) in sources.iter().zip(parse_programs(&texts)) {
+        for (source, tree) in sources.iter().zip(parse_all(&texts, Entry::Program)) {
             let _ = source.tree.set(tree.into());
         }
     }

@@ -168,7 +168,7 @@ fn ask(job: Job) -> Answer {
 /// Give each source to the parser that finishes it first, long ones first.
 #[cfg(not(target_family = "wasm"))]
 #[unsafe(no_mangle)]
-fn ebo_parse_programs(sources: &[&str]) -> Vec<Parse> {
+fn ebo_parse_all(sources: &[&str], entry: Entry) -> Vec<Parse> {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let running = WORKERS.with_borrow(|workers| workers.len());
     let mut busy: Vec<_> = (0..cores.min(PARSERS))
@@ -180,7 +180,7 @@ fn ebo_parse_programs(sources: &[&str]) -> Vec<Parse> {
     for i in order {
         let worker = (0..busy.len()).min_by_key(|&w| busy[w]).unwrap_or(0);
         busy[worker] += sources[i].len();
-        answers[i] = Some(begin(worker, Job::Parse(sources[i].into(), Entry::Program)));
+        answers[i] = Some(begin(worker, Job::Parse(sources[i].into(), entry)));
     }
     let parsed = answers.into_iter().flatten().map(|answer| {
         match answer.recv().expect("the parser answers") {
@@ -193,8 +193,8 @@ fn ebo_parse_programs(sources: &[&str]) -> Vec<Parse> {
 
 #[cfg(target_family = "wasm")]
 #[unsafe(no_mangle)]
-fn ebo_parse_programs(sources: &[&str]) -> Vec<Parse> {
-    let parse = |source: &&str| ebo_parse_source(source, Entry::Program);
+fn ebo_parse_all(sources: &[&str], entry: Entry) -> Vec<Parse> {
+    let parse = |source: &&str| ebo_parse_source(source, entry);
     sources.iter().map(parse).collect()
 }
 
