@@ -8,7 +8,7 @@ use super::{
     Demand, Engine, Env, Instance, Value, calls::Args, names::same, stack, text::Text,
     values::Fields,
 };
-use crate::exact::Op;
+use crate::{exact::Op, types::Type};
 use ebo_modules::{
     BindingId, KindOfBinding, ModuleId, Problem, Program, Target, standard::Native as Standard,
 };
@@ -100,12 +100,22 @@ struct Body {
     /// The module function that it comes from. A block's functions have none.
     id: Option<BindingId>,
     parameters: usize,
+    /// The types that a module function declares.
+    declared: Option<Declared>,
     places: Cell<usize>,
     /// Nothing until the first run, then `None` if lowering refused.
     code: OnceCell<Option<Code>>,
     /// Calls seen before this form took over, and runs that gave up.
     calls: Cell<u32>,
     failures: Cell<u32>,
+}
+
+/// Declared types that are plain names such as `Int`. The evaluator checks
+/// them, because the report lists each check.
+#[derive(Default)]
+struct Declared {
+    parameters: Vec<(usize, String, Node)>,
+    result: Option<(Type, String, Node)>,
 }
 
 enum Place {
@@ -182,6 +192,7 @@ impl Pool {
         let at = self.add(Body {
             id: Some(id),
             parameters: parameters(program, id)?.len(),
+            declared: declared(program, id),
             ..Body::default()
         });
         self.known.borrow_mut().insert(id, at);
@@ -264,6 +275,38 @@ fn annotated(program: &Program, id: BindingId) -> bool {
             .children()
             .filter(|n| n.kind() == Kind::Parameters)
             .any(|n| n.descendants().any(|n| n.kind() == Kind::Annotation))
+}
+
+/// The declared types of a module function, if all are plain names.
+fn declared(program: &Program, id: BindingId) -> Option<Declared> {
+    let b = program.binding(id);
+    let names = parameters(program, id)?;
+    let plain = |annotation: &Node| {
+        let name = annotation.first_child()?;
+        if name.kind() != Kind::Reference
+            || names
+                .iter()
+                .any(|n| n == name.first_token().unwrap().text())
+        {
+            return None;
+        }
+        Type::primitive(&program.native(b.owner, &name)?).filter(|t| *t != Type::Primitive("Type"))
+    };
+    let mut found = Declared::default();
+    let group = b
+        .statement
+        .children()
+        .find(|n| n.kind() == Kind::Parameters)?;
+    for (i, parameter) in group.children().enumerate() {
+        if let Some(annotation) = parameter.first_child() {
+            plain(&annotation)?;
+            found.parameters.push((i, names[i].clone(), annotation));
+        }
+    }
+    if let Some(annotation) = b.annotation() {
+        found.result = Some((plain(&annotation)?, b.name.text().into(), annotation));
+    }
+    Some(found)
 }
 
 /// Lower a definition of a module, which sees nothing but its module.
@@ -787,9 +830,11 @@ impl Lowering<'_> {
         {
             match found {
                 Found::Module(id) if self.program.binding(id).kind == KindOfBinding::Function => {
-                    if !annotated(self.program, id)
-                        && let Some(at) = self.pool.routine(self.program, id)
-                        && self.pool.body(at).parameters == arguments
+                    if let Some(at) = self.pool.routine(self.program, id)
+                        && let body = self.pool.body(at)
+                        && body.parameters == arguments
+                        && (!annotated(self.program, id)
+                            || self.pool.hosted && body.declared.is_some())
                     {
                         return Some(Callee::Routine(at));
                     }
@@ -1025,7 +1070,7 @@ impl<'r, 'p> Run<'r, 'p> {
         }
         body.code(self.program, self.pool)?;
         let frame = self.given(body, None, arguments);
-        let answer = self.body(body, frame);
+        let answer = self.run(body, frame, false);
         let made = !self.kept.is_empty();
         for frame in self.kept.iter().filter_map(Weak::upgrade) {
             let places = std::mem::take(&mut *frame.places.borrow_mut());
@@ -1115,6 +1160,10 @@ fn plain(v: &Value) -> bool {
     })
 }
 
+fn result(body: &Body) -> Option<&(Type, String, Node)> {
+    body.declared.as_ref()?.result.as_ref()
+}
+
 fn outward(mut frame: &Rc<Frame>, up: usize) -> Option<&Rc<Frame>> {
     for _ in 0..up {
         frame = frame.outer.as_ref()?;
@@ -1145,7 +1194,12 @@ fn data(v: &Value) -> bool {
 }
 
 impl Run<'_, '_> {
-    fn body(&mut self, body: &Rc<Body>, mut frame: Rc<Frame>) -> Option<Value> {
+    fn body(&mut self, body: &Rc<Body>, frame: Rc<Frame>) -> Option<Value> {
+        self.run(body, frame, true)
+    }
+
+    /// `checks` is false where the caller checks the declared result itself.
+    fn run(&mut self, body: &Rc<Body>, mut frame: Rc<Frame>, checks: bool) -> Option<Value> {
         self.steps += 1;
         if self.steps.is_multiple_of(1024) && crate::memory::exceeded().is_some() {
             return None;
@@ -1158,11 +1212,22 @@ impl Run<'_, '_> {
         let answer = room.run(|| {
             let mut body = body.clone();
             let mut jumps = 0;
+            // Functions whose declared result is still to be checked. A chain
+            // of calls with one type is checked once, for the last of them.
+            let mut ends: Vec<Rc<Body>> = vec![];
+            if checks && result(&body).is_some() {
+                ends.push(body.clone());
+            }
+            let mut kind = result(&body).map(|r| r.0.clone());
             loop {
                 let step = self.step(body.code(self.program, self.pool)?, &frame);
                 let (next, inner) = match step? {
-                    Step::Done(v) => {
+                    Step::Done(mut v) => {
                         self.reuse(frame);
+                        while let Some(last) = ends.pop() {
+                            let (_, name, annotation) = result(&last)?;
+                            v = self.enforce(&last, v, name, annotation)?;
+                        }
                         return Some(v);
                     }
                     Step::Jump(next, inner) => (next, inner),
@@ -1174,6 +1239,16 @@ impl Run<'_, '_> {
                 self.steps += 1;
                 if self.steps.is_multiple_of(1024) && crate::memory::exceeded().is_some() {
                     return None;
+                }
+                let before = std::mem::replace(&mut kind, result(&next).map(|r| r.0.clone()));
+                if let Some(declared) = result(&next) {
+                    if before.as_ref() == Some(&declared.0) {
+                        if let Some(last) = ends.last_mut() {
+                            *last = next.clone();
+                        }
+                    } else {
+                        ends.push(next.clone());
+                    }
                 }
                 body = next;
                 self.reuse(std::mem::replace(&mut frame, inner));
@@ -1206,13 +1281,14 @@ impl Run<'_, '_> {
         Some(match callee {
             Callee::Routine(i) => {
                 let body = self.pool.body(*i);
-                if body.code(self.program, self.pool).is_none() {
+                if body.code(self.program, self.pool).is_none() || self.compiles(&body) {
                     let values = self.values(args, from)?;
                     return self
                         .foreign(self.function(body.id?), values, at)
                         .map(Step::Done);
                 }
                 let frame = self.fill(&body, None, args, from)?;
+                self.check(&body, &frame)?;
                 Step::Jump(body, frame)
             }
             Callee::Local(up, i) => {
@@ -1244,18 +1320,72 @@ impl Run<'_, '_> {
         Value::Function(self.program.binding(id).owner, id)
     }
 
+    /// Whether the evaluator may have machine code for a typed function.
+    fn compiles(&self, body: &Body) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        return self.host.as_ref().is_some_and(|h| h.jit.is_some())
+            && body
+                .declared
+                .as_ref()
+                .is_some_and(|d| d.result.is_some() || !d.parameters.is_empty());
+        #[cfg(target_family = "wasm")]
+        false
+    }
+
+    /// Check a value against a declared type. A failure repeats the call in
+    /// the evaluator, which says where the value came from.
+    fn enforce(
+        &mut self,
+        body: &Body,
+        value: Value,
+        name: &str,
+        annotation: &Node,
+    ) -> Option<Value> {
+        let owner = self.program.binding(body.id?).owner;
+        if !self.known(std::slice::from_ref(&value)) {
+            return None;
+        }
+        let answer = self.ask(owner, |host, env| {
+            let mut value = value;
+            host.enforce(env, annotation, &mut value, name)?;
+            Ok(value)
+        });
+        if answer.is_none() {
+            self.problem = None;
+        }
+        answer
+    }
+
+    /// Check the arguments in a new frame.
+    fn check(&mut self, body: &Body, frame: &Frame) -> Option<()> {
+        let Some(declared) = &body.declared else {
+            return Some(());
+        };
+        for (i, name, annotation) in &declared.parameters {
+            let place = std::mem::replace(&mut frame.places.borrow_mut()[*i], Place::Empty);
+            let Place::Full(value) = place else {
+                return None;
+            };
+            let value = self.enforce(body, value, name, annotation)?;
+            frame.places.borrow_mut()[*i] = Place::Full(value);
+        }
+        Some(())
+    }
+
     /// Call a function value of the evaluator.
     fn apply(&mut self, target: Value, values: Vec<Value>, at: &At) -> Option<Step> {
         if let Value::Function(instance, id) = &target
             && *instance == self.program.binding(*id).owner
             && self.program.module(*instance).parent.is_none()
-            && !annotated(self.program, *id)
             && let Some(i) = self.pool.routine(self.program, *id)
             && let body = self.pool.body(i)
+            && body.declared.is_some()
+            && !self.compiles(&body)
             && body.parameters == values.len()
             && body.code(self.program, self.pool).is_some()
         {
             let frame = self.given(&body, None, values);
+            self.check(&body, &frame)?;
             return Some(Step::Jump(body, frame));
         }
         self.foreign(target, values, at).map(Step::Done)
@@ -1467,7 +1597,7 @@ impl Run<'_, '_> {
                         }
                     },
                 };
-                if body.code(self.program, self.pool).is_none() {
+                if body.code(self.program, self.pool).is_none() || self.compiles(&body) {
                     let f = self.function(body.id?);
                     for i in 0..steps {
                         state = self.foreign(f.clone(), vec![state, Value::Integer(i)], at)?;
@@ -1481,6 +1611,7 @@ impl Run<'_, '_> {
                         places[0] = Place::Full(state);
                         places[1] = Place::Full(Value::Integer(i));
                     }
+                    self.check(body, &inner)?;
                     state = self.body(body, inner)?;
                 }
                 state
