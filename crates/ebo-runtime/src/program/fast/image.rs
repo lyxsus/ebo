@@ -27,6 +27,8 @@ pub(super) struct Saved {
     texts: Vec<(&'static str, OnceCell<Text>)>,
     entries: Vec<(usize, usize)>,
     definitions: Vec<Known>,
+    /// Functions by their numbers, for those that code uses as values.
+    routines: OnceCell<FxHashMap<BindingId, usize>>,
     /// Stands for every place in the source.
     nowhere: At,
 }
@@ -529,6 +531,7 @@ pub(super) fn load(bytes: &'static [u8]) -> Option<Pool> {
             texts,
             entries,
             definitions,
+            routines: OnceCell::new(),
             nowhere: nowhere()?,
         }),
         ..Pool::default()
@@ -548,6 +551,16 @@ impl Saved {
         let named =
             |(text, _): &&(usize, usize)| self.texts.get(*text).is_some_and(|t| t.0 == name);
         self.entries.iter().find(named).map(|(_, at)| *at)
+    }
+
+    /// The place of a function in the pool that this code belongs to.
+    pub fn routine(&self, pool: &Pool, id: BindingId) -> Option<usize> {
+        let routines = self.routines.get_or_init(|| {
+            let bodies = pool.bodies.borrow();
+            let known = bodies.iter().enumerate();
+            known.filter_map(|(at, b)| Some((b.id?, at))).collect()
+        });
+        routines.get(&id).copied()
     }
 
     /// The code of a function, or nothing if lowering refused it.

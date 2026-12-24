@@ -1,7 +1,7 @@
 use super::{Value, text::Text, values::Fields};
 use num_integer::Integer;
 use serde_json::Value as Json;
-use std::{rc::Rc, sync::Arc};
+use std::{borrow::Cow, rc::Rc, sync::Arc};
 type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
@@ -58,7 +58,7 @@ fn kept(pattern: &str, ascii: bool) -> Result<Arc<regex::Regex>> {
         return Ok(known);
     }
     let narrow = ascii
-        .then(|| regex_syntax::parse(pattern).ok())
+        .then(|| regex_syntax::parse(&plain(pattern)).ok())
         .flatten()
         .and_then(|hir| regex::Regex::new(&narrowed(hir).to_string()).ok());
     let made = Arc::new(match narrow {
@@ -73,6 +73,46 @@ fn kept(pattern: &str, ascii: bool) -> Result<Arc<regex::Regex>> {
         seen.insert(pattern.to_owned(), made.clone());
     });
     Ok(made)
+}
+/// A pattern with the ASCII part of its largest classes, for an ASCII text.
+/// Looking such a class up takes longer than the rest of a small pattern.
+fn plain(pattern: &str) -> Cow<'_, str> {
+    const CLASSES: [(&str, &str); 4] = [
+        ("p{Alphabetic}", "[A-Za-z]"),
+        ("p{L}", "[A-Za-z]"),
+        ("p{N}", "[0-9]"),
+        ("p{Nd}", "[0-9]"),
+    ];
+    // These classes are errors where a flag turns Unicode off.
+    let bytes = |group: &str| {
+        let flags = group.split([':', ')']).next().unwrap_or_default();
+        flags
+            .split_once('-')
+            .is_some_and(|(_, off)| off.contains('u'))
+    };
+    if !pattern.contains("\\p{") || pattern.split("(?").skip(1).any(bytes) {
+        return pattern.into();
+    }
+    let mut out = String::with_capacity(pattern.len());
+    let mut rest = pattern;
+    while let Some((before, after)) = rest.split_once('\\') {
+        out.push_str(before);
+        let class = CLASSES
+            .iter()
+            .find_map(|(name, class)| Some((after.strip_prefix(name)?, class)));
+        if let Some((after, class)) = class {
+            out.push_str(class);
+            rest = after;
+            continue;
+        }
+        // The next character belongs to the backslash.
+        let next = after.chars().next().map_or(0, char::len_utf8);
+        out.push('\\');
+        out.push_str(&after[..next]);
+        rest = &after[next..];
+    }
+    out.push_str(rest);
+    out.into()
 }
 /// The same pattern with only the ASCII part of every class.
 fn narrowed(pattern: regex_syntax::hir::Hir) -> regex_syntax::hir::Hir {
@@ -135,7 +175,12 @@ fn parts(pattern: &str, ascii: bool) -> Option<Rc<Parts>> {
 }
 fn split(pattern: &str, ascii: bool) -> Option<Parts> {
     use regex_syntax::hir::HirKind;
-    let HirKind::Alternation(choices) = regex_syntax::parse(pattern).ok()?.into_kind() else {
+    let source = if ascii {
+        plain(pattern)
+    } else {
+        pattern.into()
+    };
+    let HirKind::Alternation(choices) = regex_syntax::parse(&source).ok()?.into_kind() else {
         return None;
     };
     let mut bodies = vec![];
@@ -429,4 +474,28 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         }
         _ => return Err(format!("invalid arguments for {op}")),
     })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An ASCII text matches a pattern as the whole classes would.
+    #[test]
+    fn plain_classes_agree_on_ascii() {
+        let text: String = (0..=127u8).map(char::from).collect();
+        for pattern in [
+            r"\p{Alphabetic}",
+            r"[^\p{L}\p{N}]",
+            r"(?i)[\p{Nd}k]",
+            r"[[\p{Alphabetic}\p{N}_]--[0-9]]",
+            r"[\\\p{N}]",
+        ] {
+            let whole = regex::Regex::new(pattern).unwrap();
+            let short = regex::Regex::new(&plain(pattern)).unwrap();
+            let all = |r: &regex::Regex| r.find_iter(&text).map(|m| m.range()).collect::<Vec<_>>();
+            assert_eq!(all(&whole), all(&short), "{pattern}");
+        }
+        assert_eq!(plain(r"\\p{N}"), r"\\p{N}");
+        assert_eq!(plain(r"(?-u)\p{N}"), r"(?-u)\p{N}");
+    }
 }

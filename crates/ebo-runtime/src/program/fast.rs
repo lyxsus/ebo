@@ -2353,11 +2353,7 @@ impl Run<'_, '_> {
     /// Call a function value of the evaluator.
     fn apply(&mut self, target: Value, values: Vec<Value>, at: &At) -> Option<Step> {
         if let Value::Function(instance, id) = &target
-            && *instance == self.program.binding(*id).owner
-            && self.program.module(*instance).parent.is_none()
-            && let Some(i) = self.pool.routine(&self.program, *id)
-            && let body = self.pool.body(i)
-            && body.declared.is_some()
+            && let Some(body) = self.direct(*instance, *id)
             && body.parameters == values.len()
             && body.code(self.program, self.pool).is_some()
         {
@@ -2369,6 +2365,20 @@ impl Run<'_, '_> {
             });
         }
         self.foreign(target, values, at).map(Step::Done)
+    }
+
+    /// The code of a module function that a value names.
+    fn direct(&self, instance: Instance, id: BindingId) -> Option<Rc<Body>> {
+        if let Some(saved) = &self.pool.saved {
+            return Some(self.pool.body(saved.routine(self.pool, id)?));
+        }
+        if instance != self.program.binding(id).owner
+            || self.program.module(instance).parent.is_some()
+        {
+            return None;
+        }
+        let body = self.pool.body(self.pool.routine(&self.program, id)?);
+        body.declared.is_some().then_some(body)
     }
 
     fn finish(&mut self, step: Step) -> Option<Value> {
