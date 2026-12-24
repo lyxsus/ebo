@@ -27,6 +27,11 @@ import { posts, figures, isFigure, listing } from './blog.mjs'
 const read = (p) => readFileSync(p, 'utf8')
 const out = (p, s) => writeFileSync('dist/' + p, s)
 const github = 'https://github.com/lyxsus/ebo'
+// The site's GoatCounter code, as in <code>.goatcounter.com. Empty leaves analytics out.
+const goatcounter = 'lyxsus'
+const analytics = goatcounter
+  ? `<script data-goatcounter="https://${goatcounter}.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>`
+  : ''
 const plain = (s) =>
   s
     .replace(/<[^>]*>/g, '')
@@ -129,6 +134,7 @@ function shell(key, title, body, description) {
 <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="visuals.css">
 ${hasViz ? '<script defer src="visual-data.js"></script>' : ''}
 <script defer src="app.js"></script>
+${analytics}
 ${hasEditors ? '<script defer src="samples.js"></script>' + (key === 'playground' ? '<script defer src="lessons.js"></script>' : '') + '<script defer src="play.js"></script>' : ''}
 </head>
 <body>

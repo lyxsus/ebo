@@ -71,6 +71,10 @@ After building the site, run `node browser-cold.mjs chromium` and `node browser-
 
 Run `node lsp-test.mjs` to check the compiled language server or `SWEEP=1 node browser.mjs` to include the editor on every inline example.
 
+## Analytics
+
+Set `goatcounter` in `build.mjs` to the site's [GoatCounter](https://www.goatcounter.com/) code to count page views on every page. GoatCounter sets no cookies and skips visits from localhost. The URL fragment, which names the Playground program, is not sent.
+
 ## Publishing
 
 [The Pages workflow](../.github/workflows/pages.yml) builds both WASM modules, runs the site and language server tests, and deploys only `website/dist` to [Ebo on GitHub Pages](https://lyxsus.github.io/ebo/). It runs automatically only when a push to `main` changes `website/**`. Other changes, including runtime updates, ship with the next website push. To publish sooner, select **Run workflow** in [Ebo documentation](https://github.com/lyxsus/ebo/actions/workflows/pages.yml). The ignored .publish directory belongs to the previous deployment.
