@@ -144,6 +144,25 @@ fn save(source: &str, pieces: &[&str], parsed: &Parse) {
     }
 }
 
+/// Keep something else about a source, by name.
+pub fn remember(name: &str, mut bytes: Vec<u8>) {
+    let sum = hash(&bytes);
+    bytes.extend(sum.to_le_bytes());
+    if bytes.len() as u64 <= LIMIT / 16
+        && let Some(path) = file("said", hash(name.as_bytes()))
+    {
+        let _ = write(&path, &bytes);
+    }
+}
+
+/// What the last `remember` with this name kept, unless it is damaged.
+pub fn remembered(name: &str) -> Option<Vec<u8>> {
+    let mut bytes = fs::read(file("said", hash(name.as_bytes()))?).ok()?;
+    let sum = u64::from_le_bytes(*bytes.last_chunk()?);
+    bytes.truncate(bytes.len() - 8);
+    (hash(&bytes) == sum).then_some(bytes)
+}
+
 /// The hashes of the longest pieces, by which the next version of a source
 /// finds this one. A small edit changes one of them at most.
 fn marks(pieces: &[&str]) -> impl Iterator<Item = u64> {

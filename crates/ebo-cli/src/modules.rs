@@ -1,4 +1,8 @@
-use crate::{host::Host, results, write_stdout};
+use crate::{
+    checked::{Report, Trail},
+    host::Host,
+    results, write_stdout,
+};
 use ebo_analysis::Analysis;
 use ebo_modules::{BindingId, KindOfBinding, Program};
 use ebo_runtime::neural::device::{Device, Runner};
@@ -49,14 +53,20 @@ fn open(
     analysis: &Analysis,
     network: bool,
     execution: &Execution,
-) -> Result<Option<(Host, Program)>, String> {
+) -> Result<Option<(Host, Program, Trail)>, String> {
     let (mut host, mut entry) = Host::open(path, analysis.source(), network)?;
     host.configure(&mut entry, execution.profile, execution.locked)?;
     let entry = entry.with_tree(analysis.parse.clone());
-    match Program::link(entry, |from, req| host.import(from, req)) {
+    let mut trail = Trail::new(path, &entry);
+    let linked = Program::link(entry, |from, req| {
+        let answer = host.import(from, req);
+        trail.import(from, req, &answer);
+        answer
+    });
+    match linked {
         Ok(program) => {
             host.verify_link(&program)?;
-            Ok(Some((host, program)))
+            Ok(Some((host, program, trail)))
         }
         Err(e) => {
             eprintln!("{e}");
@@ -70,10 +80,10 @@ pub fn check(
     analysis: &Analysis,
     json: bool,
     types: bool,
-    warnings: usize,
+    (warnings, mut errors): (usize, String),
     execution: Execution,
 ) -> Result<bool, String> {
-    let Some((_, program)) = open(path, analysis, false, &execution)? else {
+    let Some((_, program, trail)) = open(path, analysis, false, &execution)? else {
         return Ok(false);
     };
     if json || types {
@@ -82,6 +92,7 @@ pub fn check(
     let result = ebo_runtime::static_check::analyze(&program);
     for (_, d) in &result.diagnostics {
         eprintln!("{d}");
+        writeln!(errors, "{d}").unwrap();
     }
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     let mut text = format!("{path} · ");
@@ -110,7 +121,11 @@ pub fn check(
     }
     text.push('\n');
     write_stdout(&text)?;
-    Ok(result.diagnostics.is_empty())
+    let ok = result.diagnostics.is_empty();
+    if !execution.locked {
+        trail.keep(&Report { errors, text, ok });
+    }
+    Ok(ok)
 }
 
 pub fn execute(
@@ -122,7 +137,7 @@ pub fn execute(
     network: bool,
     execution: Execution,
 ) -> Result<bool, String> {
-    let Some((host, program)) = open(path, analysis, network, &execution)? else {
+    let Some((host, program, _)) = open(path, analysis, network, &execution)? else {
         return Ok(false);
     };
     if command != "run" {

@@ -5,6 +5,7 @@ mod batches;
 mod binary;
 mod branch;
 mod bundle;
+mod checked;
 mod cluster;
 mod commands;
 mod contract;
@@ -362,6 +363,12 @@ fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool,
         }
         return Ok(result["ok"] == true);
     }
+    if command == "check"
+        && !(syntax || json || types || execution.locked)
+        && let Some(ok) = checked::again(&path, &source, &execution)
+    {
+        return Ok(ok);
+    }
     let mut db = Database::default();
     if matches!(command, "export" | "extract" | "roundtrip" | "run") {
         db.set_resource((&path).into(), source, packages::resource(&path)?);
@@ -377,9 +384,12 @@ fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool,
     } else {
         &[]
     };
+    let mut said = String::new();
     for d in parsed.diagnostics.iter().chain(warnings) {
-        eprintln!("{}", diagnostic(&path, analysis, d));
+        said += &diagnostic(&path, analysis, d);
+        said.push('\n');
     }
+    eprint!("{said}");
     match command {
         "run"
             if ok
@@ -394,7 +404,7 @@ fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool,
             return run::execute(&path, analysis, json, execution.strict);
         }
         "check" if ok && !syntax => {
-            return modules::check(&path, analysis, json, types, warnings.len(), execution);
+            return modules::check(&path, analysis, json, types, (warnings.len(), said), execution);
         }
         "run" | "link" | "doc" if ok => {
             return modules::execute(

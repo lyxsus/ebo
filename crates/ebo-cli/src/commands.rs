@@ -792,7 +792,7 @@ fn overview() -> String {
     out.push_str(
         "\nRun ebo GROUP to list its commands, or add --help to any command.\n\
          Put --memory-limit SIZE|none before a command to change the memory limit.\n\
-         Ebo keeps parsed files in your cache folder. EBO_CACHE names another folder, or off.\n",
+         Ebo keeps parsed files and check results in your cache folder. EBO_CACHE names another folder, or off.\n",
     );
     out
 }

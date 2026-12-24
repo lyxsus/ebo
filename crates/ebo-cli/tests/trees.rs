@@ -15,17 +15,21 @@ fn ebo(args: &[&str], cache: &Path) -> (Option<i32>, String, String) {
     (ran.status.code(), text(ran.stdout), text(ran.stderr))
 }
 
-/// The trees of the only version there is.
-fn trees(cache: &Path) -> Vec<PathBuf> {
-    let files = |folder: &Path| {
+/// All that the only version there is keeps.
+fn files(cache: &Path) -> Vec<PathBuf> {
+    let inside = |folder: &Path| {
         let entries = fs::read_dir(folder).into_iter().flatten();
         entries.map(|e| e.unwrap().path()).collect::<Vec<_>>()
     };
-    files(&cache.join("trees"))
+    inside(&cache.join("trees"))
         .iter()
-        .flat_map(|version| files(version))
-        .filter(|file| file.extension().is_some_and(|kind| kind == "tree"))
+        .flat_map(|version| inside(version))
         .collect()
+}
+
+fn trees(cache: &Path) -> Vec<PathBuf> {
+    let tree = |file: &PathBuf| file.extension().is_some_and(|kind| kind == "tree");
+    files(cache).into_iter().filter(tree).collect()
 }
 
 #[test]
@@ -78,4 +82,39 @@ fn a_damaged_tree_is_parsed_again() {
     }
     // A place that cannot hold files changes nothing either.
     assert_eq!(ebo(&args, &main), right);
+}
+
+#[test]
+fn a_repeated_check_notices_every_change() {
+    let folder = tempfile::tempdir().unwrap();
+    let cache = folder.path().join("cache");
+    let at = |name: &str| folder.path().join(name);
+    let main = at("main.ebo");
+    let args = ["check", main.to_str().unwrap()];
+    let mut last = None;
+    let mut look = |changed: bool| {
+        let right = ebo(&args, Path::new("off"));
+        assert_eq!(ebo(&args, &cache), right);
+        assert_eq!(ebo(&args, &cache), right);
+        assert_eq!(last.as_ref() != Some(&right), changed, "{right:?}");
+        last = Some(right);
+    };
+    fs::write(&main, "{ y } = src::other.\nx = y + 1.\nx.\n").unwrap();
+    look(true); // the import is missing
+    fs::write(at("other.ebo"), "pub y = 5.\n").unwrap();
+    look(true);
+    look(false);
+    fs::write(at("other.ebo"), "pub y = \"a\".\n").unwrap();
+    look(true);
+    fs::write(at("other.ebo"), "pub { y } = src::third.\n").unwrap();
+    look(true);
+    fs::write(at("third.ebo"), "pub y = 5.\n").unwrap();
+    look(true);
+    fs::write(&main, "{ y } = src::other.\nx = y + \"a\".\nx.\n").unwrap();
+    look(true);
+    fs::remove_file(at("third.ebo")).unwrap();
+    look(true);
+    // Only a check that found an answer is kept.
+    let kept = |file: &PathBuf| file.extension().is_some_and(|kind| kind == "said");
+    assert_eq!(files(&cache).iter().filter(|file| kept(file)).count(), 1);
 }

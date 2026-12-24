@@ -44,7 +44,12 @@ so that the next run reads the tree instead of parsing. The trees live in the
 `~/Library/Caches` on macOS and `%LOCALAPPDATA%` on Windows. Set `EBO_CACHE` to
 use another folder, or to `off`. A tree is named after the hash of its source
 and of the parser, and carries a checksum, so a changed file, a damaged tree or
-another version of Ebo only means parsing again. The folder holds at most
+another version of Ebo only means parsing again. After an edit, only the
+statements that changed are parsed.
+
+What `ebo check` said about a program stays there too, with every source that
+the program linked. The next check asks for the same imports again and compares
+them in full. It repeats the answer only if nothing differs. The folder holds at most
 256 MiB. Then the trees that nobody has read for the longest time go. You can
 delete it at any time. `ebo-verify` and `ebo-skill-verify` never use it.
 
