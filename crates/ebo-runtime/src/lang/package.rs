@@ -2,18 +2,22 @@
 //
 // `ebo_modules::package` declares `ebo_package`, because the evaluator that
 // runs it sits above that crate.
-use super::shipped;
+use super::boot::saved;
 use crate::program::{Value, fast::Shipped, portable};
 use ebo_modules::Program;
 use serde_json::Value as Json;
 
 fn program() -> Shipped {
-    let root = shipped("package.ebo", super::PACKAGE);
-    let program = Program::link(root, |_, path| match path {
-        "src::lexer" => Ok(shipped("lexer.ebo", super::LEXER)),
-        _ => Err(format!("unsupported embedded dependency {path}")),
-    });
-    Shipped::new(program.expect("the package rules link"))
+    let program = saved("package.ebo", super::PACKAGE)
+        .and_then(|root| {
+            Program::link(root, |_, path| match path {
+                "src::lexer" => saved("lexer.ebo", super::LEXER),
+                _ => Err(format!("unsupported embedded dependency {path}")),
+            })
+            .map_err(|e| e.to_string())
+        })
+        .expect("the package rules load");
+    Shipped::new(program)
 }
 
 /// Call a function of `package.ebo`, whose answer says whether it succeeded.

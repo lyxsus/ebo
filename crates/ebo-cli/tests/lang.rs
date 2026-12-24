@@ -62,6 +62,7 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/parser",
         "lang/format",
         "lang/package",
+        "lang/print",
         "validation/shacl",
         "reason/rules",
     ] {

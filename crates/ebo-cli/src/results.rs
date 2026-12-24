@@ -9,6 +9,7 @@ use ebo_modules::Program;
 use ebo_runtime::{
     Ground,
     algebra::{Absent, Assertion, Group, Proof, Reason, Step, listed},
+    lang::Page,
     logic,
     program::{CHECKS_PER_SITE, Omitted, Report, Value},
     reason::{Basis, Trace},
@@ -355,6 +356,7 @@ struct Render<'a> {
     /// The default vocabulary of the first import that has one, when the
     /// entry file declares none.
     shared: Option<&'a str>,
+    page: Page,
 }
 
 impl<'a> Render<'a> {
@@ -366,17 +368,13 @@ impl<'a> Render<'a> {
             .find_map(|m| m.vocabulary(""))
             .filter(|_| !own)
             .map(|i| i.as_str());
-        Self { program, shared }
+        Self {
+            program,
+            shared,
+            page: Page::default(),
+        }
     }
 }
-
-const STANDARD: [(&str, &str); 5] = [
-    ("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"),
-    ("rdfs", "http://www.w3.org/2000/01/rdf-schema#"),
-    ("owl", "http://www.w3.org/2002/07/owl#"),
-    ("sh", "http://www.w3.org/ns/shacl#"),
-    ("xsd", "http://www.w3.org/2001/XMLSchema#"),
-];
 
 /// A name the source could use without quotes.
 fn plain(s: &str) -> bool {
@@ -385,103 +383,32 @@ fn plain(s: &str) -> bool {
         && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-fn absolute(s: &str) -> bool {
-    s.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-    }) && !s.contains(|c: char| c.is_whitespace() || "<>\"{}|^`".contains(c))
-}
-
 impl Render<'_> {
-    /// Vocabularies the entry file declares, then well-known ones whose
-    /// prefix it leaves free.
-    fn vocabularies(&self) -> impl Iterator<Item = (&str, &str)> {
+    /// Fill in the names and lay out the values that the text asks for.
+    fn finish(&self, text: String) -> Result<String, String> {
         let own = &self.program.module(0).vocabularies;
-        own.iter()
-            .map(|(p, i)| (p, i.as_str()))
-            .chain(
-                STANDARD
-                    .into_iter()
-                    .filter(move |(p, _)| own.get(p).is_none()),
-            )
-            .chain(self.shared.map(|ns| ("", ns)))
+        let own = own.iter().map(|(p, i)| (p, i.as_str()));
+        self.page.finish(text, own, self.shared)
     }
 
     /// A term as facts and headings write it: `bo`.
     fn short(&self, name: &str) -> String {
-        let text = self.written(name);
-        match text.strip_prefix("::") {
-            Some(bare) => bare.to_owned(),
-            None => text,
-        }
+        self.page.short(name)
     }
 
     /// A term as an expression writes it: `::bo`.
     fn written(&self, name: &str) -> String {
-        for (prefix, ns) in self.vocabularies() {
-            if let Some(local) = name.strip_prefix(ns).filter(|s| plain(s)) {
-                return format!("{prefix}::{local}");
-            }
-        }
-        if name.starts_with('"') {
-            return self.literal(name);
-        }
-        if absolute(name) {
-            return format!("<{name}>");
-        }
-        name.to_owned()
-    }
-
-    fn literal(&self, text: &str) -> String {
-        let Some((value, datatype)) = text.strip_suffix('>').and_then(|t| t.rsplit_once("\"^^<"))
-        else {
-            return text.to_owned();
-        };
-        let bare = &value[1..];
-        match datatype.strip_prefix(STANDARD[4].1) {
-            Some("integer") if bare.parse::<i128>().is_ok_and(|n| n.to_string() == bare) => {
-                bare.to_owned()
-            }
-            Some("boolean") if matches!(bare, "true" | "false") => bare.to_owned(),
-            _ => format!("{value}\"^^{}", self.short(datatype)),
-        }
+        self.page.written(name)
     }
 
     /// Shorten the IRIs inside a label or message.
     fn names(&self, text: &str) -> String {
-        self.shorten(text, |s| self.short(s))
+        self.page.names(text)
     }
 
     /// Write a relationship's label as the expression that makes it.
     fn relationship(&self, label: &str) -> String {
-        self.shorten(label, |s| format!("edge({})", self.written(s)))
-    }
-
-    /// A lone IRI is written by `alone`. A step of a path is always short.
-    fn shorten(&self, text: &str, alone: impl Fn(&str) -> String) -> String {
-        let end = |c: char| c.is_whitespace() || "<>(),|\"".contains(c);
-        let mut out = String::new();
-        let mut rest = text;
-        while !rest.is_empty() {
-            let n = rest.find(end).unwrap_or(rest.len());
-            let (word, tail) = rest.split_at(n);
-            // A path label joins its steps with the same separator as names.
-            if absolute(word) && !word.contains("::") {
-                out.push_str(&alone(word));
-            } else {
-                let steps: Vec<_> = word
-                    .split("::")
-                    .map(|s| if absolute(s) { self.short(s) } else { s.into() })
-                    .collect();
-                out.push_str(&steps.join("::"));
-            }
-            let mut chars = tail.chars();
-            out.extend(chars.next());
-            rest = chars.as_str();
-        }
-        out
+        self.page.edge(label)
     }
 
     /// Show a source position without its directory.
@@ -1085,7 +1012,7 @@ pub fn emit(
         for v in &report.observations {
             render.describe(&mut text, "result", v);
         }
-        text
+        render.finish(text)?
     };
     write_stdout(&text)?;
     let mut checked = true;

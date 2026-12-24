@@ -5,6 +5,7 @@ use ebo_binary::{DType, Scalar, Tensor};
 use ebo_runtime::{
     exact::Atom,
     exchange::Form,
+    lang::Doc::{self, Call, Data, Field, Seq, Text},
     logic::{Clause, Part},
     program::{Value, traversal::Traversal},
     tensor::{Axis, Relation},
@@ -12,89 +13,13 @@ use ebo_runtime::{
 use serde_json::Value as Json;
 use std::fmt::Write;
 
-const WIDTH: usize = 100;
 const CELLS: usize = 64;
-
-/// Text with places where a long value may break into lines.
-pub(super) enum Doc {
-    Text(String),
-    Seq(String, Vec<Doc>, &'static str),
-    Field(String, Box<Doc>),
-}
-use Doc::{Field, Seq, Text};
-
-impl Doc {
-    pub(super) fn flat(&self) -> String {
-        match self {
-            Text(s) => s.clone(),
-            Field(name, v) => format!("{name}: {}", v.flat()),
-            Seq(open, items, close) => {
-                let items: Vec<_> = items.iter().map(Doc::flat).collect();
-                format!("{open}{}{close}", items.join(", "))
-            }
-        }
-    }
-    fn write(&self, out: &mut String, indent: usize, column: usize) {
-        let flat = self.flat();
-        if column + flat.chars().count() <= WIDTH {
-            out.push_str(&flat);
-            return;
-        }
-        match self {
-            Text(s) => out.push_str(s),
-            Field(name, v) => {
-                write!(out, "{name}: ").unwrap();
-                v.write(out, indent, column + name.chars().count() + 2);
-            }
-            Seq(open, items, close) => {
-                let inner = indent + 2;
-                let pad = " ".repeat(inner);
-                let words = items.iter().all(|i| matches!(i, Text(_)));
-                write!(out, "{open}\n{pad}").unwrap();
-                let mut at = inner;
-                for (i, item) in items.iter().enumerate() {
-                    let size = item.flat().chars().count() + 1;
-                    if i > 0 {
-                        // Short items share a line. Nested ones get their own.
-                        if words && at + 1 + size <= WIDTH {
-                            out.push(' ');
-                            at += 1;
-                        } else {
-                            write!(out, "\n{pad}").unwrap();
-                            at = inner;
-                        }
-                    }
-                    item.write(out, inner, at);
-                    if i + 1 < items.len() {
-                        out.push(',');
-                    }
-                    at += size;
-                }
-                write!(out, "\n{}{close}", " ".repeat(indent)).unwrap();
-            }
-        }
-    }
-    pub(super) fn line(&self, out: &mut String, lead: &str) {
-        out.push_str(lead);
-        let indent = lead.len() - lead.trim_start().len();
-        self.write(out, indent, lead.chars().count());
-        out.push('\n');
-    }
-}
 
 fn list(items: impl IntoIterator<Item = Doc>) -> Doc {
     Seq("[".into(), items.into_iter().collect(), "]")
 }
 fn call(name: &str, items: impl IntoIterator<Item = Doc>) -> Doc {
-    let mut items: Vec<_> = items.into_iter().collect();
-    // A lone list breaks inside its own brackets, not around them.
-    if let [Seq(open, _, "]")] = items.as_slice()
-        && open == "["
-        && let Some(Seq(_, inner, _)) = items.pop()
-    {
-        return Seq(format!("{name}(["), inner, "])");
-    }
-    Seq(format!("{name}("), items, ")")
+    Call(name.into(), items.into_iter().collect())
 }
 /// Decimals print their digits when they have finitely many.
 fn decimal(n: &str) -> Option<String> {
@@ -176,34 +101,6 @@ fn dense(t: &Tensor) -> Doc {
     Text(text)
 }
 
-fn table(text: &mut String, rows: &[String], columns: &[String], cells: &[Vec<String>]) {
-    let lead = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
-    let widths: Vec<_> = (0..cells.first().map_or(0, Vec::len))
-        .map(|j| {
-            cells
-                .iter()
-                .map(|r| &r[j])
-                .chain(columns.get(j))
-                .map(|s| s.chars().count())
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let mut line = |head: &str, row: &[String]| {
-        write!(text, "  {head:lead$}").unwrap();
-        for (cell, width) in row.iter().zip(&widths) {
-            write!(text, "  {cell:>width$}").unwrap();
-        }
-        text.push('\n');
-    };
-    if !columns.is_empty() {
-        line("", columns);
-    }
-    for (head, row) in rows.iter().zip(cells) {
-        line(head, row);
-    }
-}
-
 /// These values need several lines of their own, even inside a list.
 fn block(v: &Value) -> bool {
     match v {
@@ -272,38 +169,7 @@ impl Render<'_> {
     }
     /// Reports with no notation of their own read as named arguments.
     pub(super) fn data(&self, v: &Json) -> Doc {
-        match v {
-            Json::Null => Text("none".into()),
-            Json::String(s) => {
-                let short = self.written(s);
-                Text(if short == *s || short.starts_with('<') {
-                    quoted(s)
-                } else {
-                    short
-                })
-            }
-            Json::Array(items) => list(items.iter().map(|x| self.data(x))),
-            Json::Object(fields) => {
-                let kind = fields
-                    .get("kind")
-                    .and_then(Json::as_str)
-                    .filter(|k| super::plain(k));
-                Seq(
-                    format!("{}(", kind.unwrap_or("")),
-                    fields
-                        .iter()
-                        .filter(|(k, _)| kind.is_none() || *k != "kind")
-                        .map(|(k, v)| {
-                            let short = self.short(k);
-                            let name = if short == *k { field(k) } else { short };
-                            Field(name, Box::new(self.data(v)))
-                        })
-                        .collect(),
-                    ")",
-                )
-            }
-            _ => Text(v.to_string()),
-        }
+        Data(v.clone())
     }
 
     pub(super) fn value(&self, value: &Value) -> Doc {
@@ -328,8 +194,9 @@ impl Render<'_> {
             Value::Tuple(items) => {
                 let mut items: Vec<_> = items.iter().map(|v| self.value(v)).collect();
                 // One item keeps its comma, as in source.
-                if let [one] = items.as_slice() {
-                    items = vec![Text(format!("{},", one.flat()))];
+                if items.len() == 1 {
+                    let one = items.remove(0);
+                    items.push(Text(format!("{},", self.page.flat(one))));
                 }
                 Seq("(".into(), items, ")")
             }
@@ -452,14 +319,12 @@ impl Render<'_> {
                 "names from {}",
                 count(v.len(), "source", "sources")
             )),
-            Value::Single(one) => {
-                text(format!("{} from {}", one.name, self.place(&one.origin)))
-            }
+            Value::Single(one) => text(format!("{} from {}", one.name, self.place(&one.origin))),
             Value::Candidates(c) => list(c.iter().map(|x| {
                 let from: Vec<_> = x.origins.iter().map(|o| self.place(o)).collect();
                 Text(format!(
                     "{} from {}",
-                    self.value(&x.value).flat(),
+                    self.page.flat(self.value(&x.value)),
                     from.join(" and ")
                 ))
             })),
@@ -509,7 +374,7 @@ impl Render<'_> {
                 let r = c.receipt();
                 text(format!(
                     "{} · {} · verified · {} instructions",
-                    self.data(&r["result"]).flat(),
+                    self.page.flat(self.data(&r["result"])),
                     r["resultType"].as_str().unwrap_or("?"),
                     r["instructions"]
                 ))
@@ -555,12 +420,17 @@ impl Render<'_> {
             | Value::DotCheck(_)
             | Value::Syntax(_)
             | Value::ResourceSyntax(_)
-            | Value::VerifiedCode(_) => self.value(value).line(text, &format!("{name} · ")),
+            | Value::VerifiedCode(_) => {
+                self.page
+                    .line(text, &format!("{name} · "), self.value(value))
+            }
             Value::Labeled(t) => {
                 let shape = t.shape();
                 let positional = t.positional().expect("validated axes");
                 if shape.len() > 2 || shape.is_empty() || positional.len() > 200 {
-                    return self.value(value).line(text, &format!("{name} = "));
+                    return self
+                        .page
+                        .line(text, &format!("{name} = "), self.value(value));
                 }
                 let keys: Vec<Vec<String>> = match t.axis_values() {
                     Value::List(axes) => axes
@@ -585,12 +455,8 @@ impl Render<'_> {
                     })
                     .collect();
                 writeln!(text, "{name} · {}{shape:?}", t.dtype()).unwrap();
-                table(
-                    text,
-                    &keys[0],
-                    keys.get(1).map_or(&[], Vec::as_slice),
-                    &rows,
-                );
+                let columns = keys.get(1).cloned().unwrap_or_default();
+                text.push_str(&self.page.table(keys[0].clone(), columns, rows));
             }
             Value::Cells(c) => {
                 let [m, n] = c.shape();
@@ -610,13 +476,15 @@ impl Render<'_> {
                 let shown: Vec<_> = c
                     .entries()
                     .take(200)
-                    .map(|(status, v, _)| v.map_or(status.into(), |v| self.value(v).flat()))
+                    .map(|(status, v, _)| {
+                        v.map_or(status.into(), |v| self.page.flat(self.value(v)))
+                    })
                     .collect();
                 if n == 0 || shown.len() < m * n {
                     return;
                 }
                 let rows: Vec<_> = shown.chunks(n).map(<[String]>::to_vec).collect();
-                table(text, &keys[0], &keys[1], &rows);
+                text.push_str(&self.page.table(keys[0].clone(), keys[1].clone(), rows));
                 for (i, (status, _, reason)) in c.entries().enumerate() {
                     if let Some(reason) = reason {
                         writeln!(
@@ -648,8 +516,11 @@ impl Render<'_> {
                 }
             }
             Value::RuleProof(p) => {
-                self.rule(p.claim())
-                    .line(text, &format!("{name} · {} · ", p.status()));
+                self.page.line(
+                    text,
+                    &format!("{name} · {} · ", p.status()),
+                    self.rule(p.claim()),
+                );
                 let r = p.report();
                 for (i, step) in r["proof"].as_array().into_iter().flatten().enumerate() {
                     if let Some(n) = step["assume"].as_u64() {
@@ -696,7 +567,7 @@ impl Render<'_> {
                 )
                 .unwrap();
                 for p in d.results().iter().filter(|p| p.status() == "proved") {
-                    self.rule(p.claim()).line(text, "  ");
+                    self.page.line(text, "  ", self.rule(p.claim()));
                 }
             }
             Value::RulePlan(p) => {
@@ -710,7 +581,7 @@ impl Render<'_> {
                 )
                 .unwrap();
                 for p in shortcuts {
-                    self.rule(p.claim()).line(text, "  ");
+                    self.page.line(text, "  ", self.rule(p.claim()));
                 }
             }
             Value::Evidence(e) => {
@@ -738,7 +609,7 @@ impl Render<'_> {
                     }
                     for (i, s) in supports.iter().enumerate() {
                         let or = if i == 0 { "" } else { " or" };
-                        let from = self.data(&s["inputs"]).flat();
+                        let from = self.page.flat(self.data(&s["inputs"]));
                         write!(text, "{or} rule {} from {from}", s["rule"]).unwrap();
                     }
                     text.push('\n');
@@ -747,13 +618,13 @@ impl Render<'_> {
             Value::Traversal(p) if block(value) => {
                 write!(text, "{name}").unwrap();
                 if p.complete() && p.valid() && !p.keys.is_empty() {
-                    self.path(p).line(text, " = ");
+                    self.page.line(text, " = ", self.path(p));
                 } else {
                     write!(text, " · {}", p.status()).unwrap();
                     if p.keys.is_empty() {
                         text.push('\n');
                     } else {
-                        self.path(p).line(text, " · found ");
+                        self.page.line(text, " · found ", self.path(p));
                     }
                 }
                 for (issue, reasons) in &p.obligations {
@@ -772,7 +643,9 @@ impl Render<'_> {
                     }
                 }
             }
-            _ => self.value(value).line(text, &format!("{name} = ")),
+            _ => self
+                .page
+                .line(text, &format!("{name} = "), self.value(value)),
         }
     }
 
@@ -799,7 +672,7 @@ impl Render<'_> {
                 })
                 .collect();
             let columns = t.columns().map(keys).unwrap_or_default();
-            table(text, &keys(t.rows()), &columns, &rows);
+            text.push_str(&self.page.table(keys(t.rows()), columns, rows));
         }
         for p in t.plan().iter().filter(|p| !p.measured_ns.is_empty()) {
             writeln!(

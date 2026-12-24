@@ -1,0 +1,295 @@
+# Printed results. The host gives a page in parts: plain texts, names to write
+# as the program would, and values to lay out in lines.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+
+WIDTH = 100.
+
+size(text) = {
+    all = findRegex(text, "((?s:.+))").
+    if(count(all) == 0, 0, all[0]::end)
+}.
+
+glue(parts) = join(parts, "").
+
+# ---- Names ----
+
+XSD = "http://www.w3.org/2001/XMLSchema#".
+
+STANDARD = [
+    ["rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#"],
+    ["rdfs", "http://www.w3.org/2000/01/rdf-schema#"],
+    ["owl", "http://www.w3.org/2002/07/owl#"],
+    ["sh", "http://www.w3.org/ns/shacl#"],
+    ["xsd", XSD]
+].
+
+# The vocabularies that a program declares, then well-known ones whose prefix
+# it leaves free, then the default one of an import.
+vocabularies(own, shared) = {
+    taken = [v[0] for v in own].
+    concat(
+        own,
+        [v for v in STANDARD if !(v[0] in taken)],
+        [["", ns] for ns in shared]
+    )
+}.
+
+# A name that a program could use without quotes.
+plain(text) = matchesRegex(text, "^[[\\p{Alphabetic}\\p{N}_]--[0-9]][\\p{Alphabetic}\\p{N}_]*$").
+
+absolute(text) = matchesRegex(text, "^[A-Za-z][A-Za-z0-9+.\\-]*:[^\\s<>\"{}|^`]*$").
+
+quoted(text) = toJson(text).
+
+# What follows a namespace in a name, or nothing if it is not a plain word.
+local(name, ns) = {
+    parts = split(name, ns).
+    if(count(parts) == 2 & parts[0] == "" & plain(parts[1]), parts[1], "")
+}.
+
+# A term as an expression writes it: `::bo`.
+written(vs, name) = {
+    known(i) = if {
+        i == count(vs) => "";
+        local(name, vs[i][1]) != "" => glue([vs[i][0], "::", local(name, vs[i][1])]);
+        else => known(i + 1)
+    }.
+    found = known(0).
+    if {
+        found != "" => found;
+        matchesRegex(name, "^\"") => literal(vs, name);
+        absolute(name) => glue(["<", name, ">"]);
+        else => name
+    }
+}.
+
+# A term as facts and headings write it: `bo`.
+short(vs, name) = replaceRegex(written(vs, name), "^::", "").
+
+literal(vs, text) = {
+    parts = findRegex(text, "^(?s:\"(.*))\"\\^\\^<(.*)>$").
+    if(
+        count(parts) == 0,
+        text,
+        {
+            bare = parts[0]::groups[0].
+            datatype = parts[0]::groups[1].
+            if {
+                datatype == glue([XSD, "integer"]) & matchesRegex(
+                    bare,
+                    "^(?:0|-?[1-9][0-9]{0,37})$"
+                ) => bare;
+                datatype == glue([XSD, "boolean"]) & bare in ["true", "false"] => bare;
+                else => glue(["\"", bare, "\"^^", short(vs, datatype)])
+            }
+        }
+    )
+}.
+
+# Shorten the names inside a text. A lone one is written by `alone`. A step of
+# a path is always short, and a path joins its steps as names join their parts.
+shorten(vs, text, alone) = {
+    word(w) = if {
+        !matchesRegex(w, ":") => w;
+        absolute(w) & !matchesRegex(w, "::") => alone(w);
+        else => join([if(absolute(s), short(vs, s), s) for s in split(w, "::")], "::")
+    }.
+    glue([word(m::text) for m in findRegex(text, "[^\\s<>(),|\"]+|[\\s<>(),|\"]")])
+}.
+
+# ---- Layout ----
+
+# A piece knows its size on one line. A sequence can also break into lines.
+textual(text, size) = (text: text, name: "", open: "", items: [], close: "", size: size).
+
+# `ends` is the size of both brackets.
+sequence(open, items, close, ends) = {
+    add(n, i) = n + items[i]::size + 2.
+    (
+        text: "",
+        name: "",
+        open: open,
+        items: items,
+        close: close,
+        size: iterate(
+            ends - if(count(items) == 0, 0, 2),
+            count(items),
+            add
+        )
+    )
+}.
+
+named(name, length, value) = (
+    text: "",
+    name: name,
+    open: "",
+    items: [value],
+    close: "",
+    size: length + 2 + value::size
+).
+
+flat(p) = if {
+    p::name != "" => glue([p::name, ": ", flat(p::items[0])]);
+    p::open == "" => p::text;
+    else => glue([p::open, join([flat(i) for i in p::items], ", "), p::close])
+}.
+
+# A lone list breaks inside its own brackets, not around them.
+called(name, items, length) = if(
+    count(items) == 1 & items[0]::open == "[" & items[0]::close == "]",
+    sequence(glue([name, "(["]), items[0]::items, "])", length + 4),
+    sequence(glue([name, "("]), items, ")", length + 2)
+).
+
+# What the host sends as an array with a letter first. It counts the characters
+# of a plain text.
+piece(vs, d) = {
+    all(items) = [piece(vs, i) for i in items].
+    if {
+        d[0] == "t" => textual(d[1], d[2]);
+        d[0] == "m" => {
+            shown = filled(vs, d).
+            textual(shown, size(shown))
+        };
+        d[0] == "f" => {
+            name = piece(vs, d[1]).
+            named(name::text, name::size, piece(vs, d[2]))
+        };
+        d[0] == "q" => sequence(d[1], all(d[2]), d[3], d[4]);
+        d[0] == "c" => called(d[1], all(d[2]), d[3]);
+        else => data(vs, d)
+    }
+}.
+
+# Reports with no notation of their own read as named arguments.
+entry(name, value) = named(name, size(name), value).
+
+data(vs, d) = if {
+    d[0] == "s" => {
+        name = written(vs, d[1]).
+        shown = if(name == d[1] | matchesRegex(name, "^<"), quoted(d[1]), name).
+        textual(shown, size(shown))
+    };
+    d[0] == "a" => sequence("[", [data(vs, x) for x in d[1]], "]", 2);
+    d[0] == "o" => {
+        kinds = [f[1][1] for f in d[1] if f[0] == "kind" & f[1][0] == "s"].
+        kind = if(count(kinds) == 1, if(plain(kinds[0]), kinds[0], ""), "").
+        field(key) = {
+            name = short(vs, key).
+            if(name == key & !plain(key), quoted(key), name)
+        }.
+        sequence(
+            glue([kind, "("]),
+            [
+                entry(field(f[0]), data(vs, f[1])) for f in d[1] if kind == "" | f[0] != "kind"
+            ],
+            ")",
+            size(kind) + 2
+        )
+    };
+    else => textual(d[1], size(d[1]))
+}.
+
+spaces(n) = glue([" " for i in std::nn::arange(0, n, 1)]).
+
+# Write a piece from a column on, inside lines that start with `indent` spaces.
+laid(p, indent, column) = if {
+    p::open == "" & p::name == "" => p::text;
+    column + p::size <= WIDTH => flat(p);
+    p::name != "" =>
+        glue([p::name, ": ", laid(p::items[0], indent, column + size(p::name) + 2)]);
+    else => {
+        inner = indent + 2.
+        line = glue(["\n", spaces(inner)]).
+        words = count([1 for i in p::items if i::open != "" | i::name != ""]) == 0.
+        # Short items share a line. Nested ones get their own.
+        add(done, i) = {
+            item = p::items[i].
+            room = item::size + 1.
+            beside = words & done::at + 1 + room <= WIDTH.
+            before = if {
+                i == 0 => "";
+                beside => " ";
+                else => line
+            }.
+            at = if {
+                i == 0 => done::at;
+                beside => done::at + 1;
+                else => inner
+            }.
+            after = if(i + 1 < count(p::items), ",", "").
+            (
+                out: concat(done::out, [before, laid(item, inner, at), after]),
+                at: at + room
+            )
+        }.
+        body = iterate((out: [], at: inner), count(p::items), add)::out.
+        glue([p::open, line, glue(body), "\n", spaces(indent), p::close])
+    }
+}.
+
+lined(vs, d) = {
+    lead = filled(vs, d[0]).
+    indent = size(lead) - size(replaceRegex(lead, "^\\s+", "")).
+    glue([lead, laid(piece(vs, d[1]), indent, size(lead)), "\n"])
+}.
+
+largest(ns) = {
+    more(best, i) = if(ns[i] > best, ns[i], best).
+    iterate(0, count(ns), more)
+}.
+
+# Rows with a heading each, under columns that may have one.
+table(vs, d) = {
+    texts(xs) = [filled(vs, x) for x in xs].
+    heads = texts(d[0]).
+    columns = texts(d[1]).
+    rows = [texts(r) for r in d[2]].
+    lead = largest([size(h) for h in heads]).
+    over = if(count(columns) == 0, [], [columns]).
+    widths = if(
+        count(rows) == 0,
+        [],
+        [
+            largest([size(r[j]) for r in concat(rows, over) if j < count(r)]) for j in std::nn::arange(0, count(rows[0]), 1)
+        ]
+    ).
+    line(head, row) = glue(
+        concat(
+            ["  ", head, spaces(lead - size(head))],
+            [
+                glue(["  ", spaces(widths[j] - size(row[j])), row[j]]) for j in std::nn::arange(0, count(row), 1) if j < count(widths)
+            ],
+            ["\n"]
+        )
+    ).
+    glue(
+        concat(
+            [line("", c) for c in over],
+            [
+                line(heads[i], rows[i]) for i in std::nn::arange(0, count(rows), 1) if i < count(heads)
+            ]
+        )
+    )
+}.
+
+# ---- Pages ----
+
+# A text, or one with parts to fill in.
+filled(vs, d) = if(d[0] == "t", d[1], glue([part(vs, p) for p in d[1]])).
+
+part(vs, p) = if {
+    p[0] == "t" => p[1];
+    p[0] == "written" => written(vs, p[1]);
+    p[0] == "short" => short(vs, p[1]);
+    p[0] == "names" => shorten(vs, p[1], w => short(vs, w));
+    p[0] == "edge" => shorten(vs, p[1], w => glue(["edge(", written(vs, w), ")"]));
+    p[0] == "flat" => flat(piece(vs, p[1]));
+    p[0] == "line" => lined(vs, p[1]);
+    else => table(vs, p[1])
+}.
+
+pub page(text, own, shared) = filled(vocabularies(own, shared), text).

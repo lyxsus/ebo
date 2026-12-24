@@ -2,7 +2,9 @@
 //! work, the parser that loads every program among them.
 mod boot;
 mod package;
+mod print;
 pub(crate) use boot::shipped;
+pub use print::{Doc, Page};
 
 use crate::program::{Value, fast::Shipped};
 use ebo_modules::Program;
@@ -11,6 +13,7 @@ use ebo_syntax::{Diagnostic, Entry, Parse};
 const LEXER: &str = include_str!("lexer.ebo");
 const PARSER: &str = include_str!("parser.ebo");
 const FORMAT: &str = include_str!("format.ebo");
+const PRINT: &str = include_str!("print.ebo");
 const PACKAGE: &str = include_str!("package.ebo");
 
 fn library(name: &str, text: &str) -> Result<Program, String> {

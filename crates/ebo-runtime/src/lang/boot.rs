@@ -10,12 +10,11 @@ use ebo_syntax::{
     image::{self, Piece},
 };
 
-const LEXER: &[u8] = include_bytes!("boot/lexer.tree");
-const PARSER: &[u8] = include_bytes!("boot/parser.tree");
-const SHIPPED: [(&str, &[u8]); 6] = [
-    ("lexer.ebo", LEXER),
-    ("parser.ebo", PARSER),
+const SHIPPED: [(&str, &[u8]); 7] = [
+    ("lexer.ebo", include_bytes!("boot/lexer.tree")),
+    ("parser.ebo", include_bytes!("boot/parser.tree")),
     ("format.ebo", include_bytes!("boot/format.tree")),
+    ("print.ebo", include_bytes!("boot/print.tree")),
     ("package.ebo", include_bytes!("boot/package.tree")),
     ("shacl.ebo", include_bytes!("boot/shacl.tree")),
     ("rules.ebo", include_bytes!("boot/rules.tree")),
@@ -36,16 +35,20 @@ pub(crate) fn shipped(name: &str, text: &str) -> Source {
         )
 }
 
-fn saved(name: &str, text: &str, bytes: &[u8]) -> Result<Source, String> {
+/// The same without comparing the texts, for what most runs load. The test
+/// `the_parser_rebuilds_the_trees_it_starts_from` compares them.
+pub(super) fn saved(name: &str, text: &str) -> Result<Source, String> {
+    let known = SHIPPED.iter().find(|(known, _)| *known == name);
+    let (_, bytes) = known.ok_or("no saved tree")?;
     let tree = image::decode(Entry::Program, bytes)?;
     Ok(Source::parsed(name, text, tree))
 }
 
 fn program() -> Shipped {
-    let program = saved("parser.ebo", super::PARSER, PARSER)
+    let program = saved("parser.ebo", super::PARSER)
         .and_then(|root| {
             Program::link(root, |_, path| match path {
-                "src::lexer" => saved("lexer.ebo", super::LEXER, LEXER),
+                "src::lexer" => saved("lexer.ebo", super::LEXER),
                 _ => Err(format!("unsupported embedded dependency {path}")),
             })
             .map_err(|e| e.to_string())
