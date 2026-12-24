@@ -1869,6 +1869,18 @@ impl Run<'_, '_> {
             return self.stop(body, &at, "M008", stack::TOO_DEEP);
         };
         self.depth += 1;
+        let mut first = None;
+        // Most calls return at once, and nothing is left to check then.
+        if room == stack::Room::Enough && result(body).is_none() {
+            match self.act(body, &frame) {
+                Some(Some(Step::Done(v))) if !matches!(v, Value::Pattern(_)) => {
+                    self.depth -= 1;
+                    self.reuse(frame);
+                    return Some(v);
+                }
+                step => first = Some(step),
+            }
+        }
         let answer = room.run(|| {
             let mut body = body.clone();
             let mut jumps = 0;
@@ -1881,7 +1893,10 @@ impl Run<'_, '_> {
             }
             let mut kind = result(&body).map(|r| r.ty.clone());
             loop {
-                let step = self.act(&body, &frame)?;
+                let step = match first.take() {
+                    Some(step) => step?,
+                    None => self.act(&body, &frame)?,
+                };
                 let (next, inner) = match step {
                     None => {
                         self.trace(&body, at, earlier);
