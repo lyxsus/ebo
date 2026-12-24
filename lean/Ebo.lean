@@ -3,6 +3,7 @@ import Ebo.Polynomial
 import Ebo.Program
 import Ebo.Rdf
 import Ebo.Match
+import Ebo.RuleIr
 import Ebo.Syntax
 import Ebo.Translation
 import Ebo.Answers

@@ -93,6 +93,26 @@ theorem shifted_expanded (h : Host) (x : Int) :
     program.call h 10 Names.shifted [.int x] = program.call h 10 Names.expanded [.int x]
 ```
 
+### Ebobo's rules
+
+Ebobo, which generates graph programs, runs them as rules over tables of small
+numbers. [RuleIr.lean](Ebo/RuleIr.lean) repeats the functions that match and join
+rows there, and proves that they agree with `Match.lean`:
+
+| Theorem | What it says |
+| --- | --- |
+| `RuleIr.matched_eq` | Sorting a table and searching it twice finds the rows with the wanted key, and no others, in tables below 16,384 rows |
+| `RuleIr.derive_pattern` | The rule of a pattern gives the reference rows as numbers, in the same order and as often, or it refuses because a limit is exceeded |
+| `RuleIr.mem_round` | After one round, a table holds its old rows and the keys of the patterns that write it, each once |
+
+They hold for patterns with at most twelve variables and four outputs, if every
+term has a number from 0 to 31 of its own and a table holds the triples of each
+predicate. They do not cover the repetition of rounds, guards, or the steps that
+read and paint a grid. They assume that `sortOrder` is a stable sort, that
+`uniqueKeys` keeps each number once, and that the definitions here say what the Ebo
+module does. `programs.py` tests the first two. The last was tested once, on 200
+random rule programs against the module at commit 196cb8f, which is not public.
+
 ### What is tested
 
 Nothing here is a proof about the Rust runtime. [programs.py](programs.py) tests
@@ -189,6 +209,7 @@ floating-point numbers, or the exact rational laws of `prove` and `orient`.
 | [Ebo/Program.lean](Ebo/Program.lean) | What Ebo programs mean |
 | [Ebo/Rdf.lean](Ebo/Rdf.lean) | Terms, graphs, datasets and isomorphism |
 | [Ebo/Match.lean](Ebo/Match.lean) | Patterns and plans, and the proof that matching is sound and complete |
+| [Ebo/RuleIr.lean](Ebo/RuleIr.lean) | Ebobo's joins, and the proof that they find what the reference finds |
 | [Ebo/Syntax.lean](Ebo/Syntax.lean) | The syntax tree, the program that it means and the check of its names |
 | [Ebo/Translation.lean](Ebo/Translation.lean) | What the certificate of a translation is worth |
 | [Ebo/Answers.lean](Ebo/Answers.lean) | The commands `#certify` and `#answers` |

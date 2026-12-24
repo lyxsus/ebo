@@ -28,6 +28,7 @@ import collections
 import itertools
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -328,6 +329,23 @@ def kept():
     return False
 
 
+def sorting(directory, seed):
+    """Test what RuleIr.lean assumes about two standard functions."""
+    r = random.Random(seed)
+    lists = [[r.randint(-3, 2 ** r.randint(1, 20)) for _ in range(r.randint(0, 60))] for _ in range(300)]
+    path = directory / "sorting.ebo"
+    calls = "".join(f"(order: sortOrder({l}), keys: uniqueKeys({l})).\n" for l in lists)
+    path.write_text("...std::prelude.\n...std::collections.\n" + calls)
+    found = json.loads(run(EBO, "run", "--json", path).stdout)["observations"]
+    for numbers, result in zip(lists, found, strict=True):
+        order = sorted(range(len(numbers)), key=lambda i: numbers[i])
+        if result["order"] != order or sorted(result["keys"]) != sorted(set(numbers)):
+            print(f"sortOrder or uniqueKeys is wrong on {numbers}", file=sys.stderr)
+            return False
+    print("sortOrder is stable and uniqueKeys keeps each number once, on 300 random lists.")
+    return True
+
+
 def guarded(step, program):
     if program.problem is None:
         try:
@@ -365,6 +383,7 @@ def main():
     asked = options.parse_args()
     with tempfile.TemporaryDirectory() as name, ThreadPoolExecutor(WORKERS) as pool:
         directory = Path(name)
+        assumed = asked.files or asked.only == "examples" or sorting(directory, asked.seed)
         groups = {
             "cases": lambda: cases(directory),
             "examples": examples,
@@ -390,7 +409,7 @@ def main():
     wrong = [p for p in programs if p.problem]
     for program in wrong[:10]:
         print(f"\n{program.name}\n{program.problem[:1500]}", file=sys.stderr)
-    sys.exit(bool(wrong) or not (asked.files or kept()))
+    sys.exit(bool(wrong) or not assumed or not (asked.files or kept()))
 
 
 if __name__ == "__main__":

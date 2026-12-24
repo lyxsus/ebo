@@ -16,7 +16,7 @@ import Ebo.Match
 import Ebo.Syntax
 
 namespace Ebo.Syntax
-open Ebo.Rdf (Literal Term Triple Graph xsd length_le_of_subset)
+open Ebo.Rdf (Literal Term Triple Graph xsd length_le_of_subset ascending_ext)
 
 /-! ## Numbers of nodes -/
 
@@ -127,29 +127,6 @@ theorem lookup_defs {files : List Node} (h : numbered files = true) {n : Node}
     exact List.mem_map.2 ⟨n, by simp [m, k], rfl⟩
 
 /-! ## Reading the graph -/
-
-/-- Lists in ascending order are equal if they have the same members. -/
-theorem ascending_ext : ∀ {as bs : List Nat}, as.Pairwise (· < ·) → bs.Pairwise (· < ·) →
-    (∀ i, i ∈ as ↔ i ∈ bs) → as = bs
-  | [], [], _, _, _ => rfl
-  | [], b :: bs, _, _, e => by simpa using (e b).2
-  | a :: as, [], _, _, e => by simpa using (e a).1
-  | a :: as, b :: bs, ha, hb, e => by
-    rw [List.pairwise_cons] at ha hb
-    have ab : a = b := by
-      rcases List.mem_cons.1 ((e a).1 (.head _)) with h | h
-      · exact h
-      · rcases List.mem_cons.1 ((e b).2 (.head _)) with k | k
-        · exact k.symm
-        · exact absurd (hb.1 a h) (Nat.lt_asymm (ha.1 b k))
-    subst ab
-    refine congrArg _ (ascending_ext ha.2 hb.2 fun i => ⟨fun h => ?_, fun h => ?_⟩)
-    · rcases List.mem_cons.1 ((e i).1 (.tail _ h)) with rfl | k
-      · exact absurd (ha.1 _ h) (Nat.lt_irrefl _)
-      · exact k
-    · rcases List.mem_cons.1 ((e i).2 (.tail _ h)) with rfl | k
-      · exact absurd (hb.1 _ h) (Nat.lt_irrefl _)
-      · exact k
 
 /-- The object of the first triple with this subject and predicate. -/
 def one (g : Graph) (s : Term) (p : String) : Option Term :=
