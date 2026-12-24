@@ -461,6 +461,11 @@ pub struct Engine<'p> {
     vm: Option<vm::Vm>,
     #[cfg(not(target_family = "wasm"))]
     jit: Option<native::jit::Cache>,
+    /// Functions in their compact form, and runs of it that are open.
+    pool: Option<Rc<fast::Pool>>,
+    quick_depth: usize,
+    /// Leave every call to the evaluator.
+    slow: bool,
     program: &'p Program,
     read: &'p mut Reader<'p>,
     instances: Vec<ModuleId>,
@@ -527,6 +532,9 @@ impl<'p> Engine<'p> {
             vm: None,
             #[cfg(not(target_family = "wasm"))]
             jit: None,
+            pool: None,
+            quick_depth: 0,
+            slow: false,
             instances: (0..program.modules().len()).collect(),
             captures: HashMap::new(),
             forced: vec![],

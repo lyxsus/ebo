@@ -1,21 +1,26 @@
-//! Pure functions in a compact form. Names become numbered places once, before
-//! the function runs, so a call neither walks the source nor looks up a name.
+//! Functions in a compact form. Names become numbered places once, before the
+//! function runs, so a call neither walks the source nor looks up a name.
 //!
-//! The evaluator stays the reference. Lowering refuses a function that uses
-//! anything outside this subset, and a run gives up on any value or failure
-//! that it does not know. Nothing here has an effect, so the caller then asks
-//! the evaluator, which also explains the failure.
-use super::{Value, names::same, stack, text::Text, values::Fields};
+//! The evaluator stays the reference. A run hands it any expression, value or
+//! call that this module does not know, and gives up on a failure. The caller
+//! then repeats the call in the evaluator, which also explains the failure.
+use super::{
+    Demand, Engine, Env, Value, calls::Args, names::same, stack, text::Text, values::Fields,
+};
+use crate::exact::Op;
 use ebo_modules::{
-    BindingId, KindOfBinding, ModuleId, Program, Target, standard::Native as Standard,
+    BindingId, KindOfBinding, ModuleId, Problem, Program, Target, standard::Native as Standard,
 };
 use ebo_syntax::{Kind, Node};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     cmp::Ordering,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     rc::{Rc, Weak},
 };
+
+/// A place in the source, for the evaluator.
+type At = Rc<(ModuleId, Node)>;
 
 enum Code {
     Constant(Value),
@@ -26,27 +31,28 @@ enum Code {
     /// A module definition, kept between calls.
     Global(usize),
     /// A function as a value, with the frame `up` levels out.
-    Closure(usize, Rc<Body>),
-    Routine(usize),
-    Call(Callee, Vec<Code>),
-    Iterate(Callee, Box<[Code; 2]>),
-    Native(Native, Vec<Code>),
+    Closure(usize, usize),
+    Call(Callee, Vec<Code>, At),
+    Iterate(Callee, Box<[Code; 2]>, At),
+    Native(Native, Vec<Code>, At),
+    /// Code for the evaluator, with the names that it reads from here.
+    Outside(Vec<(Rc<str>, Code)>, At),
     If(Box<[Code; 3]>),
     /// Forget what these definitions answered when this place ran before.
     Fresh(Vec<usize>, Box<Code>),
     List(Vec<Code>),
     Tuple(Vec<Code>),
     Record(Rc<Vec<String>>, Vec<Code>),
-    Member(Box<Code>, String, Cell<usize>),
+    Member(Box<Code>, String, Cell<usize>, At),
     Index(Box<[Code; 2]>),
-    Not(Box<Code>),
-    Negative(Box<Code>),
+    Not(Box<Code>, At),
+    Negative(Box<Code>, At),
     /// Both operands, with the answer that the left one alone can decide.
-    Gate(bool, Box<[Code; 2]>),
-    Equal(bool, Box<[Code; 2]>),
-    Order(fn(Ordering) -> bool, Box<[Code; 2]>),
-    Arithmetic(fn(i64, i64) -> Option<i64>, Box<[Code; 2]>),
-    Within(Box<[Code; 2]>),
+    Gate(bool, Box<[Code; 2]>, At),
+    Equal(bool, Box<[Code; 2]>, At),
+    Order(fn(Ordering) -> bool, Box<[Code; 2]>, At),
+    Arithmetic(fn(i64, i64) -> Option<i64>, Box<[Code; 2]>, At),
+    Within(Box<[Code; 2]>, At),
     /// Loop variables and guards from left to right, then the element.
     Collect(Vec<Clause>, Box<Code>),
 }
@@ -60,11 +66,12 @@ enum Callee {
     /// A function of a module.
     Routine(usize),
     /// A function of a block, `up` frames out.
-    Local(usize, Rc<Body>),
+    Local(usize, usize),
+    /// A function that only the evaluator can call.
+    Foreign(BindingId),
     Value(Box<Code>),
 }
 
-#[derive(Clone, Copy)]
 enum Native {
     Count,
     Concat,
@@ -73,14 +80,21 @@ enum Native {
     Most(Ordering),
     Arange,
     Portable(&'static str),
+    Other,
 }
 
 /// A function body. The first places of its frame hold the arguments.
 #[derive(Default)]
 struct Body {
+    /// The module function that it comes from. A block's functions have none.
+    id: Option<BindingId>,
     parameters: usize,
     places: Cell<usize>,
-    code: OnceCell<Code>,
+    /// Nothing until the first run, then `None` if lowering refused.
+    code: OnceCell<Option<Code>>,
+    /// Calls seen before this form took over, and runs that gave up.
+    calls: Cell<u32>,
+    failures: Cell<u32>,
 }
 
 enum Place {
@@ -101,11 +115,89 @@ pub struct Closure {
     frame: Option<Rc<Frame>>,
 }
 
-/// A lowered function of a program with everything that it can call.
-pub(crate) struct Unit {
-    entry: usize,
-    routines: Vec<Rc<Body>>,
-    globals: Vec<(RefCell<Place>, Rc<Body>)>,
+/// A module definition. A program without an evaluator keeps its value here.
+struct Global {
+    id: BindingId,
+    body: Rc<Body>,
+    place: RefCell<Place>,
+}
+
+/// The functions of one program that were lowered so far.
+#[derive(Default)]
+pub(super) struct Pool {
+    /// Whether an evaluator stands by for everything else.
+    hosted: bool,
+    bodies: RefCell<Vec<Rc<Body>>>,
+    known: RefCell<HashMap<BindingId, usize>>,
+    globals: RefCell<Vec<Rc<Global>>>,
+    global: RefCell<HashMap<BindingId, usize>>,
+    /// Equal constants share their characters, so comparing them is quick.
+    texts: RefCell<HashMap<String, Text>>,
+}
+
+/// Failed runs after which a function stays with the evaluator.
+const TRIES: u32 = 3;
+/// Calls after which lowering a function pays off.
+const WARM: u32 = 2;
+
+impl Pool {
+    pub fn hosted() -> Self {
+        Self {
+            hosted: true,
+            ..Self::default()
+        }
+    }
+
+    fn add(&self, body: Body) -> usize {
+        let mut bodies = self.bodies.borrow_mut();
+        bodies.push(Rc::new(body));
+        bodies.len() - 1
+    }
+
+    fn body(&self, at: usize) -> Rc<Body> {
+        self.bodies.borrow()[at].clone()
+    }
+
+    fn routine(&self, program: &Program, id: BindingId) -> Option<usize> {
+        if let Some(&known) = self.known.borrow().get(&id) {
+            return Some(known);
+        }
+        if program.binding(id).kind != KindOfBinding::Function {
+            return None;
+        }
+        let at = self.add(Body {
+            id: Some(id),
+            parameters: parameters(program, id)?.len(),
+            ..Body::default()
+        });
+        self.known.borrow_mut().insert(id, at);
+        Some(at)
+    }
+
+    fn global(&self, id: BindingId) -> usize {
+        if let Some(&known) = self.global.borrow().get(&id) {
+            return known;
+        }
+        let mut globals = self.globals.borrow_mut();
+        globals.push(Rc::new(Global {
+            id,
+            body: Rc::new(Body {
+                id: Some(id),
+                ..Body::default()
+            }),
+            place: RefCell::new(Place::Empty),
+        }));
+        self.global.borrow_mut().insert(id, globals.len() - 1);
+        globals.len() - 1
+    }
+}
+
+impl Body {
+    fn code(&self, program: &Program, pool: &Pool) -> Option<&Code> {
+        self.code
+            .get_or_init(|| lower(program, pool, self))
+            .as_ref()
+    }
 }
 
 // ---- Lowering ----
@@ -123,123 +215,81 @@ struct Scope {
 
 struct Lowering<'p> {
     program: &'p Program,
+    pool: &'p Pool,
     scopes: Vec<Scope>,
     /// Places used in each open frame.
     frames: Vec<usize>,
-    known: HashMap<BindingId, usize>,
-    routines: Vec<Rc<Body>>,
-    global: HashMap<BindingId, usize>,
-    globals: Vec<Rc<Body>>,
     /// Bodies of local functions, which may call themselves.
-    local: HashMap<BindingId, Rc<Body>>,
+    local: HashMap<BindingId, usize>,
     values: HashMap<BindingId, Rc<Code>>,
     open: Vec<BindingId>,
-    /// Equal constants share their characters, so comparing them is quick.
-    texts: HashMap<String, Text>,
-    waiting: Vec<(BindingId, Rc<Body>)>,
 }
 
-pub(crate) fn lower(program: &Program, name: &str) -> Option<Unit> {
-    let id = *program.module(0).locals.get(name)?;
+/// The names of the parameters of a function that takes one group of them.
+fn parameters(program: &Program, id: BindingId) -> Option<Vec<String>> {
+    let b = program.binding(id);
+    let mut groups = b
+        .statement
+        .children()
+        .filter(|n| n.kind() == Kind::Parameters);
+    let group = groups.next()?;
+    if groups.next().is_some() {
+        return None;
+    }
+    group
+        .children()
+        .map(|p| Some(p.first_token()?.text().to_owned()))
+        .collect()
+}
+
+/// Whether a declaration states a type, which the evaluator has to check.
+fn annotated(program: &Program, id: BindingId) -> bool {
+    let b = program.binding(id);
+    b.annotation().is_some()
+        || b.statement
+            .children()
+            .filter(|n| n.kind() == Kind::Parameters)
+            .any(|n| n.descendants().any(|n| n.kind() == Kind::Annotation))
+}
+
+/// Lower a definition of a module, which sees nothing but its module.
+fn lower(program: &Program, pool: &Pool, body: &Body) -> Option<Code> {
+    let id = body.id?;
+    let b = program.binding(id);
+    if !pool.hosted && annotated(program, id) {
+        return None;
+    }
     let mut lowering = Lowering {
         program,
-        scopes: vec![],
-        frames: vec![],
-        known: HashMap::new(),
-        routines: vec![],
-        global: HashMap::new(),
-        globals: vec![],
-        local: HashMap::new(),
-        values: HashMap::new(),
-        open: vec![],
-        texts: HashMap::new(),
-        waiting: vec![],
-    };
-    let entry = lowering.routine(id)?;
-    while let Some((id, body)) = lowering.waiting.pop() {
-        lowering.module_body(id, &body)?;
-    }
-    Some(Unit {
-        entry,
-        routines: lowering.routines,
-        globals: lowering
-            .globals
-            .into_iter()
-            .map(|body| (RefCell::new(Place::Empty), body))
-            .collect(),
-    })
-}
-
-impl Lowering<'_> {
-    fn parameters(&self, id: BindingId) -> Option<Vec<String>> {
-        let b = self.program.binding(id);
-        let mut groups = b
-            .statement
-            .children()
-            .filter(|n| n.kind() == Kind::Parameters);
-        let group = groups.next()?;
-        if groups.next().is_some() || group.descendants().any(|n| n.kind() == Kind::Annotation) {
-            return None;
-        }
-        group
-            .children()
-            .map(|p| Some(p.first_token()?.text().to_owned()))
-            .collect()
-    }
-
-    fn routine(&mut self, id: BindingId) -> Option<usize> {
-        if let Some(&known) = self.known.get(&id) {
-            return Some(known);
-        }
-        let b = self.program.binding(id);
-        if b.kind != KindOfBinding::Function || b.annotation().is_some() {
-            return None;
-        }
-        let body = Rc::new(Body {
-            parameters: self.parameters(id)?.len(),
-            ..Body::default()
-        });
-        let at = self.routines.len();
-        self.known.insert(id, at);
-        self.routines.push(body.clone());
-        self.waiting.push((id, body));
-        Some(at)
-    }
-
-    fn global(&mut self, id: BindingId) -> Option<usize> {
-        if let Some(&known) = self.global.get(&id) {
-            return Some(known);
-        }
-        if self.program.binding(id).annotation().is_some() {
-            return None;
-        }
-        let body = Rc::new(Body::default());
-        let at = self.globals.len();
-        self.global.insert(id, at);
-        self.globals.push(body.clone());
-        self.waiting.push((id, body));
-        Some(at)
-    }
-
-    /// Lower a definition of a module, which sees nothing but its module.
-    fn module_body(&mut self, id: BindingId, body: &Body) -> Option<()> {
-        let b = self.program.binding(id);
-        self.scopes = vec![Scope {
+        pool,
+        scopes: vec![Scope {
             names: HashMap::new(),
             module: Some(b.owner),
             definitions: HashMap::new(),
             frame: 0,
-        }];
-        self.frames.clear();
-        let names = if b.kind == KindOfBinding::Function {
-            self.parameters(id)?
-        } else {
-            vec![]
-        };
-        self.function(names, &b.body()?, body)
+        }],
+        frames: vec![],
+        local: HashMap::new(),
+        values: HashMap::new(),
+        open: vec![],
+    };
+    let names = match b.kind {
+        KindOfBinding::Function => parameters(program, id)?,
+        KindOfBinding::Value => vec![],
+        _ => return None,
+    };
+    let (code, places) = lowering.function(names, &b.body()?)?;
+    body.places.set(places);
+    Some(code)
+}
+
+impl Lowering<'_> {
+    fn at(&self, node: &Node) -> At {
+        let owner = self.scopes[0].module.expect("a module");
+        Rc::new((owner, node.clone()))
     }
 
-    fn function(&mut self, names: Vec<String>, source: &Node, body: &Body) -> Option<()> {
+    fn function(&mut self, names: Vec<String>, source: &Node) -> Option<(Code, usize)> {
         self.frames.push(names.len());
         self.scopes.push(Scope {
             names: names.into_iter().enumerate().map(|(i, n)| (n, i)).collect(),
@@ -249,8 +299,7 @@ impl Lowering<'_> {
         });
         let code = self.code(source)?;
         self.scopes.pop();
-        body.places.set(self.frames.pop()?);
-        body.code.set(code).ok()
+        Some((code, self.frames.pop()?))
     }
 
     fn place(&mut self) -> usize {
@@ -275,7 +324,74 @@ impl Lowering<'_> {
     }
 
     fn code(&mut self, node: &Node) -> Option<Code> {
-        stack::roomy(|| self.expression(node))
+        stack::roomy(|| {
+            let depth = (self.scopes.len(), self.frames.len(), self.open.len());
+            let code = self.expression(node);
+            if code.is_none() {
+                self.scopes.truncate(depth.0);
+                self.frames.truncate(depth.1);
+                self.open.truncate(depth.2);
+                return self.outside(node);
+            }
+            code
+        })
+    }
+
+    /// Leave an expression to the evaluator. The names that it reads from this
+    /// function become its local names.
+    fn outside(&mut self, node: &Node) -> Option<Code> {
+        let inner = self.scopes.iter().rev().find_map(|s| s.module)?;
+        let blocks = || node.descendants().any(|n| n.kind() == Kind::Block);
+        if !self.pool.hosted || self.program.module(inner).parent.is_some() && blocks() {
+            return None;
+        }
+        // Such code may skip a definition, which could then run forever.
+        let certain = !node.descendants().any(|n| match n.kind() {
+            Kind::Choice | Kind::Lambda | Kind::Generator | Kind::Block => true,
+            Kind::Call => n
+                .first_child()
+                .is_some_and(|head| self.native(&head).as_deref() == Some("if")),
+            Kind::Binary => matches!(
+                super::expr::infix(&n).kind(),
+                Kind::Amp | Kind::Pipe | Kind::Implies
+            ),
+            _ => false,
+        });
+        let mut names: Vec<(Rc<str>, Code)> = vec![];
+        let tokens = node.descendants_with_tokens();
+        for token in tokens.filter_map(|n| n.into_token()) {
+            if !matches!(token.kind(), Kind::Name | Kind::Path | Kind::Capture) {
+                continue;
+            }
+            let parent = token.parent()?;
+            if parent.kind() == Kind::NamedArgument {
+                continue;
+            }
+            let text = token.text();
+            let base = text.strip_prefix('$').unwrap_or(text);
+            let base = base.split("::").next()?;
+            if base.is_empty() || names.iter().any(|(known, _)| **known == *base) {
+                continue;
+            }
+            let code = match self.target(&parent, base) {
+                Some(Found::Place(frame, at)) => Code::Read(self.up(frame), at),
+                Some(Found::Definition(id)) => {
+                    let b = self.program.binding(id);
+                    let calls = |n: Node| {
+                        n.kind() == Kind::Call && self.native(&n.first_child().unwrap()).is_none()
+                    };
+                    if b.kind == KindOfBinding::Function
+                        || !certain && b.body()?.descendants().any(calls)
+                    {
+                        return None;
+                    }
+                    self.definition(id)?
+                }
+                _ => continue,
+            };
+            names.push((base.into(), code));
+        }
+        Some(Code::Outside(names, self.at(node)))
     }
 
     fn expression(&mut self, node: &Node) -> Option<Code> {
@@ -285,15 +401,16 @@ impl Lowering<'_> {
                 let token = node.first_token()?;
                 Code::Constant(match token.kind() {
                     Kind::Bool => Value::Bool(token.text() == "true"),
-                    Kind::Number => Value::Integer(token.text().parse().ok()?),
+                    Kind::Number => match token.text().parse() {
+                        Ok(n) => Value::Integer(n),
+                        Err(_) => Value::from_atom(crate::exact::parse_number(token.text()).ok()?),
+                    },
                     Kind::StringLit => {
                         let text = ebo_modules::string(node)?;
-                        let known = self.texts.entry(text);
-                        Value::String(
-                            known
-                                .or_insert_with_key(|text| text.as_str().into())
-                                .clone(),
-                        )
+                        let mut texts = self.pool.texts.borrow_mut();
+                        let known = texts.entry(text);
+                        let shared = known.or_insert_with_key(|text| text.as_str().into());
+                        Value::String(shared.clone())
                     }
                     _ => return None,
                 })
@@ -305,7 +422,7 @@ impl Lowering<'_> {
                 }
                 let mut code = self.code(&node.first_child()?)?;
                 for part in node.last_token()?.text().split("::").skip(1) {
-                    code = Code::Member(Box::new(code), part.into(), Cell::new(0));
+                    code = Code::Member(Box::new(code), part.into(), Cell::new(0), self.at(node));
                 }
                 code
             }
@@ -347,18 +464,22 @@ impl Lowering<'_> {
             Kind::Choice => self.choice(node.children())?,
             Kind::Lambda => {
                 let name = node.first_token()?.text().to_owned();
-                let body = Rc::new(Body {
-                    parameters: 1,
-                    ..Body::default()
-                });
-                self.function(vec![name], &node.first_child()?, &body)?;
-                Code::Closure(0, body)
+                let (code, places) = self.function(vec![name], &node.first_child()?)?;
+                Code::Closure(
+                    0,
+                    self.pool.add(Body {
+                        parameters: 1,
+                        places: Cell::new(places),
+                        code: OnceCell::from(Some(code)),
+                        ..Body::default()
+                    }),
+                )
             }
             Kind::Unary => {
                 let value = Box::new(self.code(&node.first_child()?)?);
                 match node.first_token()?.kind() {
-                    Kind::Bang => Code::Not(value),
-                    Kind::Minus => Code::Negative(value),
+                    Kind::Bang => Code::Not(value, self.at(node)),
+                    Kind::Minus => Code::Negative(value, self.at(node)),
                     _ => return None,
                 }
             }
@@ -372,19 +493,20 @@ impl Lowering<'_> {
     fn binary(&mut self, node: &Node) -> Option<Code> {
         let op = super::expr::infix(node);
         let pair = self.pair(node)?;
+        let at = self.at(node);
         Some(match (op.kind(), op.text()) {
-            (Kind::Amp, _) => Code::Gate(false, pair),
-            (Kind::Pipe, _) => Code::Gate(true, pair),
-            (Kind::Plus, _) => Code::Arithmetic(i64::checked_add, pair),
-            (Kind::Minus, _) => Code::Arithmetic(i64::checked_sub, pair),
-            (Kind::Star, _) => Code::Arithmetic(i64::checked_mul, pair),
-            (Kind::In, _) => Code::Within(pair),
-            (Kind::Compare, "==") => Code::Equal(true, pair),
-            (Kind::Compare, "!=") => Code::Equal(false, pair),
-            (Kind::Compare, "<") => Code::Order(Ordering::is_lt, pair),
-            (Kind::Compare, "<=") => Code::Order(Ordering::is_le, pair),
-            (Kind::Compare, ">") => Code::Order(Ordering::is_gt, pair),
-            (Kind::Compare, ">=") => Code::Order(Ordering::is_ge, pair),
+            (Kind::Amp, _) => Code::Gate(false, pair, at),
+            (Kind::Pipe, _) => Code::Gate(true, pair, at),
+            (Kind::Plus, _) => Code::Arithmetic(i64::checked_add, pair, at),
+            (Kind::Minus, _) => Code::Arithmetic(i64::checked_sub, pair, at),
+            (Kind::Star, _) => Code::Arithmetic(i64::checked_mul, pair, at),
+            (Kind::In, _) => Code::Within(pair, at),
+            (Kind::Compare, "==") => Code::Equal(true, pair, at),
+            (Kind::Compare, "!=") => Code::Equal(false, pair, at),
+            (Kind::Compare, "<") => Code::Order(Ordering::is_lt, pair, at),
+            (Kind::Compare, "<=") => Code::Order(Ordering::is_le, pair, at),
+            (Kind::Compare, ">") => Code::Order(Ordering::is_gt, pair, at),
+            (Kind::Compare, ">=") => Code::Order(Ordering::is_ge, pair, at),
             _ => return None,
         })
     }
@@ -530,8 +652,11 @@ impl Lowering<'_> {
             Found::Definition(id) => (self.definition(id)?, true),
             Found::Module(id) => (
                 match self.program.binding(id).kind {
-                    KindOfBinding::Function => Code::Routine(self.routine(id)?),
-                    KindOfBinding::Value => Code::Global(self.global(id)?),
+                    KindOfBinding::Function => {
+                        Code::Constant(Value::Function(self.program.binding(id).owner, id))
+                    }
+                    KindOfBinding::Value => Code::Global(self.pool.global(id)),
+                    _ if self.pool.hosted => Code::Global(self.pool.global(id)),
                     _ => return None,
                 },
                 false,
@@ -540,7 +665,7 @@ impl Lowering<'_> {
         };
         if members {
             for part in path.split("::").skip(1) {
-                code = Code::Member(Box::new(code), part.into(), Cell::new(0));
+                code = Code::Member(Box::new(code), part.into(), Cell::new(0), self.at(node));
             }
         }
         Some(code)
@@ -589,19 +714,28 @@ impl Lowering<'_> {
         Some(Code::Demand(up, at, code))
     }
 
-    fn local_function(&mut self, id: BindingId) -> Option<Rc<Body>> {
-        if let Some(body) = self.local.get(&id) {
-            return Some(body.clone());
+    fn local_function(&mut self, id: BindingId) -> Option<usize> {
+        if let Some(&body) = self.local.get(&id) {
+            return Some(body);
         }
-        let names = self.parameters(id)?;
-        let body = Rc::new(Body {
+        if annotated(self.program, id) {
+            return None;
+        }
+        let names = parameters(self.program, id)?;
+        let at = self.pool.add(Body {
             parameters: names.len(),
             ..Body::default()
         });
-        self.local.insert(id, body.clone());
+        self.local.insert(id, at);
         let source = self.program.binding(id).body()?;
-        self.inside(id, |l| l.function(names, &source, &body))?;
-        Some(body)
+        let Some((code, places)) = self.inside(id, |l| l.function(names, &source)) else {
+            self.local.remove(&id);
+            return None;
+        };
+        let body = self.pool.body(at);
+        body.places.set(places);
+        body.code.set(Some(code)).ok()?;
+        Some(at)
     }
 
     fn callee(&mut self, head: &Node, arguments: usize) -> Option<Callee> {
@@ -611,9 +745,13 @@ impl Lowering<'_> {
         {
             match found {
                 Found::Module(id) if self.program.binding(id).kind == KindOfBinding::Function => {
-                    let at = self.routine(id)?;
-                    return (self.routines[at].parameters == arguments)
-                        .then_some(Callee::Routine(at));
+                    if !annotated(self.program, id)
+                        && let Some(at) = self.pool.routine(self.program, id)
+                        && self.pool.body(at).parameters == arguments
+                    {
+                        return Some(Callee::Routine(at));
+                    }
+                    return self.pool.hosted.then_some(Callee::Foreign(id));
                 }
                 Found::Definition(id)
                     if self.program.binding(id).kind == KindOfBinding::Function
@@ -621,7 +759,8 @@ impl Lowering<'_> {
                 {
                     let body = self.local_function(id)?;
                     let up = self.home(id)?;
-                    return (body.parameters == arguments).then_some(Callee::Local(up, body));
+                    return (self.pool.body(body).parameters == arguments)
+                        .then_some(Callee::Local(up, body));
                 }
                 _ => {}
             }
@@ -632,7 +771,14 @@ impl Lowering<'_> {
     fn call(&mut self, node: &Node) -> Option<Code> {
         let mut parts = node.children();
         let head = parts.next()?;
-        let args: Vec<_> = parts.collect();
+        let mut args: Vec<_> = parts.collect();
+        if args.iter().any(|n| n.kind() == Kind::NamedArgument)
+            && let Some(Found::Module(id)) = self.target(&head, head.first_token()?.text())
+            && head.kind() == Kind::Reference
+            && let Some(names) = parameters(self.program, id)
+        {
+            args = in_order(&names, args)?;
+        }
         if args
             .iter()
             .any(|n| matches!(n.kind(), Kind::NamedArgument | Kind::Spread))
@@ -641,7 +787,11 @@ impl Lowering<'_> {
         }
         let Some(name) = self.native(&head) else {
             let callee = self.callee(&head, args.len())?;
-            return Some(Code::Call(callee, self.all(args.into_iter())?));
+            let args = self.all(args.into_iter())?;
+            if matches!(callee, Callee::Foreign(_)) && args.iter().any(local) {
+                return None;
+            }
+            return Some(Code::Call(callee, args, self.at(node)));
         };
         let native = match (name.as_str(), args.len()) {
             ("if", 3) => return self.choice(args.into_iter()),
@@ -649,7 +799,11 @@ impl Lowering<'_> {
                 let start = self.code(&args[0])?;
                 let steps = self.code(&args[1])?;
                 let callee = self.callee(&args[2], 2)?;
-                return Some(Code::Iterate(callee, Box::new([start, steps])));
+                return Some(Code::Iterate(
+                    callee,
+                    Box::new([start, steps]),
+                    self.at(node),
+                ));
             }
             ("count", 1) => Native::Count,
             ("concat", _) => Native::Concat,
@@ -659,14 +813,21 @@ impl Lowering<'_> {
             ("min", 2) => Native::Most(Ordering::Less),
             ("arange", 1 | 3) => Native::Arange,
             (name, n) => {
-                let known = PORTABLE.iter().find(|p| **p == name)?;
-                if super::portable::signature(name)?.0 != n {
-                    return None;
+                let known = PORTABLE.iter().find(|p| **p == name);
+                match known {
+                    Some(known) if super::portable::signature(name)?.0 == n => {
+                        Native::Portable(known)
+                    }
+                    _ if self.pool.hosted && eager(name, n) => Native::Other,
+                    _ => return None,
                 }
-                Native::Portable(known)
             }
         };
-        Some(Code::Native(native, self.all(args.into_iter())?))
+        let args = self.all(args.into_iter())?;
+        if args.iter().any(local) {
+            return None;
+        }
+        Some(Code::Native(native, args, self.at(node)))
     }
 }
 
@@ -703,6 +864,40 @@ const PORTABLE: &[&str] = &[
     "words",
 ];
 
+/// Whether a standard function reads its arguments as values, in order.
+fn eager(name: &str, arguments: usize) -> bool {
+    super::portable::signature(name)
+        .or_else(|| super::columns::signature(name))
+        .or_else(|| super::binary::signature(name, arguments))
+        .or_else(|| super::ordered::signature(name, arguments))
+        .is_some_and(|(n, _)| n == arguments)
+}
+
+/// Whether code makes a function that the evaluator cannot take.
+fn local(code: &Code) -> bool {
+    matches!(code, Code::Closure(..))
+}
+
+/// The arguments of a call in the order of the parameters.
+fn in_order(names: &[String], args: Vec<Node>) -> Option<Vec<Node>> {
+    let mut ordered = vec![None; names.len()];
+    for (i, arg) in args.into_iter().enumerate() {
+        let (at, value) = match arg.kind() {
+            Kind::NamedArgument => {
+                let label = arg.first_token()?;
+                let at = names.iter().position(|n| n == label.text())?;
+                (at, arg.first_child()?)
+            }
+            Kind::Spread => return None,
+            _ => (i, arg),
+        };
+        if ordered.get_mut(at)?.replace(value).is_some() {
+            return None;
+        }
+    }
+    ordered.into_iter().collect()
+}
+
 enum Found {
     Place(usize, usize),
     Definition(BindingId),
@@ -716,8 +911,17 @@ fn ebo_name(text: &str) -> bool {
 
 // ---- Running ----
 
-struct Run<'u> {
-    unit: &'u Unit,
+struct Run<'r, 'p> {
+    program: &'r Program,
+    pool: &'r Pool,
+    host: Option<&'r mut Engine<'p>>,
+    /// Values of module definitions, asked from the evaluator once a run.
+    globals: Vec<Option<Value>>,
+    /// Why the evaluator failed inside this run.
+    problem: Option<Problem>,
+    /// Steps that one loop may take.
+    limit: usize,
+    fixed: usize,
     depth: usize,
     stack: usize,
     steps: u32,
@@ -729,45 +933,122 @@ struct Run<'u> {
     spare: Vec<Rc<Frame>>,
 }
 
-enum Step<'c> {
+enum Step {
     Done(Value),
-    Jump(&'c Rc<Body>, Rc<Frame>),
-    Enter(Rc<Closure>, Rc<Frame>),
+    Jump(Rc<Body>, Rc<Frame>),
 }
 
-impl Unit {
-    /// The answer, or `None` to ask the evaluator instead.
-    pub fn call(&self, arguments: Vec<Value>) -> Option<Value> {
-        let body = &self.routines[self.entry];
-        if body.parameters != arguments.len() {
-            return None;
-        }
-        let mut run = Run {
-            unit: self,
-            depth: 0,
-            stack: 0,
+impl<'r, 'p> Run<'r, 'p> {
+    fn new(program: &'r Program, pool: &'r Pool, host: Option<&'r mut Engine<'p>>) -> Self {
+        let (limit, fixed, depth, stack) = match &host {
+            Some(h) => (h.loop_limit, h.unmeasured, h.depth, h.stack),
+            None => (usize::MAX, stack::TRUSTED, 0, 0),
+        };
+        Self {
+            program,
+            pool,
+            host,
+            globals: vec![],
+            problem: None,
+            limit,
+            fixed,
+            depth,
+            stack,
             steps: 0,
             kept: vec![],
             prune: 1024,
             spare: vec![],
-        };
-        let frame = run.frame(body, None);
-        frame
-            .places
-            .borrow_mut()
-            .splice(..arguments.len(), arguments.into_iter().map(Place::Full));
-        let answer = run.body(body, frame);
-        let made = !run.kept.is_empty();
-        for frame in run.kept.iter().filter_map(Weak::upgrade) {
+        }
+    }
+
+    /// The answer, or `None` to ask the evaluator instead.
+    fn start(&mut self, body: &Rc<Body>, arguments: Vec<Value>) -> Option<Value> {
+        if body.parameters != arguments.len() {
+            return None;
+        }
+        body.code(self.program, self.pool)?;
+        let frame = self.given(body, None, arguments);
+        let answer = self.body(body, frame);
+        let made = !self.kept.is_empty();
+        for frame in self.kept.iter().filter_map(Weak::upgrade) {
             let places = std::mem::take(&mut *frame.places.borrow_mut());
             drop(places);
         }
         answer.filter(|v| !made || plain(v))
     }
+
+    /// Let the evaluator work in the scope of a module.
+    fn ask(
+        &mut self,
+        module: ModuleId,
+        work: impl FnOnce(&mut Engine<'p>, &mut Env) -> ebo_modules::Result<Value>,
+    ) -> Option<Value> {
+        let host = self.host.as_mut()?;
+        let before = (host.depth, host.stack);
+        (host.depth, host.stack) = (self.depth, self.stack);
+        let mut env = Env {
+            instance: module,
+            ..Env::default()
+        };
+        let answer = work(host, &mut env);
+        (host.depth, host.stack) = before;
+        match answer {
+            Ok(v) => Some(v),
+            Err(e) => {
+                self.problem = Some(e);
+                None
+            }
+        }
+    }
+
+    /// Whether the evaluator can take these values.
+    fn known(&self, values: &[Value]) -> bool {
+        self.kept.is_empty() || values.iter().all(plain)
+    }
+
+    fn foreign(&mut self, target: Value, values: Vec<Value>, at: &At) -> Option<Value> {
+        if !self.known(&values) {
+            return None;
+        }
+        self.ask(at.0, |host, env| {
+            let args = Args {
+                positional: vec![at.1.clone(); values.len()],
+                named: BTreeMap::new(),
+            };
+            host.invoke(env, &at.1, target, &args, Some(values))
+        })
+    }
+
+    fn standard(&mut self, values: Vec<Value>, at: &At) -> Option<Value> {
+        if !self.known(&values) {
+            return None;
+        }
+        let head = at.1.first_child()?;
+        self.ask(at.0, |host, env| {
+            let name = host.native_name(env, &head).unwrap_or_default();
+            let args = Args {
+                positional: (0..values.len()).map(ebo_syntax::argument_slot).collect(),
+                named: BTreeMap::new(),
+            };
+            env.slots = values;
+            host.native_call(env, &at.1, &name, &args)
+        })
+    }
+
+    fn combine(&mut self, a: Value, b: Value, at: &At) -> Option<Value> {
+        if matches!(a, Value::Compiled(_)) || matches!(b, Value::Compiled(_)) {
+            return None;
+        }
+        self.ask(at.0, |host, env| host.combine(env, &at.1, a, b))
+    }
 }
 
 /// Whether a value holds no function of this module.
 fn plain(v: &Value) -> bool {
+    // Large values remember that they hold none.
+    if v.reach(&mut vec![]).is_some() {
+        return true;
+    }
     stack::roomy(|| match v {
         Value::Compiled(_) => false,
         Value::List(xs) | Value::Tuple(xs) => xs.iter().all(plain),
@@ -806,25 +1087,37 @@ fn data(v: &Value) -> bool {
     )
 }
 
-impl<'u> Run<'u> {
+impl Run<'_, '_> {
     fn body(&mut self, body: &Rc<Body>, mut frame: Rc<Frame>) -> Option<Value> {
         self.steps += 1;
         if self.steps.is_multiple_of(1024) && crate::memory::exceeded().is_some() {
             return None;
         }
-        let room = stack::Room::check(self.depth, &mut self.stack, stack::TRUSTED)?;
+        if self.depth >= self.limit {
+            return None;
+        }
+        let room = stack::Room::check(self.depth, &mut self.stack, self.fixed)?;
         self.depth += 1;
         let answer = room.run(|| {
             let mut body = body.clone();
+            let mut jumps = 0;
             loop {
-                let (next, inner) = match self.step(body.code.get()?, &frame)? {
+                let step = self.step(body.code(self.program, self.pool)?, &frame);
+                let (next, inner) = match step? {
                     Step::Done(v) => {
                         self.reuse(frame);
                         return Some(v);
                     }
-                    Step::Jump(next, inner) => (next.clone(), inner),
-                    Step::Enter(closure, inner) => (closure.body.clone(), inner),
+                    Step::Jump(next, inner) => (next, inner),
                 };
+                if jumps == self.limit {
+                    return None;
+                }
+                jumps += 1;
+                self.steps += 1;
+                if self.steps.is_multiple_of(1024) && crate::memory::exceeded().is_some() {
+                    return None;
+                }
                 body = next;
                 self.reuse(std::mem::replace(&mut frame, inner));
             }
@@ -835,10 +1128,7 @@ impl<'u> Run<'u> {
     }
 
     /// Run code that ends a function. A call there replaces the frame.
-    fn step<'c>(&mut self, mut code: &'c Code, frame: &Rc<Frame>) -> Option<Step<'c>>
-    where
-        'u: 'c,
-    {
+    fn step(&mut self, mut code: &Code, frame: &Rc<Frame>) -> Option<Step> {
         loop {
             match code {
                 Code::If(parts) => {
@@ -849,47 +1139,84 @@ impl<'u> Run<'u> {
                     clear(frame, places);
                     code = inner;
                 }
-                Code::Call(callee, args) => return self.enter(callee, frame, args),
+                Code::Call(callee, args, at) => return self.enter(callee, frame, args, at),
                 _ => return self.value(code, frame).map(Step::Done),
             }
         }
     }
 
-    fn enter<'c>(&mut self, callee: &'c Callee, at: &Rc<Frame>, args: &[Code]) -> Option<Step<'c>>
-    where
-        'u: 'c,
-    {
+    fn enter(&mut self, callee: &Callee, from: &Rc<Frame>, args: &[Code], at: &At) -> Option<Step> {
         Some(match callee {
             Callee::Routine(i) => {
-                let unit: &'u Unit = self.unit;
-                let body = &unit.routines[*i];
-                Step::Jump(body, self.fill(body, None, args, at)?)
+                let body = self.pool.body(*i);
+                if body.code(self.program, self.pool).is_none() {
+                    let values = self.values(args, from)?;
+                    return self
+                        .foreign(self.function(body.id?), values, at)
+                        .map(Step::Done);
+                }
+                let frame = self.fill(&body, None, args, from)?;
+                Step::Jump(body, frame)
             }
-            Callee::Local(up, body) => {
-                let outer = outward(at, *up)?;
-                Step::Jump(body, self.fill(body, Some(outer), args, at)?)
+            Callee::Local(up, i) => {
+                let body = self.pool.body(*i);
+                let frame = self.fill(&body, Some(outward(from, *up)?), args, from)?;
+                Step::Jump(body, frame)
             }
-            Callee::Value(code) => {
-                let f = self.function(code, at, args.len())?;
-                let inner = self.fill(&f.body, f.frame.as_ref(), args, at)?;
-                Step::Enter(f, inner)
+            Callee::Foreign(id) => {
+                let values = self.values(args, from)?;
+                Step::Done(self.foreign(self.function(*id), values, at)?)
             }
+            Callee::Value(code) => match self.value(code, from)? {
+                Value::Compiled(f) => {
+                    if f.body.parameters != args.len() {
+                        return None;
+                    }
+                    let frame = self.fill(&f.body, f.frame.as_ref(), args, from)?;
+                    Step::Jump(f.body.clone(), frame)
+                }
+                other => {
+                    let values = self.values(args, from)?;
+                    self.apply(other, values, at)?
+                }
+            },
         })
     }
 
-    fn call(&mut self, callee: &Callee, at: &Rc<Frame>, args: &[Code]) -> Option<Value> {
-        match self.enter(callee, at, args)? {
+    fn function(&self, id: BindingId) -> Value {
+        Value::Function(self.program.binding(id).owner, id)
+    }
+
+    /// Call a function value of the evaluator.
+    fn apply(&mut self, target: Value, values: Vec<Value>, at: &At) -> Option<Step> {
+        if let Value::Function(instance, id) = &target
+            && *instance == self.program.binding(*id).owner
+            && self.program.module(*instance).parent.is_none()
+            && !annotated(self.program, *id)
+            && let Some(i) = self.pool.routine(self.program, *id)
+            && let body = self.pool.body(i)
+            && body.parameters == values.len()
+            && body.code(self.program, self.pool).is_some()
+        {
+            let frame = self.given(&body, None, values);
+            return Some(Step::Jump(body, frame));
+        }
+        self.foreign(target, values, at).map(Step::Done)
+    }
+
+    fn finish(&mut self, step: Step) -> Option<Value> {
+        match step {
             Step::Done(v) => Some(v),
-            Step::Jump(body, frame) => self.body(body, frame),
-            Step::Enter(f, frame) => self.body(&f.body, frame),
+            Step::Jump(body, frame) => self.body(&body, frame),
         }
     }
 
-    fn function(&mut self, code: &Code, at: &Rc<Frame>, arguments: usize) -> Option<Rc<Closure>> {
-        match self.value(code, at)? {
-            Value::Compiled(f) if f.body.parameters == arguments => Some(f),
-            _ => None,
-        }
+    /// The frame of a call whose arguments are known.
+    fn given(&mut self, body: &Body, outer: Option<&Rc<Frame>>, values: Vec<Value>) -> Rc<Frame> {
+        let frame = self.frame(body, outer);
+        let places = values.into_iter().map(Place::Full);
+        frame.places.borrow_mut().splice(..body.parameters, places);
+        frame
     }
 
     /// A frame with nothing in it.
@@ -974,9 +1301,22 @@ impl<'u> Run<'u> {
                 home.places.borrow_mut()[*at] = Place::Full(v.clone());
                 v
             }
+            Code::Global(i) if self.host.is_some() => {
+                if let Some(Some(known)) = self.globals.get(*i) {
+                    return Some(known.clone());
+                }
+                let id = self.pool.globals.borrow()[*i].id;
+                let owner = self.program.binding(id).owner;
+                let v = self.ask(owner, |host, _| host.force(owner, id))?;
+                if self.globals.len() <= *i {
+                    self.globals.resize(*i + 1, None);
+                }
+                self.globals[*i] = Some(v.clone());
+                v
+            }
             Code::Global(i) => {
-                let unit = self.unit;
-                let (place, body) = &unit.globals[*i];
+                let global = self.pool.globals.borrow()[*i].clone();
+                let (place, body) = (&global.place, &global.body);
                 match &*place.borrow() {
                     Place::Full(v) => return Some(v.clone()),
                     Place::Running => return None,
@@ -997,40 +1337,78 @@ impl<'u> Run<'u> {
                 let home = outward(frame, *up)?;
                 self.keep(home);
                 Value::Compiled(Rc::new(Closure {
-                    body: body.clone(),
+                    body: self.pool.body(*body),
                     frame: Some(home.clone()),
                 }))
             }
-            Code::Routine(i) => {
-                if self.kept.is_empty() {
-                    // Mark that a function value exists.
-                    self.kept.push(Weak::new());
-                }
-                Value::Compiled(Rc::new(Closure {
-                    body: self.unit.routines[*i].clone(),
-                    frame: None,
-                }))
+            Code::Call(callee, args, at) => {
+                let step = self.enter(callee, frame, args, at)?;
+                self.finish(step)?
             }
-            Code::Call(callee, args) => self.call(callee, frame, args)?,
-            Code::Iterate(callee, parts) => {
+            Code::Outside(names, at) => {
+                let mut locals = super::values::Locals::default();
+                for (name, code) in names {
+                    let v = self.value(code, frame)?;
+                    if !self.known(std::slice::from_ref(&v)) {
+                        return None;
+                    }
+                    locals.insert(name.clone(), v);
+                }
+                self.ask(at.0, |host, env| {
+                    env.locals = locals;
+                    host.eval(env, &at.1)
+                })?
+            }
+            Code::Iterate(callee, parts, at) => {
                 let mut state = self.value(&parts[0], frame)?;
                 let Value::Integer(steps) = self.value(&parts[1], frame)? else {
                     return None;
                 };
-                if steps < 0 {
+                if usize::try_from(steps).ok()? > self.limit {
                     return None;
                 }
                 let held;
                 let (body, outer) = match callee {
-                    Callee::Routine(i) => (&self.unit.routines[*i], None),
-                    Callee::Local(up, body) => (body, Some(outward(frame, *up)?)),
-                    Callee::Value(code) => {
-                        held = self.function(code, frame, 2)?;
-                        (&held.body, held.frame.as_ref())
+                    Callee::Routine(i) => {
+                        held = self.pool.body(*i);
+                        (&held, None)
                     }
+                    Callee::Local(up, i) => {
+                        held = self.pool.body(*i);
+                        (&held, Some(outward(frame, *up)?.clone()))
+                    }
+                    Callee::Foreign(id) => {
+                        let f = self.function(*id);
+                        for i in 0..steps {
+                            state = self.foreign(f.clone(), vec![state, Value::Integer(i)], at)?;
+                        }
+                        return Some(state);
+                    }
+                    Callee::Value(code) => match self.value(code, frame)? {
+                        Value::Compiled(f) if f.body.parameters == 2 => {
+                            held = f.body.clone();
+                            (&held, f.frame.clone())
+                        }
+                        Value::Compiled(_) => return None,
+                        f => {
+                            for i in 0..steps {
+                                let step =
+                                    self.apply(f.clone(), vec![state, Value::Integer(i)], at)?;
+                                state = self.finish(step)?;
+                            }
+                            return Some(state);
+                        }
+                    },
                 };
+                if body.code(self.program, self.pool).is_none() {
+                    let f = self.function(body.id?);
+                    for i in 0..steps {
+                        state = self.foreign(f.clone(), vec![state, Value::Integer(i)], at)?;
+                    }
+                    return Some(state);
+                }
                 for i in 0..steps {
-                    let inner = self.frame(body, outer);
+                    let inner = self.frame(body, outer.as_ref());
                     {
                         let mut places = inner.places.borrow_mut();
                         places[0] = Place::Full(state);
@@ -1040,13 +1418,20 @@ impl<'u> Run<'u> {
                 }
                 state
             }
-            Code::Native(Native::Count, args) => self.peek(&args[0], frame, |v| match v {
-                Value::List(xs) => Some(Value::Integer(xs.len() as i64)),
-                _ => None,
-            })??,
-            Code::Native(native, args) => {
-                let args = self.values(args, frame)?;
-                native.apply(args)?
+            Code::Native(native, args, at) => {
+                if matches!(native, Native::Count)
+                    && let Some(n) = self.peek(&args[0], frame, |v| match v {
+                        Value::List(xs) => Some(xs.len()),
+                        _ => None,
+                    })?
+                {
+                    return Some(Value::Integer(n as i64));
+                }
+                let mut args = self.values(args, frame)?;
+                match native.apply(&mut args) {
+                    Some(v) => v,
+                    None => self.standard(args, at)?,
+                }
             }
             Code::If(parts) => {
                 let yes = truth(self.value(&parts[0], frame)?)?;
@@ -1061,27 +1446,57 @@ impl<'u> Run<'u> {
             Code::Record(names, codes) => {
                 Value::Record(Fields::shaped(names.clone(), self.values(codes, frame)?))
             }
-            Code::Member(..) => self.peek(code, frame, Value::clone)?,
-            Code::Index(parts) => {
-                let i = usize::try_from(self.integer(&parts[1], frame)?).ok()?;
-                self.peek(&parts[0], frame, |base| match base {
-                    Value::List(xs) | Value::Tuple(xs) => xs.get(i).cloned(),
+            Code::Member(base, name, hint, at) => {
+                let known = self.peek(base, frame, |v| match v {
+                    Value::Record(fields) => fields.near(name, hint).cloned(),
                     _ => None,
-                })??
+                })?;
+                if let Some(v) = known {
+                    return Some(v);
+                }
+                let base = self.value(base, frame)?;
+                if matches!(base, Value::Record(_) | Value::Compiled(_)) {
+                    return None;
+                }
+                self.ask(at.0, |host, env| host.member(env, &at.1, base, name))?
             }
-            Code::Not(code) => Value::Bool(!truth(self.value(code, frame)?)?),
-            Code::Negative(code) => match self.value(code, frame)? {
-                Value::Integer(n) => Value::Integer(n.checked_neg()?),
-                _ => return None,
-            },
-            Code::Gate(decided, parts) => {
-                if truth(self.value(&parts[0], frame)?)? == *decided {
-                    Value::Bool(*decided)
-                } else {
-                    Value::Bool(truth(self.value(&parts[1], frame)?)?)
+            Code::Index(parts) => {
+                let key = self.value(&parts[1], frame)?;
+                if let Value::Integer(i) = key
+                    && let Ok(i) = usize::try_from(i)
+                    && let Some(v) = self.peek(&parts[0], frame, |base| match base {
+                        Value::List(xs) | Value::Tuple(xs) => xs.get(i).cloned(),
+                        _ => None,
+                    })?
+                {
+                    return Some(v);
+                }
+                match self.value(&parts[0], frame)? {
+                    Value::Snapshot(_)
+                    | Value::Module(_)
+                    | Value::Graph(_)
+                    | Value::Question(_)
+                    | Value::Cells(_)
+                    | Value::Compiled(_) => return None,
+                    base => super::binary::index(&base, &key).ok()?,
                 }
             }
-            Code::Equal(expected, parts) => {
+            Code::Not(code, at) => match self.value(code, frame)? {
+                Value::Bool(b) => Value::Bool(!b),
+                v => self.unary(Op::Not, v, at)?,
+            },
+            Code::Negative(code, at) => match self.value(code, frame)? {
+                Value::Integer(n) if n != i64::MIN => Value::Integer(-n),
+                v => self.unary(Op::Neg, v, at)?,
+            },
+            Code::Gate(decided, parts, at) => match self.value(&parts[0], frame)? {
+                Value::Bool(b) if b == *decided => Value::Bool(b),
+                a => match (a, self.value(&parts[1], frame)?) {
+                    (Value::Bool(_), Value::Bool(b)) => Value::Bool(b),
+                    (a, b) => self.combine(a, b, at)?,
+                },
+            },
+            Code::Equal(expected, parts, at) => {
                 let test = |a: &Value, b: &Value| {
                     let equal = match (a, b) {
                         (Value::String(a), Value::String(b)) => a == b,
@@ -1091,24 +1506,36 @@ impl<'u> Run<'u> {
                     };
                     Some(Value::Bool(equal == *expected))
                 };
-                if let Code::Constant(b) = &parts[1] {
-                    self.peek(&parts[0], frame, |a| test(a, b))??
-                } else {
-                    let a = self.value(&parts[0], frame)?;
-                    self.peek(&parts[1], frame, |b| test(&a, b))??
+                if let Code::Constant(b) = &parts[1]
+                    && let Some(v) = self.peek(&parts[0], frame, |a| test(a, b))?
+                {
+                    return Some(v);
+                }
+                let a = self.value(&parts[0], frame)?;
+                if let Some(v) = self.peek(&parts[1], frame, |b| test(&a, b))? {
+                    return Some(v);
+                }
+                let b = self.value(&parts[1], frame)?;
+                self.combine(a, b, at)?
+            }
+            Code::Order(test, parts, at) => {
+                match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
+                    (Value::Integer(a), Value::Integer(b)) => Value::Bool(test(a.cmp(&b))),
+                    (a, b) => self.combine(a, b, at)?,
                 }
             }
-            Code::Order(test, parts) => {
-                let a = self.integer(&parts[0], frame)?;
-                Value::Bool(test(a.cmp(&self.integer(&parts[1], frame)?)))
+            Code::Arithmetic(op, parts, at) => {
+                match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
+                    (Value::Integer(a), Value::Integer(b)) => match op(a, b) {
+                        Some(n) => Value::Integer(n),
+                        None => self.combine(Value::Integer(a), Value::Integer(b), at)?,
+                    },
+                    (a, b) => self.combine(a, b, at)?,
+                }
             }
-            Code::Arithmetic(op, parts) => {
-                let a = self.integer(&parts[0], frame)?;
-                Value::Integer(op(a, self.integer(&parts[1], frame)?)?)
-            }
-            Code::Within(parts) => {
+            Code::Within(parts, at) => {
                 let item = self.value(&parts[0], frame)?;
-                self.peek(&parts[1], frame, |list| {
+                let found = self.peek(&parts[1], frame, |list| {
                     let Value::List(xs) = list else {
                         return None;
                     };
@@ -1122,7 +1549,14 @@ impl<'u> Run<'u> {
                         }
                     }
                     Some(Value::Bool(found))
-                })??
+                })?;
+                match found {
+                    Some(v) => v,
+                    None => {
+                        let list = self.value(&parts[1], frame)?;
+                        self.combine(item, list, at)?
+                    }
+                }
             }
             Code::Collect(clauses, element) => {
                 let mut out = vec![];
@@ -1133,11 +1567,11 @@ impl<'u> Run<'u> {
         })
     }
 
-    fn integer(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<i64> {
-        self.peek(code, frame, |v| match v {
-            Value::Integer(n) => Some(*n),
-            _ => None,
-        })?
+    fn unary(&mut self, op: Op, v: Value, at: &At) -> Option<Value> {
+        if matches!(v, Value::Compiled(_)) {
+            return None;
+        }
+        self.ask(at.0, |host, env| host.math_op(env, &at.1, op, &[v]))
     }
 
     /// Look at a value where it is, instead of copying it first.
@@ -1152,7 +1586,7 @@ impl<'u> Run<'u> {
             root = base;
         }
         match root {
-            Code::Constant(v) => dig(code, v).map(look),
+            Code::Constant(v) if !matches!(code, Code::Member(..)) => Some(look(v)),
             Code::Read(up, at) | Code::Demand(up, at, _) => {
                 let home = outward(frame, *up)?;
                 if let Code::Demand(..) = root
@@ -1161,17 +1595,22 @@ impl<'u> Run<'u> {
                     self.value(root, frame)?;
                 }
                 match &home.places.borrow()[*at] {
-                    Place::Full(v) => dig(code, v).map(look),
-                    _ => None,
+                    Place::Full(v) => {
+                        if let Some(v) = dig(code, v) {
+                            return Some(look(v));
+                        }
+                    }
+                    _ => return None,
                 }
+                Some(look(&self.value(code, frame)?))
             }
-            _ => dig(code, &self.value(root, frame)?).map(look),
+            _ => Some(look(&self.value(code, frame)?)),
         }
     }
 
     /// Definitions can read one another to any depth.
     fn nested(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
-        let room = stack::Room::check(self.depth, &mut self.stack, stack::TRUSTED)?;
+        let room = stack::Room::check(self.depth, &mut self.stack, self.fixed)?;
         self.depth += 1;
         let answer = room.run(|| self.value(code, frame));
         self.depth -= 1;
@@ -1198,8 +1637,12 @@ impl<'u> Run<'u> {
                 }
             }
             Clause::Each(at, source) => {
-                let Value::List(items) = self.value(source, frame)? else {
-                    return None;
+                let items = match self.value(source, frame)? {
+                    Value::List(items) => items,
+                    other if data(&other) || self.host.is_some() => {
+                        super::expr::elements(other).ok()?
+                    }
+                    _ => return None,
                 };
                 *budget = budget.checked_sub(items.len())?;
                 for item in &items {
@@ -1214,7 +1657,7 @@ impl<'u> Run<'u> {
 
 /// The field that a chain of members names, inside the value at its root.
 fn dig<'v>(code: &Code, v: &'v Value) -> Option<&'v Value> {
-    let Code::Member(base, name, hint) = code else {
+    let Code::Member(base, name, hint, _) = code else {
         return Some(v);
     };
     match dig(base, v)? {
@@ -1233,21 +1676,29 @@ fn clear(frame: &Frame, places: &[usize]) {
 }
 
 impl Native {
-    fn apply(self, mut args: Vec<Value>) -> Option<Value> {
-        Some(match (self, args.as_mut_slice()) {
-            (Self::Concat, [Value::List(first), rest @ ..]) => {
-                let mut lists = Vec::with_capacity(rest.len());
-                let mut total = first.len();
-                for part in rest.iter() {
+    fn apply(&self, args: &mut [Value]) -> Option<Value> {
+        Some(match (self, args) {
+            (Self::Concat, all @ [Value::List(_), ..]) => {
+                let mut total = 0;
+                for part in all.iter() {
                     let Value::List(xs) = part else {
                         return None;
                     };
                     total += xs.len();
-                    lists.push(xs);
                 }
                 if total > super::LIST_LIMIT {
                     return None;
                 }
+                let (Value::List(first), rest) = all.split_first_mut()? else {
+                    return None;
+                };
+                let lists: Vec<_> = rest
+                    .iter()
+                    .filter_map(|v| match v {
+                        Value::List(xs) => Some(xs),
+                        _ => None,
+                    })
+                    .collect();
                 Value::List(std::mem::take(first).followed_by(&lists))
             }
             (Self::Concat, parts @ [Value::String(_), ..]) => {
@@ -1262,7 +1713,7 @@ impl Native {
             }
             (Self::Take, [Value::List(xs), Value::Integer(n)]) => {
                 let n = usize::try_from(*n).ok()?.min(xs.len());
-                super::ordered::window(&Value::List(std::mem::take(xs)), 0, n)
+                super::ordered::window(&Value::List(xs.clone()), 0, n)
                     .ok()
                     .map(|items| Value::List(items.into()))?
             }
@@ -1277,7 +1728,7 @@ impl Native {
                 Value::Integer(sum)
             }
             (Self::Most(wanted), [Value::Integer(a), Value::Integer(b)]) => {
-                Value::Integer(if (*a).cmp(b) == wanted { *a } else { *b })
+                Value::Integer(if (*a).cmp(b) == *wanted { *a } else { *b })
             }
             (Self::Arange, args) => super::transformer::arange(args).ok()?,
             (Self::Portable(name), args) => super::portable::apply(name, args).ok()?,
@@ -1286,42 +1737,119 @@ impl Native {
     }
 }
 
+/// What a call from the evaluator came to.
+pub(super) enum Quick {
+    Answer(Value),
+    /// Another run wants to know only that this call failed.
+    Fails(Problem),
+    /// The evaluator has to repeat the call.
+    Again,
+    Unknown,
+}
+
+impl Engine<'_> {
+    /// Answer a call to a module function. Its arguments already satisfy the
+    /// parameter types.
+    pub(super) fn quick(&mut self, frame: &Env, id: BindingId, params: &Node) -> Quick {
+        let program = self.program;
+        if self.slow
+            || self.vm.as_ref().is_some_and(|vm| vm.watched())
+            || self.demand != Demand::Value
+            || self.differentiating
+            || self.symbolic
+            || self.tape.is_some()
+            || self.suspended != 0
+            || self.in_batch
+            || !self.inputs.is_empty()
+            || !self.feature_reads.is_empty()
+            || self.observations.is_some()
+            || self.fold_trace.is_some()
+            || self.kv.is_some()
+        {
+            return Quick::Unknown;
+        }
+        let b = program.binding(id);
+        if frame.instance != b.owner || program.module(b.owner).parent.is_some() {
+            return Quick::Unknown;
+        }
+        let pool = self
+            .pool
+            .get_or_insert_with(|| Rc::new(Pool::hosted()))
+            .clone();
+        let Some(at) = pool.routine(program, id) else {
+            return Quick::Unknown;
+        };
+        let body = pool.body(at);
+        if body.calls.get() < WARM {
+            body.calls.set(body.calls.get() + 1);
+            return Quick::Unknown;
+        }
+        if body.failures.get() >= TRIES || body.code(program, &pool).is_none() {
+            return Quick::Unknown;
+        }
+        let arguments: Option<Vec<_>> = params
+            .children()
+            .map(|p| frame.locals.get(p.first_token()?.text()).cloned())
+            .collect();
+        let Some(arguments) = arguments else {
+            return Quick::Unknown;
+        };
+        if arguments.iter().any(|v| matches!(v, Value::Residual(_))) {
+            return Quick::Unknown;
+        }
+        let (check, mapping) = (self.next_check, self.mapping_remaining);
+        self.quick_depth += 1;
+        let mut run = Run::new(program, &pool, Some(self));
+        let answer = run.start(&body, arguments);
+        let problem = run.problem.take();
+        drop(run);
+        self.quick_depth -= 1;
+        if let Some(v) = answer {
+            return Quick::Answer(v);
+        }
+        body.failures.set(body.failures.get() + 1);
+        if self.quick_depth > 0
+            && let Some(problem) = problem
+        {
+            return Quick::Fails(problem);
+        }
+        self.evidence.checks.undo(check);
+        self.mapping_remaining = mapping;
+        Quick::Again
+    }
+}
+
 /// A program that ships with Ebo, with its functions lowered on first use.
 pub(crate) struct Shipped {
     program: Program,
-    units: RefCell<HashMap<&'static str, Option<Rc<Unit>>>>,
+    pool: Pool,
 }
 
 impl Shipped {
     pub fn new(program: Program) -> Self {
         Self {
             program,
-            units: RefCell::default(),
+            pool: Pool::default(),
         }
     }
 
     pub fn call(&self, name: &'static str, values: Vec<Value>) -> ebo_modules::Result<Value> {
-        let known = self.units.borrow().get(name).cloned();
-        let unit = known.unwrap_or_else(|| {
-            let unit = lower(&self.program, name).map(Rc::new);
-            self.units.borrow_mut().insert(name, unit.clone());
-            unit
-        });
-        if let Some(answer) = unit.and_then(|u| u.call(values.clone())) {
-            return Ok(answer);
+        match self.quick(name, values.clone()) {
+            Some(answer) => Ok(answer),
+            None => super::trusted_call(&self.program, name, values),
         }
-        super::trusted_call(&self.program, name, values)
+    }
+
+    pub fn quick(&self, name: &str, values: Vec<Value>) -> Option<Value> {
+        let id = *self.program.module(0).locals.get(name)?;
+        let body = self.pool.body(self.pool.routine(&self.program, id)?);
+        Run::new(&self.program, &self.pool, None).start(&body, values)
     }
 
     /// The evaluator's answer, to compare with.
     #[cfg(test)]
     pub fn reference(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
         super::trusted_call(&self.program, name, values)
-    }
-
-    #[cfg(test)]
-    pub fn quick(&self, name: &str, values: Vec<Value>) -> Option<Value> {
-        lower(&self.program, name)?.call(values)
     }
 }
 

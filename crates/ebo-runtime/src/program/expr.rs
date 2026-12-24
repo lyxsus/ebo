@@ -450,24 +450,7 @@ impl Engine<'_> {
             .unwrap()
             .text()
             .to_owned();
-        let items = match value {
-            Value::List(xs) => xs,
-            Value::Rows(_) => match super::collections::run("rowRecords", &[value])
-                .map_err(|e| self.error(env, clause, "P001", e))?
-            {
-                Value::List(xs) => xs,
-                _ => unreachable!(),
-            },
-            Value::Map(m) => m
-                .values()
-                .map(|(k, v)| {
-                    Value::Record([("key".into(), k.clone()), ("value".into(), v.clone())].into())
-                })
-                .collect(),
-            _ => super::ordered::window(&value, 0, usize::MAX)
-                .map_err(|e| self.error(env, clause, "P001", e))?
-                .into(),
-        };
+        let items = elements(value).map_err(|e| self.error(env, clause, "P001", e))?;
         *budget = budget
             .checked_sub(items.len())
             .ok_or_else(|| self.error(env, clause, "P001", "generator budget exceeded"))?;
@@ -478,4 +461,22 @@ impl Engine<'_> {
         }
         Ok(())
     }
+}
+
+/// What a loop over a value visits.
+pub(super) fn elements(value: Value) -> std::result::Result<super::values::Items, String> {
+    Ok(match value {
+        Value::List(xs) => xs,
+        Value::Rows(_) => match super::collections::run("rowRecords", &[value])? {
+            Value::List(xs) => xs,
+            _ => unreachable!(),
+        },
+        Value::Map(m) => m
+            .values()
+            .map(|(k, v)| {
+                Value::Record([("key".into(), k.clone()), ("value".into(), v.clone())].into())
+            })
+            .collect(),
+        _ => super::ordered::window(&value, 0, usize::MAX)?.into(),
+    })
 }

@@ -492,6 +492,7 @@ impl Value {
             | Self::Exact(_)
             | Self::Residual(_)
             | Self::Bool(_)
+            | Self::Null
             | Self::Native(_)
             | Self::Graph(_)
             | Self::Snapshot(_)

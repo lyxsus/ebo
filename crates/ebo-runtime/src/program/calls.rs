@@ -1,4 +1,4 @@
-use super::{Engine, Env, Value};
+use super::{Engine, Env, Value, fast::Quick};
 use crate::types::Type;
 use ebo_modules::{BindingId, ModuleId, Result};
 use ebo_syntax::{Kind, Node};
@@ -235,7 +235,13 @@ impl Engine<'_> {
         self.invoke(env, node, target, &args, None)
     }
 
-    fn native_call(&mut self, env: &Env, node: &Node, name: &str, args: &Args) -> Result<Value> {
+    pub(super) fn native_call(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        name: &str,
+        args: &Args,
+    ) -> Result<Value> {
         self.check_builtin(env, node, name, args)?;
         // Native operators own their inputs. Tracing why(solve(...))
         // must not turn closed domain endpoints into symbolic terms.
@@ -435,6 +441,37 @@ impl Engine<'_> {
             }
             return self.preserve_contracts(&frame, &b.body().unwrap(), value.label(b.name.text()));
         }
+        if group == 0 && implicit.is_none() {
+            match self.quick(&frame, id, &params) {
+                Quick::Unknown => {}
+                Quick::Fails(problem) => return Err(problem),
+                Quick::Again => {
+                    let slow = std::mem::replace(&mut self.slow, true);
+                    let answer = self.run_body(env, node, frame, id, group);
+                    self.slow = slow;
+                    return answer;
+                }
+                Quick::Answer(mut value) => {
+                    if let Some(a) = b.annotation() {
+                        self.enforce(&frame, &a, &mut value, b.name.text())?
+                    }
+                    return Ok(value.label(b.name.text()));
+                }
+            }
+        }
+        self.run_body(env, node, frame, id, group)
+    }
+
+    /// Evaluate the body of a function whose parameters are bound in `frame`.
+    fn run_body(
+        &mut self,
+        env: &Env,
+        node: &Node,
+        mut frame: Env,
+        id: BindingId,
+        group: usize,
+    ) -> Result<Value> {
+        let b = self.program.binding(id);
         // Only jump between module functions with no captured parameter groups.
         // Differentiation and symbolic values keep their original call path.
         let mut b = b;
@@ -470,6 +507,22 @@ impl Engine<'_> {
                         remaining -= 1;
                         b = self.program.binding(callee);
                         frame = next;
+                        // A long loop moves to the compact form midway.
+                        let params = b
+                            .statement
+                            .children()
+                            .find(|n| n.kind() == Kind::Parameters)
+                            .unwrap();
+                        match self.quick(&frame, callee, &params) {
+                            Quick::Unknown | Quick::Again => {}
+                            Quick::Fails(problem) => return Err(problem),
+                            Quick::Answer(mut value) => {
+                                if let Some(a) = b.annotation() {
+                                    self.enforce(&frame, &a, &mut value, b.name.text())?
+                                }
+                                return Ok(value.label(b.name.text()));
+                            }
+                        }
                     }
                     Tail::Done(mut result) => {
                         if let Some(a) = b.annotation() {
