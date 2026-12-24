@@ -1152,6 +1152,12 @@ impl<'p> Lowering<'p> {
             break;
         }
         let owner = self.scopes.first()?.module?;
+        if node.kind() == Kind::Reference
+            && node.first_token()?.text() == path
+            && let Some((id, names)) = self.program.field(owner, node)
+        {
+            return Some(Found::Field(id, names));
+        }
         match self.program.resolve_name(owner, path, node).ok()? {
             // Each instance of a block has definitions of its own.
             Target::Declaration(id) if self.inner(self.program.binding(id).owner) => {
@@ -1179,6 +1185,18 @@ impl<'p> Lowering<'p> {
         let token = node.first_token()?;
         let path = token.text();
         let (mut code, members) = match self.target(node, path)? {
+            Found::Field(id, names) => {
+                let b = self.program.binding(id);
+                if self.inner(b.owner) || !self.pool.hosted && b.kind != KindOfBinding::Value {
+                    return None;
+                }
+                let mut code = Code::Global(self.pool.global(id));
+                self.shaped = true;
+                for part in names.split("::").filter(|part| !part.is_empty()) {
+                    code = Code::Member(Box::new(code), part.into(), Rc::default(), self.at(node));
+                }
+                return Some(code);
+            }
             Found::Place(frame, at) => (Code::Read(self.up(frame), at), true),
             Found::Constant(v) => (Code::Constant(v), true),
             Found::Definition(id) => (self.definition(id)?, true),
@@ -1364,8 +1382,11 @@ impl<'p> Lowering<'p> {
                     _ => None,
                 },
             };
-            let Some(Found::Module(id) | Found::Definition(id)) = found else {
-                return false;
+            let id = match found {
+                Some(Found::Module(id) | Found::Definition(id)) => id,
+                // The type of the record does not say how it reads arguments.
+                Some(Found::Field(..)) => return true,
+                _ => return false,
             };
             let b = self.program.binding(id);
             if b.kind == KindOfBinding::Function {
@@ -1681,6 +1702,8 @@ enum Found {
     Place(usize, usize),
     Definition(BindingId),
     Module(BindingId),
+    /// Fields of a definition whose other fields can fail.
+    Field(BindingId, String),
     Native(String),
 }
 

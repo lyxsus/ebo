@@ -1,6 +1,7 @@
 //! Offline linking of Ebo sources. The host supplies text for static imports.
 //! A link has neither a graph reader nor an evaluator.
 mod code;
+mod fields;
 mod docs;
 mod exports;
 pub mod library;

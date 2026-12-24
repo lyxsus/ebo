@@ -2,8 +2,8 @@
 //! means. Nothing is evaluated. The lossless tree of one file is
 //! `syntax(module)`, which knows no meanings.
 use crate::{
-    BindingId, KindOfBinding, ModuleId, Program, Target, library, resources::defines_local,
-    scope::parameter_of, standard::Native,
+    BindingId, KindOfBinding, ModuleId, Program, Target, fields::Route, library,
+    resources::defines_local, scope::parameter_of, standard::Native,
 };
 use ebo_syntax::{Kind, Node, is_public};
 use oxrdf::{Literal, NamedNode, Term, Triple};
@@ -17,16 +17,6 @@ enum Meaning {
     Place(Node),
     Standard(String),
     Term(String),
-}
-
-/// How a name leads to its meaning.
-enum Route {
-    /// By declarations alone.
-    Static,
-    /// Through this declaration, of which it then reads these fields.
-    Field(BindingId, String),
-    /// Through a record that no declaration names.
-    Computed,
 }
 
 impl Program {
@@ -144,7 +134,7 @@ impl Program {
         {
             return Some((Meaning::Place(place), members.to_owned()));
         }
-        match self.route(owner, node, 0) {
+        match self.route(owner, node) {
             Route::Static => {}
             Route::Field(id, members) => return Some((self.declared(id)?, members)),
             Route::Computed => return None,
@@ -161,131 +151,6 @@ impl Program {
             .declared(id)
             .or_else(|| self.place(&self.declaration_target(id).ok()?))?;
         Some((found, members.to_owned()))
-    }
-
-    /// Whether a name leads through a field of a record. The linker follows
-    /// such a name to what the field holds. But a record has a value only if
-    /// all its fields have one, so the graph must not leave the record out.
-    fn route(&self, owner: ModuleId, node: &Node, depth: usize) -> Route {
-        if depth > 80 {
-            return Route::Computed;
-        }
-        let Some(token) = node.last_token() else {
-            return Route::Static;
-        };
-        match node.kind() {
-            Kind::Group => match node.first_child() {
-                Some(inner) => self.route(owner, &inner, depth + 1),
-                None => Route::Static,
-            },
-            Kind::Reference => {
-                let path = token.text().trim_start_matches('$');
-                let mut parts = path.split("::");
-                let first = parts.next().unwrap_or("");
-                if first.is_empty() {
-                    return Route::Static;
-                }
-                if let Ok(Some(id)) = self.lexical(owner, first, node) {
-                    return self.along(owner, node, id, parts.collect(), depth);
-                }
-                // A path to another file, such as `src::shapes::unit`.
-                let ends = path.match_indices("::").map(|(at, _)| at);
-                for end in ends.collect::<Vec<_>>().into_iter().rev() {
-                    if let Ok(Target::Module(file)) = self.resolve_name(owner, &path[..end], node) {
-                        let rest = path[end + 2..].split("::").collect();
-                        return self.within(owner, node, file, rest, depth);
-                    }
-                }
-                Route::Static
-            }
-            Kind::Select | Kind::Lookup => {
-                let mut parts = node.children();
-                let head = match node.kind() {
-                    Kind::Select => parts.next(),
-                    _ => None,
-                };
-                let base = match &head {
-                    Some(head) => match self.route(owner, head, depth + 1) {
-                        Route::Static => self.resolve_expr(owner, head),
-                        _ => return Route::Computed,
-                    },
-                    None => {
-                        let name = node.first_token().map(|t| t.text().to_owned());
-                        self.resolve_name(owner, &name.unwrap_or_default(), node)
-                    }
-                };
-                let key = parts.next().map(|key| crate::resources::literal_key(&key));
-                let names = match &key {
-                    Some(Some(key)) => vec![key.as_str()],
-                    Some(None) => return Route::Static,
-                    None => token.text().split("::").skip(1).collect(),
-                };
-                let route = match base {
-                    Ok(Target::Module(file)) => self.within(owner, node, file, names, depth),
-                    Ok(Target::Record(..)) => Route::Computed,
-                    _ => Route::Static,
-                };
-                match route {
-                    Route::Static => Route::Static,
-                    _ => Route::Computed,
-                }
-            }
-            _ => Route::Static,
-        }
-    }
-
-    /// The rest of a path that has come to a file or a block.
-    fn within(
-        &self,
-        owner: ModuleId,
-        node: &Node,
-        file: ModuleId,
-        mut names: Vec<&str>,
-        depth: usize,
-    ) -> Route {
-        if names.is_empty() {
-            return Route::Static;
-        }
-        match self.public_id(file, names.remove(0), owner, node) {
-            Ok(Some(id)) => self.along(owner, node, id, names, depth),
-            _ => Route::Static,
-        }
-    }
-
-    /// The rest of a path that has come to a declaration.
-    fn along(
-        &self,
-        owner: ModuleId,
-        node: &Node,
-        id: BindingId,
-        names: Vec<&str>,
-        depth: usize,
-    ) -> Route {
-        let leaves = self.terminals(id);
-        let id = match leaves.first() {
-            Some(&leaf) if leaves.len() == 1 => leaf,
-            _ => return Route::Static,
-        };
-        let b = self.binding(id);
-        let through = match b.kind {
-            KindOfBinding::Value => b.body().is_some_and(|body| {
-                !matches!(self.route(b.owner, &body, depth + 1), Route::Static)
-            }),
-            KindOfBinding::Member => {
-                let source = b.statement.first_child();
-                return match source.map(|s| self.resolve_expr(b.owner, &s)) {
-                    Some(Ok(Target::Record(..))) => Route::Computed,
-                    _ => Route::Static,
-                };
-            }
-            _ => false,
-        };
-        match self.declaration_target(id) {
-            _ if through => Route::Field(id, names.join("::")),
-            Ok(Target::Record(..)) if !names.is_empty() => Route::Field(id, names.join("::")),
-            Ok(Target::Module(file)) => self.within(owner, node, file, names, depth + 1),
-            _ => Route::Static,
-        }
     }
 
     fn declared(&self, id: BindingId) -> Option<Meaning> {

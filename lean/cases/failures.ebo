@@ -31,6 +31,37 @@ one = 1.
 one = 1.
 make() = (a: one, b: 1 / 0).
 make()::a.
+# --- The same for a record with a name, wherever the field is read.
+one = 1.
+r = (a: one, b: 1 / 0).
+x = r::a.
+# ---
+one = 1.
+r = (a: one, b: 1 / 0).
+x = r::a + 1.
+# ---
+one = 1.
+r = (a: one, b: 1 / 0).
+x = r::a.
+y = x + 1.
+# ---
+f(x) = x.
+r = (f: f, b: 1 / 0).
+x = r::f(1).
+# ---
+f(x) = x.
+r = (f: f, b: 1 / 0).
+x = map(r::f, [1, 2]).
+# ---
+one = 1.
+r = (a: one, b: 1 / 0).
+h(k) = [r::a + i for i in [k]].
+x = h(1).
+# ---
+f(x) = x.
+r = (sub: (f: f), b: 1 / 0).
+s = r.
+x = s::sub::f(1).
 # --- The arguments of a function are computed before the call.
 (x => 5)(1 / 0).
 # ---

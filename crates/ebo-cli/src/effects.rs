@@ -51,6 +51,11 @@ pub fn run(args: Vec<String>) -> Result<bool> {
                 }
             }
             if n.kind() == Kind::Reference
+                && let Some((record, _)) = p.field(b.owner, &n)
+            {
+                stack.push(record);
+            }
+            if n.kind() == Kind::Reference
                 && let Ok(Target::Declaration(child)) = p.resolve_expr(b.owner, &n)
             {
                 stack.push(child);
