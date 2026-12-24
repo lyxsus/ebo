@@ -5,7 +5,6 @@ mod binary;
 mod branch;
 mod bundle;
 mod checked;
-mod cluster;
 mod commands;
 mod contract;
 mod data;
@@ -157,7 +156,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app process", _) => system::process(&subcommand(args)),
         ("app session", _) => system::session(op, &args),
         ("app ui", _) => ui::run(op, args),
-        ("app cluster", _) => cluster::run(subcommand(args)),
+        ("app cluster", _) => system::cluster(&subcommand(args)),
         ("model", "export" | "inspect") => model::run(subcommand(args)),
         ("model", "generate") => generate::run(args),
         ("model", "quantize") => generate::quantize(args),

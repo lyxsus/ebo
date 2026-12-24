@@ -71,6 +71,7 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/limit",
         "lang/stream",
         "lang/session",
+        "lang/cluster",
         "lang/db",
         "lang/functions",
         "lang/revisions",

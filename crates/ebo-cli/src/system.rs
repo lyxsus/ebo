@@ -1,13 +1,16 @@
 //! What the operating system does for the commands written in Ebo. Each
 //! primitive does one thing and decides nothing.
+mod cluster;
 pub mod graphs;
 mod journal;
+mod peers;
 mod session;
 mod tables;
 mod team;
 mod web;
 
 use crate::app::{Result, decode, encode, link};
+use cluster::Cluster;
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
     lang::{Host, Tool},
@@ -17,6 +20,7 @@ use ebo_runtime::{
         vm::Prepared,
     },
 };
+use peers::Peers;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
 use session::{Inputs, Lane, Lanes, Order};
 use std::{
@@ -62,6 +66,8 @@ struct System {
     lanes: Lanes,
     tables: Option<Tables>,
     web: Option<Web>,
+    peers: Peers,
+    cluster: Cluster,
     /// A program that runs as machine code where it can.
     machine: Option<Prepared<'static>>,
 }
@@ -524,6 +530,25 @@ impl Host for System {
             "journalHead" | "journalStart" | "journalEdit" | "journalData" | "journalWatch" => {
                 return journal::perform(primitive, &value);
             }
+            "selected" => return cluster::selected(&value),
+            "clusterAudit" | "clusterSite" | "clusterGrant" | "clusterStamp"
+            | "clusterFragment" | "openCluster" | "clusterDispatch" | "clusterShard"
+            | "clusterRecord" | "clusterCost" | "clusterReference" | "shard" | "shardAnswer" => {
+                return self.cluster.perform(primitive, &value);
+            }
+            "startPeer" => {
+                let arguments = field(&value, "arguments")?;
+                return self.peers.start(arguments, field(&value, "limit")?);
+            }
+            "tellPeer" => {
+                let peer = field(&value, "peer")?;
+                return self.peers.tell(peer, field(&value, "text")?);
+            }
+            "hearPeer" => {
+                let peer = field(&value, "peer")?;
+                return self.peers.hear(peer, field(&value, "milliseconds")?);
+            }
+            "endPeer" => self.peers.end(&value)?,
             "openWeb" => {
                 let port = u16::try_from(size(field(&value, "port")?)?).map_err(err)?;
                 let web = Web::open(port, size(field(&value, "most")?)?)?;
@@ -821,6 +846,10 @@ pub fn session(op: &str, args: &[String]) -> Result<bool> {
     let arguments = vec![text(op), texts(args), Value::Bool(false)];
     Tool::named("session").run("start", arguments, &mut System::default())?;
     Ok(true)
+}
+
+pub fn cluster(args: &[String]) -> Result<bool> {
+    command("cluster", "start", args, &[])
 }
 
 pub fn db(args: &[String]) -> Result<bool> {

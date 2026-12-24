@@ -125,7 +125,10 @@ impl Lane {
                 runtime: &runtime,
             };
             while let Ok(Order::Open(session, restore)) = desk.orders.recv() {
-                if desk.session(&inputs, &target, &session, restore.map(|s| *s)).is_err() {
+                if desk
+                    .session(&inputs, &target, &session, restore.map(|s| *s))
+                    .is_err()
+                {
                     break;
                 }
             }

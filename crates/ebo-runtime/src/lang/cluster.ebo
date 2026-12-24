@@ -1,0 +1,555 @@
+# `ebo app cluster`: read a placed query from workers, each a process of its own
+# with one part of the data. A folder has the progress: `prefix-NN.json` is the
+# state after NN events, so a later run can go on where this one stopped.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{
+    fail, try, ask, finish, usage, follow, isNatural, natural, has, same
+} = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+FRAME = 4096.
+FILE = 65536.
+MOST = 12.
+
+pub start(a) = {
+    n = count(a).
+    if {
+        n == 1 & a[0] == "worker" => ask("frame", FRAME, null(), shardFrame);
+        n < 3 => usage();
+        else => ask(
+            "selected",
+            (file: a[1], name: a[2], kind: "deployment"),
+            a,
+            planned
+        )
+    }
+}.
+
+planned(a, plan) = if {
+    a[0] == "audit" & count(a) == 3 => ask("clusterAudit", plan, null(), report);
+    count(a) < 6 | !(a[0] in ["run", "resume"]) => usage();
+    else => ask(
+        "selected",
+        (file: a[1], name: a[3], kind: "snapshot"),
+        (a: a, plan: plan),
+        viewed
+    )
+}.
+
+report(s, value) = ask("print", toJson(value), null(), reported).
+
+reported(s, nothing) = finish(true).
+
+viewed(s, view) = ask(
+    "readText",
+    (path: s::a[4], limit: FILE),
+    (a: s::a, plan: s::plan, view: view),
+    grantRead
+).
+
+grantRead(s, found) = if(
+    found::whole,
+    ask("clusterGrant", found::text, s, granted),
+    fail(concat(s::a[4], " exceeds input budget"))
+).
+
+# ---- Options ----
+
+granted(s, grant) = option(
+    s,
+    grant,
+    6,
+    (reverse: false, verify: false, pause: null(), lost: [])
+).
+
+option(s, grant, i, o) = {
+    a = s::a.
+    n = count(a).
+    if {
+        i >= n => execute(
+            (
+                plan: s::plan,
+                view: s::view,
+                grant: grant,
+                folder: a[5],
+                resume: a[0] == "resume",
+                options: o
+            )
+        );
+        a[i] == "--reverse" & !o::reverse => option(
+            s,
+            grant,
+            i + 1,
+            (reverse: true, verify: o::verify, pause: o::pause, lost: o::lost)
+        );
+        a[i] == "--verify" & !o::verify => option(
+            s,
+            grant,
+            i + 1,
+            (reverse: o::reverse, verify: true, pause: o::pause, lost: o::lost)
+        );
+        i + 1 >= n => usage();
+        a[i] == "--pause-after" & isNull(o::pause) & isNatural(a[i + 1]) => option(
+            s,
+            grant,
+            i + 2,
+            (
+                reverse: o::reverse,
+                verify: o::verify,
+                pause: natural(a[i + 1]),
+                lost: o::lost
+            )
+        );
+        a[i] == "--drop" => ask(
+            "clusterSite",
+            (plan: s::plan, name: a[i + 1]),
+            (s: s, grant: grant, i: i, o: o),
+            lostSite
+        );
+        else => usage()
+    }
+}.
+
+lostSite(t, site) = option(
+    t::s,
+    t::grant,
+    t::i + 2,
+    (
+        reverse: t::o::reverse,
+        verify: t::o::verify,
+        pause: t::o::pause,
+        lost: concat(t::o::lost, [site])
+    )
+).
+
+# ---- The progress so far ----
+
+names = [
+    concat(if(n < 10, "prefix-0", "prefix-"), concat(toJson(n), ".json")) for n in std::nn::arange(
+        0,
+        MOST + 1,
+        1
+    )
+].
+
+pathOf(c, n) = join([c::folder, names[n]], "/").
+
+execute(c) = if(
+    c::options::verify & !c::grant::allowReference,
+    fail("checking the reference needs a full-view grant"),
+    ask("makeFolder", c::folder, c, folderMade)
+).
+
+folderMade(c, nothing) = ask("lock", concat(c::folder, "/writer.lock"), c, locked).
+
+locked(c, free) = if(
+    free,
+    ask("list", c::folder, c, listed),
+    fail("checkpoint busy: another process has the lock")
+).
+
+listed(c, files) = if(
+    count([f for f in files if matchesRegex(f, "^prefix-") & !(f in names)]) > 0,
+    fail("unexpected checkpoint file"),
+    prefix(
+        (
+            c: c,
+            left: [n for n in std::nn::arange(0, MOST + 1, 1) if names[n] in files],
+            latest: null()
+        )
+    )
+).
+
+prefix(s) = if(
+    count(s::left) == 0,
+    begin(s::c, s::latest),
+    ask(
+        "readText",
+        (path: pathOf(s::c, s::left[0]), limit: FILE),
+        s,
+        prefixRead
+    )
+).
+
+prefixRead(s, found) = if(
+    found::whole,
+    ask("parse", found::text, s, prefixParsed),
+    fail("checkpoint exceeds 64 KiB")
+).
+
+corrupt = fail("corrupt or missing checkpoint prefix").
+
+prefixParsed(s, saved) = if(
+    if(
+        jsonKind(saved) == "object",
+        count(entries(saved)) == 2 & has(saved, "checkpoint") & has(saved, "digest"),
+        false
+    ),
+    ask(
+        "clusterStamp",
+        saved::checkpoint,
+        (s: s, saved: saved),
+        prefixStamped
+    ),
+    corrupt
+).
+
+# Whether a state is another one with one more event.
+extends(next, prior) = {
+    n = count(prior::events).
+    head(c) = [c::format, c::deployment, c::revision, c::initial_down].
+    if(
+        same(head(next), head(prior)) & count(next::events) == n + 1,
+        same([next::events[i] for i in std::nn::arange(0, n, 1)], prior::events),
+        false
+    )
+}.
+
+prefixStamped(t, stamp) = {
+    s = t::s.
+    n = s::left[0].
+    next = t::saved::checkpoint.
+    if {
+        !same(t::saved::digest, stamp) | count(next::events) != n => corrupt;
+        if(isNull(s::latest), n == 0, extends(next, s::latest)) => prefix(
+            (
+                c: s::c,
+                left: [m for m in s::left if m != n],
+                latest: next
+            )
+        );
+        else => corrupt
+    }
+}.
+
+begin(c, latest) = if {
+    c::resume & isNull(latest) => fail("no checkpoint to resume");
+    !c::resume & !isNull(latest) => fail("checkpoint exists, use resume");
+    else => ask(
+        "openCluster",
+        (plan: c::plan, view: c::view, grant: c::grant, checkpoint: latest),
+        c,
+        begun
+    )
+}.
+
+begun(c, now) = {
+    s = (c: c, resumed: count(now::checkpoint::events), now: now, notes: []).
+    if(c::resume, dispatch(s, null()), save(s, dispatch))
+}.
+
+save(s, next) = ask(
+    "publish",
+    (
+        path: pathOf(s::c, count(s::now::checkpoint::events)),
+        text: concat(
+            toJson((checkpoint: s::now::checkpoint, digest: s::now::stamp)),
+            "\n"
+        )
+    ),
+    s,
+    next
+).
+
+# ---- The work ----
+
+# The notes say what happened, in order. All totals come from them.
+note(s, new) = (
+    c: s::c,
+    resumed: s::resumed,
+    now: s::now,
+    notes: concat(s::notes, [new])
+).
+
+noted(s, kind) = [n::value for n in s::notes if n::kind == kind].
+
+# The process that works for a site, or null.
+peerOf(s, site) = {
+    seen = [n for n in s::notes if n::kind in ["launch", "failure"] & n::value::site == site].
+    last = count(seen) - 1.
+    if {
+        last < 0 => null();
+        seen[last]::kind == "launch" => seen[last]::value::peer;
+        else => null()
+    }
+}.
+
+paused(s) = {
+    most = s::c::options::pause.
+    if(
+        isNull(most),
+        false,
+        count(s::now::checkpoint::events) - s::resumed >= most
+    )
+}.
+
+dispatch(s, nothing) = ask("clusterDispatch", null(), s, dispatched).
+
+dispatched(s, next) = if {
+    !isNull(next::done) => done(s, next::done);
+    paused(s) => done(s, (status: "paused"));
+    # Deliver the batch before waiting on any one worker.
+    else => deliver((s: s, left: next::send, sent: []))
+}.
+
+deliver(b) = if {
+    count(b::left) == 0 => collect(
+        b::s,
+        if(
+            b::s::c::options::reverse,
+            [
+                b::sent[count(b::sent) - 1 - i] for i in std::nn::arange(0, count(b::sent), 1)
+            ],
+            b::sent
+        )
+    );
+    isNull(peerOf(b::s, b::left[0]::site)) =>
+        ask("clusterShard", b::left[0]::site, b, sharded);
+    else => send(b)
+}.
+
+rest(list) = [list[i] for i in std::nn::arange(1, count(list), 1)].
+
+# Go on with the next request. This one failed if there is a reason.
+delivered(b, s, reason) = deliver(
+    (
+        s: s,
+        left: rest(b::left),
+        sent: concat(b::sent, [(request: b::left[0], reason: reason)])
+    )
+).
+
+undelivered(b, reason) = delivered(b, b::s, reason).
+
+sharded(b, shard) = try(
+    "startPeer",
+    (arguments: ["app", "cluster", "worker"], limit: FRAME),
+    (s: b::s, left: b::left, sent: b::sent, shard: shard),
+    launched,
+    undelivered
+).
+
+launched(b, peer) = try(
+    "tellPeer",
+    (peer: peer, text: toJson(b::shard)),
+    (b: b, peer: peer),
+    installed,
+    abandoned
+).
+
+abandoned(p, reason) = ask("endPeer", p::peer, (b: p::b, reason: reason), ended).
+
+ended(p, nothing) = undelivered(p::b, p::reason).
+
+installed(p, bytes) = {
+    b = p::b.
+    value = (
+        site: b::shard::site,
+        mask: b::shard::mask,
+        bytes: bytes,
+        peer: p::peer
+    ).
+    send(
+        (
+            s: note(b::s, (kind: "launch", value: value)),
+            left: b::left,
+            sent: b::sent
+        )
+    )
+}.
+
+send(b) = try(
+    "tellPeer",
+    (peer: peerOf(b::s, b::left[0]::site), text: toJson(b::left[0])),
+    b,
+    sent,
+    undelivered
+).
+
+sent(b, bytes) = {
+    s = note(b::s, (kind: "command", value: bytes)).
+    site = b::left[0]::site.
+    if(
+        site in s::c::options::lost & !(site in noted(s, "lost")),
+        ask(
+            "endPeer",
+            peerOf(s, site),
+            (b: b, s: note(s, (kind: "lost", value: site))),
+            injected
+        ),
+        delivered(b, s, null())
+    )
+}.
+
+injected(p, nothing) = delivered(p::b, p::s, "injected worker termination").
+
+# ---- Replies ----
+
+collect(s, waiting) = {
+    w = (s: s, waiting: waiting).
+    if {
+        count(waiting) == 0 => dispatch(s, null());
+        isNull(waiting[0]::reason) => try(
+            "hearPeer",
+            (
+                peer: peerOf(s, waiting[0]::request::site),
+                milliseconds: 5000
+            ),
+            w,
+            heard,
+            silent
+        );
+        else => lose(w, waiting[0]::reason)
+    }
+}.
+
+silent(w, reason) = lose(w, concat("worker unavailable: ", reason)).
+
+whole(line) = if(
+    isNull(line::text),
+    false,
+    line::size <= FRAME & matchesRegex(line::text, "\\n$")
+).
+
+broken = "truncated or oversized worker frame".
+
+heard(w, line) = if(
+    whole(line),
+    try(
+        "clusterFragment",
+        line::text,
+        (s: w::s, waiting: w::waiting, size: line::size),
+        answered,
+        lose
+    ),
+    lose(w, broken)
+).
+
+answered(w, reply) = if(
+    same(reply::command, w::waiting[0]::request),
+    happened(
+        note(w::s, (kind: "received", value: w::size)),
+        w::waiting,
+        (kind: "received", reply: reply)
+    ),
+    fail("wrong worker response identity")
+).
+
+lose(w, reason) = {
+    request = w::waiting[0]::request.
+    peer = peerOf(w::s, request::site).
+    value = (site: request::site, reason: reason, round: request::round).
+    t = (
+        s: note(w::s, (kind: "failure", value: value)),
+        waiting: w::waiting
+    ).
+    if(isNull(peer), lost(t, null()), ask("endPeer", peer, t, lost))
+}.
+
+lost(t, nothing) = happened(
+    t::s,
+    t::waiting,
+    (kind: "lost", request: t::waiting[0]::request)
+).
+
+happened(s, waiting, event) = ask("clusterRecord", event, (s: s, left: rest(waiting)), recorded).
+
+# The state is null if the event was known already.
+recorded(t, now) = if(
+    isNull(now),
+    proceed(t, null()),
+    ask(
+        "publish",
+        (
+            path: pathOf(t::s::c, count(now::checkpoint::events)),
+            text: concat(toJson((checkpoint: now::checkpoint, digest: now::stamp)), "\n")
+        ),
+        (
+            s: (c: t::s::c, resumed: t::s::resumed, now: now, notes: t::s::notes),
+            left: t::left
+        ),
+        proceed
+    )
+).
+
+proceed(t, nothing) = if(paused(t::s), done(t::s, (status: "paused")), collect(t::s, t::left)).
+
+# ---- The report ----
+
+done(s, result) = if(
+    s::c::options::verify & result::status != "paused",
+    ask("clusterReference", null(), (s: s, result: result), verified),
+    summary(s, result, null())
+).
+
+verified(t, reference) = if(
+    same(t::result::answer, reference),
+    summary(t::s, t::result, true),
+    fail("worker execution differs from the reference query")
+).
+
+summary(s, result, verified) = ask(
+    "clusterCost",
+    null(),
+    (s: s, result: result, verified: verified),
+    totals
+).
+
+totals(t, cost) = {
+    s = t::s.
+    launches = noted(s, "launch").
+    commands = noted(s, "command").
+    report(
+        null(),
+        (
+            deployment: s::now::checkpoint::deployment,
+            result: t::result,
+            referenceVerified: t::verified,
+            resumedEvents: s::resumed,
+            cost: cost,
+            checkpoint: s::now::stamp,
+            progress: s::now::checkpoint,
+            transport: (
+                kind: "local pipes",
+                launched: [(site: l::site, mask: l::mask, bytes: l::bytes) for l in launches],
+                failures: noted(s, "failure"),
+                commands: count(commands),
+                sentBytes: sum(concat([l::bytes for l in launches], commands)),
+                receivedBytes: sum(noted(s, "received"))
+            )
+        )
+    )
+}.
+
+# ---- A worker ----
+
+# The first line has the worker's part of the data, and each later one a
+# request. A worker answers at most 16.
+shardFrame(s, line) = if {
+    isNull(line) => fail("missing shard");
+    !framed(line) => fail(broken);
+    else => ask("shard", line::text, 0, serve)
+}.
+
+framed(line) = if(
+    line::whole & !isNull(line::text),
+    matchesRegex(line::text, "\\n$"),
+    false
+).
+
+serve(n, nothing) = if(
+    n == 16,
+    fail("worker frame budget reached"),
+    ask("frame", FRAME, n, request)
+).
+
+request(n, line) = if {
+    isNull(line) => finish(true);
+    !framed(line) => fail(broken);
+    else => ask("shardAnswer", line::text, n, reply)
+}.
+
+reply(n, fragment) = ask("print", toJson(fragment), n + 1, serve).
