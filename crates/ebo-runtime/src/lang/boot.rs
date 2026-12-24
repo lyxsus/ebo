@@ -12,13 +12,13 @@ use ebo_syntax::{
 
 const LEXER: &[u8] = include_bytes!("boot/lexer.tree");
 const PARSER: &[u8] = include_bytes!("boot/parser.tree");
-const SHIPPED: [&[u8]; 6] = [
-    LEXER,
-    PARSER,
-    include_bytes!("boot/format.tree"),
-    include_bytes!("boot/package.tree"),
-    include_bytes!("boot/shacl.tree"),
-    include_bytes!("boot/rules.tree"),
+const SHIPPED: [(&str, &[u8]); 6] = [
+    ("lexer.ebo", LEXER),
+    ("parser.ebo", PARSER),
+    ("format.ebo", include_bytes!("boot/format.tree")),
+    ("package.ebo", include_bytes!("boot/package.tree")),
+    ("shacl.ebo", include_bytes!("boot/shacl.tree")),
+    ("rules.ebo", include_bytes!("boot/rules.tree")),
 ];
 
 /// A program that ships with Ebo. Parsing the larger ones takes seconds, so
@@ -27,8 +27,9 @@ const SHIPPED: [&[u8]; 6] = [
 pub(crate) fn shipped(name: &str, text: &str) -> Source {
     SHIPPED
         .iter()
-        .filter_map(|bytes| image::decode(Entry::Program, bytes).ok())
-        .find(|tree| tree.root().text() == text)
+        .find(|(known, _)| *known == name)
+        .and_then(|(_, bytes)| image::decode(Entry::Program, bytes).ok())
+        .filter(|tree| tree.root().text() == text)
         .map_or_else(
             || Source::new(name, text),
             |tree| Source::parsed(name, text, tree),

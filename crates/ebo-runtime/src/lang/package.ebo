@@ -133,8 +133,6 @@ COMPARATOR = join(
 
 isVersion(text) = matchesRegex(text, VERSION).
 
-pub version(text) = (ok: true, valid: isVersion(text)).
-
 parsed(text) = {
     g = findRegex(text, VERSION)[0]::groups.
     (
@@ -359,5 +357,216 @@ pub choose(raw, names) = {
             )
         },
         r
+    )
+}.
+
+# ---- The manifest ----
+
+# The host reads `package.ebo` as data and gives its nodes. Each has an id and
+# fields, and a field has a key, a kind ("iri", "text" or "other") and a value.
+VOCABULARY = "ebo:project/".
+
+# The first text that is not empty.
+problem(texts) = {
+    found = [t for t in texts if t != ""].
+    if(count(found) == 0, "", found[0])
+}.
+
+fieldOf(row, key) = {
+    found = [f for f in row::fields if f::key == key].
+    if(count(found) == 0, (key: key, kind: "none", value: ""), found[0])
+}.
+
+has(row, key) = fieldOf(row, key)::kind != "none".
+
+textProblem(row, key) = if(
+    fieldOf(row, key)::kind == "text",
+    "",
+    join(["expected a string for ", key], "")
+).
+
+optionalProblem(row, key) = if(has(row, key), textProblem(row, key), "").
+
+optional(row, key) = if(has(row, key), fieldOf(row, key)::value, null()).
+
+# Whether a node has the kind and only the fields that such a node can have.
+shapeProblem(row, kind, names) = {
+    type = fieldOf(row, "type").
+    unknown = [f::key for f in row::fields if f::key != "type" & !(f::key in names)].
+    if {
+        type::kind != "iri" => "expected an IRI for type";
+        type::value != join([VOCABULARY, kind], "") => join(["expected ", kind], "");
+        count(unknown) > 0 => join(["unknown ", kind, " field ", unknown[0]], "");
+        else => ""
+    }
+}.
+
+# The aliases of an RDF list.
+aliases(nodes, row, key) = {
+    follow(field, seen, done) = if {
+        field::kind == "none" | (field::kind == "iri" & field::value == NIL) =>
+            (ok: true, aliases: done);
+        field::kind != "blank" => failed("expected a list of dependency or mapping aliases");
+        field::value in seen => failed("cyclic dependency list");
+        else => {
+            cells = [n for n in nodes if n::id == field::value].
+            if(
+                count(cells) == 0,
+                failed("invalid list cell"),
+                {
+                    cell = cells[0].
+                    item = fieldOf(cell, "#first").
+                    alias = replaceRegex(item::value, "^ebo:project/", "").
+                    if {
+                        count(cell::fields) != 2 | !has(cell, "#rest") => failed("invalid list item");
+                        item::kind != "iri" => failed("expected an IRI for #first");
+                        alias == item::value => failed("expected an alias in the project vocabulary");
+                        !isName(alias) => failed(join(["invalid alias ", alias], ""));
+                        else => follow(
+                            fieldOf(cell, "#rest"),
+                            concat(seen, [field::value]),
+                            concat(done, [alias])
+                        )
+                    }
+                }
+            )
+        }
+    }.
+    follow(fieldOf(row, key), [], [])
+}.
+
+NIL = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil".
+
+# One dependency or mapping by its alias.
+entry(nodes, alias, mapping) = {
+    id = join([VOCABULARY, alias], "").
+    rows = [n for n in nodes if n::id == id].
+    if(
+        count(rows) == 0,
+        failed(join(["missing definition of ", id], "")),
+        {
+            row = rows[0].
+            source = fieldOf(row, "source").
+            needed = if(has(row, "version"), fieldOf(row, "version")::value, "*").
+            range = requirement(needed).
+            wrong = problem(
+                [
+                    if(source::kind == "iri", "", textProblem(row, "source")),
+                    if(
+                        trim(source::value) == "" | matchesRegex(source::value, "[\\x00\\r\\n]"),
+                        join(["invalid source for ", alias], ""),
+                        ""
+                    ),
+                    if(
+                        mapping,
+                        shapeProblem(row, "Mapping", ["source"]),
+                        problem(
+                            [
+                                shapeProblem(row, "Dependency", ["source", "version", "revision"]),
+                                optionalProblem(row, "version"),
+                                if(range::ok, "", join([alias, " ", range::message], "")),
+                                optionalProblem(row, "revision")
+                            ]
+                        )
+                    )
+                ]
+            ).
+            if {
+                wrong != "" => failed(wrong);
+                mapping => (ok: true, alias: alias, source: source::value);
+                else => (
+                    ok: true,
+                    alias: alias,
+                    source: source::value,
+                    requirement: needed,
+                    revision: optional(row, "revision")
+                )
+            }
+        }
+    )
+}.
+
+# The first name that appears earlier in the list too.
+repeated(names) = {
+    found = [
+        names[i] for i in std::nn::arange(0, count(names), 1) if names[i] in take(names, i)
+    ].
+    if(count(found) == 0, "", join(["duplicate alias ", found[0]], ""))
+}.
+
+package(nodes, row) = {
+    name = fieldOf(row, "name")::value.
+    version = fieldOf(row, "version")::value.
+    edition = fieldOf(row, "edition")::value.
+    needs = aliases(nodes, row, "dependencies").
+    maps = aliases(nodes, row, "mappings").
+    used = concat(
+        ["project"],
+        if(needs::ok, needs::aliases, []),
+        if(maps::ok, maps::aliases, [])
+    ).
+    dependencies = if(needs::ok, [entry(nodes, a, false) for a in needs::aliases], []).
+    mappings = if(maps::ok, [entry(nodes, a, true) for a in maps::aliases], []).
+    known = [join([VOCABULARY, a], "") for a in used].
+    unlisted = [n::id for n in nodes if n::named & !(n::id in known)].
+    wrong = problem(
+        [
+            shapeProblem(
+                row,
+                "Package",
+                ["name", "version", "edition", "entry", "dependencies", "mappings"]
+            ),
+            textProblem(row, "name"),
+            if(
+                matchesRegex(name, "^[\\p{Alphabetic}\\p{N}_.-]+$") & !(name in [".", ".."]),
+                "",
+                join(["invalid package name ", toJson(name)], "")
+            ),
+            textProblem(row, "version"),
+            if(
+                isVersion(version),
+                "",
+                join(["invalid package version ", toJson(version)], "")
+            ),
+            textProblem(row, "edition"),
+            if(
+                edition in ["2027", "legacy"],
+                "",
+                join(["unsupported Ebo edition ", edition], "")
+            ),
+            optionalProblem(row, "entry"),
+            if(needs::ok, "", needs::message),
+            if(maps::ok, "", maps::message),
+            repeated(used),
+            problem([if(e::ok, "", e::message) for e in concat(dependencies, mappings)]),
+            if(
+                count(unlisted) == 0,
+                "",
+                join(["unlisted manifest resource ", unlisted[0]], "")
+            )
+        ]
+    ).
+    if(
+        wrong == "",
+        (
+            ok: true,
+            name: name,
+            version: version,
+            edition: edition,
+            entry: optional(row, "entry"),
+            dependencies: dependencies,
+            mappings: mappings
+        ),
+        failed(wrong)
+    )
+}.
+
+pub manifest(nodes) = {
+    id = join([VOCABULARY, "project"], "").
+    rows = [n for n in nodes if n::id == id].
+    if(
+        count(rows) == 0,
+        failed(join(["missing definition of ", id], "")),
+        package(nodes, rows[0])
     )
 }.

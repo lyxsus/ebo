@@ -3,10 +3,13 @@
 //! The caller supplies a membership predicate for resource discovery.
 //! This module does no filesystem access and grants no authority.
 use ebo_data::Dataset;
-use oxrdf::{NamedOrBlankNode, Term, vocab::rdf};
+use oxrdf::{
+    NamedOrBlankNode, Term,
+    vocab::{rdf, xsd},
+};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value as Json, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 type Result<T> = std::result::Result<T, String>;
 
 const VOCAB: &str = "ebo:project/";
@@ -67,38 +70,34 @@ impl Document {
             .map(|(_, row)| row)
             .ok_or_else(|| format!("missing definition of {name}"))
     }
-    fn list<'a>(&'a self, mut value: Option<&'a Term>) -> Result<Vec<String>> {
-        let mut keys = Vec::new();
-        let mut seen = HashSet::new();
-        while let Some(node) = value {
-            if let Term::NamedNode(n) = node
-                && n.as_str() == rdf::NIL.as_str()
-            {
-                break;
-            }
-            let Term::BlankNode(blank) = node else {
-                return Err("expected a list of dependency or mapping aliases".into());
+
+    /// The nodes as `package.ebo` in `ebo-runtime` reads them.
+    fn nodes(&self) -> Json {
+        // In a fixed order, so that a manifest always gets the same message.
+        let mut triples: Vec<_> = self.triples.iter().collect();
+        triples.sort_by_cached_key(|(subject, _)| subject.to_string());
+        let nodes = triples.into_iter().map(|(subject, row)| {
+            let (id, named) = match subject {
+                NamedOrBlankNode::NamedNode(n) => (n.as_str().to_string(), true),
+                NamedOrBlankNode::BlankNode(b) => (b.to_string(), false),
             };
-            if !seen.insert(blank.clone()) {
-                return Err("cyclic dependency list".into());
-            }
-            let row = self
-                .triples
-                .get(&NamedOrBlankNode::BlankNode(blank.clone()))
-                .ok_or("invalid list cell")?;
-            if row.len() != 2 || !row.contains_key("#rest") {
-                return Err("invalid list item".into());
-            }
-            let name = iri(row, "#first")?
-                .strip_prefix(VOCAB)
-                .ok_or("expected an alias in the project vocabulary")?;
-            if !ebo_syntax::is_name(name) {
-                return Err(format!("invalid alias {name}"));
-            }
-            keys.push(name.into());
-            value = row.get("#rest")
-        }
-        Ok(keys)
+            let fields: Vec<_> = row
+                .iter()
+                .map(|(key, value)| {
+                    let (kind, value) = match value {
+                        Term::NamedNode(n) => ("iri", n.as_str().to_string()),
+                        Term::BlankNode(b) => ("blank", b.to_string()),
+                        Term::Literal(l) if l.datatype() == xsd::STRING => {
+                            ("text", l.value().to_string())
+                        }
+                        _ => ("other", value.to_string()),
+                    };
+                    json!({"key": key, "kind": kind, "value": value})
+                })
+                .collect();
+            json!({"id": id, "named": named, "fields": fields})
+        });
+        nodes.collect::<Vec<_>>().into()
     }
 }
 
@@ -111,26 +110,11 @@ pub fn iri<'a>(row: &'a Row, key: &str) -> Result<&'a str> {
 }
 pub fn text(row: &Row, key: &str) -> Result<String> {
     match row.get(key) {
-        Some(Term::Literal(l)) if l.datatype() == oxrdf::vocab::xsd::STRING => Ok(l.value().into()),
+        Some(Term::Literal(l)) if l.datatype() == xsd::STRING => Ok(l.value().into()),
         _ => Err(format!("expected a string for {key}")),
     }
 }
-fn optional(row: &Row, key: &str) -> Result<Option<String>> {
-    row.contains_key(key).then(|| text(row, key)).transpose()
-}
-fn check(row: &Row, kind: &str, names: &[&str]) -> Result<()> {
-    if iri(row, "type")? != format!("{VOCAB}{kind}") {
-        return Err(format!("expected {kind}"));
-    }
-    for key in row.keys() {
-        if key != "type" && !names.contains(&key.as_str()) {
-            return Err(format!("unknown {kind} field {key}"));
-        }
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct Dependency {
     pub source: String,
     pub requirement: String,
@@ -208,90 +192,50 @@ impl Manifest {
             );
         }
         let doc = Document::parse(&schema, VOCAB)?;
-        let row = doc.row("ebo:project/project")?;
-        check(
-            row,
-            "Package",
-            &[
-                "name",
-                "version",
-                "edition",
-                "entry",
-                "dependencies",
-                "mappings",
-            ],
-        )?;
-        let name = text(row, "name")?;
-        if name.is_empty()
-            || !name
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
-            || matches!(name.as_str(), "." | "..")
-        {
-            return Err(format!("invalid package name {name:?}"));
-        }
-        let version = text(row, "version")?;
-        if !is_version(&version) {
-            return Err(format!("invalid package version {version:?}"));
-        }
-        let edition = text(row, "edition")?;
-        if !matches!(edition.as_str(), "2027" | "legacy") {
-            return Err(format!("unsupported Ebo edition {edition}"));
-        }
-        let entry = optional(row, "entry")?;
-        let mut dependencies = BTreeMap::new();
-        let mut mappings = BTreeMap::new();
-        let mut used = HashSet::from(["project".to_string()]);
-        for key in ["dependencies", "mappings"] {
-            for alias in doc.list(row.get(key))? {
-                if !used.insert(alias.clone()) {
-                    return Err(format!("duplicate alias {alias}"));
-                }
-                let item = doc.row(&format!("{VOCAB}{alias}"))?;
-                let source = match item.get("source") {
-                    Some(Term::NamedNode(n)) => n.as_str().to_string(),
-                    _ => text(item, "source")?,
-                };
-                if source.trim().is_empty() || source.contains(['\0', '\r', '\n']) {
-                    return Err(format!("invalid source for {alias}"));
-                }
-                if key == "mappings" {
-                    check(item, "Mapping", &["source"])?;
-                    mappings.insert(alias, source);
-                } else {
-                    check(item, "Dependency", &["source", "version", "revision"])?;
-                    let requirement = optional(item, "version")?.unwrap_or_else(|| "*".into());
-                    choose(&requirement, &[]).map_err(|e| format!("{alias} {e}"))?;
-                    let revision = optional(item, "revision")?;
-                    dependencies.insert(
-                        alias,
-                        Dependency {
-                            source,
-                            requirement,
-                            revision,
-                        },
-                    );
-                }
-            }
-        }
-        for (key, _) in doc.rows() {
-            if !key
-                .strip_prefix(VOCAB)
-                .is_some_and(|alias| used.contains(alias))
-            {
-                return Err(format!("unlisted manifest resource {key}"));
-            }
-        }
+        let answer = ebo_package("manifest", vec![doc.nodes()])?;
+        let checked: Checked = serde_json::from_value(answer).map_err(|e| e.to_string())?;
         Ok(Self {
             base,
-            name,
-            version,
-            edition,
-            entry,
-            dependencies,
-            mappings,
+            name: checked.name,
+            version: checked.version,
+            edition: checked.edition,
+            entry: checked.entry,
+            dependencies: checked
+                .dependencies
+                .into_iter()
+                .map(|d| (d.alias, d.dependency))
+                .collect(),
+            mappings: checked
+                .mappings
+                .into_iter()
+                .map(|m| (m.alias, m.source))
+                .collect(),
         })
     }
+}
+
+/// A manifest as `package.ebo` in `ebo-runtime` answers it.
+#[derive(Deserialize)]
+struct Checked {
+    name: String,
+    version: String,
+    edition: String,
+    entry: Option<String>,
+    dependencies: Vec<Named>,
+    mappings: Vec<Mapping>,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    alias: String,
+    #[serde(flatten)]
+    dependency: Dependency,
+}
+
+#[derive(Deserialize)]
+struct Mapping {
+    alias: String,
+    source: String,
 }
 
 #[derive(Deserialize)]
@@ -313,13 +257,6 @@ fn ask<T: DeserializeOwned>(
 ) -> Result<T> {
     let mut answer = ebo_package(function, arguments)?;
     serde_json::from_value(answer[field].take()).map_err(|e| e.to_string())
-}
-
-pub fn is_version(text: &str) -> bool {
-    matches!(
-        ebo_package("version", vec![text.into()]),
-        Ok(answer) if answer["valid"] == true
-    )
 }
 
 /// The versions among some names, oldest first, and those that a requirement
