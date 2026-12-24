@@ -1,6 +1,5 @@
 mod accelerate;
 mod app;
-mod batches;
 mod binary;
 mod branch;
 mod bundle;
