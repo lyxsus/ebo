@@ -12,8 +12,9 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
     Some(match name {
         "rule" | "evidenceFor" | "assembleCode" | "verifyCode" => (2, &[]),
         "executeCode" => (1, &[]),
-        "parseExpression" | "syntaxText" | "parseSource" | "syntaxRoot" | "theory" | "reflect"
+        "parseExpression" | "syntaxText" | "parseSource" | "syntaxRoot" | "theory"
         | "conclusions" => (1, &[]),
+        "reflect" => (1, &["code"]),
         "derive" | "proveRule" => (2, &["budget"]),
         "discoverRules" => (4, &["budget"]),
         "extend" => (2, &[]),
@@ -196,6 +197,12 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
     })
 }
 
+/// The syntax of these files as RDF, with what each name in it means.
+pub fn code(program: &ebo_modules::Program, files: &[ebo_modules::ModuleId]) -> Data {
+    let dataset = Dataset::from_triples(program.code(files));
+    Data::new("code".into(), dataset)
+}
+
 impl Engine<'_> {
     /// What a program, a file, a function or a standard name says about itself.
     fn describe(&self, value: &Value) -> Option<String> {
@@ -253,6 +260,19 @@ impl Engine<'_> {
         } else {
             DEFAULT_BUDGET
         };
+        if let Some(n) = args.named.get("code")
+            && matches!(self.eval(env, n)?, Value::Bool(true))
+        {
+            let files = match values.as_slice() {
+                [Value::Module(id)] => vec![self.program.root_module(self.module_of(*id))],
+                [Value::ResourceRoot(..)] => self.program.files(),
+                _ => {
+                    let message = "code describes a module, or src for every linked file";
+                    return Err(self.error(env, node, "K001", message));
+                }
+            };
+            return Ok(self.own_graph(env, code(self.program, &files)));
+        }
         if name == "reflect"
             && let [value] = values.as_slice()
             && let Some(facts) = self.describe(value)

@@ -1247,6 +1247,7 @@ impl Checker<'_> {
                     );
                     None
                 }
+                ("reflect", "code") => Some("Bool"),
                 ("derive" | "proveRule" | "discoverRules", "budget")
                 | ("compilePool", "depth" | "budget") => Some("Int"),
                 ("represent", "edits" | "strategy") | ("updateIndex", "base") => Some("String"),

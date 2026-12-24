@@ -12,6 +12,12 @@ use std::{
 
 pub fn run(args: Vec<String>) -> Result<bool, String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if let ["lean", file] = args.as_slice() {
+        let src = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let (_, program) = link(file, &src)?;
+        write_stdout(&ebo_runtime::lean::to_lean(&program)?)?;
+        return Ok(true);
+    }
     // `export` verifies too, and prints what the kernel was asked.
     let mut cases = (args.first() == Some(&"export")).then(String::new);
     let (file, proof, name) = match args.as_slice() {
@@ -31,6 +37,14 @@ pub fn run(args: Vec<String>) -> Result<bool, String> {
     }
     let end = if wire.is_some() { "\n" } else { "" };
     write_stdout(&format!("{}{end}", output?))
+}
+
+fn link(file: &str, src: &str) -> Result<(Host, Program), String> {
+    let (mut host, mut entry) = Host::open(file, src, false)?;
+    host.configure(&mut entry, ebo_modules::Profile::Auto, false)?;
+    let program = Program::link(entry, |f, p| host.import(f, p)).map_err(|e| e.to_string())?;
+    host.verify_link(&program)?;
+    Ok((host, program))
 }
 
 fn run_question(
@@ -54,11 +68,7 @@ fn run_question(
             serde_json::to_string(&receipt).map_err(|e| e.to_string())?
         }
         _ => {
-            let (mut host, mut entry) = Host::open(file, src, false)?;
-            host.configure(&mut entry, ebo_modules::Profile::Auto, false)?;
-            let program =
-                Program::link(entry, |f, p| host.import(f, p)).map_err(|e| e.to_string())?;
-            host.verify_link(&program)?;
+            let (host, program) = link(file, src)?;
             let claim = |host: &Host| -> Result<Claim, String> {
                 let mut reader = |from: &str, req: &str| host.graph(from, req);
                 Engine::new(&program, &mut reader)

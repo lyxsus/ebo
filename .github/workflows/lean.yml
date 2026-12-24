@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths: &paths
       - "lean/**"
+      - "crates/ebo-modules/src/code.rs"
+      - "crates/ebo-runtime/src/lean.rs"
       - "crates/ebo-kernel/**"
       - "crates/ebo-runtime/src/obligation.rs"
       - "crates/ebo-runtime/src/proof.rs"
@@ -44,3 +46,5 @@ jobs:
           cargo build --locked -p ebo-cli --bins
           cargo build --locked -p ebo-runtime --example kernel_cases
           python3 lean/check.py
+      - name: Compile the example programs in Lean
+        run: python3 lean/programs.py

@@ -65,10 +65,10 @@ ebo:: = <urn:ebo:doc:>.
 
 <urn:ebo:std:logic#reflect>: ebo::Function {
     rdfs::label "reflect";
-    rdfs::comment "Describe a value as inert RDF that another query can inspect. A module gives its definitions with their signatures, # comments, types, calls and host requests, and src gives every linked file. std gives the whole standard library and a standard name gives its own entry. Syntax, rules, theories, derivations, proofs and why answers over rows are also supported.";
+    rdfs::comment "Describe a value as inert RDF that another query can inspect. A module gives its definitions with their signatures, # comments, types, calls and host requests, and src gives every linked file. std gives the whole standard library and a standard name gives its own entry. With code: true, a module or src gives its whole syntax, in which every name leads to its declaration. Syntax, rules, theories, derivations, proofs and why answers over rows are also supported.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:rules-and-proofs>;
-    ebo::signature "reflect(value) → Graph";
+    ebo::signature "reflect(value, code: …) → Graph";
     ebo::example <urn:ebo:example:logic/rules>
 }.
 

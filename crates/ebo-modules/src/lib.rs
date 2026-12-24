@@ -1,5 +1,6 @@
 //! Offline linking of Ebo sources. The host supplies text for static imports.
 //! A link has neither a graph reader nor an evaluator.
+mod code;
 mod docs;
 mod exports;
 pub mod library;
@@ -20,6 +21,7 @@ pub use scope::{Site, Usage};
 
 use ebo_core::{Iri, Vocabularies};
 use ebo_syntax::{Diagnostic, Kind, Node, Parse, TextRange, Token, WalkEvent, find::find};
+use oxrdf::{Literal, vocab::xsd};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -407,6 +409,23 @@ pub fn string(node: &Node) -> Option<String> {
     (first.kind() == Kind::StringLit)
         .then(|| serde_json::from_str(first.text()).ok())
         .flatten()
+}
+
+/// The value of a literal that is text, a Boolean or a whole number.
+fn literal_value(node: &Node) -> Option<Literal> {
+    if node.kind() != Kind::Literal || node.first_child().is_some() {
+        return None;
+    }
+    let token = node.first_token()?;
+    let text = token.text();
+    match token.kind() {
+        Kind::Bool => Some(Literal::from(text == "true")),
+        Kind::StringLit => string(node).map(Literal::new_simple_literal),
+        Kind::Number if text.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(Literal::new_typed_literal(text, xsd::INTEGER))
+        }
+        _ => None,
+    }
 }
 
 fn tokens(node: &Node) -> impl Iterator<Item = Token> {

@@ -172,3 +172,9 @@ received, with its answer, so that the Lean checker can decide them again.
 composition, all 256 binary assignments to an eight-position chain, shared
 premises, limits and malformed references. [Process tests](../crates/ebo-cli/tests/proof.rs)
 challenge evidence and authority across a fresh CLI invocation.
+
+## Programs in Lean
+
+`ebo proof lean PROGRAM` writes any linked program as a Lean file. Lean then
+proves the results that it can compute, and you can prove properties for all
+inputs. The [Lean guide](../lean/README.md#programs) says what it covers.

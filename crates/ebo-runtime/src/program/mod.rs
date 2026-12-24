@@ -61,6 +61,7 @@ pub(crate) mod fast;
 pub mod features;
 pub mod labeled;
 mod logic;
+pub use logic::code;
 mod messages;
 mod names;
 pub mod native;

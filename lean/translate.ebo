@@ -1,0 +1,412 @@
+# Write any linked program as Lean. The input is `reflect(src, code: true)`,
+# the graph of every file. The meaning of the output is in Ebo/Program.lean.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+...std::rdf::prelude.
+{ triples, termInfo } = std::rdf.
+:: = <urn:ebo:syntax:>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+
+lookup(table, key, otherwise) = {
+    found = get(table, key).
+    if(found::tag == "Some", found::value, otherwise)
+}.
+
+spelling(term) = termInfo(term)::value.
+
+# One table for each property of a node. `child` keeps every value.
+tables(g) = {
+    rows = triples(g).
+    only(property) = [row for row in rows if row::predicate == property].
+    table(property, value) = {
+        own = only(property).
+        add(known, i) = put(known, own[i]::subject, value(own[i]::object)).
+        iterate(emptyMap(), count(own), add)
+    }.
+    links = only(::child).
+    parent(known, i) = {
+        node = links[i]::subject.
+        put(known, node, concat(lookup(known, node, []), [links[i]::object]))
+    }.
+    (
+        nodes: [row::subject for row in only(::kind)],
+        kind: table(::kind, o => replace(spelling(o), "urn:ebo:syntax:", "")),
+        index: table(::index, o => parseInt(spelling(o))),
+        text: table(::text, spelling),
+        value: table(::value, termInfo),
+        target: table(::target, o => o),
+        iri: table(::iri, spelling),
+        member: table(::member, spelling),
+        child: iterate(emptyMap(), count(links), parent)
+    )
+}.
+
+kind(t, n) = lookup(t::kind, n, "").
+
+text(t, n) = lookup(t::text, n, "").
+
+number(t, n) = toJson(lookup(t::index, n, -1)).
+
+children(t, n) = {
+    found = lookup(t::child, n, []).
+    [found[i] for i in sortOrder([lookup(t::index, c, 0) for c in found])]
+}.
+
+# Lean reads the escapes of JSON, apart from two.
+string(s) = {
+    whole = replace(toJson(s), "\\\\", "\\x5c").
+    replace(replace(whole, "\\b", "\\x08"), "\\f", "\\x0c")
+}.
+
+# ---- Layout ----
+
+indented(s) = replace(s, "\n", "\n  ").
+
+# Parts that fit on one line stay there.
+row(open, parts, close) = {
+    line = concat(open, join(parts, " "), close).
+    if(
+        matchesRegex(line, "^[^\n]{0,88}$"),
+        line,
+        concat(trim(open), "\n  ", join(map(indented, parts), "\n  "), close)
+    )
+}.
+
+term(name, parts) = row(concat("(.", name, " "), parts, ")").
+
+list(items) = {
+    last = count(items) - 1.
+    parts = [
+        if(i < last, concat(items[i], ","), items[i]) for i in std::nn::arange(0, last + 1, 1)
+    ].
+    if(last < 0, "[]", row("[", parts, "]"))
+}.
+
+pair(a, b) = row("(", [concat(a, ","), b], ")").
+
+# ---- Expressions ----
+
+operators = [
+    ("+", ".add"),
+    ("-", ".sub"),
+    ("*", ".mul"),
+    ("/", ".div"),
+    ("==", ".eq"),
+    ("!=", ".ne"),
+    ("<", ".lt"),
+    ("<=", ".le"),
+    (">", ".gt"),
+    (">=", ".ge"),
+    ("&", ".and"),
+    ("|", ".or"),
+    ("implies", ".implies")
+].
+
+has(t, nodes, kinds) = count([n for n in nodes if kind(t, n) in kinds]) > 0.
+
+exprs(t, nodes) = [expr(t, n) for n in nodes].
+
+other(t, n) = term(
+    "other",
+    [
+        string(kind(t, n)),
+        string(text(t, n)),
+        list(exprs(t, children(t, n)))
+    ]
+).
+
+# Read the fields of a path such as `::a::b` one after the other.
+members(base, path) = {
+    names = [name for name in split(path, "::") if name != ""].
+    step(e, i) = term("member", [e, string(names[i])]).
+    iterate(base, count(names), step)
+}.
+
+literal(t, n) = {
+    value = lookup(t::value, n, ()).
+    if {
+        value == () => other(t, n);
+        value::datatype == xsd::integer => term("int", [value::value]);
+        value::datatype == xsd::boolean => term("bool", [value::value]);
+        else => term("str", [string(value::value)])
+    }
+}.
+
+name(t, n) = {
+    target = lookup(t::target, n, ()).
+    iri = lookup(t::iri, n, "").
+    path = lookup(t::member, n, "").
+    if {
+        iri != "" => term("iri", [string(iri)]);
+        target == () => unresolved(t, n);
+        kind(t, target) == "" => members(term("std", [string(spelling(target))]), path);
+        kind(t, target) == "Root" => other(t, n);
+        else => members(
+            term(
+                "name",
+                [number(t, target), concat("/- ", declared(t, target), " -/")]
+            ),
+            path
+        )
+    }
+}.
+
+unresolved(t, n) = {
+    parts = children(t, n).
+    if(
+        kind(t, n) == "Select" & count(parts) == 1,
+        members(expr(t, parts[0]), text(t, n)),
+        other(t, n)
+    )
+}.
+
+# The name that a node declares.
+declared(t, n) = {
+    words = split(text(t, n), " ").
+    if(kind(t, n) == "Generator", words[1], words[0])
+}.
+
+call(t, n) = {
+    parts = children(t, n).
+    head = parts[0].
+    args = [parts[i] for i in std::nn::arange(1, count(parts), 1)].
+    target = lookup(t::target, head, ()).
+    choice = target != () & count(args) == 3 & matchesRegex(spelling(target), "#if$").
+    ordered = if(has(t, args, ["NamedArgument"]), inOrder(t, target, args), args).
+    if {
+        has(t, args, ["Spread"]) | count(ordered) < count(args) => other(t, n);
+        choice => term("ite", exprs(t, args));
+        else => term("call", [expr(t, head), list(exprs(t, ordered))])
+    }
+}.
+
+# Named arguments in the order of the parameters, or nothing if one is missing.
+inOrder(t, target, args) = {
+    groups = if(
+        target == (),
+        [],
+        [c for c in children(t, target) if kind(t, c) == "Parameters"]
+    ).
+    names = if(
+        count(groups) > 0,
+        [declared(t, p) for p in children(t, groups[0])],
+        []
+    ).
+    given(i, name) = [
+        if(
+            kind(t, args[k]) == "NamedArgument",
+            children(t, args[k])[0],
+            args[k]
+        ) for k in std::nn::arange(0, count(args), 1) if if(
+            kind(t, args[k]) == "NamedArgument",
+            declared(t, args[k]) == name,
+            k == i
+        )
+    ].
+    found = [given(i, names[i]) for i in std::nn::arange(0, count(names), 1)].
+    whole = count(names) == count(args) & count([f for f in found if count(f) != 1]) == 0.
+    if(whole, [f[0] for f in found], [])
+}.
+
+binary(t, n) = {
+    known = [o[1] for o in operators if o[0] == text(t, n)].
+    if(
+        count(known) == 1,
+        term("bin", concat(known, exprs(t, children(t, n)))),
+        other(t, n)
+    )
+}.
+
+# `[e for x in xs if c]` joins a list for each x, which is empty unless c holds.
+loop(t, n) = {
+    parts = children(t, n).
+    last = count(parts) - 1.
+    step(inner, i) = {
+        clause = parts[last - i].
+        source = expr(t, children(t, clause)[0]).
+        if(
+            kind(t, clause) == "Guard",
+            term("ite", [source, inner, "(.list [])"]),
+            term("each", [number(t, clause), source, inner])
+        )
+    }.
+    iterate(term("list", [list([expr(t, parts[0])])]), last, step)
+}.
+
+items(t, n, constructor) = {
+    parts = children(t, n).
+    if(
+        has(t, parts, ["Spread", "NamedArgument"]),
+        other(t, n),
+        term(constructor, [list(exprs(t, parts))])
+    )
+}.
+
+record(t, n) = {
+    parts = children(t, n).
+    fields = [
+        pair(string(declared(t, p)), expr(t, children(t, p)[0])) for p in parts if kind(t, p) == "NamedArgument"
+    ].
+    # Ebo keeps fields in the order of their names.
+    order = sortOrder([declared(t, p) for p in parts if kind(t, p) == "NamedArgument"]).
+    if(
+        count(fields) == count(parts),
+        term("record", [list([fields[i] for i in order])]),
+        other(t, n)
+    )
+}.
+
+block(t, n) = {
+    parts = children(t, n).
+    results = [p for p in parts if kind(t, p) == "ResultExpr"].
+    definitions = [p for p in parts if kind(t, p) == "Definition"].
+    quiet = ["ResultExpr", "Definition", "Destructure", "Open", "Namespace"].
+    plain = count([p for p in parts if !(kind(t, p) in quiet)]) == 0.
+    defs = [pair(number(t, d), definition(t, d)) for d in definitions].
+    if(
+        count(results) == 1 & plain,
+        term("block", [list(defs), expr(t, children(t, results[0])[0])]),
+        other(t, n)
+    )
+}.
+
+# The body of a definition, as a function if it has parameters.
+definition(t, n) = {
+    parts = children(t, n).
+    body = expr(t, parts[count(parts) - 1]).
+    types = [children(t, p)[0] for p in parts if kind(t, p) == "Annotation"].
+    whole = if(count(types) == 1, term("typed", [body, expr(t, types[0])]), body).
+    groups = [p for p in parts if kind(t, p) == "Parameters"].
+    group(inner, i) = function(t, children(t, groups[count(groups) - 1 - i]), inner).
+    iterate(whole, count(groups), group)
+}.
+
+function(t, parameters, body) = {
+    last = count(parameters) - 1.
+    checked(inner, i) = {
+        p = parameters[last - i].
+        types = [c for c in children(t, p) if kind(t, c) == "Annotation"].
+        if(
+            count(types) == 0,
+            inner,
+            term(
+                "check",
+                [number(t, p), expr(t, children(t, types[0])[0]), inner]
+            )
+        )
+    }.
+    names = list(
+        [concat(number(t, p), " /- ", declared(t, p), " -/") for p in parameters]
+    ).
+    term("lam", [names, iterate(body, last + 1, checked)])
+}.
+
+unary(t, n) = {
+    known = [o[1] for o in [("!", "not"), ("-", "neg")] if o[0] == text(t, n)].
+    if(
+        count(known) == 1,
+        term(known[0], exprs(t, children(t, n))),
+        other(t, n)
+    )
+}.
+
+# Every kind of node has an answer here, so every program has one.
+expr(t, n) = {
+    k = kind(t, n).
+    parts = children(t, n).
+    if {
+        k == "Group" => expr(t, parts[0]);
+        k == "Literal" => literal(t, n);
+        k in ["Reference", "Select", "Lookup"] => name(t, n);
+        k == "Call" => call(t, n);
+        k == "Index" & count(parts) == 2 => term("index", exprs(t, parts));
+        k == "Unary" => unary(t, n);
+        k == "Binary" => binary(t, n);
+        k == "Choice" & count(parts) == 3 => term("ite", exprs(t, parts));
+        k == "Lambda" => function(t, [n], expr(t, parts[0]));
+        k == "Block" => block(t, n);
+        k == "List" & has(t, parts, ["Generator"]) => loop(t, n);
+        k == "List" => items(t, n, "list");
+        k == "Tuple" => items(t, n, "tuple");
+        k == "Record" => record(t, n);
+        else => other(t, n)
+    }
+}.
+
+# ---- The file ----
+
+silent = [
+    "Fact",
+    "NamedGraph",
+    "Namespace",
+    "Import",
+    "Open",
+    "Destructure",
+    "Expose",
+    "Error"
+].
+
+label(t, n) = concat("«", declared(t, n), " ", number(t, n), "»").
+
+pub toLean(program) = {
+    t = tables(program).
+    files = [n for n in t::nodes if kind(t, n) == "Root"].
+    entry = [f for f in files if lookup(t::index, f, -1) == 0][0].
+    all = flatten([children(t, f) for f in files]).
+    definitions = [n for n in all if kind(t, n) == "Definition"].
+    results = [
+        n for n in children(t, entry) if !(kind(t, n) in concat(silent, ["Definition"]))
+    ].
+    statements = [n for n in all if kind(t, n) in silent].
+    values = [
+        n for n in children(t, entry) if kind(t, n) == "Definition" & !has(t, children(t, n), ["Parameters"])
+    ].
+    shown = concat(
+        [
+            pair(string(toJson(i)), expr(t, results[i])) for i in std::nn::arange(0, count(results), 1)
+        ],
+        [
+            pair(string(declared(t, n)), term("name", [number(t, n)])) for n in values
+        ]
+    ).
+    define(n) = concat(
+        "def ",
+        label(t, n),
+        " : Expr :=\n  ",
+        indented(definition(t, n)),
+        "\n"
+    ).
+    named = list([pair(number(t, n), label(t, n)) for n in definitions]).
+    own = [n for n in children(t, entry) if kind(t, n) == "Definition"].
+    numbers = [
+        concat("def «", declared(t, n), "» : Nat := ", number(t, n)) for n in own
+    ].
+    body = [
+        concat("/- ", text(t, entry), ", written by `ebo proof lean`. -/"),
+        "import Ebo.Answers\n",
+        "namespace Program",
+        "open Ebo\n",
+        join(map(define, definitions), "\n"),
+        concat("def results : List (String × Expr) :=\n  ", indented(list(shown)), "\n"),
+        concat(
+            "def statements : List Expr :=\n  ",
+            indented(list(exprs(t, statements))),
+            "\n"
+        ),
+        concat("def program : Ebo.Program where\n  defs := ", indented(named)),
+        "  results := results",
+        "  statements := statements\n",
+        "/-! The numbers of the definitions in the first file. -/",
+        concat("namespace Names\n", join(numbers, "\n"), "\nend Names\n"),
+        "#answers program\n",
+        "end Program\n"
+    ].
+    join(body, "\n")
+}.
+
+flatten(lists) = {
+    add(all, i) = concat(all, lists[i]).
+    iterate([], count(lists), add)
+}.

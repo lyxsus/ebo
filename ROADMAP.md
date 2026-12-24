@@ -374,7 +374,8 @@ topics, self references, unused steps, out-of-scope rules and changed requests.
 Check symbolic composition with rigid parameters disjoint from constants.
 
 A [Lean model](lean/README.md) of the kernel is proved sound and compared with
-the Rust code on valid and damaged certificates.
+the Rust code on valid and damaged certificates. `ebo proof lean` writes any
+program as Lean, where its answers and its properties can be proved.
 
 ## M17 · Rules and reflection
 

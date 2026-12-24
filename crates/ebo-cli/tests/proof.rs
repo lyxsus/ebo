@@ -488,3 +488,40 @@ fn export_shows_the_kernel_question_and_a_rejected_answer() {
     assert!(!ok);
     assert!(text.ends_with("\nWrongGoal\n"), "{text}");
 }
+
+/// Names lead to their declarations, also across files.
+#[test]
+fn any_program_is_written_as_lean() {
+    let temp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(temp.path().join(name), text).unwrap();
+    write("ebo.json", "{}");
+    write("lib.ebo", "pub less(a, b) = a - b.\n");
+    let main = "{ load } = std::rdf.
+lib = src::lib.
+x = 3.
+hide(x) = [x * y for y in [x, 1]].
+lib::less(b: x, a: 5).
+load(\"a.ttl\").
+";
+    write("main.ebo", main);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ebo"))
+        .args(["proof", "lean"])
+        .arg(temp.path().join("main.ebo"))
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}");
+    let lean = String::from_utf8(output.stdout).unwrap();
+    // The number of a definition is where it stands among all nodes.
+    let number = |name: &str| {
+        let (_, rest) = lean.split_once(&format!("def «{name} ")).unwrap();
+        rest.split_once('»').unwrap().0.to_owned()
+    };
+    let (less, x) = (number("less"), number("x"));
+    let call = format!("(.call (.name {less} /- less -/) [(.int 5), (.name {x} /- x -/)])");
+    assert!(lean.contains(&call), "{lean}");
+    assert!(lean.contains("[(.str \"a.ttl\")]"), "{lean}");
+    let hidden = lean.split_once("def «hide ").unwrap().1;
+    let hidden = hidden.split_once("\n\n").unwrap().0;
+    assert!(!hidden.contains(&format!(".name {x} ")), "{lean}");
+}
