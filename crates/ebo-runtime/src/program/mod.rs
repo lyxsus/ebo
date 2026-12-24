@@ -125,6 +125,17 @@ pub struct Named {
 #[derive(Clone)]
 #[repr(u8)]
 pub enum Value {
+    // Machine code tells the first nine apart by their order.
+    /// JSON null. A missing field has no value at all.
+    Null,
+    Bool(bool),
+    Integer(i64),
+    String(text::Text),
+    List(Items),
+    Tuple(Items),
+    Record(Fields),
+    Residual(crate::exact::Expr),
+    Pattern(Box<Plan>),
     RuleProof(Rc<crate::logic::RuleProof>),
     RuleDiscovery(Rc<crate::logic::RuleDiscovery>),
     RulePlan(Rc<crate::logic::RulePlan>),
@@ -140,7 +151,6 @@ pub enum Value {
     Iri(Iri),
     Term(Ground),
     Vocabulary(Iri),
-    String(text::Text),
     Bytes(Rc<ebo_binary::Bytes>),
     Dense(Box<ebo_binary::Tensor>),
     Stream(Box<stream::Stream>),
@@ -149,7 +159,6 @@ pub enum Value {
     Labeled(Rc<labeled::Labeled>),
     Cells(Rc<features::Cells>),
     Mapped(Rc<crate::tensor::Axis>, Rc<Vec<Value>>),
-    Integer(i64),
     Axis(Rc<crate::tensor::Axis>),
     Keyed(Rc<crate::tensor::Keyed>),
     Tensor(Rc<crate::tensor::Relation>),
@@ -180,7 +189,6 @@ pub enum Value {
     Discovery(Rc<serde_json::Value>),
     Linear(crate::tensor::Precision, crate::tensor::LinearOp),
     Exact(Box<crate::exact::Atom>),
-    Residual(crate::exact::Expr),
     Solution(Rc<crate::exact::Solution>),
     Fixed(Rc<crate::exact::Fixed>),
     Claim(Rc<crate::exact::Claim>),
@@ -195,13 +203,7 @@ pub enum Value {
         subject: Rc<Value>,
         reductions: Box<Vec<Rc<crate::exact::Reduction>>>,
     },
-    /// JSON null. A missing field has no value at all.
-    Null,
-    Bool(bool),
-    List(Items),
-    Tuple(Items),
     Map(values::Map),
-    Record(Fields),
     Native(ebo_modules::standard::Native),
     ResourceRoot(Instance, Box<String>),
     Projection(Rc<Value>, Box<std::collections::BTreeSet<String>>),
@@ -217,7 +219,6 @@ pub enum Value {
     Cards(Rc<crate::interactive::Cards>),
     Selection(Rc<crate::interactive::Cards>, Rc<crate::interactive::Key>),
     Interaction(Rc<serde_json::Value>),
-    Pattern(Box<Plan>),
     Traversal(Rc<traversal::Traversal>),
     Shape(Rc<traversal::Shape>),
     Relationship(Rc<traversal::Relation>),

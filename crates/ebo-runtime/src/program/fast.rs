@@ -23,6 +23,9 @@ use std::{
     rc::{Rc, Weak},
 };
 
+#[cfg(not(target_family = "wasm"))]
+mod emit;
+
 /// A place in the source, for the evaluator.
 type At = Rc<(ModuleId, Node)>;
 
@@ -71,8 +74,8 @@ enum Code {
     /// Both operands, with the answer that the left one alone can decide.
     Gate(bool, Box<[Code; 2]>, At),
     Equal(bool, Box<[Code; 2]>, At),
-    Order(fn(Ordering) -> bool, Box<[Code; 2]>, At),
-    Arithmetic(fn(i64, i64) -> Option<i64>, Box<[Code; 2]>, At),
+    Order(Than, Box<[Code; 2]>, At),
+    Arithmetic(Math, Box<[Code; 2]>, At),
     /// Whether the right operand holds whenever the left one does.
     Implies(Box<[Code; 2]>, At),
     /// A matrix product. The names are those that the right operand reads,
@@ -83,9 +86,45 @@ enum Code {
     Nested(Box<Code>, Vec<Code>, At),
     Within(Box<[Code; 2]>, At),
     /// Loop variables and guards from left to right, then the element.
-    Collect(Vec<Clause>, Box<Code>),
+    Collect(Vec<Clause>, Box<Hot>),
     /// A loop that calls a body for each item and joins the lists it gives.
     Steps(Box<Code>, usize, At),
+}
+
+#[derive(Clone, Copy)]
+enum Math {
+    Add,
+    Subtract,
+    Multiply,
+}
+
+impl Math {
+    fn apply(self, a: i64, b: i64) -> Option<i64> {
+        match self {
+            Self::Add => a.checked_add(b),
+            Self::Subtract => a.checked_sub(b),
+            Self::Multiply => a.checked_mul(b),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Than {
+    Less,
+    AtMost,
+    More,
+    AtLeast,
+}
+
+impl Than {
+    fn holds(self, a: i64, b: i64) -> bool {
+        match self {
+            Self::Less => a < b,
+            Self::AtMost => a <= b,
+            Self::More => a > b,
+            Self::AtLeast => a >= b,
+        }
+    }
 }
 
 struct Inline {
@@ -98,17 +137,34 @@ struct Inline {
     code: Code,
 }
 
+/// Code that may run often without being a function of its own.
+struct Hot {
+    code: Code,
+    #[cfg(not(target_family = "wasm"))]
+    machine: emit::Slot,
+}
+
+impl From<Code> for Hot {
+    fn from(code: Code) -> Self {
+        Self {
+            code,
+            #[cfg(not(target_family = "wasm"))]
+            machine: emit::Slot::default(),
+        }
+    }
+}
+
 struct Definition {
     id: BindingId,
     /// How many definitions can wait for one another below it.
     height: usize,
-    code: Code,
+    code: Hot,
     at: At,
 }
 
 enum Clause {
     Each(usize, Code, At),
-    Guard(Code, At),
+    Guard(Hot, At),
 }
 
 enum Callee {
@@ -145,6 +201,8 @@ struct Body {
     places: Cell<usize>,
     /// Nothing until the first run, then `None` if lowering refused.
     code: OnceCell<Option<Code>>,
+    #[cfg(not(target_family = "wasm"))]
+    machine: emit::Slot,
 }
 
 /// Declared types that are plain names such as `Int`. The evaluator checks
@@ -798,9 +856,9 @@ impl<'p> Lowering<'p> {
                     Some(_) => return None,
                 }
             }
-            (Kind::Plus, _) => Code::Arithmetic(i64::checked_add, pair, at),
-            (Kind::Minus, _) => Code::Arithmetic(i64::checked_sub, pair, at),
-            (Kind::Star, _) => Code::Arithmetic(i64::checked_mul, pair, at),
+            (Kind::Plus, _) => Code::Arithmetic(Math::Add, pair, at),
+            (Kind::Minus, _) => Code::Arithmetic(Math::Subtract, pair, at),
+            (Kind::Star, _) => Code::Arithmetic(Math::Multiply, pair, at),
             (Kind::Slash | Kind::Caret | Kind::Range, _) => Code::Combine(pair, at),
             (Kind::In, _) => {
                 let mut pair = pair;
@@ -813,10 +871,10 @@ impl<'p> Lowering<'p> {
             }
             (Kind::Compare, "==") => Code::Equal(true, pair, at),
             (Kind::Compare, "!=") => Code::Equal(false, pair, at),
-            (Kind::Compare, "<") => Code::Order(Ordering::is_lt, pair, at),
-            (Kind::Compare, "<=") => Code::Order(Ordering::is_le, pair, at),
-            (Kind::Compare, ">") => Code::Order(Ordering::is_gt, pair, at),
-            (Kind::Compare, ">=") => Code::Order(Ordering::is_ge, pair, at),
+            (Kind::Compare, "<") => Code::Order(Than::Less, pair, at),
+            (Kind::Compare, "<=") => Code::Order(Than::AtMost, pair, at),
+            (Kind::Compare, ">") => Code::Order(Than::More, pair, at),
+            (Kind::Compare, ">=") => Code::Order(Than::AtLeast, pair, at),
             _ => return None,
         })
     }
@@ -891,7 +949,7 @@ impl<'p> Lowering<'p> {
         for clause in parts {
             let value = self.code(&clause.first_child()?)?;
             if clause.kind() == Kind::Guard {
-                clauses.push(Clause::Guard(value, self.at(&clause)));
+                clauses.push(Clause::Guard(value.into(), self.at(&clause)));
                 continue;
             }
             let name = loop_variable(clause.clone())?;
@@ -907,7 +965,7 @@ impl<'p> Lowering<'p> {
         }
         let element = self.code(&element)?;
         self.scopes.truncate(depth);
-        Some(Code::Collect(clauses, Box::new(element)))
+        Some(Code::Collect(clauses, Box::new(element.into())))
     }
 
     /// A loop whose every step has a frame of its own.
@@ -1084,7 +1142,7 @@ impl<'p> Lowering<'p> {
         let code = Rc::new(Definition {
             id,
             height,
-            code,
+            code: code.into(),
             at: at_source,
         });
         self.values.insert(id, code.clone());
@@ -1505,6 +1563,8 @@ struct Run<'r, 'p> {
     prune: usize,
     /// Finished frames, to use again.
     spare: Vec<Rc<Frame>>,
+    /// The call that ends the machine code that just ran.
+    next: Option<Step>,
 }
 
 enum Step {
@@ -1540,6 +1600,7 @@ impl<'r, 'p> Run<'r, 'p> {
             kept: vec![],
             prune: 1024,
             spare: vec![],
+            next: None,
         }
     }
 
@@ -1745,7 +1806,7 @@ impl Run<'_, '_> {
             }
             let mut kind = result(&body).map(|r| r.ty.clone());
             loop {
-                let step = self.step(body.code(self.program, self.pool)?, &frame);
+                let step = self.act(&body, &frame)?;
                 let (next, inner) = match step {
                     None => {
                         self.trace(&body, at, earlier);
@@ -1806,6 +1867,41 @@ impl Run<'_, '_> {
         answer
     }
 
+    /// Run the code of a function, as machine code once it ran often.
+    fn act(&mut self, body: &Rc<Body>, frame: &Rc<Frame>) -> Option<Option<Step>> {
+        let code = body.code(self.program, self.pool)?;
+        #[cfg(not(target_family = "wasm"))]
+        if !self.traced
+            && !self.watched
+            && let Some(machine) = body.machine.get(code)
+        {
+            return Some(match machine.run(self, frame) {
+                emit::Outcome::Failed => None,
+                emit::Outcome::Done(v) => Some(Step::Done(v)),
+                emit::Outcome::Rest(code) => self.step(code, frame),
+                emit::Outcome::Jump(step) => Some(step),
+            });
+        }
+        Some(self.step(code, frame))
+    }
+
+    /// The value of code that may run often.
+    fn hot(&mut self, hot: &Hot, frame: &Rc<Frame>) -> Option<Value> {
+        #[cfg(not(target_family = "wasm"))]
+        if !self.traced
+            && !self.watched
+            && let Some(machine) = hot.machine.get(&hot.code)
+        {
+            return match machine.run(self, frame) {
+                emit::Outcome::Failed => None,
+                emit::Outcome::Done(v) => Some(v),
+                emit::Outcome::Rest(code) => self.value(code, frame),
+                emit::Outcome::Jump(step) => self.finish(step),
+            };
+        }
+        self.value(&hot.code, frame)
+    }
+
     /// Run code that ends a function. A call there replaces the frame.
     fn step(&mut self, mut code: &Code, frame: &Rc<Frame>) -> Option<Step> {
         loop {
@@ -1839,17 +1935,12 @@ impl Run<'_, '_> {
                         .map(Step::Done);
                 }
                 let frame = self.fill(&body, None, args, from)?;
-                self.check(&body, &frame, at)?;
-                match self.machine(&body, &frame) {
-                    Some(v) => Step::Done(v),
-                    None => self.proceed(body, frame, at)?,
-                }
+                return self.begin(body, frame, at, true);
             }
             Callee::Local(up, i) => {
                 let body = self.pool.body(*i);
                 let frame = self.fill(&body, Some(outward(from, *up)?), args, from)?;
-                self.check(&body, &frame, at)?;
-                self.proceed(body, frame, at)?
+                return self.begin(body, frame, at, false);
             }
             Callee::Foreign(id) => {
                 let values = self.values(args, from)?;
@@ -1879,6 +1970,41 @@ impl Run<'_, '_> {
                 }
             },
         })
+    }
+
+    /// Start a function whose arguments are in its frame.
+    fn begin(&mut self, body: Rc<Body>, frame: Rc<Frame>, at: &At, module: bool) -> Option<Step> {
+        self.check(&body, &frame, at)?;
+        if module && let Some(v) = self.machine(&body, &frame) {
+            return Some(Step::Done(v));
+        }
+        self.proceed(body, frame, at)
+    }
+
+    /// The same with values that machine code computed.
+    #[cfg(not(target_family = "wasm"))]
+    fn enter_with(
+        &mut self,
+        callee: &Callee,
+        from: &Rc<Frame>,
+        values: impl ExactSizeIterator<Item = Value>,
+        at: &At,
+    ) -> Option<Step> {
+        let (body, outer) = match callee {
+            Callee::Routine(i) => (self.pool.body(*i), None),
+            Callee::Local(up, i) => (self.pool.body(*i), Some(outward(from, *up)?)),
+            _ => unreachable!("only a known function takes values"),
+        };
+        if outer.is_none() && body.code(self.program, self.pool).is_none() {
+            let values = values.collect();
+            let f = self.function(body.id?);
+            return self.foreign(f, values, at).map(Step::Done);
+        }
+        let frame = self.frame(&body, outer);
+        for (place, v) in frame.places.borrow_mut().iter_mut().zip(values) {
+            *place = Place::Full(v);
+        }
+        self.begin(body, frame, at, outer.is_none())
     }
 
     fn inline(&mut self, call: &Inline, frame: &Rc<Frame>) -> Option<Value> {
@@ -2252,7 +2378,7 @@ impl Run<'_, '_> {
                     let (a, b) = (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?);
                     if let (Value::Integer(a), Value::Integer(b)) = (&a, &b)
                         && !self.traced
-                        && let Some(n) = op(*a, *b)
+                        && let Some(n) = op.apply(*a, *b)
                     {
                         return Some(Value::Integer(n));
                     }
@@ -2310,30 +2436,15 @@ impl Run<'_, '_> {
                 }
             },
             Code::Within(parts, at) => {
-                let test = |item: &Value, list: &Value| {
-                    let Value::List(xs) = list else {
-                        return None;
-                    };
-                    let mut found = false;
-                    for x in xs {
-                        found |= match (x, item) {
-                            (Value::String(a), Value::String(b)) => a == b,
-                            (Value::Integer(a), Value::Integer(b)) => a == b,
-                            (Value::Bool(a), Value::Bool(b)) => a == b,
-                            _ => return None,
-                        }
-                    }
-                    Some(found)
-                };
                 let item = self.value(&parts[0], frame)?;
-                match self.find(&parts[1], frame, |list| test(&item, list))? {
+                match self.find(&parts[1], frame, |list| contains(list, &item))? {
                     Ok(yes) => return Some(Ok(yes)),
                     Err(list) => self.combine(item, list, at)?,
                 }
             }
             Code::Order(test, parts, at) => {
                 match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
-                    (Value::Integer(a), Value::Integer(b)) => return Some(Ok(test(a.cmp(&b)))),
+                    (Value::Integer(a), Value::Integer(b)) => return Some(Ok(test.holds(a, b))),
                     (a, b) => self.combine(a, b, at)?,
                 }
             }
@@ -2456,11 +2567,11 @@ impl Run<'_, '_> {
                 // `why` does not look into definitions.
                 self.defining.push(code.id);
                 let v = if self.traced {
-                    self.quietly(|run| run.nested(&code.code, home, &code.at))?
+                    self.quietly(|run| run.nested(&code.code.code, home, &code.at))?
                 } else if code.height.is_multiple_of(64) {
-                    self.nested(&code.code, home, &code.at)?
+                    self.nested(&code.code.code, home, &code.at)?
                 } else {
-                    self.value(&code.code, home)?
+                    self.hot(&code.code, home)?
                 };
                 self.defining.pop();
                 let v = self.named(v, code.id);
@@ -3068,18 +3179,18 @@ impl Run<'_, '_> {
     fn collect(
         &mut self,
         clauses: &[Clause],
-        element: &Code,
+        element: &Hot,
         frame: &Rc<Frame>,
         out: &mut Vec<Value>,
         budget: &mut usize,
     ) -> Option<()> {
         let Some((clause, rest)) = clauses.split_first() else {
-            out.push(self.value(element, frame)?);
+            out.push(self.hot(element, frame)?);
             return Some(());
         };
         match clause {
             Clause::Guard(test, site) => {
-                let answer = self.value(test, frame)?;
+                let answer = self.hot(test, frame)?;
                 if self.decided(answer, site)? {
                     self.collect(rest, element, frame, out, budget)?;
                 }
@@ -3098,6 +3209,23 @@ impl Run<'_, '_> {
         }
         Some(())
     }
+}
+
+/// Whether a list holds an item, if all are plain values of one kind.
+fn contains(list: &Value, item: &Value) -> Option<bool> {
+    let Value::List(xs) = list else {
+        return None;
+    };
+    let mut found = false;
+    for x in xs {
+        found |= match (x, item) {
+            (Value::String(a), Value::String(b)) => a == b,
+            (Value::Integer(a), Value::Integer(b)) => a == b,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            _ => return None,
+        }
+    }
+    Some(found)
 }
 
 /// The field that a chain of members names, inside the value at its root.

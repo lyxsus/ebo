@@ -590,3 +590,82 @@ mod tests {
         assert_eq!(Vec::from(short).len(), 2);
     }
 }
+
+/// Where machine code finds the parts of a list or a record, in bytes. The
+/// compiler may order the fields of a struct as it likes, so these are measured.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy)]
+pub(super) struct Offsets {
+    /// In a list: the pointer to its buffer, and its length.
+    pub buffer: i32,
+    pub len: i32,
+    /// From a buffer: the pointer to its first element.
+    pub elements: i32,
+    /// From the body of a record: its names, and the pointer to its values.
+    pub names: i32,
+    pub fields: i32,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Offsets {
+    /// `None` if this build does not lay values out in a way that is known.
+    pub(super) fn measure() -> Option<Self> {
+        use std::mem::offset_of;
+        let items: Items = vec![Value::Null, Value::Null].into();
+        let buffer = shared_at(&items.buffer)?;
+        let vector = vector_at(&[Value::Null, Value::Null])?;
+        let body = Rc::new(Body::new(Names::default(), vec![Value::Null]));
+        let inside = shared_at(&body)?;
+        let offset = |n: usize| i32::try_from(n).ok();
+        Some(Self {
+            buffer: offset(offset_of!(Items, buffer))?,
+            len: offset(offset_of!(Items, len))?,
+            elements: offset(buffer + offset_of!(Buffer, items) + vector)?,
+            names: offset(inside + offset_of!(Body, names))?,
+            fields: offset(inside + offset_of!(Body, values) + vector)?,
+        })
+    }
+}
+
+/// The address that a shared pointer holds.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn address<T>(shared: &Rc<T>) -> usize {
+    const { assert!(size_of::<Rc<T>>() == size_of::<usize>()) };
+    // SAFETY: a pointer to a sized value is one word, checked above.
+    unsafe { std::mem::transmute_copy::<Rc<T>, usize>(shared) }
+}
+
+/// From the address in a shared pointer to the value, if the count of owners
+/// comes first there.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn shared_at<T>(shared: &Rc<T>) -> Option<usize> {
+    let start = address(shared);
+    let count = || {
+        // SAFETY: the allocation of a shared value starts here, and its counts
+        // are whole words.
+        unsafe { std::ptr::read(start as *const usize) }
+    };
+    let before = count();
+    let more = shared.clone();
+    let counts = before == Rc::strong_count(shared) - 1 && count() == before + 1;
+    drop(more);
+    (counts && count() == before).then(|| Rc::as_ptr(shared) as usize - start)
+}
+
+/// Where a vector holds the address of its elements.
+#[cfg(not(target_family = "wasm"))]
+pub(super) fn vector_at<T: Clone>(sample: &[T]) -> Option<usize> {
+    let vector = sample.to_vec();
+    const { assert!(size_of::<Vec<T>>() == 3 * size_of::<usize>()) };
+    // SAFETY: a vector is three words, checked above, all of them initialized.
+    let words = unsafe { std::mem::transmute_copy::<Vec<T>, [usize; 3]>(&vector) };
+    let at = words.iter().position(|w| *w == vector.as_ptr() as usize)?;
+    Some(at * size_of::<usize>())
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Near {
+    pub(super) fn known(&self) -> Option<(Names, usize)> {
+        self.0.borrow().clone()
+    }
+}
