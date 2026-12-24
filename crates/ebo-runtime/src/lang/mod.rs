@@ -33,6 +33,7 @@ const SOURCES: &str = include_str!("sources.ebo");
 const PROJECT: &str = include_str!("project.ebo");
 const RESOLVE: &str = include_str!("resolve.ebo");
 const STEPS: &str = include_str!("steps.ebo");
+const CHOICES: &str = include_str!("choices.ebo");
 
 #[cfg(test)]
 fn library(name: &str, text: &str) -> Result<Program, String> {

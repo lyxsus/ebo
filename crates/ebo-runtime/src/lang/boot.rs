@@ -15,7 +15,7 @@ use std::{
     sync::mpsc::{Receiver, Sender, channel},
 };
 
-const SHIPPED: [(&str, &[u8]); 32] = [
+const SHIPPED: [(&str, &[u8]); 34] = [
     ("lexer.ebo", include_bytes!("boot/lexer.tree")),
     ("parser.ebo", include_bytes!("boot/parser.tree")),
     ("format.ebo", include_bytes!("boot/format.tree")),
@@ -35,6 +35,8 @@ const SHIPPED: [(&str, &[u8]); 32] = [
     ("stream.ebo", include_bytes!("boot/stream.tree")),
     ("session.ebo", include_bytes!("boot/session.tree")),
     ("model.ebo", include_bytes!("boot/model.tree")),
+    ("generate.ebo", include_bytes!("boot/generate.tree")),
+    ("choices.ebo", include_bytes!("boot/choices.tree")),
     ("cluster.ebo", include_bytes!("boot/cluster.tree")),
     ("http.ebo", include_bytes!("boot/http.tree")),
     ("db.ebo", include_bytes!("boot/db.tree")),
@@ -93,6 +95,7 @@ pub(super) fn link(name: &str, text: &str) -> Program {
                 "src::resolve" => saved("resolve.ebo", super::RESOLVE),
                 "src::package" => saved("package.ebo", super::PACKAGE),
                 "src::steps" => saved("steps.ebo", super::STEPS),
+                "src::choices" => saved("choices.ebo", super::CHOICES),
                 _ => Err(format!("unsupported embedded dependency {path}")),
             })
             .map_err(|e| e.to_string())

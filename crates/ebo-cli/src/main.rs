@@ -126,7 +126,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         | ("inspect", "coverage" | "debug" | "bench") => tools::run(op, args),
         ("", "apply") => app::apply(args),
         ("", "save") => save::run(args),
-        ("", "chat") => generate::chat::run(args),
+        ("", "chat") => system::model("chat", &args),
         ("", "doc")
             if args.iter().any(|a| {
                 a == "std" || a == "host" || a.starts_with("std::") && !Path::new(a).exists()
@@ -158,7 +158,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app ui", _) => ui::run(op, args),
         ("app cluster", _) => system::cluster(&subcommand(args)),
         ("model", "export" | "inspect") => model::run(subcommand(args)),
-        ("model", "generate") => generate::run(args),
+        ("model", "generate") => system::model("generate", &args),
         ("model", "quantize") => system::model("quantize", &args),
         ("model", "branch") => branch::run(args),
         ("model", "document" | "tokenize" | "investigate") => system::model(op, &args),

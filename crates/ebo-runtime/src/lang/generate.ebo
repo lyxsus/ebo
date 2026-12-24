@@ -1,0 +1,1250 @@
+# `ebo model generate` and `ebo chat`: the loops over the model passes. The
+# host reads the checkpoint and runs one pass at a time.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ floor } = std::math.
+{ fail, failed, try, ask, finish, finished, usage, follow } = src::steps.
+{ guard } = src::calls.
+choices = src::choices.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+MOST = 9223372036854775807.
+CHUNK = 64.
+CONSTRAINTS = ["--choices", "--record"].
+NO_CONSTRAINT = (flag: "", text: "").
+
+# Ask for a number as the option's type reads it, or null.
+number(kind, text, s, next) = ask("number", (kind: kind, text: text), s, next).
+
+pub start(op, a) = if {
+    op == "chat" => if(count(a) == 0, usage(), chat(a));
+    else => generate(a)
+}.
+
+# The model's stop tokens, ascending: one or a list in each source.
+stopTokens(sources) = {
+    all = gather([ids(source) for source in sources]).
+    unique = uniqueKeys(all).
+    [unique[i] for i in sortOrder(unique)]
+}.
+whole(value) = jsonKind(value) == "integer".
+ids(value) = if {
+    whole(value) => [value];
+    jsonKind(value) == "array" => [v for v in value if whole(v)];
+    else => []
+}.
+gather(lists) = {
+    step(all, i) = concat(all, lists[i]).
+    iterate([], count(lists), step)
+}.
+part(record, name) = if(get(record, name)::tag == "Some", get(record, name)::value, null()).
+
+isCount(value) = if(whole(value), value >= 0, false).
+
+# How many positions the model holds, or `other`.
+positions(config, other) = {
+    most = part(config, "max_position_embeddings").
+    old = part(config, "n_positions").
+    n = if(isCount(most), most, if(isCount(old), old, other)).
+    if(n > 65536, 65536, n)
+}.
+
+vocabulary(config) = part(config, "vocab_size").
+
+# `generate PROGRAM ROOT [--prompt] IDS --steps N [options]`.
+generate(a) = if {
+    count(a) < 2 => usage();
+    count(a) > 2 & a[2] == "--prompt" => ask(
+        "tokenizer",
+        a[1],
+        (a: a, at: 3, prompt: true),
+        positional
+    );
+    else => positional((a: a, at: 2, prompt: false), null())
+}.
+
+positional(s, nothing) = {
+    a = s::a.
+    at = s::at.
+    if {
+        count(a) < at + 3 => usage();
+        a[at + 1] != "--steps" => usage();
+        else => number("usize", a[at + 2], s, stepsRead)
+    }
+}.
+
+stepsRead(s, steps) = if(
+    if(isNull(steps), true, steps < 1 | steps > 4096),
+    fail("expected 1 to 4096 generation steps"),
+    flags((
+        a: s::a,
+        prompt: s::prompt,
+        input: s::a[s::at],
+        steps: steps,
+        at: s::at + 3,
+        seen: [],
+        o: emptyMap(),
+        others: []
+    ))
+).
+
+# The value of an option, or `other`.
+option(o, name, other) = {
+    found = get(o, name).
+    if(found::tag == "Some", found::value, other)
+}.
+given(o, name) = get(o, name)::tag == "Some".
+
+onward(s, at, o, others) = flags((
+    a: s::a,
+    prompt: s::prompt,
+    input: s::input,
+    steps: s::steps,
+    at: at,
+    seen: concat(s::seen, [s::a[s::at]]),
+    o: o,
+    others: others
+)).
+
+SWITCHES = ["--plan", "--no-fusion", "--kv-cache"].
+
+flags(s) = if {
+    s::at >= count(s::a) => sampled(s);
+    else => {
+        flag = s::a[s::at].
+        if {
+            flag in s::seen => fail(concat("duplicate ", flag));
+            flag in SWITCHES => onward(s, s::at + 1, put(s::o, flag, true), s::others);
+            s::at + 1 >= count(s::a) => usage();
+            else => flagValue(s, flag, s::a[s::at + 1])
+        }
+    }
+}.
+
+keep(s, name, value) = onward(s, s::at + 2, put(s::o, name, value), s::others).
+
+# A sampling option also turns sampling on.
+sample(s, name, value) = onward(
+    s,
+    s::at + 2,
+    put(put(s::o, name, value), "sample", true),
+    s::others
+).
+
+flagValue(s, flag, value) = if {
+    flag == "--prefill-chunk" => number("usize", value, s, chunkRead);
+    flag in CONSTRAINTS => if(
+        given(s::o, "constraint"),
+        fail("--choices and --record exclude each other"),
+        keep(s, "constraint", (flag: flag, text: value))
+    );
+    flag == "--device" => if {
+        value == "metal" => keep(s, "metal", true);
+        value == "cpu" => keep(s, "metal", false);
+        else => fail("expected cpu or metal")
+    };
+    flag == "--temperature" => number("f32", value, s, temperatureRead);
+    flag == "--top-p" => number("f32", value, s, topPRead);
+    flag == "--top-k" => number("i64", value, s, topKRead);
+    flag == "--seed" => number("i64", value, s, seedRead);
+    else => onward(s, s::at + 2, s::o, concat(s::others, [flag, value]))
+}.
+
+chunkRead(s, n) = if(
+    if(isNull(n), true, n < 1 | n > 65536),
+    fail("expected --prefill-chunk between 1 and 65536"),
+    keep(s, "chunk", n)
+).
+temperatureRead(s, x) = if(
+    isNull(x),
+    fail("bad temperature"),
+    sample(s, "temp", x)
+).
+topPRead(s, x) = if(isNull(x), fail("bad top-p"), sample(s, "topP", x)).
+topKRead(s, n) = if(isNull(n), fail("bad top-k"), sample(s, "k", n)).
+seedRead(s, n) = if(isNull(n), fail("bad seed"), sample(s, "seed", n)).
+
+# A float option is its value and its text. One that is not finite is -1,
+# which no check accepts.
+validSampling(temp, k, p, seed) = temp::value >= 0 & k >= 0 & p::value > 0 & p::value <= 1 & seed >= 0.
+
+sampled(s) = number("f32", "1", s, defaulted).
+
+defaulted(s, one) = {
+    temp = option(s::o, "temp", one).
+    p = option(s::o, "topP", one).
+    k = option(s::o, "k", 0).
+    seed = option(s::o, "seed", 0).
+    rest = s::others.
+    trace = count(rest) == 2 & rest[0] == "--trace".
+    if {
+        !validSampling(temp, k, p, seed) => fail("invalid sampling parameters");
+        seed > MOST - (s::steps - 1) => fail("invalid sampling parameters");
+        count(rest) != 0 & !(count(rest) == 2 & (trace | rest[0] == "--logits")) => usage();
+        else => {
+            o = (
+                a: s::a,
+                prompt: s::prompt,
+                input: s::input,
+                steps: s::steps,
+                plan: given(s::o, "--plan"),
+                fusion: !given(s::o, "--no-fusion"),
+                cached: given(s::o, "--kv-cache"),
+                chunk: option(s::o, "chunk", null()),
+                metal: option(s::o, "metal", false),
+                sample: given(s::o, "sample"),
+                constraint: option(s::o, "constraint", NO_CONSTRAINT),
+                temp: temp,
+                p: p,
+                k: k,
+                seed: seed,
+                trace: trace,
+                output: if(count(rest) == 0, null(), rest[1])
+            ).
+            if(
+                s::prompt,
+                ask("encode", s::input, o, tokens),
+                try("tokenIds", s::input, o, tokens, badIds)
+            )
+        }
+    }
+}.
+
+badIds(o, message) = fail(concat("expected JSON token IDs: ", message)).
+
+tokens(o, found) = ask(
+    "jsonText",
+    join([o::a[1], "config.json"], "/"),
+    (o: o, tokens: found),
+    configText
+).
+configText(s, text) = ask("parse", text, s, configured).
+
+configured(s, config) = {
+    o = s::o.
+    vocab = vocabulary(config).
+    limit = positions(config, 4096).
+    n = count(s::tokens).
+    if {
+        !whole(vocab) => fail("missing vocab_size");
+        n == 0 | n + o::steps - 1 > limit | count(
+            [i for i in s::tokens if i < 0 | i >= vocab]
+        ) > 0 => fail("token IDs outside vocabulary or context");
+        else => {
+            stops = stopTokens([part(config, "eos_token_id")]).
+            t = (o: o, tokens: s::tokens, vocab: vocab, stops: stops).
+            if(
+                o::constraint::flag == "",
+                constrained(t, null()),
+                choices::load(
+                    (
+                        flag: o::constraint::flag,
+                        text: o::constraint::text,
+                        tokenizer: o::prompt,
+                        stops: stops,
+                        vocab: vocab
+                    ),
+                    guard(t, constrained, failed)
+                )
+            )
+        }
+    }
+}.
+
+constrained(t, ch) = {
+    o = t::o.
+    need = if(isNull(ch), 0, choices::longest(ch)).
+    n = count(t::tokens).
+    width = if(isNull(o::chunk), n, o::chunk).
+    prefix = floor((n + width - 1) / width) - 1.
+    if {
+        need > o::steps => fail(
+            join(
+                [
+                    o::constraint::flag,
+                    " needs --steps ",
+                    toJson(need),
+                    " to complete every choice"
+                ],
+                ""
+            )
+        );
+        !isNull(o::chunk) & !o::cached => fail("--prefill-chunk requires --kv-cache");
+        prefix > 0 & o::trace => fail(
+            "--trace requires a single prefill. Use --logits to concatenate chunk results"
+        );
+        prefix > 0 & !isNull(o::output) & n * t::vocab > 67108864 => fail(
+            "chunked --logits exceeds the 67108864 element output limit"
+        );
+        else => ask(
+            "read",
+            o::a[0],
+            (t: t, ch: ch, width: width, prefix: prefix),
+            program
+        )
+    }
+}.
+
+program(s, source) = ask(
+    "linkModel",
+    (
+        file: s::t::o::a[0],
+        source: join(
+            [
+                source,
+                "\neboNextId = ",
+                choices::selection(s::t::o::sample, !isNull(s::ch)),
+                "."
+            ],
+            ""
+        ),
+        message: "generation accepts only explicitly supplied checkpoint inputs"
+    ),
+    s,
+    linked
+).
+linked(s, hidden) = ask("checkpoint", s::t::o::a[1], s, loaded).
+
+loaded(s, nothing) = pass((
+    s: s,
+    number: 0,
+    tokens: s::t::tokens,
+    generated: [],
+    cursor: if(isNull(s::ch), null(), choices::start(s::ch)),
+    fed: 0
+)).
+
+# One pass. A prefill chunk contributes to the same KV history. It does not
+# generate a token, consume a seed, or test for the end. Forced tokens are read
+# before the one that predicts, so their scores are never computed.
+pass(g) = {
+    s = g::s.
+    o = s::t::o.
+    step = count(g::generated).
+    n = count(g::tokens).
+    start = if(o::cached, g::fed, 0).
+    catchUp = o::cached & step > 0 & n - start > 1.
+    prefill = g::number < s::prefix.
+    end = if {
+        prefill => start + s::width;
+        catchUp => n - 1;
+        else => n
+    }.
+    current = [g::tokens[i] for i in arange(start, end, 1)].
+    inputs = (position: start, tokens: current).
+    ask(
+        "generatePass",
+        (
+            inputs: inputs,
+            sample: if(
+                o::sample,
+                (temp: o::temp::value, p: o::p::value, k: o::k, seed: o::seed + step),
+                null()
+            ),
+            allowed: if(isNull(g::cursor), null(), choices::allowed(s::ch, g::cursor)),
+            fusion: o::fusion,
+            metal: o::metal,
+            cached: o::cached,
+            vocab: s::t::vocab,
+            prefill: prefill,
+            catchUp: catchUp,
+            first: step == 0,
+            output: !isNull(o::output),
+            chunked: s::prefix > 0,
+            trace: o::trace,
+            explain: o::plan
+        ),
+        (g: g, fed: end),
+        passed
+    )
+}.
+
+continued(g, fed, tokens, generated, cursor) = pass((
+    s: g::s,
+    number: g::number + 1,
+    tokens: tokens,
+    generated: generated,
+    cursor: cursor,
+    fed: fed
+)).
+
+passed(c, id) = {
+    g = c::g.
+    ch = g::s::ch.
+    if {
+        isNull(id) => continued(g, c::fed, g::tokens, g::generated, g::cursor);
+        isNull(g::cursor) => {
+            generated = concat(g::generated, [id]).
+            if(
+                id in g::s::t::stops | count(generated) == g::s::t::o::steps,
+                done(g, concat(g::tokens, [id]), generated, null()),
+                continued(g, c::fed, concat(g::tokens, [id]), generated, null())
+            )
+        };
+        else => {
+            after = choices::advance(ch, g::cursor, id).
+            if(
+                isNull(after),
+                fail("generated token outside the allowed choices"),
+                force(
+                    c,
+                    concat(g::tokens, [id]),
+                    concat(g::generated, [id]),
+                    after
+                )
+            )
+        }
+    }
+}.
+
+# Tokens without an alternative need no prediction. The next pass reads them
+# together with the one selected here.
+force(c, tokens, generated, cursor) = {
+    g = c::g.
+    ch = g::s::ch.
+    id = choices::forced(ch, cursor).
+    if {
+        !isNull(id) => force(
+            c,
+            concat(tokens, [id]),
+            concat(generated, [id]),
+            choices::advance(ch, cursor, id)
+        );
+        choices::complete(ch, cursor) => done(g, tokens, generated, cursor);
+        else => continued(g, c::fed, tokens, generated, cursor)
+    }
+}.
+
+done(g, tokens, generated, cursor) = {
+    o = g::s::t::o.
+    d = (g: g, tokens: tokens, generated: generated, cursor: cursor, plan: null(), answer: null(), text: null()).
+    if(
+        isNull(o::output),
+        planned(d, null()),
+        ask("saveOutput", o::output, d, planned)
+    )
+}.
+
+with(d, plan, answer, text) = (
+    g: d::g,
+    tokens: d::tokens,
+    generated: d::generated,
+    cursor: d::cursor,
+    plan: plan,
+    answer: answer,
+    text: text
+).
+
+planned(d, nothing) = if(
+    d::g::s::t::o::plan,
+    ask("plans", null(), d, operations),
+    answered(d)
+).
+operations(d, plans) = answered(with(d, plans, null(), null())).
+
+# The selected answer. A record must also be what its tokens spell.
+answered(d) = {
+    ch = d::g::s::ch.
+    if {
+        isNull(d::cursor) => worded(d);
+        !choices::complete(ch, d::cursor) => fail("incomplete choice");
+        else => {
+            answer = choices::selected(ch, d::cursor).
+            e = with(d, d::plan, answer, null()).
+            if {
+                count(ch::names) == 0 => worded(e);
+                !d::g::s::t::o::prompt => fail("--record requires --prompt");
+                else => ask("decodeText", (ids: d::generated, skip: false), e, spelled)
+            }
+        }
+    }
+}.
+
+spelled(d, text) = try(
+    "parse",
+    text,
+    (d: d, text: text),
+    compared,
+    misspelled
+).
+misspelled(s, message) = mismatch(s).
+compared(s, value) = if(
+    value == parseJson(s::d::answer),
+    worded(s::d),
+    mismatch(s)
+).
+mismatch(s) = fail(
+    join(
+        ["the generated tokens spell ", toJson(s::text), ", not ", s::d::answer],
+        ""
+    )
+).
+
+worded(d) = if(
+    d::g::s::t::o::prompt,
+    ask("decodeText", (ids: d::tokens, skip: true), d, reported),
+    reported(d, null())
+).
+
+# The report, its fields sorted by name. A member with no text is left out.
+object(members) = join(
+    [
+        "{",
+        join(
+            [join([toJson(m[0]), ":", m[1]], "") for m in members if m[1] != ""],
+            ","
+        ),
+        "}"
+    ],
+    ""
+).
+
+reported(d, text) = {
+    s = d::g::s.
+    o = s::t::o.
+    sampling = object([
+        ["seed", toJson(o::seed)],
+        ["temperature", o::temp::text],
+        ["top_k", toJson(o::k)],
+        ["top_p", o::p::text]
+    ]).
+    prefill = if(
+        isNull(o::chunk),
+        "",
+        object([["chunk", toJson(o::chunk)], ["passes", toJson(s::prefix + 1)]])
+    ).
+    plan = if(
+        o::plan,
+        object([
+            ["fusion", toJson(o::fusion)],
+            ["operations", toJson(d::plan)],
+            ["prefill", prefill]
+        ]),
+        ""
+    ).
+    answer = if(isNull(d::answer), "", d::answer).
+    record = o::constraint::flag == "--record".
+    report = object([
+        ["choice", if(record, "", answer)],
+        ["device", toJson(if(o::metal, "metal", "cpu"))],
+        ["generated", toJson(d::generated)],
+        ["plan", plan],
+        ["precision", toJson("Float32")],
+        ["record", if(record, answer, "")],
+        ["sampling", if(o::sample, sampling, "")],
+        ["text", if(isNull(text), "", toJson(text))],
+        ["tokens", toJson(d::tokens)]
+    ]).
+    ask("write", concat(report, "\n"), null(), wrote)
+}.
+wrote(s, nothing) = finish(true).
+
+# `chat ROOT [options]`: a conversation with one KV cache across the turns. The
+# checkpoint's own chat template writes the prompt.
+chat(a) = ask(
+    "jsonText",
+    join([a[0], "config.json"], "/"),
+    a,
+    chatConfigText
+).
+chatConfigText(a, text) = ask("parse", text, a, chatConfig).
+chatConfig(a, config) = ask(
+    "exists",
+    join([a[0], "generation_config.json"], "/"),
+    (a: a, config: config),
+    hasDefaults
+).
+hasDefaults(s, found) = if(
+    found,
+    ask(
+        "jsonText",
+        join([s::a[0], "generation_config.json"], "/"),
+        s,
+        defaultsText
+    ),
+    withDefaults(s, parseJson("{}"))
+).
+defaultsText(s, text) = ask("parse", text, s, withDefaults).
+withDefaults(s, defaults) = ask(
+    "nanos",
+    null(),
+    (a: s::a, config: s::config, defaults: defaults),
+    clocked
+).
+
+# Sampling defaults come from the checkpoint's generation_config.json.
+fallback(defaults, name, other) = {
+    value = part(defaults, name).
+    sampling = part(defaults, "do_sample") == true.
+    if(sampling & jsonKind(value) in ["integer", "number"], value, other)
+}.
+
+clocked(s, clock) = {
+    sampling = part(s::defaults, "do_sample") == true.
+    temp = fallback(s::defaults, "temperature", if(sampling, 1, 0)).
+    ask(
+        "number",
+        (kind: "f32", text: toJson(temp)),
+        (s: s, clock: clock),
+        defaultTemp
+    )
+}.
+defaultTemp(c, temp) = ask(
+    "number",
+    (kind: "f32", text: toJson(fallback(c::s::defaults, "top_p", 1))),
+    (c: c, temp: temp),
+    defaultTopP
+).
+defaultTopP(d, p) = {
+    s = d::c::s.
+    k = fallback(s::defaults, "top_k", 0).
+    o = put(
+        put(put(put(emptyMap(), "temp", d::temp), "topP", p), "k", floor(k)),
+        "seed",
+        d::c::clock
+    ).
+    chatFlags((s: s, at: 1, seen: [], o: o))
+}.
+
+chatNext(c, at, o) = chatFlags((
+    s: c::s,
+    at: at,
+    seen: concat(c::seen, [c::s::a[c::at]]),
+    o: o
+)).
+chatKeep(c, name, value) = chatNext(c, c::at + 2, put(c::o, name, value)).
+
+chatFlags(c) = {
+    a = c::s::a.
+    if {
+        c::at >= count(a) => chatChecked(c);
+        a[c::at] in c::seen => fail(concat("duplicate ", a[c::at]));
+        a[c::at] == "--think" => chatNext(c, c::at + 1, put(c::o, "think", true));
+        a[c::at] == "--stats" => chatNext(c, c::at + 1, put(c::o, "stats", true));
+        c::at + 1 >= count(a) => usage();
+        else => chatValue(c, a[c::at], a[c::at + 1])
+    }
+}.
+
+chatValue(c, flag, value) = if {
+    flag == "--program" => chatKeep(c, "program", value);
+    flag in CONSTRAINTS => if(
+        given(c::o, "constraint"),
+        fail("--choices and --record exclude each other"),
+        chatKeep(c, "constraint", (flag: flag, text: value))
+    );
+    flag == "--system" => chatKeep(c, "system", value);
+    flag == "--device" => if {
+        value == "metal" => chatKeep(c, "metal", true);
+        value == "cpu" => chatKeep(c, "metal", false);
+        else => fail("expected cpu or metal")
+    };
+    flag == "--max-tokens" => number("usize", value, (c: c, flag: flag, name: "maxTokens"), chatNumber);
+    flag == "--context" => number("usize", value, (c: c, flag: flag, name: "context"), chatNumber);
+    flag == "--top-k" => number("i64", value, (c: c, flag: flag, name: "k"), chatNumber);
+    flag == "--seed" => number("i64", value, (c: c, flag: flag, name: "seed"), chatNumber);
+    flag == "--temperature" => number("f32", value, (c: c, flag: flag, name: "temp"), chatNumber);
+    flag == "--top-p" => number("f32", value, (c: c, flag: flag, name: "topP"), chatNumber);
+    else => usage()
+}.
+chatNumber(s, n) = if(
+    isNull(n),
+    fail(concat("bad ", s::flag)),
+    chatKeep(s::c, s::name, n)
+).
+
+chatChecked(c) = {
+    s = c::s.
+    o = c::o.
+    temp = option(o, "temp", null()).
+    k = option(o, "k", 0).
+    p = option(o, "topP", null()).
+    seed = option(o, "seed", 0).
+    most = option(o, "maxTokens", 1024).
+    context = option(o, "context", 4096).
+    constraint = option(o, "constraint", NO_CONSTRAINT).
+    think = given(o, "think").
+    if {
+        !validSampling(temp, k, p, seed) => fail("invalid sampling parameters");
+        most == 0 | context < 2 | context > 65536 => fail(
+            "expected --max-tokens above 0 and --context between 2 and 65536"
+        );
+        think & constraint::flag != "" => fail(
+            concat(
+                constraint::flag,
+                " restricts the whole reply and cannot follow --think"
+            )
+        );
+        else => ask(
+            "tokenizer",
+            s::a[0],
+            (
+                root: s::a[0],
+                config: s::config,
+                defaults: s::defaults,
+                program: option(o, "program", null()),
+                metal: option(o, "metal", null()),
+                system: option(o, "system", null()),
+                think: think,
+                stats: given(o, "stats"),
+                temp: temp,
+                k: k,
+                p: p,
+                seed: seed,
+                most: most,
+                context: context,
+                constraint: constraint
+            ),
+            chatTokenizer
+        )
+    }
+}.
+
+chatTokenizer(o, nothing) = ask("template", o::root, o, chatTemplate).
+chatTemplate(o, nothing) = {
+    kind = part(o::config, "model_type").
+    qwen = kind == "qwen3".
+    if {
+        !isNull(o::program) => ask("readNamed", o::program, o, chatProgram);
+        qwen => {
+            name = if(
+                get(o::config, "quantization")::tag == "Some",
+                "qwen3-affine.ebo",
+                "qwen3-cached.ebo"
+            ).
+            ask("bundled", name, (o: o, name: name), bundled)
+        };
+        else => fail(
+            join(
+                [
+                    "no bundled program for model type ",
+                    if(jsonKind(kind) == "string", kind, "unknown"),
+                    ". Pass --program FILE"
+                ],
+                ""
+            )
+        )
+    }
+}.
+chatProgram(o, source) = chatLink(o, o::program, source).
+bundled(s, source) = chatLink(s::o, s::name, source).
+
+chatLink(o, file, source) = ask(
+    "linkModel",
+    (
+        file: file,
+        source: join(
+            [
+                source,
+                "\neboNextId = ",
+                choices::selection(true, o::constraint::flag != ""),
+                "."
+            ],
+            ""
+        ),
+        message: "chat accepts only explicitly supplied checkpoint inputs"
+    ),
+    o,
+    chatLinked
+).
+
+chatLinked(o, hidden) = {
+    stops = stopTokens([
+        part(o::config, "eos_token_id"),
+        part(o::defaults, "eos_token_id")
+    ]).
+    vocab = vocabulary(o::config).
+    c = (o: o, hidden: hidden, stops: stops, vocab: vocab).
+    if {
+        !whole(vocab) => fail("missing vocab_size");
+        o::constraint::flag == "" => chatChoices(c, null());
+        else => choices::load(
+            (
+                flag: o::constraint::flag,
+                text: o::constraint::text,
+                tokenizer: true,
+                stops: stops,
+                vocab: vocab
+            ),
+            guard(c, chatChoices, failed)
+        )
+    }
+}.
+
+# Every reply has room for one token, or for any of the choices.
+chatChoices(c, ch) = {
+    o = c::o.
+    need = if(isNull(ch), 1, choices::longest(ch)).
+    if(
+        o::constraint::flag != "" & need > o::most,
+        fail(
+            join(
+                [
+                    o::constraint::flag,
+                    " needs --max-tokens ",
+                    toJson(need),
+                    " to complete every choice"
+                ],
+                ""
+            )
+        ),
+        ask(
+            "terminal",
+            null(),
+            (
+                o: o,
+                hidden: c::hidden,
+                stops: c::stops,
+                vocab: c::vocab,
+                ch: ch,
+                need: need,
+                limit: positions(o::config, o::context)
+            ),
+            terminal
+        )
+    )
+}.
+
+terminal(c, found) = {
+    d = (
+        o: c::o,
+        hidden: c::hidden,
+        stops: c::stops,
+        vocab: c::vocab,
+        ch: c::ch,
+        need: c::need,
+        # The context option bounds the positions that the model has.
+        limit: if(c::limit > c::o::context, c::o::context, c::limit),
+        terminal: found[0],
+        mac: found[1]
+    ).
+    if(
+        found[0],
+        ask("warn", concat("Loading ", c::o::root), d, chatLoad),
+        chatLoad(d, null())
+    )
+}.
+chatLoad(d, nothing) = ask("checkpoint", d::o::root, d, chatLoaded).
+
+opening(o) = if(
+    isNull(o::system),
+    [],
+    [(role: "system", content: o::system)]
+).
+
+# A session: the messages, the tokens whose keys and values are cached, and the
+# number of tokens drawn so far.
+session(d, messages, fed, draws) = (
+    d: d,
+    messages: messages,
+    fed: fed,
+    draws: draws
+).
+
+chatLoaded(d, nothing) = {
+    s = session(d, opening(d::o), [], 0).
+    if(
+        d::terminal,
+        ask(
+            "warn",
+            "Type a message. /reset starts over, /exit or Ctrl-D quits.",
+            s,
+            prompted
+        ),
+        prompted(s, null())
+    )
+}.
+
+prompted(s, nothing) = if(
+    s::d::terminal,
+    ask("writeError", "\n> ", s, listen),
+    listen(s, null())
+).
+listen(s, nothing) = ask("line", null(), s, heard).
+
+heard(s, line) = if(
+    isNull(line),
+    finish(true),
+    {
+        text = trim(line::text).
+        if {
+            text == "" => prompted(s, null());
+            text == "/exit" => finish(true);
+            text == "/reset" => prompted(
+                session(s::d, opening(s::d::o), s::fed, s::draws),
+                null()
+            );
+            else => {
+                messages = concat(s::messages, [(role: "user", content: text)]).
+                ask(
+                    "renderChat",
+                    (messages: messages, think: s::d::o::think),
+                    (s: s, messages: messages),
+                    rendered
+                )
+            }
+        }
+    }
+).
+
+rendered(c, text) = ask("encode", text, c, encoded).
+
+encoded(c, prompt) = {
+    s = c::s.
+    d = s::d.
+    least = count(prompt) + d::need - 1.
+    if(
+        least >= d::limit,
+        {
+            why = join(
+                [
+                    "the conversation needs ",
+                    toJson(least),
+                    " tokens and the context holds ",
+                    toJson(d::limit)
+                ],
+                ""
+            ).
+            if(
+                !d::terminal,
+                fail(why),
+                ask("warn", concat(why, ". Use /reset to start over."), s, prompted)
+            )
+        },
+        ask("micros", null(), (c: c, prompt: prompt), begun)
+    )
+}.
+
+# A turn: the reply so far and the text of it that has been shown.
+begun(b, start) = {
+    c = b::c.
+    s = c::s.
+    prompt = b::prompt.
+    if(
+        count(prompt) == 0,
+        fail("empty prompt"),
+        {
+            most = count(prompt) - 1.
+            shared = [
+                i
+                for i in arange(0, if(count(s::fed) < most, count(s::fed), most), 1)
+                if s::fed[i] != prompt[i]
+            ].
+            kept = if {
+                count(shared) > 0 => shared[0];
+                count(s::fed) < most => count(s::fed);
+                else => most
+            }.
+            turn = (
+                d: s::d,
+                messages: c::messages,
+                draws: s::draws,
+                prompt: prompt,
+                start: start
+            ).
+            ask(
+                "truncate",
+                kept,
+                (turn: turn, fed: [s::fed[i] for i in arange(0, kept, 1)]),
+                truncated
+            )
+        }
+    )
+}.
+
+# The constraint starts anew for each reply.
+truncated(s, nothing) = {
+    t = s::turn.
+    ch = t::d::ch.
+    prefill((
+        t: t,
+        fed: s::fed,
+        draws: t::draws,
+        cursor: if(isNull(ch), null(), choices::start(ch)),
+        unread: [],
+        turn: null()
+    ))
+}.
+
+# Prompt tokens per pass. This bounds activations, not the context.
+prefill(r) = {
+    prompt = r::t::prompt.
+    at = count(r::fed).
+    last = count(prompt) - 1.
+    if {
+        at < last => {
+            end = if(at + CHUNK < last, at + CHUNK, last).
+            run(r, [prompt[i] for i in arange(at, end, 1)], false, prefill)
+        };
+        else => run(r, [prompt[last]], true, firstToken)
+    }
+}.
+
+# Extend the cache. Only a pass that predicts evaluates the vocabulary
+# projection, so a long prompt never materializes its full logits.
+run(r, tokens, predict, next) = {
+    d = r::t::d.
+    o = d::o.
+    seed = o::seed + r::draws.
+    ask(
+        "chatPass",
+        (
+            inputs: (position: count(r::fed), tokens: tokens),
+            sample: (
+                temp: o::temp::value,
+                p: o::p::value,
+                k: o::k,
+                seed: if(seed > MOST, seed - MOST - 1, seed)
+            ),
+            allowed: if(isNull(r::cursor), null(), choices::allowed(d::ch, r::cursor)),
+            metal: if(isNull(o::metal), d::mac, o::metal),
+            name: if {
+                predict => "eboNextId";
+                d::hidden => "hidden";
+                else => "logits"
+            }
+        ),
+        (r: r, tokens: tokens, predict: predict, next: next),
+        ran
+    )
+}.
+
+# A turn's decoder. `turn` says how to go on after the unread tokens.
+after(r, fed, draws, cursor, unread) = (
+    t: r::t,
+    fed: fed,
+    draws: draws,
+    cursor: cursor,
+    unread: unread,
+    turn: r::turn
+).
+
+ran(p, value) = {
+    r = p::r.
+    d = r::t::d.
+    next = p::next.
+    fed = concat(r::fed, p::tokens).
+    if {
+        !p::predict => next(after(r, fed, r::draws, r::cursor, r::unread));
+        !whole(value) => fail("expected a token ID inside the vocabulary");
+        value < 0 | value >= d::vocab => fail(
+            "expected a token ID inside the vocabulary"
+        );
+        else => {
+            cursor = if(
+                isNull(r::cursor),
+                null(),
+                choices::advance(d::ch, r::cursor, value)
+            ).
+            if(
+                !isNull(r::cursor) & isNull(cursor),
+                fail("generated token outside the allowed choices"),
+                next(after(r, fed, r::draws + 1, cursor, r::unread), value)
+            )
+        }
+    }
+}.
+
+firstToken(r, id) = ask("micros", null(), (r: r, id: id), firstTimed).
+firstTimed(s, now) = ask(
+    "micros",
+    null(),
+    (r: s::r, id: s::id, first: now - s::r::t::start),
+    replying
+).
+replying(s, begin) = {
+    d = s::r::t::d.
+    room = d::limit - count(s::r::t::prompt).
+    reply((
+        r: s::r,
+        first: s::first,
+        begin: begin,
+        room: if(d::o::most < room, d::o::most, room),
+        reply: [],
+        shown: "",
+        steps: 0
+    ), s::id)
+}.
+
+turnState(g, r, reply, shown, steps) = (
+    r: r,
+    first: g::first,
+    begin: g::begin,
+    room: g::room,
+    reply: reply,
+    shown: shown,
+    steps: steps
+).
+
+reply(g, id) = if {
+    id in g::r::t::d::stops => ended(g);
+    id < 0 => fail("invalid tokenizer ID");
+    else => ask(
+        "settled",
+        concat(g::reply, [id]),
+        (g: g, id: id),
+        settledText
+    )
+}.
+
+# The longest decoded text whose last character is complete. A character can
+# span several tokens, which decode to a replacement until the last one comes.
+settledText(s, text) = {
+    g = s::g.
+    words = concat(g::reply, [s::id]).
+    h = turnState(g, g::r, words, g::shown, g::steps).
+    if(
+        isNull(text),
+        advanceReply(h, s::id),
+        ask(
+            "after",
+            (prefix: g::shown, text: text),
+            (h: h, id: s::id, text: text),
+            unshown
+        )
+    )
+}.
+unshown(s, rest) = {
+    h = turnState(s::h, s::h::r, s::h::reply, s::text, s::h::steps).
+    if(
+        isNull(rest),
+        advanceReply(h, s::id),
+        ask("write", rest, (h: h, id: s::id), written)
+    )
+}.
+written(s, nothing) = advanceReply(s::h, s::id).
+
+# The token after `last`. One without an alternative needs no pass.
+advanceReply(g, last) = {
+    r = g::r.
+    ch = r::t::d::ch.
+    over = count(g::reply) == g::room | if(
+        isNull(r::cursor),
+        false,
+        choices::complete(ch, r::cursor)
+    ).
+    if(
+        over,
+        ended(g),
+        {
+            unread = concat(r::unread, [last]).
+            id = if(isNull(r::cursor), null(), choices::forced(ch, r::cursor)).
+            if(
+                !isNull(id),
+                reply(
+                    turnState(
+                        g,
+                        after(r, r::fed, r::draws, choices::advance(ch, r::cursor, id), unread),
+                        g::reply,
+                        g::shown,
+                        g::steps + 1
+                    ),
+                    id
+                ),
+                catchUp(g, unread)
+            )
+        }
+    )
+}.
+
+# Scores for every unread token could exceed the tensor budget.
+waiting(r, turn) = (
+    t: r::t,
+    fed: r::fed,
+    draws: r::draws,
+    cursor: r::cursor,
+    unread: [],
+    turn: turn
+).
+catchUp(g, unread) = {
+    n = count(unread).
+    h = turnState(g, g::r, g::reply, g::shown, g::steps).
+    r = waiting(g::r, (h: h, last: unread[n - 1])).
+    if(
+        n > 1,
+        run(r, [unread[i] for i in arange(0, n - 1, 1)], false, caughtUp),
+        run(r, [unread[0]], true, predicted)
+    )
+}.
+caughtUp(r) = run(r, [r::turn::last], true, predicted).
+predicted(r, id) = reply(
+    turnState(
+        r::turn::h,
+        after(r, r::fed, r::draws, r::cursor, []),
+        r::turn::h::reply,
+        r::turn::h::shown,
+        r::turn::h::steps + 1
+    ),
+    id
+).
+
+ended(g) = ask("write", "\n", g, newline).
+newline(g, nothing) = {
+    d = g::r::t::d.
+    ch = d::ch.
+    cursor = g::r::cursor.
+    if {
+        isNull(cursor) => counted(g);
+        !choices::complete(ch, cursor) => fail("incomplete choice");
+        count(ch::names) == 0 => counted(g);
+        else => ask("decodeText", (ids: g::reply, skip: false), g, chatSpelled)
+    }
+}.
+chatSpelled(g, text) = try(
+    "parse",
+    text,
+    (g: g, text: text),
+    chatCompared,
+    chatMisspelled
+).
+chatMisspelled(s, message) = chatMismatch(s).
+chatCompared(s, value) = if(
+    value == parseJson(choices::selected(s::g::r::t::d::ch, s::g::r::cursor)),
+    counted(s::g),
+    chatMismatch(s)
+).
+chatMismatch(s) = fail(
+    join(
+        [
+            "the generated tokens spell ",
+            toJson(s::text),
+            ", not ",
+            choices::selected(s::g::r::t::d::ch, s::g::r::cursor)
+        ],
+        ""
+    )
+).
+
+counted(g) = {
+    d = g::r::t::d.
+    if(
+        d::terminal | d::o::stats,
+        ask("micros", null(), g, timed),
+        remembered(g, null())
+    )
+}.
+timed(g, now) = ask(
+    "statistics",
+    (
+        tokens: count(g::reply),
+        first: g::first,
+        steps: g::steps,
+        time: now - g::begin,
+        context: count(g::r::fed),
+        limit: g::r::t::d::limit
+    ),
+    g,
+    remembered
+).
+
+remembered(g, nothing) = {
+    t = g::r::t.
+    answer = (role: "assistant", content: g::shown).
+    prompted(
+        session(t::d, concat(t::messages, [answer]), g::r::fed, g::r::draws),
+        null()
+    )
+}.
