@@ -431,7 +431,14 @@ impl Part {
     }
     /// The quads that a layer adds, as four columns.
     pub fn added(&self) -> R<Vec<Vec<i64>>> {
-        let side = self.tree.get("added")?;
+        self.side("added")
+    }
+    /// The quads that a layer removes, as four columns.
+    pub fn removed(&self) -> R<Vec<Vec<i64>>> {
+        self.side("removed")
+    }
+    fn side(&self, name: &str) -> R<Vec<Vec<i64>>> {
+        let side = self.tree.get(name)?;
         let size = side.get("size")?.number()?;
         let read = |c: &Tree| -> R<Vec<i64>> {
             let cells = Packed::read(&c.value())?.span(0, size)?;
@@ -445,16 +452,18 @@ impl Part {
     }
 }
 
-/// The store: term files that continue each other's rows, and layers from the
-/// oldest to the newest. Threads share it.
+/// The store: term files that continue each other's rows, and two stacks of
+/// layers from the oldest to the newest, one of stated quads and one of those
+/// that follow from them. Threads share it.
 #[derive(Clone)]
 pub struct Data {
     pub terms: Vec<Part>,
     pub layers: Vec<Part>,
+    pub derived: Vec<Part>,
     pub texts: Arc<Stores>,
 }
 impl Data {
-    pub fn new(terms: Vec<Part>, layers: Vec<Part>) -> R<Self> {
+    pub fn new(terms: Vec<Part>, layers: Vec<Part>, derived: Vec<Part>) -> R<Self> {
         let read = |part: &Part| -> R<Store> {
             let texts = part.tree.get("texts")?;
             Ok(Store::read(|name| match texts.get(name) {
@@ -470,18 +479,20 @@ impl Data {
             texts: Arc::new(texts),
             terms,
             layers,
+            derived,
         })
     }
     pub fn empty() -> R<Self> {
-        Self::new(vec![], vec![])
+        Self::new(vec![], vec![], vec![])
     }
     pub fn bytes(&self) -> usize {
-        let parts = self.terms.iter().chain(&self.layers);
+        let parts = self.terms.iter().chain(&self.layers).chain(&self.derived);
         parts.map(|p| p.tree.bytes()).sum()
     }
     /// The bytes of the sorted quads alone.
     pub fn index_bytes(&self) -> usize {
-        self.layers.iter().map(|p| p.tree.bytes()).sum()
+        let layers = self.layers.iter().chain(&self.derived);
+        layers.map(|p| p.tree.bytes()).sum()
     }
     /// The record that store.ebo and sparql.ebo work on.
     pub fn value(&self) -> Value {
@@ -490,6 +501,7 @@ impl Data {
             [
                 ("terms".to_owned(), list(&self.terms)),
                 ("layers".to_owned(), list(&self.layers)),
+                ("derived".to_owned(), list(&self.derived)),
             ]
             .into_iter()
             .collect(),

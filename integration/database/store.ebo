@@ -41,7 +41,7 @@ sum(ns) = {
     add(n, i) = n + ns[i].
     iterate(0, count(ns), add)
 }.
-glue(columns) = {
+pub glue(columns) = {
     next(a, i) = concat(a, columns[i + 1]).
     if(count(columns) == 0, ints([]), iterate(columns[0], count(columns) - 1, next))
 }.
@@ -56,7 +56,7 @@ pub changed(columns) = {
     if(n == 0, columns[0], concat(ints([1]), any))
 }.
 
-pick(columns, rows) = [gather(c, rows) for c in columns].
+pub pick(columns, rows) = [gather(c, rows) for c in columns].
 arrange(columns) = pick(columns, sortIndex(columns)).
 
 # One side of a layer: distinct quads in several sort orders, packed. There are
@@ -65,7 +65,7 @@ arrange(columns) = pick(columns, sortIndex(columns)).
 # graph. With many graphs the graph sorts last and one more order starts with it.
 # A lookup across graphs costs up to FEW times more in the first layout.
 pub FEW = 16.
-side(quads) = {
+pub side(quads) = {
     s = quads[0].
     p = quads[1].
     o = quads[2].
@@ -102,7 +102,7 @@ order(part, name) = if {
     else => [part::spo[3], part::spo[0], part::spo[1], part::spo[2]]
 }.
 # The columns s, p, o and g of a part.
-unpacked(part) = {
+pub unpacked(part) = {
     read(c) = readColumn(c, 0, part::size).
     if(
         part::few,
@@ -120,7 +120,7 @@ spanOf(columns, size, keys) = iterate(
     narrow(columns, keys)
 ).
 size(span) = combine("-", span::high, span::low).
-holds(layers, quads) = {
+pub holds(layers, quads) = {
     found(part) = size(
         if(
             part::few,
@@ -135,30 +135,32 @@ holds(layers, quads) = {
     ).
     iterate(repeated(0, count(quads[0])), count(layers), add)
 }.
-unique(quads) = {
+pub unique(quads) = {
     sorted = arrange(quads).
     pick(sorted, whereTrue(changed(sorted)))
 }.
 
-# The new layer and term file of a commit. The host names each quad to add and
-# to remove, and no quad is in both lists.
-pub change(db, raw) = {
-    added = unique(raw::added).
-    removed = unique(raw::removed).
+# The quads of one change to a stack of layers that the stack does not have
+# already, and those it really loses.
+effect(layers, added, removed) = {
+    add = unique(added).
+    drop = unique(removed).
     (
-        terms: if(count(raw::terms) == 0, [], [joinTerms(raw::terms)]),
-        layer: (
-            added: side(
-                if(
-                    count(db::layers) == 0,
-                    added,
-                    pick(added, whereTrue(negate(holds(db::layers, added))))
-                )
-            ),
-            removed: side(pick(removed, whereTrue(holds(db::layers, removed))))
-        )
+        added: side(
+            if(count(layers) == 0, add, pick(add, whereTrue(negate(holds(layers, add)))))
+        ),
+        removed: side(pick(drop, whereTrue(holds(layers, drop))))
     )
 }.
+
+# The new layers and term file of a commit. The host names each quad to add
+# and to remove, and no quad is in both lists. Stated quads go to `layer`. The
+# derived ones, which a log replays, go to `derived`.
+pub change(db, raw) = (
+    terms: if(count(raw::terms) == 0, [], [joinTerms(raw::terms)]),
+    layer: effect(db::layers, raw::added, raw::removed),
+    derived: effect(db::derived, raw::derivedAdded, raw::derivedRemoved)
+).
 
 # Neighbouring layers as one. What they add and remove again leaves no trace.
 pub joinLayers(layers) = {
@@ -216,16 +218,28 @@ pub joinTerms(files) = {
     )
 }.
 
-# The store as queries use it.
-pub opened(db) = (
+# The store as queries use it. Stated and derived quads are two stacks of
+# layers, and a quad is in at most one of them, so each stack is read on its
+# own and the results are put together. `inferred` includes the derived one.
+pub opened(db, inferred) = {
+    derived = if(inferred, db::derived, []).
+    viewed(
+        db,
+        concat(db::layers, derived),
+        concat([0 for l in db::layers], [1 for l in derived])
+    )
+}.
+# The store with these layers, where `stacks` tells which stack each is in.
+pub viewed(db, layers, stacks) = (
     terms: db::terms,
-    layers: db::layers,
+    layers: layers,
+    stacks: stacks,
     texts: [f::texts for f in db::terms],
     classes: [f::classes for f in db::terms],
     # Each triple term and its parts, by rising identifier.
     quoted: [glue([f::quoted[k] for f in db::terms]) for k in [0, 1, 2, 3]],
     size: sum([count(f::classes) for f in db::terms]),
-    named: count([1 for l in db::layers if l::added::named]) > 0
+    named: count([1 for l in layers if l::added::named]) > 0
 ).
 
 # The named graphs that hold a quad.
@@ -242,6 +256,7 @@ pub graphs(db) = {
 }.
 pub summary(db) = (
     quads: sum([l::added::size - l::removed::size for l in db::layers]),
+    derived: sum([l::added::size - l::removed::size for l in db::derived]),
     graphs: count(graphs(db))
 ).
 
@@ -314,6 +329,7 @@ pub locate(db, s, p, o, g) = {
         s: s,
         p: p,
         o: o,
+        stacks: db::stacks,
         added: [found(l::added) for l in db::layers],
         removed: [found(l::removed) for l in db::layers]
     )
@@ -362,7 +378,7 @@ pub listed(found, n) = {
     read(k) = {
         part = found::added[k].
         later = [
-            r for j in std::nn::arange(k + 1, count(found::removed), 1) for r in [found::removed[j]] if full(r)
+            r for j in std::nn::arange(k + 1, count(found::removed), 1) for r in [found::removed[j]] if full(r) & found::stacks[j] == found::stacks[k]
         ].
         each = part::copies.
         spread = tiled(n, each).
@@ -426,9 +442,9 @@ pub some(found, n) = if(
 ).
 
 # The triples that start at any of these subjects, for DESCRIBE.
-pub outgoing(db, ids, union) = {
+pub outgoing(db, ids, union, stated) = {
     free = (bound: false, constant: false, at: NONE).
-    x = listed(locate(opened(db), (bound: true, constant: false, at: ids), free, free, free), count(ids)).
+    x = listed(locate(opened(db, !stated), (bound: true, constant: false, at: ids), free, free, free), count(ids)).
     rows = whereTrue(if(union, repeated(1, x::size), combine("<", x::g, 0))).
     (s: gather(x::s, rows), p: gather(x::p, rows), o: gather(x::o, rows))
 }.

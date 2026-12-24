@@ -129,6 +129,7 @@ impl Planner {
         pattern: &GraphPattern,
         dataset: Option<&QueryDataset>,
         union: bool,
+        stated: bool,
     ) -> R<Value> {
         let graphs = |list_of: &[NamedNode]| -> R<Value> {
             Ok(list(
@@ -151,6 +152,8 @@ impl Planner {
                     ("graphs", graphs(dataset.map_or(&[], |d| &d.default))?),
                     ("named", graphs(named.unwrap_or(&[]))?),
                     ("everyNamed", Value::Bool(named.is_none())),
+                    // Whether to leave out what was derived.
+                    ("stated", Value::Bool(stated)),
                 ]),
             ),
             ("now", text(&data::key(&now.into())?)),

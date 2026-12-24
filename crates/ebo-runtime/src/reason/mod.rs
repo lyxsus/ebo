@@ -43,6 +43,25 @@ impl From<Profile> for Regime {
     }
 }
 
+/// A variable of a rule, numbered from 0, or a name it mentions.
+#[derive(Clone, Debug)]
+pub enum RuleTerm {
+    Var(usize),
+    Name(oxrdf::NamedNode),
+}
+/// A rule of a profile, for an engine that numbers names itself. A clash has
+/// no conclusion.
+#[derive(Clone, Debug)]
+pub struct RuleClause {
+    pub name: &'static str,
+    pub body: Vec<[RuleTerm; 3]>,
+    pub head: Option<[RuleTerm; 3]>,
+}
+/// The rules of a profile as `rules.ebo` writes them.
+pub fn rule_clauses(profile: Regime) -> Vec<RuleClause> {
+    rules::clauses(profile)
+}
+
 #[derive(Clone, Debug)]
 pub struct Fault {
     pub code: &'static str,

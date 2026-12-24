@@ -1,0 +1,114 @@
+//! What the database derives: the settings it keeps, and the rules of
+//! `rules.ebo` as `reason.ebo` reads them.
+use crate::{R, data, plan::record};
+use ebo_runtime::{
+    program::Value,
+    reason::{Regime, RuleTerm, rule_clauses},
+};
+use oxrdf::NamedNode;
+use serde::{Deserialize, Serialize};
+
+/// The most facts that one change may derive, unless the database says.
+pub const LIMIT: u64 = 100_000_000;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    pub profile: String,
+    /// The graphs that every other graph reasons with: IRIs, or `default`.
+    pub shared: Vec<String>,
+    /// A digest of the rules that the stored facts were derived by.
+    pub rules: String,
+    pub limit: u64,
+}
+impl Config {
+    pub fn new(profile: &str, mut shared: Vec<String>, limit: u64) -> R<Self> {
+        for graph in shared.iter().filter(|g| *g != "default") {
+            NamedNode::new(graph.as_str()).map_err(|e| format!("{graph}: {e}"))?;
+        }
+        shared.sort();
+        shared.dedup();
+        let mut config = Self {
+            profile: profile.into(),
+            shared,
+            rules: String::new(),
+            limit,
+        };
+        config.rules = config.digest()?;
+        Ok(config)
+    }
+    fn regime(&self) -> R<Regime> {
+        match self.profile.as_str() {
+            "rdfs" => Ok(Regime::Rdfs),
+            other => Err(format!("unknown profile {other}; there is rdfs").into()),
+        }
+    }
+    /// A digest of the rules that this program derives by.
+    pub fn digest(&self) -> R<String> {
+        let rules = format!("{:?}", rule_clauses(self.regime()?));
+        Ok(ebo_binary::digest(rules.as_bytes()))
+    }
+    /// The terms that the store must number for reasoning: the names in the
+    /// rules and the shared graphs.
+    pub fn names(&self) -> R<Vec<NamedNode>> {
+        let mut names = vec![];
+        for rule in rule_clauses(self.regime()?) {
+            for atom in rule.body.iter().chain(&rule.head) {
+                for part in atom {
+                    if let RuleTerm::Name(name) = part {
+                        names.push(name.clone());
+                    }
+                }
+            }
+        }
+        for graph in self.shared.iter().filter(|g| *g != "default") {
+            names.push(NamedNode::new(graph.as_str())?);
+        }
+        names.sort();
+        names.dedup();
+        Ok(names)
+    }
+    /// The record that `reason` of reason.ebo takes. `find` gives the number
+    /// of a term by its key.
+    pub fn request(&self, full: bool, find: impl Fn(&str) -> R<i64>) -> R<Value> {
+        let id = |name: &NamedNode| find(&data::key(&name.clone().into())?);
+        let atom = |atom: &[RuleTerm; 3]| -> R<Value> {
+            let slots = atom.iter().map(|part| -> R<Value> {
+                let (var, id) = match part {
+                    RuleTerm::Var(v) => (i64::try_from(*v)?, 0),
+                    RuleTerm::Name(n) => (-1, id(n)?),
+                };
+                Ok(record([
+                    ("var", Value::Integer(var)),
+                    ("id", Value::Integer(id)),
+                ]))
+            });
+            Ok(Value::List(slots.collect::<R<Vec<_>>>()?.into()))
+        };
+        let mut rules = vec![];
+        for rule in rule_clauses(self.regime()?) {
+            let Some(head) = &rule.head else {
+                return Err("the database cannot report contradictions yet".into());
+            };
+            let premises = rule.body.iter().map(atom).collect::<R<Vec<_>>>()?;
+            rules.push(record([
+                ("premises", Value::List(premises.into())),
+                ("head", atom(head)?),
+            ]));
+        }
+        let shared = self.shared.iter().map(|g| -> R<Value> {
+            Ok(Value::Integer(match g.as_str() {
+                "default" => data::NONE,
+                g => id(&NamedNode::new(g)?)?,
+            }))
+        });
+        Ok(record([
+            ("rules", Value::List(rules.into())),
+            ("shared", Value::List(shared.collect::<R<Vec<_>>>()?.into())),
+            ("full", Value::Bool(full)),
+            (
+                "limit",
+                Value::Integer(i64::try_from(self.limit).unwrap_or(i64::MAX)),
+            ),
+        ]))
+    }
+}

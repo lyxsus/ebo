@@ -6,6 +6,7 @@ use crate::{
     R,
     data::{Data, Part, Tree},
     load::{Delta, OLD_FILE, Row},
+    reason::Config,
 };
 use ebo_binary::{Archive, Bytes, digest};
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,10 @@ use std::{
     sync::Arc,
 };
 
-const FORMAT: &str = "ebo.database.3";
+const FORMAT: &str = "ebo.database.4";
+/// The format before there was inference. Its log records have no derived
+/// quads and no checksum of their length.
+const PLAIN: &str = "ebo.database.3";
 const CURRENT: &str = "CURRENT";
 /// The length and a checksum come before each record of the log.
 const HEAD: usize = 16;
@@ -37,16 +41,35 @@ struct Manifest {
     layers: Vec<Entry>,
     /// The first log with commits that the files may lack.
     log: u64,
+    /// The layers of derived quads, and what they are derived by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    derived: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reasoning: Option<Config>,
 }
 impl Manifest {
     fn empty() -> Self {
         Self {
-            format: FORMAT.into(),
+            format: PLAIN.into(),
             next: 1,
             terms: vec![],
             layers: vec![],
             log: 1,
+            derived: vec![],
+            reasoning: None,
         }
+    }
+    fn set_reasoning(&mut self, reasoning: Option<Config>) {
+        let format = if reasoning.is_some() { FORMAT } else { PLAIN };
+        self.format = format.into();
+        self.reasoning = reasoning;
+    }
+    /// Whether the logs check the length of a record.
+    fn checked(&self) -> bool {
+        self.format == FORMAT
+    }
+    fn files(&self) -> impl Iterator<Item = &Entry> {
+        self.terms.iter().chain(&self.layers).chain(&self.derived)
     }
     fn read(dir: &Path) -> R<Option<Self>> {
         let name = match fs::read_to_string(dir.join(CURRENT)) {
@@ -64,7 +87,7 @@ impl Manifest {
             Err(e) => return Err(e.into()),
         };
         let found: Self = serde_json::from_slice(&fs::read(dir.join(name.trim()))?)?;
-        if found.format != FORMAT {
+        if found.format != FORMAT && found.format != PLAIN {
             return Err(format!("{} is not an {FORMAT} database", dir.display()).into());
         }
         Ok(Some(found))
@@ -83,29 +106,47 @@ fn log_path(dir: &Path, number: u64) -> PathBuf {
     dir.join(format!("log-{number}"))
 }
 
-fn encode(delta: &Delta) -> Vec<u8> {
+/// The bytes of one record. A checked record, which format 4 writes, also has
+/// a checksum of its length, so that damage there is not taken for a cut.
+fn encode(delta: &Delta, checked: bool) -> R<Vec<u8>> {
     let mut out = vec![0; HEAD];
     let mut number = |n: usize| out.extend_from_slice(&(n as u64).to_le_bytes());
-    for n in [
+    let mut sizes = vec![
         delta.first,
         delta.terms.len(),
         delta.added.len(),
         delta.removed.len(),
-    ] {
-        number(n);
+    ];
+    if checked {
+        sizes.extend([delta.derived_added.len(), delta.derived_removed.len()]);
     }
+    sizes.into_iter().for_each(&mut number);
     delta.terms.iter().for_each(|t| number(t.len()));
-    for id in delta.added.iter().chain(&delta.removed).flatten() {
+    let stated = delta.added.iter().chain(&delta.removed);
+    let derived = delta.derived_added.iter().chain(&delta.derived_removed);
+    for id in stated.chain(derived.filter(|_| checked)).flatten() {
         out.extend_from_slice(&id.to_le_bytes());
     }
     for t in &delta.terms {
         out.extend_from_slice(t.as_bytes());
     }
-    let size = (out.len() - HEAD) as u64;
-    out[..8].copy_from_slice(&size.to_le_bytes());
+    let size = out.len() - HEAD;
+    if checked {
+        let size = u32::try_from(size).map_err(|_| "a commit is too large for the log")?;
+        out[..4].copy_from_slice(&size.to_le_bytes());
+        let sum = length_check(&out);
+        out[4..8].copy_from_slice(&sum);
+    } else {
+        out[..8].copy_from_slice(&(size as u64).to_le_bytes());
+    }
     let sum = check(&out);
     out[8..HEAD].copy_from_slice(&sum);
-    out
+    Ok(out)
+}
+fn length_check(record: &[u8]) -> [u8; 4] {
+    let mut sum = [0; 4];
+    sum.copy_from_slice(&Sha256::digest(&record[..4])[..4]);
+    sum
 }
 /// Covers the length too.
 fn check(record: &[u8]) -> [u8; 8] {
@@ -116,7 +157,7 @@ fn check(record: &[u8]) -> [u8; 8] {
     sum.copy_from_slice(&sha.finalize()[..8]);
     sum
 }
-fn decode(body: &[u8]) -> Option<Delta> {
+fn decode(body: &[u8], checked: bool) -> Option<Delta> {
     let (cells, _) = body.as_chunks::<8>();
     let mut at = 0;
     let mut number = || {
@@ -125,6 +166,7 @@ fn decode(body: &[u8]) -> Option<Delta> {
     };
     let mut size = || usize::try_from(number()?).ok();
     let (first, terms, added, removed) = (size()?, size()?, size()?, size()?);
+    let (gained, lost) = if checked { (size()?, size()?) } else { (0, 0) };
     let mut sizes = vec![];
     for _ in 0..terms {
         sizes.push(size()?);
@@ -137,6 +179,7 @@ fn decode(body: &[u8]) -> Option<Delta> {
         Some(out)
     };
     let (added, removed) = (rows(added)?, rows(removed)?);
+    let (derived_added, derived_removed) = (rows(gained)?, rows(lost)?);
     let mut rest = body.get(8 * at..)?;
     let mut terms = vec![];
     for n in sizes {
@@ -149,25 +192,46 @@ fn decode(body: &[u8]) -> Option<Delta> {
         terms,
         added,
         removed,
+        derived_added,
+        derived_removed,
     })
 }
 /// The commits in a log and the length of the part that is whole. A record
-/// that a crash cut short was never confirmed, so it does not count.
-fn read_log(path: &Path) -> R<(Vec<Delta>, u64)> {
+/// that a crash cut short was never confirmed, so it does not count. Damage
+/// with more after it is not a cut: the later commits were confirmed.
+fn read_log(path: &Path, checked: bool) -> R<(Vec<Delta>, u64)> {
     let bytes = fs::read(path)?;
     let mut found = vec![];
     let mut at = 0;
-    while let Some(head) = bytes[at..].first_chunk::<8>() {
-        let end = usize::try_from(u64::from_le_bytes(*head))
-            .ok()
-            .and_then(|n| n.checked_add(at + HEAD));
-        let Some(record) = end.and_then(|end| bytes.get(at..end)) else {
+    while let Some(head) = bytes[at..].first_chunk::<HEAD>() {
+        let blank = |from: usize| bytes[from..].iter().all(|b| *b == 0);
+        let damaged = || -> R<(Vec<Delta>, u64)> {
+            let name = path.display();
+            Err(format!("{name} is damaged at byte {at}, with commits after it").into())
+        };
+        let size = if checked {
+            if length_check(head) != head[4..8] {
+                if blank(at) {
+                    break;
+                }
+                return damaged();
+            }
+            head.first_chunk().map(|n| u32::from_le_bytes(*n) as usize)
+        } else {
+            head.first_chunk()
+                .and_then(|n| usize::try_from(u64::from_le_bytes(*n)).ok())
+        };
+        let end = size.and_then(|n| n.checked_add(at + HEAD));
+        let Some((end, record)) = end.and_then(|end| Some((end, bytes.get(at..end)?))) else {
             break;
         };
         if check(record) != record[8..HEAD] {
-            break;
+            if blank(end) {
+                break;
+            }
+            return damaged();
         }
-        found.push(decode(&record[HEAD..]).ok_or("the log is damaged")?);
+        found.push(decode(&record[HEAD..], checked).ok_or("the log is damaged")?);
         at += record.len();
     }
     Ok((found, at as u64))
@@ -178,6 +242,7 @@ pub struct Opened {
     pub data: Data,
     /// The commits that are only in the logs, as one change.
     pub pending: Delta,
+    pub reasoning: Option<Config>,
 }
 fn read_part(dir: &Path, entry: &Entry, make: fn(Tree, Option<Arc<str>>) -> R<Part>) -> R<Part> {
     let path = dir.join(&entry.file);
@@ -201,11 +266,12 @@ fn load(dir: &Path, manifest: &Manifest) -> R<(Opened, u64, u64)> {
     let data = Data::new(
         read(&manifest.terms, Part::terms)?,
         read(&manifest.layers, Part::layer)?,
+        read(&manifest.derived, Part::layer)?,
     )?;
     let mut pending = vec![];
     let (mut number, mut whole) = (manifest.log, 0);
     while log_path(dir, number).exists() {
-        let (found, size) = read_log(&log_path(dir, number))?;
+        let (found, size) = read_log(&log_path(dir, number), manifest.checked())?;
         let after = log_path(dir, number + 1).exists();
         if after && size != fs::metadata(log_path(dir, number))?.len() {
             return Err(format!("log-{number} is damaged").into());
@@ -218,7 +284,13 @@ fn load(dir: &Path, manifest: &Manifest) -> R<(Opened, u64, u64)> {
         number += 1;
     }
     let pending = Delta::joined(pending)?.after(data.texts.len())?;
-    Ok((Opened { data, pending }, number, whole))
+    let reasoning = manifest.reasoning.clone();
+    let opened = Opened {
+        data,
+        pending,
+        reasoning,
+    };
+    Ok((opened, number, whole))
 }
 /// Read a database without changing it. Another program may be writing to it.
 pub fn open(dir: &Path) -> R<Option<Opened>> {
@@ -241,7 +313,7 @@ pub fn open(dir: &Path) -> R<Option<Opened>> {
 /// Compare every file with its checksum. Gives the number of files.
 pub fn verify(dir: &Path) -> R<usize> {
     let manifest = Manifest::read(dir)?.ok_or("no database here")?;
-    for entry in manifest.terms.iter().chain(&manifest.layers) {
+    for entry in manifest.files() {
         // SAFETY: as in `read_part`.
         let bytes = unsafe { Bytes::map(&dir.join(&entry.file)) }?;
         if digest(bytes.as_slice()) != entry.sha256 {
@@ -249,7 +321,7 @@ pub fn verify(dir: &Path) -> R<usize> {
         }
     }
     load(dir, &manifest)?;
-    Ok(manifest.terms.len() + manifest.layers.len())
+    Ok(manifest.files().count())
 }
 
 /// The right to change a database, held by one program at a time.
@@ -287,8 +359,12 @@ impl Disk {
                 (manifest, opened, number, whole)
             }
             None => {
-                // Keep clear of whatever an earlier database left here.
+                // Keep clear of whatever an earlier database left here. What
+                // it derives by stays.
                 let mut manifest = Manifest::empty();
+                if let Ok(Some(old)) = Manifest::read(dir) {
+                    manifest.set_reasoning(old.reasoning);
+                }
                 for entry in fs::read_dir(dir)? {
                     let name = entry?.file_name().to_string_lossy().into_owned();
                     if let Some(n) = numbered(&name) {
@@ -299,6 +375,7 @@ impl Disk {
                 let opened = Opened {
                     data: Data::empty()?,
                     pending: Delta::default(),
+                    reasoning: manifest.reasoning.clone(),
                 };
                 (manifest.clone(), opened, manifest.log, 0)
             }
@@ -339,7 +416,7 @@ impl Disk {
         if self.broken {
             return Err("an earlier write failed; restart the server".into());
         }
-        let record = encode(delta);
+        let record = encode(delta, self.manifest.checked())?;
         let done = self
             .log
             .write_all(&record)
@@ -381,14 +458,17 @@ impl Disk {
         self.manifest.next += kinds.len() as u64;
         names
     }
+    /// Change what the database derives by. It lasts once `adopt` has run,
+    /// and nothing may be appended before that.
+    pub fn set_reasoning(&mut self, reasoning: Option<Config>) {
+        self.manifest.set_reasoning(reasoning);
+    }
     /// Switch to the files of this store. The logs before `log` are no longer
     /// needed.
     pub fn adopt(&mut self, data: &Data, new: &BTreeMap<Arc<str>, String>, log: u64) -> R<()> {
         let known: BTreeMap<&str, &str> = self
             .manifest
-            .terms
-            .iter()
-            .chain(&self.manifest.layers)
+            .files()
             .map(|e| (e.file.as_str(), e.sha256.as_str()))
             .chain(new.iter().map(|(k, v)| (&**k, v.as_str())))
             .collect();
@@ -404,9 +484,11 @@ impl Disk {
                 .collect()
         };
         let (terms, layers) = (entries(&data.terms)?, entries(&data.layers)?);
+        let derived = entries(&data.derived)?;
         self.manifest = Manifest {
             terms,
             layers,
+            derived,
             log,
             ..self.manifest.clone()
         };
@@ -436,7 +518,7 @@ impl Disk {
         let m = &self.manifest;
         let used = |name: &str| {
             name == current.trim()
-                || m.terms.iter().chain(&m.layers).any(|e| e.file == name)
+                || m.files().any(|e| e.file == name)
                 || name
                     .strip_prefix("log-")
                     .and_then(|n| n.parse::<u64>().ok())
@@ -456,7 +538,7 @@ fn numbered(name: &str) -> Option<u64> {
     let end = match kind {
         "log" => "",
         "manifest" => ".json",
-        "terms" | "facts" => ".safetensors",
+        "terms" | "facts" | "derived" => ".safetensors",
         _ => return None,
     };
     rest.strip_suffix(end)?.parse().ok()
@@ -509,6 +591,7 @@ mod tests {
             terms: terms.iter().map(|t| (*t).into()).collect(),
             added: added.to_vec(),
             removed: removed.to_vec(),
+            ..Delta::default()
         }
     }
 
@@ -516,37 +599,59 @@ mod tests {
     fn a_log_cut_anywhere_keeps_every_whole_record() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("log-1");
-        let deltas = [
+        let mut deltas = [
             delta(0, &["I\u{1}a", "S\u{1}é"], &[[0, 1, 2, -1]], &[]),
             delta(2, &[], &[], &[[0, 1, 2, -1], [5, 6, 7, 8]]),
             delta(2, &["B\u{1}"], &[[2, 2, 2, 2]], &[]),
         ];
-        let records: Vec<Vec<u8>> = deltas.iter().map(encode).collect();
-        let bytes = records.concat();
-        for cut in 0..=bytes.len() {
-            fs::write(&path, &bytes[..cut]).unwrap();
-            let (found, size) = read_log(&path).unwrap();
-            let mut end = 0;
-            let whole = records
-                .iter()
-                .take_while(|r| {
-                    end += r.len();
-                    end <= cut
-                })
-                .count();
-            assert_eq!(found.len(), whole);
-            assert_eq!(size as usize, records[..whole].concat().len());
+        deltas[0].derived_added = vec![[1, 1, 1, -1]];
+        deltas[1].derived_removed = vec![[1, 1, 1, -1]];
+        for checked in [false, true] {
+            let records: Vec<Vec<u8>> =
+                deltas.iter().map(|d| encode(d, checked).unwrap()).collect();
+            let bytes = records.concat();
+            for cut in 0..=bytes.len() {
+                fs::write(&path, &bytes[..cut]).unwrap();
+                let (found, size) = read_log(&path, checked).unwrap();
+                let mut end = 0;
+                let whole = records
+                    .iter()
+                    .take_while(|r| {
+                        end += r.len();
+                        end <= cut
+                    })
+                    .count();
+                assert_eq!(found.len(), whole);
+                assert_eq!(size as usize, records[..whole].concat().len());
+            }
+            // Zeros that a crash left behind are no commit.
+            let zeros = [&bytes[..], &[0; 40]].concat();
+            fs::write(&path, &zeros).unwrap();
+            assert_eq!(read_log(&path, checked).unwrap().0.len(), 3);
+            // Damage with commits after it is an error.
+            let mut bad = bytes.clone();
+            bad[records[0].len() + HEAD + 3] ^= 1;
+            fs::write(&path, &bad).unwrap();
+            assert!(read_log(&path, checked).is_err());
+            // The last record can be half written in any way.
+            let mut bad = bytes.clone();
+            *bad.last_mut().unwrap() ^= 1;
+            fs::write(&path, &bad).unwrap();
+            assert_eq!(read_log(&path, checked).unwrap().0.len(), 2);
         }
-        // A changed byte ends the log there.
-        let mut bad = bytes.clone();
-        bad[records[0].len() + HEAD + 3] ^= 1;
+        // A checked log also notices damage to a length.
+        let records: Vec<Vec<u8>> = deltas.iter().map(|d| encode(d, true).unwrap()).collect();
+        let mut bad = records.concat();
+        bad[records[0].len() + 2] ^= 1;
         fs::write(&path, &bad).unwrap();
-        assert_eq!(read_log(&path).unwrap().0.len(), 1);
+        assert!(read_log(&path, true).is_err());
 
         let all = Delta::joined(deltas.into()).unwrap();
         assert_eq!(all.terms.len(), 3);
         assert_eq!(all.added, [[2, 2, 2, 2]]);
         assert_eq!(all.removed.len(), 2);
+        assert_eq!(all.derived_removed, [[1, 1, 1, -1]]);
+        assert!(all.derived_added.is_empty());
         assert_eq!(all.after(2).unwrap().terms.len(), 1);
     }
 }

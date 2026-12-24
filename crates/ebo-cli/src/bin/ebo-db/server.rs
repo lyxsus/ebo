@@ -241,8 +241,15 @@ fn respond(
         Err(e) => return error(400, e),
     };
     let version = engine.version();
-    let union = options.union;
-    match engine.run(move |session| exec::query(session, &version, &query, dataset, union, wanted))
+    let scope = exec::Scope {
+        union: options.union,
+        stated: match value("inference").map(String::as_str) {
+            None | Some("true") => false,
+            Some("false") => true,
+            Some(_) => return error(400, "inference is true or false"),
+        },
+    };
+    match engine.run(move |session| exec::query(session, &version, &query, dataset, scope, wanted))
     {
         Ok((media, body)) => Reply {
             status: 200,

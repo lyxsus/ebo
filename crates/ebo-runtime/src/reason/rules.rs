@@ -1,6 +1,6 @@
 //! The rule table of each profile, read from `rules.ebo`. Variables are local
 //! to a rule. A missing head means a clash.
-use super::{Graph, Regime};
+use super::{Graph, Regime, RuleClause, RuleTerm};
 use crate::{
     graph::Id,
     logic::{Part, Template},
@@ -79,30 +79,55 @@ fn one(rule: &Value) -> Written {
     }
 }
 
-pub(crate) fn table(g: &mut Graph, profile: Regime) -> Vec<Rule> {
+fn chosen(profile: Regime) -> &'static [Written] {
     let all = written();
-    let chosen = match profile {
-        Regime::None => return Vec::new(),
+    match profile {
+        Regime::None => &[],
         Regime::Subclass => &all.subclass,
         Regime::Rdfs => &all.rdfs,
         Regime::OwlRl => &all.owl,
-    };
+    }
+}
+
+pub(super) fn clauses(profile: Regime) -> Vec<RuleClause> {
+    chosen(profile)
+        .iter()
+        .map(|rule| {
+            let mut variables: Vec<&str> = Vec::new();
+            let mut atom = |triple: &'static Template| {
+                triple.each_ref().map(|part| match part {
+                    Part::Name(n) => RuleTerm::Name(n.as_ref().clone()),
+                    Part::Var(v) => RuleTerm::Var(number(&mut variables, v)),
+                })
+            };
+            RuleClause {
+                name: rule.name,
+                body: rule.body.iter().map(&mut atom).collect(),
+                head: rule.head.as_ref().map(&mut atom),
+            }
+        })
+        .collect()
+}
+
+/// The number of a variable within its rule.
+fn number<'a>(seen: &mut Vec<&'a str>, variable: &'a str) -> usize {
+    seen.iter().position(|v| *v == variable).unwrap_or_else(|| {
+        seen.push(variable);
+        assert!(seen.len() <= 6, "too many variables");
+        seen.len() - 1
+    })
+}
+
+pub(crate) fn table(g: &mut Graph, profile: Regime) -> Vec<Rule> {
     let terms = Arc::make_mut(&mut g.terms);
-    chosen
+    chosen(profile)
         .iter()
         .map(|rule| {
             let mut variables: Vec<&str> = Vec::new();
             let mut atom = |triple: &'static Template| {
                 triple.each_ref().map(|part| match part {
                     Part::Name(n) => Slot::Fixed(terms.intern(NamedNode::clone(n))),
-                    Part::Var(v) => {
-                        let at = variables.iter().position(|seen| *seen == v.as_str());
-                        Slot::Var(at.unwrap_or_else(|| {
-                            variables.push(v);
-                            assert!(variables.len() <= 6, "too many variables");
-                            variables.len() - 1
-                        }))
-                    }
+                    Part::Var(v) => Slot::Var(number(&mut variables, v)),
                 })
             };
             Rule {

@@ -26,10 +26,17 @@ pub struct Delta {
     pub terms: Vec<Box<str>>,
     pub added: Vec<Row>,
     pub removed: Vec<Row>,
+    /// What the derived facts gain and lose with it.
+    pub derived_added: Vec<Row>,
+    pub derived_removed: Vec<Row>,
 }
 impl Delta {
+    /// Whether it changes no quad.
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.removed.is_empty()
+        self.added.is_empty()
+            && self.removed.is_empty()
+            && self.derived_added.is_empty()
+            && self.derived_removed.is_empty()
     }
     /// One change that does the same as several in a row.
     pub fn joined(deltas: Vec<Self>) -> R<Self> {
@@ -37,7 +44,10 @@ impl Delta {
         let plain = deltas.iter().all(|d| d.removed.is_empty());
         // What happened last to each quad.
         let mut there: HashMap<Row, bool> = HashMap::new();
+        let mut derived: HashMap<Row, bool> = HashMap::new();
         for d in deltas {
+            derived.extend(d.derived_removed.into_iter().map(|r| (r, false)));
+            derived.extend(d.derived_added.into_iter().map(|r| (r, true)));
             if out.terms.is_empty() {
                 out.first = d.first;
             } else if !d.terms.is_empty() && d.first != out.first + out.terms.len() {
@@ -56,6 +66,13 @@ impl Delta {
                 out.added.push(row);
             } else {
                 out.removed.push(row);
+            }
+        }
+        for (row, there) in derived {
+            if there {
+                out.derived_added.push(row);
+            } else {
+                out.derived_removed.push(row);
             }
         }
         Ok(out)
@@ -97,6 +114,8 @@ impl Delta {
             ("terms", Tree::List(terms)),
             ("added", quads(&self.added)?),
             ("removed", quads(&self.removed)?),
+            ("derivedAdded", quads(&self.derived_added)?),
+            ("derivedRemoved", quads(&self.derived_removed)?),
         ]))
     }
 }
@@ -170,6 +189,10 @@ impl Loader {
                 GraphName::BlankNode(b) => Some(b.into()),
             },
         ]
+    }
+    /// Number a term that no quad need have.
+    pub fn name(&mut self, term: &Term) -> R<()> {
+        self.id(term).map(drop)
     }
     pub fn insert(&mut self, quad: Quad) -> R<()> {
         let [s, p, o, g] = Self::terms(quad);
@@ -290,6 +313,7 @@ impl Loader {
             terms: terms.into_iter().map(|t| t.0).collect(),
             added: rows,
             removed,
+            ..Delta::default()
         })
     }
 }
@@ -344,7 +368,7 @@ fn renumbered(
         added: (0..columns[0].len())
             .map(|i| [0, 1, 2, 3].map(|k| new(columns[k][i])))
             .collect(),
-        removed: vec![],
+        ..Delta::default()
     })
 }
 /// Everything in a store that has one layer.

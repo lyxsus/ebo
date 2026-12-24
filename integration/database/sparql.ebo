@@ -200,7 +200,7 @@ onlyIf(ctx, t, node) = {
 
 pub answer(db, request) = {
     ctx = (
-        db: store::opened(db),
+        db: store::opened(db, !request::dataset::stated),
         dataset: request::dataset,
         now: src::terms::parse(request::now),
         seed: request::seed,

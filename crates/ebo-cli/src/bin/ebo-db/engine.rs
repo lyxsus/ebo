@@ -5,8 +5,10 @@ use crate::{
     R,
     data::{self, Data, Part, Tree},
     disk::{self, Disk},
-    load::{Delta, Row},
+    exec::Scope,
+    load::{Delta, Loader, Row},
     plan::Planner,
+    reason::Config,
 };
 use ebo_modules::{Program, Source};
 use ebo_runtime::program::{Caller, Value, offline_calls};
@@ -26,7 +28,7 @@ macro_rules! sources {
         [$(($name, include_str!(concat!("../../../../../integration/database/", $name)))),*]
     };
 }
-const SOURCES: [(&str, &str); 8] = sources!(
+const SOURCES: [(&str, &str); 9] = sources!(
     "main.ebo",
     "store.ebo",
     "table.ebo",
@@ -34,7 +36,8 @@ const SOURCES: [(&str, &str); 8] = sources!(
     "terms.ebo",
     "expression.ebo",
     "group.ebo",
-    "sparql.ebo"
+    "sparql.ebo",
+    "reason.ebo"
 );
 
 /// Where the database's Ebo source comes from: the copy built into this
@@ -118,8 +121,110 @@ impl Session<'_, '_> {
             }
         }
     }
-    /// The store after a change, with one more layer.
-    pub fn change(&mut self, version: &Version, delta: &Delta) -> R<Version> {
+    /// The store after a change and what follows from it. `delta` gains what
+    /// that adds to and takes from the derived quads.
+    pub fn apply(
+        &mut self,
+        version: &Version,
+        delta: &mut Delta,
+        reasoning: Option<&Config>,
+    ) -> R<Version> {
+        let (version, stated) = self.change(version, delta)?;
+        match reasoning {
+            Some(config) if !stated.is_empty() => {
+                let version = self.numbered(version, config, delta)?;
+                self.reason(&version, &stated, config, false, delta)
+            }
+            _ => Ok(version),
+        }
+    }
+    /// The store with a number for every term of the rules. `delta` gains the
+    /// ones it lacked.
+    fn numbered(&mut self, version: Version, config: &Config, delta: &mut Delta) -> R<Version> {
+        let mut loader = Loader::new(&version.data);
+        for name in config.names()? {
+            loader.name(&name.into())?;
+        }
+        let added = loader.finish()?;
+        if added.terms.is_empty() {
+            return Ok(version);
+        }
+        let (version, _) = self.change(&version, &added)?;
+        if delta.terms.is_empty() {
+            delta.first = added.first;
+        }
+        delta.terms.extend(added.terms);
+        Ok(version)
+    }
+    /// The store with the derived quads that follow from a change of the
+    /// stated ones, which it has. `full` derives everything again.
+    fn reason(
+        &mut self,
+        version: &Version,
+        stated: &Part,
+        config: &Config,
+        full: bool,
+        delta: &mut Delta,
+    ) -> R<Version> {
+        let store = self.store(version);
+        let texts = &version.data.texts;
+        let inference = config.request(full, |key| {
+            Ok(texts.find(key)?.ok_or("a term of the rules is missing")? as i64)
+        })?;
+        let made = self.call("reason", vec![store, inference, stated.tree.value()])?;
+        let layer = Part::layer(Tree::of(&made)?, None)?;
+        if layer.is_empty() {
+            return Ok(version.clone());
+        }
+        delta.derived_added.extend(rows(&layer.added()?));
+        delta.derived_removed.extend(rows(&layer.removed()?));
+        let mut data = (*version.data).clone();
+        data.derived.push(layer);
+        Ok(Version::new(data))
+    }
+    /// Derive everything again by these rules, or nothing without rules.
+    pub fn rederive(&mut self, version: &Version, reasoning: Option<&Config>) -> R<Version> {
+        let mut data = (*version.data).clone();
+        data.derived.clear();
+        let version = Version::new(data);
+        let Some(config) = reasoning else {
+            return Ok(version);
+        };
+        let mut delta = Delta::default();
+        let version = self.numbered(version, config, &mut delta)?;
+        let (version, nothing) = self.change(&version, &Delta::default())?;
+        self.reason(&version, &nothing, config, true, &mut delta)
+    }
+    /// The derived quads, sorted.
+    fn derived(&mut self, version: &Version) -> R<Vec<Row>> {
+        let joined;
+        let layer = match version.data.derived.as_slice() {
+            [] => return Ok(vec![]),
+            [layer] => layer,
+            many => {
+                joined = self.join(many, Stack::Derived)?;
+                &joined
+            }
+        };
+        let mut rows = rows(&layer.added()?);
+        rows.sort_unstable();
+        Ok(rows)
+    }
+    /// Derive everything afresh and compare: how many derived quads there
+    /// are, how many are missing and how many are too many.
+    pub fn audit(&mut self, version: &Version, reasoning: &Config) -> R<[usize; 3]> {
+        let kept = self.derived(version)?;
+        let fresh = self.rederive(version, Some(reasoning))?;
+        let fresh = self.derived(&fresh)?;
+        let lacks = |all: &[Row], some: &[Row]| {
+            some.iter()
+                .filter(|row| all.binary_search(row).is_err())
+                .count()
+        };
+        Ok([kept.len(), lacks(&kept, &fresh), lacks(&fresh, &kept)])
+    }
+    /// The store after a change, and the layer of stated quads it made.
+    fn change(&mut self, version: &Version, delta: &Delta) -> R<(Version, Part)> {
         let store = self.store(version);
         let made = Tree::of(&self.call(
             "change",
@@ -131,29 +236,34 @@ impl Session<'_, '_> {
                 data.terms.push(Part::terms(file.clone(), None)?);
             }
         }
-        let layer = Part::layer(made.get("layer")?.clone(), None)?;
-        if !layer.is_empty() {
-            data.layers.push(layer);
+        let stated = Part::layer(made.get("layer")?.clone(), None)?;
+        if !stated.is_empty() {
+            data.layers.push(stated.clone());
         }
-        Ok(Version::new(Data::new(data.terms, data.layers)?))
+        let derived = Part::layer(made.get("derived")?.clone(), None)?;
+        if !derived.is_empty() {
+            data.derived.push(derived);
+        }
+        let data = Data::new(data.terms, data.layers, data.derived)?;
+        Ok((Version::new(data), stated))
     }
     /// Neighbouring parts as one.
-    pub fn join(&mut self, parts: &[Part], terms: bool) -> R<Part> {
+    fn join(&mut self, parts: &[Part], stack: Stack) -> R<Part> {
         let list = Value::List(parts.iter().map(|p| p.tree.value()).collect());
-        if terms {
+        if stack == Stack::Terms {
             Part::terms(Tree::of(&self.call("joinTerms", vec![list])?)?, None)
         } else {
             Part::layer(Tree::of(&self.call("joinLayers", vec![list])?)?, None)
         }
     }
-    /// The same store with one layer.
+    /// The stated quads as one layer, without the derived ones.
     pub fn joined(&mut self, version: &Version) -> R<Data> {
         let data = &version.data;
         let layers = match data.layers.as_slice() {
             [] | [_] => data.layers.clone(),
-            many => vec![self.join(many, false)?],
+            many => vec![self.join(many, Stack::Layers)?],
         };
-        Data::new(data.terms.clone(), layers)
+        Data::new(data.terms.clone(), layers, vec![])
     }
     pub fn summary(&mut self, version: &Version) -> R<serde_json::Value> {
         let store = self.store(version);
@@ -167,18 +277,27 @@ impl Session<'_, '_> {
         let data = &version.data;
         Ok(serde_json::json!({
             "quads": number("quads")?,
+            "derived": number("derived")?,
             "terms": data.texts.len(),
             "namedGraphs": number("graphs")?,
             "bytes": data.bytes(),
             "indexBytes": data.index_bytes(),
-            "layers": data.layers.len(),
+            "layers": data.layers.len() + data.derived.len(),
         }))
     }
     /// The triples of some subjects, as identifiers.
-    pub fn outgoing(&mut self, version: &Version, ids: &[i64], union: bool) -> R<Vec<[i64; 3]>> {
+    pub fn outgoing(&mut self, version: &Version, ids: &[i64], scope: Scope) -> R<Vec<[i64; 3]>> {
         let store = self.store(version);
         let ids = Value::Dense(Box::new(data::ints(ids.iter().copied())?));
-        let found = self.call("outgoing", vec![store, ids, Value::Bool(union)])?;
+        let found = self.call(
+            "outgoing",
+            vec![
+                store,
+                ids,
+                Value::Bool(scope.union),
+                Value::Bool(scope.stated),
+            ],
+        )?;
         let found = Tree::of(&found)?;
         let column = |name: &str| match found.get(name)? {
             Tree::Cells(t) => Ok(data::cells(t)),
@@ -193,11 +312,11 @@ impl Session<'_, '_> {
         version: &Version,
         pattern: &GraphPattern,
         dataset: Option<&QueryDataset>,
-        union: bool,
+        scope: Scope,
         base: Option<&str>,
     ) -> R<Rows> {
         let base = base.map(str::to_owned);
-        let request = Planner::new(base).request(pattern, dataset, union)?;
+        let request = Planner::new(base).request(pattern, dataset, scope.union, scope.stated)?;
         let store = self.store(version);
         let Value::Record(mut answer) = self.call("answer", vec![store, request])? else {
             return Err("answer returned no record".into());
@@ -238,6 +357,13 @@ impl Session<'_, '_> {
             reader,
         })
     }
+}
+
+/// Quads from their four columns.
+fn rows(columns: &[Vec<i64>]) -> Vec<Row> {
+    (0..columns[0].len())
+        .map(|i| [0, 1, 2, 3].map(|k| columns[k][i]))
+        .collect()
 }
 
 type Job = Box<dyn FnOnce(&mut Session) + Send>;
@@ -335,6 +461,38 @@ fn merge_from(sizes: &[usize], small: usize) -> usize {
 fn sizes(parts: &[Part]) -> Vec<usize> {
     parts.iter().map(|p| p.size).collect()
 }
+/// The parts of a store that are saved and merged alike.
+#[derive(Clone, Copy, PartialEq)]
+enum Stack {
+    Terms,
+    Layers,
+    Derived,
+}
+impl Stack {
+    const ALL: [Self; 3] = [Self::Terms, Self::Layers, Self::Derived];
+    /// What its files are called.
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Terms => "terms",
+            Self::Layers => "facts",
+            Self::Derived => "derived",
+        }
+    }
+    fn of(self, data: &Data) -> &Vec<Part> {
+        match self {
+            Self::Terms => &data.terms,
+            Self::Layers => &data.layers,
+            Self::Derived => &data.derived,
+        }
+    }
+    fn of_mut(self, data: &mut Data) -> &mut Vec<Part> {
+        match self {
+            Self::Terms => &mut data.terms,
+            Self::Layers => &mut data.layers,
+            Self::Derived => &mut data.derived,
+        }
+    }
+}
 /// The first part that only the log has.
 fn unsaved(parts: &[Part]) -> usize {
     let first = parts.iter().position(|p| p.file.is_none());
@@ -343,6 +501,11 @@ fn unsaved(parts: &[Part]) -> usize {
 
 pub struct Engine {
     workers: Workers,
+    /// A thread of its own for updates, which leaves the others to queries.
+    /// A store that is only read has none.
+    updates: Option<Workers>,
+    /// What the database derives by.
+    pub reasoning: Option<Config>,
     version: RwLock<Version>,
     /// Held by the one update that may run. There is none for a store that is
     /// only read.
@@ -359,19 +522,46 @@ impl Engine {
         workers: usize,
     ) -> R<Self> {
         code.link()?;
+        let updates = disk.as_ref().map(|_| Workers::start(code, 1)).transpose()?;
         let workers = Workers::start(code, workers)?;
         let version = Version::new(opened.data);
-        let version = if opened.pending.is_empty() {
+        let (pending, reasoning) = (opened.pending, opened.reasoning);
+        let version = if pending.is_empty() {
             version
         } else {
-            workers.run(move |session| session.change(&version, &opened.pending))?
+            workers.run(move |session| Ok(session.change(&version, &pending)?.0))?
         };
-        Ok(Self {
+        let mut engine = Self {
             workers,
+            updates,
+            reasoning,
             version: RwLock::new(version),
             writer: Mutex::new(disk),
             dir,
-        })
+        };
+        // Other rules derive other quads.
+        if let Some(config) = &engine.reasoning
+            && config.rules != config.digest()?
+        {
+            let config = Config::new(&config.profile, config.shared.clone(), config.limit)?;
+            engine.set_reasoning(Some(config))?;
+        }
+        Ok(engine)
+    }
+    /// Derive everything again, and keep the result if the store is written to.
+    pub fn set_reasoning(&mut self, reasoning: Option<Config>) -> R<()> {
+        let version = self.version();
+        let config = reasoning.clone();
+        let new = self.write(move |session| session.rederive(&version, config.as_ref()))?;
+        self.publish(new);
+        self.reasoning = reasoning;
+        let mut writer = self.writer.lock().map_err(|_| "an update failed")?;
+        let Some(disk) = writer.as_mut() else {
+            return Ok(());
+        };
+        disk.set_reasoning(self.reasoning.clone());
+        drop(writer);
+        self.save(&self.workers)
     }
     pub fn version(&self) -> Version {
         match self.version.read() {
@@ -398,25 +588,28 @@ impl Engine {
     ) -> R<T> {
         self.workers.run(work)
     }
+    /// Run on the thread for updates.
+    pub fn write<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Session) -> R<T> + Send + 'static,
+    ) -> R<T> {
+        self.updates.as_ref().unwrap_or(&self.workers).run(work)
+    }
 
     /// Replace the parts of the current store that `merged` was made from.
     /// Commits only add parts at the end, so the others are still there.
-    fn swapped(&self, from: usize, to: usize, merged: Vec<Part>, terms: bool) -> R<Data> {
+    fn swapped(&self, from: usize, to: usize, merged: Vec<Part>, stack: Stack) -> R<Data> {
         let mut data = (*self.version().data).clone();
-        let parts = if terms {
-            &mut data.terms
-        } else {
-            &mut data.layers
-        };
-        parts.splice(from..to, merged.into_iter().filter(|p| !p.is_empty()));
-        Data::new(data.terms, data.layers)
+        let merged = merged.into_iter().filter(|p| !p.is_empty());
+        stack.of_mut(&mut data).splice(from..to, merged);
+        Data::new(data.terms, data.layers, data.derived)
     }
     /// Merge small parts in memory. True when there was something to do.
     fn tidy(&self, worker: &Workers) -> R<bool> {
         let mut done = false;
-        for terms in [true, false] {
+        for stack in Stack::ALL {
             let data = self.version().data;
-            let parts = if terms { &data.terms } else { &data.layers };
+            let parts = stack.of(&data);
             let base = unsaved(parts);
             let to = parts.len();
             let from = base + merge_from(&sizes(&parts[base..]), SMALL);
@@ -424,9 +617,9 @@ impl Engine {
                 continue;
             }
             let old = parts[from..].to_vec();
-            let merged = worker.run(move |session| session.join(&old, terms))?;
+            let merged = worker.run(move |session| session.join(&old, stack))?;
             let _writer = self.writer.lock().map_err(|_| "an update failed")?;
-            self.publish(Version::new(self.swapped(from, to, vec![merged], terms)?));
+            self.publish(Version::new(self.swapped(from, to, vec![merged], stack)?));
             done = true;
         }
         Ok(done)
@@ -438,13 +631,14 @@ impl Engine {
             let mut writer = self.writer.lock().map_err(|_| "an update failed")?;
             let disk = writer.as_mut().ok_or("the store is open for reading")?;
             let log = disk.rotate()?;
-            (self.version(), log, disk.names(&["terms", "facts"]))
+            let kinds = Stack::ALL.map(Stack::kind);
+            (self.version(), log, disk.names(&kinds))
         };
         let data = version.data;
         let mut made = vec![];
         let mut sums = BTreeMap::new();
-        for (terms, name) in [(true, &names[0]), (false, &names[1])] {
-            let parts = if terms { &data.terms } else { &data.layers };
+        for (stack, name) in Stack::ALL.into_iter().zip(&names) {
+            let parts = stack.of(&data);
             let to = parts.len();
             let base = unsaved(parts);
             if base == to {
@@ -455,20 +649,20 @@ impl Engine {
             let part = if old.len() == 1 {
                 old[0].clone()
             } else {
-                worker.run(move |session| session.join(&old, terms))?
+                worker.run(move |session| session.join(&old, stack))?
             };
             let part = if part.is_empty() {
                 vec![]
             } else {
                 sums.insert(name.clone(), disk::write_part(&self.dir, name, &part.tree)?);
-                vec![disk::reopen(&self.dir, name, terms)?]
+                vec![disk::reopen(&self.dir, name, stack == Stack::Terms)?]
             };
-            made.push((from, to, part, terms));
+            made.push((from, to, part, stack));
         }
         let mut writer = self.writer.lock().map_err(|_| "an update failed")?;
         let disk = writer.as_mut().ok_or("the store is open for reading")?;
-        for (from, to, part, terms) in made {
-            self.publish(Version::new(self.swapped(from, to, part, terms)?));
+        for (from, to, part, stack) in made {
+            self.publish(Version::new(self.swapped(from, to, part, stack)?));
         }
         disk.adopt(&self.version().data, &sums, log)
     }
@@ -498,9 +692,11 @@ impl Engine {
         Ok(wake)
     }
     /// Add quads in bulk. They go straight into files.
-    pub fn import(&self, delta: Delta) -> R<()> {
+    pub fn import(&self, mut delta: Delta) -> R<()> {
         let version = self.version();
-        let new = self.run(move |session| session.change(&version, &delta))?;
+        let reasoning = self.reasoning.clone();
+        let new =
+            self.write(move |session| session.apply(&version, &mut delta, reasoning.as_ref()))?;
         self.publish(new);
         self.save(&self.workers)
     }

@@ -1,9 +1,11 @@
-# The database that ebo-db serves. `change` turns numbered quads into a layer
-# and a term file, `joinLayers` and `joinTerms` merge those, and `answer` runs
-# one query on the store. See README.md for what the host does.
+# The database that ebo-db serves. `change` turns numbered quads into layers
+# and a term file, `reason` derives what follows from a change, `joinLayers`
+# and `joinTerms` merge those, and `answer` runs one query on the store. See
+# README.md for what the host does.
 pub change = src::store::change.
 pub joinLayers = src::store::joinLayers.
 pub joinTerms = src::store::joinTerms.
 pub summary = src::store::summary.
 pub outgoing = src::store::outgoing.
+pub reason = src::reason::reason.
 pub answer = src::sparql::answer.

@@ -6,6 +6,7 @@ mod engine;
 mod exec;
 mod load;
 mod plan;
+mod reason;
 mod server;
 
 use disk::Disk;
@@ -25,17 +26,20 @@ static MEMORY: ebo_runtime::memory::Counted = ebo_runtime::memory::Counted;
 
 const USAGE: &str = "usage:
   ebo-db import DIR [--graph IRI] [--replace] FILE...
-  ebo-db query  DIR [--format tsv|json|csv|xml] [--union-default-graph] FILE|-
+  ebo-db query  DIR [--format tsv|json|csv|xml] [--union-default-graph] [--no-inference] FILE|-
   ebo-db serve  DIR [--port 7878] [--workers N] [--writable] [--log-limit BYTES] [--union-default-graph]
   ebo-db info   DIR
-  ebo-db check  DIR
+  ebo-db check  DIR [--inference]
   ebo-db compact DIR
+  ebo-db reason DIR --profile rdfs|none [--shared IRI|default]... [--limit N]
 Each command also takes --program DIR to run edited Ebo sources.";
 
 struct Args {
     plain: Vec<String>,
     values: std::collections::HashMap<String, String>,
     flags: std::collections::HashSet<String>,
+    /// The values of `--shared`, which may be given many times.
+    shared: Vec<String>,
 }
 impl Args {
     fn parse(args: impl Iterator<Item = String>) -> R<Self> {
@@ -43,15 +47,25 @@ impl Args {
             plain: vec![],
             values: Default::default(),
             flags: Default::default(),
+            shared: vec![],
         };
         let mut args = args;
         while let Some(a) = args.next() {
             match a.as_str() {
-                "--graph" | "--format" | "--port" | "--workers" | "--program" | "--log-limit" => {
+                "--graph" | "--format" | "--port" | "--workers" | "--program" | "--log-limit"
+                | "--profile" | "--limit" => {
                     let value = args.next().ok_or_else(|| format!("{a} needs a value"))?;
                     out.values.insert(a, value);
                 }
-                "--replace" | "--writable" | "--union-default-graph" => {
+                "--shared" => {
+                    let value = args.next().ok_or_else(|| format!("{a} needs a value"))?;
+                    out.shared.push(value);
+                }
+                "--replace"
+                | "--writable"
+                | "--union-default-graph"
+                | "--no-inference"
+                | "--inference" => {
                     out.flags.insert(a);
                 }
                 a if a.starts_with("--") => return Err(format!("unknown option {a}").into()),
@@ -99,9 +113,13 @@ fn command() -> R<()> {
             let query = exec::parse(&text, None)?;
             let engine = reading(&code, dir)?;
             let version = engine.version();
+            let scope = exec::Scope {
+                union,
+                stated: args.flags.contains("--no-inference"),
+            };
             let start = Instant::now();
             let (_, bytes) = engine
-                .run(move |session| exec::query(session, &version, &query, None, union, wanted))?;
+                .run(move |session| exec::query(session, &version, &query, None, scope, wanted))?;
             let took = start.elapsed();
             let mut out = std::io::stdout().lock();
             out.write_all(&bytes)?;
@@ -138,9 +156,13 @@ fn command() -> R<()> {
         }
         "check" if files.is_empty() => {
             println!("{} files are intact", disk::verify(dir)?);
+            if args.flags.contains("--inference") {
+                audit(&code, dir)?;
+            }
             Ok(())
         }
         "compact" if files.is_empty() => compact(&code, dir),
+        "reason" if files.is_empty() => set_reasoning(&args, &code, dir),
         _ => Err(USAGE.into()),
     }
 }
@@ -164,6 +186,52 @@ fn import(args: &Args, code: &Code, dir: &Path, files: &[String]) -> R<()> {
     eprintln!(
         "indexed and saved in {:.1} s",
         (start.elapsed() - read).as_secs_f64()
+    );
+    println!("{}", server::summary(&engine)?);
+    Ok(())
+}
+
+/// Compare the derived quads with what deriving them all again gives.
+fn audit(code: &Code, dir: &Path) -> R<()> {
+    let engine = reading(code, dir)?;
+    let Some(config) = engine.reasoning.clone() else {
+        println!("the database derives nothing");
+        return Ok(());
+    };
+    let version = engine.version();
+    let [kept, missing, extra] = engine.run(move |session| session.audit(&version, &config))?;
+    if missing > 0 || extra > 0 {
+        return Err(format!(
+            "of {kept} derived quads {extra} do not follow, and {missing} are missing"
+        )
+        .into());
+    }
+    println!("{kept} derived quads are what the stated ones call for");
+    Ok(())
+}
+
+/// Choose what a database derives, and derive it.
+fn set_reasoning(args: &Args, code: &Code, dir: &Path) -> R<()> {
+    let profile = args.values.get("--profile").ok_or(USAGE)?;
+    let limit = args.values.get("--limit").map(|n| n.parse()).transpose()?;
+    let config = match profile.as_str() {
+        "none" => None,
+        profile => Some(reason::Config::new(
+            profile,
+            args.shared.clone(),
+            limit.unwrap_or(reason::LIMIT),
+        )?),
+    };
+    if !dir.join("CURRENT").exists() {
+        return Err(format!("no database in {}", dir.display()).into());
+    }
+    let start = Instant::now();
+    let (disk, opened) = Disk::claim(dir, true)?;
+    let mut engine = Engine::start(code, dir.to_owned(), opened, Some(disk), 1)?;
+    engine.set_reasoning(config)?;
+    eprintln!(
+        "derived and saved in {:.1} s",
+        start.elapsed().as_secs_f64()
     );
     println!("{}", server::summary(&engine)?);
     Ok(())

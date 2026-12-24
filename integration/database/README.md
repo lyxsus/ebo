@@ -19,7 +19,9 @@ curl --data-urlencode 'query=SELECT * { ?s ?p ?o } LIMIT 10' http://127.0.0.1:78
 - `serve` listens on `127.0.0.1` only. It takes `--port`, `--workers`,
   `--union-default-graph` and `--writable`, which allows SPARQL updates. Only
   one program at a time can change a database.
-- `check` compares every file with its checksum.
+- `check` compares every file with its checksum. With `--inference` it also
+  derives everything afresh and compares that with what is stored.
+- `reason data.db --profile rdfs` chooses what the database derives. See below.
 - `compact` writes the store again without terms that no quad uses any more. It
   also converts a database in the earlier format, `ebo.database.2`. Stop the
   server first. Everything is in memory while it runs.
@@ -29,9 +31,39 @@ curl --data-urlencode 'query=SELECT * { ?s ?p ?o } LIMIT 10' http://127.0.0.1:78
 `GET /` reports the size of the store. `POST` and `GET /sparql` follow the
 SPARQL protocol, with JSON, XML, CSV and TSV results.
 
+## Inference
+
+```sh
+target/release/ebo-db reason data.db --profile rdfs --shared http://example.org/schema
+```
+
+This derives what follows by the six RDFS rules of
+`crates/ebo-runtime/src/reason/rules.ebo` (subclasses, subproperties, domains and
+ranges), stores it, and from then on keeps it right in every import and update.
+`--profile none` drops it.
+
+- Each graph reasons on its own facts plus those of the shared graphs, which you
+  name with `--shared`, once for each (`default` is the default graph). None is
+  shared unless you name it.
+- A graph shows the facts you stated in it and whatever follows that uses at
+  least one of them. What follows from the shared graphs alone is in each of
+  those.
+- Queries see derived facts. Add `inference=false` to a request, or
+  `--no-inference` to `query`, to see stated facts only.
+- Updates see derived facts in their `WHERE`, each operation those of the ones
+  before it. Deleting a derived fact does nothing, because it still follows.
+- A change that would derive more than `--limit` facts (100 million unless you
+  say) is refused as a whole.
+- No literal or triple term becomes a subject, and nothing inside a quoted triple
+  is used.
+
+An insert derives from the new facts only. A delete derives the graphs it touched
+again from their stated facts, and all graphs when it touched a shared one, so
+deletes from a large graph are slow.
+
 ## What is Ebo and what is not
 
-Ebo does the database work: `store.ebo` sorts the quads into indexes,
+Ebo does the database work: `reason.ebo` derives, `store.ebo` sorts the quads into indexes,
 `match.ebo` joins patterns and follows paths, `sparql.ebo` runs the operators,
 `expression.ebo` and `terms.ebo` evaluate filters and functions, `group.ebo`
 sorts and aggregates.
@@ -78,16 +110,21 @@ repeats. Every column is packed on its own, as the first row of each value or as
 codes of one, two or four bytes, whichever is smallest, and can still be read at
 any row.
 
-**Commits.** An update becomes a small layer. Its record goes to the log and is
-flushed to disk before the server confirms it. A query keeps the layers it
-started with. In the background, a layer is merged with the newer ones once
-those reach a quarter of its size, and the log is turned into files once it has
-16 MB (`--log-limit`).
+**Derived quads** are a second stack of layers (`derived-N`), and a quad is in
+at most one stack. With inference on, the manifest says what is derived by and
+the database is in format `ebo.database.4`.
+
+**Commits.** An update becomes a small layer. Its record, with what it derived,
+goes to the log and is flushed to disk before the server confirms it. A query
+keeps the layers it started with. In the background, a layer is merged with the
+newer ones once those reach a quarter of its size, and the log is turned into
+files once it has 16 MB (`--log-limit`).
 
 **Files.** Term files (`terms-N`) and layers (`facts-N`) are safetensors files that
 never change and are read in place. `CURRENT` names the manifest that lists them
 with their checksums. After a crash, the server reads the manifest and replays
-the log. A record that was cut short was never confirmed and is dropped.
+the log, without deriving anything again. A record that was cut short was never
+confirmed and is dropped. Damage with commits after it stops the program.
 
 ## Differences from other servers
 
@@ -122,6 +159,10 @@ pattern of three bytes or more. It does not serve `REGEX`, case folding such as
 
 The store keeps each shared IRI prefix once.
 
+With RDFS over 1.8 million generated facts, deriving 4.1 million more takes 9 s
+and 1.5 GB. A two-fact insert into that database takes about 40 ms, and a delete
+about 12 s.
+
 Measured on 2 million generated quads, on a few cloud CPU cores: the index takes
 20.3 bytes a quad and all files 106 MB. Opening takes 0.1 s, inserting one quad
 6 ms, a subject lookup 2 ms, a two-pattern join 4 ms and counting every quad
@@ -134,4 +175,5 @@ lookup about 15% slower.
 cargo test --release -p ebo-cli --test ebo_db
 ```
 
-It compares answers to queries and updates with Oxigraph on a generated graph.
+It compares answers to queries and updates with Oxigraph on a generated graph,
+and derived facts after random edits with a small closure written in the test.

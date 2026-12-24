@@ -7,6 +7,7 @@ use oxigraph::{
 };
 use sparesults::{QueryResultsFormat, QueryResultsParser, SliceQueryResultsParserOutput};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::{BufRead, BufReader},
     process::{Child, Command, Stdio},
@@ -726,8 +727,29 @@ fn random_edits_equal_a_store_built_at_once() {
 
 #[test]
 fn a_killed_server_keeps_every_confirmed_commit() {
+    kill_during_commits(false);
+}
+
+#[test]
+fn a_killed_server_keeps_what_each_commit_derived() {
+    kill_during_commits(true);
+}
+
+fn kill_during_commits(reasoning: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("db");
+    let schema = "<http://ex/K> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <http://ex/L> .";
+    if reasoning {
+        let file = temp.path().join("schema.nt");
+        std::fs::write(&file, schema).unwrap();
+        let run = |args: &[&std::ffi::OsStr]| {
+            let done = Command::new(BIN).args(args).output().unwrap();
+            assert!(done.status.success(), "{done:?}");
+        };
+        run(&["import".as_ref(), dir.as_ref(), file.as_ref()]);
+        let profile: [&std::ffi::OsStr; 2] = ["--profile".as_ref(), "rdfs".as_ref()];
+        run(&["reason".as_ref(), dir.as_ref(), profile[0], profile[1]]);
+    }
     let mut next = dice(5);
     let mut confirmed = 0;
     for _ in 0..25 {
@@ -746,17 +768,18 @@ fn a_killed_server_keeps_every_confirmed_commit() {
             "{found} commits, {confirmed} confirmed"
         );
         let count = ours(&server, "SELECT (COUNT(*) AS ?n) { ?s ?p ?o }").unwrap();
-        assert!(
-            count[0].contains(&format!("\"{}\"", 2 * found)),
-            "{count:?}"
-        );
+        // Each commit states two quads, or three with one that follows.
+        let quads = if reasoning { 4 * found + 1 } else { 2 * found };
+        assert!(count[0].contains(&format!("\"{quads}\"")), "{count:?}");
         confirmed = found;
-        let (url, wait) = (server.url.clone(), next(120));
+        // A commit that derives takes longer.
+        let (url, wait) = (server.url.clone(), next(if reasoning { 250 } else { 120 }));
         let writer = std::thread::spawn(move || {
             let mut n = confirmed;
             loop {
+                let kind = if reasoning { "; a :K" } else { "" };
                 let body = format!(
-                    "{PREFIX}INSERT DATA {{ :c{n} :n {n} ; :twice \"{}\" }}",
+                    "{PREFIX}INSERT DATA {{ :c{n} :n {n} ; :twice \"{}\" {kind} }}",
                     2 * n
                 );
                 let request = ureq::post(&url).set("Content-Type", "application/sparql-update");
@@ -772,4 +795,331 @@ fn a_killed_server_keeps_every_confirmed_commit() {
         confirmed = writer.join().unwrap();
     }
     assert!(confirmed > 20, "only {confirmed} commits were made");
+}
+
+type Quad4 = [String; 4];
+
+/// The quads that a query over both kinds of graph returns, with blank node
+/// labels kept. `scope` is `?inference=false` or nothing.
+fn quads(server: &Server, scope: &str) -> BTreeSet<Quad4> {
+    let mut found = BTreeSet::new();
+    for query in [
+        "SELECT ?s ?p ?o { ?s ?p ?o }",
+        "SELECT ?g ?s ?p ?o { GRAPH ?g { ?s ?p ?o } }",
+    ] {
+        let bytes = ureq::post(&format!("{}{scope}", server.url))
+            .set("Content-Type", "application/sparql-query")
+            .set("Accept", "application/sparql-results+json")
+            .send_string(query)
+            .unwrap()
+            .into_string()
+            .unwrap();
+        let parsed = QueryResultsParser::from_format(QueryResultsFormat::Json)
+            .for_slice(bytes.as_bytes())
+            .unwrap();
+        let SliceQueryResultsParserOutput::Solutions(rows) = parsed else {
+            panic!("expected rows");
+        };
+        for row in rows {
+            let row = row.unwrap();
+            let cell = |name: &str| row.get(name).map_or_else(String::new, ToString::to_string);
+            let quad = ["s", "p", "o", "g"].map(cell);
+            assert!(found.insert(quad.clone()), "{quad:?} comes twice");
+        }
+    }
+    found
+}
+
+const TYPE: &str = "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>";
+const SUB_CLASS: &str = "<http://www.w3.org/2000/01/rdf-schema#subClassOf>";
+const SUB_PROPERTY: &str = "<http://www.w3.org/2000/01/rdf-schema#subPropertyOf>";
+const DOMAIN: &str = "<http://www.w3.org/2000/01/rdf-schema#domain>";
+const RANGE: &str = "<http://www.w3.org/2000/01/rdf-schema#range>";
+
+type Triple3 = [String; 3];
+
+/// What one of the six RDFS rules concludes from a pair of facts.
+fn conclusion(a: &Triple3, b: &Triple3) -> Option<(usize, Triple3)> {
+    let new =
+        |rule, s: &String, p: &str, o: &String| Some((rule, [s.clone(), p.into(), o.clone()]));
+    let found = if a[1] == TYPE && b[1] == SUB_CLASS && a[2] == b[0] {
+        new(0, &a[0], TYPE, &b[2])
+    } else if a[1] == DOMAIN && a[0] == b[1] {
+        new(1, &b[0], TYPE, &a[2])
+    } else if a[1] == RANGE && a[0] == b[1] {
+        new(2, &b[2], TYPE, &a[2])
+    } else if a[1] == SUB_PROPERTY && b[1] == SUB_PROPERTY && a[2] == b[0] {
+        new(3, &a[0], SUB_PROPERTY, &b[2])
+    } else if a[1] == SUB_PROPERTY && a[0] == b[1] {
+        new(4, &b[0], &a[2], &b[2])
+    } else if a[1] == SUB_CLASS && b[1] == SUB_CLASS && a[2] == b[0] {
+        new(5, &a[0], SUB_CLASS, &b[2])
+    } else {
+        None
+    };
+    // RDF allows no literal or triple term as a subject, and only IRIs as
+    // predicates.
+    found.filter(|(_, [s, p, _])| {
+        let iri = |t: &str| t.starts_with('<') && !t.starts_with("<<");
+        (iri(s) || s.starts_with("_:")) && iri(p)
+    })
+}
+
+/// Everything that follows where a premise is among `own`, the others being
+/// among `own` or `others`. Slow and plain.
+fn follows(
+    own: &BTreeSet<Triple3>,
+    others: &BTreeSet<Triple3>,
+    fired: &mut [usize; 6],
+) -> BTreeSet<Triple3> {
+    let mut own = own.clone();
+    let mut concluded = BTreeSet::new();
+    loop {
+        let all: Vec<&Triple3> = own.union(others).collect();
+        let mut new = vec![];
+        for mine in &own {
+            for other in &all {
+                for (rule, triple) in [conclusion(mine, other), conclusion(other, mine)]
+                    .into_iter()
+                    .flatten()
+                {
+                    if concluded.insert(triple.clone()) {
+                        fired[rule] += 1;
+                        new.push(triple);
+                    }
+                }
+            }
+        }
+        if new.is_empty() {
+            return concluded;
+        }
+        own.extend(new);
+    }
+}
+
+/// The derived quads that the stated ones call for.
+fn derived(stated: &BTreeSet<Quad4>, shared: &[&str], fired: &mut [usize; 6]) -> BTreeSet<Quad4> {
+    let mut graphs: BTreeMap<&str, BTreeSet<Triple3>> = BTreeMap::new();
+    for [s, p, o, g] in stated {
+        graphs
+            .entry(g)
+            .or_default()
+            .insert([s.clone(), p.clone(), o.clone()]);
+    }
+    for g in shared {
+        graphs.entry(g).or_default();
+    }
+    let common: BTreeSet<Triple3> = shared.iter().flat_map(|g| graphs[g].clone()).collect();
+    let of_common = follows(&common, &BTreeSet::new(), fired);
+    let whole: BTreeSet<Triple3> = common.union(&of_common).cloned().collect();
+    let mut out = BTreeSet::new();
+    for (g, facts) in &graphs {
+        let found = if shared.contains(g) {
+            of_common.clone()
+        } else {
+            follows(facts, &whole, fired)
+        };
+        for [s, p, o] in found.difference(facts) {
+            out.insert([s.clone(), p.clone(), o.clone(), (*g).to_owned()]);
+        }
+    }
+    out
+}
+
+/// What the server shows beyond the stated quads is what they call for.
+fn check_inference(server: &Server, shared: &[&str], fired: &mut [usize; 6], when: &str) {
+    let stated = quads(server, "?inference=false");
+    let all = quads(server, "");
+    assert!(all.is_superset(&stated), "{when}: stated quads are hidden");
+    let found: BTreeSet<Quad4> = all.difference(&stated).cloned().collect();
+    let wanted = derived(&stated, shared, fired);
+    let missing: Vec<_> = wanted.difference(&found).take(8).collect();
+    let extra: Vec<_> = found.difference(&wanted).take(8).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "{when}: missing {missing:?}, extra {extra:?}\nstated: {stated:#?}"
+    );
+}
+
+#[test]
+fn derived_quads_follow_every_edit() {
+    let done = |args: &[&std::ffi::OsStr]| {
+        let done = Command::new(BIN).args(args).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    let mut fired = [0; 6];
+    for (limit, seed, default_shared) in [
+        ("1500", 21, false),
+        ("1000000000", 22, false),
+        ("1500", 23, true),
+    ] {
+        let mut next = dice(seed);
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("db");
+        let empty = temp.path().join("empty.nq");
+        std::fs::write(&empty, "").unwrap();
+        done(&["import".as_ref(), dir.as_ref(), empty.as_ref()]);
+        let mut shared_names = vec!["<http://ex/g2>", "<http://ex/g3>"];
+        let mut shared = vec!["http://ex/g2", "http://ex/g3"];
+        if default_shared {
+            shared_names = vec!["", "<http://ex/g2>"];
+            shared = vec!["default", "http://ex/g2"];
+        }
+        let reason = |profile: &str| {
+            let mut args: Vec<&std::ffi::OsStr> = vec![
+                "reason".as_ref(),
+                dir.as_ref(),
+                "--profile".as_ref(),
+                profile.as_ref(),
+            ];
+            for g in &shared {
+                args.extend([std::ffi::OsStr::new("--shared"), g.as_ref()]);
+            }
+            done(&args);
+        };
+        reason("rdfs");
+        let options = ["--log-limit", limit];
+        let mut server = Server::start_with(&dir, &options);
+        for round in 0..90 {
+            let mut edits = vec![];
+            for _ in 0..=next(2) {
+                let mut text = String::new();
+                // A label names one blank node, so it is used by one graph.
+                let blank = format!("_:x{}", edits.len());
+                for _ in 0..=next(if round % 30 == 0 { 60 } else { 4 }) {
+                    // Few names, so that rules often meet, and schema words as
+                    // subjects and objects, so that rules derive schema.
+                    let name = |n: u64| match n {
+                        0..=2 => format!(":p{n}"),
+                        3..=6 => format!(":c{n}"),
+                        _ => format!(":s{n}"),
+                    };
+                    let word = |n: u64| {
+                        [
+                            "rdf:type",
+                            "rdfs:subClassOf",
+                            "rdfs:subPropertyOf",
+                            "rdfs:domain",
+                            "rdfs:range",
+                        ][n as usize]
+                    };
+                    let subject = match next(12) {
+                        0 => blank.clone(),
+                        1 => word(next(5)).to_owned(),
+                        _ => name(next(10)),
+                    };
+                    let predicate = match next(10) {
+                        n @ 0..=4 => word(n).to_owned(),
+                        _ => format!(":p{}", next(3)),
+                    };
+                    let object = match next(14) {
+                        0 => "\"text\"".to_owned(),
+                        1 => "7".to_owned(),
+                        2 => "<<( :s7 :p0 :s8 )>>".to_owned(),
+                        3 => blank.clone(),
+                        4 => word(next(5)).to_owned(),
+                        _ => name(next(10)),
+                    };
+                    let triple = format!("{subject} {predicate} {object} .");
+                    let graph = match next(6) {
+                        n @ 0..=3 => n,
+                        _ => 4,
+                    };
+                    let has_blank = triple.contains("_:");
+                    let graph = if has_blank { edits.len() as u64 } else { graph };
+                    match graph {
+                        n @ 0..=3 => {
+                            let _ = write!(text, "GRAPH :g{n} {{ {triple} }} ");
+                        }
+                        _ => text += &triple,
+                    }
+                }
+                edits.push(match next(14) {
+                    0..=6 => format!("INSERT DATA {{ {text} }}"),
+                    // Blank nodes cannot be named to delete them.
+                    7..=9 => format!("DELETE DATA {{ {} }}", text.replace(&blank, ":s9")),
+                    10 => format!("DELETE WHERE {{ :c{} ?p ?o }}", 3 + next(4)),
+                    11 => format!("DELETE WHERE {{ GRAPH :g{} {{ ?s ?p ?o }} }}", next(4)),
+                    12 => match next(3) {
+                        0 => "CLEAR DEFAULT".into(),
+                        1 => "CLEAR SILENT GRAPH :g2".into(),
+                        _ => format!("DELETE WHERE {{ ?s :p{} ?o }}", next(3)),
+                    },
+                    // What one operation reads may have been derived.
+                    _ => {
+                        "INSERT { GRAPH :g1 { ?x :p2 ?c } } WHERE { GRAPH :g0 { ?x a ?c } }".into()
+                    }
+                });
+            }
+            let text = format!(
+                "{PREFIX}PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> \
+                 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> {}",
+                edits.join(" ; ")
+            );
+            server.send("update", &text).unwrap();
+            check_inference(
+                &server,
+                &shared_names,
+                &mut fired,
+                &format!("round {round}"),
+            );
+            if round % 13 == 12 {
+                let before = quads(&server, "");
+                drop(server);
+                server = Server::start_with(&dir, &options);
+                assert_eq!(quads(&server, ""), before, "round {round}, restarted");
+            }
+        }
+        // Deriving again, compacting and importing at once give the same.
+        let before = quads(&server, "");
+        let stated = quads(&server, "?inference=false");
+        drop(server);
+        reason("rdfs");
+        assert_eq!(quads(&Server::start(&dir), ""), before);
+        done(&["check".as_ref(), dir.as_ref()]);
+        done(&["compact".as_ref(), dir.as_ref()]);
+        check_inference(&Server::start(&dir), &shared_names, &mut fired, "compacted");
+        reason("none");
+        assert_eq!(quads(&Server::start(&dir), ""), stated);
+    }
+    assert!(
+        fired.iter().all(|n| *n > 20),
+        "a rule is hardly tried: {fired:?}"
+    );
+}
+
+#[test]
+fn a_change_that_derives_too_much_is_refused_whole() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("db");
+    let empty = temp.path().join("empty.nq");
+    std::fs::write(&empty, "").unwrap();
+    let done = |args: &[&std::ffi::OsStr]| {
+        let done = Command::new(BIN).args(args).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    done(&["import".as_ref(), dir.as_ref(), empty.as_ref()]);
+    done(&[
+        "reason".as_ref(),
+        dir.as_ref(),
+        "--profile".as_ref(),
+        "rdfs".as_ref(),
+        "--limit".as_ref(),
+        "3".as_ref(),
+    ]);
+    let server = Server::start(&dir);
+    let update = |text: &str| {
+        let text = format!(
+            "{PREFIX}PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#> INSERT DATA {{ {text} }}"
+        );
+        server.send("update", &text)
+    };
+    update(":A rdfs:subClassOf :B . :x a :A").unwrap();
+    let before = quads(&server, "");
+    assert_eq!(before.len(), 3);
+    let refused = update(":y a :A . :B rdfs:subClassOf :C . :C rdfs:subClassOf :D");
+    assert!(refused.unwrap_err().contains("more facts than the limit"));
+    assert_eq!(quads(&server, ""), before);
+    update(":z a :A").unwrap();
+    assert_eq!(quads(&server, "").len(), 5);
 }

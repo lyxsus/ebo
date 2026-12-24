@@ -1,0 +1,418 @@
+# Inference by rules over the stored quads, with whole-column joins.
+#
+# Every graph reasons with its own facts plus those of the shared graphs. A
+# graph gets the conclusions that use at least one of its own facts, so what
+# follows from the shared graphs alone is kept in those and nowhere else.
+# Derived facts form their own stack of layers, next to the stated ones.
+#
+# Each round joins only the facts that are new since the last one. A premise is
+# matched either against the shared graphs or against the other graphs, and two
+# premises matched outside the shared graphs have to be in the same graph.
+...std::prelude.
+...std::collections.
+...std::columns.
+...std::binary::prelude.
+store = src::store.
+ints = store::ints.
+{ arange } = std::nn.
+
+# The graph of a match that has used shared facts only.
+UNSET = -3.
+POSITIONS = [0, 1, 2].
+VARS = [0, 1, 2, 3, 4, 5].
+# A premise that matches no more than this many facts for each row to extend is
+# joined by sorting those facts. Otherwise each row looks its facts up.
+WHOLE = 8.
+# How many new facts go through the rules at a time.
+BATCH = 1000000.
+# Round layers are merged once there are this many.
+ROUNDS = 8.
+
+free = (bound: false, constant: false, at: store::NONE).
+const(id) = (bound: true, constant: true, at: id).
+bound(at) = (bound: true, constant: false, at: at).
+
+rising(c) = gather(c, sortIndex([c])).
+member(c, set) = {
+    found = equalRange(set, c, 0, count(set)).
+    combine("<", found::low, found::high)
+}.
+empty(width) = [ints([]) for k in arange(width)].
+# Several quad tables as one.
+stacked(tables) = if(
+    count(tables) == 0,
+    empty(4),
+    [store::glue([t[k] for t in tables]) for k in [0, 1, 2, 3]]
+).
+chosen(q, mask) = store::pick(q, whereTrue(mask)).
+# The same triples in this graph.
+inGraph(q, g) = [q[0], q[1], q[2], repeated(g, count(q[0]))].
+
+# A table of matches: a column for each variable of a rule, and the graph.
+unit = (
+    size: 1,
+    cols: [ints([0]) for v in VARS],
+    bound: [false for v in VARS],
+    g: ints([UNSET])
+).
+take(t, rows) = (
+    size: count(rows),
+    cols: [
+        if(t::bound[v], gather(t::cols[v], rows), repeated(0, count(rows))) for v in VARS
+    ],
+    bound: t::bound,
+    g: gather(t::g, rows)
+).
+# Two tables that bind the same variables, one after the other.
+after(a, b) = (
+    size: a::size + b::size,
+    cols: [concat(a::cols[v], b::cols[v]) for v in VARS],
+    bound: a::bound,
+    g: concat(a::g, b::g)
+).
+with(t, var, column) = (
+    size: t::size,
+    cols: [if(i == var, column, t::cols[i]) for i in VARS],
+    bound: [i == var | t::bound[i] for i in VARS],
+    g: t::g
+).
+isBound(t, slot) = if(slot::var < 0, false, t::bound[slot::var]).
+keyed(t, slot) = slot::var < 0 | isBound(t, slot).
+nothing = (parent: ints([]), s: ints([]), p: ints([]), o: ints([]), g: ints([])).
+kept(hits, mask) = {
+    rows = whereTrue(mask).
+    (
+        parent: gather(hits::parent, rows),
+        s: gather(hits::s, rows),
+        p: gather(hits::p, rows),
+        o: gather(hits::o, rows),
+        g: gather(hits::g, rows)
+    )
+}.
+
+# Extend each row of the table by the facts that matched it. `local` facts set
+# the graph of a row that has none and must be in it otherwise.
+bind(t, atom, hits, local) = {
+    start = take(t, hits::parent).
+    cells = [hits::s, hits::p, hits::o].
+    step(state, k) = {
+        slot = atom[k].
+        cell = cells[k].
+        if {
+            slot::var < 0 => (
+                table: state::table,
+                mask: store::both(state::mask, combine("==", cell, slot::id))
+            );
+            state::table::bound[slot::var] => (
+                table: state::table,
+                mask: store::both(state::mask, combine("==", cell, state::table::cols[slot::var]))
+            );
+            else => (table: with(state::table, slot::var, cell), mask: state::mask)
+        }
+    }.
+    done = iterate((table: start, mask: repeated(1, start::size)), 3, step).
+    agrees = store::either(combine("==", start::g, UNSET), combine("==", start::g, hits::g)).
+    mask = if(local, store::both(done::mask, agrees), done::mask).
+    matched = (
+        size: done::table::size,
+        cols: done::table::cols,
+        bound: done::table::bound,
+        g: if(local, hits::g, start::g)
+    ).
+    take(matched, whereTrue(mask))
+}.
+
+constants(atom) = [if(atom[k]::var < 0, const(atom[k]::id), free) for k in POSITIONS].
+# Each row looks up the facts that match what it has bound.
+indexed(view, t, atom, gslot) = {
+    slots = [
+        if {
+            atom[k]::var < 0 => const(atom[k]::id);
+            isBound(t, atom[k]) => bound(t::cols[atom[k]::var]);
+            else => free
+        } for k in POSITIONS
+    ].
+    store::listed(store::locate(view, slots[0], slots[1], slots[2], gslot), t::size)
+}.
+# All facts that match the constants are read once and sorted by what the rows
+# have bound.
+sorted(view, t, atom, gslot, local) = {
+    slots = constants(atom).
+    facts = store::listed(store::locate(view, slots[0], slots[1], slots[2], free), 1).
+    cells = [facts::s, facts::p, facts::o].
+    keys = [k for k in POSITIONS if isBound(t, atom[k])].
+    withGraph = local & gslot::bound.
+    mine = concat([cells[k] for k in keys], if(withGraph, [facts::g], [])).
+    wanted = concat([t::cols[atom[k]::var] for k in keys], if(withGraph, [t::g], [])).
+    order = if(count(mine) == 0, series(facts::size), sortIndex(mine)).
+    narrow(span, k) = equalRange(gather(mine[k], order), wanted[k], span::low, span::high).
+    span = iterate(
+        (low: repeated(0, t::size), high: repeated(facts::size, t::size)),
+        count(mine),
+        narrow
+    ).
+    x = expandRanges(span::low, span::high).
+    at = gather(order, x::at).
+    (
+        parent: x::parent,
+        s: gather(facts::s, at),
+        p: gather(facts::p, at),
+        o: gather(facts::o, at),
+        g: gather(facts::g, at)
+    )
+}.
+matching(view, t, atom, gslot, local) = {
+    slots = constants(atom).
+    all = store::total(store::sizes(store::locate(view, slots[0], slots[1], slots[2], free))).
+    if {
+        t::size == 0 | all == 0 => nothing;
+        all <= WHOLE * t::size => sorted(view, t, atom, gslot, local);
+        else => indexed(view, t, atom, gslot)
+    }
+}.
+
+# The rows extended by facts of the shared graphs.
+fromShared(view, t, atom, shared) = {
+    one(k) = {
+        g = shared[k].
+        hits = matching(view, t, atom, const(g), false).
+        bind(t, atom, kept(hits, combine("==", hits::g, g)), false)
+    }.
+    add(all, k) = after(all, one(k)).
+    iterate(bind(t, atom, nothing, false), count(shared), add)
+}.
+# The rows extended by facts of the other graphs. A row that has a graph looks
+# in that graph only.
+fromLocal(view, t, atom, shared) = {
+    set = rising(ints(shared)).
+    part(rows, graphed) = {
+        some = take(t, rows).
+        hits = matching(view, some, atom, if(graphed, bound(some::g), free), true).
+        bind(some, atom, kept(hits, store::negate(member(hits::g, set))), true)
+    }.
+    after(
+        part(whereTrue(combine("!=", t::g, UNSET)), true),
+        part(whereTrue(combine("==", t::g, UNSET)), false)
+    )
+}.
+extend(view, t, atom, shared, local) = if(
+    local,
+    after(fromShared(view, t, atom, shared), fromLocal(view, t, atom, shared)),
+    fromShared(view, t, atom, shared)
+).
+
+sum(ns) = {
+    add(n, i) = n + ns[i].
+    iterate(0, count(ns), add)
+}.
+
+# Join the other premises, the most constrained one first.
+join(view, t, premises, shared, local) = if(
+    count(premises) == 0,
+    t,
+    {
+        score(atom) = sum([if(atom[k]::var < 0, 1, if(isBound(t, atom[k]), 3, 0)) for k in POSITIONS]).
+        best = sortOrder([0 - score(a) for a in premises])[0].
+        rest = [premises[i] for i in arange(count(premises)) if i != best].
+        join(view, extend(view, t, premises[best], shared, local), rest, shared, local)
+    }
+).
+
+# The conclusions of a rule with one premise among the new facts. `mine` says
+# that those are outside the shared graphs, `local` that a conclusion needs a
+# fact from outside them.
+fire(view, rule, i, delta, mine, shared, local) = {
+    # Most facts differ from the premise in a constant: leave those out first.
+    narrow(q, k) = {
+        slot = rule::premises[i][k].
+        if(slot::var < 0, chosen(q, combine("==", q[k], slot::id)), q)
+    }.
+    few = iterate(delta, 3, narrow).
+    if(count(few[0]) == 0, empty(4), matches(view, rule, i, few, mine, shared, local))
+}.
+matches(view, rule, i, facts, mine, shared, local) = {
+    n = count(facts[0]).
+    hits = (parent: repeated(0, n), s: facts[0], p: facts[1], o: facts[2], g: facts[3]).
+    start = bind(unit, rule::premises[i], hits, mine).
+    rest = [rule::premises[j] for j in arange(count(rule::premises)) if j != i].
+    t = join(view, start, rest, shared, local).
+    rows = if(local, whereTrue(combine("!=", t::g, UNSET)), series(t::size)).
+    at(slot) = if(slot::var < 0, repeated(slot::id, t::size), t::cols[slot::var]).
+    concat([gather(at(rule::head[k]), rows) for k in POSITIONS], [gather(t::g, rows)])
+}.
+
+# A conclusion must be a triple that RDF allows: no literal or triple term as
+# its subject, and an IRI as its predicate.
+wellFormed(view, q) = {
+    subject = store::classes(view, q[0]).
+    predicate = store::classes(view, q[1]).
+    node = store::either(
+        combine("==", subject, store::BLANK),
+        combine("==", subject, store::IRI)
+    ).
+    chosen(q, store::both(node, combine("==", predicate, store::IRI)))
+}.
+
+# The conclusions of every rule from these new facts. They may repeat.
+derive(view, rules, delta, mine, shared, local) = {
+    n = count(delta[0]).
+    batches = if(n == 0, 0, std::math::floor((n + BATCH - 1) / BATCH)).
+    batch(b) = {
+        low = b * BATCH.
+        high = min(low + BATCH, n).
+        part = if(batches == 1, delta, [slice(c, low, high) for c in delta]).
+        found = [
+            fire(view, r, i, part, mine, shared, local) for r in rules for i in arange(count(r::premises))
+        ].
+        all = wellFormed(view, stacked(found)).
+        # Repeats within one batch go now, to bound the memory of them all.
+        if(batches == 1, all, store::unique(all))
+    }.
+    stacked([batch(b) for b in arange(batches)])
+}.
+
+# The conclusions that the store lacks. Each shared graph gets every conclusion
+# of the shared graphs that it does not state itself.
+unknown(view, q, shared, local) = {
+    missing(x) = chosen(x, combine("==", store::holds(view::layers, x), 0)).
+    if(
+        local,
+        missing(q),
+        {
+            triples = store::unique(inGraph(q, store::NONE)).
+            store::unique(stacked([missing(inGraph(triples, g)) for g in shared]))
+        }
+    )
+}.
+
+layerOf(added, removed) = (added: store::side(added), removed: store::side(removed)).
+with_(view, layer) = store::viewed(
+    view,
+    concat(view::layers, [layer]),
+    concat(view::stacks, [1])
+).
+
+# Apply the rules until nothing new follows. `state` holds the store as it was
+# at the start, the store now, the layers made so far and what they hold.
+closure(state, deltas, rules, shared, local, limit) = {
+    found = [derive(state::view, rules, d::facts, d::mine, shared, local) for d in deltas].
+    fresh = unknown(state::view, store::unique(stacked(found)), shared, local).
+    n = count(fresh[0]).
+    if(
+        n == 0,
+        state,
+        {
+            total = require(
+                state::total + n <= limit,
+                state::total + n,
+                message: "the update derives more facts than the limit allows"
+            ).
+            layer = layerOf(fresh, empty(4)).
+            layers = concat(state::layers, [layer]).
+            merged = if(count(layers) < ROUNDS, layers, [store::joinLayers(layers)]).
+            view = if(
+                count(layers) < ROUNDS,
+                with_(state::view, layer),
+                with_(state::base, merged[0])
+            ).
+            next = (
+                base: state::base,
+                view: view,
+                layers: merged,
+                total: total
+            ).
+            closure(next, [(facts: fresh, mine: local)], rules, shared, local, limit)
+        }
+    )
+}.
+begin(view, total) = (base: view, view: view, layers: [], total: total).
+
+# The quads of one side of each layer, or none.
+quadsOf(side) = store::unpacked(side).
+all(view) = {
+    x = store::listed(store::locate(view, free, free, free, free), 1).
+    [x::s, x::p, x::o, x::g]
+}.
+ofGraphs(view, graphs) = {
+    n = count(graphs).
+    x = store::listed(store::locate(view, free, free, free, bound(graphs)), n).
+    mine = combine("==", x::g, gather(graphs, x::parent)).
+    chosen([x::s, x::p, x::o, x::g], mine)
+}.
+
+# The change to the derived stack that follows from a change of the stated one,
+# which `db` already has. `inference` holds the rules, the shared graphs, the
+# limit and whether to derive everything again. Where quads were removed, their
+# graphs are derived again from what is stated.
+pub reason(db, inference, change) = {
+    rules = inference::rules.
+    shared = inference::shared.
+    set = rising(ints(shared)).
+    stated = store::viewed(db, db::layers, [0 for l in db::layers]).
+    old = store::viewed(db, db::derived, [1 for l in db::derived]).
+    added = quadsOf(change::added).
+    removed = quadsOf(change::removed).
+    affected = store::unique([removed[3], removed[3], removed[3], removed[3]])[0].
+    again = inference::full | store::total(member(removed[3], set)) > 0.
+
+    # Derived facts that go: all of them, or those of the graphs to derive
+    # again and those that are stated now.
+    gone = if(
+        again,
+        all(old),
+        {
+            now = chosen(added, combine(">", store::holds(db::derived, added), 0)).
+            of = if(count(affected) == 0, empty(4), ofGraphs(old, affected)).
+            stacked([of, now])
+        }
+    ).
+    removal = layerOf(empty(4), store::unique(gone)).
+    view = with_(store::opened(db, true), removal).
+
+    everything = if(again, all(stated), empty(4)).
+    given = if(
+        again,
+        chosen(everything, member(everything[3], set)),
+        chosen(added, member(added[3], set))
+    ).
+    first = closure(
+        begin(view, 0),
+        [(facts: given, mine: false)],
+        rules,
+        shared,
+        false,
+        inference::limit
+    ).
+    newShared = stacked([quadsOf(l::added) for l in first::layers]).
+
+    local = if(
+        again,
+        chosen(everything, store::negate(member(everything[3], set))),
+        {
+            of = if(count(affected) == 0, empty(4), ofGraphs(stated, affected)).
+            fresh = chosen(added, store::negate(member(added[3], set))).
+            store::unique(stacked([of, fresh]))
+        }
+    ).
+    # What is new in the shared graphs can complete a match in the others.
+    news = if(
+        again,
+        empty(4),
+        store::unique(inGraph(stacked([given, newShared]), store::NONE))
+    ).
+    second = closure(
+        begin(first::view, first::total),
+        [(facts: local, mine: true), (facts: news, mine: false)],
+        rules,
+        shared,
+        true,
+        inference::limit
+    ).
+    made = concat(concat([removal], first::layers), second::layers).
+    full = [l for l in made if l::added::size + l::removed::size > 0].
+    if {
+        count(full) == 0 => removal;
+        count(full) == 1 => full[0];
+        else => store::joinLayers(full)
+    }
+}.

@@ -26,6 +26,14 @@ pub struct Wanted {
     pub rows: QueryResultsFormat,
     pub graph: RdfFormat,
 }
+/// Which quads a query sees.
+#[derive(Clone, Copy, Default)]
+pub struct Scope {
+    /// The default graph is the union of all graphs.
+    pub union: bool,
+    /// Leave out the derived quads.
+    pub stated: bool,
+}
 impl Default for Wanted {
     fn default() -> Self {
         Self {
@@ -64,7 +72,7 @@ pub fn query(
     version: &Version,
     query: &Query,
     dataset: Option<QueryDataset>,
-    union: bool,
+    scope: Scope,
     wanted: Wanted,
 ) -> R<(&'static str, Vec<u8>)> {
     let mut out = vec![];
@@ -80,7 +88,7 @@ pub fn query(
             ..
         } => {
             let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, union, base)?;
+            let rows = session.answer(version, pattern, dataset, scope, base)?;
             let variables = projected(pattern).to_vec();
             let columns: Vec<_> = variables
                 .iter()
@@ -116,7 +124,7 @@ pub fn query(
             ..
         } => {
             let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, union, base)?;
+            let rows = session.answer(version, pattern, dataset, scope, base)?;
             QueryResultsSerializer::from_format(wanted.rows)
                 .serialize_boolean_to_writer(&mut out, rows.size > 0)?;
             Ok((wanted.rows.media_type(), out))
@@ -128,7 +136,7 @@ pub fn query(
             ..
         } => {
             let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, union, base)?;
+            let rows = session.answer(version, pattern, dataset, scope, base)?;
             let mut triples = vec![];
             let mut seen = HashSet::new();
             for i in 0..rows.size {
@@ -149,8 +157,8 @@ pub fn query(
             ..
         } => {
             let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, union, base)?;
-            let triples = describe(session, version, &rows, union)?;
+            let rows = session.answer(version, pattern, dataset, scope, base)?;
+            let triples = describe(session, version, &rows, scope)?;
             Ok((wanted.graph.media_type(), graph(wanted.graph, &triples)?))
         }
     }
@@ -178,14 +186,14 @@ fn graph(format: RdfFormat, triples: &[Triple]) -> R<Vec<u8>> {
 
 /// The subjects' own triples, following blank nodes. Reads the default graph,
 /// or every graph under --union-default-graph.
-fn describe(session: &mut Session, version: &Version, rows: &Rows, union: bool) -> R<Vec<Triple>> {
+fn describe(session: &mut Session, version: &Version, rows: &Rows, scope: Scope) -> R<Vec<Triple>> {
     let mut todo: Vec<i64> = rows.columns.values().flatten().copied().collect();
     let mut done = HashSet::new();
     let mut seen = HashSet::new();
     let mut out = vec![];
     while !todo.is_empty() {
         todo.retain(|id| *id >= 0 && done.insert(*id));
-        for row in session.outgoing(version, &std::mem::take(&mut todo), union)? {
+        for row in session.outgoing(version, &std::mem::take(&mut todo), scope)? {
             if !seen.insert(row) {
                 continue;
             }
@@ -319,12 +327,14 @@ pub fn update(
         .map_err(|_| "an earlier update failed")?;
     let disk = writer.as_mut().ok_or("the store is open for reading")?;
     let start = engine.version();
-    let (version, deltas) = engine.run(move |session| {
+    let reasoning = engine.reasoning.clone();
+    // Each operation sees what follows from the ones before it.
+    let (version, deltas) = engine.write(move |session| {
         let (mut version, mut deltas) = (start, vec![]);
         for operation in operations {
-            let delta = apply(session, &version, operation, union, base.as_deref())?;
+            let mut delta = apply(session, &version, operation, union, base.as_deref())?;
             if !delta.is_empty() {
-                version = session.change(&version, &delta)?;
+                version = session.apply(&version, &mut delta, reasoning.as_ref())?;
                 deltas.push(delta);
             }
         }
@@ -390,7 +400,11 @@ fn apply(
             using,
             pattern,
         } => {
-            let rows = session.answer(version, &pattern, using.as_ref(), union, base)?;
+            let scope = Scope {
+                union,
+                stated: false,
+            };
+            let rows = session.answer(version, &pattern, using.as_ref(), scope, base)?;
             for i in 0..rows.size {
                 let mut fresh = HashMap::new();
                 for q in &delete {
@@ -442,7 +456,7 @@ fn apply(
                 }],
             };
             if default {
-                let rows = session.answer(version, &all(), None, false, None)?;
+                let rows = session.answer(version, &all(), None, Scope::default(), None)?;
                 rows.quads(["s", "p", "o", ""])
                     .for_each(|row| loader.remove_row(row));
             }
@@ -456,7 +470,7 @@ fn apply(
                     version,
                     &GraphPattern::Graph { name, inner },
                     None,
-                    false,
+                    Scope::default(),
                     None,
                 )?;
                 for [s, p, o, g] in rows.quads(["s", "p", "o", "g"]) {
