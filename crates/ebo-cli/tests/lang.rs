@@ -1,26 +1,11 @@
 //! The language tools written in Ebo, in `ebo-runtime/src/lang`, agree with
 //! the Rust parser that loads programs. Every Ebo source in the repository is an input, and
 //! so are pieces of them, which exercise error recovery.
-use ebo_modules::{Program, Source};
-use ebo_runtime::program::{Caller, Value, offline_calls};
-use ebo_syntax::{Entry, Kind, Node};
+use ebo_syntax::{Entry, Kind};
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn program(main: &str) -> Program {
-    let dir = root().join("crates/ebo-runtime/src/lang");
-    let read = |name: &str| {
-        let text = std::fs::read_to_string(dir.join(name)).map_err(|e| e.to_string())?;
-        Ok::<_, String>(Source::new(name, &text))
-    };
-    Program::link(read(main).unwrap(), |_, path| {
-        let name = path.trim_start_matches("./").trim_start_matches("src::");
-        read(&format!("{}.ebo", name.trim_end_matches(".ebo")))
-    })
-    .unwrap()
 }
 
 fn sources() -> Vec<(PathBuf, String)> {
@@ -49,125 +34,6 @@ fn sources() -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
-    let Value::Record(fields) = value else {
-        panic!("expected a record with {name}")
-    };
-    &fields[name]
-}
-fn list(value: &Value) -> Vec<&Value> {
-    let Value::List(items) = value else {
-        panic!("expected a list")
-    };
-    items.iter().collect()
-}
-fn text(value: &Value) -> &str {
-    let Value::String(s) = value else {
-        panic!("expected text")
-    };
-    s
-}
-fn int(value: &Value) -> usize {
-    let Value::Integer(n) = value else {
-        panic!("expected a whole number")
-    };
-    *n as usize
-}
-
-/// A tree without spaces and comments, one line for each node or token.
-fn rust_tree(node: &Node, depth: usize, out: &mut String) {
-    out.push_str(&format!("{}{:?}\n", " ".repeat(depth), node.kind()));
-    for child in node.children_with_tokens() {
-        match child {
-            rowan::NodeOrToken::Node(n) => rust_tree(&n, depth + 1, out),
-            rowan::NodeOrToken::Token(t) if !matches!(t.kind(), Kind::Space | Kind::Comment) => out
-                .push_str(&format!(
-                    "{}{:?} {:?}\n",
-                    " ".repeat(depth + 1),
-                    t.kind(),
-                    t.text()
-                )),
-            _ => (),
-        }
-    }
-}
-
-fn ebo_tree(parse: &Value, node: &Value, sig: &[&Value], depth: usize, out: &mut String) {
-    let tokens = list(field(parse, "tokens"));
-    let pad = " ".repeat(depth);
-    let kind = text(field(node, "node"));
-    match kind {
-        "" | "PubKw" => {
-            let token = sig[int(field(node, "at"))];
-            let name = if kind.is_empty() {
-                text(field(token, "kind"))
-            } else {
-                kind
-            };
-            out.push_str(&format!("{pad}{name} {:?}\n", text(field(token, "text"))));
-        }
-        "QuotedText" => {
-            let from = int(field(node, "at"));
-            let to = int(list(field(node, "kids"))[0]);
-            let body: String = tokens[from..to]
-                .iter()
-                .map(|t| text(field(t, "text")))
-                .collect();
-            out.push_str(&format!("{pad}QuotedText {body:?}\n"));
-        }
-        _ => {
-            out.push_str(&format!("{pad}{kind}\n"));
-            for child in list(field(node, "kids")) {
-                ebo_tree(parse, child, sig, depth + 1, out);
-            }
-        }
-    }
-}
-
-fn rust_answer(source: &str, entry: Entry) -> String {
-    let parsed = ebo_syntax::parse(source, entry);
-    let mut out = String::new();
-    rust_tree(&parsed.root(), 0, &mut out);
-    for d in &parsed.diagnostics {
-        out.push_str(&format!(
-            "{} {} {}\n",
-            d.code,
-            u32::from(d.range.start()),
-            d.message
-        ));
-    }
-    out
-}
-
-fn ebo_answer(call: &mut Caller<'_>, source: &str, entry: Entry) -> String {
-    let parse = call(
-        "parse",
-        vec![
-            Value::String(source.into()),
-            Value::String(format!("{entry:?}")),
-        ],
-    )
-    .unwrap_or_else(|e| panic!("{e}\non:\n{source}"));
-    let tokens = list(field(&parse, "tokens"));
-    let raw: Vec<usize> = list(field(&parse, "raw")).into_iter().map(int).collect();
-    let sig: Vec<&Value> = raw.iter().filter_map(|&i| tokens.get(i).copied()).collect();
-    let mut out = String::new();
-    ebo_tree(&parse, field(&parse, "root"), &sig, 0, &mut out);
-    for d in list(field(&parse, "diagnostics")) {
-        let at = raw[int(field(d, "token"))];
-        let start: usize = tokens[..at]
-            .iter()
-            .map(|t| text(field(t, "text")).len())
-            .sum();
-        out.push_str(&format!(
-            "{} {start} {}\n",
-            text(field(d, "code")),
-            text(field(d, "message"))
-        ));
-    }
-    out
-}
-
 /// Cut a source so that it no longer parses: drop its end, or one line.
 fn broken(source: &str) -> Vec<String> {
     let mut cuts = vec![];
@@ -184,30 +50,39 @@ fn broken(source: &str) -> Vec<String> {
     cuts
 }
 
+/// The same tree, spaces and comments included, and the same failures.
 fn compare(cases: Vec<(String, String, Entry)>) {
-    let program = program("parser.ebo");
     let mut failures = vec![];
-    offline_calls(&program, |call| {
+    ebo_runtime::lang::with_parser(|parse| {
         for (name, source, entry) in &cases {
-            let want = rust_answer(source, *entry);
-            let got = ebo_answer(call, source, *entry);
-            if want != got {
-                let line = want
+            let want = ebo_syntax::parse(source, *entry);
+            let got = parse(source, *entry).unwrap_or_else(|e| panic!("{e}\non {name}:\n{source}"));
+            let starts = |p: &ebo_syntax::Parse| {
+                p.diagnostics
+                    .iter()
+                    .map(|d| (d.code, d.range.start(), d.message.clone()))
+                    .collect::<Vec<_>>()
+            };
+            if want.root().green() != got.root().green() || starts(&want) != starts(&got) {
+                let (a, b) = (format!("{:#?}", want.root()), format!("{:#?}", got.root()));
+                let at = a
                     .lines()
-                    .zip(got.lines())
-                    .position(|(a, b)| a != b)
-                    .unwrap_or(want.lines().count().min(got.lines().count()));
+                    .zip(b.lines())
+                    .position(|(x, y)| x != y)
+                    .unwrap_or(0);
                 let near = |s: &str| {
                     s.lines()
-                        .skip(line.saturating_sub(3))
-                        .take(6)
+                        .skip(at.saturating_sub(4))
+                        .take(9)
                         .collect::<Vec<_>>()
                         .join("\n")
                 };
                 failures.push(format!(
-                    "{name} differs at line {line}\nRust:\n{}\nEbo:\n{}",
-                    near(&want),
-                    near(&got)
+                    "{name}\nRust line {at}:\n{}\n{:?}\nEbo:\n{}\n{:?}",
+                    near(&a),
+                    starts(&want),
+                    near(&b),
+                    starts(&got)
                 ));
             }
         }
@@ -218,8 +93,33 @@ fn compare(cases: Vec<(String, String, Entry)>) {
         "{} of {} differ\n{}",
         failures.len(),
         cases.len(),
-        failures[..failures.len().min(5)].join("\n\n")
+        failures[..failures.len().min(2)].join("\n\n")
     );
+}
+
+/// The saved trees start the parser. It rebuilds each of them from its source,
+/// byte for byte. After a change to the lexer or the parser, run this with
+/// `EBO_BOOT=write` to save the new ones.
+#[test]
+fn the_parser_rebuilds_the_trees_it_starts_from() {
+    let dir = root().join("crates/ebo-runtime/src/lang");
+    ebo_runtime::lang::with_parser(|parse| {
+        for name in ["lexer", "parser"] {
+            let source = std::fs::read_to_string(dir.join(format!("{name}.ebo"))).unwrap();
+            let built = parse(&source, Entry::Program).unwrap();
+            assert!(built.diagnostics.is_empty(), "{:?}", built.diagnostics);
+            let bytes = ebo_syntax::image::encode(&built);
+            let file = dir.join(format!("boot/{name}.tree"));
+            if std::env::var("EBO_BOOT").is_ok_and(|v| v == "write") {
+                std::fs::write(&file, &bytes).unwrap();
+            }
+            assert!(
+                std::fs::read(&file).unwrap() == bytes,
+                "{name}.tree is out of date. Run this test with EBO_BOOT=write"
+            );
+        }
+    })
+    .unwrap();
 }
 
 /// Sources as written, and pushed onto one line or onto many, so that the

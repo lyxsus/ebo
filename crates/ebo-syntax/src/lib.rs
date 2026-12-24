@@ -1,4 +1,5 @@
 //! Lossless Ebo source trees. Parsing performs no I/O or evaluation.
+pub mod image;
 mod lexer;
 mod parser;
 pub use parser::parse;
@@ -44,11 +45,20 @@ macro_rules! kinds {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         #[repr(u16)]
         pub enum Kind { $($name),* }
+        impl Kind {
+            const ALL: &[Kind] = &[$(Kind::$name),*];
+            /// The kind that prints as `name`.
+            pub fn named(name: &str) -> Option<Kind> {
+                match name {
+                    $(stringify!($name) => Some(Kind::$name),)*
+                    _ => None,
+                }
+            }
+        }
         impl rowan::Language for Ebo {
             type Kind = Kind;
             fn kind_from_raw(raw: rowan::SyntaxKind) -> Kind {
-                const ALL: &[Kind] = &[$(Kind::$name),*];
-                ALL[raw.0 as usize]
+                Kind::ALL[raw.0 as usize]
             }
             fn kind_to_raw(kind: Kind) -> rowan::SyntaxKind { kind.into() }
         }

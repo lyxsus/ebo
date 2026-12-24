@@ -236,7 +236,10 @@ impl Program {
     }
 
     fn register(&mut self, source: Rc<Source>, facet: bool) -> Result<()> {
-        let parse = parse(&source.text, Entry::Program);
+        let parse = match &source.tree {
+            Some(tree) => (**tree).clone(),
+            None => parse(&source.text, Entry::Program),
+        };
         if let Some(error) = parse.diagnostics.first() {
             return Err(source.diagnostic(error.clone()));
         }

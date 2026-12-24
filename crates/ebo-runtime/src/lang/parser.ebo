@@ -212,6 +212,10 @@ startsFact(s, inPattern) = (
     nth(s, 1) in ["Colon", "LBrace", "Name", "Path", "Iri"] | (inPattern & nth(s, 1) in ["Var", "Capture"])
 ) & !startsChoice(s).
 
+# An expression takes the spaces before it even when nothing else follows.
+# Only a failed one can stop there, so only it says so.
+spacedIfFailed(s) = if(s::ok, s, withOut(s, concat([node("Spaces", [])], s::out))).
+
 # ---- RDF data ----
 
 reference(s, inPattern, blank) = open(
@@ -399,7 +403,7 @@ pratt(s, min) = if {
             open(head, "Unary", x => expr(bump(x), 10)),
             postfix(head)
         ).
-        all = then(first, x => operators(x, min, 0)).
+        all = then(spacedIfFailed(first), x => operators(x, min, 0)).
         withOut(all, concat(s::out, all::out))
     }
 }.
@@ -449,7 +453,7 @@ argument(s) = if {
 
 postfix(s) = {
     head = atom(withOut(s, [])).
-    all = then(head, suffixes).
+    all = then(spacedIfFailed(head), suffixes).
     withOut(all, concat(s::out, all::out))
 }.
 

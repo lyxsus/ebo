@@ -1,8 +1,12 @@
 //! Language tools written in Ebo. The Ebo sources beside this file do the
 //! work. The Rust parser still loads them, and every program.
+mod boot;
+
 use crate::program::{Value, trusted_call};
 use ebo_modules::{Program, Source};
 use ebo_syntax::{Diagnostic, Entry, Parse};
+
+pub use boot::{Parser, with_parser};
 
 const LEXER: &str = include_str!("lexer.ebo");
 const PARSER: &str = include_str!("parser.ebo");

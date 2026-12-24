@@ -54,6 +54,7 @@ pub struct Source {
     pub profile: Profile,
     /// Number of logical components consumed by a host resolving a project path.
     pub components: Option<usize>,
+    tree: Option<std::sync::Arc<ebo_syntax::Parse>>,
 }
 
 impl Source {
@@ -67,7 +68,16 @@ impl Source {
             profile: Profile::Auto,
             foreign_rdf: None,
             components: None,
+            tree: None,
         }
+    }
+
+    /// A program source whose tree is already built, so that linking it
+    /// does not parse.
+    pub fn parsed(location: impl Into<String>, tree: ebo_syntax::Parse) -> Self {
+        let mut source = Self::new(location, tree.root().text().to_string());
+        source.tree = Some(std::sync::Arc::new(tree));
+        source
     }
 
     /// Only a single identifier can be interpolated into a static export.
@@ -96,6 +106,7 @@ impl Source {
             profile: Profile::Auto,
             foreign_rdf: None,
             components: None,
+            tree: None,
         })
     }
 
