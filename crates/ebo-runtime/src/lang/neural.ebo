@@ -1,0 +1,144 @@
+# `ebo model neural`: proposals, packets and the comparison of a scorer with
+# its reference. The host runs the model and moves the packets. Its answers
+# have JSON texts, which the reports put together.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, finish, usage, follow } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+# A report of members that are JSON texts, sorted by name.
+object(records) = {
+    pairs = gather([entries(record) for record in records]).
+    order = sortOrder([pair::key for pair in pairs]).
+    members = [join([toJson(pairs[i]::key), ":", pairs[i]::value], "") for i in order].
+    join(["{", join(members, ","), "}"], "")
+}.
+gather(lists) = {
+    step(all, i) = concat(all, lists[i]).
+    iterate([], count(lists), step)
+}.
+
+write(text) = ask("write", text, null(), wrote).
+wrote(s, nothing) = finish(true).
+print(records) = write(concat(object(records), "\n")).
+printed(s, record) = print([record]).
+
+# Whether packets are compact, and the arguments after that flag.
+encoding(a, at) = if(
+    if(count(a) > at, a[at] == "--compact", false),
+    (compact: true, at: at + 1),
+    (compact: false, at: at)
+).
+
+pub start(a) = {
+    n = count(a).
+    op = if(n == 0, "", a[0]).
+    if {
+        op == "propose" & n >= 6 => ask("neuralModel", a[1], a, proposed);
+        op == "accept" & n == 9 => if(
+            a[7] == "--approve",
+            ask("neuralModel", a[2], a, accepted),
+            usage()
+        );
+        op == "attention" & n == 2 => ask("attention", a[1], null(), attended);
+        op == "pack" & n >= 2 => {
+            codec = encoding(a, 2).
+            if(
+                codec::at != n,
+                usage(),
+                ask("neuralFrame", a[1], codec::compact, packed)
+            )
+        };
+        op == "inspect" & n == 1 => ask("inspectPacket", null(), null(), printed);
+        op == "serve" & n >= 2 => ask("neuralModel", a[1], a, serving);
+        (op == "run" | op == "exchange") & n >= 3 => ask("neuralModel", a[1], a, modelled);
+        else => usage()
+    }
+}.
+
+proposed(a, nothing) = ask("neuralFrame", a[2], a, framed).
+framed(a, nothing) = ask(
+    "propose",
+    (subject: a[3], predicate: a[4], object: a[5]),
+    a,
+    proposal
+).
+proposal(a, p) = if {
+    count(a) == 6 => write(p::ebo);
+    count(a) == 7 & a[count(a) - 1] == "--json" => print([p::members]);
+    else => usage()
+}.
+
+accepted(a, nothing) = ask("neuralFrame", a[3], a, acceptedFrame).
+acceptedFrame(a, nothing) = ask(
+    "propose",
+    (subject: a[4], predicate: a[5], object: a[6]),
+    a,
+    approving
+).
+approving(a, p) = ask(
+    "accept",
+    (directory: a[1], approve: a[8]),
+    null(),
+    printed
+).
+
+attended(s, text) = write(concat(text, "\n")).
+
+packed(compact, nothing) = ask("pack", compact, null(), wrote).
+
+serving(a, nothing) = {
+    codec = encoding(a, 2).
+    n = count(a).
+    at = codec::at.
+    if {
+        n == at => ask("serve", (compact: codec::compact, route: null()), null(), wrote);
+        n == at + 2 => if(
+            a[at] == "--allow-backward",
+            ask("serve", (compact: codec::compact, route: a[at + 1]), null(), wrote),
+            usage()
+        );
+        else => usage()
+    }
+}.
+
+modelled(a, nothing) = ask("neuralFrame", a[2], a, compared).
+
+compared(a, nothing) = {
+    codec = encoding(a, 3).
+    at = codec::at.
+    n = count(a).
+    s = (a: a, compact: codec::compact, route: null()).
+    if {
+        n == at => forward(s);
+        n == at + 4 => if(
+            a[at] == "--allow-backward" & a[at + 2] == "--incoming",
+            ask(
+                "incoming",
+                a[at + 3],
+                (a: a, compact: codec::compact, route: a[at + 1]),
+                incoming
+            ),
+            usage()
+        );
+        else => usage()
+    }
+}.
+
+incoming(s, nothing) = forward(s).
+forward(s) = ask("forward", s::route, s, forwarded).
+forwarded(s, nothing) = ask(
+    "exchangePackets",
+    (
+        config: s::a[1],
+        compact: s::compact,
+        process: s::a[0] == "exchange"
+    ),
+    s,
+    exchanged
+).
+exchanged(s, traffic) = ask("results", null(), traffic, reported).
+reported(traffic, results) = print([traffic, results]).

@@ -4,6 +4,7 @@ mod cluster;
 pub mod graphs;
 mod journal;
 mod model;
+mod neural;
 pub mod packages;
 mod peers;
 mod session;
@@ -15,6 +16,7 @@ mod web;
 use crate::app::{Result, decode, encode, link};
 use cluster::Cluster;
 pub use model::run as model;
+pub use self::neural::run as neural;
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
     lang::{Host, Tool},
