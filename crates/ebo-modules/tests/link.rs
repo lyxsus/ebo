@@ -230,7 +230,10 @@ fn a_program_describes_its_calls_and_host_requests() {
         read(p) = load(p).\n\
         tidy(replace) = replace(\"a\").\n\
         both(p) = { read(x) = replace(x, \"a\", \"b\"). m1::pass(read, read(p)) }.\n\
-        outer(p) = read(p).\n";
+        outer(p) = read(p).\n\
+        tools = (get: read).\n\
+        picked(name, p) = tools::(name)(p).\n\
+        given(tools, p) = tools::(p).\n";
     let program = link(&[main, "pub pass(f, x) = f(x)."]).unwrap();
     let facts = program.reflect(&program.files());
     ebo_data::Dataset::parse(&facts).unwrap();
@@ -252,6 +255,10 @@ fn a_program_describes_its_calls_and_host_requests() {
     assert!(has("m0#outer", "requests", "rdf#load"));
     assert!(has("m0#both", "calls", "text#replace"));
     assert!(has("m0#both", "calls", "m1#pass"));
+    assert!(has("m0#picked", "uses", "m0#tools"));
+    assert!(!has("m0#picked", "calls", "m0#tools"));
+    assert!(has("m0#picked", "requests", "rdf#load"));
+    assert!(!has("m0#given", "uses", "m0#tools"));
     // A parameter and a local function hide the outer names.
     assert!(!has("m0#tidy", "uses", "text#replace"));
     assert!(!has("m0#both", "uses", "m0#read"));

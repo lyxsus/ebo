@@ -1,6 +1,6 @@
 # Built-in functions
 
-Look up a name, see what it takes and open a working program at the call site. See the [standard library tree](std.html) for every namespace and its exports. **Copy import** gives you one selective binding for the function. Use the filter to search by name, option, task or result.
+Look up a name, see what it takes and open a working program at the call site. Functions are grouped by the module that declares them. See the [standard library tree](std.html) for every namespace and everything it exports. **Copy import** gives you one selective binding for the function. Use the filter to search by name, option, task or result.
 
 Start with [load](#fn-load), [snapshot](#fn-snapshot), [pattern](#fn-pattern) and [match](#fn-match). See [one complete query](#read-a-call) or [how to read a signature](#read-the-signatures).
 

@@ -3012,3 +3012,17 @@ article .example-card h3 a:hover:after {
     display: block;
   }
 }
+.module {
+  scroll-margin-top: 150px;
+}
+.module .subject {
+  margin: 1.8rem 0 0.2rem;
+  font-weight: 600;
+}
+.module-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 20px;
+  font-size: 15px;
+}

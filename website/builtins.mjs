@@ -103,6 +103,7 @@ export function builtins() {
       detail,
       info,
       type: 'function',
+      module: b.isPartOf.replace(/^std:/, 'std::'),
       group,
       guide,
       demo,

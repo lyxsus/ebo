@@ -158,7 +158,7 @@ impl Program {
                 {
                     continue;
                 }
-                let Some(used) = self.used(owner, &node) else {
+                let Some((used, exact)) = self.used(owner, &node) else {
                     continue;
                 };
                 let enclosing = spans.get(&file).and_then(|spans| {
@@ -167,9 +167,10 @@ impl Program {
                         .find(|(span, _)| span.contains_range(node.text_range()))
                 });
                 let user = enclosing.map_or(User::File(file), |(_, id)| User::Definition(*id));
-                let called = node.parent().is_some_and(|p| {
-                    p.kind() == Kind::Call && p.first_child().as_ref() == Some(&node)
-                });
+                let called = exact
+                    && node.parent().is_some_and(|p| {
+                        p.kind() == Kind::Call && p.first_child().as_ref() == Some(&node)
+                    });
                 *out.entry(user).or_default().entry(used).or_default() |= called;
             }
         }
@@ -177,28 +178,30 @@ impl Program {
     }
 
     /// The top-level definition or standard name that a reference reaches.
-    fn used(&self, owner: ModuleId, node: &Node) -> Option<Used> {
+    /// The flag is false when the reference only looks something up in it.
+    fn used(&self, owner: ModuleId, node: &Node) -> Option<(Used, bool)> {
         let target = self.resolve_expr(owner, node).ok();
         if let Some(Target::Standard(standard::Native::Declaration(name))) = &target {
-            return Some(Used::Standard(&library::entry(name)?.iri));
+            return Some((Used::Standard(&library::entry(name)?.iri), true));
         }
-        let id = match target {
-            Some(Target::Declaration(id)) => id,
-            // A name bound to a record or captured in a pattern.
-            _ if node.kind() == Kind::Reference => {
+        let (id, exact) = match target {
+            Some(Target::Declaration(id)) => (id, true),
+            // A name bound to a record, captured in a pattern or searched with
+            // a computed key, as in `tools::(name)`.
+            _ if matches!(node.kind(), Kind::Reference | Kind::Lookup) => {
                 let token = node.first_token()?;
                 let text = token.text();
                 let name = text.strip_prefix('$').unwrap_or(text).split("::").next()?;
                 if crate::scope::parameter(node, name).is_some() {
                     return None;
                 }
-                self.lexical(owner, name, node).ok()??
+                (self.lexical(owner, name, node).ok()??, false)
             }
             _ => return None,
         };
         let b = self.binding(id);
         (matches!(b.kind, KindOfBinding::Function | KindOfBinding::Value)
             && self.module(b.owner).parent.is_none())
-        .then_some(Used::Definition(id))
+        .then_some((Used::Definition(id), exact))
     }
 }

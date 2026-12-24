@@ -101,6 +101,11 @@ for (const [k, v] of api) {
   assert.equal(find(w.pages, k)[0]?.url, 'functions.html#fn-' + k, k)
   if (k !== 'binaryResource') assert(demos[v.demo], k)
 }
+const functionsPage = read('functions.html')
+const moduleOf = (id) => functionsPage.slice(0, functionsPage.indexOf(id)).split('id="module-').at(-1).split('"')[0]
+assert.equal(moduleOf('id="fn-replace"'), 'text')
+assert.equal(moduleOf('id="fn-linear"'), 'nn')
+assert(functionsPage.includes('<option>std::text</option>'))
 console.log(api.length + ' function and language form entries checked')
 const { scopes, revision } = await execute({ mode: 'standard', source: '', files: {} })
 assert(read('std.html').includes(revision))

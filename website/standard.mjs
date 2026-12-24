@@ -106,5 +106,10 @@ export function standardLibrary({ revision, scopes }) {
       .join(' ')}
       <button type="button" data-import="${statement}" aria-label="Copy import for ${name}">Copy import</button></div>`
   }
-  return { tree, directory, imports, origins, qualify }
+  function about(name) {
+    if (!name.startsWith('std::'))
+      return { id: 'language-forms', text: 'Words of the language itself, which need no import.' }
+    return { id: 'module-' + name.slice(5), text: topics[name.slice(5)] + '.' }
+  }
+  return { tree, directory, imports, origins, qualify, about }
 }
