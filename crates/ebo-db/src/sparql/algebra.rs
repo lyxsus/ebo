@@ -107,21 +107,35 @@ pub enum Function {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GraphPattern {
-    Bgp { patterns: Vec<TriplePattern> },
+    Bgp {
+        patterns: Vec<TriplePattern>,
+    },
     Path {
         subject: TermPattern,
         path: PropertyPathExpression,
         object: TermPattern,
     },
-    Join { left: Box<Self>, right: Box<Self> },
+    Join {
+        left: Box<Self>,
+        right: Box<Self>,
+    },
     LeftJoin {
         left: Box<Self>,
         right: Box<Self>,
         expression: Option<Expression>,
     },
-    Lateral { left: Box<Self>, right: Box<Self> },
-    Filter { expr: Expression, inner: Box<Self> },
-    Union { left: Box<Self>, right: Box<Self> },
+    Lateral {
+        left: Box<Self>,
+        right: Box<Self>,
+    },
+    Filter {
+        expr: Expression,
+        inner: Box<Self>,
+    },
+    Union {
+        left: Box<Self>,
+        right: Box<Self>,
+    },
     Graph {
         name: NamedNodePattern,
         inner: Box<Self>,
@@ -131,7 +145,10 @@ pub enum GraphPattern {
         variable: Variable,
         expression: Expression,
     },
-    Minus { left: Box<Self>, right: Box<Self> },
+    Minus {
+        left: Box<Self>,
+        right: Box<Self>,
+    },
     Values {
         variables: Vec<Variable>,
         bindings: Vec<Vec<Option<GroundTerm>>>,
@@ -144,8 +161,12 @@ pub enum GraphPattern {
         inner: Box<Self>,
         variables: Vec<Variable>,
     },
-    Distinct { inner: Box<Self> },
-    Reduced { inner: Box<Self> },
+    Distinct {
+        inner: Box<Self>,
+    },
+    Reduced {
+        inner: Box<Self>,
+    },
     Slice {
         inner: Box<Self>,
         start: usize,
@@ -165,7 +186,9 @@ pub enum GraphPattern {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AggregateExpression {
-    CountSolutions { distinct: bool },
+    CountSolutions {
+        distinct: bool,
+    },
     FunctionCall {
         name: AggregateFunction,
         expr: Expression,
@@ -180,9 +203,7 @@ pub enum AggregateFunction {
     Avg,
     Min,
     Max,
-    GroupConcat {
-        separator: Option<String>,
-    },
+    GroupConcat { separator: Option<String> },
     Sample,
     Custom(NamedNode),
 }

@@ -1,30 +1,17 @@
-//! `ebo-db`: a SPARQL server whose database is written in Ebo. The Ebo source
-//! is in `integration/database`; its README says what this host does.
-mod data;
-mod disk;
-mod engine;
-mod exec;
-mod load;
-mod plan;
-mod reason;
-mod server;
-mod sparql;
-mod why;
-
-use disk::Disk;
-use engine::{Code, Engine};
-use load::{Delta, Loader};
+//! The commands of the `ebo-db` program.
+use crate::{
+    R, disk,
+    engine::{self, Code, Engine},
+    exec,
+    load::{self, Delta, Loader},
+    reason, server, why,
+};
 use sparesults::QueryResultsFormat;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
-
-pub type R<T> = Result<T, Box<dyn std::error::Error>>;
-
-#[global_allocator]
-static MEMORY: ebo_runtime::memory::Counted = ebo_runtime::memory::Counted;
 
 const USAGE: &str = "usage:
   ebo-db import DIR [--graph IRI] [--replace] FILE...
@@ -81,8 +68,7 @@ impl Args {
 
 /// A database that this program only reads.
 fn reading(code: &Code, dir: &Path) -> R<Engine> {
-    let opened = disk::open(dir)?.ok_or_else(|| format!("no database in {}", dir.display()))?;
-    Engine::start(code, dir.to_owned(), opened, None, 1)
+    Engine::open(code, dir, false, 1)
 }
 
 fn command() -> R<()> {
@@ -183,15 +169,17 @@ fn import(args: &Args, code: &Code, dir: &Path, files: &[String]) -> R<()> {
         .get("--graph")
         .map(|g| oxrdf::NamedNode::new(g.as_str()))
         .transpose()?;
-    let (disk, opened) = Disk::claim(dir, !args.flags.contains("--replace"))?;
-    let engine = Engine::start(code, dir.to_owned(), opened, Some(disk), 1)?;
-    let mut loader = Loader::new(&engine.version().data);
-    for file in files {
-        loader.read_file(Path::new(file), graph.as_ref())?;
-    }
-    let read = start.elapsed();
-    eprintln!("read {} quads in {:.1} s", loader.len(), read.as_secs_f64());
-    engine.import(loader.finish()?)?;
+    let keep = !args.flags.contains("--replace");
+    let mut read = start.elapsed();
+    let engine = engine::import(code, dir, keep, |data| {
+        let mut loader = Loader::new(data);
+        for file in files {
+            loader.read_file(Path::new(file), graph.as_ref())?;
+        }
+        read = start.elapsed();
+        eprintln!("read {} quads in {:.1} s", loader.len(), read.as_secs_f64());
+        loader.finish()
+    })?;
     eprintln!(
         "indexed and saved in {:.1} s",
         (start.elapsed() - read).as_secs_f64()
@@ -203,7 +191,7 @@ fn import(args: &Args, code: &Code, dir: &Path, files: &[String]) -> R<()> {
 /// Compare the derived quads with what deriving them all again gives.
 fn audit(code: &Code, dir: &Path) -> R<()> {
     let engine = reading(code, dir)?;
-    let Some(config) = engine.reasoning.clone() else {
+    let Some(config) = engine.reasoning() else {
         println!("the database derives nothing");
         return Ok(());
     };
@@ -235,8 +223,7 @@ fn set_reasoning(args: &Args, code: &Code, dir: &Path) -> R<()> {
         return Err(format!("no database in {}", dir.display()).into());
     }
     let start = Instant::now();
-    let (disk, opened) = Disk::claim(dir, true)?;
-    let mut engine = Engine::start(code, dir.to_owned(), opened, Some(disk), 1)?;
+    let engine = Engine::open(code, dir, true, 1)?;
     engine.set_reasoning(config)?;
     eprintln!(
         "derived and saved in {:.1} s",
@@ -251,28 +238,24 @@ fn set_reasoning(args: &Args, code: &Code, dir: &Path) -> R<()> {
 /// older format.
 fn compact(code: &Code, dir: &Path) -> R<()> {
     let old = dir.join(load::OLD_FILE).exists() && !dir.join("CURRENT").exists();
+    if !old && !dir.join("CURRENT").exists() {
+        return Err(format!("no database in {}", dir.display()).into());
+    }
+    // Held until it is written again, so that no commit is lost in between.
+    let held = engine::exclusive(dir)?;
     let delta: Delta = if old {
         load::converted(dir)?
     } else {
-        // Holds the lock until everything is read.
-        let (_disk, opened) = Disk::claim(dir, true)?;
-        let engine = Engine::start(code, dir.to_owned(), opened, None, 1)?;
+        let engine = reading(code, dir)?;
         let version = engine.version();
         load::compacted(&engine.run(move |session| session.joined(&version))?)?
     };
-    let (disk, opened) = Disk::claim(dir, false)?;
-    let engine = Engine::start(code, dir.to_owned(), opened, Some(disk), 1)?;
-    engine.import(delta)?;
+    let engine = engine::import_holding(code, dir, held, false, |_| Ok(delta))?;
     println!("{}", server::summary(&engine)?);
     Ok(())
 }
 
-fn main() {
-    if let Err(e) = ebo_runtime::memory::configure(None)
-        .map_err(Into::into)
-        .and_then(|()| command())
-    {
-        eprintln!("ebo-db: {e}");
-        std::process::exit(1);
-    }
+/// What the `ebo-db` program does with its arguments.
+pub fn main() -> Result<(), String> {
+    command().map_err(|e| e.to_string())
 }

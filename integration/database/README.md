@@ -6,7 +6,7 @@ this directory. Use it to see what Ebo can do as a database on your own data.
 ## Run it
 
 ```sh
-cargo build --release -p ebo-cli --bin ebo-db
+cargo build --release -p ebo-db
 target/release/ebo-db import data.db dataset.ttl more.nq.gz
 target/release/ebo-db serve data.db
 curl --data-urlencode 'query=SELECT * { ?s ?p ?o } LIMIT 10' http://127.0.0.1:7878/sparql
@@ -17,19 +17,58 @@ curl --data-urlencode 'query=SELECT * { ?s ?p ?o } LIMIT 10' http://127.0.0.1:78
   `--graph IRI` puts the triples of a file without graphs into that graph.
 - `query data.db q.rq` runs one query and prints the time it took.
 - `serve` listens on `127.0.0.1` only. It takes `--port`, `--workers`,
-  `--union-default-graph` and `--writable`, which allows SPARQL updates. Only
-  one program at a time can change a database.
+  `--union-default-graph` and `--writable`, which allows SPARQL updates. Other
+  programs may read and change the database while it runs.
 - `check` compares every file with its checksum. With `--inference` it also
   derives everything afresh and compares that with what is stored.
 - `reason data.db --profile rdfs` chooses what the database derives. See below.
 - `compact` writes the store again without terms that no quad uses any more. It
-  also converts a database in the earlier format, `ebo.database.2`. Stop the
-  server first. Everything is in memory while it runs.
+  also converts a database in the earlier format, `ebo.database.2`. Commits wait
+  while it runs, and everything is in memory.
 - `--program integration/database` runs the Ebo files from disk, so you can
   change the engine without rebuilding.
 
 `GET /` reports the size of the store. `POST` and `GET /sparql` follow the
 SPARQL protocol, with JSON, XML, CSV and TSV results.
+
+## Use it from a program
+
+The crate `crates/ebo-db` is also a library, which opens the database in your
+own process. No server is needed, and many programs may open one directory,
+also while `ebo-db serve` runs on it.
+
+```rust
+let db = ebo_db::Database::open("data.db")?;
+db.update("INSERT DATA { <http://ex/a> <http://ex/p> 1 }")?;
+let answer = db.query("SELECT * { ?s ?p ?o }")?;
+```
+
+`query` gives solutions, a boolean or triples, and `Answer::serialize` writes
+them in any results or RDF format. `Database::open_with` takes `Options`, such
+as `read_only`. Threads may share a `Database`.
+
+From other languages, use the C functions of `include/ebo_db.h`, which the same
+build puts in `target/release/libebo_db.so` (`.dylib` on a Mac):
+
+```python
+import ctypes
+lib = ctypes.CDLL("target/release/libebo_db.dylib")
+lib.ebo_db_open_v1.restype = ctypes.c_void_p
+lib.ebo_db_query_v1.restype = ctypes.c_void_p
+db = ctypes.c_void_p(lib.ebo_db_open_v1(b"data.db", 0, None))
+found = lib.ebo_db_query_v1(db, b"SELECT * { ?s ?p ?o } LIMIT 10")
+print(ctypes.string_at(found).decode())
+lib.ebo_db_free_v1(ctypes.c_void_p(found))
+lib.ebo_db_close_v1(db)
+```
+
+**Sharing.** A query sees everything that was committed before it started, by
+any program. One update is committed at a time: the others wait for it, and an
+`import`, `reason` or `compact` makes them wait until it is done. Queries never
+wait for another program. A program sees commits by reading the log, and reads
+the files again after another has merged the log into them or compacted the
+database. Each program holds its own indexes of what is only in the log. The
+directory must be on a local disk, where file locks work.
 
 ## Inference
 
@@ -91,7 +130,7 @@ Ebo does the database work: `reason.ebo` derives, `store.ebo` sorts the quads in
 `expression.ebo` and `terms.ebo` evaluate filters and functions, `group.ebo`
 sorts and aggregates.
 
-The Rust host in `crates/ebo-cli/src/bin/ebo-db` parses RDF and SPARQL, numbers
+The Rust host in `crates/ebo-db/src` parses RDF and SPARQL, numbers
 new terms, speaks HTTP, writes results, and looks after the files and the log.
 The columns of numbers are handled by `std::columns`, which was added for this
 database.
@@ -198,7 +237,7 @@ lookup about 15% slower.
 ## Test
 
 ```sh
-cargo test --release -p ebo-cli --test ebo_db
+cargo test --release -p ebo-db
 ```
 
 It compares answers to queries and updates with Oxigraph on a generated graph,

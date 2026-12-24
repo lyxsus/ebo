@@ -1,13 +1,13 @@
 //! The SPARQL 1.1 protocol over HTTP, at /sparql.
+use crate::sparql::{Query, algebra::QueryDataset};
 use crate::{
     R,
-    disk::{self, Disk},
+    disk::Disk,
     engine::{Code, Engine},
     exec,
 };
 use oxrdfio::RdfFormat;
 use sparesults::QueryResultsFormat;
-use crate::sparql::{Query, algebra::QueryDataset};
 use std::{
     io::Read,
     path::Path,
@@ -28,25 +28,14 @@ pub struct Options {
 const LIMIT: u64 = 16 << 20;
 
 pub fn serve(code: &Code, dir: &Path, options: Options) -> R<()> {
-    let (disk, opened) = if options.writable {
-        let (disk, opened) = Disk::claim(dir, true)?;
-        (Some(disk), opened)
-    } else {
-        let opened = disk::open(dir)?;
-        (
-            None,
-            opened.ok_or_else(|| format!("no database in {}", dir.display()))?,
-        )
-    };
-    let engine = Engine::start(code, dir.to_owned(), opened, disk, options.workers)?;
+    if options.writable {
+        Disk::create(dir)?;
+    }
+    let engine = Engine::open(code, dir, options.writable, options.workers)?;
     let engine = Arc::new(engine);
-    let upkeep = if options.writable {
-        let wake = engine.upkeep(code, options.log_limit)?;
-        let _ = wake.send(());
-        Some(wake)
-    } else {
-        None
-    };
+    // A server that only reads still merges what others commit, in memory.
+    let upkeep = engine.upkeep(code, options.log_limit)?;
+    let _ = upkeep.send(());
     let summary = summary(&engine)?;
     let server = Server::http(("127.0.0.1", options.port)).map_err(|e| e.to_string())?;
     let address = server
@@ -62,7 +51,7 @@ pub fn serve(code: &Code, dir: &Path, options: Options) -> R<()> {
             let upkeep = upkeep.clone();
             std::thread::spawn(move || {
                 while let Ok(request) = server.recv() {
-                    handle(request, &engine, upkeep.as_ref(), &options, address.port());
+                    handle(request, &engine, &upkeep, &options, address.port());
                 }
             })
         })
@@ -121,7 +110,7 @@ fn wanted(accept: &str) -> exec::Wanted {
 fn handle(
     mut request: Request,
     engine: &Engine,
-    upkeep: Option<&Sender<()>>,
+    upkeep: &Sender<()>,
     options: &Options,
     port: u16,
 ) {
@@ -145,7 +134,7 @@ fn handle(
 fn respond(
     request: &mut Request,
     engine: &Engine,
-    upkeep: Option<&Sender<()>>,
+    upkeep: &Sender<()>,
     options: &Options,
     port: u16,
 ) -> Reply {
@@ -153,6 +142,12 @@ fn respond(
     let host = header(request, "Host").unwrap_or("");
     if ![format!("127.0.0.1:{port}"), format!("localhost:{port}")].contains(&host.to_owned()) {
         return error(403, "unexpected Host header");
+    }
+    // Other programs may have committed since the last request.
+    match engine.refresh() {
+        Ok(true) => drop(upkeep.send(())),
+        Ok(false) => {}
+        Err(e) => return error(500, e),
     }
     let url = request.url().to_owned();
     let (path, search) = url.split_once('?').unwrap_or((&url, ""));
@@ -219,7 +214,7 @@ fn respond(
         };
         return match exec::update(engine, text, Some(&base), chosen, options.union) {
             Ok(()) => {
-                upkeep.map(|wake| wake.send(()));
+                let _ = upkeep.send(());
                 Reply {
                     status: 204,
                     media: "text/plain",

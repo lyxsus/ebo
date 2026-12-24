@@ -12,9 +12,10 @@ members = [
     "crates/ebo-runtime",
     "crates/ebo-lsp",
     "crates/ebo-cli",
+    "crates/ebo-db",
     "conformance",
 ]
-default-members = ["crates/ebo-cli"]
+default-members = ["crates/ebo-cli", "crates/ebo-db"]
 resolver = "3"
 
 [workspace.package]
@@ -49,6 +50,8 @@ opt-level = 3
 debug-assertions = false
 overflow-checks = false
 [profile.dev.package.ebo-cli]
+opt-level = 2
+[profile.dev.package.ebo-db]
 opt-level = 2
 [profile.dev.package."*"]
 opt-level = 2

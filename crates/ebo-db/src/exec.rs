@@ -1,4 +1,12 @@
 //! SPARQL query forms and updates on top of the rows that Ebo returns.
+use crate::sparql::{
+    GraphUpdateOperation, Query, SparqlParser,
+    algebra::{GraphPattern, GraphTarget, QueryDataset},
+    term::{
+        GraphName as TemplateGraph, GraphNamePattern, GroundTerm, GroundTermPattern,
+        NamedNodePattern, TermPattern, TriplePattern,
+    },
+};
 use crate::{
     R,
     data::NONE,
@@ -10,14 +18,6 @@ use oxrdf::{
 };
 use oxrdfio::{RdfFormat, RdfSerializer};
 use sparesults::{QueryResultsFormat, QueryResultsSerializer};
-use crate::sparql::{
-    GraphUpdateOperation, Query, SparqlParser,
-    algebra::{GraphPattern, GraphTarget, QueryDataset},
-    term::{
-        GraphName as TemplateGraph, GraphNamePattern, GroundTerm, GroundTermPattern,
-        NamedNodePattern, TermPattern, TriplePattern,
-    },
-};
 use std::collections::{HashMap, HashSet};
 
 /// What a request asks to receive.
@@ -66,77 +66,107 @@ pub fn parse(text: &str, base: Option<&str>) -> R<Query> {
     Ok(parser(base)?.parse_query(text)?)
 }
 
-/// Run a query and serialise its result. Returns the media type too.
-pub fn query(
+/// What a query finds.
+pub enum Answer {
+    /// `SELECT`: the values of the variables in each solution. One that a
+    /// solution leaves unbound is `None`.
+    Solutions {
+        variables: Vec<Variable>,
+        rows: Vec<Vec<Option<Term>>>,
+    },
+    /// `ASK`.
+    Boolean(bool),
+    /// `CONSTRUCT` and `DESCRIBE`.
+    Graph(Vec<Triple>),
+}
+impl Answer {
+    /// Write it out. Returns the media type too.
+    pub fn serialize(&self, wanted: Wanted) -> R<(&'static str, Vec<u8>)> {
+        let mut out = vec![];
+        match self {
+            Self::Solutions { variables, rows } => {
+                let mut writer = QueryResultsSerializer::from_format(wanted.rows)
+                    .serialize_solutions_to_writer(&mut out, variables.clone())?;
+                for row in rows {
+                    let terms: Vec<Option<Term>> = if wanted.rows == QueryResultsFormat::Tsv {
+                        row.iter().map(|t| t.clone().map(tsv_term)).collect()
+                    } else {
+                        row.clone()
+                    };
+                    writer.serialize(
+                        variables
+                            .iter()
+                            .zip(&terms)
+                            .filter_map(|(v, t)| Some((v, t.as_ref()?))),
+                    )?;
+                }
+                writer.finish()?;
+                Ok((wanted.rows.media_type(), out))
+            }
+            Self::Boolean(found) => {
+                QueryResultsSerializer::from_format(wanted.rows)
+                    .serialize_boolean_to_writer(&mut out, *found)?;
+                Ok((wanted.rows.media_type(), out))
+            }
+            Self::Graph(triples) => Ok((wanted.graph.media_type(), graph(wanted.graph, triples)?)),
+        }
+    }
+}
+
+/// Run a query.
+pub fn answer(
     session: &mut Session,
     version: &Version,
     query: &Query,
     dataset: Option<QueryDataset>,
     scope: Scope,
-    wanted: Wanted,
-) -> R<(&'static str, Vec<u8>)> {
-    let mut out = vec![];
-    let (Query::Select { base_iri, .. }
-    | Query::Ask { base_iri, .. }
-    | Query::Construct { base_iri, .. }
-    | Query::Describe { base_iri, .. }) = query;
+) -> R<Answer> {
+    let (Query::Select {
+        base_iri,
+        dataset: own,
+        pattern,
+    }
+    | Query::Ask {
+        base_iri,
+        dataset: own,
+        pattern,
+    }
+    | Query::Construct {
+        base_iri,
+        dataset: own,
+        pattern,
+        ..
+    }
+    | Query::Describe {
+        base_iri,
+        dataset: own,
+        pattern,
+    }) = query;
     let base = base_iri.as_ref().map(|i| i.as_str());
-    match query {
-        Query::Select {
-            pattern,
-            dataset: own,
-            ..
-        } => {
-            let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, scope, base)?;
+    let dataset = dataset.as_ref().or(own.as_ref());
+    let rows = session.answer(version, pattern, dataset, scope, base)?;
+    Ok(match query {
+        Query::Select { .. } => {
             let variables = projected(pattern).to_vec();
             let columns: Vec<_> = variables
                 .iter()
                 .map(|v| rows.columns.get(v.as_str()))
                 .collect();
-            let mut writer = QueryResultsSerializer::from_format(wanted.rows)
-                .serialize_solutions_to_writer(&mut out, variables.clone())?;
-            for i in 0..rows.size {
-                let terms: Vec<Option<Term>> = columns
-                    .iter()
-                    .map(|c| c.and_then(|c| rows.reader.term(c[i])))
-                    .map(|t| {
-                        if wanted.rows == QueryResultsFormat::Tsv {
-                            t.map(tsv_term)
-                        } else {
-                            t
-                        }
-                    })
-                    .collect();
-                writer.serialize(
-                    variables
+            let found = (0..rows.size)
+                .map(|i| {
+                    columns
                         .iter()
-                        .zip(&terms)
-                        .filter_map(|(v, t)| Some((v, t.as_ref()?))),
-                )?;
+                        .map(|c| c.and_then(|c| rows.reader.term(c[i])))
+                        .collect()
+                })
+                .collect();
+            Answer::Solutions {
+                variables,
+                rows: found,
             }
-            writer.finish()?;
-            Ok((wanted.rows.media_type(), out))
         }
-        Query::Ask {
-            pattern,
-            dataset: own,
-            ..
-        } => {
-            let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, scope, base)?;
-            QueryResultsSerializer::from_format(wanted.rows)
-                .serialize_boolean_to_writer(&mut out, rows.size > 0)?;
-            Ok((wanted.rows.media_type(), out))
-        }
-        Query::Construct {
-            template,
-            pattern,
-            dataset: own,
-            ..
-        } => {
-            let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, scope, base)?;
+        Query::Ask { .. } => Answer::Boolean(rows.size > 0),
+        Query::Construct { template, .. } => {
             let mut triples = vec![];
             let mut seen = HashSet::new();
             for i in 0..rows.size {
@@ -149,19 +179,22 @@ pub fn query(
                     }
                 }
             }
-            Ok((wanted.graph.media_type(), graph(wanted.graph, &triples)?))
+            Answer::Graph(triples)
         }
-        Query::Describe {
-            pattern,
-            dataset: own,
-            ..
-        } => {
-            let dataset = dataset.as_ref().or(own.as_ref());
-            let rows = session.answer(version, pattern, dataset, scope, base)?;
-            let triples = describe(session, version, &rows, scope)?;
-            Ok((wanted.graph.media_type(), graph(wanted.graph, &triples)?))
-        }
-    }
+        Query::Describe { .. } => Answer::Graph(describe(session, version, &rows, scope)?),
+    })
+}
+
+/// Run a query and serialise its result. Returns the media type too.
+pub fn query(
+    session: &mut Session,
+    version: &Version,
+    query: &Query,
+    dataset: Option<QueryDataset>,
+    scope: Scope,
+    wanted: Wanted,
+) -> R<(&'static str, Vec<u8>)> {
+    answer(session, version, query, dataset, scope)?.serialize(wanted)
 }
 
 fn projected(pattern: &GraphPattern) -> &[Variable] {
@@ -321,13 +354,10 @@ pub fn update(
             }
         }
     }
-    let mut writer = engine
-        .writer
-        .lock()
-        .map_err(|_| "an earlier update failed")?;
-    let disk = writer.as_mut().ok_or("the store is open for reading")?;
+    // What others committed is read first, and none can commit until the end.
+    let mut writing = engine.writing()?;
     let start = engine.version();
-    let reasoning = engine.reasoning.clone();
+    let reasoning = engine.reasoning();
     // Each operation sees what follows from the ones before it.
     let (version, deltas) = engine.write(move |session| {
         let (mut version, mut deltas) = (start, vec![]);
@@ -343,7 +373,7 @@ pub fn update(
     if deltas.is_empty() {
         return Ok(());
     }
-    engine.commit(disk, version, &Delta::joined(deltas)?)
+    engine.commit(&mut writing, version, &Delta::joined(deltas)?)
 }
 
 fn apply(

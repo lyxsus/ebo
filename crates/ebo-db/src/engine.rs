@@ -1,10 +1,11 @@
 //! Threads that run the Ebo program. Each prepares it once and shares the
 //! immutable columns of the store with the others. One more thread merges the
 //! layers that commits leave behind.
+use crate::sparql::algebra::{GraphPattern, QueryDataset};
 use crate::{
     R,
     data::{self, Data, Part, Tree},
-    disk::{self, Disk},
+    disk::{self, Disk, Held, Lock, News},
     exec::Scope,
     load::{Delta, Loader, Row},
     plan::Planner,
@@ -12,20 +13,19 @@ use crate::{
 };
 use ebo_modules::{Program, Source};
 use ebo_runtime::program::{Caller, Value, offline_calls};
-use crate::sparql::algebra::{GraphPattern, QueryDataset};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{
-        Arc, Mutex, RwLock,
-        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, RwLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
 };
 
 macro_rules! sources {
     ($($name:literal),*) => {
-        [$(($name, include_str!(concat!("../../../../../integration/database/", $name)))),*]
+        [$(($name, include_str!(concat!("../../../integration/database/", $name)))),*]
     };
 }
 const SOURCES: [(&str, &str); 9] = sources!(
@@ -584,28 +584,48 @@ fn unsaved(parts: &[Part]) -> usize {
 
 pub struct Engine {
     workers: Workers,
-    /// A thread of its own for updates, which leaves the others to queries.
-    /// A store that is only read has none.
+    /// A thread of its own for updates and for reading what others wrote,
+    /// which leaves the others to queries.
     updates: Option<Workers>,
     /// What the database derives by.
-    pub reasoning: Option<Config>,
+    reasoning: RwLock<Option<Config>>,
     version: RwLock<Version>,
-    /// Held by the one update that may run. There is none for a store that is
-    /// only read.
-    pub writer: Mutex<Option<Disk>>,
+    /// What this program has read of the files. A thread that needs a file lock
+    /// too takes that one first.
+    disk: Mutex<Disk>,
+    writable: bool,
+    /// Set while an update of this program holds `disk`.
+    updating: AtomicBool,
+    /// How often the store was read afresh, which moves all of its parts.
+    reloads: AtomicU64,
     dir: PathBuf,
 }
+
+/// The right to add commits, with everything that others committed read.
+pub struct Writing<'a> {
+    disk: MutexGuard<'a, Disk>,
+    updating: &'a AtomicBool,
+    _lock: Lock,
+}
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        self.updating.store(false, Ordering::Release);
+    }
+}
+
 impl Engine {
     /// Serve what is in the files and logs.
     pub fn start(
         code: &Code,
         dir: PathBuf,
-        opened: disk::Opened,
-        disk: Option<Disk>,
+        (disk, opened): (Disk, disk::Opened),
+        writable: bool,
         workers: usize,
     ) -> R<Self> {
         code.link()?;
-        let updates = disk.as_ref().map(|_| Workers::start(code, 1)).transpose()?;
+        let updates = (writable || workers > 1)
+            .then(|| Workers::start(code, 1))
+            .transpose()?;
         let workers = Workers::start(code, workers)?;
         let version = Version::new(opened.data);
         let (pending, reasoning) = (opened.pending, opened.reasoning);
@@ -614,46 +634,83 @@ impl Engine {
         } else {
             workers.run(move |session| Ok(session.change(&version, &pending)?.0))?
         };
-        let mut engine = Self {
+        Ok(Self {
             workers,
             updates,
-            reasoning,
+            reasoning: RwLock::new(reasoning),
             version: RwLock::new(version),
-            writer: Mutex::new(disk),
+            disk: Mutex::new(disk),
+            writable,
+            updating: AtomicBool::new(false),
+            reloads: AtomicU64::new(0),
             dir,
-        };
-        // A database of the earlier format gets a log of the current one
-        // before anything is added to it.
-        let earlier = engine
-            .writer
-            .lock()
-            .is_ok_and(|w| w.as_ref().is_some_and(|d| !d.current()));
-        if earlier {
-            engine.save(&engine.workers)?;
-        }
-        // Other rules derive other quads.
-        if let Some(config) = &engine.reasoning
-            && config.rules != config.digest()?
-        {
-            let config = Config::new(&config.profile, config.shared.clone(), config.limit)?;
-            engine.set_reasoning(Some(config))?;
+        })
+    }
+    /// Read a database that there is.
+    pub fn open(code: &Code, dir: &std::path::Path, writable: bool, workers: usize) -> R<Self> {
+        let found = Disk::open(dir)?.ok_or_else(|| format!("no database in {}", dir.display()))?;
+        let engine = Self::start(code, dir.to_owned(), found, writable, workers)?;
+        if writable {
+            engine.bring_up_to_date()?;
         }
         Ok(engine)
     }
-    /// Derive everything again, and keep the result if the store is written to.
-    pub fn set_reasoning(&mut self, reasoning: Option<Config>) -> R<()> {
+    /// What a writer does first to files that an older build left.
+    fn bring_up_to_date(&self) -> R<()> {
+        // Other rules derive other quads.
+        let outdated = |engine: &Self| -> R<bool> {
+            let other = match engine.reasoning() {
+                Some(config) => config.rules != config.digest()?,
+                None => false,
+            };
+            Ok(other || !engine.disk()?.current())
+        };
+        if !outdated(self)? {
+            return Ok(());
+        }
+        let merge = disk::lock(&self.dir, Held::Manifest)?;
+        let mut writing = self.lock_log()?;
+        if !outdated(self)? {
+            return Ok(());
+        }
+        let config = self
+            .reasoning()
+            .map(|c| Config::new(&c.profile, c.shared, c.limit))
+            .transpose()?;
+        self.rederive_holding(&merge, &mut writing, config)
+    }
+    /// Derive everything again by these rules, and keep the result.
+    pub fn set_reasoning(&self, reasoning: Option<Config>) -> R<()> {
+        let merge = disk::lock(&self.dir, Held::Manifest)?;
+        let mut writing = self.lock_log()?;
+        self.rederive_holding(&merge, &mut writing, reasoning)
+    }
+    fn rederive_holding(
+        &self,
+        merge: &Lock,
+        writing: &mut Writing,
+        reasoning: Option<Config>,
+    ) -> R<()> {
         let version = self.version();
         let config = reasoning.clone();
         let new = self.write(move |session| session.rederive(&version, config.as_ref()))?;
         self.publish(new);
-        self.reasoning = reasoning;
-        let mut writer = self.writer.lock().map_err(|_| "an update failed")?;
-        let Some(disk) = writer.as_mut() else {
-            return Ok(());
-        };
-        disk.set_reasoning(self.reasoning.clone());
-        drop(writer);
-        self.save(&self.workers)
+        self.set_rules(reasoning.clone());
+        writing.disk.set_reasoning(reasoning);
+        // Saving also turns a log of the earlier format into a current one.
+        self.save_holding(merge, &mut writing.disk, &self.workers)
+    }
+    pub fn reasoning(&self) -> Option<Config> {
+        match self.reasoning.read() {
+            Ok(r) => r.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+    fn set_rules(&self, new: Option<Config>) {
+        match self.reasoning.write() {
+            Ok(mut r) => *r = new,
+            Err(poisoned) => *poisoned.into_inner() = new,
+        }
     }
     pub fn version(&self) -> Version {
         match self.version.read() {
@@ -667,9 +724,78 @@ impl Engine {
             Err(poisoned) => *poisoned.into_inner() = new,
         }
     }
+    fn disk(&self) -> R<MutexGuard<'_, Disk>> {
+        Ok(self.disk.lock().map_err(|_| "an earlier update failed")?)
+    }
+    /// Show what other programs have committed. True when there was anything.
+    pub fn refresh(&self) -> R<bool> {
+        // While this program writes, no other can.
+        if self.updating.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let mut disk = self.disk()?;
+        self.catch_up(&mut disk)
+    }
+    fn catch_up(&self, disk: &mut Disk) -> R<bool> {
+        let (version, pending) = match disk.news()? {
+            News::Nothing => return Ok(false),
+            News::Commits(commits) => {
+                let version = self.version();
+                let pending = Delta::joined(commits)?.after(version.data.texts.len())?;
+                (version, pending)
+            }
+            News::Reload(opened) => {
+                self.reloads.fetch_add(1, Ordering::Relaxed);
+                self.set_rules(opened.reasoning);
+                (Version::new(opened.data), opened.pending)
+            }
+        };
+        let applied = self.write(move |session| Ok(session.change(&version, &pending)?.0));
+        match applied {
+            Ok(version) => {
+                self.publish(version);
+                Ok(true)
+            }
+            // What was read is not shown, so read it all again next time.
+            Err(e) => {
+                disk.forget();
+                Err(e)
+            }
+        }
+    }
+    /// Wait for the right to commit.
+    pub fn writing(&self) -> R<Writing<'_>> {
+        if !self.writable {
+            return Err("the store is open for reading".into());
+        }
+        let writing = self.lock_log()?;
+        if let Some(config) = self.reasoning()
+            && config.rules != config.digest()?
+        {
+            return Err(
+                "another build of ebo-db changed the rules; open the database again".into(),
+            );
+        }
+        if !writing.disk.current() {
+            return Err("the log has an older format; open the database again".into());
+        }
+        Ok(writing)
+    }
+    fn lock_log(&self) -> R<Writing<'_>> {
+        let lock = disk::lock(&self.dir, Held::Log)?;
+        let mut disk = self.disk()?;
+        self.catch_up(&mut disk)?;
+        // Only now may queries go ahead without looking.
+        self.updating.store(true, Ordering::Release);
+        Ok(Writing {
+            disk,
+            updating: &self.updating,
+            _lock: lock,
+        })
+    }
     /// Make a change last, then show it to new queries.
-    pub fn commit(&self, disk: &mut Disk, version: Version, delta: &Delta) -> R<()> {
-        disk.append(delta)?;
+    pub fn commit(&self, writing: &mut Writing, version: Version, delta: &Delta) -> R<()> {
+        writing.disk.append(delta)?;
         self.publish(version);
         Ok(())
     }
@@ -700,6 +826,7 @@ impl Engine {
     fn tidy(&self, worker: &Workers) -> R<bool> {
         let mut done = false;
         for stack in Stack::ALL {
+            let reloads = self.reloads.load(Ordering::Relaxed);
             let data = self.version().data;
             let parts = stack.of(&data);
             let base = unsaved(parts);
@@ -710,26 +837,57 @@ impl Engine {
             }
             let old = parts[from..].to_vec();
             let merged = worker.run(move |session| session.join(&old, stack))?;
-            let _writer = self.writer.lock().map_err(|_| "an update failed")?;
-            self.publish(Version::new(self.swapped(from, to, vec![merged], stack)?));
-            done = true;
+            let _disk = self.disk()?;
+            // Another thread may have merged these or read the files afresh.
+            let same = reloads == self.reloads.load(Ordering::Relaxed)
+                && stack
+                    .of(&self.version().data)
+                    .get(from..to)
+                    .is_some_and(|now| {
+                        now.iter()
+                            .zip(&stack.of(&data)[from..to])
+                            .all(|(a, b)| Arc::ptr_eq(&a.tree, &b.tree))
+                    });
+            if same {
+                self.publish(Version::new(self.swapped(from, to, vec![merged], stack)?));
+                done = true;
+            }
         }
         Ok(done)
     }
     /// Put everything so far into files, merged with older files where that
-    /// pays off, and start a new log.
-    fn save(&self, worker: &Workers) -> R<()> {
-        let (version, log, names) = {
-            let mut writer = self.writer.lock().map_err(|_| "an update failed")?;
-            let disk = writer.as_mut().ok_or("the store is open for reading")?;
-            let log = disk.rotate()?;
-            let kinds = Stack::ALL.map(Stack::kind);
-            (self.version(), log, disk.names(&kinds))
+    /// pays off, and start a new log. Others may commit while the files are
+    /// written.
+    fn save(&self, merge: &Lock, worker: &Workers) -> R<()> {
+        let work = {
+            let mut writing = self.lock_log()?;
+            self.begin_save(&mut writing.disk)?
         };
-        let data = version.data;
+        let made = self.write_files(work, worker)?;
+        let mut disk = self.disk()?;
+        self.finish_save(merge, &mut disk, made)
+    }
+    /// The same while holding the lock of the log throughout.
+    fn save_holding(&self, merge: &Lock, disk: &mut Disk, worker: &Workers) -> R<()> {
+        let work = self.begin_save(disk)?;
+        let made = self.write_files(work, worker)?;
+        self.finish_save(merge, disk, made)
+    }
+    fn begin_save(&self, disk: &mut Disk) -> R<Saving> {
+        let log = disk.rotate()?;
+        let kinds = Stack::ALL.map(Stack::kind);
+        Ok(Saving {
+            reloads: self.reloads.load(Ordering::Relaxed),
+            version: self.version(),
+            log,
+            names: disk.names(&kinds),
+        })
+    }
+    fn write_files(&self, work: Saving, worker: &Workers) -> R<Saved> {
+        let data = work.version.data;
         let mut made = vec![];
         let mut sums = BTreeMap::new();
-        for (stack, name) in Stack::ALL.into_iter().zip(&names) {
+        for (stack, name) in Stack::ALL.into_iter().zip(&work.names) {
             let parts = stack.of(&data);
             let to = parts.len();
             let base = unsaved(parts);
@@ -751,12 +909,41 @@ impl Engine {
             };
             made.push((from, to, part, stack));
         }
-        let mut writer = self.writer.lock().map_err(|_| "an update failed")?;
-        let disk = writer.as_mut().ok_or("the store is open for reading")?;
-        for (from, to, part, stack) in made {
+        Ok(Saved {
+            reloads: work.reloads,
+            made,
+            sums,
+            log: work.log,
+        })
+    }
+    /// Only the holder of the lock of the manifest changes the files, so the
+    /// parts are where `begin_save` saw them, unless a commit was taken back.
+    fn finish_save(&self, _merge: &Lock, disk: &mut Disk, saved: Saved) -> R<()> {
+        if saved.reloads != self.reloads.load(Ordering::Relaxed) {
+            return Err("the database was read afresh while it was being saved".into());
+        }
+        for (from, to, part, stack) in saved.made {
             self.publish(Version::new(self.swapped(from, to, part, stack)?));
         }
-        disk.adopt(&self.version().data, &sums, log)
+        disk.adopt(&self.version().data, &saved.sums, saved.log)
+    }
+    /// Merge what commits left behind: into files once the log has `limit`
+    /// bytes, unless another is doing that, and in memory before.
+    fn maintain(&self, worker: &Workers, limit: u64) -> R<()> {
+        if self.writable
+            && self.disk()?.log_size() >= limit
+            && let Some(merge) = disk::try_lock(&self.dir, Held::Manifest)?
+        {
+            return self.save(&merge, worker);
+        }
+        self.tidy(worker).map(drop)
+    }
+    /// The same on this thread's time, for a program with no thread of its own
+    /// for it. The log still has everything, so a failed merge loses nothing.
+    pub fn maintain_now(&self, limit: u64) {
+        if let Err(e) = self.maintain(&self.workers, limit) {
+            eprintln!("ebo-db: merging failed: {e}");
+        }
     }
     /// Start the thread that merges. Send to it after each commit.
     pub fn upkeep(self: &Arc<Self>, code: &Code, limit: u64) -> R<mpsc::Sender<()>> {
@@ -766,32 +953,84 @@ impl Engine {
         std::thread::spawn(move || {
             while woken.recv().is_ok() {
                 while woken.try_recv().is_ok() {}
-                let full = engine
-                    .writer
-                    .lock()
-                    .is_ok_and(|w| w.as_ref().is_some_and(|d| d.log_size() >= limit));
-                let done = if full {
-                    engine.save(&worker)
-                } else {
-                    engine.tidy(&worker).map(drop)
-                };
-                // The log still has everything, so a failed merge loses nothing.
-                if let Err(e) = done {
+                if let Err(e) = engine.maintain(&worker, limit) {
                     eprintln!("ebo-db: merging failed: {e}");
                 }
             }
         });
         Ok(wake)
     }
-    /// Add quads in bulk. They go straight into files.
-    pub fn import(&self, mut delta: Delta) -> R<()> {
-        let version = self.version();
-        let reasoning = self.reasoning.clone();
-        let new =
-            self.write(move |session| session.apply(&version, &mut delta, reasoning.as_ref()))?;
-        self.publish(new);
-        self.save(&self.workers)
+}
+
+struct Saving {
+    reloads: u64,
+    version: Version,
+    log: u64,
+    names: Vec<Arc<str>>,
+}
+struct Saved {
+    reloads: u64,
+    made: Vec<(usize, usize, Vec<Part>, Stack)>,
+    sums: BTreeMap<Arc<str>, String>,
+    log: u64,
+}
+
+/// The right to replace what is in a database: both of its locks.
+pub struct Exclusive {
+    merge: Lock,
+    _log: Lock,
+}
+pub fn exclusive(dir: &std::path::Path) -> R<Exclusive> {
+    Ok(Exclusive {
+        merge: disk::lock(dir, Held::Manifest)?,
+        _log: disk::lock(dir, Held::Log)?,
+    })
+}
+
+/// Add quads in bulk. They go straight into files. Without `keep` they replace
+/// what is there. `make` reads them, given the store that they join.
+pub fn import(
+    code: &Code,
+    dir: &std::path::Path,
+    keep: bool,
+    make: impl FnOnce(&Data) -> R<Delta>,
+) -> R<Engine> {
+    Disk::create(dir)?;
+    import_holding(code, dir, exclusive(dir)?, keep, make)
+}
+pub fn import_holding(
+    code: &Code,
+    dir: &std::path::Path,
+    held: Exclusive,
+    keep: bool,
+    make: impl FnOnce(&Data) -> R<Delta>,
+) -> R<Engine> {
+    let found = if keep {
+        Disk::open(dir)?.ok_or("the database is gone")?
+    } else {
+        Disk::empty(dir)?
+    };
+    let engine = Engine::start(code, dir.to_owned(), found, true, 1)?;
+    let version = engine.version();
+    let mut delta = make(&version.data)?;
+    let reasoning = engine.reasoning();
+    // Rules that changed since derive everything again, below.
+    let outdated = match &reasoning {
+        Some(config) => config.rules != config.digest()?,
+        None => false,
+    };
+    let new =
+        engine.write(move |session| session.apply(&version, &mut delta, reasoning.as_ref()))?;
+    engine.publish(new);
+    {
+        let mut disk = engine.disk()?;
+        engine.save_holding(&held.merge, &mut disk, &engine.workers)?;
     }
+    drop(held);
+    if outdated {
+        engine.bring_up_to_date()?;
+    }
+    Ok(engine)
 }
 
 #[cfg(test)]

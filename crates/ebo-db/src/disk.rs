@@ -2,6 +2,11 @@
 //! written. `CURRENT` names the manifest that lists them, and replacing it is
 //! the one step that switches from old files to new ones. Commits since then
 //! are in the logs, from the number in the manifest on.
+//!
+//! Many programs may use a database at once. `LOCK` is held to add a commit to
+//! the log, and `MERGE` to change the manifest, each only for as long as that
+//! takes. A program that holds both takes `MERGE` first. Reading takes
+//! neither: `Disk::news` says what others have added since it last looked.
 use crate::{
     R,
     data::{Data, Part, Tree},
@@ -14,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions, TryLockError},
-    io::{BufWriter, Seek, SeekFrom, Write},
+    io::{BufWriter, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -209,18 +214,31 @@ fn decode(body: &[u8], checked: bool) -> Option<Delta> {
         derived_removed,
     })
 }
-/// The commits in a log and the length of the part that is whole. A commit is
+/// The part of a log that was read.
+struct Log {
+    commits: Vec<Delta>,
+    /// Where the whole records end.
+    whole: u64,
+    /// Where the last of them starts, and its header.
+    last: Option<(u64, [u8; HEAD])>,
+}
+/// The commits in a log from the byte `from` on, where a record starts, and the
+/// length of the part that is whole. A commit is
 /// appended only once the one before it is on disk, so power loss can leave
 /// only the last record incomplete, in any way, and it was never confirmed. A
 /// bad record with a whole one after it is damage, and the later commits were
 /// confirmed.
-fn read_log(path: &Path, checked: bool) -> R<(Vec<Delta>, u64)> {
-    let bytes = fs::read(path)?;
+fn read_log(path: &Path, checked: bool, from: u64) -> R<Log> {
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes)?;
     let mut found = vec![];
     let mut at = 0;
+    let mut last = None;
     while let Some(head) = bytes[at..].first_chunk::<HEAD>() {
-        let damaged = || -> R<(Vec<Delta>, u64)> {
-            let name = path.display();
+        let damaged = || -> R<Log> {
+            let (name, at) = (path.display(), from + at as u64);
             Err(format!("{name} is damaged at byte {at}, with commits after it").into())
         };
         let size = if checked {
@@ -247,9 +265,14 @@ fn read_log(path: &Path, checked: bool) -> R<(Vec<Delta>, u64)> {
             return damaged();
         }
         found.push(decode(&record[HEAD..], checked).ok_or("the log is damaged")?);
+        last = Some((from + at as u64, *head));
         at = end;
     }
-    Ok((found, at as u64))
+    Ok(Log {
+        commits: found,
+        whole: from + at as u64,
+        last,
+    })
 }
 /// Whether a whole checked record starts here.
 fn whole(bytes: &[u8]) -> bool {
@@ -270,6 +293,43 @@ pub struct Opened {
     pub pending: Delta,
     pub reasoning: Option<Config>,
 }
+/// How much of a database a program has read.
+struct Position {
+    /// What `CURRENT` said.
+    current: String,
+    /// The log that commits are added to, and where its whole records end.
+    log: u64,
+    whole: u64,
+    /// Where the last record read from that log starts, and its header.
+    last: Option<(u64, [u8; HEAD])>,
+}
+/// Read the logs on from a position, which moves to their end.
+fn follow(dir: &Path, at: &mut Position, checked: bool) -> R<Vec<Delta>> {
+    let mut commits = vec![];
+    loop {
+        // Asked first: once the next log is there, this one is complete.
+        let after = log_path(dir, at.log + 1).exists();
+        let path = log_path(dir, at.log);
+        if !path.exists() {
+            break;
+        }
+        let found = read_log(&path, checked, at.whole)?;
+        commits.extend(found.commits);
+        at.whole = found.whole;
+        at.last = found.last.or(at.last);
+        if !after {
+            break;
+        }
+        if at.whole != fs::metadata(&path)?.len() {
+            return Err(format!("log-{} is damaged", at.log).into());
+        }
+        (at.log, at.whole, at.last) = (at.log + 1, 0, None);
+    }
+    Ok(commits)
+}
+fn current(dir: &Path) -> R<String> {
+    Ok(fs::read_to_string(dir.join(CURRENT))?)
+}
 fn read_part(dir: &Path, entry: &Entry, make: fn(Tree, Option<Arc<str>>) -> R<Part>) -> R<Part> {
     let path = dir.join(&entry.file);
     let read = || -> R<Part> {
@@ -282,7 +342,7 @@ fn read_part(dir: &Path, entry: &Entry, make: fn(Tree, Option<Arc<str>>) -> R<Pa
     };
     read().map_err(|e| format!("{}: {e}", path.display()).into())
 }
-fn load(dir: &Path, manifest: &Manifest) -> R<(Opened, u64, u64)> {
+fn load(dir: &Path, current: String, manifest: &Manifest) -> R<(Opened, Position)> {
     let read = |entries: &[Entry], make| {
         entries
             .iter()
@@ -295,21 +355,13 @@ fn load(dir: &Path, manifest: &Manifest) -> R<(Opened, u64, u64)> {
         read(&manifest.derived, Part::layer)?,
         read(&manifest.helpers, Part::layer)?,
     )?;
-    let mut pending = vec![];
-    let (mut number, mut whole) = (manifest.log, 0);
-    while log_path(dir, number).exists() {
-        let (found, size) = read_log(&log_path(dir, number), manifest.checked())?;
-        let after = log_path(dir, number + 1).exists();
-        if after && size != fs::metadata(log_path(dir, number))?.len() {
-            return Err(format!("log-{number} is damaged").into());
-        }
-        pending.extend(found);
-        whole = size;
-        if !after {
-            break;
-        }
-        number += 1;
-    }
+    let mut at = Position {
+        current,
+        log: manifest.log,
+        whole: 0,
+        last: None,
+    };
+    let pending = follow(dir, &mut at, manifest.checked())?;
     let pending = Delta::joined(pending)?.after(data.texts.len())?;
     let reasoning = manifest.reasoning.clone();
     let opened = Opened {
@@ -317,28 +369,14 @@ fn load(dir: &Path, manifest: &Manifest) -> R<(Opened, u64, u64)> {
         pending,
         reasoning,
     };
-    Ok((opened, number, whole))
-}
-/// Read a database without changing it. Another program may be writing to it.
-pub fn open(dir: &Path) -> R<Option<Opened>> {
-    let mut tries = 0;
-    loop {
-        let Some(manifest) = Manifest::read(dir)? else {
-            return Ok(None);
-        };
-        match load(dir, &manifest) {
-            Ok((opened, ..)) => return Ok(Some(opened)),
-            // A merge may have replaced the files in the meantime.
-            Err(_) if tries < 5 && Manifest::read(dir)?.map(|m| m.next) != Some(manifest.next) => {
-                tries += 1;
-            }
-            Err(e) => return Err(e),
-        }
-    }
+    Ok((opened, at))
 }
 
 /// Compare every file with its checksum. Gives the number of files.
 pub fn verify(dir: &Path) -> R<usize> {
+    // No merge may remove files while they are read. Where the lock cannot be
+    // made, nothing can write either.
+    let _merge = lock(dir, Held::Manifest).ok();
     let manifest = Manifest::read(dir)?.ok_or("no database here")?;
     for entry in manifest.files() {
         // SAFETY: as in `read_part`.
@@ -347,137 +385,236 @@ pub fn verify(dir: &Path) -> R<usize> {
             return Err(format!("{} does not match its checksum", entry.file).into());
         }
     }
-    load(dir, &manifest)?;
+    load(dir, current(dir)?, &manifest)?;
     Ok(manifest.files().count())
 }
 
-/// The right to change a database, held by one program at a time.
+/// What a lock gives the right to change.
+#[derive(Clone, Copy)]
+pub enum Held {
+    /// The log: the lock of a commit.
+    Log,
+    /// The manifest and the files it names.
+    Manifest,
+}
+impl Held {
+    fn file(self) -> &'static str {
+        match self {
+            Self::Log => "LOCK",
+            Self::Manifest => "MERGE",
+        }
+    }
+}
+/// A lock on a database, against other programs and other threads. It ends
+/// when this is dropped, or with the program.
+pub struct Lock(#[allow(dead_code)] File);
+fn lock_file(dir: &Path, held: Held) -> R<File> {
+    Ok(OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(held.file()))?)
+}
+/// Wait for a lock.
+pub fn lock(dir: &Path, held: Held) -> R<Lock> {
+    let file = lock_file(dir, held)?;
+    file.lock()?;
+    Ok(Lock(file))
+}
+/// The lock, unless another holds it.
+pub fn try_lock(dir: &Path, held: Held) -> R<Option<Lock>> {
+    let file = lock_file(dir, held)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Lock(file))),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+/// What other programs did since a database was last looked at.
+pub enum News {
+    Nothing,
+    /// Commits, to apply in turn.
+    Commits(Vec<Delta>),
+    /// The files changed, so it was read afresh.
+    Reload(Box<Opened>),
+}
+
+/// One program's view of the files of a database, and how it changes them.
 pub struct Disk {
     dir: PathBuf,
-    _lock: File,
     manifest: Manifest,
-    log: File,
-    number: u64,
-    size: u64,
-    /// Set when the log is in an unknown state. Nothing is accepted after that.
+    at: Position,
+    /// Set when the log is in an unknown state. Nothing is added after that.
     broken: bool,
 }
 impl Disk {
-    /// Take over a database, or start one. Without `keep` it starts empty, and
-    /// the old files go once the first new ones are saved.
-    pub fn claim(dir: &Path, keep: bool) -> R<(Self, Opened)> {
-        create(dir)?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join("LOCK"))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                return Err(format!("another program is writing to {}", dir.display()).into());
+    /// Read a database, if there is one. Others may be writing to it.
+    pub fn open(dir: &Path) -> R<Option<(Self, Opened)>> {
+        let mut tries = 0;
+        loop {
+            // Read before the manifest, so that a later change is noticed.
+            let named = current(dir).unwrap_or_default();
+            let Some(manifest) = Manifest::read(dir)? else {
+                return Ok(None);
+            };
+            match load(dir, named.clone(), &manifest) {
+                Ok((opened, at)) => {
+                    let disk = Self {
+                        dir: dir.to_owned(),
+                        manifest,
+                        at,
+                        broken: false,
+                    };
+                    return Ok(Some((disk, opened)));
+                }
+                // A merge may have replaced the files in the meantime.
+                Err(_) if tries < 100 && current(dir).unwrap_or_default() != named => {
+                    tries += 1;
+                }
+                Err(e) => return Err(e),
             }
-            Err(TryLockError::Error(e)) => return Err(e.into()),
         }
-        let old = if keep { Manifest::read(dir)? } else { None };
-        let (manifest, opened, number, whole) = match old {
-            Some(manifest) => {
-                let (opened, number, whole) = load(dir, &manifest)?;
-                (manifest, opened, number, whole)
+    }
+    /// Make an empty database here, unless there is one.
+    pub fn create(dir: &Path) -> R<()> {
+        create(dir)?;
+        if dir.join(CURRENT).exists() {
+            return Ok(());
+        }
+        let _merge = lock(dir, Held::Manifest)?;
+        let _log = lock(dir, Held::Log)?;
+        if Manifest::read(dir)?.is_none() {
+            let (disk, _) = Self::empty(dir)?;
+            disk.publish()?;
+        }
+        Ok(())
+    }
+    /// Start over in a database, holding both locks. Others see what was there
+    /// until the first files are saved, and the old ones go then.
+    pub fn empty(dir: &Path) -> R<(Self, Opened)> {
+        // Keep clear of whatever an earlier database left here. What it
+        // derives by stays.
+        let mut manifest = Manifest::empty();
+        if let Ok(Some(old)) = Manifest::read(dir) {
+            manifest.reasoning = old.reasoning;
+        }
+        for entry in fs::read_dir(dir)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if let Some(n) = numbered(&name) {
+                manifest.next = manifest.next.max(n + 1);
+                manifest.log = manifest.log.max(n + 1);
             }
-            None => {
-                // Keep clear of whatever an earlier database left here. What
-                // it derives by stays.
-                let mut manifest = Manifest::empty();
-                if let Ok(Some(old)) = Manifest::read(dir) {
-                    manifest.reasoning = old.reasoning;
-                }
-                for entry in fs::read_dir(dir)? {
-                    let name = entry?.file_name().to_string_lossy().into_owned();
-                    if let Some(n) = numbered(&name) {
-                        manifest.next = manifest.next.max(n + 1);
-                        manifest.log = manifest.log.max(n + 1);
-                    }
-                }
-                let opened = Opened {
-                    data: Data::empty()?,
-                    pending: Delta::default(),
-                    reasoning: manifest.reasoning.clone(),
-                };
-                (manifest.clone(), opened, manifest.log, 0)
-            }
+        }
+        let opened = Opened {
+            data: Data::empty()?,
+            pending: Delta::default(),
+            reasoning: manifest.reasoning.clone(),
         };
+        File::create(log_path(dir, manifest.log))?.sync_all()?;
+        settle(dir)?;
+        let at = Position {
+            current: current(dir).unwrap_or_default(),
+            log: manifest.log,
+            whole: 0,
+            last: None,
+        };
+        let disk = Self {
+            dir: dir.to_owned(),
+            manifest,
+            at,
+            broken: false,
+        };
+        Ok((disk, opened))
+    }
+    /// What has changed since this program last looked.
+    pub fn news(&mut self) -> R<News> {
+        if current(&self.dir)? == self.at.current && self.kept()? {
+            let before = self.at.log;
+            match follow(&self.dir, &mut self.at, self.manifest.checked()) {
+                Ok(commits) if commits.is_empty() => return Ok(News::Nothing),
+                Ok(commits) => return Ok(News::Commits(commits)),
+                // A merge may have removed a log that was about to be read.
+                Err(_) if current(&self.dir)? != self.at.current || self.at.log != before => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let (disk, opened) = Self::open(&self.dir)?.ok_or("the database is gone")?;
+        let broken = self.broken;
+        *self = Self { broken, ..disk };
+        Ok(News::Reload(Box::new(opened)))
+    }
+    /// Whether what was read of the log is still there. A writer that fails to
+    /// flush a commit takes it back.
+    fn kept(&self) -> R<bool> {
+        let Some((from, head)) = self.at.last else {
+            return Ok(true);
+        };
+        let Ok(mut file) = File::open(log_path(&self.dir, self.at.log)) else {
+            return Ok(false);
+        };
+        let mut found = [0; HEAD];
+        file.seek(SeekFrom::Start(from))?;
+        Ok(file.metadata()?.len() >= self.at.whole
+            && file.read_exact(&mut found).is_ok()
+            && found == head)
+    }
+    /// Forget what was read, so that the next look reads everything.
+    pub fn forget(&mut self) {
+        self.at.current.clear();
+    }
+    /// Whether the log is in the current format. If not, the files must be
+    /// saved before anything is added.
+    pub fn current(&self) -> bool {
+        self.manifest.checked()
+    }
+    /// How much the current log holds.
+    pub fn log_size(&self) -> u64 {
+        self.at.whole
+    }
+    /// The log to add to, without what a program that stopped half way left.
+    fn log(&mut self) -> R<File> {
         let mut log = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(log_path(dir, number))?;
-        log.set_len(whole)?;
+            .open(log_path(&self.dir, self.at.log))?;
+        log.set_len(self.at.whole)?;
         log.seek(SeekFrom::End(0))?;
-        log.sync_all()?;
-        settle(dir)?;
-        let disk = Self {
-            dir: dir.to_owned(),
-            _lock: lock,
-            manifest,
-            log,
-            number,
-            size: whole,
-            broken: false,
-        };
-        if keep {
-            if disk.dir.join(CURRENT).exists() {
-                disk.sweep();
-            } else {
-                disk.publish()?;
-            }
-        }
-        Ok((disk, opened))
+        Ok(log)
     }
-    /// How much the current log holds.
-    /// Whether the log is in the current format. If not, `adopt` must run
-    /// before anything is appended.
-    pub fn current(&self) -> bool {
-        self.manifest.checked()
-    }
-    pub fn log_size(&self) -> u64 {
-        self.size
-    }
-    /// Put a commit on disk. It counts once this returns.
+    /// Put a commit on disk. It counts once this returns. The caller holds the
+    /// lock of the log and has read all of it.
     pub fn append(&mut self, delta: &Delta) -> R<()> {
         if self.broken {
-            return Err("an earlier write failed; restart the server".into());
+            return Err("an earlier write failed; open the database again".into());
         }
         let record = encode(delta, self.manifest.checked())?;
-        let done = self
-            .log
-            .write_all(&record)
-            .and_then(|()| self.log.sync_data());
+        let mut log = self.log()?;
+        let done = log.write_all(&record).and_then(|()| log.sync_data());
         if let Err(e) = done {
             // Take the half-written record back, or stop if even that fails.
-            let undone = self
-                .log
-                .set_len(self.size)
-                .and_then(|()| self.log.seek(SeekFrom::End(0)))
-                .and_then(|_| self.log.sync_all());
+            let undone = log.set_len(self.at.whole).and_then(|()| log.sync_all());
             self.broken = undone.is_err();
             return Err(format!("cannot write to the log: {e}").into());
         }
-        self.size += record.len() as u64;
+        if self.at.whole == 0 {
+            settle(&self.dir)?;
+        }
+        let head = record.first_chunk().ok_or("a record has no header")?;
+        self.at.last = Some((self.at.whole, *head));
+        self.at.whole += record.len() as u64;
         Ok(())
     }
     /// Continue in a new log. Everything before it can go into files. Gives
-    /// its number, for `adopt`.
+    /// its number, for `adopt`. The caller holds both locks.
     pub fn rotate(&mut self) -> R<u64> {
-        let number = self.number + 1;
-        self.log = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(log_path(&self.dir, number))?;
-        self.log.sync_all()?;
+        // A log with another after it must be whole.
+        self.log()?.sync_all()?;
+        let number = self.at.log + 1;
+        File::create(log_path(&self.dir, number))?.sync_all()?;
         settle(&self.dir)?;
-        (self.number, self.size) = (number, 0);
+        (self.at.log, self.at.whole, self.at.last) = (number, 0, None);
         Ok(number)
     }
     /// Names for new files. They are free even after a crash, because files
@@ -529,7 +666,9 @@ impl Disk {
             ..self.manifest.clone()
         };
         self.manifest.next += 1;
-        self.publish()
+        self.publish()?;
+        self.at.current = current(&self.dir)?;
+        Ok(())
     }
     fn publish(&self) -> R<()> {
         let name = format!("manifest-{}.json", self.manifest.next - 1);
@@ -650,7 +789,11 @@ mod tests {
             let bytes = records.concat();
             for cut in 0..=bytes.len() {
                 fs::write(&path, &bytes[..cut]).unwrap();
-                let (found, size) = read_log(&path, checked).unwrap();
+                let Log {
+                    commits: found,
+                    whole: size,
+                    ..
+                } = read_log(&path, checked, 0).unwrap();
                 let mut end = 0;
                 let whole = records
                     .iter()
@@ -665,24 +808,24 @@ mod tests {
             // Zeros that a crash left behind are no commit.
             let zeros = [&bytes[..], &[0; 40]].concat();
             fs::write(&path, &zeros).unwrap();
-            assert_eq!(read_log(&path, checked).unwrap().0.len(), 3);
+            assert_eq!(read_log(&path, checked, 0).unwrap().commits.len(), 3);
             // Damage with commits after it is an error.
             let mut bad = bytes.clone();
             bad[records[0].len() + HEAD + 3] ^= 1;
             fs::write(&path, &bad).unwrap();
-            assert!(read_log(&path, checked).is_err());
+            assert!(read_log(&path, checked, 0).is_err());
             // The last record can be half written in any way.
             let mut bad = bytes.clone();
             *bad.last_mut().unwrap() ^= 1;
             fs::write(&path, &bad).unwrap();
-            assert_eq!(read_log(&path, checked).unwrap().0.len(), 2);
+            assert_eq!(read_log(&path, checked, 0).unwrap().commits.len(), 2);
         }
         // A checked log also notices damage to a length.
         let records: Vec<Vec<u8>> = deltas.iter().map(|d| encode(d, true).unwrap()).collect();
         let mut bad = records.concat();
         bad[records[0].len() + 2] ^= 1;
         fs::write(&path, &bad).unwrap();
-        assert!(read_log(&path, true).is_err());
+        assert!(read_log(&path, true, 0).is_err());
         // Power loss can write any pieces of the last record and not others,
         // its header included.
         let bytes = records.concat();
@@ -701,9 +844,9 @@ mod tests {
                     for bytes in [torn, only] {
                         let whole = bytes == records.concat();
                         fs::write(&path, &bytes).unwrap();
-                        let (found, _) = read_log(&path, true)
+                        let found = read_log(&path, true, 0)
                             .unwrap_or_else(|e| panic!("piece {i} of {piece}: {e}"));
-                        assert_eq!(found.len(), if whole { 3 } else { 2 });
+                        assert_eq!(found.commits.len(), if whole { 3 } else { 2 });
                     }
                 }
             }

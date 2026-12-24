@@ -196,7 +196,7 @@ fn triple(text: &str) -> R<[Term; 3]> {
 /// The proof of a fact of a graph, as indented lines.
 pub fn explain(engine: &Engine, graph: Option<&str>, text: &str) -> R<String> {
     let version = engine.version();
-    let config = engine.reasoning.clone();
+    let config = engine.reasoning();
     let graph = graph
         .filter(|g| *g != "default")
         .map(|g| NamedNode::new(g).map(Term::from))
@@ -263,7 +263,7 @@ pub fn explain(engine: &Engine, graph: Option<&str>, text: &str) -> R<String> {
     if !found {
         return Ok(absent.into());
     }
-    let names = match &engine.reasoning {
+    let names = match &engine.reasoning() {
         Some(config) => rule_clauses(config.regime()?)
             .iter()
             .map(|r| r.name)

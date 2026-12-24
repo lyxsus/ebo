@@ -871,20 +871,15 @@ dependencies = [
  "ebo-runtime",
  "ebo-skill",
  "ebo-syntax",
- "flate2",
  "minijinja",
  "minijinja-contrib",
- "oxigraph",
- "oxiri",
  "oxrdf",
- "oxrdfio",
  "pdf-extract",
  "redb",
  "scraper",
  "serde",
  "serde_json",
  "sha2",
- "sparesults",
  "tempfile",
  "tiny_http",
  "tokenizers",
@@ -937,6 +932,28 @@ dependencies = [
  "oxrdf",
  "oxttl",
  "serde_json",
+]
+
+[[package]]
+name = "ebo-db"
+version = "0.1.0"
+dependencies = [
+ "ebo-binary",
+ "ebo-modules",
+ "ebo-runtime",
+ "flate2",
+ "oxigraph",
+ "oxiri",
+ "oxrdf",
+ "oxrdfio",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sparesults",
+ "tempfile",
+ "tiny_http",
+ "ureq",
+ "url",
 ]
 
 [[package]]

@@ -441,10 +441,7 @@ impl<'a> Decoder<'a> {
                     .iter()
                     .map(|pair| {
                         let pair = list(pair)?;
-                        Ok((
-                            Self::variable(at(pair, 0)?)?,
-                            self.aggregate(at(pair, 1)?)?,
-                        ))
+                        Ok((Self::variable(at(pair, 0)?)?, self.aggregate(at(pair, 1)?)?))
                     })
                     .collect::<R<_>>()?,
             },

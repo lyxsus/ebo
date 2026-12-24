@@ -1,8 +1,5 @@
 //! Turns a parsed query into the records that `sparql.ebo` evaluates. Nothing
 //! is optimised here. GRAPH moves down into the patterns it contains.
-use crate::{R, data};
-use ebo_runtime::program::Value;
-use oxrdf::{BlankNode, Literal, NamedNode, NamedOrBlankNode, Term, Triple, Variable, vocab::xsd};
 use crate::sparql::{
     algebra::{
         AggregateExpression, AggregateFunction, Expression, Function, GraphPattern,
@@ -10,6 +7,9 @@ use crate::sparql::{
     },
     term::{GroundTerm, NamedNodePattern, TermPattern},
 };
+use crate::{R, data};
+use ebo_runtime::program::Value;
+use oxrdf::{BlankNode, Literal, NamedNode, NamedOrBlankNode, Term, Triple, Variable, vocab::xsd};
 use std::collections::BTreeSet;
 
 type Names = BTreeSet<String>;
