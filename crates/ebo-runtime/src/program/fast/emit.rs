@@ -674,15 +674,14 @@ unsafe extern "C" fn call(
 
 /// Make a record or a list of values, which move into it.
 unsafe extern "C" fn build(code: *const Code, values: *mut Value, out: *mut Value) {
-    let take =
-        |n: usize| -> Vec<Value> { (0..n).map(|i| unsafe { values.add(i).read() }).collect() };
+    let take = |n: usize| (0..n).map(|i| unsafe { values.add(i).read() });
     unsafe {
         out.write(match &*code {
             Code::Record(names, codes) => {
                 Value::Record(super::Fields::shaped(names.clone(), take(codes.len())))
             }
-            Code::List(codes) => Value::List(take(codes.len()).into()),
-            Code::Tuple(codes) => Value::Tuple(take(codes.len()).into()),
+            Code::List(codes) => Value::List(super::Items::few(take(codes.len()))),
+            Code::Tuple(codes) => Value::Tuple(super::Items::few(take(codes.len()))),
             _ => unreachable!("only a record or a list is built"),
         });
     }

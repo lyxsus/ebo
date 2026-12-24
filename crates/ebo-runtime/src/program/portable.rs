@@ -229,7 +229,7 @@ impl Found<'_> {
         let end = self.advance(range.end);
         self.out.push(Value::Record(Fields::shaped(
             self.names.clone(),
-            vec![end, Value::List(groups.into()), start, Value::String(text)],
+            [end, Value::List(groups.into()), start, Value::String(text)].into_iter(),
         )));
         Ok(())
     }

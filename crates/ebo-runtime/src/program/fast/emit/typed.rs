@@ -2125,14 +2125,13 @@ unsafe fn made(shape: &Shape, words: *const u64) -> Option<Value> {
             _ => (*(word as *const Value)).clone(),
         }
     };
-    let mut items: Vec<_> = shape.items.iter().enumerate().map(item).collect();
+    let mut items = shape.items.iter().enumerate().map(item);
     Some(match &shape.make {
         Make::Record(names) => Value::Record(super::super::Fields::shaped(names.clone(), items)),
-        Make::List => Value::List(items.into()),
-        Make::Tuple => Value::Tuple(items.into()),
-        Make::Item => items.pop()?,
+        Make::List => Value::List(super::super::Items::few(items)),
+        Make::Tuple => Value::Tuple(super::super::Items::few(items)),
+        Make::Item => items.next_back()?,
         Make::More => {
-            let mut items = items.into_iter();
             let Some(Value::List(mut list)) = items.next() else {
                 return None;
             };
@@ -2146,7 +2145,7 @@ unsafe fn made(shape: &Shape, words: *const u64) -> Option<Value> {
             if crate::memory::exceeded().is_some() {
                 return None;
             }
-            native.apply(&mut items)?
+            native.apply(&mut items.collect::<Vec<_>>())?
         }
     })
 }

@@ -2,6 +2,7 @@
 //! lexical environments and graph revisions. Only the entry has observations.
 pub mod ad;
 mod array;
+mod block;
 thread_local! {static CELLS:std::cell::Cell<usize>=const{std::cell::Cell::new(1<<20)};}
 /// Configure dense numerical storage on this evaluator thread only.
 pub fn set_tensor_cells(n: usize) -> std::result::Result<(), String> {

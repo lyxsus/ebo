@@ -9,7 +9,7 @@ use super::{
     names::same,
     stack,
     text::Text,
-    values::{Fields, Near},
+    values::{Fields, Items, Near},
 };
 use crate::{exact::Op, types::Type};
 use ebo_modules::{
@@ -2507,6 +2507,11 @@ impl Run<'_, '_> {
         Some(out)
     }
 
+    /// The elements of a list as written, which has few.
+    fn some(&mut self, codes: &[Code], frame: &Rc<Frame>) -> Option<Items> {
+        Items::made(codes.len(), |i| self.value(&codes[i], frame))
+    }
+
     fn keep(&mut self, frame: &Rc<Frame>) {
         if frame.kept.replace(true) {
             return;
@@ -2580,10 +2585,10 @@ impl Run<'_, '_> {
                 }
                 Code::Inline(call) => self.inline(call, frame),
                 Code::Record(names, codes) => {
-                    let values = self.values(codes, frame)?;
-                    Some(Value::Record(Fields::shaped(names.clone(), values)))
+                    let fields = Fields::made(names.clone(), |i| self.value(&codes[i], frame))?;
+                    Some(Value::Record(fields))
                 }
-                Code::List(items) => Some(Value::List(self.values(items, frame)?.into())),
+                Code::List(codes) => Some(Value::List(self.some(codes, frame)?)),
                 Code::Append(list, items, at) => self.append(list, items, at, frame),
                 Code::Member(..) | Code::Index(..) => self.part(code, frame),
                 Code::Arithmetic(op, parts, at) => {
@@ -3019,7 +3024,7 @@ impl Run<'_, '_> {
                     run(self)?
                 }
             }
-            Code::Tuple(items) => Value::Tuple(self.values(items, frame)?.into()),
+            Code::Tuple(codes) => Value::Tuple(self.some(codes, frame)?),
             Code::Keys(base, keys, at) => {
                 let mut value = self.value(base, frame)?;
                 if let Value::Cells(cells) = &value {
@@ -3223,7 +3228,7 @@ impl Run<'_, '_> {
             .try_for_each(|part| self.innermost(part, frame, out))
     }
 
-    fn items(&mut self, source: &Code, frame: &Rc<Frame>, at: &At) -> Option<super::values::Items> {
+    fn items(&mut self, source: &Code, frame: &Rc<Frame>, at: &At) -> Option<Items> {
         match self.value(source, frame)? {
             Value::List(items) => Some(items),
             other => match super::expr::elements(other) {

@@ -1,14 +1,17 @@
 //! Shared storage for lists, tuples, records and local names. Copying a value
 //! copies one pointer. The first change to a shared one copies its elements.
-use super::{Instance, Value};
+use super::{Instance, Value, block::Block};
 use crate::Ground;
 use std::{
-    cell::{Cell, RefCell, UnsafeCell},
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     ops::{Deref, DerefMut},
     ptr::NonNull,
     rc::Rc,
 };
+
+/// Lists that start with more elements are made as vectors, which can grow.
+const SHORT: usize = 16;
 
 /// The elements of a list or tuple.
 ///
@@ -18,57 +21,54 @@ use std::{
 /// every earlier version stays as it was.
 #[derive(Clone)]
 pub struct Items {
-    buffer: Rc<Buffer>,
+    // The head counts how many leading elements are known to hold no function
+    // or module.
+    buffer: Block<Cell<usize>>,
     len: usize,
-}
-
-struct Buffer {
-    // Invariant: elements below the vector's length are never written or
-    // moved while the buffer is shared. `append` only adds past the end, and
-    // only within the capacity.
-    items: UnsafeCell<Vec<Value>>,
-    // How many leading elements are known to hold no function or module.
-    plain: Cell<usize>,
 }
 
 impl Items {
     fn append(&mut self, more: impl ExactSizeIterator<Item = Value>) {
         // Collect first: an iterator could itself read or extend this buffer.
         let more: Vec<_> = more.collect();
-        let items = self.buffer.items.get();
-        // SAFETY: a single thread owns the buffer (Rc), and no reference to
-        // the vector itself outlives a method. The writes go to spare
-        // capacity, which no slice handed out by `deref` covers.
-        unsafe {
-            let used = (*items).len();
-            if used == self.len && (*items).capacity() - used >= more.len() {
-                let end = (*items).as_mut_ptr().add(used);
-                let n = more.len();
-                for (i, v) in more.into_iter().enumerate() {
-                    end.add(i).write(v);
-                }
-                (*items).set_len(used + n);
-                self.len += n;
-                return;
-            }
+        let used = self.buffer.used();
+        if used == self.len && self.buffer.room() - used >= more.len() {
+            self.len += more.len();
+            more.into_iter().for_each(|v| self.buffer.push(v));
+            return;
         }
-        let plain = self.buffer.plain.get().min(self.len);
+        let plain = self.buffer.head().get().min(self.len);
         let mut grown = Vec::with_capacity((self.len + more.len()).max(2 * self.len));
         grown.extend_from_slice(self);
         grown.extend(more);
         *self = grown.into();
-        self.buffer.plain.set(plain);
+        self.buffer.head().set(plain);
+    }
+
+    /// A list of few elements, which needs a single allocation.
+    pub(super) fn few(items: impl ExactSizeIterator<Item = Value>) -> Self {
+        let len = items.len();
+        let buffer = Block::of(Cell::new(0), items);
+        Self { buffer, len }
+    }
+
+    /// The same for elements that `more` gives one at a time.
+    pub(super) fn made(len: usize, more: impl FnMut(usize) -> Option<Value>) -> Option<Self> {
+        let buffer = Block::filled(Cell::new(0), len, more)?;
+        Some(Self { buffer, len })
+    }
+
+    fn with_room(room: usize) -> Self {
+        let buffer = Block::with_room(Cell::new(0), room);
+        Self { buffer, len: 0 }
     }
 
     pub(super) fn push(&mut self, v: Value) {
-        let items = self.buffer.items.get();
-        // SAFETY: as in `append`.
-        unsafe {
-            if (*items).len() == self.len && (*items).capacity() > self.len {
-                (*items).push(v);
-                self.len += 1;
-                return;
-            }
+        let used = self.buffer.used();
+        if used == self.len && self.buffer.room() > used {
+            self.buffer.push(v);
+            self.len += 1;
+            return;
         }
         self.append(std::iter::once(v));
     }
@@ -97,49 +97,42 @@ impl Default for Items {
 impl Deref for Items {
     type Target = [Value];
     fn deref(&self) -> &[Value] {
-        // SAFETY: the first `len` elements exist and stay in place for as
-        // long as `self` keeps the buffer. See the invariant above.
-        unsafe { std::slice::from_raw_parts((*self.buffer.items.get()).as_ptr(), self.len) }
+        self.buffer.first(self.len)
     }
 }
 impl DerefMut for Items {
     fn deref_mut(&mut self) -> &mut [Value] {
-        if Rc::get_mut(&mut self.buffer).is_none() {
+        if !self.buffer.alone() {
             *self = self.to_vec().into();
         }
-        let len = self.len;
-        let buffer = Rc::get_mut(&mut self.buffer).unwrap();
-        buffer.plain.set(0);
-        &mut buffer.items.get_mut()[..len]
+        let (plain, items) = self.buffer.parts().expect("a buffer of its own");
+        plain.set(0);
+        &mut items[..self.len]
     }
 }
 impl From<Vec<Value>> for Items {
     fn from(items: Vec<Value>) -> Self {
         Self {
             len: items.len(),
-            buffer: Rc::new(Buffer {
-                items: UnsafeCell::new(items),
-                plain: Cell::new(0),
-            }),
+            buffer: Block::from_vec(Cell::new(0), items),
         }
     }
 }
 impl From<Items> for Vec<Value> {
     fn from(items: Items) -> Self {
-        let len = items.len;
-        match Rc::try_unwrap(items.buffer) {
-            Ok(mut buffer) => {
-                let mut all = std::mem::take(buffer.items.get_mut());
-                all.truncate(len);
-                all
-            }
-            Err(buffer) => Items { buffer, len }.to_vec(),
-        }
+        items.buffer.into_vec(items.len)
     }
 }
 impl FromIterator<Value> for Items {
     fn from_iter<T: IntoIterator<Item = Value>>(iter: T) -> Self {
-        Vec::from_iter(iter).into()
+        let iter = iter.into_iter();
+        let (least, most) = iter.size_hint();
+        if Some(least) != most || least > SHORT {
+            return Vec::from_iter(iter).into();
+        }
+        let mut items = Self::with_room(least);
+        iter.for_each(|v| items.push(v));
+        items
     }
 }
 impl IntoIterator for Items {
@@ -185,34 +178,6 @@ pub(super) fn shared<T: AsRef<str>>(names: &[T]) -> Names {
     })
 }
 
-// A value may be nested more deeply than the stack can follow.
-impl Drop for Buffer {
-    fn drop(&mut self) {
-        let items = self.items.get_mut();
-        if !items.iter().all(simple) {
-            let items = std::mem::take(items);
-            super::stack::roomy(|| drop(items));
-        }
-    }
-}
-
-impl Drop for Body {
-    fn drop(&mut self) {
-        if !self.values.iter().all(simple) {
-            let values = std::mem::take(&mut self.values);
-            super::stack::roomy(|| drop(values));
-        }
-    }
-}
-
-/// Whether a value has no others inside.
-fn simple(v: &Value) -> bool {
-    matches!(
-        v,
-        Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Float(_) | Value::String(_)
-    )
-}
-
 /// Where a field was in the last record. It holds that record's names, so no
 /// other names can take their address.
 #[derive(Default)]
@@ -225,91 +190,110 @@ pub(crate) struct Near {
 
 /// The fields of a record in name order. Records with the same names share
 /// them, so a million rows do not repeat their column names.
-#[derive(Clone, Default)]
-pub struct Fields(Rc<Body>);
+#[derive(Clone)]
+pub struct Fields(Block<Head>);
 
-#[derive(Clone, Default)]
-struct Body {
+#[derive(Default)]
+pub(super) struct Head {
     names: Names,
-    values: Vec<Value>,
+    /// No value reaches a block instance.
     plain: Cell<bool>,
 }
 
-impl Body {
-    fn new(names: Names, values: Vec<Value>) -> Self {
-        Self {
-            names,
-            values,
-            plain: Cell::new(false),
-        }
+impl Default for Fields {
+    fn default() -> Self {
+        Self::shaped(Names::default(), std::iter::empty())
     }
 }
 
 impl Fields {
-    fn change(&mut self) -> &mut Body {
-        let body = Rc::make_mut(&mut self.0);
-        body.plain.set(false);
-        body
+    fn change(&mut self) -> &mut [Value] {
+        if !self.0.alone() {
+            *self = Self::shaped(self.names().clone(), self.values().cloned());
+        }
+        let (head, values) = self.0.parts().expect("a record of its own");
+        head.plain.set(false);
+        values
+    }
+    fn names(&self) -> &Names {
+        &self.0.head().names
+    }
+    fn all(&self) -> &[Value] {
+        self.0.first(self.0.used())
     }
     fn find(&self, name: &str) -> std::result::Result<usize, usize> {
-        self.0.names.binary_search_by(|n| n.as_str().cmp(name))
+        self.names().binary_search_by(|n| n.as_str().cmp(name))
     }
     pub fn len(&self) -> usize {
-        self.0.values.len()
+        self.0.used()
     }
     pub fn is_empty(&self) -> bool {
-        self.0.values.is_empty()
+        self.0.used() == 0
     }
     pub fn contains_key(&self, name: &str) -> bool {
         self.find(name).is_ok()
     }
     pub fn get(&self, name: &str) -> Option<&Value> {
-        self.find(name).ok().map(|i| &self.0.values[i])
+        self.find(name).ok().map(|i| &self.all()[i])
     }
     /// A record whose names are sorted and differ.
-    pub(super) fn shaped(names: Names, values: Vec<Value>) -> Self {
+    pub(super) fn shaped(names: Names, values: impl ExactSizeIterator<Item = Value>) -> Self {
         debug_assert!(names.is_sorted_by(|a, b| a < b) && names.len() == values.len());
-        Self(Rc::new(Body::new(names, values)))
+        let plain = Cell::new(false);
+        Self(Block::of(Head { names, plain }, values))
+    }
+    /// The same for values that `more` gives one at a time.
+    pub(super) fn made(names: Names, more: impl FnMut(usize) -> Option<Value>) -> Option<Self> {
+        let (count, plain) = (names.len(), Cell::new(false));
+        Block::filled(Head { names, plain }, count, more).map(Self)
     }
     /// A record of a few fields whose names differ.
     pub(crate) fn few<const N: usize>(mut fields: [(&str, Value); N]) -> Self {
         fields.sort_unstable_by_key(|f| f.0);
         let names = shared(&fields.each_ref().map(|f| f.0));
-        Self::shaped(names, fields.into_iter().map(|f| f.1).collect())
+        Self::shaped(names, fields.into_iter().map(|f| f.1))
     }
     /// A field that stands where the last record with these names had it.
     pub(crate) fn near(&self, name: &str, hint: &Near) -> Option<&Value> {
-        let names = NonNull::from(&*self.0.names);
+        let names = NonNull::from(&**self.names());
         if hint.known.get() == Some(names) {
-            return self.0.values.get(hint.at.get());
+            return self.all().get(hint.at.get());
         }
         let at = self.find(name).ok()?;
-        *hint.names.borrow_mut() = self.0.names.clone();
+        *hint.names.borrow_mut() = self.names().clone();
         hint.known.set(Some(names));
         hint.at.set(at);
-        Some(&self.0.values[at])
+        Some(&self.all()[at])
     }
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         let i = self.find(name).ok()?;
-        Some(&mut self.change().values[i])
+        Some(&mut self.change()[i])
     }
     pub fn insert(&mut self, name: String, value: Value) -> Option<Value> {
-        let at = self.find(&name);
-        let body = self.change();
-        match at {
-            Ok(i) => Some(std::mem::replace(&mut body.values[i], value)),
+        match self.find(&name) {
+            Ok(i) => Some(std::mem::replace(&mut self.change()[i], value)),
             Err(i) => {
-                Rc::make_mut(&mut body.names).insert(i, name);
-                body.values.insert(i, value);
+                let (mut names, mut values) = std::mem::take(self).apart();
+                names.insert(i, name);
+                values.insert(i, value);
+                *self = Self::shaped(Rc::new(names), values.into_iter());
                 None
             }
         }
     }
     pub fn remove(&mut self, name: &str) -> Option<Value> {
         let i = self.find(name).ok()?;
-        let body = self.change();
-        Rc::make_mut(&mut body.names).remove(i);
-        Some(body.values.remove(i))
+        let (mut names, mut values) = std::mem::take(self).apart();
+        names.remove(i);
+        let value = values.remove(i);
+        *self = Self::shaped(Rc::new(names), values.into_iter());
+        Some(value)
+    }
+    /// The names and the values.
+    fn apart(self) -> (Vec<String>, Vec<Value>) {
+        let names = Rc::unwrap_or_clone(self.names().clone());
+        let len = self.len();
+        (names, self.0.into_vec(len))
     }
     pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut Value) -> bool) {
         *self = std::mem::take(self)
@@ -318,10 +302,10 @@ impl Fields {
             .collect();
     }
     pub fn keys(&self) -> std::slice::Iter<'_, String> {
-        self.0.names.iter()
+        self.names().iter()
     }
     pub fn values(&self) -> std::slice::Iter<'_, Value> {
-        self.0.values.iter()
+        self.all().iter()
     }
     pub fn iter(
         &self,
@@ -331,9 +315,9 @@ impl Fields {
 }
 impl From<BTreeMap<String, Value>> for Fields {
     fn from(fields: BTreeMap<String, Value>) -> Self {
-        let (names, values): (Vec<_>, _) = fields.into_iter().unzip();
+        let (names, values): (Vec<_>, Vec<_>) = fields.into_iter().unzip();
         let names = shared(&names);
-        Self(Rc::new(Body::new(names, values)))
+        Self::shaped(names, values.into_iter())
     }
 }
 impl From<Fields> for BTreeMap<String, Value> {
@@ -350,9 +334,9 @@ impl FromIterator<(String, Value)> for Fields {
     fn from_iter<T: IntoIterator<Item = (String, Value)>>(iter: T) -> Self {
         let mut all: Vec<_> = iter.into_iter().collect();
         if all.is_sorted_by(|a, b| a.0 < b.0) {
-            let (names, values): (Vec<_>, _) = all.into_iter().unzip();
+            let (names, values): (Vec<_>, Vec<_>) = all.into_iter().unzip();
             let names = shared(&names);
-            return Self(Rc::new(Body::new(names, values)));
+            return Self::shaped(names, values.into_iter());
         }
         // The last value of a repeated name wins, as in an ordinary map.
         all.reverse();
@@ -365,10 +349,8 @@ impl IntoIterator for Fields {
     type Item = (String, Value);
     type IntoIter = std::iter::Zip<std::vec::IntoIter<String>, std::vec::IntoIter<Value>>;
     fn into_iter(self) -> Self::IntoIter {
-        let mut body = Rc::unwrap_or_clone(self.0);
-        Rc::unwrap_or_clone(std::mem::take(&mut body.names))
-            .into_iter()
-            .zip(std::mem::take(&mut body.values))
+        let (names, values) = self.apart();
+        names.into_iter().zip(values)
     }
 }
 impl<'a> IntoIterator for &'a Fields {
@@ -504,7 +486,7 @@ impl Value {
             Self::Partial(p) => p.frame.reach(out)?,
             Self::Remembered(memo) => memo.function.reach(out)?,
             Self::List(xs) | Self::Tuple(xs) => {
-                let plain = &xs.buffer.plain;
+                let plain = xs.buffer.head();
                 for (i, v) in xs.iter().enumerate().skip(plain.get()) {
                     let before = out.len();
                     v.reach(out)?;
@@ -513,7 +495,7 @@ impl Value {
                     }
                 }
             }
-            Self::Record(r) => all(r.values(), &r.0.plain, out)?,
+            Self::Record(r) => all(r.values(), &r.0.head().plain, out)?,
             Self::Map(m) => all(m.values().map(|(_, v)| v), &m.plain, out)?,
             Self::Gradient(v) | Self::Jacobian(v) | Self::Projection(v, _) => v.reach(out)?,
             Self::Single(one) => one.value.reach(out)?,
@@ -631,18 +613,13 @@ impl Offsets {
     /// `None` if this build does not lay values out in a way that is known.
     pub(super) fn measure() -> Option<Self> {
         use std::mem::offset_of;
-        let items: Items = vec![Value::Null, Value::Null].into();
-        let buffer = shared_at(&items.buffer)?;
-        let vector = vector_at(&[Value::Null, Value::Null])?;
-        let body = Rc::new(Body::new(Names::default(), vec![Value::Null]));
-        let inside = shared_at(&body)?;
         let offset = |n: usize| i32::try_from(n).ok();
         Some(Self {
             buffer: offset(offset_of!(Items, buffer))?,
             len: offset(offset_of!(Items, len))?,
-            elements: offset(buffer + offset_of!(Buffer, items) + vector)?,
-            names: offset(inside + offset_of!(Body, names))?,
-            fields: offset(inside + offset_of!(Body, values) + vector)?,
+            elements: offset(Block::<Cell<usize>>::VALUES)?,
+            names: offset(Block::<Head>::HEAD + offset_of!(Head, names))?,
+            fields: offset(Block::<Head>::VALUES)?,
         })
     }
 }
