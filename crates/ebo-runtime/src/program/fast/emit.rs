@@ -13,9 +13,10 @@ use super::{
 };
 use cranelift::{
     codegen::{
+        Context,
         cursor::{Cursor, FuncCursor},
-        ir::{BlockArg, StackSlot, StackSlotData, StackSlotKind, UserFuncName},
-        isa::OwnedTargetIsa,
+        ir::{BlockArg, StackSlot, StackSlotData, StackSlotKind},
+        isa::{OwnedTargetIsa, TargetIsa},
     },
     prelude::{
         AbiParam, Block, Configurable, FunctionBuilder, FunctionBuilderContext, InstBuilder, IntCC,
@@ -25,10 +26,11 @@ use cranelift::{
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Module, default_libcall_names};
 use std::{
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
     ffi::c_void,
     mem::MaybeUninit,
     rc::Rc,
+    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
 };
 
 /// Runs before code is worth compiling, which takes about a millisecond.
@@ -57,6 +59,7 @@ pub(super) struct Slot {
     /// something. Starting again each time could take twice as long at every
     /// level of a recursion.
     given_up: Cell<bool>,
+    waiting: RefCell<Option<Waiting>>,
     machine: OnceCell<Option<Machine>>,
 }
 
@@ -71,9 +74,33 @@ impl Slot {
         if self.given_up.get() {
             return None;
         }
-        self.machine
-            .get_or_init(|| Machine::new(code, self))
-            .as_ref()
+        match self.machine.get() {
+            Some(machine) => machine.as_ref(),
+            None => self.prepare(code),
+        }
+    }
+
+    /// Hand the code to the compiler, or ask whether it is done. The evaluator
+    /// runs the function until then.
+    #[cold]
+    fn prepare(&self, code: &Code) -> Option<&Machine> {
+        let mut waiting = self.waiting.borrow_mut();
+        let machine = match &*waiting {
+            None => {
+                *waiting = start(code, self);
+                if waiting.is_some() {
+                    return None;
+                }
+                None
+            }
+            Some(at) => match at.answer.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => None,
+                Ok(compiled) => waiting.take().and_then(|at| Machine::new(&compiled, at)),
+            },
+        };
+        *waiting = None;
+        self.machine.get_or_init(|| machine).as_ref()
     }
 }
 
@@ -130,34 +157,132 @@ impl Machine {
         }
     }
 
-    fn new(code: &Code, slot: &Slot) -> Option<Self> {
-        thread_local! {
-            static HOST: Option<(OwnedTargetIsa, Layout)> = host();
-        }
-        if size(code) > LARGEST {
+    fn new(compiled: &Compiled, waiting: Waiting) -> Option<Self> {
+        let isa = HOST.with(|host| Some(host.as_ref()?.isa.clone()))?;
+        let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+        let Some(entry) = load(&mut module, compiled) else {
+            // SAFETY: no pointer into this module was ever taken.
+            unsafe { module.free_memory() }
             return None;
-        }
-        HOST.with(|host| {
-            let (isa, layout) = host.as_ref()?;
-            let builder = JITBuilder::with_isa(isa.clone(), default_libcall_names());
-            let mut module = JITModule::new(builder);
-            match emit(&mut module, layout, code, slot) {
-                Some((entry, names)) => Some(Self {
-                    entry,
-                    module: Some(module),
-                    _names: names,
-                }),
-                None => {
-                    // SAFETY: no pointer into this module was ever taken.
-                    unsafe { module.free_memory() }
-                    None
-                }
-            }
+        };
+        Some(Self {
+            entry,
+            module: Some(module),
+            _names: waiting.names,
         })
     }
 }
 
-fn host() -> Option<(OwnedTargetIsa, Layout)> {
+fn load(module: &mut JITModule, compiled: &Compiled) -> Option<Entry> {
+    let signature = convention(module.isa());
+    let id = module.declare_anonymous_function(&signature).ok()?;
+    module
+        .define_function_bytes(id, compiled.alignment, &compiled.code, &[])
+        .ok()?;
+    module.finalize_definitions().ok()?;
+    let entry = module.get_finalized_function(id);
+    // SAFETY: the function was compiled with this signature and convention.
+    Some(unsafe { std::mem::transmute::<*const u8, Entry>(entry) })
+}
+
+/// The signature of `Entry`.
+fn convention(isa: &dyn TargetIsa) -> Signature {
+    let word = AbiParam::new(types::I64);
+    let mut signature = Signature::new(isa.default_call_conv());
+    signature.params = vec![word; 4];
+    signature.returns = vec![word];
+    signature
+}
+
+// ---- The compiler's own thread ----
+
+/// A function that the compiler works on.
+struct Waiting {
+    answer: Receiver<Compiled>,
+    names: Vec<Rc<Vec<String>>>,
+}
+
+struct Compiled {
+    code: Vec<u8>,
+    alignment: u64,
+}
+
+struct Job {
+    context: Context,
+    isa: OwnedTargetIsa,
+    answer: Sender<Compiled>,
+}
+
+struct Host {
+    isa: OwnedTargetIsa,
+    layout: Layout,
+    compiler: RefCell<Option<Sender<Job>>>,
+}
+
+thread_local! {
+    static HOST: Option<Host> = host();
+}
+
+/// Translate code here, because its values belong to this thread, and leave
+/// the rest to the compiler.
+fn start(code: &Code, slot: &Slot) -> Option<Waiting> {
+    if size(code) > LARGEST {
+        return None;
+    }
+    HOST.with(|host| {
+        let host = host.as_ref()?;
+        let (context, names) = emit(&*host.isa, &host.layout, code, slot)?;
+        let (sender, answer) = channel();
+        let job = Job {
+            context,
+            isa: host.isa.clone(),
+            answer: sender,
+        };
+        host.send(job)?;
+        Some(Waiting { answer, names })
+    })
+}
+
+impl Host {
+    /// The compiler ends if it fails on a function. The next one gets another.
+    fn send(&self, mut job: Job) -> Option<()> {
+        let mut compiler = self.compiler.borrow_mut();
+        if let Some(running) = &*compiler {
+            match running.send(job) {
+                Ok(()) => return Some(()),
+                Err(refused) => job = refused.0,
+            }
+        }
+        let (sender, jobs) = channel::<Job>();
+        std::thread::Builder::new()
+            .name("ebo compiler".into())
+            .spawn(move || {
+                for job in jobs {
+                    if let Some(compiled) = compile(job.context, &*job.isa) {
+                        // Nobody waits any more if the program is over.
+                        let _ = job.answer.send(compiled);
+                    }
+                }
+            })
+            .ok()?;
+        sender.send(job).ok()?;
+        *compiler = Some(sender);
+        Some(())
+    }
+}
+
+fn compile(mut context: Context, isa: &dyn TargetIsa) -> Option<Compiled> {
+    let made = context.compile(isa, &mut Default::default()).ok()?;
+    // Everything that the code calls stands in it as an address.
+    made.buffer.relocs().is_empty().then(|| Compiled {
+        code: made.code_buffer().to_vec(),
+        alignment: u64::from(made.buffer.min_alignment)
+            .max(isa.function_alignment().minimum.into())
+            .max(isa.symbol_alignment()),
+    })
+}
+
+fn host() -> Option<Host> {
     let mut flags = settings::builder();
     for (name, value) in [
         ("use_colocated_libcalls", "false"),
@@ -172,7 +297,11 @@ fn host() -> Option<(OwnedTargetIsa, Layout)> {
     }
     let isa = cranelift_native::builder().ok()?;
     let isa = isa.finish(settings::Flags::new(flags)).ok()?;
-    Some((isa, Layout::measure()?))
+    Some(Host {
+        isa,
+        layout: Layout::measure()?,
+        compiler: RefCell::default(),
+    })
 }
 
 /// Where the parts of values and frames are, in bytes.
@@ -570,22 +699,16 @@ unsafe extern "C" fn rename(run: *mut c_void, code: *const Code, v: *mut Value) 
 // ---- Emitting ----
 
 fn emit(
-    module: &mut JITModule,
+    isa: &dyn TargetIsa,
     layout: &Layout,
     code: &Code,
     slot: *const Slot,
-) -> Option<(Entry, Vec<Rc<Vec<String>>>)> {
-    let word = types::I64;
-    if module.target_config().pointer_type() != word {
+) -> Option<(Context, Vec<Rc<Vec<String>>>)> {
+    if isa.pointer_type() != types::I64 {
         return None;
     }
-    let mut signature = module.make_signature();
-    signature.params = vec![AbiParam::new(word); 4];
-    signature.returns = vec![AbiParam::new(word)];
-    let id = module.declare_anonymous_function(&signature).ok()?;
-    let mut context = module.make_context();
-    context.func.signature = signature;
-    context.func.name = UserFuncName::user(0, id.as_u32());
+    let mut context = Context::new();
+    context.func.signature = convention(isa);
     let mut scratch = FunctionBuilderContext::new();
     let mut b = FunctionBuilder::new(&mut context.func, &mut scratch);
     let start = b.create_block();
@@ -594,7 +717,7 @@ fn emit(
     let [run, frame, places, out] = b.block_params(start)[..] else {
         return None;
     };
-    let call = module.make_signature();
+    let call = Signature::new(isa.default_call_conv());
     let mut e = Emitter {
         b,
         layout,
@@ -611,7 +734,7 @@ fn emit(
     let temporary = std::mem::take(&mut e.temporary);
     let names = e.names;
     e.b.seal_all_blocks();
-    e.b.finalize(module.target_config());
+    e.b.finalize(isa.frontend_config());
     // Every path can discard a temporary value, also one that it never made.
     let mut top = FuncCursor::new(&mut context.func).at_first_insertion_point(start);
     let nothing = top.ins().iconst(types::I64, NULL);
@@ -619,14 +742,7 @@ fn emit(
         let v = top.ins().stack_addr(types::I64, slot, 0);
         top.ins().store(TRUSTED(), nothing, v, 0);
     }
-    module.define_function(id, &mut context).ok()?;
-    module.finalize_definitions().ok()?;
-    let entry = module.get_finalized_function(id);
-    // SAFETY: the function was declared with this signature and convention.
-    Some((
-        unsafe { std::mem::transmute::<*const u8, Entry>(entry) },
-        names,
-    ))
+    Some((context, names))
 }
 
 /// What a failure has to undo, innermost last.

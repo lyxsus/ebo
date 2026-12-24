@@ -1583,6 +1583,7 @@ struct Run<'r, 'p> {
     /// Finished frames, to use again.
     spare: Vec<Rc<Frame>>,
     /// The call that ends the machine code that just ran.
+    #[cfg(not(target_family = "wasm"))]
     next: Option<Step>,
 }
 
@@ -1619,6 +1620,7 @@ impl<'r, 'p> Run<'r, 'p> {
             kept: vec![],
             prune: 1024,
             spare: vec![],
+            #[cfg(not(target_family = "wasm"))]
             next: None,
         }
     }
@@ -1637,7 +1639,9 @@ impl<'r, 'p> Run<'r, 'p> {
     /// Empty the frames of this run, unless its answer needs them.
     fn close(&mut self, answer: Option<Value>) -> Option<Value> {
         let kept = Frames(std::mem::take(&mut self.kept));
-        let escapes = !kept.0.is_empty() && answer.as_ref().is_some_and(|v| !plain(v));
+        // Going through a large answer costs far more than asking the frames.
+        let alive = kept.0.iter().any(|frame| frame.strong_count() != 0);
+        let escapes = alive && answer.as_ref().is_some_and(|v| !plain(v));
         match &mut self.host {
             Some(host) if escapes => host.frames.keep(kept),
             // Without an evaluator, nothing outlives a run.
