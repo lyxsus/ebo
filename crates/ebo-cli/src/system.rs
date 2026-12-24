@@ -3,6 +3,7 @@
 mod cluster;
 pub mod graphs;
 mod journal;
+mod model;
 pub mod packages;
 mod peers;
 mod session;
@@ -13,6 +14,7 @@ mod web;
 
 use crate::app::{Result, decode, encode, link};
 use cluster::Cluster;
+pub use model::run as model;
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
     lang::{Host, Tool},

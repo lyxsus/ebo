@@ -23,9 +23,9 @@ macro_rules! listed {
         )),*]
     };
 }
-const TOOLS: [Listed; 12] = listed![
-    "actors", "cluster", "db", "http", "io", "limit", "maintain", "packages", "process", "session",
-    "state", "stream"
+const TOOLS: [Listed; 13] = listed![
+    "actors", "cluster", "db", "http", "io", "limit", "maintain", "model", "packages", "process",
+    "session", "state", "stream"
 ];
 
 pub struct Tool(Shipped);
