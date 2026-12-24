@@ -171,6 +171,14 @@ pub owlRL() = concat(rdfsClosure(), [
 pub databaseOwl() = concat(
     [r for r in owlRL() if !(r::name in ["eq-ref", "eq-rep-s", "eq-rep-p", "eq-rep-o"])],
     [
+        named("scm-cls", rule([[?c, rdf::type, owl::Class]], [?c, rdfs::subClassOf, ?c])),
+        named("scm-cls", rule([[?c, rdf::type, owl::Class]], [?c, owl::equivalentClass, ?c])),
+        named("scm-cls", rule([[?c, rdf::type, owl::Class]], [?c, rdfs::subClassOf, owl::Thing])),
+        named("scm-cls", rule([[?c, rdf::type, owl::Class]], [owl::Nothing, rdfs::subClassOf, ?c])),
+        named("scm-op", rule([[?p, rdf::type, owl::ObjectProperty]], [?p, rdfs::subPropertyOf, ?p])),
+        named("scm-op", rule([[?p, rdf::type, owl::ObjectProperty]], [?p, owl::equivalentProperty, ?p])),
+        named("scm-dp", rule([[?p, rdf::type, owl::DatatypeProperty]], [?p, rdfs::subPropertyOf, ?p])),
+        named("scm-dp", rule([[?p, rdf::type, owl::DatatypeProperty]], [?p, owl::equivalentProperty, ?p])),
         clash("eq-diff1", [[?x, owl::differentFrom, ?x]]),
         clash(
             "prp-npa1",
