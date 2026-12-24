@@ -1,3 +1,5 @@
+// The parser this reaches is linked from the runtime.
+use ebo_runtime as _;
 use ebo_skill::{Bank, Input, Package, read};
 use std::process::ExitCode;
 

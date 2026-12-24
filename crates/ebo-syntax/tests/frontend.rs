@@ -1,3 +1,4 @@
+use ebo_runtime as _;
 use ebo_syntax::{
     Entry::{self, *},
     Kind, Node,

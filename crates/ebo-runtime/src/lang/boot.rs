@@ -1,6 +1,9 @@
 //! The parser written in Ebo, started from saved syntax trees of its own
 //! sources, so that running it needs no other parser.
-use crate::program::{Value, offline_calls};
+//
+// `ebo_syntax::parse` and `ebo_syntax::is_name` are declared there and defined
+// here, because the evaluator that runs them sits above that crate.
+use crate::program::{Value, trusted_call};
 use ebo_modules::{Program, Source};
 use ebo_syntax::{
     Diagnostic, Entry, Kind, Parse, TextRange, TextSize,
@@ -9,36 +12,138 @@ use ebo_syntax::{
 
 const LEXER: &[u8] = include_bytes!("boot/lexer.tree");
 const PARSER: &[u8] = include_bytes!("boot/parser.tree");
+const SHIPPED: [&[u8]; 5] = [
+    LEXER,
+    PARSER,
+    include_bytes!("boot/format.tree"),
+    include_bytes!("boot/shacl.tree"),
+    include_bytes!("boot/rules.tree"),
+];
+
+/// A program that ships with Ebo. Parsing the larger ones takes seconds, so
+/// they use their saved trees. A source that has no tree of its own text is
+/// parsed as any other.
+pub(crate) fn shipped(name: &str, text: &str) -> Source {
+    SHIPPED
+        .iter()
+        .filter_map(|bytes| image::decode(Entry::Program, bytes).ok())
+        .find(|tree| tree.root().text() == text)
+        .map_or_else(
+            || Source::new(name, text),
+            |tree| Source::parsed(name, tree),
+        )
+}
 
 fn saved(name: &str, bytes: &[u8]) -> Result<Source, String> {
     Ok(Source::parsed(name, image::decode(Entry::Program, bytes)?))
 }
 
-fn program() -> Result<Program, String> {
-    Program::link(saved("parser.ebo", PARSER)?, |_, path| match path {
-        "src::lexer" => saved("lexer.ebo", LEXER),
-        _ => Err(format!("unsupported embedded dependency {path}")),
-    })
-    .map_err(|e| e.to_string())
+fn program() -> Program {
+    saved("parser.ebo", PARSER)
+        .and_then(|root| {
+            Program::link(root, |_, path| match path {
+                "src::lexer" => saved("lexer.ebo", LEXER),
+                _ => Err(format!("unsupported embedded dependency {path}")),
+            })
+            .map_err(|e| e.to_string())
+        })
+        .expect("the saved parser loads")
 }
 
-/// Parses one source.
-pub type Parser<'a> = dyn FnMut(&str, Entry) -> Result<Parse, String> + 'a;
+fn run(program: &Program, source: &str, entry: Entry) -> Parse {
+    let arguments = vec![
+        Value::String(source.into()),
+        Value::String(format!("{entry:?}")),
+    ];
+    trusted_call(program, "parse", arguments)
+        .map_err(|e| e.to_string())
+        .and_then(|answer| tree(&answer, entry))
+        .unwrap_or_else(|failure| unparsed(source, entry, &failure))
+}
 
-/// Start the parser once and parse any number of sources with it.
-pub fn with_parser<T>(work: impl FnOnce(&mut Parser<'_>) -> T) -> Result<T, String> {
-    let program = program()?;
-    offline_calls(&program, |call| {
-        work(&mut |source, entry| {
-            let arguments = vec![
-                Value::String(source.into()),
-                Value::String(format!("{entry:?}")),
-            ];
-            let answer = call("parse", arguments).map_err(|e| e.to_string())?;
-            tree(&answer, entry)
-        })
-    })
-    .map_err(|e| e.to_string())
+/// The tree for a source the parser gave up on: all of it, as one error.
+fn unparsed(source: &str, entry: Entry, failure: &str) -> Parse {
+    let pieces = [
+        Piece::Open(Kind::Root),
+        Piece::Open(Kind::Error),
+        Piece::Token(Kind::Invalid, source.into()),
+        Piece::Close,
+        Piece::Close,
+    ];
+    let end = TextSize::try_from(source.len()).unwrap_or_default();
+    let diagnostic = Diagnostic {
+        code: "S002",
+        range: TextRange::up_to(end),
+        message: format!("cannot parse this source: {failure}"),
+    };
+    image::build(entry, pieces, vec![diagnostic]).expect("a single error is a tree")
+}
+
+enum Job {
+    Parse(String, Entry),
+    IsName(String),
+}
+enum Answer {
+    Parse(Parse),
+    IsName(bool),
+}
+
+fn answer(program: &Program, job: Job) -> Answer {
+    match job {
+        Job::Parse(source, entry) => Answer::Parse(run(program, &source, entry)),
+        Job::IsName(text) => Answer::IsName(matches!(
+            trusted_call(program, "isName", vec![Value::String(text.into())]),
+            Ok(Value::Bool(true))
+        )),
+    }
+}
+
+/// Each calling thread has a parser of its own, on a stack deep enough for any
+/// nesting the parser accepts.
+#[cfg(not(target_family = "wasm"))]
+fn ask(job: Job) -> Answer {
+    use std::sync::mpsc::{Sender, channel};
+    type Request = (Job, Sender<Answer>);
+    thread_local! {
+        static WORKER: Sender<Request> = {
+            let (send, receive) = channel::<Request>();
+            std::thread::Builder::new()
+                .name("ebo-parser".into())
+                .stack_size(256 << 20)
+                .spawn(move || {
+                    let program = program();
+                    for (job, reply) in receive {
+                        let _ = reply.send(answer(&program, job));
+                    }
+                })
+                .expect("the parser thread starts");
+            send
+        };
+    }
+    let (reply, result) = channel();
+    WORKER.with(|w| w.send((job, reply)).expect("the parser thread runs"));
+    result.recv().expect("the parser answers")
+}
+
+#[cfg(target_family = "wasm")]
+fn ask(job: Job) -> Answer {
+    thread_local! {
+        static PROGRAM: Program = program();
+    }
+    PROGRAM.with(|program| answer(program, job))
+}
+
+#[unsafe(no_mangle)]
+fn ebo_parse_source(source: &str, entry: Entry) -> Parse {
+    match ask(Job::Parse(source.into(), entry)) {
+        Answer::Parse(parsed) => parsed,
+        Answer::IsName(_) => unreachable!("a parse answers a parse"),
+    }
+}
+
+#[unsafe(no_mangle)]
+fn ebo_is_name(text: &str) -> bool {
+    matches!(ask(Job::IsName(text.into())), Answer::IsName(true))
 }
 
 const BAD: &str = "the parser returned an unexpected value";

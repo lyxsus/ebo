@@ -1,4 +1,5 @@
 //! Boundary tests for the Turtle reader used by the Rust evaluator.
+use ebo_runtime as _;
 use oxrdf::{Term, Triple};
 use oxttl::TurtleParser;
 use std::collections::HashSet;

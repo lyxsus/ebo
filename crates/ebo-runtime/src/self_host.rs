@@ -12,7 +12,7 @@ pub const TYPES: &str = include_str!("../../../examples/logic/types.ebo");
 pub const RDFS: &str = include_str!("../../../examples/logic/rdfs.ebo");
 
 pub(crate) fn library(name: &str, src: &str) -> Result<Program, String> {
-    Program::link(Source::new(name, src), |_, path| match path {
+    Program::link(crate::lang::shipped(name, src), |_, path| match path {
         "./types.ebo" => Ok(Source::new("types.ebo", TYPES)),
         "./rdfs.ebo" => Ok(Source::new("rdfs.ebo", RDFS)),
         _ => Err(format!("unsupported embedded dependency {path}")),

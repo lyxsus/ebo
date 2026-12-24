@@ -1,4 +1,5 @@
 use ebo_modules::{Program, Source};
+use ebo_runtime as _;
 use std::collections::BTreeSet;
 
 fn link(files: &[&str]) -> ebo_modules::Result<Program> {

@@ -1,21 +1,20 @@
 //! Language tools written in Ebo. The Ebo sources beside this file do the
-//! work. The Rust parser still loads them, and every program.
+//! work, the parser that loads every program among them.
 mod boot;
+pub(crate) use boot::shipped;
 
 use crate::program::{Value, trusted_call};
 use ebo_modules::{Program, Source};
 use ebo_syntax::{Diagnostic, Entry, Parse};
-
-pub use boot::{Parser, with_parser};
 
 const LEXER: &str = include_str!("lexer.ebo");
 const PARSER: &str = include_str!("parser.ebo");
 const FORMAT: &str = include_str!("format.ebo");
 
 fn library(name: &str, text: &str) -> Result<Program, String> {
-    Program::link(Source::new(name, text), |_, path| match path {
-        "src::lexer" => Ok(Source::new("lexer.ebo", LEXER)),
-        "src::parser" => Ok(Source::new("parser.ebo", PARSER)),
+    Program::link(shipped(name, text), |_, path| match path {
+        "src::lexer" => Ok(shipped("lexer.ebo", LEXER)),
+        "src::parser" => Ok(shipped("parser.ebo", PARSER)),
         _ => Err(format!("unsupported embedded dependency {path}")),
     })
     .map_err(|e| e.to_string())

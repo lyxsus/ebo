@@ -840,6 +840,7 @@ version = "0.1.0"
 dependencies = [
  "ebo-core",
  "ebo-data",
+ "ebo-runtime",
  "ebo-syntax",
 ]
 
@@ -878,7 +879,6 @@ dependencies = [
  "oxrdfio",
  "pdf-extract",
  "redb",
- "rowan",
  "scraper",
  "semver",
  "serde",
@@ -910,6 +910,7 @@ dependencies = [
 name = "ebo-conformance"
 version = "0.1.0"
 dependencies = [
+ "ebo-runtime",
  "ebo-syntax",
  "oxrdf",
  "oxttl",
@@ -919,6 +920,7 @@ dependencies = [
 name = "ebo-core"
 version = "0.1.0"
 dependencies = [
+ "ebo-runtime",
  "ebo-syntax",
  "oxrdf",
  "serde_json",
@@ -930,6 +932,7 @@ name = "ebo-data"
 version = "0.1.0"
 dependencies = [
  "ebo-core",
+ "ebo-runtime",
  "ebo-syntax",
  "indexmap",
  "oxrdf",
@@ -962,6 +965,7 @@ dependencies = [
  "ebo-binary",
  "ebo-core",
  "ebo-data",
+ "ebo-runtime",
  "ebo-syntax",
  "oxrdf",
  "semver",
@@ -1029,6 +1033,7 @@ dependencies = [
 name = "ebo-syntax"
 version = "0.1.0"
 dependencies = [
+ "ebo-runtime",
  "rowan",
 ]
 

@@ -1063,6 +1063,12 @@ checkTree(c, n) = {
     iterate(here, count(n::kids), down)
 }.
 
+# Whether a text is one bare name that is not reserved.
+pub isName(source) = {
+    tokens = lexer::lex(source).
+    count(tokens) == 1 & tokens[0]::kind == "Name"
+    }.
+
 pub parse(source, entry) = {
     tokens = lexer::lex(source).
     number(acc, i) = if(

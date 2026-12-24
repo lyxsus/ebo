@@ -1,4 +1,5 @@
 use ebo_core::{Port, Profile, Request, prepare};
+use ebo_runtime as _;
 use ebo_syntax::{Entry, TextRange, parse};
 use oxrdf::vocab::rdf;
 

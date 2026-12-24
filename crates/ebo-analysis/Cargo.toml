@@ -9,3 +9,6 @@ license.workspace = true
 ebo-core.workspace = true
 ebo-data.workspace = true
 ebo-syntax.workspace = true
+
+[dev-dependencies]
+ebo-runtime.workspace = true

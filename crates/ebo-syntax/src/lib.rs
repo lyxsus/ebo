@@ -1,9 +1,19 @@
 //! Lossless Ebo source trees. Parsing performs no I/O or evaluation.
+//!
+//! The parser is written in Ebo and supplied by `ebo-runtime`. A program or
+//! test that parses must link that crate, with `use ebo_runtime as _;` if it
+//! uses nothing else from it.
 pub mod image;
-mod lexer;
-mod parser;
-pub use parser::parse;
 pub use rowan::{TextRange, TextSize};
+
+unsafe extern "Rust" {
+    safe fn ebo_parse_source(source: &str, entry: Entry) -> Parse;
+    safe fn ebo_is_name(text: &str) -> bool;
+}
+
+pub fn parse(source: &str, entry: Entry) -> Parse {
+    ebo_parse_source(source, entry)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Entry {
@@ -118,7 +128,7 @@ pub fn labels(node: &Node) -> impl Iterator<Item = Token> {
 
 /// A single bare, non-reserved name. Binary module keys need not be source text.
 pub fn is_name(text: &str) -> bool {
-    matches!(lexer::lex(text).as_slice(), [token, _] if token.kind == Kind::Name)
+    ebo_is_name(text)
 }
 
 /// Typed views share the immutable tree. Incomplete nodes can lack a name token.

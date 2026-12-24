@@ -1,3 +1,4 @@
+use ebo_runtime as _;
 use std::process::Command;
 fn run(args: &[&str], ok: bool) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_ebo"))

@@ -1,4 +1,5 @@
 use ebo_data::Dataset;
+use ebo_runtime as _;
 use std::fmt::Write;
 
 fn load(text: &str) -> Dataset {
