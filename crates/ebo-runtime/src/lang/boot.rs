@@ -30,19 +30,20 @@ pub(crate) fn shipped(name: &str, text: &str) -> Source {
         .find(|tree| tree.root().text() == text)
         .map_or_else(
             || Source::new(name, text),
-            |tree| Source::parsed(name, tree),
+            |tree| Source::parsed(name, text, tree),
         )
 }
 
-fn saved(name: &str, bytes: &[u8]) -> Result<Source, String> {
-    Ok(Source::parsed(name, image::decode(Entry::Program, bytes)?))
+fn saved(name: &str, text: &str, bytes: &[u8]) -> Result<Source, String> {
+    let tree = image::decode(Entry::Program, bytes)?;
+    Ok(Source::parsed(name, text, tree))
 }
 
 fn program() -> Shipped {
-    let program = saved("parser.ebo", PARSER)
+    let program = saved("parser.ebo", super::PARSER, PARSER)
         .and_then(|root| {
             Program::link(root, |_, path| match path {
-                "src::lexer" => saved("lexer.ebo", LEXER),
+                "src::lexer" => saved("lexer.ebo", super::LEXER, LEXER),
                 _ => Err(format!("unsupported embedded dependency {path}")),
             })
             .map_err(|e| e.to_string())

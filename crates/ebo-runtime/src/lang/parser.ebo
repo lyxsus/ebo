@@ -9,7 +9,7 @@
 ...std::prelude.
 ...std::collections.
 ...std::text.
-lexer = src::lexer.
+{ lex } = src::lexer.
 
 leaf(i) = (node: "", at: i, kids: []).
 
@@ -1105,12 +1105,12 @@ checkTree(c, n) = {
 
 # Whether a text is one bare name that is not reserved.
 pub isName(source) = {
-    tokens = lexer::lex(source).
+    tokens = lex(source).
     count(tokens) == 1 & tokens[0]::kind == "Name"
 }.
 
 pub parse(source, entry) = {
-    tokens = lexer::lex(source).
+    tokens = lex(source).
     body = [
         i for i in std::nn::arange(0, count(tokens), 1) if !(tokens[i]::kind in ["Space", "Comment"])
     ].

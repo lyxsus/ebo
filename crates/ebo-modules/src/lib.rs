@@ -75,9 +75,14 @@ impl Source {
     }
 
     /// A program source whose tree is already built, so that linking it
-    /// does not parse.
-    pub fn parsed(location: impl Into<String>, tree: ebo_syntax::Parse) -> Self {
-        let mut source = Self::new(location, tree.root().text().to_string());
+    /// does not parse. The tree must be of this text, whose names all resolve,
+    /// because linking does not check the names in it again either.
+    pub fn parsed(
+        location: impl Into<String>,
+        text: impl Into<String>,
+        tree: ebo_syntax::Parse,
+    ) -> Self {
+        let mut source = Self::new(location, text);
         source.tree = Some(std::sync::Arc::new(tree));
         source
     }

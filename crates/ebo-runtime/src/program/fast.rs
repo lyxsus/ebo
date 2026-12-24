@@ -211,6 +211,9 @@ struct Body {
     /// The types that a module function declares.
     declared: Option<Declared>,
     places: Cell<usize>,
+    /// Runs until the function is lowered again, with the small functions that
+    /// it calls in its code. Most functions of a short program never get there.
+    plain: Cell<u32>,
     /// Nothing until the first run, then `None` if lowering refused.
     code: OnceCell<Option<Code>>,
     #[cfg(not(target_family = "wasm"))]
@@ -343,6 +346,9 @@ struct Snippet {
     body: Option<Rc<Body>>,
 }
 
+/// Runs that are worth lowering a function twice.
+const AGAIN: u32 = 200;
+
 /// Calls that a problem names.
 const NAMED: usize = 16;
 
@@ -375,10 +381,26 @@ impl Pool {
             id: Some(id),
             parameters: parameters(program, id)?.len(),
             declared: declared(program, id),
+            plain: Cell::new(AGAIN),
             ..Body::default()
         });
         self.known.borrow_mut().insert(id, at);
         Some(at)
+    }
+
+    /// Later calls get a new body. Those that run now keep this one.
+    #[cold]
+    fn renew(&self, program: &Program, body: &Body) {
+        if let Some(id) = body.id
+            && let Some(&at) = self.known.borrow().get(&id)
+        {
+            self.bodies.borrow_mut()[at] = Rc::new(Body {
+                id: body.id,
+                parameters: body.parameters,
+                declared: declared(program, id),
+                ..Body::default()
+            });
+        }
     }
 
     fn global(&self, id: BindingId) -> usize {
@@ -434,6 +456,9 @@ struct Lowering<'p> {
     open: Vec<BindingId>,
     /// Functions whose code is being put into their caller's.
     inlined: Vec<BindingId>,
+    /// Loops and functions around this code, and one more if it runs often. Other
+    /// code only calls functions, which is faster to prepare.
+    often: usize,
     /// Syntax nodes that this added.
     growth: usize,
     /// Whether the code works on more than numbers.
@@ -550,6 +575,7 @@ fn lower(program: &Program, pool: &Pool, body: &Body) -> Option<Code> {
         return None;
     }
     let mut lowering = Lowering::new(program, pool, b.owner);
+    lowering.often = usize::from(body.plain.get() == 0);
     let names = match b.kind {
         KindOfBinding::Function => parameters(program, id)?,
         KindOfBinding::Value => vec![],
@@ -577,6 +603,7 @@ impl<'p> Lowering<'p> {
             values: HashMap::new(),
             open: vec![],
             inlined: vec![],
+            often: 1,
             growth: 0,
             shaped: false,
             height: 0,
@@ -590,6 +617,14 @@ impl<'p> Lowering<'p> {
 
     fn function(&mut self, names: Vec<String>, source: &Node) -> Option<(Code, usize)> {
         self.function_with(names, |l| l.code(source))
+    }
+
+    /// A function in a function, which is often there for a loop.
+    fn inner_function(&mut self, names: Vec<String>, source: &Node) -> Option<(Code, usize)> {
+        self.often += 1;
+        let found = self.function(names, source);
+        self.often -= 1;
+        found
     }
 
     fn function_with(
@@ -796,7 +831,7 @@ impl<'p> Lowering<'p> {
             Kind::Choice => self.choice(node.children())?,
             Kind::Lambda => {
                 let name = node.first_token()?.text().to_owned();
-                let (code, places) = self.function(vec![name], &node.first_child()?)?;
+                let (code, places) = self.inner_function(vec![name], &node.first_child()?)?;
                 Code::Closure(
                     0,
                     self.pool.add(Body {
@@ -947,6 +982,13 @@ impl<'p> Lowering<'p> {
     }
 
     fn collect(&mut self, node: &Node) -> Option<Code> {
+        self.often += 1;
+        let code = self.each(node);
+        self.often -= 1;
+        code
+    }
+
+    fn each(&mut self, node: &Node) -> Option<Code> {
         let mut parts = node.children();
         let element = parts.next()?;
         // A function made in the loop keeps the variables of its own step.
@@ -1186,7 +1228,7 @@ impl<'p> Lowering<'p> {
         });
         self.local.insert(id, at);
         let source = self.program.binding(id).body()?;
-        let Some((code, places)) = self.inside(id, |l| l.function(names, &source)) else {
+        let Some((code, places)) = self.inside(id, |l| l.inner_function(names, &source)) else {
             self.local.remove(&id);
             return None;
         };
@@ -1286,6 +1328,9 @@ impl<'p> Lowering<'p> {
         const NODES: usize = 60;
         const DEPTH: usize = 8;
         const GROWTH: usize = 4000;
+        if self.often == 0 {
+            return None;
+        }
         let id = self.pool.body(routine).id?;
         let b = self.program.binding(id);
         let source = b.body()?;
@@ -1398,6 +1443,13 @@ impl<'p> Lowering<'p> {
                 let start = self.code(&args[0])?;
                 let steps = self.code(&args[1])?;
                 let callee = self.callee(&args[2], 2)?;
+                // One run of a loop keeps the body that it starts with.
+                if let Callee::Routine(i) = callee {
+                    let body = self.pool.body(i);
+                    if body.plain.replace(0) != 0 && body.code.get().is_some() {
+                        self.pool.renew(self.program, &body);
+                    }
+                }
                 return Some(Code::Iterate(
                     callee,
                     Box::new([start, steps]),
@@ -1893,6 +1945,12 @@ impl Run<'_, '_> {
     /// Run the code of a function, as machine code once it ran often.
     fn act(&mut self, body: &Rc<Body>, frame: &Rc<Frame>) -> Option<Option<Step>> {
         let code = body.code(self.program, self.pool)?;
+        if let Some(left) = body.plain.get().checked_sub(1) {
+            body.plain.set(left);
+            if left == 0 {
+                self.pool.renew(self.program, body);
+            }
+        }
         #[cfg(not(target_family = "wasm"))]
         if !self.traced
             && !self.watched
