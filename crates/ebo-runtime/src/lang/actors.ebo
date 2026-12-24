@@ -5,45 +5,23 @@
 ...std::text.
 ...std::json.
 
-# What the host does next. It then calls `next` with the state and the answer,
-# or `otherwise` with the state and the message of a failure. Both are functions
-# of this module: one made inside a function ends with the call that made it.
-fail(message) = (does: "fail", value: message).
+{ fail, ask, finish, finished, follow, usage, natural, has, toMap, fromMap } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
 
-failed(s, message) = fail(message).
+pub start(arguments) = if(count(arguments) != 4, usage(), sized(arguments, arguments[2])).
 
-try(does, value, s, next, otherwise) = (
-    does: does,
-    value: value,
-    state: s,
-    next: next,
-    otherwise: otherwise
-).
-
-ask(does, value, s, next) = try(does, value, s, next, failed).
-
-finish(value) = (does: "return", value: value).
-
-finished(s, answer) = finish(answer).
-pub resume(step, ok, answer) = {
-    next = if(ok, step::next, step::otherwise).
-    next(step::state, answer)
-}.
-
-has(record, name) = get(record, name)::tag == "Some".
-
-member(pair) = join([toJson(pair::key), ":", toJson(pair::value)], "").
-
-# A record from pairs of a name and a value.
-fromPairs(pairs) = parseJson(join(["{", join([member(p) for p in pairs], ","), "}"], "")).
-
-pub start(file, handler, workers, input) = {
+sized(arguments, workers) = {
     known = matchesRegex(workers, "^[+]?[0-9]{1,9}$").
-    n = if(known, parseInt(replace(workers, "+", "")), 0).
+    n = if(known, natural(workers), 0).
     if {
         !known => fail("invalid workers");
         n < 1 | n > 16 => fail("expected 1..16 workers");
-        else => ask("read", input, (file: file, handler: handler, workers: n), parse)
+        else => ask(
+            "read",
+            arguments[3],
+            (file: arguments[0], handler: arguments[1], workers: n),
+            parse
+        )
     }
 }.
 
@@ -101,17 +79,13 @@ dispatch(s, batch) = if {
 
 report(states, texts) = {
     results = map(parseJson, texts).
-    keep(map, pair) = put(map, pair::key, pair::value).
-    before = entries(states).
-    addBefore(map, i) = keep(map, before[i]).
     addAfter(map, i) = put(map, results[i]::key, results[i]::state).
-    known = iterate(emptyMap(), count(before), addBefore).
-    after = iterate(known, count(results), addAfter).
+    after = iterate(toMap(states), count(results), addAfter).
     replies = [o for r in results for o in r::replies].
     order = sortOrder([o::at for o in replies]).
     line = toJson(
         (
-            states: fromPairs(entries(after)),
+            states: fromMap(after),
             replies: [replies[i]::value for i in order]
         )
     ).
@@ -127,6 +101,7 @@ turn(s) = if(
     ask(
         "call",
         (
+            slot: "",
             function: s::handler,
             arguments: [s::state, s::items[count(s::replies)]::body]
         ),

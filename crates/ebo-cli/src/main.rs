@@ -20,7 +20,6 @@ mod host;
 mod infer;
 mod learning;
 mod macho;
-mod maintain;
 mod model;
 mod modules;
 mod native;
@@ -28,7 +27,6 @@ mod neural;
 mod output;
 mod packages;
 mod plan;
-mod process;
 mod profile;
 mod project;
 mod proof;
@@ -161,7 +159,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app", "stream") => flow::run(args),
         ("app", "actors") => system::actors(&args),
         ("app", "io") => provider::run(args),
-        ("app process", _) => process::run(subcommand(args)),
+        ("app process", _) => system::process(&subcommand(args)),
         ("app session", _) => session::run(op, args),
         ("app ui", _) => ui::run(op, args),
         ("app cluster", _) => cluster::run(subcommand(args)),
@@ -195,7 +193,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("inspect", "vm") => profile::vm(args),
         ("inspect", "profile") => profile::run(args),
         ("inspect", "limit") => flow::limit(args),
-        ("inspect", "maintain") => maintain::run(args),
+        ("inspect", "maintain") => system::maintain(&args),
         ("device", "compute") => accelerate::compute(args),
         ("device", "accelerate") => accelerate::run(args),
         ("device", "compare") => accelerate::compare(args),

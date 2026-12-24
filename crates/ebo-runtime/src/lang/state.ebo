@@ -5,47 +5,9 @@
 ...std::text.
 ...std::json.
 
-# What the host does next. It then calls `next` with the state and the answer,
-# or `otherwise` with the state and the message of a failure. Both are functions
-# of this module: one made inside a function ends with the call that made it.
-fail(message) = (does: "fail", value: message).
-
-failed(s, message) = fail(message).
-
-try(does, value, s, next, otherwise) = (
-    does: does,
-    value: value,
-    state: s,
-    next: next,
-    otherwise: otherwise
-).
-
-ask(does, value, s, next) = try(does, value, s, next, failed).
-
-finish(value) = (does: "return", value: value).
-
-finished(s, answer) = finish(answer).
-pub resume(step, ok, answer) = {
-    next = if(ok, step::next, step::otherwise).
-    next(step::state, answer)
-}.
-
-has(record, name) = get(record, name)::tag == "Some".
-
-isObject(value) = jsonKind(value) == "object".
-
-member(pair) = join([toJson(pair::key), ":", toJson(pair::value)], "").
-
-# A record from the entries of a map with texts as keys.
-fromMap(map) = parseJson(
-    join(["{", join([member(p) for p in entries(map)], ","), "}"], "")
-).
-
-toMap(record) = {
-    pairs = entries(record).
-    keep(map, i) = put(map, pairs[i]::key, pairs[i]::value).
-    iterate(emptyMap(), count(pairs), keep)
-}.
+{ fail, try, ask, finish, finished, usage, follow } = src::steps.
+{ has, isObject, isText, fromMap, toMap, isNatural, natural, badNumber } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
 
 within(folder, name) = join([replaceRegex(folder, "([^/])$", "$1/"), name], "").
 
@@ -141,7 +103,13 @@ commit(s, request, current) = {
     if(
         s::app::multi,
         draw((...new, drawn: emptyMap())),
-        try("call", (function: "view", arguments: [current]), new, write, refuse)
+        try(
+            "call",
+            (slot: "", function: "view", arguments: [current]),
+            new,
+            write,
+            refuse
+        )
     )
 }.
 
@@ -153,7 +121,7 @@ draw(s) = {
         write(s, fromMap(s::drawn)),
         try(
             "call",
-            (function: "view", arguments: [stores[i]::value]),
+            (slot: "", function: "view", arguments: [stores[i]::value]),
             (...s, store: stores[i]::key),
             drawn,
             refuse
@@ -233,7 +201,7 @@ execute(s, request) = {
 
 update(s, current, event, next) = try(
     "call",
-    (function: "update", arguments: [current, event]),
+    (slot: "", function: "update", arguments: [current, event]),
     s,
     next,
     refuse
@@ -267,7 +235,7 @@ operate(s) = if(
         if {
             store == "" => refuse(s, "empty store key");
             known::tag == "Some" => begun(s, known::value);
-            else => try("call", (function: "initial", arguments: []), s, begun, refuse)
+            else => try("call", (slot: "", function: "initial", arguments: []), s, begun, refuse)
         }
     }
 ).
@@ -297,7 +265,7 @@ pub start(arguments, serve, multi) = {
     rest = [arguments[i] for i in std::nn::arange(2, max(count(arguments), 2), 1)].
     users = serve & count(rest) == 3 & take(rest, 2) == [rest[0], "--users"].
     if {
-        count(arguments) < 2 => ask("usage", null(), null(), finished);
+        count(arguments) < 2 => usage();
         !users & (count(rest) > 1 | serve & count(rest) == 0) => fail("invalid argument count");
         else => {
             app = (
@@ -333,7 +301,7 @@ checkUsers(app, users) = {
 
 isUser(entry) = matchesRegex(entry::key, "^[!-~]{32,}$") & trim(entry::value) != "".
 
-open(app) = ask("link", app::file, app, linked).
+open(app) = ask("link", (file: app::file, slot: ""), app, linked).
 
 linked(app, digests) = {
     log = (program: digests, current: null(), views: [], seen: emptyMap()).
@@ -353,7 +321,7 @@ listed(s, names) = {
     if {
         count(files) > 0 => load(s, files);
         s::app::multi => commit(s, null(), emptyMap());
-        else => ask("call", (function: "initial", arguments: []), s, created)
+        else => ask("call", (slot: "", function: "initial", arguments: []), s, created)
     }
 }.
 
@@ -510,15 +478,14 @@ posted(s, request) = {
 
 # Print the revisions of a folder, and with `--follow` the later ones too.
 pub subscribe(arguments) = if {
-    count(arguments) < 2 => ask("usage", null(), null(), finished);
+    count(arguments) < 2 => usage();
     count(arguments) > 3 | count(arguments) == 3 & arguments[count(arguments) - 1] != "--follow" =>
         fail("invalid subscription");
-    !matchesRegex(arguments[1], "^[+]?[0-9]{1,18}$") =>
-        fail("invalid digit found in string");
+    !isNatural(arguments[1]) => badNumber(arguments[1]);
     else => look(
         (
             folder: arguments[0],
-            at: parseInt(replace(arguments[1], "+", "")),
+            at: natural(arguments[1]),
             forever: count(arguments) == 3
         ),
         null()

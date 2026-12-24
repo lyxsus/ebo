@@ -6,9 +6,11 @@ use ebo_runtime::{
     lang::{Host, Tool},
     program::{Value, offline_call},
 };
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
 use std::{
+    collections::HashMap,
     fs::{self, File},
-    io::{Read, Write},
+    io::{BufRead, Read, Write},
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
@@ -21,8 +23,9 @@ fn err(e: impl std::fmt::Display) -> String {
 
 #[derive(Default)]
 struct System {
-    /// The program that `call` runs functions of.
-    program: Option<Program>,
+    /// The programs that `call` runs functions of.
+    programs: HashMap<String, Program>,
+    log: Option<Database>,
     locks: Vec<File>,
     server: Option<Server>,
     /// The request that waits for its response.
@@ -83,16 +86,77 @@ fn publish(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+const LOG: TableDefinition<u64, &str> = TableDefinition::new("ebo.process.1");
+
+/// Add rows to the log, all or none.
+fn append(log: &Database, rows: &[Value]) -> Result<()> {
+    let change = log.begin_write().map_err(err)?;
+    {
+        let mut table = change.open_table(LOG).map_err(err)?;
+        for row in rows {
+            let key = size(field(row, "key")?)? as u64;
+            table.insert(key, word(field(row, "text")?)?).map_err(err)?;
+        }
+    }
+    change.commit().map_err(err)
+}
+
+fn rows(log: &Database) -> Result<Value> {
+    let read = log.begin_read().map_err(err)?;
+    let table = match read.open_table(LOG) {
+        Err(TableError::TableDoesNotExist(_)) => return Ok(list([].into_iter())),
+        table => table.map_err(err)?,
+    };
+    let mut rows = vec![];
+    for row in table.iter().map_err(err)? {
+        let (key, line) = row.map_err(err)?;
+        let key = i64::try_from(key.value()).map_err(err)?;
+        rows.push(record([
+            ("key", Value::Integer(key)),
+            ("text", text(line.value())),
+        ]));
+    }
+    Ok(list(rows.into_iter()))
+}
+
+/// Create a log with these rows, or fail if the file exists.
+fn copy_log(path: &Path, rows: &[Value]) -> Result<()> {
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let folder = folder.unwrap_or(Path::new("."));
+    let file = tempfile::NamedTempFile::new_in(folder).map_err(err)?;
+    append(&Database::create(file.path()).map_err(err)?, rows)?;
+    file.persist_noclobber(path).map_err(err)?;
+    Ok(())
+}
+
+/// The next line of the input with its end, or null after the last one. A line
+/// with more bytes than the limit is not whole.
+fn line(limit: Option<usize>) -> Result<Value> {
+    let mut input = std::io::stdin().lock();
+    let mut line = String::new();
+    let most = limit.map_or(u64::MAX, |n| n as u64 + 1);
+    let read = input
+        .by_ref()
+        .take(most)
+        .read_line(&mut line)
+        .map_err(err)?;
+    if read == 0 {
+        return Ok(Value::Null);
+    }
+    let whole = Value::Bool(limit.is_none_or(|n| read <= n));
+    Ok(record([("text", text(line)), ("whole", whole)]))
+}
+
 /// Do each job in a copy of the tool on one of several threads. The answers
 /// have the order of the jobs.
 fn spread(file: &str, workers: usize, jobs: Vec<String>) -> Result<Value> {
     let next = AtomicUsize::new(0);
     let work = || -> Result<Vec<(usize, String)>> {
         let mut system = System {
-            program: Some(link(file)?),
+            programs: HashMap::from([(String::new(), link(file)?)]),
             ..System::default()
         };
-        let tool = Tool::actors();
+        let tool = Tool::named("actors");
         let mut done = vec![];
         loop {
             let at = next.fetch_add(1, Ordering::Relaxed);
@@ -168,13 +232,15 @@ impl Host for System {
             "warn" => eprintln!("{}", word(&value)?),
             "sleep" => std::thread::sleep(Duration::from_millis(size(&value)? as u64)),
             "link" => {
-                let program = link(word(&value)?)?;
+                let program = link(word(field(&value, "file")?)?)?;
                 let digests = list(program.modules().iter().map(|m| text(m.digest.clone())));
-                self.program = Some(program);
+                self.programs
+                    .insert(word(field(&value, "slot")?)?.into(), program);
                 return Ok(digests);
             }
             "call" => {
-                let program = self.program.as_ref().ok_or("no program is linked")?;
+                let slot = word(field(&value, "slot")?)?;
+                let program = self.programs.get(slot).ok_or("no program is linked")?;
                 let arguments = items(field(&value, "arguments")?)?
                     .iter()
                     .map(|v| decode(encode(v.clone())?))
@@ -184,6 +250,36 @@ impl Host for System {
                 // Only what JSON can hold leaves the program.
                 encode(answer.clone())?;
                 return Ok(answer);
+            }
+            "line" => {
+                let limit = (!matches!(value, Value::Null)).then(|| size(&value));
+                return line(limit.transpose()?);
+            }
+            "size" => return Ok(Value::Integer(word(&value)?.len() as i64)),
+            "checkIri" => {
+                oxrdf::NamedNode::new(word(&value)?).map_err(err)?;
+            }
+            // The log that was open before is closed first.
+            "openLog" => {
+                self.log = None;
+                let path = word(field(&value, "path")?)?;
+                let log = match field(&value, "create")? {
+                    Value::Bool(true) => Database::create(path),
+                    _ => Database::open(path),
+                };
+                self.log = Some(log.map_err(err)?);
+            }
+            "readLog" => return rows(self.log.as_ref().ok_or("no log is open")?),
+            "appendLog" => append(self.log.as_ref().ok_or("no log is open")?, &[value])?,
+            "newLog" => copy_log(
+                Path::new(word(field(&value, "path")?)?),
+                items(field(&value, "rows")?)?,
+            )?,
+            "acquire" => {
+                let request = encode(field(&value, "request")?.clone())?;
+                let target = word(field(&value, "target")?)?;
+                let found = crate::provider::acquire(&request, target).map_err(err)?;
+                return decode(found);
             }
             "spread" => {
                 let jobs = items(field(&value, "jobs")?)?;
@@ -251,22 +347,30 @@ fn texts(args: &[String]) -> Value {
     list(args.iter().map(|a| text(a.as_str())))
 }
 
-pub fn state(args: &[String], serve: bool, multi: bool) -> Result<bool> {
-    let arguments = vec![texts(args), Value::Bool(serve), Value::Bool(multi)];
-    Tool::state().run("start", arguments, &mut System::default())?;
+/// Run a command that gets all its arguments as one list.
+fn command(name: &str, start: &'static str, args: &[String], more: &[bool]) -> Result<bool> {
+    let mut arguments = vec![texts(args)];
+    arguments.extend(more.iter().map(|b| Value::Bool(*b)));
+    Tool::named(name).run(start, arguments, &mut System::default())?;
     Ok(true)
+}
+
+pub fn state(args: &[String], serve: bool, multi: bool) -> Result<bool> {
+    command("state", "start", args, &[serve, multi])
 }
 
 pub fn subscribe(args: &[String]) -> Result<bool> {
-    Tool::state().run("subscribe", vec![texts(args)], &mut System::default())?;
-    Ok(true)
+    command("state", "subscribe", args, &[])
+}
+
+pub fn process(args: &[String]) -> Result<bool> {
+    command("process", "start", args, &[])
+}
+
+pub fn maintain(args: &[String]) -> Result<bool> {
+    command("maintain", "start", args, &[])
 }
 
 pub fn actors(args: &[String]) -> Result<bool> {
-    if args.len() != 4 {
-        return Err(crate::USAGE.into());
-    }
-    let arguments = args.iter().map(|a| text(a.as_str())).collect();
-    Tool::actors().run("start", arguments, &mut System::default())?;
-    Ok(true)
+    command("actors", "start", args, &[])
 }

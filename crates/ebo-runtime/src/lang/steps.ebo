@@ -1,0 +1,63 @@
+# What the commands written in Ebo share: the steps that ask the host for one
+# primitive each, and records with names that are known only while they run.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+
+# What the host does next. It then calls `next` with the state and the answer,
+# or `otherwise` with the state and the message of a failure. Both are functions
+# of a module: one made inside a function ends with the call that made it.
+pub fail(message) = (does: "fail", value: message).
+
+failed(s, message) = fail(message).
+pub try(does, value, s, next, otherwise) = (
+    does: does,
+    value: value,
+    state: s,
+    next: next,
+    otherwise: otherwise
+).
+pub ask(does, value, s, next) = try(does, value, s, next, failed).
+pub finish(value) = (does: "return", value: value).
+pub finished(s, answer) = finish(answer).
+pub usage() = ask("usage", null(), null(), finished).
+pub follow(step, ok, answer) = {
+    next = if(ok, step::next, step::otherwise).
+    next(step::state, answer)
+}.
+
+pub has(record, name) = get(record, name)::tag == "Some".
+pub isObject(value) = jsonKind(value) == "object".
+
+# A field, or null for what is no record or has no such field.
+pub part(value, name) = if(isObject(value) & has(value, name), get(value, name)::value, null()).
+pub isText(value) = jsonKind(value) == "string".
+
+# Whether two values have the same JSON text. 2 and 2.0 differ.
+pub same(a, b) = toJson(a) == toJson(b).
+
+member(pair) = join([toJson(pair::key), ":", toJson(pair::value)], "").
+
+# A record from the entries of a map with texts as keys.
+pub fromMap(map) = parseJson(
+    join(["{", join([member(p) for p in entries(map)], ","), "}"], "")
+).
+pub toMap(record) = {
+    pairs = entries(record).
+    keep(map, i) = put(map, pairs[i]::key, pairs[i]::value).
+    iterate(emptyMap(), count(pairs), keep)
+}.
+
+# A whole number of an argument that the host's 64 bits hold.
+LARGEST = parseJson("18446744073709551615").
+pub isNatural(text) = if(matchesRegex(text, "^[+]?[0-9]{1,40}$"), natural(text) <= LARGEST, false).
+# `parseInt` stops at 63 bits.
+pub natural(text) = parseJson(replaceRegex(text, "^[+]?0*([0-9])", "$1")).
+pub badNumber(text) = fail(
+    if {
+        text == "" => "cannot parse integer from empty string";
+        matchesRegex(text, "^[+]?[0-9]+$") => "number too large to fit in target type";
+        else => "invalid digit found in string"
+    }
+).

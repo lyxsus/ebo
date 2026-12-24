@@ -1,0 +1,363 @@
+# `ebo app process`: a log of pure transitions. Opening one runs them all
+# again, so an answer always follows from the program and the events.
+...std::prelude.
+...std::collections.
+...std::json.
+...std::encoding.
+{ fail, try, ask, finish, finished, usage, follow } = src::steps.
+{ has, isObject, isText, part, same, isNatural, natural, badNumber } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+pub start(arguments) = if(
+    count(arguments) < 3,
+    usage(),
+    ask("link", (file: arguments[1], slot: ""), arguments, linked)
+).
+
+linked(arguments, program) = {
+    op = arguments[0].
+    path = arguments[2].
+    rest = [arguments[i] for i in std::nn::arange(3, count(arguments), 1)].
+    n = count(rest).
+    run(mode, more) = (mode: mode, program: program, more: more).
+    # An operation at a revision that the caller names.
+    at(event) = if(
+        isNatural(rest[0]),
+        operate(run("once", null()), path, event, natural(rest[0])),
+        badNumber(rest[0])
+    ).
+    if {
+        op == "branch" & n != 2 => usage();
+        op == "branch" & !isNatural(rest[0]) => badNumber(rest[0]);
+        op == "branch" => operate(
+            run("branch", (revision: natural(rest[0]), target: rest[1])),
+            path,
+            (kind: "inspect"),
+            null()
+        );
+        op == "resident" & n == 0 =>
+            operate(run("resident", null()), path, (kind: "inspect"), null());
+        op == "schedule" & !isNatural(path) => badNumber(path);
+        op == "schedule" & (n == 0 | natural(path) == 0 | natural(path) * n > 4096) =>
+            fail("expected 1..4096 process slots");
+        op == "schedule" => turn(
+            run(
+                "schedule",
+                (paths: rest, rounds: natural(path), round: 0, at: 0, active: false)
+            )
+        );
+        op == "fulfill" & n == 5 => if(
+            rest[1] == "--grant",
+            at((kind: "fulfill", provider: rest[2], key: rest[3], target: rest[4])),
+            usage()
+        );
+        op == "start" & n == 1 =>
+            ask("parse", rest[0], (run: run("once", null()), path: path), started);
+        op == "inspect" & n == 0 =>
+            operate(run("once", null()), path, (kind: "inspect"), null());
+        op == "reply" & n == 3 => ask(
+            "parse",
+            rest[2],
+            (run: run("once", null()), path: path, base: rest[0], key: rest[1]),
+            answered
+        );
+        op == "cancel" & n == 1 => at((kind: "cancel"));
+        else => usage()
+    }
+}.
+
+started(s, input) = operate(s::run, s::path, (kind: "start", input: input), null()).
+
+answered(s, input) = if(
+    isNatural(s::base),
+    operate(
+        s::run,
+        s::path,
+        (kind: "reply", key: s::key, input: input),
+        natural(s::base)
+    ),
+    badNumber(s::base)
+).
+
+# ---- The log ----
+
+# The state `s` of an operation: `old` is the last record of the log so far, or
+# null, and `next` the number of the record after it. `rows` are those of the
+# log. A transition adds the `record` to check or the `event` to write, and
+# `after`, which takes its action. `resident` is where a process that is kept in
+# memory goes on after a failure, or null.
+operate(run, path, event, base) = try(
+    "openLog",
+    (path: path, create: event::kind == "start"),
+    (run: run, event: event, base: base, resident: null()),
+    opened,
+    refuse
+).
+
+opened(s, nothing) = try("readLog", null(), s, listed, refuse).
+
+listed(s, rows) = replay(
+    (
+        run: s::run,
+        event: s::event,
+        base: s::base,
+        resident: s::resident,
+        old: null(),
+        next: 0,
+        rows: rows
+    )
+).
+
+replay(s) = if(
+    s::next == count(s::rows),
+    decide(s),
+    try("parse", s::rows[s::next]::text, s, replayed, refuse)
+).
+
+replayed(s, record) = if {
+    s::rows[s::next]::key != s::next => refuse(s, "journal replay mismatch");
+    !same(part(record, "revision"), s::next) => refuse(s, "journal replay mismatch");
+    !same(part(record, "program"), s::run::program) => refuse(s, "journal replay mismatch");
+    else => transition((...s, record: record, after: agree), part(record, "event"))
+}.
+
+agree(s, action) = if(
+    same(action, part(s::record, "action")),
+    replay(passed(s, s::record)),
+    refuse(s, "journal replay mismatch")
+).
+
+passed(s, record) = (
+    run: s::run,
+    event: s::event,
+    base: s::base,
+    resident: s::resident,
+    old: record,
+    next: s::next + 1,
+    rows: s::rows
+).
+
+# What the event of this operation does to the current process.
+decide(s) = {
+    kind = s::event::kind.
+    action = part(s::old, "action").
+    if {
+        (kind == "start") != (s::next == 0) => refuse(s, "invalid process start");
+        if(isNull(s::base), false, s::base != s::next - 1) =>
+            refuse(s, "stale process revision");
+        kind == "inspect" => done(s, s::old);
+        kind == "step" & !same(part(action, "tag"), "Yield") => done(s, s::old);
+        kind == "fulfill" => if(
+            granted(action, s::event),
+            try("acquire", (request: action, target: s::event::target), s, acquired, refuse),
+            refuse(s, "read grant does not match pending request")
+        );
+        else => transition((...s, new: s::event, after: record), s::event)
+    }
+}.
+
+PROVIDERS = ["Read", "Dataset", "Get", "Html", "Page", "Bytes", "List"].
+
+granted(request, event) = same(part(request, "tag"), "Ask") & same(part(request, "type"), "Observation") & same(part(request, "key"), event::key) & same(part(request, "kind"), event::provider) & count([p for p in PROVIDERS if p == event::provider]) == 1.
+
+acquired(s, input) = {
+    event = (
+        kind: "observation",
+        input: input,
+        digest: digestOf(input),
+        key: s::event::key,
+        provider: s::event::provider
+    ).
+    transition((...s, new: event, after: record), event)
+}.
+
+digestOf(value) = sha256(toUtf8(toJson(value))).
+
+record(s, action) = {
+    new = (revision: s::next, program: s::run::program, event: s::new, action: action).
+    text = toJson(new).
+    try("size", text, (...passed(s, new), text: text), sized, refuse)
+}.
+
+sized(s, bytes) = if(
+    bytes > 8388608,
+    refuse(s, "checkpoint exceeds 8 MiB"),
+    try("appendLog", (key: s::old::revision, text: s::text), s, stored, refuse)
+).
+
+stored(s, nothing) = done(s, s::old).
+
+# ---- Transitions ----
+
+transition(s, event) = {
+    old = part(s::old, "action").
+    tag = part(old, "tag").
+    kind = part(event, "kind").
+    state = part(old, "state").
+    input = part(event, "input").
+    asked = same(part(old, "key"), part(event, "key")).
+    is(t, k) = same(tag, t) & same(kind, k).
+    call(function, arguments) = try(
+        "call",
+        (slot: "", function: function, arguments: arguments),
+        (s: s, event: event),
+        acted,
+        refuseCall
+    ).
+    if {
+        isNull(s::old) & same(kind, "start") => call("start", [input]);
+        is("Yield", "step") => call("advance", [state]);
+        is("Ask", "observation") & same(part(old, "type"), "Observation") & asked & same(part(old, "kind"), part(event, "provider")) => if(
+            same(part(event, "digest"), digestOf(input)),
+            call("resume", [state, input]),
+            refuse(s, "observation digest mismatch")
+        );
+        is("Ask", "reply") & asked => if(
+            fits(part(old, "type"), input),
+            call("resume", [state, input]),
+            refuse(s, "wrong observation type")
+        );
+        is("Yield", "cancel") | is("Ask", "cancel") =>
+            acted((s: s, event: event), (tag: "Cancelled"));
+        else => refuse(s, "invalid transition")
+    }
+}.
+
+refuseCall(t, message) = refuse(t::s, message).
+
+LARGEST = 9223372036854775807.
+
+fits(type, value) = if {
+    same(type, "Bool") => jsonKind(value) == "boolean";
+    same(type, "String") => isText(value);
+    same(type, "Int") & jsonKind(value) == "integer" & matchesInteger(value) =>
+        value <= LARGEST & value >= 0 - LARGEST - 1;
+    else => false
+}.
+
+matchesInteger(value) = std::text::matchesRegex(toJson(value), "^-?[0-9]+$").
+
+acted(t, action) = {
+    s = t::s.
+    tag = part(action, "tag").
+    type = part(action, "type").
+    is(name) = same(tag, name).
+    holds(name) = if(isObject(action), has(action, name), false).
+    types = ["Bool", "Int", "String", "Observation"].
+    valid = if {
+        is("Yield") => holds("state");
+        is("Ask") =>
+            isText(part(action, "key")) & holds("state") & count([x for x in types if same(type, x)]) == 1;
+        is("Done") | is("Failed") => holds("value");
+        is("Cancelled") => same(part(t::event, "kind"), "cancel");
+        else => false
+    }.
+    after = s::after.
+    if(valid, after(s, action), refuse(s, "invalid process action"))
+}.
+
+# ---- Answers ----
+
+done(s, record) = {
+    mode = s::run::mode.
+    if {
+        mode == "once" => ask("print", toJson(record), null(), finished);
+        mode == "resident" => ask("print", toJson(record), (run: s::run, old: record), wait);
+        mode == "branch" => branch(s, record);
+        else => {
+            line = (
+                journal: s::run::more::paths[s::run::more::at],
+                revision: record::revision,
+                action: record::action
+            ).
+            yields = same(part(record::action, "tag"), "Yield").
+            ask("print", toJson(line), advanced(s::run, yields), turned)
+        }
+    }
+}.
+
+refuse(s, message) = if(
+    !isNull(s::resident),
+    ask("print", toJson((error: message)), s::resident, wait),
+    fail(message)
+).
+
+wait(s, nothing) = ask("line", null(), (run: s::run, old: s::old), heard).
+
+heard(s, line) = if(
+    isNull(line),
+    finish(null()),
+    ask("parse", std::text::replaceRegex(line::text, "\\r?\\n$", ""), s, obeyed)
+).
+
+obeyed(s, e) = {
+    base = part(e, "base").
+    kind = part(e, "kind").
+    whole = if(
+        jsonKind(base) == "integer",
+        std::text::matchesRegex(toJson(base), "^[0-9]{1,20}$"),
+        false
+    ).
+    plain = count([k for k in ["step", "cancel", "inspect"] if same(kind, k)]) == 1.
+    event = if(
+        plain,
+        (kind: kind),
+        (kind: "reply", key: part(e, "key"), input: part(e, "input"))
+    ).
+    now = (
+        run: s::run,
+        event: event,
+        base: base,
+        old: s::old,
+        next: s::old::revision + 1,
+        rows: [],
+        resident: s
+    ).
+    if {
+        !whole => refuse(now, "expected base");
+        !plain & !same(kind, "reply") => refuse(now, "unsupported resident action");
+        else => decide(now)
+    }
+}.
+
+branch(s, record) = {
+    more = s::run::more.
+    rows = [r for r in s::rows if r::key <= more::revision].
+    if(
+        more::revision > record::revision,
+        fail("unknown revision"),
+        ask(
+            "newLog",
+            (path: more::target, rows: rows),
+            toJson((branched: more::revision)),
+            branched
+        )
+    )
+}.
+
+branched(line, nothing) = ask("print", line, null(), finished).
+
+# The next process in turn.
+turn(run) = operate(run, run::more::paths[run::more::at], (kind: "step"), null()).
+
+advanced(run, yields) = {
+    more = run::more.
+    last = more::at + 1 == count(more::paths).
+    (
+        mode: run::mode,
+        program: run::program,
+        more: (
+            paths: more::paths,
+            rounds: more::rounds,
+            round: if(last, more::round + 1, more::round),
+            at: if(last, 0, more::at + 1),
+            active: more::active & more::at > 0 | yields
+        )
+    )
+}.
+
+turned(run, nothing) = {
+    more = run::more.
+    ended = more::at == 0 & (!more::active | more::round == more::rounds).
+    if(ended, finish(null()), turn(run))
+}.

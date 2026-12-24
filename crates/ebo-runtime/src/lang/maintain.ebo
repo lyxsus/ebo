@@ -1,0 +1,157 @@
+# `ebo inspect maintain`: one answer for each key, computed again only when the
+# arguments of the key changed.
+...std::prelude.
+...std::collections.
+...std::json.
+{ fail, ask, finish, finished, usage, follow, isObject, same } = src::steps.
+{ fromMap } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+pub start(arguments) = {
+    more = count(arguments) - 2.
+    if {
+        more < 0 => usage();
+        more > 1 | more == 1 & arguments[count(arguments) - 1] != "--verify" =>
+            fail("unknown maintenance option");
+        else => ask(
+            "link",
+            (file: arguments[0], slot: "main"),
+            (file: arguments[0], entry: arguments[1], verify: more == 1),
+            linked
+        )
+    }
+}.
+
+linked(run, digests) = revise(
+    (run: run, revision: 0, cache: emptyMap(), keys: [])
+).
+
+# `cache` has the arguments and the answer of each of the `keys` of the last
+# revision.
+revise(s) = ask("line", 1048576, s, read).
+
+read(s, line) = if {
+    isNull(line) => finish(null());
+    !line::whole => fail("revision too large");
+    else => ask("parse", line::text, s, parsed)
+}.
+
+parsed(s, rows) = {
+    work = (
+        run: s::run,
+        revision: s::revision,
+        cache: s::cache,
+        keys: s::keys,
+        rows: if(isObject(rows), entries(rows), []),
+        done: [],
+        changed: [],
+        recomputed: []
+    ).
+    if {
+        !isObject(rows) => fail("expected an object with a list of arguments per IRI");
+        s::run::verify => ask("link", (file: s::run::file, slot: "fresh"), work, fresh);
+        else => next(work)
+    }
+}.
+
+fresh(s, digests) = next(s).
+
+# The key that comes next, or the end of a revision.
+next(s) = {
+    i = count(s::done).
+    if(
+        i == count(s::rows),
+        report(s),
+        ask("checkIri", s::rows[i]::key, s, checked)
+    )
+}.
+
+checked(s, nothing) = {
+    row = s::rows[count(s::done)].
+    old = get(s::cache, row::key).
+    known = if(old::tag == "Some", same(old::value::inputs, row::value), false).
+    if {
+        jsonKind(row::value) != "array" => fail("expected argument list per IRI");
+        known => valued(s, old::value::value);
+        else => ask("call", request(s, "main"), again(s, row::key), valued)
+    }
+}.
+
+again(s, key) = (
+    run: s::run,
+    revision: s::revision,
+    cache: s::cache,
+    keys: s::keys,
+    rows: s::rows,
+    done: s::done,
+    changed: s::changed,
+    recomputed: concat(s::recomputed, [key])
+).
+
+request(s, slot) = (
+    slot: slot,
+    function: s::run::entry,
+    arguments: s::rows[count(s::done)]::value
+).
+
+valued(s, value) = if(
+    s::run::verify,
+    ask("call", request(s, "fresh"), (s: s, value: value), verified),
+    settled(s, value)
+).
+
+verified(v, value) = if(
+    same(v::value, value),
+    settled(v::s, v::value),
+    fail(
+        concat("fresh evaluation disagrees at ", v::s::rows[count(v::s::done)]::key)
+    )
+).
+
+settled(s, value) = {
+    row = s::rows[count(s::done)].
+    old = get(s::cache, row::key).
+    kept = if(old::tag == "Some", same(old::value::value, value), false).
+    next(
+        (
+            run: s::run,
+            revision: s::revision,
+            cache: s::cache,
+            keys: s::keys,
+            rows: s::rows,
+            done: concat(s::done, [value]),
+            changed: if(kept, s::changed, concat(s::changed, [row::key])),
+            recomputed: s::recomputed
+        )
+    )
+}.
+
+report(s) = {
+    store(map, i) = put(
+        map,
+        s::rows[i]::key,
+        (inputs: s::rows[i]::value, value: s::done[i])
+    ).
+    value(map, i) = put(map, s::rows[i]::key, s::done[i]).
+    cache = iterate(emptyMap(), count(s::rows), store).
+    line = (
+        revision: s::revision,
+        values: fromMap(iterate(emptyMap(), count(s::rows), value)),
+        changed: s::changed,
+        recomputed: s::recomputed,
+        removed: [k for k in s::keys if get(cache, k)::tag == "None"]
+    ).
+    ask(
+        "print",
+        toJson(line),
+        (
+            run: s::run,
+            revision: s::revision + 1,
+            cache: cache,
+            keys: [row::key for row in s::rows]
+        ),
+        printed
+    )
+}.
+
+printed(s, nothing) = revise(s).
