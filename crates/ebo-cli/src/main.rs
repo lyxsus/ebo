@@ -15,7 +15,6 @@ mod executable;
 mod generate;
 mod host;
 mod infer;
-mod learning;
 mod macho;
 mod model;
 mod modules;
