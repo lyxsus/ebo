@@ -11,7 +11,10 @@ use super::{
     text::Text,
     values::{Fields, Items, Near},
 };
-use crate::{exact::Op, types::Type};
+use crate::{
+    exact::{Atom, Number, Op},
+    types::Type,
+};
 use ebo_modules::{
     BindingId, KindOfBinding, ModuleId, Problem, Program, Target, standard::Native as Standard,
 };
@@ -65,6 +68,8 @@ enum Code {
     List(Vec<Code>),
     Tuple(Vec<Code>),
     Record(Rc<Vec<String>>, Vec<Code>),
+    /// The fields of records with some more.
+    Extend(Vec<Code>, Rc<Vec<String>>, Vec<Code>),
     Member(Box<Code>, String, Rc<Near>, At),
     /// A value and a key, with the place of the key.
     Index(Box<[Code; 2]>, At),
@@ -131,7 +136,7 @@ enum Than {
 }
 
 impl Than {
-    fn holds(self, a: i64, b: i64) -> bool {
+    fn holds<T: PartialOrd>(self, a: T, b: T) -> bool {
         match self {
             Self::Less => a < b,
             Self::AtMost => a <= b,
@@ -859,8 +864,12 @@ impl<'p> Lowering<'p> {
                 Code::Tuple(self.all(node.children())?)
             }
             Kind::Record => {
-                let mut fields = vec![];
+                let (mut fields, mut spreads) = (vec![], vec![]);
                 for child in node.children() {
+                    if child.kind() == Kind::Spread && !self.pool.hosted {
+                        spreads.push(self.code(&child.first_child()?)?);
+                        continue;
+                    }
                     if child.kind() != Kind::NamedArgument {
                         return None;
                     }
@@ -872,7 +881,11 @@ impl<'p> Lowering<'p> {
                     return None;
                 }
                 let (names, codes): (Vec<_>, _) = fields.into_iter().unzip();
-                Code::Record(super::values::shared(&names), codes)
+                let names = super::values::shared(&names);
+                match spreads.is_empty() {
+                    true => Code::Record(names, codes),
+                    false => Code::Extend(spreads, names, codes),
+                }
             }
             Kind::Choice => self.choice(node.children())?,
             Kind::Lambda => {
@@ -1565,6 +1578,7 @@ const PORTABLE: &[&str] = &[
     "extension",
     "fileName",
     "findRegex",
+    "fromUtf8",
     "gcd",
     "get",
     "isNull",
@@ -1580,11 +1594,14 @@ const PORTABLE: &[&str] = &[
     "put",
     "replace",
     "replaceRegex",
+    "sha256",
     "sortOrder",
     "split",
     "termInfo",
     "toJson",
+    "toUtf8",
     "trim",
+    "uniqueKeys",
     "upper",
     "words",
 ];
@@ -1829,6 +1846,18 @@ impl<'r, 'p> Run<'r, 'p> {
 
     fn combine(&mut self, a: Value, b: Value, at: &At) -> Option<Value> {
         self.ask(at.0, |host, env| host.combine(env, &at.1, a, b))
+    }
+}
+
+/// A number of any size.
+fn whole(v: &Value) -> Option<Number> {
+    match v {
+        Value::Integer(n) => Some(Number::from_integer((*n).into())),
+        Value::Exact(a) => match a.as_ref() {
+            Atom::Num(n) => Some(n.clone()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -2668,6 +2697,10 @@ impl Run<'_, '_> {
             Code::Order(test, parts, at) => {
                 match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
                     (Value::Integer(a), Value::Integer(b)) => return Some(Ok(test.holds(a, b))),
+                    // The evaluator would have to link a shipped program first.
+                    (a, b) if self.host.is_none() => {
+                        return Some(Ok(test.holds(whole(&a)?, whole(&b)?)));
+                    }
                     (a, b) => self.combine(a, b, at)?,
                 }
             }
@@ -3031,6 +3064,25 @@ impl Run<'_, '_> {
                 }
             }
             Code::Tuple(codes) => Value::Tuple(self.some(codes, frame)?),
+            Code::Extend(spreads, names, codes) => {
+                let mut fields = Vec::with_capacity(names.len() + 8);
+                for spread in spreads {
+                    let Value::Record(more) = self.value(spread, frame)? else {
+                        return None;
+                    };
+                    fields.extend(more);
+                }
+                for (name, code) in names.iter().zip(codes) {
+                    fields.push((name.clone(), self.value(code, frame)?));
+                }
+                fields.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+                if fields.windows(2).any(|w| w[0].0 == w[1].0) {
+                    return None;
+                }
+                let (names, values): (Vec<_>, Vec<_>) = fields.into_iter().unzip();
+                let names = super::values::shared(&names);
+                Value::Record(Fields::shaped(names, values.into_iter()))
+            }
             Code::Keys(base, keys, at) => {
                 let mut value = self.value(base, frame)?;
                 if let Value::Cells(cells) = &value {

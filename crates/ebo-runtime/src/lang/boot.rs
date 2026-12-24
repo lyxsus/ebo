@@ -15,13 +15,20 @@ use std::{
     sync::mpsc::{Receiver, Sender, channel},
 };
 
-const SHIPPED: [(&str, &[u8]); 23] = [
+const SHIPPED: [(&str, &[u8]); 30] = [
     ("lexer.ebo", include_bytes!("boot/lexer.tree")),
     ("parser.ebo", include_bytes!("boot/parser.tree")),
     ("format.ebo", include_bytes!("boot/format.tree")),
     ("editor.ebo", include_bytes!("boot/editor.tree")),
     ("print.ebo", include_bytes!("boot/print.tree")),
     ("package.ebo", include_bytes!("boot/package.tree")),
+    ("calls.ebo", include_bytes!("boot/calls.tree")),
+    ("names.ebo", include_bytes!("boot/names.tree")),
+    ("lock.ebo", include_bytes!("boot/lock.tree")),
+    ("sources.ebo", include_bytes!("boot/sources.tree")),
+    ("project.ebo", include_bytes!("boot/project.tree")),
+    ("resolve.ebo", include_bytes!("boot/resolve.tree")),
+    ("packages.ebo", include_bytes!("boot/packages.tree")),
     ("actors.ebo", include_bytes!("boot/actors.tree")),
     ("limit.ebo", include_bytes!("boot/limit.tree")),
     ("stream.ebo", include_bytes!("boot/stream.tree")),
@@ -75,6 +82,13 @@ pub(super) fn link(name: &str, text: &str) -> Program {
                 "src::grants" => saved("grants.ebo", super::GRANTS),
                 "src::revisions" => saved("revisions.ebo", super::REVISIONS),
                 "src::functions" => saved("functions.ebo", super::FUNCTIONS),
+                "src::calls" => saved("calls.ebo", super::CALLS),
+                "src::names" => saved("names.ebo", super::NAMES),
+                "src::lock" => saved("lock.ebo", super::LOCK),
+                "src::sources" => saved("sources.ebo", super::SOURCES),
+                "src::project" => saved("project.ebo", super::PROJECT),
+                "src::resolve" => saved("resolve.ebo", super::RESOLVE),
+                "src::package" => saved("package.ebo", super::PACKAGE),
                 "src::steps" => saved("steps.ebo", super::STEPS),
                 _ => Err(format!("unsupported embedded dependency {path}")),
             })

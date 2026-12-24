@@ -72,7 +72,7 @@ impl Document {
     }
 
     /// The nodes as `package.ebo` in `ebo-runtime` reads them.
-    fn nodes(&self) -> Json {
+    pub fn nodes(&self) -> Json {
         // In a fixed order, so that a manifest always gets the same message.
         let mut triples: Vec<_> = self.triples.iter().collect();
         triples.sort_by_cached_key(|(subject, _)| subject.to_string());
@@ -130,23 +130,22 @@ pub struct Manifest {
     pub dependencies: BTreeMap<String, Dependency>,
     pub mappings: BTreeMap<String, String>,
 }
-impl Manifest {
-    pub fn resource(&self, relative: &str) -> Result<Option<String>> {
-        let Some(base) = &self.base else {
-            return Ok(None);
-        };
-        let mut u = url::Url::parse(base).map_err(|e| e.to_string())?;
-        let mut segments = u.path_segments_mut().map_err(|_| "invalid package base")?;
-        segments.pop_if_empty();
-        for s in relative.split('/') {
-            if matches!(s, "" | "." | "..") {
-                return Err("invalid logical resource component".into());
-            }
-            segments.push(s);
+/// The IRI of a file in a package with this base.
+pub fn resource(base: &str, relative: &str) -> Result<String> {
+    let mut u = url::Url::parse(base).map_err(|e| e.to_string())?;
+    let mut segments = u.path_segments_mut().map_err(|_| "invalid package base")?;
+    segments.pop_if_empty();
+    for s in relative.split('/') {
+        if matches!(s, "" | "." | "..") {
+            return Err("invalid logical resource component".into());
         }
-        drop(segments);
-        Ok(Some(u.into()))
+        segments.push(s);
     }
+    drop(segments);
+    Ok(u.into())
+}
+
+impl Manifest {
     pub fn standalone(name: &str, entry: &str) -> Self {
         Self {
             base: None,
@@ -294,10 +293,7 @@ pub fn locate(
             .map(|(alias, source)| json!({"alias": alias, "source": source}))
             .collect()
     });
-    let mut answer = ebo_package(
-        "locate",
-        vec![from.into(), request.into(), mappings.into()],
-    )?;
+    let mut answer = ebo_package("locate", vec![from.into(), request.into(), mappings.into()])?;
     let groups: Vec<Group> =
         serde_json::from_value(answer["groups"].take()).map_err(|e| e.to_string())?;
     for mut group in groups {

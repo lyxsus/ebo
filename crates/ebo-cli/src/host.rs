@@ -23,11 +23,51 @@ struct Manifest {
 
 pub(super) type Fetch = fn(&Url) -> Result<Vec<u8>, String>;
 
-pub struct Host {
+/// Reads the data files of a project.
+#[derive(Clone)]
+pub struct Reader {
     root: PathBuf,
+}
+
+pub struct Host {
+    files: Reader,
     manifest: Manifest,
     fetch: Option<Fetch>,
     project: crate::packages::Project,
+}
+
+impl Reader {
+    pub fn local_path(&self, from: &str, path: &str) -> Result<PathBuf, String> {
+        if path.is_empty()
+            || path.contains([':', '\\', '\0'])
+            || Path::new(path).is_absolute()
+            || from.starts_with("https://")
+            || from.starts_with("ebo-pkg:")
+        {
+            return Err("only relative local files within the project are allowed".into());
+        }
+        let dir = Path::new(from).parent().ok_or("invalid importing module")?;
+        let path = dir.join(path).canonicalize().map_err(|e| e.to_string())?;
+        if !path.starts_with(&self.root) || !path.is_file() {
+            return Err("source must be a regular file inside the project root".into());
+        }
+        Ok(path)
+    }
+
+    fn data(&self, from: &str, path: &str) -> Result<Source, String> {
+        let path = self.local_path(from, path)?;
+        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        let mut source = Source::new(path.to_str().ok_or("dependency path must be UTF-8")?, text);
+        if source.location.ends_with(".ebo") {
+            source.resource_iri = crate::packages::resource(&source.location)?;
+        }
+        Ok(source)
+    }
+
+    pub fn graph(&self, from: &str, path: &str) -> Result<Source, String> {
+        self.data(from, path)
+            .map_err(|s| format!("cannot load {path:?} ({s})"))
+    }
 }
 
 impl Host {
@@ -74,7 +114,7 @@ impl Host {
         entry.resource_iri = crate::packages::resource(&entry.location)?;
         Ok((
             Self {
-                root: root.into(),
+                files: Reader { root: root.into() },
                 manifest,
                 project,
                 fetch: network.then_some(download),
@@ -89,63 +129,28 @@ impl Host {
         profile: ebo_modules::Profile,
         locked: bool,
     ) -> Result<(), String> {
-        self.project.configure(&self.root, entry, profile, locked)
+        self.project.configure(entry, profile, locked)
     }
     pub fn verify_link(&self, program: &ebo_modules::Program) -> Result<(), String> {
-        self.project.verify_link(&self.root, program)
+        self.project.verify_link(program)
     }
     /// The start of every local source location in this project.
     pub fn root_prefix(&self) -> String {
-        self.root.join("").display().to_string()
+        self.files.root.join("").display().to_string()
+    }
+    /// What reads data files here. It can go to another thread.
+    pub fn reader(&self) -> Reader {
+        self.files.clone()
     }
     pub fn local_path(&self, from: &str, path: &str) -> Result<PathBuf, String> {
-        if path.is_empty()
-            || path.contains([':', '\\', '\0'])
-            || Path::new(path).is_absolute()
-            || from.starts_with("https://")
-            || from.starts_with("ebo-pkg:")
-        {
-            return Err("only relative local files within the project are allowed".into());
-        }
-        let dir = Path::new(from).parent().ok_or("invalid importing module")?;
-        let path = dir.join(path).canonicalize().map_err(|e| e.to_string())?;
-        if !path.starts_with(&self.root) || !path.is_file() {
-            return Err("source must be a regular file inside the project root".into());
-        }
-        Ok(path)
+        self.files.local_path(from, path)
     }
-
-    fn local(&self, from: &str, path: &str, module: bool) -> Result<Source, String> {
-        let path = self.local_path(from, path)?;
-        if module && path.extension().is_some_and(|e| e == "safetensors") {
-            let raw = ebo_binary::Bytes::snapshot(&path)?;
-            return Source::binary(path.to_str().ok_or("dependency path must be UTF-8")?, raw);
-        }
-        if module && path.metadata().map_err(|e| e.to_string())?.len() > MAX_MODULE_BYTES {
-            return Err("module larger than 8 MiB".into());
-        }
-        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        if module && path.to_string_lossy().ends_with(".safetensors.index.json") {
-            let location = path.to_str().ok_or("model path must be UTF-8")?;
-            let archive = ebo_binary::Archive::indexed(&text, |name| {
-                ebo_binary::Bytes::snapshot(&self.local_path(location, name)?)
-            })?;
-            return Source::from_archive(location, archive);
-        }
-        let mut source = Source::new(path.to_str().ok_or("dependency path must be UTF-8")?, text);
-        if source.location.ends_with(".ebo") {
-            source.resource_iri = crate::packages::resource(&source.location)?;
-        }
-        Ok(source)
-    }
-
     pub fn graph(&self, from: &str, path: &str) -> Result<Source, String> {
-        self.local(from, path, false)
-            .map_err(|s| format!("cannot load {path:?} ({s})"))
+        self.files.graph(from, path)
     }
 
     pub fn import(&self, from: &str, path: &str) -> Result<Source, String> {
-        if let Some(result) = self.project.import(&self.root, from, path) {
+        if let Some(result) = self.project.import(from, path) {
             return result;
         }
         let base = from.starts_with("https://").then_some(from);
@@ -181,7 +186,7 @@ impl Host {
     }
 
     fn cache_dir(&self) -> Result<PathBuf, String> {
-        let parent = self.root.join(".ebo");
+        let parent = self.files.root.join(".ebo");
         let cache = parent.join("cache");
         if parent.is_symlink() || cache.is_symlink() {
             return Err("module cache must stay within the project root".into());
@@ -221,15 +226,20 @@ pub(super) fn verify(bytes: &[u8], pin: &str) -> Result<(), String> {
 }
 
 pub(super) fn bounded(reader: impl Read) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    reader
-        .take(MAX_MODULE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_MODULE_BYTES {
-        return Err("module larger than 8 MiB".into());
+    match most(reader, MAX_MODULE_BYTES)? {
+        (bytes, true) => Ok(bytes),
+        _ => Err("module larger than 8 MiB".into()),
     }
-    Ok(bytes)
+}
+
+/// At most this many bytes, and whether they are all.
+pub(super) fn most(reader: impl Read, limit: u64) -> Result<(Vec<u8>, bool), String> {
+    let mut bytes = Vec::new();
+    let read = reader.take(limit + 1).read_to_end(&mut bytes);
+    read.map_err(|e| e.to_string())?;
+    let whole = bytes.len() as u64 <= limit;
+    bytes.truncate(limit as usize);
+    Ok((bytes, whole))
 }
 
 pub(super) fn download(url: &Url) -> Result<Vec<u8>, String> {
@@ -294,10 +304,11 @@ mod tests {
         let url = "https://example.invalid/lib/x.ebo";
         let pin = content_id(b"x = 1.");
         let root = dir.path().to_owned();
+        let project = crate::packages::Project::open(&root).unwrap();
         let mut host = Host {
-            root,
+            files: Reader { root },
             manifest: Manifest::default(),
-            project: Default::default(),
+            project,
             fetch: Some(|_| panic!("no pin")),
         };
         assert!(

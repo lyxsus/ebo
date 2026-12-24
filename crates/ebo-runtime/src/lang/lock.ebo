@@ -1,0 +1,404 @@
+# `package.lock.ebo`: which packages a project uses, the digest of each file
+# they have, and where every import leads. It is an Ebo dataset with one
+# canonical text and no absolute path or time.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ sha256, toUtf8 } = std::encoding.
+{ LARGEST } = src::steps.
+{ guard, act, refuse, deliver, passOn } = src::calls.
+{ remove, NUL, PIN } = src::names.
+pub ROOT = "project".
+VOCABULARY = "ebo:lock/".
+FORMAT = "ebo-lock/1".
+POLICY = "semver-highest-compatible/1".
+
+# Every part is a map. A binding has the key of its owner and alias, and a link
+# the key of its origin and request. `library` is the revision of `std`.
+pub empty(library) = (
+    library: library,
+    packages: emptyMap(),
+    bindings: emptyMap(),
+    files: emptyMap(),
+    links: emptyMap()
+).
+pub pair(a, b) = join([a, b], NUL).
+
+# The value of a key, or null.
+pub known(map, key) = {
+    found = get(map, key).
+    if(found::tag == "Some", found::value, null())
+}.
+pub withPackage(l, id, p) = (
+    library: l::library,
+    packages: put(l::packages, id, p),
+    bindings: l::bindings,
+    files: l::files,
+    links: l::links
+).
+pub withBinding(l, owner, alias, requested, target) = (
+    library: l::library,
+    packages: l::packages,
+    bindings: put(
+        l::bindings,
+        pair(owner, alias),
+        (owner: owner, alias: alias, requested: requested, target: target)
+    ),
+    files: l::files,
+    links: l::links
+).
+pub withFile(l, location, pin) = (
+    library: l::library,
+    packages: l::packages,
+    bindings: l::bindings,
+    files: put(l::files, location, pin),
+    links: l::links
+).
+pub withLink(l, origin, request, target, components) = (
+    library: l::library,
+    packages: l::packages,
+    bindings: l::bindings,
+    files: l::files,
+    links: put(
+        l::links,
+        pair(origin, request),
+        (origin: origin, request: request, target: target, components: components)
+    )
+).
+
+# The entries of a map in the order of its keys.
+pub inOrder(map) = {
+    all = entries(map).
+    [all[i] for i in sortOrder([e::key for e in all])]
+}.
+
+# The name of a package instance commits to everything that selected it.
+pub identity(p) = concat(
+    "p",
+    sha256(
+        toUtf8(join([p::source, p::revision, p::version, p::manifest, p::entry], NUL))
+    )
+).
+pub profileOf(p) = if {
+    p::edition == "legacy" => "legacy";
+    p::edition == "2027" => "explicit";
+    else => "auto"
+}.
+
+# Whether single files of a package come from a web folder.
+pub isWeb(p) = !isNull(remove(p::source, "https://")) & p::revision == "".
+
+# ---- Text ----
+
+row(id, kind, fields) = join(
+    [
+        id,
+        ": ",
+        kind,
+        " { ",
+        join([join([f[0], " ", f[1]], "") for f in fields], "; "),
+        " }.\n"
+    ],
+    ""
+).
+
+numbered(name, kind, rows) = [
+    row(concat(name, toJson(i)), kind, rows[i]) for i in std::nn::arange(0, count(rows), 1)
+].
+pub render(l) = join(
+    concat(
+        [
+            join([":: = <", VOCABULARY, ">.\n"], ""),
+            row(
+                "lock",
+                "Lock",
+                [
+                    ["format", toJson(FORMAT)],
+                    ["stdlib", toJson(l::library)],
+                    ["resolver", toJson(POLICY)],
+                    ["root", ROOT]
+                ]
+            )
+        ],
+        [
+            row(
+                e::key,
+                "Package",
+                [
+                    ["name", toJson(e::value::name)],
+                    ["version", toJson(e::value::version)],
+                    ["edition", toJson(e::value::edition)],
+                    ["entry", toJson(e::value::entry)],
+                    ["source", toJson(e::value::source)],
+                    ["revision", toJson(e::value::revision)],
+                    ["manifest", toJson(e::value::manifest)]
+                ]
+            ) for e in inOrder(l::packages)
+        ],
+        numbered(
+            "binding",
+            "Binding",
+            [
+                [
+                    ["owner", e::value::owner],
+                    ["alias", toJson(e::value::alias)],
+                    ["requirement", toJson(e::value::requested)],
+                    ["target", e::value::target]
+                ] for e in inOrder(l::bindings)
+            ]
+        ),
+        numbered(
+            "resource",
+            "Resource",
+            [
+                [["location", toJson(e::key)], ["sha256", toJson(e::value)]] for e in inOrder(
+                    l::files
+                )
+            ]
+        ),
+        numbered(
+            "link",
+            "Link",
+            [
+                [
+                    ["origin", toJson(e::value::origin)],
+                    ["request", toJson(e::value::request)],
+                    ["destination", toJson(e::value::target)],
+                    [
+                        "components",
+                        toJson(
+                            toJson(
+                                if(isNull(e::value::components), 0, e::value::components)
+                            )
+                        )
+                    ]
+                ] for e in inOrder(l::links)
+            ]
+        )
+    ),
+    ""
+).
+
+# ---- Reading ----
+
+# The nodes of the dataset have an id and fields, each with a key, a kind and
+# a value. A step gives a lock or a problem.
+bad(message) = (problem: message).
+
+fieldOf(node, key, kind) = {
+    found = [f::value for f in node::fields if f::key == key & f::kind == kind].
+    if(count(found) == 0, null(), found[0])
+}.
+
+# The texts and the lock names of a node, or the problem with one of them.
+parts(node, texts, members) = {
+    read(done, key, kind) = {
+        value = fieldOf(node, key, kind).
+        name = if(kind == "iri" & !isNull(value), remove(value, VOCABULARY), value).
+        if {
+            has(done, "problem") => done;
+            isNull(value) & kind == "iri" => bad(concat("expected an IRI for ", key));
+            isNull(value) => bad(concat("expected a string for ", key));
+            isNull(name) => bad("invalid lock reference");
+            else => (values: concat(done::values, [name]))
+        }
+    }.
+    one(done, i) = read(done, texts[i], "text").
+    other(done, i) = read(done, members[i], "iri").
+    iterate(iterate((values: []), count(texts), one), count(members), other)
+}.
+
+has(record, name) = get(record, name)::tag == "Some".
+
+package(l, id, found) = {
+    v = found::values.
+    p = (
+        source: v[0],
+        revision: v[1],
+        name: v[2],
+        version: v[3],
+        edition: v[4],
+        entry: v[5],
+        manifest: v[6]
+    ).
+    if {
+        p::manifest != "" & !matchesRegex(p::manifest, PIN) =>
+            bad(concat("invalid manifest digest for ", id));
+        id != ROOT & id != identity(p) => bad(concat("package identity mismatch for ", id));
+        else => withPackage(l, id, p)
+    }
+}.
+
+link(l, v) = {
+    size = if(
+        matchesRegex(v[3], "^[+]?[0-9]{1,20}$"),
+        parseJson(replaceRegex(v[3], "^[+]?0*(.)", "$1")),
+        null()
+    ).
+    if(
+        if(isNull(size), true, size > LARGEST),
+        bad("invalid selector length"),
+        withLink(l, v[0], v[1], v[2], if(size == 0, null(), size))
+    )
+}.
+
+add(l, node) = {
+    id = remove(node::id, VOCABULARY).
+    type = parts(node, [], ["type"]).
+    kind = if(has(type, "problem"), "", type::values[0]).
+    found = if {
+        kind == "Package" => parts(
+            node,
+            ["source", "revision", "name", "version", "edition", "entry", "manifest"],
+            []
+        );
+        kind == "Binding" => parts(node, ["alias", "requirement"], ["owner", "target"]);
+        kind == "Resource" => parts(node, ["location", "sha256"], []);
+        kind == "Link" => parts(
+            node,
+            ["origin", "request", "destination", "components"],
+            []
+        );
+        else => (values: [])
+    }.
+    if {
+        isNull(id) => bad("invalid lock subject");
+        has(type, "problem") => type;
+        has(found, "problem") => found;
+        kind == "Lock" => l;
+        kind == "Package" => package(l, id, found);
+        kind == "Binding" => withBinding(
+            l,
+            found::values[2],
+            found::values[0],
+            found::values[1],
+            found::values[3]
+        );
+        kind == "Resource" & !matchesRegex(found::values[1], PIN) =>
+            bad("invalid resource digest");
+        kind == "Resource" => withFile(l, found::values[0], found::values[1]);
+        kind == "Link" => link(l, found::values);
+        else => bad(concat("unexpected lock resource ", node::id))
+    }
+}.
+
+header(node, library) = {
+    found = parts(node, ["format", "stdlib", "resolver"], []).
+    wanted = [["format", FORMAT], ["stdlib", library], ["resolver", POLICY]].
+    if(
+        has(found, "problem"),
+        found,
+        {
+            stale = [
+                wanted[i] for i in [0, 1, 2] if found::values[i] != wanted[i][1]
+            ].
+            if(
+                count(stale) == 0,
+                empty(library),
+                bad(
+                    join(["stale lockfile: expected ", stale[0][0], " ", stale[0][1]], "")
+                )
+            )
+        }
+    )
+}.
+
+fromNodes(nodes, library, text) = {
+    id = concat(VOCABULARY, "lock").
+    first = [n for n in nodes if n::id == id].
+    named = [n for n in nodes if n::named].
+    each(l, i) = if(has(l, "problem"), l, add(l, named[i])).
+    l = if(
+        count(first) == 0,
+        bad(concat("missing definition of ", id)),
+        iterate(header(first[0], library), count(named), each)
+    ).
+    if {
+        has(l, "problem") => l;
+        isNull(known(l::packages, ROOT)) | render(l) != text => bad(
+            "invalid or noncanonical package.lock.ebo. Regenerate with ebo package fetch"
+        );
+        count(
+            [
+                1 for e in entries(l::bindings) if isNull(known(l::packages, e::value::owner)) | isNull(
+                    known(l::packages, e::value::target)
+                )
+            ]
+        ) > 0 => bad("unknown package in alias binding");
+        else => l
+    }
+}.
+pub read(k, text, library) = act(
+    "readData",
+    (text: text, vocabulary: VOCABULARY),
+    (k: k, library: library, text: text),
+    readNodes
+).
+
+# A direct URL and a package may name the same document. Their digests must
+# agree on first acquisition, updates and offline replay.
+readNodes(s, nodes) = {
+    l = fromNodes(nodes, s::library, s::text).
+    if(
+        has(l, "problem"),
+        refuse(s::k, l::problem),
+        urlPins(guard((k: s::k, lock: l), agreed, passOn), l)
+    )
+}.
+
+agreed(s, pins) = deliver(s::k, s::lock).
+
+# The digest of each file that has a URL, as a map.
+pub urlPins(k, l) = {
+    web = [e for e in inOrder(l::packages) if isWeb(e::value)].
+    own(e) = {
+        base = if(
+            count(split(e::key, "/")) == 1,
+            null(),
+            known(l::packages, split(e::key, "/")[0])
+        ).
+        if {
+            !isNull(remove(e::key, "https://")) => [(base: null(), path: e::key, pin: e::value)];
+            isNull(base) => [];
+            isWeb(base) => [
+                (
+                    base: base::source,
+                    path: remove(e::key, concat(split(e::key, "/")[0], "/")),
+                    pin: e::value
+                )
+            ];
+            else => []
+        }
+    }.
+    files = concat(
+        [
+            (base: e::value::source, path: "package.ebo", pin: e::value::manifest) for e in web if e::value::manifest != ""
+        ],
+        [f for e in inOrder(l::files) for f in own(e)]
+    ).
+    act(
+        "urls",
+        [(base: f::base, path: f::path) for f in files],
+        (k: k, pins: [f::pin for f in files]),
+        pinned
+    )
+}.
+
+pinned(s, urls) = {
+    each(done, i) = {
+        old = if(has(done, "problem"), null(), known(done::pins, urls[i])).
+        if {
+            has(done, "problem") => done;
+            if(isNull(old), false, old != s::pins[i]) =>
+                bad(concat("conflicting pins at ", urls[i]));
+            else => (pins: put(done::pins, urls[i], s::pins[i]))
+        }
+    }.
+    done = iterate((pins: emptyMap()), count(urls), each).
+    if(
+        has(done, "problem"),
+        refuse(s::k, done::problem),
+        deliver(s::k, done::pins)
+    )
+}.

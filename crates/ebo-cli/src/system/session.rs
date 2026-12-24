@@ -1,6 +1,9 @@
 //! Checkpoints of paused programs, and threads that keep one paused.
 use super::{err, list, record, text};
-use crate::{app::Result, host::Host};
+use crate::{
+    app::Result,
+    host::{Host, Reader},
+};
 use ebo_modules::{Profile, Program, Source};
 use ebo_runtime::{
     neural::device::Device,
@@ -28,7 +31,7 @@ use std::{
 pub struct Inputs {
     entry: Source,
     sources: BTreeMap<(String, String), Source>,
-    pub host: Host,
+    pub files: Reader,
 }
 
 impl Inputs {
@@ -50,7 +53,7 @@ impl Inputs {
         let inputs = Self {
             entry,
             sources,
-            host,
+            files: host.reader(),
         };
         Ok((inputs, program))
     }
@@ -203,7 +206,7 @@ impl Desk<'_> {
         restore: Option<Checkpoint>,
     ) -> Result<()> {
         let mut closed = false;
-        let mut read = |from: &str, path: &str| inputs.host.graph(from, path);
+        let mut read = |from: &str, path: &str| inputs.files.graph(from, path);
         let outcome = self
             .runtime
             .run(&mut read, target, session, restore, |pause| {

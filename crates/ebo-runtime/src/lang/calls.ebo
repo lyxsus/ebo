@@ -1,0 +1,27 @@
+# Functions that take several steps. Each starts with `k`, which says how to go
+# on: `done` with the state and the answer, or `fault` with the state and the
+# message of a failure. Both are functions of a module.
+...std::prelude.
+...std::text.
+{ try, failed } = src::steps.
+pub guard(s, done, fault) = (s: s, done: done, fault: fault).
+pub then(s, done) = guard(s, done, failed).
+
+# One primitive. Its failure goes to the `k` of the state.
+pub act(does, value, s, next) = try(does, value, s, next, passOn).
+pub passOn(s, message) = refuse(s::k, message).
+pub refuse(k, message) = {
+    fault = k::fault.
+    fault(k::s, message)
+}.
+pub deliver(k, value) = {
+    done = k::done.
+    done(k::s, value)
+}.
+
+# The same `k` with a text before each message of a failure.
+pub prefixed(k, text) = guard((k: k, text: text), unchanged, explain).
+
+unchanged(s, value) = deliver(s::k, value).
+
+explain(s, message) = refuse(s::k, concat(s::text, message)).

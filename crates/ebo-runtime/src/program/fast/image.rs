@@ -8,7 +8,7 @@ use super::*;
 use ebo_syntax::image::{put, take};
 
 /// Changes with the form of the code. Other forms are not read.
-const FORM: u8 = 2;
+const FORM: u8 = 3;
 
 /// The bytes of one function or definition: where they start and end.
 #[derive(Clone, Copy)]
@@ -56,6 +56,7 @@ enum Tag {
     List,
     Tuple,
     Record,
+    Extend,
     Member,
     Index,
     Keys,
@@ -72,7 +73,7 @@ enum Tag {
 }
 
 impl Tag {
-    const ALL: [Self; 34] = [
+    const ALL: [Self; 35] = [
         Self::Integer,
         Self::Bool,
         Self::Text,
@@ -94,6 +95,7 @@ impl Tag {
         Self::List,
         Self::Tuple,
         Self::Record,
+        Self::Extend,
         Self::Member,
         Self::Index,
         Self::Keys,
@@ -398,6 +400,15 @@ impl Writer {
             }
             Code::Record(names, values) => {
                 tag(Tag::Record);
+                self.all(out, values.iter())?;
+                for name in names.iter() {
+                    let at = self.text(name);
+                    put(out, at);
+                }
+            }
+            Code::Extend(spreads, names, values) => {
+                tag(Tag::Extend);
+                self.all(out, spreads.iter())?;
                 self.all(out, values.iter())?;
                 for name in names.iter() {
                     let at = self.text(name);
@@ -737,6 +748,12 @@ impl Reader<'_> {
                 let names = values.iter().map(|_| self.text());
                 let names = names.collect::<Option<Vec<_>>>()?;
                 Code::Record(super::super::values::shared(&names), values)
+            }
+            Tag::Extend => {
+                let (spreads, values) = (self.all()?, self.all()?);
+                let names = values.iter().map(|_| self.text());
+                let names = names.collect::<Option<Vec<_>>>()?;
+                Code::Extend(spreads, super::super::values::shared(&names), values)
             }
             Tag::Member => {
                 let base = self.boxed()?;

@@ -3,11 +3,12 @@
 mod cluster;
 pub mod graphs;
 mod journal;
+pub mod packages;
 mod peers;
 mod session;
 mod tables;
 mod team;
-mod values;
+pub mod values;
 mod web;
 
 use crate::app::{Result, decode, encode, link};
@@ -544,19 +545,19 @@ impl Host for System {
             "checkpointText" => return Ok(text(session::write(self.checkpoint()?)?)),
             "startCheckpoint" => {
                 let (inputs, program) = self.project()?;
-                let mut read = |from: &str, key: &str| inputs.host.graph(from, key);
+                let mut read = |from: &str, key: &str| inputs.files.graph(from, key);
                 let target = word(field(&value, "target")?)?;
                 let name = word(field(&value, "session")?)?;
                 self.checkpoint = Some(Checkpoint::start(program, &mut read, target, name)?);
             }
             "replayCheckpoint" => {
                 let (inputs, program) = self.project()?;
-                let mut read = |from: &str, key: &str| inputs.host.graph(from, key);
+                let mut read = |from: &str, key: &str| inputs.files.graph(from, key);
                 self.checkpoint()?.replay(program, &mut read)?;
             }
             "resumeCheckpoint" => {
                 let (inputs, program) = self.project()?;
-                let mut read = |from: &str, key: &str| inputs.host.graph(from, key);
+                let mut read = |from: &str, key: &str| inputs.files.graph(from, key);
                 let reply: Reply =
                     serde_json::from_str(word(field(&value, "reply")?)?).map_err(err)?;
                 let channel = word(field(&value, "channel")?)?;

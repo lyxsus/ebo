@@ -5,7 +5,11 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, MapAccess, Visitor},
 };
-use std::{collections::BTreeMap, fmt, marker::PhantomData};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    marker::PhantomData,
+};
 
 const PACKED: &str = "ebo.packed.v1";
 const METADATA: &str = "__metadata__";
@@ -65,9 +69,8 @@ impl Archive {
     pub fn storage(&self) -> impl Iterator<Item = &Bytes> {
         std::iter::once(&self.raw).chain(self.shards.iter())
     }
-    /// Indexed archives expose a manifest identity and retain the private
-    /// snapshots behind their tensor views. No joined payload is allocated.
-    pub fn indexed(index: &str, mut read: impl FnMut(&str) -> Result<Bytes>) -> Result<Self> {
+    /// The file of each weight in the index of a model in several files.
+    fn weights(index: &str) -> Result<BTreeMap<String, String>> {
         #[derive(Deserialize)]
         struct Index {
             weight_map: Unique<String>,
@@ -79,13 +82,26 @@ impl Archive {
         if map.is_empty() {
             return Err("empty weight map".into());
         }
+        let known = |f: &String| !f.contains(['/', '\\', ':']) && f.ends_with(".safetensors");
+        if !map.values().all(known) {
+            return Err("invalid shard filename".into());
+        }
+        Ok(map)
+    }
+
+    /// The files that an index names.
+    pub fn shards(index: &str) -> Result<BTreeSet<String>> {
+        Ok(Self::weights(index)?.into_values().collect())
+    }
+
+    /// Indexed archives expose a manifest identity and retain the private
+    /// snapshots behind their tensor views. No joined payload is allocated.
+    pub fn indexed(index: &str, mut read: impl FnMut(&str) -> Result<Bytes>) -> Result<Self> {
+        let map = Self::weights(index)?;
         let mut shards = vec![];
         let mut tensors = BTreeMap::new();
         let mut identity = vec![];
-        for file in map.values().collect::<std::collections::BTreeSet<_>>() {
-            if file.contains(['/', '\\', ':']) || !file.ends_with(".safetensors") {
-                return Err("invalid shard filename".into());
-            }
+        for file in map.values().collect::<BTreeSet<_>>() {
             let part = Self::decode(read(file)?)?;
             for (key, t) in part.tensors {
                 if map.get(&key) != Some(file) || tensors.insert(key, t).is_some() {

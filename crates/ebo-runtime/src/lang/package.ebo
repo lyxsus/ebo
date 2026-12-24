@@ -34,7 +34,7 @@ pub normalize(base, path) = if {
 
 folder(file) = replaceRegex(file, "/?[^/]*$", "").
 
-isName(text) = {
+pub isName(text) = {
     tokens = lex(text).
     count(tokens) == 1 & tokens[0]::kind == "Name"
 }.

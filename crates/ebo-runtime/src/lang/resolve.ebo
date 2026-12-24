@@ -1,0 +1,827 @@
+# Choose the packages of a project. Each owner has its own aliases. The highest
+# version that fits is used if all that it needs can be resolved too. Then the
+# program is linked, never run, to find every file that it reads.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ same } = src::steps.
+{ guard, act, refuse, deliver, passOn, prefixed } = src::calls.
+{ remove, relative, inside, parent, within, portable } = src::names.
+{ normalize, choose } = src::package.
+{
+    ROOT, empty, known, inOrder, pair, profileOf, identity, render, urlPins, withPackage, withBinding, withFile, withLink
+} = src::lock.
+lockfile = src::lock.
+{
+    MANIFEST, LOCK, INSTANCE, WEB, begins, textAt, manifestAt, replaceFile, cached, store, url, download, requested, openTree, originHas, originRead, find, decode, localModule, outside
+} = src::sources.
+{
+    rootPackage, projectProfile, identifier, isPath, isGit, leafOf, folderOf, admits, registryFolder, places, validate, verify
+} = src::project.
+PACKAGES = 512.
+DEPTH = 64.
+IMPORTS = 8192.
+ATTEMPTS = 4096.
+
+# `r` has the lock so far, the manifest and the origin of each package, and how
+# many candidates were tried and imports read.
+withLock(r, lock) = (
+    lock: lock,
+    manifests: r::manifests,
+    origins: r::origins,
+    attempts: r::attempts,
+    imports: r::imports
+).
+
+# After so many attempts. A failed candidate leaves nothing else behind.
+tried(r, attempts) = (
+    lock: r::lock,
+    manifests: r::manifests,
+    origins: r::origins,
+    attempts: attempts,
+    imports: r::imports
+).
+
+# ---- Candidates ----
+
+candidate(source, origin, revision, entry, registry) = (
+    source: source,
+    origin: origin,
+    revision: revision,
+    entry: entry,
+    registry: registry
+).
+
+# The packages that a dependency can mean, best first.
+candidates(k, c, r, owner, dep) = {
+    name = remove(dep::source, "pkg:").
+    parent = known(r::origins, owner).
+    base = if(
+        isNull(parent),
+        null(),
+        if(parent::kind == "web", parent::address, null())
+    ).
+    s = (k: k, c: c, r: r, owner: owner, dep: dep, parent: parent).
+    if {
+        !isNull(name) & !isNull(dep::revision) => refuse(
+            k,
+            "registry dependencies take a version, not a Git revision"
+        );
+        !isNull(name) => registryFolder(guard((...s, name: name), versions, passOn), c, name);
+        !isNull(base) | begins(dep::source, "https:") =>
+            url(guard(s, webCandidate, passOn), base, dep::source);
+        !isPath(dep::source) => refuse(
+            k,
+            "expected a relative local dependency or HTTPS URL"
+        );
+        owner == ROOT => act(
+            "realPath",
+            within(c::root, dep::source),
+            (k: guard((k: k, source: dep::source), refuse, missing), c: c, dep: dep),
+            localCandidate
+        );
+        isGit(dep) => refuse(
+            k,
+            "local Git dependencies must be declared directly by the project"
+        );
+        else => {
+            path = normalize("", dep::source).
+            if(
+                path::ok,
+                insideCandidate((...s, path: path::path)),
+                refuse(k, path::message)
+            )
+        }
+    }
+}.
+
+versions(s, folder) = act(
+    "folders",
+    folder,
+    (
+        k: guard((k: s::k, source: concat("registry ", s::name)), refuse, missing),
+        s: s,
+        folder: folder
+    ),
+    versionsFound
+).
+
+versionsFound(t, names) = {
+    s = t::s.
+    found = choose(s::dep::requirement, names).
+    if {
+        !found::ok => refuse(s::k, found::message);
+        count(found::fit) == 0 => refuse(
+            s::k,
+            join(
+                [
+                    "no version of ",
+                    s::name,
+                    " matches ",
+                    s::dep::requirement,
+                    " (available: ",
+                    join(found::known, ", "),
+                    ")"
+                ],
+                ""
+            )
+        );
+        else => deliver(
+            s::k,
+            [
+                candidate(
+                    join(["pkg:", s::name, "@", v], ""),
+                    (kind: "folder", path: within(t::folder, v)),
+                    "",
+                    null(),
+                    (name: s::name, version: v)
+                ) for v in found::fit
+            ]
+        )
+    }
+}.
+
+revisionOf(dep) = if(isNull(dep::revision), "HEAD", dep::revision).
+
+webCandidate(s, address) = {
+    leaf = leafOf(address).
+    if {
+        isGit(s::dep) => openTree(
+            guard((k: s::k, source: address), treeCandidate, passOn),
+            s::c,
+            null(),
+            address,
+            revisionOf(s::dep)
+        );
+        matchesRegex(address, "\\?") => refuse(
+            s::k,
+            "a URL package requires a stable path without a query"
+        );
+        else => deliver(
+            s::k,
+            [
+                candidate(
+                    address,
+                    (kind: "web", address: folderOf(address)),
+                    "",
+                    if(leaf == "" | leaf == MANIFEST, null(), leaf),
+                    null()
+                )
+            ]
+        )
+    }
+}.
+
+treeCandidate(s, tree) = deliver(
+    s::k,
+    [candidate(s::source, tree, tree::revision, null(), null())]
+).
+
+missing(s, message) = refuse(s::k, join([s::source, " (", message, ")"], "")).
+
+localCandidate(s, path) = {
+    k = s::k::s::k.
+    source = concat("local:", portable(s::c::root, path)).
+    if(
+        isGit(s::dep),
+        openTree(
+            guard((k: k, source: source), treeCandidate, passOn),
+            s::c,
+            path,
+            "",
+            revisionOf(s::dep)
+        ),
+        folderCandidate(k, source, path)
+    )
+}.
+
+# A dependency can name a folder or a file in it.
+folderCandidate(k, source, path) = act(
+    "entryKinds",
+    [path],
+    (k: k, source: source, path: path),
+    folderKind
+).
+
+folderKind(s, kinds) = {
+    single = kinds[0] == "file".
+    folder = if(single, parent(s::path), s::path).
+    name = relative(folder, s::path).
+    deliver(
+        s::k,
+        [
+            candidate(
+                s::source,
+                (kind: "folder", path: folder),
+                "",
+                if(single & name != MANIFEST, name, null()),
+                null()
+            )
+        ]
+    )
+}.
+
+# A dependency beside its owner, in the same folder or commit.
+insideCandidate(s) = {
+    source = join([known(s::r::lock::packages, s::owner)::source, s::path], "/").
+    o = s::parent.
+    if {
+        o::kind == "folder" => act(
+            "realPath",
+            within(o::path, s::path),
+            (k: s::k, source: source, folder: o::path),
+            insideFolder
+        );
+        else => {
+            path = normalize(o::prefix, s::path).
+            if(
+                path::ok,
+                deliver(
+                    s::k,
+                    [
+                        candidate(
+                            source,
+                            (
+                                kind: "tree",
+                                folder: o::folder,
+                                revision: o::revision,
+                                prefix: path::path
+                            ),
+                            o::revision,
+                            null(),
+                            null()
+                        )
+                    ]
+                ),
+                refuse(s::k, path::message)
+            )
+        }
+    }
+}.
+
+insideFolder(s, path) = if(
+    inside(s::folder, path),
+    folderCandidate(s::k, s::source, path),
+    refuse(s::k, "dependency path escaped its package")
+).
+
+# ---- Choosing ----
+
+# A failure is a text, or it says how many attempts it took as well.
+failure(message, attempts) = (message: message, attempts: attempts).
+
+messageOf(e) = if(jsonKind(e) == "string", e, e::message).
+
+attemptsOf(e, before) = if(jsonKind(e) == "string", before, e::attempts).
+
+# Add the dependencies of a package. The answer is `r` with all of them.
+dependencies(k, c, r, owner, depth) = if(
+    depth > DEPTH,
+    refuse(k, failure("dependency chain too deep", r::attempts)),
+    next(
+        (
+            k: k,
+            c: c,
+            owner: owner,
+            depth: depth,
+            manifest: known(r::manifests, owner)
+        ),
+        r,
+        0
+    )
+).
+
+next(s, r, i) = {
+    m = s::manifest.
+    if(
+        i == count(m::dependencies),
+        deliver(s::k, r),
+        {
+            dep = m::dependencies[i].
+            place = join(
+                [
+                    m::name,
+                    "@",
+                    m::version,
+                    " -> ",
+                    dep::alias,
+                    " (",
+                    dep::source,
+                    " ",
+                    dep::requirement,
+                    "): "
+                ],
+                ""
+            ).
+            t = (k: s::k, s: s, r: r, i: i, dep: dep, place: place).
+            candidates(guard(t, choosing, unknown), s::c, r, s::owner, dep)
+        }
+    )
+}.
+
+unknown(t, message) = refuse(t::k, failure(concat(t::place, message), t::r::attempts)).
+
+choosing(t, found) = attempt((...t, found: found), 0, t::r::attempts, []).
+
+attempt(t, j, attempts, failures) = if {
+    j == count(t::found) => refuse(
+        t::k,
+        failure(concat(t::place, join(failures, " or ")), attempts)
+    );
+    attempts >= ATTEMPTS =>
+        refuse(t::k, failure("package resolution budget exhausted", attempts + 1));
+    else => register(
+        guard(
+            (t: t, j: j, attempts: attempts + 1, failures: failures),
+            chosen,
+            rejected
+        ),
+        t::s::c,
+        tried(t::r, attempts + 1),
+        t::found[j],
+        t::dep::requirement,
+        t::s::depth
+    )
+}.
+
+rejected(u, e) = attempt(
+    u::t,
+    u::j + 1,
+    attemptsOf(e, u::attempts),
+    if(
+        count(u::failures) < 4,
+        concat(u::failures, [messageOf(e)]),
+        u::failures
+    )
+).
+
+chosen(u, found) = {
+    t = u::t.
+    r = found::r.
+    next(
+        t::s,
+        withLock(
+            r,
+            withBinding(r::lock, t::s::owner, t::dep::alias, t::dep::requirement, found::id)
+        ),
+        t::i + 1
+    )
+}.
+
+# Add a candidate with all that it needs. The answer has `r` and its `id`.
+register(k, c, r, found, requirement, depth) = {
+    s = (
+        k: k,
+        c: c,
+        r: r,
+        found: found,
+        requirement: requirement,
+        depth: depth
+    ).
+    if(
+        isNull(found::entry),
+        originRead(guard(s, manifestBytes, passOn), c, found::origin, MANIFEST),
+        registered(
+            (
+                ...s,
+                manifest: (
+                    base: null(),
+                    name: "module",
+                    version: "0.0.0",
+                    edition: "2027",
+                    entry: found::entry,
+                    dependencies: [],
+                    mappings: []
+                ),
+                digest: ""
+            )
+        )
+    )
+}.
+
+manifestBytes(s, bytes) = act("textOf", bytes, (...s, bytes: bytes), manifestText).
+
+manifestText(s, text) = act("readManifest", text, s, manifestRead).
+
+manifestRead(s, manifest) = store(
+    guard((...s, manifest: manifest), manifestStored, passOn),
+    s::c::root,
+    s::bytes
+).
+
+manifestStored(s, digest) = registered((...s, digest: digest)).
+
+registered(s) = {
+    m = s::manifest.
+    importer = s::found::registry.
+    fits = admits(s::requirement, m::version).
+    entry = if(isNull(m::entry), null(), normalize("", m::entry)).
+    if {
+        if(
+            isNull(importer),
+            false,
+            importer::name != m::name | importer::version != m::version
+        ) => refuse(
+            s::k,
+            join(["registry identity mismatch for ", importer::name, " ", importer::version], "")
+        );
+        fits::message != "" => refuse(s::k, fits::message);
+        !fits::ok => refuse(
+            s::k,
+            join([m::name, " ", m::version, " does not satisfy ", s::requirement], "")
+        );
+        isNull(entry) => originHas(guard(s, entryKnown, passOn), s::found::origin, "lib.ebo");
+        !entry::ok => refuse(s::k, entry::message);
+        else => entryAt(s, entry::path)
+    }
+}.
+
+entryKnown(s, library) = entryAt(s, if(library, "lib.ebo", "main.ebo")).
+
+entryAt(s, entry) = originHas(
+    guard((...s, entry: entry), entryThere, passOn),
+    s::found::origin,
+    entry
+).
+
+entryThere(s, there) = {
+    m = s::manifest.
+    r = s::r.
+    meta = (
+        source: s::found::source,
+        revision: s::found::revision,
+        name: m::name,
+        version: m::version,
+        edition: m::edition,
+        entry: s::entry,
+        manifest: s::digest
+    ).
+    id = identity(meta).
+    if {
+        !there => refuse(s::k, concat("missing package entry ", s::entry));
+        !isNull(known(r::lock::packages, id)) => deliver(s::k, (r: r, id: id));
+        count(entries(r::lock::packages)) >= PACKAGES => refuse(s::k, "too many packages");
+        else => dependencies(
+            guard((k: s::k, id: id), complete, passOn),
+            s::c,
+            (
+                lock: withPackage(r::lock, id, meta),
+                manifests: put(r::manifests, id, m),
+                origins: put(r::origins, id, s::found::origin),
+                attempts: r::attempts,
+                imports: r::imports
+            ),
+            id,
+            s::depth + 1
+        )
+    }
+}.
+
+complete(s, r) = deliver(s::k, (r: r, id: s::id)).
+
+# ---- Reading while linking ----
+
+# The answer has `r` with the new pins and the source of the module.
+pub read(k, c, r, importer, request) = {
+    origin = identifier(c::root, importer).
+    s = (k: k, c: c, r: r, importer: importer, request: request, origin: origin).
+    if {
+        r::imports >= IMPORTS => refuse(k, "too many imports");
+        isNull(origin) => refuse(k, outside(importer));
+        begins(importer, WEB) | begins(request, "https:") =>
+            requested(guard(s, readUrl, passOn), importer, request);
+        else => readFile(s)
+    }
+}.
+
+readUrl(s, address) = pinnedUrl(guard(s, linked, passOn), s::c, s::r, address).
+
+pinnedUrl(k, c, r, address) = {
+    pin = known(r::lock::files, address).
+    s = (k: k, c: c, r: r, location: address, name: address, profile: "auto").
+    if(
+        isNull(pin),
+        download(guard(s, pinning, passOn), c, address),
+        cached(guard(s, pinned, passOn), c::root, pin, address)
+    )
+}.
+
+# Pin new bytes and read them as a module.
+pinning(s, bytes) = store(guard((...s, bytes: bytes), stored, passOn), s::c::root, bytes).
+
+stored(s, pin) = decode(
+    guard(
+        (k: s::k, r: withLock(s::r, withFile(s::r::lock, s::name, pin))),
+        sourced,
+        passOn
+    ),
+    s::location,
+    s::bytes,
+    s::profile,
+    null(),
+    null()
+).
+
+pinned(s, bytes) = decode(
+    guard((k: s::k, r: s::r), sourced, passOn),
+    s::location,
+    bytes,
+    s::profile,
+    null(),
+    null()
+).
+
+sourced(s, source) = deliver(s::k, (r: s::r, source: source)).
+
+acquire(k, c, r, id, path) = {
+    name = join([id, path], "/").
+    pin = known(r::lock::files, name).
+    s = (
+        k: k,
+        c: c,
+        r: r,
+        location: concat(INSTANCE, name),
+        name: name,
+        profile: profileOf(known(r::lock::packages, id))
+    ).
+    if(
+        isNull(pin),
+        originRead(guard(s, pinning, passOn), c, known(r::origins, id), path),
+        cached(guard(s, pinned, passOn), c::root, pin, name)
+    )
+}.
+
+readFile(s) = {
+    owner = split(s::origin, "/")[0].
+    path = remove(s::origin, concat(owner, "/")).
+    alias = remove(s::request, "packages::").
+    r = s::r.
+    if {
+        isNull(path) => refuse(s::k, "invalid module identity");
+        !isNull(alias) => {
+            edge = known(r::lock::bindings, pair(owner, alias)).
+            if(
+                isNull(edge),
+                refuse(s::k, concat("undeclared package ", alias)),
+                acquire(
+                    guard(s, linked, passOn),
+                    s::c,
+                    r,
+                    edge::target,
+                    known(r::lock::packages, edge::target)::entry
+                )
+            )
+        };
+        owner == ROOT => {
+            manifest = known(r::manifests, ROOT).
+            localModule(
+                guard(s, readLocal, passOn),
+                s::c::root,
+                manifest,
+                projectProfile(manifest),
+                s::importer,
+                s::request
+            )
+        };
+        else => find(
+            guard((...s, owner: owner), readFound, passOn),
+            known(r::origins, owner),
+            originHas,
+            path,
+            s::request,
+            known(r::manifests, owner)
+        )
+    }
+}.
+
+readLocal(s, source) = linked(s, (r: s::r, source: source)).
+
+readFound(s, found) = acquire(
+    guard((...s, parts: found::parts), readParts, passOn),
+    s::c,
+    s::r,
+    s::owner,
+    found::path
+).
+
+readParts(s, found) = {
+    o = found::source.
+    linked(
+        s,
+        (
+            r: found::r,
+            source: (
+                location: o::location,
+                kind: o::kind,
+                bytes: o::bytes,
+                shards: o::shards,
+                profile: o::profile,
+                components: s::parts,
+                iri: o::iri
+            )
+        )
+    )
+}.
+
+linked(s, found) = {
+    r = found::r.
+    target = identifier(s::c::root, found::source::location).
+    components = found::source::components.
+    old = known(r::lock::links, pair(s::origin, s::request)).
+    if {
+        isNull(target) => refuse(s::k, outside(found::source::location));
+        if(
+            isNull(old),
+            false,
+            old::target != target | !same(old::components, components)
+        ) => refuse(
+            s::k,
+            join(["dependency ", s::request, " changed while resolving"], "")
+        );
+        else => deliver(
+            s::k,
+            (
+                state: (
+                    c: s::c,
+                    r: (
+                        lock: withLink(r::lock, s::origin, s::request, target, components),
+                        manifests: r::manifests,
+                        origins: r::origins,
+                        attempts: r::attempts,
+                        imports: r::imports + if(isNull(old), 1, 0)
+                    )
+                ),
+                source: found::source
+            )
+        )
+    }
+}.
+
+# ---- Writing the lock ----
+
+# Resolve everything that `entry` needs and write the lock. Without `update` a
+# URL has to have the bytes that the old lock pins. The answer is the new lock.
+pub fetch(k, c, entry, update) = manifestAt(
+    guard((k: k, c: c, entry: entry, update: update), fetchRoot, passOn),
+    c::root
+).
+
+fetchRoot(s, found) = {
+    m = found::manifest.
+    path = relative(s::c::root, s::entry).
+    meta = rootPackage(m, found::digest, path).
+    r = (
+        lock: withPackage(empty(s::c::library), ROOT, meta),
+        manifests: if(isNull(m), emptyMap(), put(emptyMap(), ROOT, m)),
+        origins: emptyMap(),
+        attempts: 0,
+        imports: 0
+    ).
+    t = (...s, manifest: m, profile: profileOf(meta)).
+    if {
+        isNull(path) => refuse(s::k, outside(s::entry));
+        isNull(m) => fetchEntry(t, r);
+        else => dependencies(guard(t, fetchEntry, unresolved), s::c, r, ROOT, 0)
+    }
+}.
+
+unresolved(s, e) = refuse(s::k, messageOf(e)).
+
+fetchEntry(s, r) = textAt(guard((...s, r: r), fetchText, passOn), s::entry).
+
+link(s, r, source, next) = act(
+    "linkWith",
+    (source: source, read: "resolveRead", state: (c: s::c, r: r)),
+    s,
+    next
+).
+
+fetchText(s, text) = link(
+    s,
+    s::r,
+    (
+        location: s::entry,
+        kind: "text",
+        bytes: std::encoding::toUtf8(text),
+        shards: [],
+        profile: s::profile,
+        components: null(),
+        iri: null()
+    ),
+    fetchLinked
+).
+
+# Then the public modules of the packages that the entry does not use.
+fetchLinked(s, program) = {
+    r = program::state::r.
+    others(
+        (
+            k: s::k,
+            c: s::c,
+            entry: s::entry,
+            update: s::update,
+            manifest: s::manifest,
+            modules: program::modules,
+            packages: [e for e in inOrder(r::lock::packages) if e::key != ROOT]
+        ),
+        r,
+        0,
+        places(emptyMap(), program::modules)
+    )
+}.
+
+others(s, r, i, seen) = if(
+    i == count(s::packages),
+    lockfile::read(
+        guard((...s, text: render(r::lock)), fetchRead, passOn),
+        render(r::lock),
+        s::c::library
+    ),
+    {
+        id = s::packages[i]::key.
+        entry = s::packages[i]::value::entry.
+        if(
+            !isNull(known(seen, join([INSTANCE, id, "/", entry], ""))),
+            others(s, r, i + 1, seen),
+            acquire(
+                guard((k: s::k, c: s::c, s: s, i: i, seen: seen), otherSource, passOn),
+                s::c,
+                r,
+                id,
+                entry
+            )
+        )
+    }
+).
+
+otherSource(t, found) = link(t, found::r, found::source, otherLinked).
+
+otherLinked(t, program) = others(
+    t::s,
+    program::state::r,
+    t::i + 1,
+    places(t::seen, program::modules)
+).
+
+fetchRead(s, l) = act(
+    "exists",
+    within(s::c::root, LOCK),
+    (...s, lock: l),
+    fetchOld
+).
+
+fetchOld(s, there) = if(
+    there & !s::update,
+    textAt(guard(s, oldText, passOn), within(s::c::root, LOCK)),
+    fetchCheck(s, null())
+).
+
+oldText(s, text) = lockfile::read(guard(s, oldRead, passOn), text, s::c::library).
+
+oldRead(s, old) = urlPins(guard(s, oldPins, passOn), old).
+
+oldPins(s, pins) = urlPins(guard((...s, pins: pins), newPins, passOn), s::lock).
+
+newPins(s, pins) = {
+    changed = [
+        e for e in inOrder(pins) if if(
+            isNull(known(s::pins, e::key)),
+            false,
+            known(s::pins, e::key) != e::value
+        )
+    ].
+    if(
+        count(changed) == 0,
+        fetchCheck(s, null()),
+        refuse(
+            s::k,
+            join(
+                [
+                    "SHA-256 mismatch at ",
+                    changed[0]::key,
+                    " (expected ",
+                    known(s::pins, changed[0]::key),
+                    ", got ",
+                    changed[0]::value,
+                    "). Review the change before ebo package fetch --update"
+                ],
+                ""
+            )
+        )
+    )
+}.
+
+asLocked(s) = (manifest: s::manifest, lock: s::lock, locked: true).
+
+fetchCheck(s, nothing) = validate(guard(s, fetchValid, passOn), s::c, asLocked(s), false).
+
+fetchValid(s, nothing) = verify(guard(s, fetchVerified, passOn), s::c, asLocked(s), s::modules).
+
+fetchVerified(s, nothing) = replaceFile(
+    guard(s, fetchWritten, passOn),
+    within(s::c::root, LOCK),
+    s::text
+).
+
+fetchWritten(s, nothing) = deliver(s::k, s::lock).

@@ -1,0 +1,337 @@
+# `ebo add` and `ebo package fetch`, and how a project reads its modules. Only
+# an explicit fetch gets anything from a registry, Git or the network.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ toUtf8 } = std::encoding.
+{ try, failed, fail, ask, finish, finished, usage, follow } = src::steps.
+{ guard, then, act, refuse, deliver, passOn } = src::calls.
+{ remove, within } = src::names.
+{ isName } = src::package.
+{ MANIFEST, LOCK, begins, manifestAt, textAt, replaceFile } = src::sources.
+{ projectProfile } = src::project.
+projects = src::project.
+resolve = src::resolve.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+# The end of a program that answers a value.
+last = guard(null(), finished, failed).
+
+# ---- For the host ----
+
+pub open(c) = projects::open(last, c).
+
+# The manifest of the project, or null.
+pub manifest(c) = manifestAt(then(null(), onlyManifest), c::root).
+
+onlyManifest(nothing, found) = finish(found::manifest).
+
+# The project as a program uses it. With `locked` it has to be as the lock says.
+pub configure(c, p, location, profile) = {
+    locked = (manifest: p::manifest, lock: p::lock, locked: true).
+    projects::checkEntry(
+        guard((c: c, p: locked), entryChecked, failed),
+        c,
+        locked,
+        location,
+        profile
+    )
+}.
+
+entryChecked(s, nothing) = projects::validate(then(s, configured), s::c, s::p, false).
+
+configured(s, nothing) = finish(s::p).
+pub load(c, p, importer, request) = projects::load(last, c, p, importer, request).
+pub verify(c, p, modules) = projects::verify(last, c, p, modules).
+
+# What the linker reads during a fetch. The answer has the next state.
+pub replayRead(s, importer, request) = projects::read(
+    then(s, replayed),
+    s::c,
+    s::p,
+    importer,
+    request
+).
+
+replayed(s, source) = finish((state: s, source: source)).
+pub resolveRead(s, importer, request) = resolve::read(last, s::c, s::r, importer, request).
+pub fetch(c, entry, update) = resolve::fetch(last, c, entry, update).
+pub recover(c, p, entry) = projects::recover(last, c, p, entry).
+
+# ---- Commands ----
+
+pub start(command, arguments) = if(
+    command == "add",
+    if(
+        count(arguments) == 0,
+        usage(),
+        addOptions(
+            arguments,
+            1,
+            (
+                source: concat("pkg:", arguments[0]),
+                requirement: "*",
+                revision: null()
+            )
+        )
+    ),
+    ask("surroundings", null(), arguments, fetchStart)
+).
+
+# ---- `ebo add` ----
+
+addOptions(a, i, dep) = if {
+    i == count(a) => ask("projectRoot", null(), (alias: a[0], dep: dep), addAt);
+    i + 1 == count(a) => usage();
+    a[i] == "--source" => addOptions(
+        a,
+        i + 2,
+        (source: a[i + 1], requirement: dep::requirement, revision: dep::revision)
+    );
+    a[i] == "--version" => addOptions(
+        a,
+        i + 2,
+        (source: dep::source, requirement: a[i + 1], revision: dep::revision)
+    );
+    a[i] == "--revision" => addOptions(
+        a,
+        i + 2,
+        (source: dep::source, requirement: dep::requirement, revision: a[i + 1])
+    );
+    else => usage()
+}.
+
+# A new manifest goes into the current folder.
+addAt(s, at) = ask(
+    "exists",
+    within(at::root, MANIFEST),
+    (alias: s::alias, dep: s::dep, root: at::root, folder: at::folder),
+    addFolder
+).
+
+addFolder(s, there) = {
+    folder = if(there, s::root, s::folder).
+    t = (
+        alias: s::alias,
+        dep: s::dep,
+        folder: folder,
+        path: within(folder, MANIFEST)
+    ).
+    if(
+        !isName(s::alias) | s::alias == "project",
+        fail("expected a local dependency alias"),
+        ask("exists", t::path, t, addText)
+    )
+}.
+
+addText(s, there) = if(
+    there,
+    textAt(then(s, addTo), s::path),
+    addTo(s, newManifest(s::folder))
+).
+
+newManifest(folder) = {
+    name = replaceRegex(folder, "^.*/", "").
+    plain = if(
+        name != "" & matchesRegex(name, "^[\\p{Alphabetic}\\p{N}_-]+$"),
+        name,
+        "app"
+    ).
+    join(
+        [
+            ":: = <ebo:project/>.\nproject: Package { name ",
+            toJson(plain),
+            "; version \"0.1.0\"; edition \"2027\"; dependencies [] }.\n"
+        ],
+        ""
+    )
+}.
+
+addTo(s, text) = ask("readManifest", text, (s: s, text: text), addRead).
+
+addRead(t, manifest) = if(
+    count([1 for d in manifest::dependencies if d::alias == t::s::alias]) > 0,
+    fail(join(["dependency alias ", t::s::alias, " already exists"], "")),
+    ask("listEnd", (text: t::text, field: "dependencies"), t, addListed)
+).
+
+addListed(t, list) = {
+    alias = t::s::alias.
+    dep = t::s::dep.
+    revision = if(isNull(dep::revision), "", concat("; revision ", toJson(dep::revision))).
+    listed = if(
+        isNull(list),
+        join([t::text, "\nproject dependencies [", alias, "].\n"], ""),
+        join([list::before, if(list::empty, "", ", "), alias, list::after], "")
+    ).
+    text = join(
+        [
+            listed,
+            "\n",
+            alias,
+            ": Dependency { source ",
+            toJson(dep::source),
+            "; version ",
+            toJson(dep::requirement),
+            revision,
+            " }.\n"
+        ],
+        ""
+    ).
+    ask("readManifest", text, (s: t::s, text: text), addChecked)
+}.
+
+addChecked(t, manifest) = replaceFile(then(t, addWritten), t::s::path, t::text).
+
+addWritten(t, nothing) = ask(
+    "write",
+    join(
+        [
+            "Added ",
+            t::s::alias,
+            " to ",
+            MANIFEST,
+            ". Run ebo package fetch with your entry file.\n"
+        ],
+        ""
+    ),
+    null(),
+    finished
+).
+
+# ---- `ebo package fetch` ----
+
+fetchStart(arguments, here) = fetchOptions(
+    arguments,
+    0,
+    (registry: here::registry, path: null(), flags: []),
+    here::library
+).
+
+FLAGS = ["--allow-network", "--offline", "--locked", "--update"].
+
+fetchOptions(a, i, o, library) = if {
+    i == count(a) => fetchChecked(o, library);
+    a[i] == "--registry" & i + 1 == count(a) => usage();
+    a[i] == "--registry" => fetchOptions(
+        a,
+        i + 2,
+        (registry: a[i + 1], path: o::path, flags: o::flags),
+        library
+    );
+    a[i] in FLAGS => fetchOptions(
+        a,
+        i + 1,
+        (registry: o::registry, path: o::path, flags: concat(o::flags, [a[i]])),
+        library
+    );
+    isNull(o::path) & !begins(a[i], "-") => fetchOptions(
+        a,
+        i + 1,
+        (registry: o::registry, path: a[i], flags: o::flags),
+        library
+    );
+    else => usage()
+}.
+
+fetchChecked(o, library) = {
+    network = "--allow-network" in o::flags.
+    offline = "--offline" in o::flags.
+    locked = "--locked" in o::flags.
+    update = "--update" in o::flags.
+    if {
+        update & (locked | offline) =>
+            fail("--update cannot be combined with --locked or --offline");
+        network & offline => fail("--offline and --allow-network conflict");
+        isNull(o::path) => usage();
+        else => ask(
+            "realPath",
+            o::path,
+            (
+                registry: o::registry,
+                library: library,
+                network: network,
+                offline: offline,
+                locked: locked,
+                update: update
+            ),
+            fetchFolder
+        )
+    }
+}.
+
+fetchFolder(s, path) = ask("projectRoot", path, (o: s, path: path), fetchIn).
+
+fetchIn(s, at) = {
+    o = s::o.
+    t = (
+        path: s::path,
+        locked: o::locked,
+        update: o::update,
+        c: (
+            root: at::root,
+            registry: o::registry,
+            network: o::network,
+            library: o::library
+        )
+    ).
+    if(
+        o::offline,
+        ask("exists", within(at::root, LOCK), t, fetchLocked),
+        fetchLocked(t, false)
+    )
+}.
+
+fetchLocked(s, there) = if(
+    s::locked | there,
+    projects::open(then(s, fetchOpen), s::c),
+    resolve::fetch(then(s, fetched), s::c, s::path, s::update)
+).
+
+fetchOpen(s, p) = textAt(
+    then((path: s::path, c: s::c, p: p), fetchRecover),
+    s::path
+).
+
+fetchRecover(s, text) = projects::recover(
+    then(null(), recovered),
+    s::c,
+    s::p,
+    (
+        location: s::path,
+        kind: "text",
+        bytes: toUtf8(text),
+        shards: [],
+        profile: projectProfile(s::p::manifest),
+        components: null(),
+        iri: null()
+    )
+).
+
+recovered(nothing, done) = ask(
+    "write",
+    "Verified package.lock.ebo and all cached resources\n",
+    null(),
+    finished
+).
+
+fetched(s, l) = ask(
+    "write",
+    join(
+        [
+            "Wrote ",
+            LOCK,
+            " (",
+            toJson(count(entries(l::packages)) - 1),
+            " packages, ",
+            toJson(count(entries(l::files))),
+            " pinned files, ",
+            toJson(count(entries(l::links))),
+            " imports)\n"
+        ],
+        ""
+    ),
+    null(),
+    finished
+).

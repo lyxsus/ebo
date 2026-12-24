@@ -1,0 +1,49 @@
+# Texts that name files, folders and digests.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+pub NUL = parseJson("\"\\u0000\"").
+
+# A SHA-256 digest.
+pub PIN = "^[0-9a-f]{64}$".
+
+# The text after its beginning, or null if it begins otherwise.
+pub remove(text, beginning) = {
+    parts = split(text, beginning).
+    if(
+        parts[0] != "" | count(parts) == 1,
+        null(),
+        join([parts[i] for i in std::nn::arange(1, count(parts), 1)], beginning)
+    )
+}.
+
+# A path inside a folder, or null for a path elsewhere.
+pub relative(folder, path) = if {
+    path == folder => "";
+    else => remove(path, if(folder == "/", "/", concat(folder, "/")))
+}.
+pub inside(folder, path) = !isNull(relative(folder, path)).
+
+# The folder that a path is in.
+pub parent(path) = {
+    folder = replaceRegex(path, "/[^/]*$", "").
+    if(folder == "", "/", folder)
+}.
+pub within(folder, path) = join([if(folder == "/", "", folder), path], "/").
+
+# A path from the project, also for a file above or beside it.
+pub portable(folder, path) = {
+    follow(up, here) = if {
+        inside(here, path) => join(
+            concat(
+                [".." for i in std::nn::arange(0, up, 1)],
+                [relative(here, path)]
+            ),
+            "/"
+        );
+        here == "/" => path;
+        else => follow(up + 1, parent(here))
+    }.
+    follow(0, folder)
+}.

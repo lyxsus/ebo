@@ -1,0 +1,1124 @@
+# A project with its `package.lock.ebo`: check that everything it pins is
+# still what it was, and read a module as the lock says. Nothing here picks
+# another version, or falls back from a pinned module to a file or a URL.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ toUtf8 } = std::encoding.
+{ same } = src::steps.
+{ guard, act, refuse, deliver, passOn, prefixed } = src::calls.
+{ remove, relative, inside, parent, within, portable } = src::names.
+{ normalize, choose } = src::package.
+{ ROOT, known, inOrder, pair, profileOf, isWeb } = src::lock.
+lockfile = src::lock.
+{
+    MANIFEST, LOCK, INSTANCE, WEB, COMMIT, begins, bytesOf, fileIn, textAt, manifestAt, cached, isCached, keep, store, verified, url, download, requested, openTree, originRead, find, decode, nameOf, localModule, outside
+} = src::sources.
+pub rootPackage(manifest, digest, entry) = (
+    source: "workspace",
+    revision: "",
+    name: if(isNull(manifest), "script", manifest::name),
+    version: if(isNull(manifest), "", manifest::version),
+    edition: if(isNull(manifest), "auto", manifest::edition),
+    entry: entry,
+    manifest: digest
+).
+
+# How the names of a project resolve.
+pub projectProfile(manifest) = if(
+    isNull(manifest),
+    "auto",
+    profileOf((edition: manifest::edition))
+).
+
+# The project in the folder `c::root`. It has a manifest or null, a lock or
+# null, and whether it has to be used as locked.
+pub open(k, c) = manifestAt(guard((k: k, c: c), openLock, passOn), c::root).
+
+openLock(s, found) = act(
+    "entryKinds",
+    [within(s::c::root, LOCK)],
+    (k: s::k, c: s::c, found: found),
+    lockKind
+).
+
+lockKind(s, kinds) = if(
+    kinds[0] == "none",
+    deliver(s::k, (manifest: s::found::manifest, lock: null(), locked: false)),
+    textAt(guard(s, lockText, passOn), within(s::c::root, LOCK))
+).
+
+lockText(s, text) = lockfile::read(
+    guard(
+        (k: s::k, found: s::found),
+        lockRead,
+        lockWrong
+    ),
+    text,
+    s::c::library
+).
+
+lockWrong(s, message) = refuse(s::k, join([LOCK, ": ", message], "")).
+
+lockRead(s, l) = {
+    meta = known(l::packages, ROOT).
+    now = rootPackage(s::found::manifest, s::found::digest, meta::entry).
+    if(
+        same(meta, now),
+        deliver(s::k, (manifest: s::found::manifest, lock: l, locked: false)),
+        refuse(
+            s::k,
+            "stale package.lock.ebo: package.ebo changed. Run ebo package fetch"
+        )
+    )
+}.
+
+# ---- Reading a module ----
+
+# What a lock calls a location, or null for one outside the project.
+pub identifier(root, location) = {
+    id = remove(location, INSTANCE).
+    path = relative(root, location).
+    if {
+        !isNull(id) => id;
+        begins(location, WEB) => location;
+        isNull(path) => null();
+        else => join([ROOT, path], "/")
+    }
+}.
+
+readsWeb(importer, request) = begins(importer, WEB) | begins(request, "https:").
+
+# Read a module that a program imports. The answer is null for an old project
+# whose URLs are in `ebo.json`, and for a request that is no path.
+pub load(k, c, p, importer, request) = {
+    web = readsWeb(importer, request).
+    own = begins(importer, INSTANCE).
+    paths = [
+        b for b in ["src::", "project:", "project-path:", "packages::"] if begins(request, b)
+    ].
+    if {
+        web & isNull(p::lock) & !p::locked & !own => deliver(k, null());
+        matchesRegex(request, ":") & !web & count(paths) == 0 & !own => deliver(k, null());
+        else => read(k, c, p, importer, request)
+    }
+}.
+pub read(k, c, p, importer, request) = {
+    origin = identifier(c::root, importer).
+    web = readsWeb(importer, request).
+    s = (k: k, c: c, p: p, importer: importer, request: request, origin: origin).
+    edge = if(
+        isNull(p::lock) | isNull(origin),
+        null(),
+        known(p::lock::links, pair(origin, request))
+    ).
+    if {
+        isNull(origin) => refuse(k, outside(importer));
+        !web & !begins(importer, INSTANCE) & !begins(request, "packages::") => localModule(
+            guard((...s, edge: edge), localRead, passOn),
+            c::root,
+            p::manifest,
+            projectProfile(p::manifest),
+            importer,
+            request
+        );
+        isNull(p::lock) => refuse(
+            k,
+            join(["no pinned package for ", request, ". Use ebo package fetch"], "")
+        );
+        isNull(edge) => refuse(
+            k,
+            join(["no locked import ", origin, " -> ", request, ". Use ebo package fetch"], "")
+        );
+        else => pinnedRead((...s, edge: edge, pin: known(p::lock::files, edge::target)), web)
+    }
+}.
+
+localRead(s, source) = {
+    target = identifier(s::c::root, source::location).
+    if(
+        !s::p::locked | if(
+            isNull(s::edge),
+            false,
+            s::edge::target == target & same(s::edge::components, source::components)
+        ),
+        deliver(s::k, source),
+        refuse(
+            s::k,
+            join(
+                [
+                    "stale or missing import ",
+                    s::origin,
+                    " -> ",
+                    s::request,
+                    " in package.lock.ebo"
+                ],
+                ""
+            )
+        )
+    )
+}.
+
+pinnedRead(s, web) = if {
+    isNull(s::pin) => refuse(s::k, concat("missing lock digest for ", s::edge::target));
+    web => requested(guard(s, webTarget, passOn), s::importer, s::request);
+    else => cached(guard(s, packageBytes, passOn), s::c::root, s::pin, s::edge::target)
+}.
+
+webTarget(s, address) = if {
+    address != s::edge::target | !isNull(s::edge::components) => refuse(
+        s::k,
+        concat("incorrect URL resolution for ", s::request)
+    );
+    s::c::network => isCached(guard(s, webCached, passOn), s::c::root, s::pin);
+    else => webPinned(s, null())
+}.
+
+webCached(s, there) = if(
+    there,
+    webPinned(s, null()),
+    download(guard(s, webLoaded, passOn), s::c, s::edge::target)
+).
+
+webLoaded(s, bytes) = verified(guard(s, webVerified, passOn), bytes, s::pin).
+
+webVerified(s, bytes) = store(guard(s, webPinned, passOn), s::c::root, bytes).
+
+webPinned(s, nothing) = cached(guard(s, webBytes, passOn), s::c::root, s::pin, s::edge::target).
+
+webBytes(s, bytes) = decode(s::k, s::edge::target, bytes, "auto", null(), null()).
+
+# The part before the first slash and the rest.
+halves(id) = {
+    owner = split(id, "/")[0].
+    path = remove(id, concat(owner, "/")).
+    (owner: owner, path: path)
+}.
+
+packageBytes(s, bytes) = {
+    importer = halves(s::origin).
+    to = halves(s::edge::target).
+    package = known(s::p::lock::packages, to::owner).
+    t = (...s, bytes: bytes, here: importer, there: to, package: package).
+    if {
+        isNull(importer::path) => refuse(s::k, "invalid owner");
+        isNull(to::path) => refuse(s::k, "invalid locked target");
+        isNull(package) => refuse(s::k, "unknown package instance");
+        to::owner == ROOT => refuse(s::k, "external code cannot read the workspace");
+        else => packageManifest(guard(t, packageChecked, passOn), s::c, to::owner, package)
+    }
+}.
+
+packageManifest(k, c, id, package) = if(
+    package::manifest == "",
+    deliver(k, null()),
+    parsedManifest(k, c, package::manifest, join([id, MANIFEST], "/"))
+).
+
+parsedManifest(k, c, pin, location) = cached(guard((k: k), manifestBytes, passOn), c::root, pin, location).
+
+manifestBytes(s, bytes) = act("textOf", bytes, s, manifestSource).
+
+manifestSource(s, text) = act("readManifest", text, s, manifestDone).
+
+manifestDone(s, manifest) = deliver(s::k, manifest).
+
+lockHas(k, o, path) = deliver(k, !isNull(known(o::files, join([o::id, path], "/")))).
+
+packageChecked(t, manifest) = {
+    alias = remove(t::request, "packages::").
+    edge = if(
+        isNull(alias),
+        null(),
+        known(t::p::lock::bindings, pair(t::here::owner, alias))
+    ).
+    u = (...t, manifest: manifest).
+    if {
+        isNull(alias) => find(
+            guard(u, packageFound, passOn),
+            (files: t::p::lock::files, id: t::there::owner),
+            lockHas,
+            t::here::path,
+            t::request,
+            manifest
+        );
+        if(isNull(edge), true, edge::target != t::there::owner) | t::package::entry != t::there::path | !isNull(
+            t::edge::components
+        ) => refuse(t::k, concat("invalid binding for ", alias));
+        else => packageNamed(u)
+    }
+}.
+
+packageFound(u, found) = if(
+    u::there::owner != u::here::owner | found::path != u::there::path | !same(
+        found::parts,
+        u::edge::components
+    ),
+    refuse(u::k, concat("incorrect package resolution for ", u::request)),
+    packageNamed(u)
+).
+
+packageNamed(u) = nameOf(guard(u, packageDecoded, passOn), u::manifest, u::there::path).
+
+packageDecoded(u, iri) = decode(
+    u::k,
+    concat(INSTANCE, u::edge::target),
+    u::bytes,
+    profileOf(u::package),
+    u::edge::components,
+    iri
+).
+
+# ---- The linked program ----
+
+# Check the imports of a linked program against the lock. `modules` have a
+# location, and those with source of their own the `requests` they make.
+pub verify(k, c, p, modules) = if {
+    !p::locked => deliver(k, null());
+    isNull(p::lock) => refuse(k, "missing package.lock.ebo");
+    else => {
+        wrong(message) = (problem: message).
+        request(done, m, importer, r) = {
+            to = if(isNull(r::to), null(), identifier(c::root, r::to)).
+            edge = known(p::lock::links, pair(importer, r::path)).
+            if {
+                !isNull(done::problem) => done;
+                isNull(r::to) => (problem: "unresolved static import", seen: done::seen);
+                isNull(to) => (problem: outside(r::to), seen: done::seen);
+                if(isNull(edge), true, edge::target != to) => (
+                    problem: join(["unverified import ", importer, " -> ", to], ""),
+                    seen: done::seen
+                );
+                else => (
+                    problem: null(),
+                    seen: put(done::seen, pair(importer, r::path), true)
+                )
+            }
+        }.
+        module(done, m) = {
+            importer = identifier(c::root, m::location).
+            each(d, i) = request(d, m, importer, m::requests[i]).
+            if {
+                !isNull(done::problem) | !m::own => done;
+                isNull(importer) => (problem: outside(m::location), seen: done::seen);
+                isNull(m::requests) => (problem: "invalid dependency", seen: done::seen);
+                else => iterate(done, count(m::requests), each)
+            }
+        }.
+        each(done, i) = module(done, modules[i]).
+        done = iterate((problem: null(), seen: emptyMap()), count(modules), each).
+        lost = [
+            e::value for e in inOrder(p::lock::links) if begins(e::value::origin, concat(ROOT, "/")) & isNull(
+                known(done::seen, e::key)
+            )
+        ].
+        if {
+            !isNull(done::problem) => refuse(k, done::problem);
+            count(lost) > 0 => refuse(
+                k,
+                join(
+                    [
+                        "stale lock: removed import ",
+                        lost[0]::origin,
+                        " -> ",
+                        lost[0]::request
+                    ],
+                    ""
+                )
+            );
+            else => deliver(k, null())
+        }
+    }
+}.
+pub checkEntry(k, c, p, location, profile) = {
+    meta = if(isNull(p::lock), null(), known(p::lock::packages, ROOT)).
+    path = relative(c::root, location).
+    if {
+        isNull(meta) => refuse(
+            k,
+            "missing package.lock.ebo. Run ebo package fetch first"
+        );
+        isNull(path) => refuse(k, outside(location));
+        path != meta::entry | profile != profileOf(meta) => refuse(
+            k,
+            "stale lock for this entry or resolution profile"
+        );
+        else => deliver(k, null())
+    }
+}.
+
+# ---- Checking the lock ----
+
+# Walk from the project over every declared dependency, and check that the
+# lock has exactly these packages. With `recover`, put files that the cache
+# lacks back into it, from the places that the manifests name.
+pub validate(k, c, p, recover) = if(
+    isNull(p::lock),
+    refuse(k, "missing package.lock.ebo"),
+    {
+        part(done, e) = {
+            at = halves(e::key).
+            old = known(done, at::owner).
+            if(
+                isNull(at::path),
+                done,
+                put(
+                    done,
+                    at::owner,
+                    concat(if(isNull(old), [], old), [(path: at::path, pin: e::value)])
+                )
+            )
+        }.
+        all = inOrder(p::lock::files).
+        each(done, i) = part(done, all[i]).
+        walk(
+            (
+                k: k,
+                c: c,
+                l: p::lock,
+                recover: recover,
+                files: iterate(emptyMap(), count(all), each)
+            ),
+            (
+                queue: [(id: ROOT, manifest: p::manifest, base: c::root)],
+                seen: emptyMap(),
+                bindings: 0,
+                archives: emptyMap()
+            )
+        )
+    }
+).
+
+rest(list) = [list[i] for i in std::nn::arange(1, count(list), 1)].
+
+filesOf(v, id) = {
+    found = known(v::files, id).
+    if(isNull(found), [], found)
+}.
+
+# `v` stays the same all the way. `w` has what is left and what was seen.
+walk(v, w) = if {
+    count(w::queue) == 0 => walked(v, w);
+    !isNull(known(w::seen, w::queue[0]::id)) => walk(
+        v,
+        (
+            queue: rest(w::queue),
+            seen: w::seen,
+            bindings: w::bindings,
+            archives: w::archives
+        )
+    );
+    else => {
+        n = w::queue[0].
+        w2 = (
+            queue: rest(w::queue),
+            seen: put(w::seen, n::id, true),
+            bindings: w::bindings,
+            archives: w::archives
+        ).
+        s = (k: v::k, v: v, w: w2, node: n).
+        if(
+            isNull(n::base) | n::id == ROOT,
+            needs(s, w2, 0),
+            sources(s, 0)
+        )
+    }
+}.
+
+# The files of a package in a folder.
+sources(s, i) = {
+    files = filesOf(s::v, s::node::id).
+    if(
+        i == count(files),
+        needs(s, s::w, 0),
+        fileIn(
+            guard((k: s::k, s: s, i: i, pin: files[i]::pin), sourceAt, passOn),
+            s::node::base,
+            files[i]::path
+        )
+    )
+}.
+
+sourceAt(t, path) = bytesOf(guard((...t, path: path), sourceBytes, passOn), path, null()).
+
+sourceBytes(t, bytes) = verified(
+    guard(
+        (k: prefixed(t::k, concat(t::path, " changed: ")), t: t),
+        sourceVerified,
+        passOn
+    ),
+    bytes,
+    t::pin
+).
+
+sourceVerified(u, bytes) = if(
+    u::t::s::v::recover,
+    keep(guard(u::t, sourceKept, passOn), u::t::s::v::c::root, bytes),
+    sources(u::t::s, u::t::i + 1)
+).
+
+sourceKept(t, pin) = sources(t::s, t::i + 1).
+pub admits(requirement, version) = {
+    found = choose(requirement, [version]).
+    if(
+        found::ok,
+        (ok: count(found::fit) > 0, message: ""),
+        (ok: false, message: found::message)
+    )
+}.
+
+# The dependencies of a package, one after the other.
+needs(s, w, i) = {
+    v = s::v.
+    n = s::node.
+    if(
+        if(isNull(n::manifest), true, i == count(n::manifest::dependencies)),
+        walk(v, w),
+        {
+            dep = n::manifest::dependencies[i].
+            edge = known(v::l::bindings, pair(n::id, dep::alias)).
+            package = if(isNull(edge), null(), known(v::l::packages, edge::target)).
+            fits = if(
+                isNull(edge),
+                (ok: false, message: ""),
+                admits(dep::requirement, package::version)
+            ).
+            t = (
+                k: s::k,
+                s: s,
+                w: w,
+                i: i,
+                dep: dep,
+                id: if(isNull(edge), "", edge::target),
+                package: package
+            ).
+            if {
+                isNull(edge) => refuse(s::k, concat("missing lock binding for ", dep::alias));
+                edge::target != ROOT & edge::requested == dep::requirement & fits::message != "" =>
+                    refuse(s::k, fits::message);
+                edge::target == ROOT | edge::requested != dep::requirement | !fits::ok => refuse(
+                    s::k,
+                    join(
+                        [
+                            "incompatible locked dependency ",
+                            dep::alias,
+                            " ",
+                            dep::requirement
+                        ],
+                        ""
+                    )
+                );
+                else => origin(
+                    guard(
+                        (k: prefixed(s::k, concat(dep::alias, ": ")), t: t),
+                        originKnown,
+                        passOn
+                    ),
+                    v::c,
+                    n::base,
+                    known(v::l::packages, n::id),
+                    package,
+                    dep
+                )
+            }
+        }
+    )
+}.
+
+originKnown(u, local) = {
+    t = (...u::t, local: local).
+    v = t::s::v.
+    if(
+        v::recover,
+        recovered(
+            guard(
+                (k: prefixed(t::k, join(["fetch ", t::dep::alias, ": "], "")), t: t),
+                supplied,
+                passOn
+            ),
+            v,
+            t::w::archives,
+            t::s::node::id,
+            t::dep,
+            t::id
+        ),
+        child(t, t::w::archives)
+    )
+}.
+
+supplied(u, archives) = child(u::t, archives).
+
+# The manifest of the dependency, which has to say what the lock says.
+child(t0, archives) = {
+    t = (...t0, archives: archives).
+    p = t::package.
+    alias = t::dep::alias.
+    if {
+        p::manifest == "" & (p::name != "module" | p::version != "0.0.0" | p::edition != "2027") =>
+            refuse(t::k, concat("invalid standalone module identity for ", alias));
+        p::manifest == "" => queued(t, null());
+        isNull(t::local) => childCached(t, null());
+        else => textAt(guard(t, childText, passOn), within(t::local, MANIFEST))
+    }
+}.
+
+childText(t, text) = verified(
+    guard(
+        (
+            k: prefixed(
+                t::k,
+                join(["manifest changed for ", t::dep::alias, ": "], "")
+            ),
+            t: t
+        ),
+        childVerified,
+        passOn
+    ),
+    toUtf8(text),
+    t::package::manifest
+).
+
+childVerified(u, bytes) = if(
+    u::t::s::v::recover,
+    keep(guard(u::t, childCached, passOn), u::t::s::v::c::root, bytes),
+    childCached(u::t, null())
+).
+
+childCached(t, nothing) = parsedManifest(
+    guard(t, childRead, passOn),
+    t::s::v::c,
+    t::package::manifest,
+    join([t::dep::alias, MANIFEST], "/")
+).
+
+childRead(t, manifest) = {
+    p = t::package.
+    entry = if(isNull(manifest::entry), null(), normalize("", manifest::entry)).
+    if {
+        if(isNull(entry), false, !entry::ok) => refuse(t::k, entry::message);
+        manifest::name != p::name | manifest::version != p::version | manifest::edition != p::edition | if(
+            isNull(entry),
+            !(p::entry in ["lib.ebo", "main.ebo"]),
+            entry::path != p::entry
+        ) => refuse(t::k, concat("manifest identity mismatch for ", t::dep::alias));
+        else => queued(t, manifest)
+    }
+}.
+
+queued(t, manifest) = if(
+    isNull(known(t::s::v::l::files, join([t::id, t::package::entry], "/"))),
+    refuse(t::k, concat("no pinned entrypoint for ", t::dep::alias)),
+    needs(
+        t::s,
+        (
+            queue: concat(t::w::queue, [(id: t::id, manifest: manifest, base: t::local)]),
+            seen: t::w::seen,
+            bindings: t::w::bindings + 1,
+            archives: t::archives
+        ),
+        t::i + 1
+    )
+).
+
+walked(v, w) = if(
+    count(entries(w::seen)) != count(entries(v::l::packages)) | w::bindings != count(
+        entries(v::l::bindings)
+    ),
+    refuse(v::k, "unexpected or unreachable packages in lock"),
+    {
+        # The linker asks for single URLs as it reaches them in verified
+        # source. They are never read because the lock has them.
+        files = [
+            e for e in inOrder(v::l::files) if !(v::recover & begins(e::key, WEB))
+        ].
+        allCached((k: v::k, root: v::c::root, files: files, i: 0), null())
+    }
+).
+
+allCached(s, bytes) = if(
+    s::i == count(s::files),
+    deliver(s::k, null()),
+    cached(
+        guard(
+            (k: s::k, root: s::root, files: s::files, i: s::i + 1),
+            allCached,
+            passOn
+        ),
+        s::root,
+        s::files[s::i]::value,
+        s::files[s::i]::key
+    )
+).
+
+# ---- The source of a package ----
+
+pub isPath(source) = !matchesRegex(source, "^/|[:\\x00\\\\]").
+pub isGit(dep) = !isNull(dep::revision) | matchesRegex(dep::source, "\\.git$").
+
+# The last part of the path of a URL, and the URL of its folder.
+pub leafOf(address) = {
+    parts = split(split(address, "?")[0], "/").
+    parts[count(parts) - 1]
+}.
+pub folderOf(address) = replaceRegex(split(address, "?")[0], "[^/]*$", "").
+
+# The name of a package commits to its bytes. Check on its own that it comes
+# from where its owner says: packages with the same files can still be
+# different ones. The answer is its folder, or null if it has none here.
+origin(k, c, base, owner, p, dep) = {
+    name = remove(dep::source, "pkg:").
+    s = (k: k, c: c, base: base, owner: owner, p: p, dep: dep).
+    if {
+        !isNull(name) => if(
+            p::name != name | !isNull(dep::revision) | p::manifest == "",
+            refuse(k, "registry source mismatch"),
+            originIs(s, join(["pkg:", name, "@", p::version], ""), "", null())
+        );
+        isWeb(owner) | begins(dep::source, "https:") => url(
+            guard(s, originUrl, passOn),
+            if(isWeb(owner), owner::source, null()),
+            dep::source
+        );
+        !isPath(dep::source) => refuse(k, "expected a relative dependency path");
+        owner::source == "workspace" =>
+            act("exists", within(c::root, dep::source), s, originThere);
+        isGit(dep) => refuse(k, "local Git sources require a direct project declaration");
+        else => {
+            found = normalize("", dep::source).
+            if(
+                found::ok,
+                originFolder(
+                    (
+                        ...s,
+                        expected: join([owner::source, found::path], "/"),
+                        inherited: owner::revision
+                    )
+                ),
+                refuse(k, found::message)
+            )
+        }
+    }
+}.
+
+originUrl(s, address) = {
+    leaf = leafOf(address).
+    whole = leaf == "" | leaf == MANIFEST.
+    if {
+        isGit(s::dep) => originIs(s, address, "", null());
+        whole & s::p::manifest == "" => refuse(s::k, "missing URL manifest");
+        !whole & (s::p::manifest != "" | leaf != s::p::entry) =>
+            refuse(s::k, "URL entry mismatch");
+        else => originIs(s, address, "", null())
+    }
+}.
+
+# An immutable commit can still be used once its repository is gone.
+originThere(s, there) = if {
+    there | !isGit(s::dep) =>
+        act("realPath", within(s::c::root, s::dep::source), s, originReal);
+    !begins(s::p::source, "local:") => refuse(s::k, "expected a local Git source");
+    else => originIs(s, s::p::source, "", null())
+}.
+
+originReal(s, path) = originFolder(
+    (
+        ...s,
+        expected: concat("local:", portable(s::c::root, path)),
+        inherited: ""
+    )
+).
+
+originFolder(s) = if(
+    isNull(s::base) | isGit(s::dep),
+    originIs(s, s::expected, s::inherited, null()),
+    act("realPath", within(s::base, s::dep::source), s, originPath)
+).
+
+originPath(s, path) = if(
+    s::owner::source != "workspace" & !inside(s::base, path),
+    refuse(s::k, "local dependency escaped declared root"),
+    act("entryKinds", [path], (s: s, k: s::k, path: path), originKind)
+).
+
+originKind(t, kinds) = {
+    s = t::s.
+    file = split(t::path, "/")[count(split(t::path, "/")) - 1].
+    single = kinds[0] == "file" & file != MANIFEST.
+    if {
+        single & (s::p::manifest != "" | file != s::p::entry) =>
+            refuse(s::k, "local entry mismatch");
+        !single & s::p::manifest == "" => refuse(s::k, "missing local manifest");
+        else => originIs(
+            s,
+            s::expected,
+            s::inherited,
+            if(kinds[0] == "file", parent(t::path), t::path)
+        )
+    }
+}.
+
+originIs(s, expected, inherited, local) = {
+    p = s::p.
+    wanted = s::dep::revision.
+    if {
+        expected != p::source => refuse(
+            s::k,
+            join(["locked source mismatch: expected ", expected, ", got ", p::source], "")
+        );
+        isGit(s::dep) & (
+            !matchesRegex(p::revision, COMMIT) | p::manifest == "" | if(
+                isNull(wanted),
+                false,
+                matchesRegex(wanted, COMMIT) & lower(wanted) != lower(p::revision)
+            )
+        ) => refuse(s::k, "missing or incompatible immutable Git commit");
+        !isGit(s::dep) & inherited != p::revision => refuse(s::k, "unexpected locked revision");
+        else => deliver(s::k, local)
+    }
+}.
+
+# ---- Recovering files ----
+
+# An archive says where the files of a package come from, with a prefix. Every
+# place starts from an edge of a manifest. A location in the lock is never read
+# as a path of its own. The answer is the archives with this package.
+recovered(k, v, archives, owner, dep, id) = {
+    p = known(v::l::packages, id).
+    name = remove(dep::source, "pkg:").
+    s = (k: k, v: v, archives: archives, id: id, p: p, dep: dep).
+    if {
+        !isNull(known(archives, id)) => deliver(k, archives);
+        !isNull(name) => supply(
+            s,
+            (kind: "registry", name: name, version: p::version, prefix: "")
+        );
+        isWeb(p) => supply(s, (kind: "web", address: folderOf(p::source), prefix: ""));
+        isGit(dep) & begins(p::source, WEB) => supply(
+            s,
+            (kind: "git", source: p::source, commit: p::revision, prefix: "")
+        );
+        isGit(dep) & (owner != ROOT | !isPath(dep::source)) => refuse(
+            k,
+            "expected a declared project Git source or HTTPS URL"
+        );
+        isGit(dep) => act("exists", within(v::c::root, dep::source), s, gitThere);
+        matchesRegex(dep::source, ":") | isNull(known(archives, owner)) => deliver(k, archives);
+        else => {
+            above = known(archives, owner).
+            sub = normalize("", dep::source).
+            path = if(sub::ok, normalize(above::prefix, sub::path), sub).
+            if(
+                path::ok,
+                supply(s, placed(above, path::path)),
+                refuse(k, path::message)
+            )
+        }
+    }
+}.
+
+placed(a, prefix) = if {
+    a::kind == "registry" =>
+        (kind: a::kind, name: a::name, version: a::version, prefix: prefix);
+    a::kind == "git" =>
+        (kind: a::kind, source: a::source, commit: a::commit, prefix: prefix);
+    else => (kind: a::kind, address: a::address, prefix: prefix)
+}.
+
+gitArchive(s) = (
+    kind: "git",
+    source: s::dep::source,
+    commit: s::p::revision,
+    prefix: ""
+).
+
+gitThere(s, there) = if(
+    there,
+    act("realPath", within(s::v::c::root, s::dep::source), s, gitReal),
+    supply(s, gitArchive(s))
+).
+
+gitReal(s, path) = if(
+    s::p::source != concat("local:", portable(s::v::c::root, path)),
+    refuse(s::k, "locked Git source changed"),
+    supply(s, gitArchive(s))
+).
+
+supply(s, archive) = {
+    manifest = if(
+        s::p::manifest == "",
+        [],
+        [(path: MANIFEST, pin: s::p::manifest)]
+    ).
+    supplies(
+        (
+            k: s::k,
+            v: s::v,
+            archives: put(s::archives, s::id, archive),
+            archive: archive,
+            name: s::p::name,
+            files: concat(manifest, filesOf(s::v, s::id))
+        ),
+        0,
+        null()
+    )
+}.
+
+# The archive is opened only if some file is missing.
+supplies(s, i, place) = if(
+    i == count(s::files),
+    deliver(s::k, s::archives),
+    isCached(
+        guard((k: s::k, s: s, i: i, place: place), supplyCached, passOn),
+        s::v::c::root,
+        s::files[i]::pin
+    )
+).
+
+supplyCached(t, there) = if {
+    there => supplies(t::s, t::i + 1, t::place);
+    isNull(t::place) => openArchive(guard(t, supplyFrom, passOn), t::s::v::c, t::s::archive);
+    else => supplyFrom(t, t::place)
+}.
+
+supplyFrom(t, place) = originRead(
+    guard((k: t::k, s: t::s, i: t::i, place: place), supplyBytes, passOn),
+    t::s::v::c,
+    place,
+    t::s::files[t::i]::path
+).
+
+supplyBytes(t, bytes) = {
+    file = t::s::files[t::i].
+    verified(
+        guard(
+            (
+                k: prefixed(t::k, join([t::s::name, " ", file::path, ": "], "")),
+                t: t
+            ),
+            supplyStore,
+            passOn
+        ),
+        bytes,
+        file::pin
+    )
+}.
+
+supplyStore(u, bytes) = store(guard(u::t, supplyStored, passOn), u::t::s::v::c::root, bytes).
+
+supplyStored(t, pin) = supplies(t::s, t::i + 1, t::place).
+
+openArchive(k, c, a) = {
+    s = (k: k, c: c, a: a).
+    if {
+        a::kind == "web" => deliver(k, (kind: "web", address: a::address));
+        a::kind == "registry" => registryFolder(guard(s, registryAt, passOn), c, a::name);
+        else => openTree(
+            guard(s, treeAt, passOn),
+            c,
+            if(begins(a::source, WEB), null(), within(c::root, a::source)),
+            a::source,
+            a::commit
+        )
+    }
+}.
+
+treeAt(s, tree) = if(
+    tree::revision != s::a::commit,
+    refuse(s::k, "Git commit mismatch"),
+    deliver(
+        s::k,
+        (
+            kind: "tree",
+            folder: tree::folder,
+            revision: tree::revision,
+            prefix: s::a::prefix
+        )
+    )
+).
+
+registryAt(s, folder) = act(
+    "entryKinds",
+    [within(folder, s::a::version)],
+    (k: s::k, a: s::a, folder: within(folder, s::a::version)),
+    registryKind
+).
+
+registryKind(s, kinds) = if(
+    kinds[0] == "directory",
+    act("realPath", s::folder, s, registryReal),
+    refuse(
+        s::k,
+        join(
+            ["missing pinned registry package ", s::a::name, "@", s::a::version],
+            ""
+        )
+    )
+).
+
+registryReal(s, folder) = act(
+    "realPath",
+    within(folder, s::a::prefix),
+    (k: s::k, folder: folder),
+    registryChild
+).
+
+registryChild(s, path) = if(
+    inside(s::folder, path),
+    act("entryKinds", [path], (k: s::k, path: path), registryPlace),
+    refuse(s::k, "registry dependency escaped its package")
+).
+
+registryPlace(s, kinds) = deliver(
+    s::k,
+    (
+        kind: "folder",
+        path: if(kinds[0] == "file", parent(s::path), s::path)
+    )
+).
+
+# The folder of a package in the registry, with one folder for each version.
+pub registryFolder(k, c, name) = if {
+    name in [".", ".."] | !matchesRegex(name, "^[A-Za-z0-9_.-]+$") =>
+        refuse(k, concat("invalid registry name ", name));
+    isNull(c::registry) => refuse(
+        k,
+        "set --registry DIR or EBO_REGISTRY for registry dependencies"
+    );
+    else => act(
+        "realPath",
+        c::registry,
+        (
+            k: guard((k: k, folder: c::registry), registryNamed, registryLost),
+            name: name
+        ),
+        registryIn
+    )
+}.
+
+registryNamed(s, folder) = deliver(s::k, folder).
+
+registryLost(s, message) = refuse(
+    s::k,
+    join(["registry ", s::folder, " (", message, ")"], "")
+).
+
+registryIn(s, folder) = act(
+    "entryKinds",
+    [within(folder, s::name)],
+    (k: s::k::s::k, folder: within(folder, s::name)),
+    registryLink
+).
+
+registryLink(s, kinds) = if(
+    kinds[0] == "link",
+    refuse(s::k, "registry package must stay inside the registry root"),
+    deliver(s::k, s::folder)
+).
+
+# ---- Fetching what a lock pins ----
+
+# Check the lock and fill the cache. The initial fetch also linked the public
+# module of each dependency that the entry does not use, so do that too.
+pub recover(k, c, p, entry) = checkEntry(
+    guard(
+        (
+            k: k,
+            c: c,
+            p: (manifest: p::manifest, lock: p::lock, locked: true),
+            entry: entry
+        ),
+        recoverChecked,
+        passOn
+    ),
+    c,
+    p,
+    entry::location,
+    entry::profile
+).
+
+recoverChecked(s, nothing) = validate(guard(s, recoverValid, passOn), s::c, s::p, true).
+
+link(s, source, next) = act(
+    "linkWith",
+    (source: source, read: "replayRead", state: (c: s::c, p: s::p)),
+    s,
+    next
+).
+
+recoverValid(s, nothing) = link(s, s::entry, recoverLinked).
+
+recoverLinked(s, program) = verify(
+    guard((...s, modules: program::modules), recoverVerified, passOn),
+    s::c,
+    s::p,
+    program::modules
+).
+pub places(seen, modules) = {
+    each(done, i) = put(done, modules[i]::location, true).
+    iterate(seen, count(modules), each)
+}.
+
+recoverVerified(s, nothing) = others(
+    (k: s::k, c: s::c, p: s::p),
+    [e for e in inOrder(s::p::lock::packages) if e::key != ROOT],
+    0,
+    places(emptyMap(), s::modules)
+).
+
+others(s, packages, i, seen) = if(
+    i == count(packages),
+    addresses(s, seen),
+    {
+        id = packages[i]::key.
+        package = packages[i]::value.
+        key = join([id, package::entry], "/").
+        location = concat(INSTANCE, key).
+        if(
+            !isNull(known(seen, location)),
+            others(s, packages, i + 1, seen),
+            cached(
+                guard(
+                    (
+                        k: s::k,
+                        s: s,
+                        packages: packages,
+                        i: i,
+                        seen: seen,
+                        location: location,
+                        c: s::c,
+                        p: s::p
+                    ),
+                    otherBytes,
+                    passOn
+                ),
+                s::c::root,
+                known(s::p::lock::files, key),
+                key
+            )
+        )
+    }
+).
+
+otherBytes(t, bytes) = decode(
+    guard(t, otherSource, passOn),
+    t::location,
+    bytes,
+    profileOf(t::packages[t::i]::value),
+    null(),
+    null()
+).
+
+otherSource(t, source) = link(t, source, otherLinked).
+
+otherLinked(t, program) = others(t::s, t::packages, t::i + 1, places(t::seen, program::modules)).
+
+addresses(s, seen) = {
+    files = [e for e in inOrder(s::p::lock::files) if begins(e::key, WEB)].
+    lost = [e::key for e in files if isNull(known(seen, e::key))].
+    if(
+        count(lost) > 0,
+        refuse(s::k, concat("unreachable URL in lock: ", lost[0])),
+        allCached((k: s::k, root: s::c::root, files: files, i: 0), null())
+    )
+}.

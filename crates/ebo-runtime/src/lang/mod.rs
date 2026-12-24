@@ -25,6 +25,12 @@ const PACKAGE: &str = include_str!("package.ebo");
 const GRANTS: &str = include_str!("grants.ebo");
 const REVISIONS: &str = include_str!("revisions.ebo");
 const FUNCTIONS: &str = include_str!("functions.ebo");
+const CALLS: &str = include_str!("calls.ebo");
+const NAMES: &str = include_str!("names.ebo");
+const LOCK: &str = include_str!("lock.ebo");
+const SOURCES: &str = include_str!("sources.ebo");
+const PROJECT: &str = include_str!("project.ebo");
+const RESOLVE: &str = include_str!("resolve.ebo");
 const STEPS: &str = include_str!("steps.ebo");
 
 #[cfg(test)]

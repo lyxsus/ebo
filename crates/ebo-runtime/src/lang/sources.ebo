@@ -1,0 +1,630 @@
+# Where the files of packages come from: folders, Git commits and URLs. Also the
+# cache, which has each file under its digest. `c` has the project's `root`, the
+# `registry` folder or null, whether the `network` is allowed, and the revision
+# of the standard `library`.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ sha256, toUtf8 } = std::encoding.
+{ try } = src::steps.
+{ guard, act, refuse, deliver, passOn, prefixed } = src::calls.
+{ remove, relative, inside, parent, within, PIN } = src::names.
+{ normalize, locate } = src::package.
+pub MANIFEST = "package.ebo".
+pub LOCK = "package.lock.ebo".
+
+# The beginning of the location of a file in a package instance.
+pub INSTANCE = "ebo-pkg:".
+pub WEB = "https://".
+MODULE = 8388608.
+pub begins(text, beginning) = !isNull(remove(text, beginning)).
+
+# ---- Files ----
+
+pub bytesOf(k, path, limit) = act("contents", (path: path, limit: limit), k, whole).
+
+whole(k, found) = if(
+    found::whole,
+    deliver(k, found::bytes),
+    refuse(k, "module larger than 8 MiB")
+).
+pub textAt(k, path) = act("entryKinds", [path], (k: k, path: path), textKind).
+
+textKind(s, kinds) = if(
+    kinds[0] == "file",
+    bytesOf(guard(s, textBytes, passOn), s::path, MODULE),
+    refuse(s::k, concat("expected regular file ", s::path))
+).
+
+textBytes(s, bytes) = act("textOf", bytes, s, answer).
+
+answer(s, value) = deliver(s::k, value).
+
+# The manifest of a folder with its digest. A folder without one gives null.
+pub manifestAt(k, folder) = {
+    file = within(folder, MANIFEST).
+    act("entryKinds", [file], (k: k, file: file), manifestKind)
+}.
+
+manifestKind(s, kinds) = if(
+    kinds[0] == "none",
+    deliver(s::k, (manifest: null(), digest: "")),
+    textAt(guard(s, manifestText, passOn), s::file)
+).
+
+manifestText(s, text) = act(
+    "readManifest",
+    text,
+    (k: prefixed(s::k, concat(s::file, ": ")), text: text),
+    manifestRead
+).
+
+manifestRead(s, manifest) = deliver(
+    s::k,
+    (manifest: manifest, digest: sha256(toUtf8(s::text)))
+).
+
+# The real path of a file that has to be inside a folder.
+pub fileIn(k, folder, path) = {
+    found = normalize("", path).
+    if(
+        found::ok,
+        act(
+            "realPath",
+            within(folder, found::path),
+            (
+                k: guard(
+                    (k: k, file: within(folder, found::path)),
+                    answer,
+                    unreachable
+                ),
+                folder: folder
+            ),
+            realFile
+        ),
+        refuse(k, found::message)
+    )
+}.
+
+unreachable(s, message) = refuse(s::k, join([s::file, " (", message, ")"], "")).
+
+realFile(s, path) = act(
+    "entryKinds",
+    [path],
+    (k: s::k::s::k, folder: s::folder, path: path),
+    realKind
+).
+
+realKind(s, kinds) = if(
+    kinds[0] == "file" & inside(s::folder, s::path),
+    deliver(s::k, s::path),
+    refuse(s::k, "source must be a regular file inside the project root")
+).
+
+# ---- The cache ----
+
+cachePath(k, root, pin) = if(
+    matchesRegex(pin, PIN),
+    act(
+        "entryKinds",
+        [
+            within(root, ".ebo"),
+            within(root, ".ebo/cache"),
+            within(root, join([".ebo/cache/", pin, ".blob"], ""))
+        ],
+        (k: k, path: within(root, join([".ebo/cache/", pin, ".blob"], ""))),
+        cacheKinds
+    ),
+    refuse(k, "invalid cache pin")
+).
+
+cacheKinds(s, kinds) = if(
+    kinds[0] == "link" | kinds[1] == "link",
+    refuse(s::k, "cache must remain in the project root"),
+    deliver(s::k, (path: s::path, kind: kinds[2]))
+).
+
+# Put bytes into the cache. The answer is their digest.
+pub store(k, root, bytes) = cachePath(
+    guard((k: k, bytes: bytes, root: root), storeAt, passOn),
+    root,
+    sha256(bytes)
+).
+
+storeAt(s, place) = act(
+    "makeFolder",
+    parent(place::path),
+    (k: s::k, bytes: s::bytes, place: place),
+    storeInto
+).
+
+storeInto(s, nothing) = save((k: s::k, value: sha256(s::bytes)), s::place, s::bytes).
+
+save(s, place, bytes) = if(
+    place::kind == "link",
+    refuse(s::k, concat("refusing a symlink at ", place::path)),
+    act("saveFile", (path: place::path, bytes: bytes), s, saved)
+).
+
+saved(s, nothing) = deliver(s::k, s::value).
+
+# Replace a file of the project at once.
+pub replaceFile(k, path, text) = act(
+    "entryKinds",
+    [path],
+    (k: k, path: path, text: text),
+    replaceKind
+).
+
+replaceKind(s, kinds) = save(
+    (k: s::k, value: null()),
+    (path: s::path, kind: kinds[0]),
+    toUtf8(s::text)
+).
+pub isCached(k, root, pin) = cachePath(guard((k: k), cachedThere, passOn), root, pin).
+
+cachedThere(s, place) = deliver(s::k, place::kind != "none").
+
+# Put bytes into the cache if they are not there yet.
+pub keep(k, root, bytes) = isCached(
+    guard((k: k, root: root, bytes: bytes), keeping, passOn),
+    root,
+    sha256(bytes)
+).
+
+keeping(s, there) = if(there, deliver(s::k, sha256(s::bytes)), store(s::k, s::root, s::bytes)).
+
+# Bytes from the cache, which have to match their digest.
+pub cached(k, root, pin, location) = cachePath(
+    guard((k: k, pin: pin, location: location), cachedAt, passOn),
+    root,
+    pin
+).
+
+cachedAt(s, place) = if(
+    place::kind == "file",
+    act("contents", (path: place::path, limit: null()), s, cachedBytes),
+    refuse(
+        s::k,
+        join(
+            [
+                "offline: missing cache entry for ",
+                s::location,
+                " (SHA-256 ",
+                s::pin,
+                "). Use ebo package fetch"
+            ],
+            ""
+        )
+    )
+).
+
+cachedBytes(s, found) = verified(prefixed(s::k, concat(s::location, ": ")), found::bytes, s::pin).
+
+# These bytes, if they have the digest.
+pub verified(k, bytes, pin) = if(
+    sha256(bytes) == pin,
+    deliver(k, bytes),
+    refuse(k, join(["module SHA-256 mismatch (expected ", pin, ")"], ""))
+).
+
+# ---- URLs ----
+
+# An HTTPS URL without credentials, from a base or on its own.
+pub url(k, base, path) = act("urls", [(base: base, path: path)], (k: k), firstUrl).
+
+firstUrl(s, urls) = deliver(s::k, urls[0]).
+pub download(k, c, address) = if(
+    c::network,
+    act("download", address, (k: k), answer),
+    refuse(
+        k,
+        join(["offline: ", address, " requires ebo package fetch --allow-network"], "")
+    )
+).
+
+# The URL that a request in a file means.
+pub requested(k, importer, request) = {
+    name = remove(request, "src::").
+    path = if(isNull(name), request, concat(name, ".ebo")).
+    if(
+        begins(importer, WEB),
+        if(
+            begins(path, "project:") | begins(path, "packages:") | matchesRegex(path, "\\\\"),
+            refuse(k, "a remote resource cannot import local files"),
+            url(k, importer, path)
+        ),
+        url(k, null(), path)
+    )
+}.
+
+# ---- Git ----
+
+# Read files directly from a commit: no checkout, submodules, filters or hooks.
+git(k, folder, arguments) = try(
+    "runProgram",
+    (
+        program: "git",
+        folder: folder,
+        environment: [
+            ["GIT_CONFIG_GLOBAL", "/dev/null"],
+            ["GIT_CONFIG_NOSYSTEM", "1"],
+            ["GIT_ALLOW_PROTOCOL", "https"],
+            ["GIT_TERMINAL_PROMPT", "0"],
+            ["GIT_LITERAL_PATHSPECS", "1"]
+        ],
+        keep: ["PATH"],
+        arguments: concat(
+            [
+                "--no-pager",
+                "--no-replace-objects",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "http.followRedirects=false"
+            ],
+            arguments
+        )
+    ),
+    (k: k),
+    gitEnded,
+    gitMissing
+).
+
+gitMissing(s, message) = refuse(s::k, join(["cannot run Git (", message, ")"], "")).
+
+gitEnded(s, run) = if(
+    run::succeeded,
+    deliver(s::k, run::output),
+    refuse(s::k, join(["Git failed (", trim(run::errors), ")"], ""))
+).
+
+# The same as a text without the end of the line.
+gitLine(k, folder, arguments) = git(guard((k: k), gitBytes, passOn), folder, arguments).
+
+gitBytes(s, bytes) = act("textOf", bytes, s, gitText).
+
+gitText(s, text) = deliver(s::k, trim(text)).
+
+# Open a commit of a local repository, or of one at a URL if `folder` is null.
+pub openTree(k, c, folder, address, revision) = {
+    s = (k: k, folder: folder, address: address, revision: revision).
+    if {
+        !matchesRegex(revision, "^[A-Za-z0-9_./-]+$") | matchesRegex(revision, "^-|\\.\\.") =>
+            refuse(k, "expected a Git commit, tag or branch");
+        !isNull(folder) => act(
+            "entryKinds",
+            [within(folder, ".git"), within(folder, "HEAD")],
+            s,
+            treeKinds
+        );
+        c::network => act("urls", [(base: null(), path: address)], s, treeUrl);
+        else => act("urls", [(base: null(), path: address)], s, treeOffline)
+    }
+}.
+
+treeKinds(s, kinds) = if(
+    kinds[0] == "none" & kinds[1] != "file",
+    refuse(s::k, "expected a Git repository"),
+    treeRevision(s, s::folder, s::revision)
+).
+
+treeOffline(s, urls) = refuse(
+    s::k,
+    join(
+        [
+            "offline: Git dependency ",
+            s::address,
+            " requires ebo package fetch --allow-network"
+        ],
+        ""
+    )
+).
+
+treeUrl(s, urls) = act("temporaryFolder", null(), s, treeFolder).
+
+treeFolder(s, folder) = git(
+    guard(
+        (k: s::k, folder: folder, address: s::address, revision: s::revision),
+        treeFetch,
+        passOn
+    ),
+    folder,
+    ["init", "--bare", "--quiet"]
+).
+
+treeFetch(s, output) = git(
+    guard(s, treeFetched, passOn),
+    s::folder,
+    [
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--depth=1",
+        "--",
+        s::address,
+        s::revision
+    ]
+).
+
+treeFetched(s, output) = treeRevision(s, s::folder, "FETCH_HEAD").
+
+treeRevision(s, folder, name) = gitLine(
+    guard((k: s::k, folder: folder), treeOpen, passOn),
+    folder,
+    ["rev-parse", "--verify", "--end-of-options", concat(name, "^{commit}")]
+).
+pub COMMIT = "^([0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$".
+
+treeOpen(s, revision) = if(
+    matchesRegex(revision, COMMIT),
+    deliver(
+        s::k,
+        (kind: "tree", folder: s::folder, revision: revision, prefix: "")
+    ),
+    refuse(s::k, "invalid Git commit")
+).
+
+treeHas(k, o, path) = gitLine(
+    guard((k: k, path: path), treeMode, passOn),
+    o::folder,
+    ["ls-tree", o::revision, "--", path]
+).
+
+treeMode(s, mode) = if {
+    mode == "" => deliver(s::k, false);
+    matchesRegex(mode, "^100(644|755) blob ") => deliver(s::k, true);
+    else => refuse(
+        s::k,
+        join(["only regular Git files may be imported (", s::path, ")"], "")
+    )
+}.
+
+treeRead(k, o, path) = treeHas(guard((k: k, o: o, path: path), treeFound, passOn), o, path).
+
+object(s) = join([s::o::revision, ":", s::path], "").
+
+treeFound(s, there) = if(
+    there,
+    gitLine(guard(s, treeSize, passOn), s::o::folder, ["cat-file", "-s", object(s)]),
+    refuse(s::k, concat("missing Git file ", s::path))
+).
+
+treeSize(s, size) = if(
+    parseJson(size) > MODULE & !matchesRegex(s::path, "\\.safetensors$"),
+    refuse(s::k, "Git module larger than 8 MiB"),
+    git(s::k, s::o::folder, ["cat-file", "blob", object(s)])
+).
+
+# ---- Origins ----
+
+# An origin is a `folder` with a path, a `tree` with a prefix inside a commit,
+# or a `web` address that all files are under.
+
+# Whether an origin has a file. A web address says so for every module.
+pub originHas(k, o, path) = {
+    found = normalize(if(o::kind == "tree", o::prefix, ""), path).
+    if {
+        !found::ok => refuse(k, found::message);
+        o::kind == "web" => deliver(k, matchesRegex(path, "\\.ebo$"));
+        o::kind == "tree" => treeHas(k, o, found::path);
+        else => act("exists", within(o::path, path), (k: k), answer)
+    }
+}.
+pub originRead(k, c, o, path) = {
+    plain = normalize("", path).
+    found = if(
+        plain::ok & o::kind == "tree",
+        normalize(o::prefix, plain::path),
+        plain
+    ).
+    if {
+        !found::ok => refuse(k, found::message);
+        o::kind == "tree" => treeRead(k, o, found::path);
+        o::kind == "web" =>
+            url(guard((k: k, c: c, o: o), webRead, passOn), o::address, found::path);
+        else => fileIn(guard((k: k), folderRead, passOn), o::path, found::path)
+    }
+}.
+
+webRead(s, address) = if(
+    begins(address, s::o::address),
+    download(s::k, s::c, address),
+    refuse(s::k, "URL package path escaped its declared location")
+).
+
+folderRead(s, path) = bytesOf(
+    s::k,
+    path,
+    if(matchesRegex(path, "\\.safetensors$"), null(), MODULE)
+).
+
+# ---- Modules ----
+
+# The file that a request in `file` means, and how many parts of a logical path
+# name it. `has(k, o, path)` finds out about one file of `o`.
+pub find(k, o, has, file, request, manifest) = {
+    found = locate(file, request, if(isNull(manifest), [], manifest::mappings)).
+    if(
+        found::ok,
+        group(
+            (
+                k: k,
+                o: o,
+                has: has,
+                request: request,
+                groups: found::groups,
+                otherwise: found::otherwise
+            ),
+            0
+        ),
+        refuse(k, found::message)
+    )
+}.
+
+group(s, i) = if {
+    i == count(s::groups) => refuse(s::k, s::otherwise);
+    s::groups[i]::search => look((s: s, i: i), 0, []);
+    else => deliver(
+        s::k,
+        (path: s::groups[i]::paths[0], parts: s::groups[i]::parts)
+    )
+}.
+
+look(t, j, there) = {
+    s = t::s.
+    paths = s::groups[t::i]::paths.
+    has = s::has.
+    if {
+        j < count(paths) => has(
+            guard((k: s::k, t: t, j: j, there: there), looked, passOn),
+            s::o,
+            paths[j]
+        );
+        count(there) == 0 => group(s, t::i + 1);
+        count(there) == 1 => deliver(s::k, (path: there[0], parts: s::groups[t::i]::parts));
+        else => refuse(
+            s::k,
+            join(
+                [
+                    "ambiguous module ",
+                    s::request,
+                    ": ",
+                    join(there, ", "),
+                    ". Use a literal selector or a package.ebo mapping"
+                ],
+                ""
+            )
+        )
+    }
+}.
+
+looked(u, yes) = look(
+    u::t,
+    u::j + 1,
+    if(
+        yes,
+        concat(u::there, [u::t::s::groups[u::t::i]::paths[u::j]]),
+        u::there
+    )
+).
+
+# A module from its bytes. The end of its name says what they are.
+pub decode(k, location, bytes, profile, components, iri) = {
+    path = split(location, "?")[0].
+    kind = if {
+        matchesRegex(path, "\\.safetensors$") => "binary";
+        matchesRegex(path, "\\.(ttl|nt)$") => "rdf";
+        else => "text"
+    }.
+    deliver(
+        k,
+        (
+            location: location,
+            kind: kind,
+            bytes: bytes,
+            shards: [],
+            profile: profile,
+            components: components,
+            iri: iri
+        )
+    )
+}.
+
+# The name that a package gives a file, or null.
+pub nameOf(k, manifest, path) = if(
+    if(isNull(manifest), true, isNull(manifest::base)),
+    deliver(k, null()),
+    act("resourceIri", (base: manifest::base, path: path), (k: k), answer)
+).
+
+inFolder(k, folder, path) = act("exists", within(folder, path), (k: k), answer).
+
+# A module of the project itself.
+pub localModule(k, root, manifest, profile, importer, request) = {
+    file = relative(root, importer).
+    s = (k: k, root: root, manifest: manifest, profile: profile).
+    if(
+        isNull(file),
+        refuse(k, outside(importer)),
+        find(guard(s, localFound, passOn), root, inFolder, file, request, manifest)
+    )
+}.
+pub outside(path) = concat("expected a UTF-8 path inside the project root, got ", path).
+
+localFound(s, found) = fileIn(
+    guard((k: s::k, s: s, found: found), localPath, passOn),
+    s::root,
+    found::path
+).
+
+localPath(t, path) = {
+    u = (k: t::k, s: t::s, found: t::found, path: path).
+    if {
+        matchesRegex(path, "\\.safetensors$") => act("snapshot", path, u, localBytes);
+        matchesRegex(path, "\\.safetensors\\.index\\.json$") & !isNull(t::s::manifest) => refuse(
+            t::k,
+            "indexed models require a local standalone project"
+        );
+        else => bytesOf(guard(u, localBytes, passOn), path, MODULE)
+    }
+}.
+
+localBytes(u, bytes) = nameOf(
+    guard((k: u::k, u: u, bytes: bytes), localNamed, passOn),
+    u::s::manifest,
+    u::found::path
+).
+
+localNamed(v, iri) = {
+    u = v::u.
+    if(
+        matchesRegex(u::path, "\\.safetensors\\.index\\.json$"),
+        act(
+            "indexNames",
+            v::bytes,
+            (k: u::k, u: u, bytes: v::bytes, shards: []),
+            shardNames
+        ),
+        decode(u::k, u::path, v::bytes, u::s::profile, u::found::parts, iri)
+    )
+}.
+
+# A model in several files, which lie beside its index.
+shardNames(v, names) = nextShard((k: v::k, u: v::u, bytes: v::bytes, names: names), []).
+
+nextShard(v, shards) = {
+    i = count(shards).
+    u = v::u.
+    if(
+        i == count(v::names),
+        deliver(
+            v::k,
+            (
+                location: u::path,
+                kind: "indexed",
+                bytes: v::bytes,
+                shards: shards,
+                profile: u::s::profile,
+                components: u::found::parts,
+                iri: null()
+            )
+        ),
+        fileIn(
+            guard((k: v::k, v: v, shards: shards), shardPath, passOn),
+            u::s::root,
+            relative(u::s::root, within(parent(u::path), v::names[i]))
+        )
+    )
+}.
+
+shardPath(w, path) = act("snapshot", path, w, shardBytes).
+
+shardBytes(w, bytes) = nextShard(
+    w::v,
+    concat(
+        w::shards,
+        [(name: w::v::names[count(w::shards)], bytes: bytes)]
+    )
+).
