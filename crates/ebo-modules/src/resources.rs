@@ -104,7 +104,7 @@ pub fn requests(root: &Node) -> std::result::Result<Vec<Request>, TextRange> {
             });
             continue;
         }
-        if !matches!(node.kind(), Kind::Reference | Kind::Lookup) || is_structural(&node) {
+        if !matches!(node.kind(), Kind::Reference | Kind::Lookup) {
             continue;
         }
         let Some(t) = node.first_token() else {
@@ -112,7 +112,7 @@ pub fn requests(root: &Node) -> std::result::Result<Vec<Request>, TextRange> {
         };
         let mut parts = t.text().split("::");
         let base = parts.next().unwrap();
-        if !root_name(base) || hidden(&node, base) {
+        if !root_name(base) || is_structural(&node) || hidden(&node, base) {
             continue;
         }
         if let Some(first) = parts.next() {

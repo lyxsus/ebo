@@ -12,37 +12,60 @@ pub enum Piece {
     Close,
 }
 
+#[derive(Default)]
+struct Builder {
+    tree: GreenNodeBuilder<'static>,
+    depth: usize,
+    roots: usize,
+}
+
+impl Builder {
+    const OUTSIDE: &str = "a token or a closing outside every node";
+
+    fn open(&mut self, kind: Kind) {
+        self.roots += usize::from(self.depth == 0);
+        self.depth += 1;
+        self.tree.start_node(kind.into());
+    }
+    fn token(&mut self, kind: Kind, text: &str) -> Result<(), &'static str> {
+        if self.depth == 0 {
+            return Err(Self::OUTSIDE);
+        }
+        self.tree.token(kind.into(), text);
+        Ok(())
+    }
+    fn close(&mut self) -> Result<(), &'static str> {
+        self.depth = self.depth.checked_sub(1).ok_or(Self::OUTSIDE)?;
+        self.tree.finish_node();
+        Ok(())
+    }
+    fn finish(self, entry: Entry, diagnostics: Vec<Diagnostic>) -> Result<Parse, &'static str> {
+        if self.depth != 0 || self.roots != 1 {
+            return Err("a tree needs exactly one root");
+        }
+        Ok(Parse {
+            entry,
+            green: self.tree.finish(),
+            diagnostics,
+        })
+    }
+}
+
 /// Build a tree. Every `Open` needs its `Close`, and one node holds the rest.
 pub fn build(
     entry: Entry,
     pieces: impl IntoIterator<Item = Piece>,
     diagnostics: Vec<Diagnostic>,
 ) -> Result<Parse, &'static str> {
-    let mut tree = GreenNodeBuilder::new();
-    let (mut depth, mut roots) = (0usize, 0usize);
+    let mut tree = Builder::default();
     for piece in pieces {
         match piece {
-            Piece::Open(kind) => {
-                roots += usize::from(depth == 0);
-                depth += 1;
-                tree.start_node(kind.into());
-            }
-            Piece::Token(kind, text) if depth > 0 => tree.token(kind.into(), &text),
-            Piece::Close if depth > 0 => {
-                depth -= 1;
-                tree.finish_node();
-            }
-            _ => return Err("a token or a closing outside every node"),
+            Piece::Open(kind) => tree.open(kind),
+            Piece::Token(kind, text) => tree.token(kind, &text)?,
+            Piece::Close => tree.close()?,
         }
     }
-    if depth != 0 || roots != 1 {
-        return Err("a tree needs exactly one root");
-    }
-    Ok(Parse {
-        entry,
-        green: tree.finish(),
-        diagnostics,
-    })
+    tree.finish(entry, diagnostics)
 }
 
 fn pieces(root: &Node) -> impl Iterator<Item = Piece> {
@@ -81,11 +104,11 @@ pub fn encode(parsed: &Parse) -> Vec<u8> {
 pub fn decode(entry: Entry, mut bytes: &[u8]) -> Result<Parse, &'static str> {
     const BAD: &str = "not a saved syntax tree";
     let kind = |raw: u8| Kind::from_byte(raw).ok_or(BAD);
-    let mut found = vec![];
+    let mut tree = Builder::default();
     while let Some((&first, rest)) = bytes.split_first() {
         bytes = rest;
-        found.push(match first {
-            CLOSE => Piece::Close,
+        match first {
+            CLOSE => tree.close()?,
             TOKEN => {
                 let (&raw, rest) = bytes.split_first().ok_or(BAD)?;
                 let (length, rest) = rest.split_first_chunk().ok_or(BAD)?;
@@ -93,12 +116,12 @@ pub fn decode(entry: Entry, mut bytes: &[u8]) -> Result<Parse, &'static str> {
                 let text = rest.get(..length).ok_or(BAD)?;
                 bytes = &rest[length..];
                 let text = std::str::from_utf8(text).map_err(|_| BAD)?;
-                Piece::Token(kind(raw)?, text.to_string())
+                tree.token(kind(raw)?, text)?;
             }
-            raw => Piece::Open(kind(raw)?),
-        });
+            raw => tree.open(kind(raw)?),
+        }
     }
-    build(entry, found, vec![])
+    tree.finish(entry, vec![])
 }
 
 impl Kind {
