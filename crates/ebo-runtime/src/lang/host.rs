@@ -24,7 +24,8 @@ macro_rules! listed {
     };
 }
 const TOOLS: [Listed; 11] = listed![
-    "actors", "cluster", "db", "http", "io", "limit", "maintain", "process", "session", "state", "stream"
+    "actors", "cluster", "db", "http", "io", "limit", "maintain", "process", "session", "state",
+    "stream"
 ];
 
 pub struct Tool(Shipped);

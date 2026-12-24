@@ -77,6 +77,18 @@ impl Items {
         self
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn block(&self) -> &Block<Cell<usize>> {
+        &self.buffer
+    }
+
+    /// Whether `more` elements fit behind these without a new buffer.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn fits(&self, more: usize) -> bool {
+        let used = self.buffer.used();
+        used == self.len && self.buffer.room() - used >= more
+    }
+
     /// This list followed by the others.
     pub(super) fn followed_by(mut self, rest: &[&Items]) -> Self {
         for part in rest {
@@ -207,6 +219,14 @@ impl Default for Fields {
 }
 
 impl Fields {
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn block(&self) -> &Block<Head> {
+        &self.0
+    }
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn shared_names(&self) -> &Names {
+        self.names()
+    }
     fn change(&mut self) -> &mut [Value] {
         if !self.0.alone() {
             *self = Self::shaped(self.names().clone(), self.values().cloned());

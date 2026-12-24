@@ -1,15 +1,14 @@
 //! Long list expressions on several cores.
 //!
-//! The values of a program belong to one thread, because their counts of users
-//! are not atomic. Another thread can still read them while the evaluator
-//! waits. So this is only for code that never copies or drops a value that it
-//! did not make, other than a number, a Boolean or null.
+//! The values of a program belong to one thread, because their counts of owners
+//! are not atomic. So no thread touches a count while several run: each notes
+//! the owners that it adds in its [`Ledger`], and the evaluator settles all of
+//! them once the others have ended. What a thread makes is its own until then.
 //!
 //! The code refers to its unit's own memory by address, so each thread needs a
 //! unit of its own. They get compiled once a loop turns out to be long.
 use super::*;
 use std::{
-    mem::ManuallyDrop,
     sync::{
         OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -96,14 +95,19 @@ impl Slot {
             Crew::Ready(_) => return true,
             Crew::Unknown if rest < COMPILE => return false,
             Crew::Unknown => {
-                let others = crate::join::cores() - 1;
+                let cores = crate::join::cores();
+                let counts = |host: &Host| host.layout.characters == ledger::COUNTS;
+                if !HOST.with(|host| host.as_ref().is_some_and(counts)) {
+                    *crew = Crew::Never;
+                    return false;
+                }
                 let units = plan(run, root, frame).and_then(|mut plan| {
                     plan.crew = true;
-                    let units = (0..others).map(|_| begin(&mut plan));
+                    let units = (0..cores).map(|_| begin(&mut plan));
                     units.collect::<Option<Vec<_>>>()
                 });
                 let units = units
-                    .filter(|units| !units.is_empty() && units.iter().all(|unit| unit.parts.apart));
+                    .filter(|units| units.len() > 1 && units.iter().all(|unit| unit.parts.apart));
                 *crew = units.map_or(Crew::Never, Crew::Waiting);
             }
             Crew::Waiting(units) => {
@@ -135,11 +139,11 @@ struct Hand<'a> {
 // items and what they reach, and nothing changes them in the meantime.
 unsafe impl Send for Hand<'_> {}
 
-/// The plain values that a part of a loop made, and how much of the budget
-/// it used.
+/// What a part of a loop made, and how much of the budget it used.
 struct Part(Vec<Value>, usize);
 
-// SAFETY: `Unit::part` checks that no value here has a count of its users.
+// SAFETY: a thread gives its values away with this. What they share with other
+// values has counts that nobody touches before all threads have ended.
 unsafe impl Send for Part {}
 unsafe impl Sync for Part {}
 
@@ -157,7 +161,8 @@ fn share(
     }
     let budget = unit.parts.limits.budget.get();
     let depth = Depth::of(run);
-    let size = items.len().div_ceil(PARTS * (crew.len() + 1));
+    let (own, others) = crew.split_first()?;
+    let size = items.len().div_ceil(PARTS * crew.len());
     let parts: Vec<_> = (items.chunks(size))
         .map(|_| OnceLock::<Part>::new())
         .collect();
@@ -176,9 +181,8 @@ fn share(
         }
     };
     let work = &work;
-    let own = unit.parts.arena.building.take();
     thread::scope(|scope| {
-        for unit in crew {
+        for unit in others {
             let hand = Hand { unit, items };
             let thread = thread::Builder::new().name("ebo loop".into());
             let started = thread.stack_size(STACK).spawn_scoped(scope, move || {
@@ -189,10 +193,16 @@ fn share(
                 break;
             }
         }
-        work(Hand { unit, items });
+        work(Hand { unit: own, items });
     });
-    *unit.parts.arena.building.borrow_mut() = own;
-    unit.parts.limits.budget.set(budget);
+    // Before anything drops a value that a thread made.
+    for ledger in crew
+        .iter()
+        .filter_map(|unit| unit.parts.arena.ledger.as_ref())
+    {
+        // SAFETY: the values that the threads read still have their owners.
+        unsafe { ledger.settle() };
+    }
     let parts: Option<Vec<_>> = parts.into_iter().map(OnceLock::into_inner).collect();
     let parts = parts.filter(|_| !failed.into_inner())?;
     let used = parts
@@ -221,29 +231,132 @@ impl Unit {
         let done = self.run(depth, &[items.as_ptr() as u64, items.len() as u64]);
         let made = self.parts.arena.building.take().pop();
         let made = *done.and(made)?;
-        let fits = made.iter().all(simple) && crate::memory::exceeded().is_none();
-        fits.then(|| Part(made, budget - self.parts.limits.budget.get()))
+        let ledger = self.parts.arena.ledger.as_ref()?;
+        if crate::memory::exceeded().is_some() {
+            made.into_iter().for_each(|v| ledger.release(v));
+            return None;
+        }
+        made.iter().for_each(|v| ledger.give(v));
+        Some(Part(made, budget - self.parts.limits.budget.get()))
     }
 }
 
-/// Whether a copy of the value changes no count of users.
-fn simple(v: &Value) -> bool {
-    matches!(v, Value::Integer(_) | Value::Bool(_) | Value::Null)
-}
-
-/// Whether that holds for all values in some words.
-pub(super) unsafe fn plain(sorts: &[Sort], words: *const u64) -> bool {
-    (sorts.iter().enumerate())
-        .all(|(i, sort)| !sort.held() || simple(unsafe { &*(*words.add(i) as *const Value) }))
-}
-
-/// Add an item. 0 at the memory limit, and for a value that has users.
-pub(super) unsafe extern "C" fn append(list: *mut Vec<Value>, v: *const Value) -> i64 {
-    let v = unsafe { &*v };
-    if !simple(v) {
-        return 0;
+/// These do for a crew what the functions of the same name do elsewhere. They
+/// refuse values with parts that only the evaluator's thread may use.
+pub(super) unsafe extern "C" fn build(
+    shape: *const Shape,
+    words: *const u64,
+    arena: *const Arena,
+) -> *const Value {
+    let arena = unsafe { &*arena };
+    if arena.len.get().is_multiple_of(1024) && crate::memory::exceeded().is_some() {
+        return std::ptr::null();
     }
-    unsafe { add(list, v.clone()) }
+    match unsafe { made(&*shape, words, arena) } {
+        Some(v) => arena.push(v),
+        None => std::ptr::null(),
+    }
+}
+
+unsafe fn made(shape: &Shape, words: *const u64, arena: &Arena) -> Option<Value> {
+    let ledger = arena.ledger.as_ref()?;
+    // SAFETY: the words are what the shape says.
+    let mut items = unsafe { lent(&shape.items, words) };
+    let new = match (&shape.make, &mut items[..]) {
+        (Make::Item, [item]) => return ledger.copy(item),
+        (Make::Record(names), items) => ledger.record(names, items)?,
+        (Make::List, items) => Value::List(ledger.items(items)?),
+        (Make::Tuple, items) => Value::Tuple(ledger.items(items)?),
+        (Make::More, [Value::List(list), more @ ..]) => {
+            if list.len() + more.len() > super::super::super::super::LIST_LIMIT {
+                return None;
+            }
+            Value::List(ledger.more(list, more)?)
+        }
+        (Make::Native(_), _) if crate::memory::exceeded().is_some() => return None,
+        (Make::Native(Native::Take), [Value::List(list), Value::Integer(n)]) => {
+            let n = usize::try_from(*n).ok()?.min(list.len());
+            Value::List(ledger.items(&list[..n])?)
+        }
+        (Make::Native(Native::Concat), all @ [Value::List(_), ..]) => {
+            let mut lists = vec![];
+            for part in all.iter() {
+                let Value::List(list) = part else {
+                    return None;
+                };
+                lists.push(&list[..]);
+            }
+            let total: usize = lists.iter().map(|list| list.len()).sum();
+            if total > super::super::super::super::LIST_LIMIT {
+                return None;
+            }
+            Value::List(ledger.joined(&lists)?)
+        }
+        (Make::Native(native), items) => {
+            // The answer has no part of the items, so all of it is new.
+            let new = native.apply(items)?;
+            ledger.adopt(&new);
+            new
+        }
+        _ => return None,
+    };
+    Some(new)
+}
+
+pub(super) unsafe extern "C" fn append_made(
+    list: *mut Vec<Value>,
+    shape: *const Shape,
+    words: *const u64,
+    arena: *const Arena,
+) -> i64 {
+    match unsafe { made(&*shape, words, &*arena) } {
+        Some(v) => unsafe { add(list, v) },
+        None => 0,
+    }
+}
+
+pub(super) unsafe extern "C" fn append(
+    list: *mut Vec<Value>,
+    v: *const Value,
+    arena: *const Arena,
+) -> i64 {
+    let ledger = unsafe { &*arena }.ledger.as_ref();
+    match ledger.and_then(|ledger| ledger.copy(unsafe { &*v })) {
+        Some(v) => unsafe { add(list, v) },
+        None => 0,
+    }
+}
+
+pub(super) unsafe extern "C" fn close(arena: *const Arena) -> *const Value {
+    let arena = unsafe { &*arena };
+    let list = arena.building.borrow_mut().pop().expect("an open list");
+    let list = Value::List((*list).into());
+    if let Some(ledger) = &arena.ledger {
+        ledger.own(&list);
+    }
+    arena.push(list)
+}
+
+pub(super) unsafe extern "C" fn compact(
+    arena: *const Arena,
+    mark: usize,
+    words: *mut *const Value,
+    count: usize,
+) -> i64 {
+    let arena = unsafe { &*arena };
+    let at = |i| unsafe { &mut *words.add(i) };
+    // A value that has no copy is no value of the arena, so it can stay.
+    let copy = |v: &Value| arena.ledger.as_ref()?.copy(v);
+    let kept = (0..count).map(|i| unsafe { at(i).as_ref() }.and_then(copy));
+    let kept: Vec<_> = kept.collect();
+    arena.truncate(mark);
+    for (i, v) in kept.into_iter().enumerate() {
+        if let Some(v) = v {
+            *at(i) = arena.push(v);
+        }
+    }
+    arena.items.set(0);
+    1
 }
 
 /// Whether two values are the same, without a copy of any part, or 0 if only
@@ -268,6 +381,9 @@ fn same(a: &Value, b: &Value, deep: usize) -> Option<bool> {
         (Value::Integer(a), Value::Integer(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Null, Value::Null) => true,
+        (Value::Iri(a) | Value::Vocabulary(a), Value::Iri(b) | Value::Vocabulary(b)) => a == b,
+        (Value::Term(a), Value::Term(b)) => a == b,
+        (Value::Float(a), Value::Float(b)) => a == b,
         (Value::List(a), Value::List(b)) => a.len() == b.len() && all(a, b)?,
         (Value::Tuple(a), Value::Tuple(b)) => a.len() == b.len() && all(a, b)?,
         (Value::Record(a), Value::Record(b)) => {
@@ -278,25 +394,4 @@ fn same(a: &Value, b: &Value, deep: usize) -> Option<bool> {
         }
         _ => return None,
     })
-}
-
-/// Call a function that only reads its arguments with values that stay where
-/// they are.
-pub(super) unsafe fn lent(
-    sorts: &[Sort],
-    words: *const u64,
-    f: impl FnOnce(&mut [Value]) -> Option<Value>,
-) -> Option<Value> {
-    let item = |(i, sort): (usize, &Sort)| unsafe {
-        let word = *words.add(i);
-        ManuallyDrop::new(match sort {
-            Sort::Integer => Value::Integer(word as i64),
-            Sort::Boolean => Value::Bool(word != 0),
-            _ => std::ptr::read(word as *const Value),
-        })
-    };
-    let mut args: Vec<_> = sorts.iter().enumerate().map(item).collect();
-    // SAFETY: `ManuallyDrop` has the layout of what is in it. The function
-    // changes none of the values, and nothing drops these copies.
-    f(unsafe { std::slice::from_raw_parts_mut(args.as_mut_ptr().cast(), args.len()) })
 }

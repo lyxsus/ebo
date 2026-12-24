@@ -15,6 +15,8 @@ use std::{
 };
 
 mod crew;
+mod ledger;
+use ledger::Ledger;
 
 /// Runs before a function is worth compiling.
 const WARM: u32 = 2000;
@@ -104,8 +106,7 @@ struct Parts {
     found: Box<[Cell<*const Value>]>,
     limits: Box<Limits>,
     arena: Box<Arena>,
-    /// Whether the code neither copies nor drops a value that it did not make,
-    /// so that other threads can run it.
+    /// Whether other threads than the evaluator's could run the code.
     apart: bool,
     _shapes: Vec<Box<Shape>>,
     /// Functions whose declared types the code relies on, and whether that
@@ -138,6 +139,8 @@ struct Arena {
     chunks: RefCell<Vec<Vec<Value>>>,
     /// The lists of the loops that run now, the innermost last.
     building: RefCell<Vec<Box<Vec<Value>>>>,
+    /// The counts of owners that code for other threads leaves as they are.
+    ledger: Option<Ledger>,
 }
 
 impl Arena {
@@ -163,7 +166,10 @@ impl Arena {
         while self.len.get() > to {
             let last = self.len.get() - 1;
             self.len.set(last);
-            chunks[last / Self::CHUNK].pop();
+            let v = chunks[last / Self::CHUNK].pop();
+            if let (Some(ledger), Some(v)) = (&self.ledger, v) {
+                ledger.release(v);
+            }
         }
     }
 }
@@ -172,8 +178,6 @@ impl Arena {
 struct Shape {
     make: Make,
     items: Vec<Sort>,
-    /// Whether another thread than the evaluator's makes it.
-    crew: bool,
 }
 
 enum Make {
@@ -461,7 +465,11 @@ impl Unit {
         arena.truncate(0);
         arena.items.set(0);
         if answer.is_none() {
-            arena.building.borrow_mut().clear();
+            let lists = arena.building.take();
+            if let Some(ledger) = &arena.ledger {
+                (lists.into_iter())
+                    .for_each(|list| list.into_iter().for_each(|v| ledger.release(v)));
+            }
         }
         answer
     }
@@ -591,7 +599,7 @@ fn plan<'r, 'a, 'p>(
         globals: vec![],
         changed: false,
         builds: false,
-        copies: false,
+        apart: true,
         crew: false,
         steps: 0,
     };
@@ -680,8 +688,8 @@ struct Plan<'r, 'a, 'p> {
     changed: bool,
     /// Whether any function makes values in the arena.
     builds: bool,
-    /// Whether any function may copy a value that it did not make.
-    copies: bool,
+    /// Whether other threads than the evaluator's could run the code.
+    apart: bool,
     /// Whether the code is for other threads than the evaluator's.
     crew: bool,
     /// How much code there was the last time that all was looked through.
@@ -1044,7 +1052,7 @@ impl Plan<'_, '_, '_> {
         }
         let (mut contexts, mut parts) = loop {
             let builds = self.builds;
-            self.copies = false;
+            self.apart = true;
             let mut parts = Parts {
                 outside: self.outside.clone(),
                 seen: self.outside.iter().map(|_| Cell::new(0)).collect(),
@@ -1056,7 +1064,10 @@ impl Plan<'_, '_, '_> {
                     .map(|_| Cell::new(std::ptr::null()))
                     .collect(),
                 limits: Box::default(),
-                arena: Box::default(),
+                arena: Box::new(Arena {
+                    ledger: self.crew.then(Ledger::default),
+                    ..Arena::default()
+                }),
                 apart: false,
                 _shapes: vec![],
                 declared: vec![],
@@ -1082,7 +1093,7 @@ impl Plan<'_, '_, '_> {
                 break (contexts, parts);
             }
         };
-        parts.apart = !self.copies;
+        parts.apart = self.apart;
         contexts.push(outer(isa, &parts));
         Some((contexts, parts))
     }
@@ -1372,25 +1383,25 @@ impl Typed<'_, '_, '_, '_, '_> {
 
     fn built(&mut self, shape: Ssa, words: Ssa) -> Ssa {
         let arena = self.pointer::<Arena>(&*self.parts.arena);
-        let v = self.answer(build as *const c_void, &[shape, words, arena]);
+        let build = self.either(build as *const c_void, crew::build as *const c_void);
+        let v = self.answer(build, &[shape, words, arena]);
         self.require(v);
         v
     }
 
+    /// The function for this thread or the one for others.
+    fn either(&self, own: *const c_void, others: *const c_void) -> *const c_void {
+        if self.plan.crew { others } else { own }
+    }
+
     /// The addresses of a shape and of the words for it.
     fn keep(&mut self, make: Make, items: Vec<Sort>, words: &[Ssa]) -> (Ssa, Ssa) {
-        self.plan.copies |= match &make {
-            // A crew only copies plain values.
-            Make::Item | Make::List | Make::Tuple => false,
-            Make::Native(_) => !make.reads(),
-            // The names of the fields have a count of their users too.
-            Make::Record(_) | Make::More => true,
+        self.plan.apart &= match &make {
+            Make::Native(Native::Concat | Native::Take | Native::Arange) => true,
+            Make::Native(native) => native.reads(),
+            _ => true,
         };
-        let shape = Box::new(Shape {
-            make,
-            items,
-            crew: self.plan.crew,
-        });
+        let shape = Box::new(Shape { make, items });
         let at = self.pointer::<Shape>(&*shape);
         self.parts._shapes.push(shape);
         (at, self.spill(words))
@@ -1450,7 +1461,6 @@ impl Typed<'_, '_, '_, '_, '_> {
         for _ in &held {
             self.b.append_block_param(next, types::I64);
         }
-        self.plan.copies |= !held.is_empty();
         let kept: Vec<_> = held.iter().map(|&i| BlockArg::Value(values[i])).collect();
         self.b.ins().brif(much, drop, &[], next, &kept);
         self.b.switch_to_block(drop);
@@ -1458,7 +1468,8 @@ impl Typed<'_, '_, '_, '_, '_> {
         let words = self.spill(&words);
         let arena = self.pointer::<Arena>(&*self.parts.arena);
         let count = self.constant(held.len() as i64);
-        self.answer(compact as *const c_void, &[arena, mark, words, count]);
+        let compact = self.either(compact as *const c_void, crew::compact as *const c_void);
+        self.answer(compact, &[arena, mark, words, count]);
         let moved: Vec<_> = (0..held.len())
             .map(|i| BlockArg::Value(self.load(words, 8 * i as i32)))
             .collect();
@@ -1483,7 +1494,13 @@ impl Typed<'_, '_, '_, '_, '_> {
     ) -> Option<()> {
         let Some((clause, rest)) = clauses.split_first() else {
             if let Some((shape, words)) = self.shape(element)? {
-                let ok = self.answer(append_made as *const c_void, &[list, shape, words]);
+                let ok = if self.plan.crew {
+                    let arena = self.pointer::<Arena>(&*self.parts.arena);
+                    let append = crew::append_made as *const c_void;
+                    self.answer(append, &[list, shape, words, arena])
+                } else {
+                    self.answer(append_made as *const c_void, &[list, shape, words])
+                };
                 self.require(ok);
                 return Some(());
             }
@@ -1492,13 +1509,13 @@ impl Typed<'_, '_, '_, '_, '_> {
             let ok = if sort == Sort::Integer {
                 self.answer(append_integer as *const c_void, &[list, v])
             } else {
-                let append = if self.plan.crew {
-                    crew::append as *const c_void
-                } else {
-                    append as *const c_void
-                };
                 let v = self.in_memory(v, sort);
-                self.answer(append, &[list, v])
+                if self.plan.crew {
+                    let arena = self.pointer::<Arena>(&*self.parts.arena);
+                    self.answer(crew::append as *const c_void, &[list, v, arena])
+                } else {
+                    self.answer(append as *const c_void, &[list, v])
+                }
             };
             self.require(ok);
             return Some(());
@@ -1627,7 +1644,6 @@ impl Typed<'_, '_, '_, '_, '_> {
         let definitions = self.names.definitions.iter().copied();
         let held = |at: &usize| self.names.places.get(at).is_some_and(|sort| sort.held());
         let held: Vec<_> = definitions.filter(held).collect();
-        self.plan.copies |= !held.is_empty() || state.is_some();
         let mut words = vec![];
         for &at in &held {
             let (Some(&place), Some(&made)) = (self.places.get(&at), self.made.get(&at)) else {
@@ -1645,7 +1661,8 @@ impl Typed<'_, '_, '_, '_, '_> {
         let words = self.spill(&words);
         let arena = self.pointer::<Arena>(&*self.parts.arena);
         let count = self.constant((held.len() + usize::from(state.is_some())) as i64);
-        self.answer(compact as *const c_void, &[arena, mark, words, count]);
+        let compact = self.either(compact as *const c_void, crew::compact as *const c_void);
+        self.answer(compact, &[arena, mark, words, count]);
         if let Some(state) = state {
             let v = self.load(words, 8 * held.len() as i32);
             self.b.def_var(state, v);
@@ -1835,7 +1852,8 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.b.def_var(budget, left);
                 self.clauses((clauses, &element.code), (list, budget))?;
                 let arena = self.pointer::<Arena>(&*self.parts.arena);
-                let v = self.answer(close as *const c_void, &[arena]);
+                let close = self.either(close as *const c_void, crew::close as *const c_void);
+                let v = self.answer(close, &[arena]);
                 self.turn(v, Sort::Boxed, sort)
             }
             Code::Nested(inner, ..) => self.value(inner, sort)?,
@@ -2232,11 +2250,7 @@ impl Typed<'_, '_, '_, '_, '_> {
             self.b.ins().brif(same, yes, &[], no, &[]);
             return Some(());
         }
-        let equal = if self.plan.crew {
-            crew::equal as *const c_void
-        } else {
-            equal as *const c_void
-        };
+        let equal = self.either(equal as *const c_void, crew::equal as *const c_void);
         let answer = self.answer(equal, &[x, y]);
         self.decide(answer, yes, no);
         Some(())
@@ -2285,9 +2299,6 @@ unsafe extern "C" fn build(
 
 /// The value of a shape, or `None` where only the evaluator knows more.
 unsafe fn made(shape: &Shape, words: *const u64) -> Option<Value> {
-    if shape.crew && !unsafe { crew::plain(&shape.items, words) } && !shape.make.reads() {
-        return None;
-    }
     let item = |(i, sort): (usize, &Sort)| unsafe {
         let word = *words.add(i);
         match sort {
@@ -2317,11 +2328,47 @@ unsafe fn made(shape: &Shape, words: *const u64) -> Option<Value> {
                 return None;
             }
             if shape.make.reads() {
-                return unsafe { crew::lent(&shape.items, words, |args| native.apply(args)) };
+                return native.apply(&mut unsafe { lent(&shape.items, words) });
             }
             native.apply(&mut items.collect::<Vec<_>>())?
         }
     })
+}
+
+/// Values for a function that only reads them. They stay where they are, so
+/// nobody drops these copies.
+unsafe fn lent(sorts: &[Sort], words: *const u64) -> Lent {
+    let item = |(i, sort): (usize, &Sort)| unsafe {
+        let word = *words.add(i);
+        match sort {
+            Sort::Integer => Value::Integer(word as i64),
+            Sort::Boolean => Value::Bool(word != 0),
+            _ => std::ptr::read(word as *const Value),
+        }
+    };
+    Lent(sorts.iter().enumerate().map(item).collect())
+}
+
+struct Lent(Vec<Value>);
+
+impl std::ops::Deref for Lent {
+    type Target = [Value];
+    fn deref(&self) -> &[Value] {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Lent {
+    fn deref_mut(&mut self) -> &mut [Value] {
+        &mut self.0
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        // SAFETY: the owners of the values are elsewhere.
+        unsafe { self.0.set_len(0) }
+    }
 }
 
 /// Shorten the arena, but keep some values, which move.

@@ -3566,10 +3566,33 @@ impl Native {
     /// Whether it only reads its arguments, and its answer has no part of them.
     #[cfg(not(target_family = "wasm"))]
     fn reads(&self) -> bool {
-        matches!(
-            self,
-            Self::Sum | Self::Most(_) | Self::Best(_) | Self::Format
-        )
+        match self {
+            Self::Sum | Self::Most(_) | Self::Best(_) | Self::Format => true,
+            Self::Portable(name) => matches!(
+                *name,
+                "codepoints"
+                    | "extension"
+                    | "fileName"
+                    | "findRegex"
+                    | "gcd"
+                    | "isNull"
+                    | "join"
+                    | "jsonKind"
+                    | "lcm"
+                    | "lines"
+                    | "lower"
+                    | "matchesRegex"
+                    | "parseInt"
+                    | "replace"
+                    | "replaceRegex"
+                    | "sortOrder"
+                    | "split"
+                    | "trim"
+                    | "upper"
+                    | "words"
+            ),
+            _ => false,
+        }
     }
 
     fn apply(&self, args: &mut [Value]) -> Option<Value> {

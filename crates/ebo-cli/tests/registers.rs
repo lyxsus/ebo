@@ -313,6 +313,28 @@ xs = [n + 0 * steps(n, 0) for n in arange(1, 100001, 1)].
     for (call, expected) in calls {
         assert_eq!(run(call).trim(), format!("result = {expected}"), "{call}");
     }
+    let shared = "
+{ format } = std::text.
+near(r) = count([1 for s in rows if s::at == r::at & steps(s::id + 1, 0) >= 0]).
+grown(xs, n) = if(n == 0, xs, grown(concat(xs, [(n: n, first: xs[0])]), n - 1)).";
+    let made = [
+        (
+            "[(row: r, at: r::at, near: near(r), text: format(\"n\", r::id)) for r in rows][2999]",
+            "(at: (4, \"x\"), near: 600, row: (at: (4, \"x\"), id: 2999), text: \"n2999\")",
+        ),
+        (
+            "[grown([r], 100) for r in rows][7][100]",
+            "(first: (at: (2, \"x\"), id: 7), n: 1)",
+        ),
+        (
+            "sum([count([(r, s, [s::at]) for s in rows if s::id < r::id]) for r in rows])",
+            "4498500",
+        ),
+    ];
+    for (call, expected) in made {
+        let found = run(&format!("{shared}\n{call}"));
+        assert_eq!(found.trim(), format!("result = {expected}"), "{call}");
+    }
     let late = run("[floor(steps(n, 0) / (n - 90000)) for n in arange(1, 100000, 1)]");
     assert!(late.contains("[K002]"), "{late}");
     let many = "count([1 for a in arange(0, 6000, 1) for b in arange(0, 3000, 1) if b == a])";

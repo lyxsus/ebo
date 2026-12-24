@@ -156,6 +156,42 @@ impl<H> Block<H> {
         unsafe { std::slice::from_raw_parts(self.inner().values, len) }
     }
 
+    /// The count of owners.
+    pub fn owners(&self) -> &Cell<usize> {
+        &self.inner().owners
+    }
+
+    /// Free the block, but drop neither its values nor its head.
+    ///
+    /// # Safety
+    /// Nothing may use the block afterwards. The caller took the head and the
+    /// values out.
+    #[cfg(not(target_family = "wasm"))]
+    pub unsafe fn hollow(self) {
+        let block = ManuallyDrop::new(self);
+        // SAFETY: the caller's promise.
+        unsafe { block.free() }
+    }
+
+    /// Give the memory back.
+    ///
+    /// # Safety
+    /// The values and the head are gone, and nothing uses the block again.
+    unsafe fn free(&self) {
+        let inside = self.inside();
+        let (values, room) = (self.inner().values, self.room());
+        // SAFETY: what is left is the memory of a vector that `from_vec` took
+        // over and the block itself, each with the layout it was allocated
+        // with.
+        unsafe {
+            if !inside {
+                drop(Vec::from_raw_parts(values, 0, room));
+            }
+            let layout = Self::layout(if inside { room } else { 0 }).0;
+            dealloc(self.at.as_ptr().cast(), layout);
+        }
+    }
+
     pub fn alone(&self) -> bool {
         self.inner().owners.get() == 1
     }
@@ -241,18 +277,10 @@ impl<H> Drop for Block<H> {
                 std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(values, used));
             }
         }
-        let inside = self.inside();
-        let room = self.room();
-        // SAFETY: the values are gone. What is left is the memory of a vector
-        // that `from_vec` took over, the head and the block itself, each with
-        // the layout it was allocated with.
+        // SAFETY: the values are gone, and the head goes now.
         unsafe {
-            if !inside {
-                drop(Vec::from_raw_parts(values, 0, room));
-            }
-            let layout = Self::layout(if inside { room } else { 0 }).0;
             std::ptr::drop_in_place(&raw mut (*self.at.as_ptr()).head);
-            dealloc(self.at.as_ptr().cast(), layout);
+            self.free();
         }
     }
 }
