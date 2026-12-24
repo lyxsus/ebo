@@ -2,7 +2,7 @@ use crate::{
     Binding, KindOfBinding, Module, ModuleId, Profile, Program, Result, Source, requests, string,
     tokens,
 };
-use ebo_syntax::{Entry, Kind, Node, Parse, is_public, parse};
+use ebo_syntax::{Entry, Kind, Node, Parse, is_public, parse, parse_programs};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -31,16 +31,15 @@ impl Program {
         // upgrade only opaque consumers. Memoize host reads across passes.
         let sources: Vec<_> = std::iter::once(entry).chain(clients).map(Rc::new).collect();
         let mut required = HashSet::new();
-        let mut loaded = HashMap::<(String, String), Rc<Source>>::new();
+        type Loaded = std::result::Result<Rc<Source>, String>;
+        let mut loaded = HashMap::<(String, String), Loaded>::new();
         loop {
             let mut graph = Self::link_pass(&sources, &required, |from, path| {
                 let key = (from.to_owned(), path.to_owned());
-                if let Some(source) = loaded.get(&key) {
-                    return Ok(source.clone());
-                }
-                let source = Rc::new(read(from, path)?);
-                loaded.insert(key, source.clone());
-                Ok(source)
+                let source = loaded.entry(key);
+                source
+                    .or_insert_with(|| read(from, path).map(Rc::new))
+                    .clone()
             })?;
             let resolution = graph.resolve_exports();
             let before = required.len();
@@ -96,6 +95,21 @@ impl Program {
                 )
             })?;
             let static_paths = program.facet_requests(id, &requested, false);
+            // The loop below reports a source that cannot be read or parsed.
+            let mut ahead: Vec<Rc<Source>> = vec![];
+            for request in &requested {
+                let owner = &program.module(id).source.location;
+                let Ok(source) = read(owner, &request.path) else {
+                    break;
+                };
+                if source.tree.get().is_none()
+                    && !by_location.contains_key(&source.location)
+                    && ahead.iter().all(|s| s.location != source.location)
+                {
+                    ahead.push(source);
+                }
+            }
+            parse_ahead(&ahead);
             for request in requested {
                 let owner = &program.module(id).source;
                 let range = request.range;
@@ -426,5 +440,15 @@ pub fn import_path(node: &Node) -> Option<String> {
     } else {
         let path = tokens(node).find(|t| t.kind() == Kind::StringLit)?;
         serde_json::from_str(path.text()).ok()
+    }
+}
+
+/// Parse several sources at once, which takes most of the time of linking.
+fn parse_ahead(sources: &[Rc<Source>]) {
+    if sources.len() > 1 {
+        let texts: Vec<_> = sources.iter().map(|s| s.text.as_str()).collect();
+        for (source, tree) in sources.iter().zip(parse_programs(&texts)) {
+            let _ = source.tree.set(tree.into());
+        }
     }
 }

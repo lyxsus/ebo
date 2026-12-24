@@ -9,6 +9,11 @@ use ebo_syntax::{
     Diagnostic, Entry, Kind, Parse, TextRange, TextSize,
     image::{self, Piece},
 };
+#[cfg(not(target_family = "wasm"))]
+use std::{
+    cell::RefCell,
+    sync::mpsc::{Receiver, Sender, channel},
+};
 
 const SHIPPED: [(&str, &[u8]); 8] = [
     ("lexer.ebo", include_bytes!("boot/lexer.tree")),
@@ -114,14 +119,28 @@ fn answer(program: &Shipped, job: Job) -> Answer {
     }
 }
 
-/// Each calling thread has a parser of its own, on a stack deep enough for any
-/// nesting the parser accepts.
 #[cfg(not(target_family = "wasm"))]
-fn ask(job: Job) -> Answer {
-    use std::sync::mpsc::{Sender, channel};
-    type Request = (Job, Sender<Answer>);
-    thread_local! {
-        static WORKER: Sender<Request> = {
+type Request = (Job, Sender<Answer>);
+
+/// Parsers of one calling thread at most. Each takes about 5 MB.
+#[cfg(not(target_family = "wasm"))]
+const PARSERS: usize = 4;
+/// Starting another parser takes as long as parsing this many bytes.
+#[cfg(not(target_family = "wasm"))]
+const START: usize = 1000;
+
+#[cfg(not(target_family = "wasm"))]
+thread_local! {
+    static WORKERS: RefCell<Vec<Sender<Request>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Hand a job to one of the parsers of the calling thread. Each has a stack
+/// deep enough for any nesting the parser accepts.
+#[cfg(not(target_family = "wasm"))]
+fn begin(worker: usize, job: Job) -> Receiver<Answer> {
+    let (reply, result) = channel();
+    WORKERS.with_borrow_mut(|workers| {
+        while workers.len() <= worker {
             let (send, receive) = channel::<Request>();
             std::thread::Builder::new()
                 .name("ebo-parser".into())
@@ -133,12 +152,50 @@ fn ask(job: Job) -> Answer {
                     }
                 })
                 .expect("the parser thread starts");
-            send
-        };
+            workers.push(send);
+        }
+        let sent = workers[worker].send((job, reply));
+        sent.expect("the parser thread runs");
+    });
+    result
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn ask(job: Job) -> Answer {
+    begin(0, job).recv().expect("the parser answers")
+}
+
+/// Give each source to the parser that finishes it first, long ones first.
+#[cfg(not(target_family = "wasm"))]
+#[unsafe(no_mangle)]
+fn ebo_parse_programs(sources: &[&str]) -> Vec<Parse> {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let running = WORKERS.with_borrow(|workers| workers.len());
+    let mut busy: Vec<_> = (0..cores.min(PARSERS))
+        .map(|i| if i < running { 0 } else { START })
+        .collect();
+    let mut order: Vec<_> = (0..sources.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(sources[i].len()));
+    let mut answers: Vec<_> = sources.iter().map(|_| None).collect();
+    for i in order {
+        let worker = (0..busy.len()).min_by_key(|&w| busy[w]).unwrap_or(0);
+        busy[worker] += sources[i].len();
+        answers[i] = Some(begin(worker, Job::Parse(sources[i].into(), Entry::Program)));
     }
-    let (reply, result) = channel();
-    WORKER.with(|w| w.send((job, reply)).expect("the parser thread runs"));
-    result.recv().expect("the parser answers")
+    let parsed = answers.into_iter().flatten().map(|answer| {
+        match answer.recv().expect("the parser answers") {
+            Answer::Parse(parsed) => parsed,
+            Answer::IsName(_) => unreachable!("a parse answers a parse"),
+        }
+    });
+    parsed.collect()
+}
+
+#[cfg(target_family = "wasm")]
+#[unsafe(no_mangle)]
+fn ebo_parse_programs(sources: &[&str]) -> Vec<Parse> {
+    let parse = |source: &&str| ebo_parse_source(source, Entry::Program);
+    sources.iter().map(parse).collect()
 }
 
 #[cfg(target_family = "wasm")]

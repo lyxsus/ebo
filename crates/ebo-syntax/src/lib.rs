@@ -9,11 +9,17 @@ pub use rowan::{NodeOrToken, TextRange, TextSize, WalkEvent};
 
 unsafe extern "Rust" {
     safe fn ebo_parse_source(source: &str, entry: Entry) -> Parse;
+    safe fn ebo_parse_programs(sources: &[&str]) -> Vec<Parse>;
     safe fn ebo_is_name(text: &str) -> bool;
 }
 
 pub fn parse(source: &str, entry: Entry) -> Parse {
     ebo_parse_source(source, entry)
+}
+
+/// The trees of several programs, parsed at the same time.
+pub fn parse_programs(sources: &[&str]) -> Vec<Parse> {
+    ebo_parse_programs(sources)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
