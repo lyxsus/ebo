@@ -321,20 +321,7 @@ impl Engine<'_> {
 
     pub(super) fn graph(&mut self, env: &Env, node: &Node) -> Result<Value> {
         let module = self.program.module(self.module_of(env.instance));
-        let mut names = HashMap::new();
-        for statement in node
-            .children()
-            .filter(|n| matches!(n.kind(), Kind::Fact | Kind::NamedGraph))
-        {
-            for reference in statement
-                .descendants()
-                .filter(|n| n.kind() == Kind::Reference)
-            {
-                if reference.first_token().unwrap().kind() != Kind::Blank {
-                    names.insert(reference.text_range(), self.rdf(env, &reference)?);
-                }
-            }
-        }
+        let names = self.terms(env, node)?;
         let body = (node.kind() == Kind::GraphBody).then(|| node.text_range());
         let dataset = Dataset::from_program(&module.parse, body, names)
             .map_err(|d| module.source.diagnostic(d))?;

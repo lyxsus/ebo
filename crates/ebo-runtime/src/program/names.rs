@@ -1,9 +1,13 @@
 use super::{Candidate, Engine, Env, Instance, Named, Value};
 use ebo_core::Iri;
 use ebo_modules::{BindingId, KindOfBinding, Result, Target};
-use ebo_syntax::{Kind, Node};
+use ebo_syntax::{Kind, Node, TextRange, find::find};
 use oxrdf::NamedNode;
-use std::{collections::BTreeSet, rc::Rc, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+    sync::Arc,
+};
 
 impl Engine<'_> {
     pub(super) fn force(&mut self, instance: Instance, id: BindingId) -> Result<Value> {
@@ -346,10 +350,8 @@ impl Engine<'_> {
                     add(&mut out, Value::Stream(Box::new(child)), stream.id());
                 }
                 Value::Vocabulary(base) => {
-                    let iri = NamedNode::new(format!("{}{name}", base.as_str())).map_err(|e| {
-                        self.error(env, node, "R002", format!("invalid vocabulary IRI ({e})"))
-                    })?;
-                    add(&mut out, Value::Iri(Arc::new(iri)), base.to_string());
+                    let iri = self.term(env, node, base, name)?;
+                    add(&mut out, Value::Iri(iri), base.to_string());
                 }
                 v => {
                     return Err(self.error(
@@ -390,6 +392,9 @@ impl Engine<'_> {
         {
             return self.symbolic_member(env, node, path, name, None);
         }
+        if let Value::Vocabulary(base) = &namespace {
+            return self.term(env, node, base, name).map(Value::Iri);
+        }
         let choices = self.candidates(env, node, &namespace, name)?;
         let mut result = self.unique(env, node, name, choices);
         if let Err(e) = &mut result
@@ -415,6 +420,79 @@ impl Engine<'_> {
             }
         }
         result
+    }
+
+    /// The term that a vocabulary makes of a name.
+    fn term(&self, env: &Env, node: &Node, base: &NamedNode, name: &str) -> Result<Iri> {
+        let text = [base.as_str(), name].concat();
+        // Letters after a whole path segment or `#` keep an IRI valid.
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+        if base.as_str().ends_with(['/', '#']) && name.bytes().all(plain) {
+            return Ok(Arc::new(NamedNode::new_unchecked(text)));
+        }
+        let iri = NamedNode::new(text)
+            .map_err(|e| self.error(env, node, "R002", format!("invalid vocabulary IRI ({e})")))?;
+        Ok(Arc::new(iri))
+    }
+
+    /// The vocabulary that a prefix names wherever it stands in one graph.
+    /// Nothing means that each name has to go through `reference`.
+    pub(super) fn prefix(&mut self, env: &Env, base: &str) -> Result<Option<Iri>> {
+        let m = self.program.module(self.module_of(env.instance));
+        if base.is_empty() {
+            return Ok(m.vocabulary("").cloned());
+        }
+        let root = |key: &String| key.split("::").next() == Some(base);
+        if base.starts_with(['$', '<'])
+            || env.locals.get(base).is_some()
+            || m.resources.keys().any(root)
+        {
+            return Ok(None);
+        }
+        let Some(&id) = m.locals.get(base) else {
+            return Ok(None);
+        };
+        Ok(match self.force(env.instance, id)? {
+            Value::Vocabulary(iri) => Some(iri),
+            _ => None,
+        })
+    }
+
+    /// The terms of all names in the statements of a graph, in their order.
+    pub(super) fn terms(&mut self, env: &Env, graph: &Node) -> Result<Vec<(TextRange, Iri)>> {
+        let mut prefixes = HashMap::<String, Option<Iri>>::new();
+        let mut terms = vec![];
+        for statement in graph
+            .children()
+            .filter(|n| matches!(n.kind(), Kind::Fact | Kind::NamedGraph))
+        {
+            for name in find(&statement, |n| n.kind() == Kind::Reference, |_| true) {
+                let token = name.first_token().unwrap();
+                if token.kind() == Kind::Blank {
+                    continue;
+                }
+                let mut term = None;
+                if token.kind() == Kind::Path
+                    && let Some((base, last)) = token.text().split_once("::")
+                    && !last.is_empty()
+                    && !last.contains("::")
+                {
+                    if !prefixes.contains_key(base) {
+                        let vocabulary = self.prefix(env, base)?;
+                        prefixes.insert(base.into(), vocabulary);
+                    }
+                    if let Some(vocabulary) = &prefixes[base] {
+                        term = Some(self.term(env, &name, vocabulary, last)?);
+                    }
+                }
+                let term = match term {
+                    Some(term) => term,
+                    None => self.rdf(env, &name)?,
+                };
+                terms.push((name.text_range(), term));
+            }
+        }
+        Ok(terms)
     }
 
     /// First segment follows lexical scope. Later segments always select

@@ -5,16 +5,48 @@ use oxrdf::{
     BaseDirection, BlankNode, GraphName, Literal, NamedNode, NamedOrBlankNode, Term, Triple,
     vocab::{rdf, xsd},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::Cell, collections::HashMap, sync::Arc};
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 
 #[derive(Default)]
 struct Loader {
     vocabularies: Vocabularies,
-    resolved: HashMap<TextRange, Iri>,
+    resolved: Resolved,
     labels: HashMap<String, BlankNode>,
     blank_count: usize,
+}
+
+/// The terms of names that a program resolved, in the order of the source.
+/// Loading a graph asks for them in nearly the same order.
+#[derive(Default)]
+struct Resolved {
+    terms: Vec<(TextRange, Iri)>,
+    next: Cell<usize>,
+}
+
+impl Resolved {
+    fn new(mut terms: Vec<(TextRange, Iri)>) -> Self {
+        let place = |(range, _): &(TextRange, Iri)| (range.start(), range.end());
+        if !terms.is_sorted_by_key(place) {
+            terms.sort_by_key(place);
+        }
+        let next = Cell::new(0);
+        Self { terms, next }
+    }
+
+    fn get(&self, range: TextRange) -> Option<&Iri> {
+        let place = |range: TextRange| (range.start(), range.end());
+        let next = self.next.get();
+        let at = if self.terms.get(next).is_some_and(|(r, _)| *r == range) {
+            next
+        } else {
+            let found = |(r, _): &(TextRange, Iri)| place(*r).cmp(&place(range));
+            self.terms.binary_search_by(found).ok()?
+        };
+        self.next.set(at + 1);
+        Some(&self.terms[at].1)
+    }
 }
 
 pub(super) fn lower(parsed: &Parse, resource: &str) -> Result<Dataset> {
@@ -108,7 +140,7 @@ impl Dataset {
             });
         }
         Loader {
-            resolved,
+            resolved: Resolved::new(resolved.into_iter().collect()),
             ..Loader::default()
         }
         .term(node)
@@ -119,7 +151,7 @@ impl Dataset {
     pub fn from_program(
         parsed: &Parse,
         body: Option<TextRange>,
-        resolved: HashMap<TextRange, Iri>,
+        resolved: Vec<(TextRange, Iri)>,
     ) -> Result<Self> {
         if let Some(d) = parsed.diagnostics.first() {
             return Err(d.clone());
@@ -141,7 +173,7 @@ impl Dataset {
             root
         };
         let loader = Loader {
-            resolved,
+            resolved: Resolved::new(resolved),
             ..Loader::default()
         };
         statements(
@@ -181,7 +213,7 @@ impl Graph {
 
 impl Loader {
     fn iri(&self, node: &Node) -> Result<NamedNode> {
-        if let Some(iri) = self.resolved.get(&node.text_range()) {
+        if let Some(iri) = self.resolved.get(node.text_range()) {
             return Ok(iri.as_ref().clone());
         }
         Ok(Arc::unwrap_or_clone(self.vocabularies.resolve(node)?.value))
