@@ -63,7 +63,7 @@ pub(super) fn arithmetic(op: Op, values: &[Value]) -> Result<Value> {
             if x.layout().rank() != 0 || y.layout().rank() != 0 {
                 return Err(format!("{} expects scalar arguments", op.label()));
             }
-            let (a, b) = (x.array().data[0], y.array().data[0]);
+            let (a, b) = (x.array().data.at(0), y.array().data.at(0));
             if a == b && x.id != y.id {
                 return Err(format!(
                     "{} has different derivative paths at a tie",

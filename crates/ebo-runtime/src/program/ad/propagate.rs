@@ -28,7 +28,7 @@ fn unary_partial(x: &Var, y: &Var, f: Unary) -> Result<Var> {
             .unary(Unary::Exp)?
             .scale(2. / std::f64::consts::PI.sqrt()),
         Unary::Relu => {
-            if x.array().data.contains(&0.) {
+            if x.array().data.iter().any(|v| v == 0.) {
                 return Err("relu has no derivative at zero".into());
             }
             x.tape.literal(x.array().map(|v| f64::from(v > 0.))?)
@@ -51,7 +51,9 @@ fn pointwise(y: &Var, op: &Op, a: &Var, b: &Var, right: bool, g: &Var) -> Result
             let exp = b.sub(&b.scalar(1.)?)?;
             // Only replace the undefined base at (0, 0). Zero-valued
             // exponents elsewhere may have a nonzero outer derivative.
-            let safe = if a.array().data.contains(&0.) && b.array().data.contains(&0.) {
+            let safe = if a.array().data.iter().any(|v| v == 0.)
+                && b.array().data.iter().any(|v| v == 0.)
+            {
                 let mut mask = a.array().map(|x| f64::from(x == 0.))?;
                 let zeros = b.array().map(|x| f64::from(x == 0.))?;
                 mask = mask.binary(&zeros, &Op::Mul)?;
@@ -82,7 +84,7 @@ fn edge(y: &Var, rule: &Rule, index: usize, g: &Var, mode: Mode) -> Result<Var> 
             // A leaf in another precision is disconnected, including
             // when its zero derivative is returned in a product tree.
             if partial.layout().p != y.layout().p {
-                if partial.array().data.iter().any(|&v| v != 0.) {
+                if partial.array().data.iter().any(|v| v != 0.) {
                     return Err("batchMean cross-precision derivative".into());
                 }
                 return if reverse {

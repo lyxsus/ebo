@@ -181,7 +181,7 @@ impl Var {
                 return Err("one scatter index required per incoming element".into());
             }
             let mut values = vec![0.; out.len()];
-            for (&i, &x) in ids.iter().zip(a.data.iter()) {
+            for (&i, x) in ids.iter().zip(a.data.iter()) {
                 let at = values.get_mut(i).ok_or("scatter index out of bounds")?;
                 *at = out.p.round(*at + x)
             }
@@ -292,7 +292,7 @@ impl Var {
         let mut values = Vec::with_capacity(out.len());
         let mut parents = Vec::with_capacity(rows.len());
         for row in rows {
-            values.extend_from_slice(&row.array().data);
+            values.extend(row.array().data.iter());
             parents.push(row.id);
         }
         self.tape

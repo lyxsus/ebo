@@ -288,7 +288,7 @@ impl Weight {
                         let Scalar::Int(code) = self.codes.get(j)? else {
                             unreachable!()
                         };
-                        values.push(code as f64 * scales.data[i]);
+                        values.push(code as f64 * scales.data.at(i));
                     }
                 }
             }
@@ -340,7 +340,7 @@ impl Weight {
             return Err("packed matrix product exceeds work budget. Split the input batch".into());
         }
         let bytes = self.codes.bytes();
-        let input: Vec<_> = x.data.iter().map(|&v| v as f32).collect();
+        let input = x.data.narrow();
         let mut output = vec![0f32; out.len()];
         let (uploaded, scratch) = if metal && !output.is_empty() {
             #[cfg(target_os = "macos")]

@@ -2,7 +2,7 @@
 //! multiple output coordinates can depend on the same input coordinate.
 use super::{
     Value,
-    dense::{Matrix, product},
+    dense::{Cell, Matrix, Real, product},
     fuse,
     labeled::{self, Axes},
     tensor,
@@ -12,7 +12,7 @@ use crate::{
     tensor::{Float, Precision},
 };
 use ebo_binary::{Tensor, elements};
-use std::rc::Rc;
+use std::{borrow::Cow, rc::Rc};
 pub(super) type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,13 +119,17 @@ impl Layout {
         }
         Ok(ids)
     }
-    pub fn transpose(&self, i: usize, j: usize) -> Result<(Self, Vec<usize>)> {
+    pub fn swapped(&self, i: usize, j: usize) -> Result<Self> {
         if i >= self.rank() || j >= self.rank() {
             return Err("transpose axis out of bounds".into());
         }
         let mut out = self.clone();
         out.shape.swap(i, j);
         out.axes.swap(i, j);
+        Ok(out)
+    }
+    pub fn transpose(&self, i: usize, j: usize) -> Result<(Self, Vec<usize>)> {
+        let out = self.swapped(i, j)?;
         let mut strides = vec![1; self.rank()];
         for k in (1..self.rank()).rev() {
             strides[k - 1] = strides[k] * self.shape[k]
@@ -149,26 +153,84 @@ fn expand(ids: &[usize], n: usize, step: impl Fn(usize) -> usize) -> Vec<usize> 
     out
 }
 
+/// Elements in the width of the layout's dtype, so FP32 kernels read and
+/// write them without conversion.
+#[derive(Clone)]
+pub(super) enum Data {
+    Single(Rc<[f32]>),
+    Double(Rc<[f64]>),
+}
+
+impl Data {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Single(v) => v.len(),
+            Self::Double(v) => v.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn at(&self, i: usize) -> f64 {
+        match self {
+            Self::Single(v) => v[i].into(),
+            Self::Double(v) => v[i],
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = f64> + '_ {
+        (0..self.len()).map(|i| self.at(i))
+    }
+    /// The elements in binary32, borrowed when already that wide.
+    pub fn narrow(&self) -> Cow<'_, [f32]> {
+        match self {
+            Self::Single(v) => Cow::Borrowed(v),
+            Self::Double(v) => v.iter().map(|&x| x as f32).collect(),
+        }
+    }
+    /// The elements widened to binary64, borrowed when already that wide.
+    pub fn wide(&self) -> Cow<'_, [f64]> {
+        match self {
+            Self::Single(v) => v.iter().map(|&x| x.into()).collect(),
+            Self::Double(v) => Cow::Borrowed(v),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Array {
     pub layout: Layout,
-    pub data: Rc<[f64]>,
+    pub data: Data,
 }
 
 impl Array {
-    pub fn new(layout: Layout, mut data: Vec<f64>) -> Result<Self> {
+    pub fn new(layout: Layout, data: Vec<f64>) -> Result<Self> {
+        match layout.p {
+            Precision::Float32 => Self::single(layout, data.iter().map(|&x| x as f32).collect()),
+            Precision::Float64 => Self::double(layout, data),
+        }
+    }
+    fn single(layout: Layout, data: Vec<f32>) -> Result<Self> {
         if data.len() != layout.len() {
             return Err("array shape does not match data".into());
         }
-        for x in &mut data {
-            *x = layout.p.round(*x);
-            if !x.is_finite() {
-                return Err("nonfinite numerical result".into());
-            }
+        if !data.iter().all(|x| x.is_finite()) {
+            return Err("nonfinite numerical result".into());
         }
         Ok(Self {
             layout,
-            data: data.into(),
+            data: Data::Single(data.into()),
+        })
+    }
+    fn double(layout: Layout, data: Vec<f64>) -> Result<Self> {
+        if data.len() != layout.len() {
+            return Err("array shape does not match data".into());
+        }
+        if !data.iter().all(|x| x.is_finite()) {
+            return Err("nonfinite numerical result".into());
+        }
+        Ok(Self {
+            layout,
+            data: Data::Double(data.into()),
         })
     }
     pub fn read(v: &Value, p: Precision) -> Result<Self> {
@@ -188,37 +250,30 @@ impl Array {
         };
         let layout = Layout::new(t.shape().to_vec(), axes, labeled::precision(t)?)?;
         let bytes = t.bytes();
-        let data: Vec<f64> = match layout.p {
-            Precision::Float32 => bytes
-                .as_slice()
-                .as_chunks()
-                .0
-                .iter()
-                .map(|b| f64::from(f32::from_le_bytes(*b)))
-                .collect(),
-            Precision::Float64 => bytes
-                .as_slice()
-                .as_chunks()
-                .0
-                .iter()
-                .map(|b| f64::from_le_bytes(*b))
-                .collect(),
-        };
-        if data.iter().any(|x| !x.is_finite()) {
-            return Err("expected finite floating elements".into());
+        if !bytes.as_slice().is_empty() && t.len() != layout.len() {
+            return Err("array shape does not match data".into());
         }
-        Self::new(layout, data)
+        match layout.p {
+            Precision::Float32 => {
+                let data = bytes.as_slice().as_chunks().0.iter();
+                Self::single(layout, data.map(|b| f32::from_le_bytes(*b)).collect())
+            }
+            Precision::Float64 => {
+                let data = bytes.as_slice().as_chunks().0.iter();
+                Self::double(layout, data.map(|b| f64::from_le_bytes(*b)).collect())
+            }
+        }
     }
     pub fn value(&self) -> Result<Value> {
         if self.layout.rank() == 0 {
-            return Float::new(self.layout.p, self.data[0])
+            return Float::new(self.layout.p, self.data.at(0))
                 .map(Value::Float)
                 .map_err(|e| e.message);
         }
         // Every element is finite and already rounded to this precision.
-        let (dtype, bytes) = match self.layout.p {
-            Precision::Float32 => ("Float32", encode(&self.data, |v| (v as f32).to_le_bytes())),
-            Precision::Float64 => ("Float64", encode(&self.data, f64::to_le_bytes)),
+        let (dtype, bytes) = match &self.data {
+            Data::Single(data) => ("Float32", encode(data, f32::to_le_bytes)),
+            Data::Double(data) => ("Float64", encode(data, f64::to_le_bytes)),
         };
         labeled::wrap(
             Tensor::new(dtype.parse()?, self.layout.shape.clone(), bytes.into())?,
@@ -226,16 +281,20 @@ impl Array {
         )
     }
     pub fn gather(&self, target: Layout, route: &[usize]) -> Result<Self> {
-        let data = route
-            .iter()
-            .map(|&i| {
-                self.data
-                    .get(i)
-                    .copied()
-                    .ok_or("invalid array index".to_string())
-            })
-            .collect::<Result<_>>()?;
-        Self::new(target, data)
+        fn pick<T: Copy>(data: &[T], route: &[usize]) -> Result<Vec<T>> {
+            route
+                .iter()
+                .map(|&i| {
+                    data.get(i)
+                        .copied()
+                        .ok_or("invalid array index".to_string())
+                })
+                .collect()
+        }
+        match &self.data {
+            Data::Single(v) => Self::single(target, pick(v, route)?),
+            Data::Double(v) => Self::double(target, pick(v, route)?),
+        }
     }
     pub fn aligned(&self, target: &Layout) -> Result<Self> {
         if &self.layout == target {
@@ -244,39 +303,90 @@ impl Array {
         self.gather(target.clone(), &self.layout.route(target)?)
     }
     pub fn transpose(&self, i: usize, j: usize) -> Result<Self> {
-        let (out, ids) = self.layout.transpose(i, j)?;
-        self.gather(out, &ids)
+        let out = self.layout.swapped(i, j)?;
+        let (i, j) = (i.min(j), i.max(j));
+        match &self.data {
+            Data::Single(v) => Self::single(out, swap_axes(v, &self.layout.shape, i, j)),
+            Data::Double(v) => Self::double(out, swap_axes(v, &self.layout.shape, i, j)),
+        }
     }
     pub fn map(&self, f: impl Fn(f64) -> f64) -> Result<Self> {
-        Self::new(
-            self.layout.clone(),
-            self.data.iter().copied().map(f).collect(),
-        )
+        let layout = self.layout.clone();
+        match &self.data {
+            Data::Single(v) => {
+                Self::single(layout, v.iter().map(|&x| f(x.into()) as f32).collect())
+            }
+            Data::Double(v) => Self::double(layout, v.iter().map(|&x| f(x)).collect()),
+        }
     }
     pub fn binary(&self, b: &Self, op: &Op) -> Result<Self> {
+        // Rounding an FP32 sum, difference, product or quotient through
+        // binary64 gives the FP32 result, so each runs in its own width.
+        macro_rules! zip {
+            ($x:ident, $y:ident, $pow:expr) => {{
+                let pairs = $x.iter().zip($y.iter());
+                match op {
+                    Op::Add => pairs.map(|(&x, &y)| x + y).collect(),
+                    Op::Sub => pairs.map(|(&x, &y)| x - y).collect(),
+                    Op::Mul => pairs.map(|(&x, &y)| x * y).collect(),
+                    Op::Div => pairs.map(|(&x, &y)| x / y).collect(),
+                    Op::Pow => pairs.map($pow).collect(),
+                    _ => return Err("unsupported tensor arithmetic".into()),
+                }
+            }};
+        }
         let target = self.layout.broadcast(&b.layout)?;
         let a = self.aligned(&target)?;
         let b = b.aligned(&target)?;
-        let values = a
-            .data
-            .iter()
-            .zip(b.data.iter())
-            .map(|(&x, &y)| {
-                Ok(match op {
-                    Op::Add => x + y,
-                    Op::Sub => x - y,
-                    Op::Mul => x * y,
-                    Op::Div => x / y,
-                    Op::Pow => x.powf(y),
-                    _ => return Err("unsupported tensor arithmetic".into()),
-                })
-            })
-            .collect::<Result<_>>()?;
-        Self::new(target, values)
+        match (&a.data, &b.data) {
+            (Data::Single(x), Data::Single(y)) => {
+                let pow = |(&x, &y): (&f32, &f32)| f64::from(x).powf(y.into()) as f32;
+                Self::single(target, zip!(x, y, pow))
+            }
+            (Data::Double(x), Data::Double(y)) => {
+                Self::double(target, zip!(x, y, |(&x, &y): (&f64, &f64)| x.powf(y)))
+            }
+            _ => Err("floating dtype mismatch".into()),
+        }
     }
 }
 
-fn encode<const N: usize>(data: &[f64], f: impl Fn(f64) -> [u8; N]) -> Vec<u8> {
+/// Swap axes `i <= j` of row-major data, a tile at a time so that large
+/// matrices are not read one cache line per element.
+fn swap_axes<T: Copy>(data: &[T], shape: &[usize], i: usize, j: usize) -> Vec<T> {
+    if i == j || data.is_empty() {
+        return data.to_vec();
+    }
+    const TILE: usize = 32;
+    let (rows, columns) = (shape[i], shape[j]);
+    let middle: usize = shape[i + 1..j].iter().product();
+    let inner: usize = shape[j + 1..].iter().product();
+    let step = middle * rows * inner;
+    let mut out = data.to_vec();
+    let block = rows * middle * columns * inner;
+    for (from, to) in data.chunks_exact(block).zip(out.chunks_exact_mut(block)) {
+        for r0 in (0..rows).step_by(TILE) {
+            for c0 in (0..columns).step_by(TILE) {
+                for m in 0..middle {
+                    for r in r0..rows.min(r0 + TILE) {
+                        for c in c0..columns.min(c0 + TILE) {
+                            let at = (r * middle * columns + m * columns + c) * inner;
+                            let put = c * step + (m * rows + r) * inner;
+                            if inner == 1 {
+                                to[put] = from[at];
+                            } else {
+                                to[put..put + inner].copy_from_slice(&from[at..at + inner]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn encode<T: Copy, const N: usize>(data: &[T], f: impl Fn(T) -> [u8; N]) -> Vec<u8> {
     let mut bytes = vec![0; data.len() * N];
     for (out, &v) in bytes.as_chunks_mut().0.iter_mut().zip(data) {
         *out = f(v)
@@ -406,50 +516,37 @@ pub(super) fn multiply(a: &Array, b: &Array, out: Layout) -> Result<Array> {
         a.layout.shape[r - 1],
         b.layout.shape[r - 1],
     );
-    let mut data = vec![0.; out.len()];
-    if data.is_empty() || k == 0 {
-        return Array::new(out, data);
-    }
-    // Rounding an FP32 product or sum through binary64 gives the FP32 result,
-    // so both precisions can run in their own width.
-    match out.p {
-        Precision::Float64 => {
-            for ((x, w), z) in a
-                .data
-                .chunks_exact(m * k)
-                .zip(b.data.chunks_exact(k * n))
-                .zip(data.chunks_exact_mut(m * n))
-            {
-                let cells = Matrix {
-                    cells: w,
-                    k,
-                    transposed: false,
-                };
-                product(x, cells, z)
-            }
+    match (&a.data, &b.data) {
+        (Data::Single(x), Data::Single(y)) => {
+            let z = products(x, y, out.len(), [m, k, n]);
+            Array::single(out, z)
         }
-        Precision::Float32 => {
-            let narrow = |v: &[f64]| v.iter().map(|&x| x as f32).collect::<Vec<_>>();
-            let mut row_block = vec![0f32; m * n];
-            for ((x, w), z) in a
-                .data
-                .chunks_exact(m * k)
-                .zip(b.data.chunks_exact(k * n))
-                .zip(data.chunks_exact_mut(m * n))
-            {
-                let cells = Matrix {
-                    cells: &narrow(w),
-                    k,
-                    transposed: false,
-                };
-                product(&narrow(x), cells, &mut row_block);
-                z.iter_mut()
-                    .zip(&row_block)
-                    .for_each(|(z, &v)| *z = v.into())
-            }
+        (Data::Double(x), Data::Double(y)) => {
+            let z = products(x, y, out.len(), [m, k, n]);
+            Array::double(out, z)
         }
+        _ => Err("floating dtype mismatch".into()),
     }
-    Array::new(out, data)
+}
+
+fn products<T: Real + Cell<T>>(a: &[T], b: &[T], len: usize, [m, k, n]: [usize; 3]) -> Vec<T> {
+    let mut data = vec![T::default(); len];
+    if len == 0 || k == 0 {
+        return data;
+    }
+    for ((x, w), z) in a
+        .chunks_exact(m * k)
+        .zip(b.chunks_exact(k * n))
+        .zip(data.chunks_exact_mut(m * n))
+    {
+        let cells = Matrix {
+            cells: w,
+            k,
+            transposed: false,
+        };
+        product(x, cells, z)
+    }
+    data
 }
 
 pub(super) fn arithmetic(op: &Op, args: &[Value]) -> Result<Value> {

@@ -869,6 +869,14 @@ rdfs11 ?x rdfs:subClassOf ?y . ?y rdfs:subClassOf ?z => ?x rdfs:subClassOf ?z
 /// The OWL 2 RL rules that need no list, without those that copy facts between
 /// equal things. `clash` is a contradiction.
 const OWL: &str = "
+scm-cls ?c rdf:type owl:Class => ?c rdfs:subClassOf ?c
+scm-cls ?c rdf:type owl:Class => ?c owl:equivalentClass ?c
+scm-cls ?c rdf:type owl:Class => ?c rdfs:subClassOf owl:Thing
+scm-cls ?c rdf:type owl:Class => owl:Nothing rdfs:subClassOf ?c
+scm-op ?p rdf:type owl:ObjectProperty => ?p rdfs:subPropertyOf ?p
+scm-op ?p rdf:type owl:ObjectProperty => ?p owl:equivalentProperty ?p
+scm-dp ?p rdf:type owl:DatatypeProperty => ?p rdfs:subPropertyOf ?p
+scm-dp ?p rdf:type owl:DatatypeProperty => ?p owl:equivalentProperty ?p
 eq-sym ?x owl:sameAs ?y => ?y owl:sameAs ?x
 eq-trans ?x owl:sameAs ?y . ?y owl:sameAs ?z => ?x owl:sameAs ?z
 scm-eqc1 ?x owl:equivalentClass ?y => ?x rdfs:subClassOf ?y

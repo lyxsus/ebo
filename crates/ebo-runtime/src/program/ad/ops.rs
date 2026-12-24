@@ -56,6 +56,7 @@ impl Var {
         let maxima = self
             .array()
             .data
+            .wide()
             .chunks_exact(n)
             .map(|row| row.iter().copied().fold(f64::NEG_INFINITY, f64::max))
             .collect();
@@ -83,6 +84,7 @@ impl Var {
         let peaks = self
             .array()
             .data
+            .wide()
             .chunks_exact(n)
             .enumerate()
             .map(|(i, row)| {
@@ -186,7 +188,7 @@ fn normalize(x: &Var, w: &Var, b: Option<&Var>, eps: &Var) -> Result<Var> {
     if w.layout().shape != [n]
         || b.is_some_and(|b| b.layout().shape != [n])
         || eps.layout().rank() != 0
-        || eps.array().data[0] <= 0.
+        || eps.array().data.at(0) <= 0.
     {
         return Err("invalid normalization parameters".into());
     }

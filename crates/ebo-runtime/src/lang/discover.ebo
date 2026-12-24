@@ -1,0 +1,561 @@
+# `ebo learn discover`: exact observation planning over a finite Boolean
+# relation. The program names the questions and gives `goal`, or `costs` and
+# `cases`. The host counts on the chosen device.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, try, finish, usage, follow, object, isNatural, natural, part } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+range(n) = [i for i in arange(0, n, 1)].
+floor(x) = std::math::floor(x).
+present(map, key) = get(map, key)::tag == "Some".
+found(map, key) = get(map, key)::value.
+listed(texts) = join(["[", join(texts, ","), "]"], "").
+pow2(k) = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512][k].
+bit(x, k) = floor(x / pow2(k)) - 2 * floor(x / pow2(k + 1)).
+sum(list) = {
+    step(total, i) = total + list[i].
+    iterate(0, count(list), step)
+}.
+all(list) = count([x for x in list if !x]) == 0.
+print(text, s, next) = ask("write", concat(text, "\n"), s, next).
+printed(s, nothing) = finish(true).
+
+pub start(a) = if(
+    count(a) < 2,
+    usage(),
+    ask("link", (file: a[0], slot: "p"), a, linked)
+).
+linked(a, digests) = try(
+    "call",
+    (slot: "p", function: "questions", arguments: []),
+    a,
+    named,
+    badQuestions
+).
+badQuestions(a, message) = fail(message).
+wrongQuestions() = fail("expected one to eight distinct question IRIs").
+named(a, keys) = {
+    good = jsonKind(keys) == "array" & count(keys) >= 1 & count(keys) <= 8.
+    if(!good, wrongQuestions(), checkIris(a, keys, 0))
+}.
+checkIris(a, keys, at) = if {
+    at == count(keys) => {
+        distinct = count(uniqueKeys(keys)) == count(keys).
+        if(distinct, chosen(a, keys), wrongQuestions())
+    };
+    jsonKind(keys[at]) != "string" => wrongQuestions();
+    else => try("checkIri", keys[at], (a: a, keys: keys, at: at), goodIri, badIri)
+}.
+goodIri(c, nothing) = checkIris(c::a, c::keys, c::at + 1).
+badIri(c, message) = wrongQuestions().
+
+chosen(a, keys) = {
+    rounds = count(a) == 4 & (a[2] == "--rounds" | a[2] == "--policy").
+    edits = count(a) == 3 & a[2] == "--edits".
+    if {
+        rounds => policy(a, keys);
+        count(a) > 2 & !edits => fail("unknown discovery option");
+        else => goals((a: a, keys: keys, truth: []), 0)
+    }
+}.
+
+answers(x, n) = [bit(x, i) == 1 for i in range(n)].
+goals(s, x) = if(
+    x == pow2(count(s::keys)),
+    counted(s),
+    ask(
+        "call",
+        (slot: "p", function: "goal", arguments: [answers(x, count(s::keys))]),
+        (s: s, x: x),
+        goal
+    )
+).
+goal(c, value) = if(
+    jsonKind(value) != "boolean",
+    fail("expected Boolean goal"),
+    goals(
+        (a: c::s::a, keys: c::s::keys, truth: concat(c::s::truth, [value])),
+        c::x + 1
+    )
+).
+
+flip(x, i) = if(bit(x, i) == 1, x - pow2(i), x + pow2(i)).
+counted(s) = {
+    n = count(s::keys).
+    size = pow2(n).
+    changes = [if(s::truth[x] != s::truth[flip(x, i)], 1, 0) for i in range(n) for x in range(size)].
+    classes = [c for v in s::truth for c in [if(v, 0, 1), if(v, 1, 0)]].
+    ask("counts", (device: s::a[1], left: changes, right: classes, k: size), s, planned)
+}.
+
+# A state says for each question whether it is open (0), no (1) or yes (2), so
+# that the states that follow from one have greater numbers.
+pow3(k) = [1, 3, 9, 27, 81, 243, 729, 2187, 6561][k].
+digit(state, i) = {
+    high = floor(state / pow3(i)).
+    high - 3 * floor(high / 3)
+}.
+first(list) = if(count(list) == 0, -1, list[0]).
+
+# The cost and the next question of every state. A state whose worlds agree has
+# a value and needs no question.
+table(truth, n) = {
+    size = pow3(n).
+    step(done, j) = {
+        state = size - 1 - j.
+        open = [i for i in range(n) if digit(state, i) == 0].
+        entry = if {
+            count(open) == 0 => {
+                x = sum([if(digit(state, i) == 2, pow2(i), 0) for i in range(n)]).
+                (cost: 0, ask: -1, value: truth[x], same: true)
+            };
+            else => {
+                i = open[0].
+                no = found(done, state + pow3(i)).
+                yes = found(done, state + 2 * pow3(i)).
+                same = no::same & yes::same & no::value == yes::value.
+                if {
+                    same => (cost: 0, ask: -1, value: no::value, same: true);
+                    else => {
+                        worlds = pow2(count(open)).
+                        costs = [
+                            worlds + found(done, state + pow3(q))::cost
+                                + found(done, state + 2 * pow3(q))::cost
+                            for q in open
+                        ].
+                        best(at, k) = if(costs[k] < costs[at], k, at).
+                        k = iterate(0, count(costs), best).
+                        (cost: costs[k], ask: open[k], value: false, same: false)
+                    }
+                }
+            }
+        }.
+        put(done, state, entry)
+    }.
+    iterate(emptyMap(), size, step)
+}.
+
+# Follow the plan with what is known, up to an answer or an unknown value.
+walk(p, values, state, used) = {
+    entry = found(p::table, state).
+    if {
+        entry::ask < 0 => (answer: entry::value, ask: -1, used: used);
+        isNull(values[entry::ask]) => (answer: false, ask: entry::ask, used: used);
+        else => walk(
+            p,
+            values,
+            state + if(values[entry::ask], 2, 1) * pow3(entry::ask),
+            concat(used, [entry::ask])
+        )
+    }
+}.
+treeText(p, state) = {
+    entry = found(p::table, state).
+    if {
+        entry::ask < 0 => toJson(entry::value);
+        else => object([
+            (name: "ask", value: toJson(p::keys[entry::ask])),
+            (name: "no", value: treeText(p, state + pow3(entry::ask))),
+            (name: "yes", value: treeText(p, state + 2 * pow3(entry::ask)))
+        ])
+    }
+}.
+
+planned(s, counts) = {
+    n = count(s::keys).
+    size = pow2(n).
+    relevant = [counts[2 * i] > 0 for i in range(n)].
+    skip = sum([if(relevant[i], 0, pow3(i)) for i in range(n)]).
+    p = (keys: s::keys, table: table(s::truth, n), skip: skip, relevant: relevant).
+    irrelevant = count([r for r in relevant if !r]).
+    cost = found(p::table, skip)::cost * pow2(irrelevant).
+    walks = [walk(p, answers(x, n), skip, []) for x in range(size)].
+    wrong = [x for x in range(size) if walks[x]::answer != s::truth[x]].
+    total = sum([count(w::used) for w in walks]).
+    if {
+        count(wrong) > 0 => fail(format("counterexample ", wrong[0]));
+        total != cost => fail("cost check failed");
+        else => print(
+            object([
+                (name: "device", value: toJson(s::a[1])),
+                (name: "worlds", value: toJson(size)),
+                (name: "positive", value: toJson(count([v for v in s::truth if v]))),
+                (name: "oneRound", value: toJson(n - irrelevant)),
+                (name: "totalReads", value: toJson(cost)),
+                (name: "expectedReads", value: toJson(cost / size)),
+                (name: "axes", value: toJson(s::keys)),
+                (name: "flipCounts", value: toJson([[counts[2 * i], counts[2 * i + 1]] for i in range(n)])),
+                (name: "plan", value: treeText(p, skip))
+            ]),
+            (a: s::a, p: p),
+            opened
+        )
+    }
+}.
+opened(s, nothing) = if(
+    count(s::a) == 2,
+    finish(true),
+    next((p: s::p, values: [null() for i in range(count(s::p::keys))], cache: null()))
+).
+
+# One line of edits from the input for each answer.
+next(s) = ask("line", null(), s, read).
+read(s, line) = if(isNull(line), finish(true), ask("parse", line::text, s, edited)).
+edited(s, edits) = if(jsonKind(edits) != "object", fail("expected an object of answers"), {
+    p = s::p.
+    keys = p::keys.
+    pairs = entries(edits).
+    unknown = [e for e in pairs if !(e::key in keys)].
+    wrong = [
+        e for e in pairs
+        if jsonKind(e::value) != "boolean" & jsonKind(e::value) != "null"
+    ].
+    if {
+        count(wrong) > 0 => fail("expected true, false or null");
+        count(unknown) > 0 => fail("unknown question");
+        else => {
+            n = count(keys).
+            values = [
+                {
+                    given = [e for e in pairs if e::key == keys[i]].
+                    if(count(given) == 0, s::values[i], given[0]::value)
+                }
+                for i in range(n)
+            ].
+            changed = [i for i in range(n) if toJson(values[i]) != toJson(s::values[i])].
+            reuse = if(
+                isNull(s::cache),
+                false,
+                count([i for i in changed if i in s::cache::used]) == 0
+            ).
+            cache = if(reuse, s::cache, decide(p, values)).
+            names = [keys[i] for i in range(n) if i in cache::used].
+            print(
+                object([
+                    (name: "result", value: cache::result),
+                    (name: "dependencies", value: toJson(names)),
+                    (name: "reused", value: toJson(reuse))
+                ]),
+                (p: p, values: values, cache: cache),
+                again
+            )
+        }
+    }
+}).
+again(s, nothing) = next(s).
+
+decide(p, values) = {
+    n = count(p::keys).
+    known = [
+        if {
+            !p::relevant[i] => 1;
+            isNull(values[i]) => 0;
+            else => if(values[i], 2, 1)
+        }
+        for i in range(n)
+    ].
+    state = sum([known[i] * pow3(i) for i in range(n)]).
+    entry = found(p::table, state).
+    if {
+        entry::ask >= 0 => (
+            result: object([(name: "ask", value: toJson(p::keys[entry::ask]))]),
+            used: [i for i in range(n) if p::relevant[i]]
+        );
+        else => {
+            # Drop a dependency only when all remaining completions agree.
+            drop(at, i) = {
+                open = if(
+                    at::known[i] > 0 & p::relevant[i],
+                    at::state - at::known[i] * pow3(i),
+                    -1
+                ).
+                if(
+                    if(open < 0, false, found(p::table, open)::cost == 0),
+                    (state: open, known: [if(j == i, 0, at::known[j]) for j in range(n)]),
+                    at
+                )
+            }.
+            kept = iterate((state: state, known: known), n, drop).
+            (
+                result: object([(name: "answer", value: toJson(entry::value))]),
+                used: [i for i in range(n) if p::relevant[i] & kept::known[i] > 0]
+            )
+        }
+    }
+}.
+
+# Minimum expected cost in a bounded number of rounds of questions.
+policy(a, keys) = {
+    n = count(keys).
+    if {
+        !isNatural(a[3]) => fail("expected positive rounds");
+        else => {
+            depth = natural(a[3]).
+            s = (a: a, keys: keys, depth: depth).
+            if {
+                depth < 1 | depth > n => fail("round limit must be between one and question count");
+                a[2] == "--policy" => ask(
+                    "call",
+                    (slot: "p", function: "costs", arguments: []),
+                    s,
+                    priced
+                );
+                else => goalCases(s, 0, [])
+            }
+        }
+    }
+}.
+goalCases(s, x, cases) = {
+    n = count(s::keys).
+    if(
+        x == pow2(n),
+        casesGiven(s, [1 for i in range(n)], cases),
+        ask(
+            "call",
+            (slot: "p", function: "goal", arguments: [answers(x, n)]),
+            (s: s, x: x, cases: cases),
+            goalCase
+        )
+    )
+}.
+goalCase(c, value) = goalCases(
+    c::s,
+    c::x + 1,
+    concat(c::cases, [(answers: answers(c::x, count(c::s::keys)), weight: 1, value: value)])
+).
+priced(s, prices) = ask(
+    "call",
+    (slot: "p", function: "cases", arguments: []),
+    (s: s, prices: prices),
+    gotCases
+).
+gotCases(c, cases) = casesGiven(c::s, c::prices, cases).
+
+badInput() = fail("invalid costs, cases or axes").
+bounded(x) = if(jsonKind(x) != "integer", false, x >= 1 & x <= 1000000).
+goodCase(c, n) = {
+    answers = part(c, "answers").
+    if {
+        jsonKind(answers) != "array" => false;
+        count(answers) != n => false;
+        count([b for b in answers if jsonKind(b) != "boolean"]) > 0 => false;
+        else => bounded(part(c, "weight"))
+    }
+}.
+casesGiven(s, prices, cases) = {
+    n = count(s::keys).
+    good = jsonKind(prices) == "array" & jsonKind(cases) == "array".
+    if {
+        !good => badInput();
+        count(prices) != n => badInput();
+        !all([bounded(v) for v in prices]) => badInput();
+        count(cases) < 1 | count(cases) > 256 => badInput();
+        !all([goodCase(c, n) for c in cases]) => badInput();
+        else => {
+            left = [if(b, 1, 0) for c in cases for b in c::answers].
+            right = [if(c::answers[i], 1, 0) for i in range(n) for c in cases].
+            ask(
+                "counts",
+                (device: s::a[1], left: left, right: right, k: n),
+                (s: s, prices: prices, cases: cases),
+                compared
+            )
+        }
+    }
+}.
+
+compared(q, gram) = {
+    cases = q::cases.
+    size = count(cases).
+    values = [toJson(c::value) for c in cases].
+    same = [
+        [j, i]
+        for i in range(size) for j in range(i)
+        if gram[i * size + i] + gram[j * size + j] == 2 * gram[i * size + j]
+            & values[i] != values[j]
+    ].
+    if(count(same) > 0, {
+        j = same[0][0].
+        i = same[0][1].
+        print(
+            object([
+                (name: "status", value: toJson("indistinguishable")),
+                (name: "cases", value: toJson(same[0])),
+                (name: "answers", value: toJson(cases[i]::answers)),
+                (name: "outputs", value: listed([values[j], values[i]]))
+            ]),
+            null(),
+            printed
+        )
+    }, searched(q, values))
+}.
+
+# No choice of questions reaches this.
+NEVER = parseJson("1000000000000000000").
+# For each mask: each row's answers to its questions, and their price.
+projections(masks, prices) = {
+    n = count(prices).
+    step(done, i) = {
+        more = [bit(masks[r], i) * pow2(i) for r in range(count(masks))].
+        (
+            answers: concat(
+                done::answers,
+                [
+                    [done::answers[m][r] + more[r] for r in range(count(masks))]
+                    for m in range(pow2(i))
+                ]
+            ),
+            prices: concat(done::prices, [done::prices[m] + prices[i] for m in range(pow2(i))])
+        )
+    }.
+    start = (answers: [[0 for r in range(count(masks))]], prices: [0]).
+    iterate(start, n, step)
+}.
+# The rows by their answers to the questions of `mask`, in order of the answers.
+partition(f, rows, mask) = {
+    answers = f::answers[mask].
+    step(groups, j) = {
+        r = rows[j].
+        key = answers[r].
+        put(groups, key, if(present(groups, key), concat(found(groups, key), [r]), [r]))
+    }.
+    groups = entries(iterate(emptyMap(), count(rows), step)).
+    order = sortOrder([g::key for g in groups]).
+    [(answer: groups[i]::key, rows: groups[i]::value) for i in order]
+}.
+# Submasks of `varying`, the greatest first.
+submasks(varying, n) = {
+    step(all, i) = if(
+        bit(varying, i) == 1,
+        concat(all, [x + pow2(i) for x in all]),
+        all
+    ).
+    all = iterate([0], n, step).
+    [all[count(all) - 1 - x] for x in range(count(all) - 1)]
+}.
+
+solve(f, memo, rows, depth) = {
+    key = toJson([depth, rows]).
+    if(present(memo, key), (memo: memo, cost: found(memo, key)::cost), {
+        value = f::values[rows[0]].
+        leaf = all([f::values[r] == value for r in rows]).
+        if {
+            leaf => (memo: put(memo, key, (cost: 0, mask: 0)), cost: 0);
+            depth == 0 => (memo: memo, cost: NEVER);
+            else => choose(f, memo, key, rows, depth)
+        }
+    })
+}.
+choose(f, memo, key, rows, depth) = {
+    total = sum([f::cases[r]::weight for r in rows]).
+    varying = sum([
+        if(count([r for r in rows if bit(f::masks[r], i) != bit(f::masks[rows[0]], i)]) > 0, pow2(i), 0)
+        for i in range(f::n)
+    ]).
+    masks = submasks(varying, f::n).
+    try1(best, m) = {
+        mask = masks[m].
+        cost = f::costs[mask] * total.
+        if(cost >= best::cost, best, {
+            children = partition(f, rows, mask).
+            child(acc, c) = if(acc::cost >= best::cost, acc, {
+                done = solve(f, acc::memo, children[c]::rows, depth - 1).
+                sofar = acc::cost + done::cost.
+                (memo: done::memo, cost: if(sofar > NEVER, NEVER, sofar))
+            }).
+            spent = iterate((memo: best::memo, cost: cost), count(children), child).
+            if(
+                spent::cost < best::cost,
+                (memo: spent::memo, cost: spent::cost, mask: mask),
+                (memo: spent::memo, cost: best::cost, mask: best::mask)
+            )
+        })
+    }.
+    best = iterate((memo: memo, cost: NEVER, mask: 0), count(masks), try1).
+    (memo: put(best::memo, key, (cost: best::cost, mask: best::mask)), cost: best::cost)
+}.
+
+tree(f, memo, rows, depth) = {
+    mask = found(memo, toJson([depth, rows]))::mask.
+    if(mask == 0, (mask: 0, value: f::values[rows[0]], children: []), {
+        children = [
+            (answer: c::answer, node: tree(f, memo, c::rows, depth - 1))
+            for c in partition(f, rows, mask)
+        ].
+        (mask: mask, value: "", children: children)
+    })
+}.
+asked(f, mask) = [i for i in range(f::n) if bit(mask, i) == 1].
+nodeText(f, node) = if {
+    node::mask == 0 => object([(name: "answer", value: node::value)]);
+    else => object([
+        (name: "mask", value: toJson(node::mask)),
+        (name: "questions", value: toJson([f::keys[i] for i in asked(f, node::mask)])),
+        (name: "branches", value: object([
+            (name: toJson(c::answer), value: nodeText(f, c::node))
+            for c in node::children
+        ]))
+    ])
+}.
+
+# What a case costs in the plan, or null when the plan gets it wrong.
+replay(f, node, i, rounds, cost) = if {
+    node::mask > 0 & rounds > 0 => {
+        questions = asked(f, node::mask).
+        reply = sum([bit(f::masks[i], q) * pow2(q) for q in questions]).
+        spent = cost + f::cases[i]::weight * sum([f::prices[q] for q in questions]).
+        next = [c for c in node::children if c::answer == reply].
+        if(count(next) == 0, null(), replay(f, next[0]::node, i, rounds - 1, spent))
+    };
+    else => if(node::mask == 0 & node::value == f::values[i], cost, null())
+}.
+
+searched(q, values) = {
+    n = count(q::s::keys).
+    depth = q::s::depth.
+    masks = [
+        sum([if(c::answers[i], pow2(i), 0) for i in range(n)])
+        for c in q::cases
+    ].
+    p = projections(masks, q::prices).
+    f = (
+        n: n,
+        keys: q::s::keys,
+        prices: q::prices,
+        cases: q::cases,
+        masks: masks,
+        values: values,
+        answers: p::answers,
+        costs: p::prices
+    ).
+    rows = range(count(q::cases)).
+    done = solve(f, emptyMap(), rows, depth).
+    plan = tree(f, done::memo, rows, depth).
+    costs = [replay(f, plan, i, depth, 0) for i in rows].
+    wrong = [i for i in rows if isNull(costs[i])].
+    mass = sum([c::weight for c in q::cases]).
+    if {
+        count(wrong) > 0 => fail(format("plan counterexample at case ", wrong[0]));
+        sum(costs) != done::cost => fail("replay cost mismatch");
+        else => print(
+            object([
+                (name: "status", value: toJson("verified")),
+                (name: "rounds", value: toJson(depth)),
+                (name: "cases", value: toJson(count(q::cases))),
+                (name: "device", value: toJson(q::s::a[1])),
+                (name: "questions", value: toJson(q::s::keys)),
+                (name: "costs", value: toJson(q::prices)),
+                (name: "weightedCost", value: toJson(done::cost)),
+                (name: "mass", value: toJson(mass)),
+                (name: "expectedCost", value: toJson(done::cost / mass)),
+                (name: "tree", value: nodeText(f, plan))
+            ]),
+            null(),
+            printed
+        )
+    }
+}.
