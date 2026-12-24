@@ -2220,7 +2220,7 @@ impl Run<'_, '_> {
     /// also promises that the unknown has its declared type.
     fn proceed(&mut self, body: Rc<Body>, frame: Rc<Frame>, at: &At) -> Option<Step> {
         let unknown = |p: &Place| matches!(p, Place::Full(Value::Residual(_)));
-        if !frame.places.borrow()[..body.parameters].iter().any(unknown) {
+        if self.host.is_none() || !frame.places.borrow()[..body.parameters].iter().any(unknown) {
             return Some(Step::Jump(body, frame, at.clone()));
         }
         let mut locals = super::values::Locals::default();
@@ -2409,15 +2409,20 @@ impl Run<'_, '_> {
         frame
     }
 
-    /// A frame with nothing in it.
-    fn frame(&mut self, body: &Body, outer: Option<&Rc<Frame>>) -> Rc<Frame> {
-        let mut frame = self.spare.pop().unwrap_or_else(|| {
+    /// A frame without places, to use again or new.
+    fn blank(&mut self) -> Rc<Frame> {
+        self.spare.pop().unwrap_or_else(|| {
             Rc::new(Frame {
                 outer: None,
                 places: RefCell::default(),
                 kept: Cell::new(false),
             })
-        });
+        })
+    }
+
+    /// A frame with nothing in it.
+    fn frame(&mut self, body: &Body, outer: Option<&Rc<Frame>>) -> Rc<Frame> {
+        let mut frame = self.blank();
         // Lowering decides how many places the code needs.
         body.code(self.program, self.pool);
         let fresh = Rc::get_mut(&mut frame).expect("a spare frame has one owner");
@@ -2435,11 +2440,16 @@ impl Run<'_, '_> {
         args: &[Code],
         at: &Rc<Frame>,
     ) -> Option<Rc<Frame>> {
-        let frame = self.frame(body, outer);
-        for (i, code) in args.iter().enumerate() {
-            let v = self.value(code, at)?;
-            frame.places.borrow_mut()[i] = Place::Full(v);
+        let mut frame = self.blank();
+        let fresh = Rc::get_mut(&mut frame).expect("a spare frame has one owner");
+        fresh.outer = outer.cloned();
+        let places = fresh.places.get_mut();
+        for code in args {
+            places.push(Place::Full(self.value(code, at)?));
         }
+        // Lowering decides how many places the code needs.
+        body.code(self.program, self.pool);
+        places.resize_with(body.places.get(), || Place::Empty);
         Some(frame)
     }
 

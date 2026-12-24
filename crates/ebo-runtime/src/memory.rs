@@ -99,8 +99,9 @@ fn count(change: isize) {
 /// and round up, which adds a third to a heap full of short strings.
 #[inline]
 fn cost(n: usize) -> isize {
-    // A layout never exceeds isize::MAX.
-    (n.saturating_add(23) & !15).min(isize::MAX as usize) as isize
+    // A layout never exceeds isize::MAX, so this wraps to a negative count at
+    // worst, and the request that follows fails.
+    ((n + 23) & !15) as isize
 }
 
 // Count first, so that an oversized request stops here with its reason.
