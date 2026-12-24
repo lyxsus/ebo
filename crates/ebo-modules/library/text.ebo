@@ -131,7 +131,8 @@ ebo:: = <urn:ebo:doc:>.
     rdfs::comment "Split a text into tokens with a pattern of the form (spaces)|(kind)|(kind), without groups inside them. The result is a record of parallel lists, without the matches of the first group: groups has the number of the group that matched, texts what it matched, and starts and ends the places, counted in Unicode characters.";
     dcterms::isPartOf <urn:ebo:std:text>;
     dcterms::subject <urn:ebo:topic:text-and-portable-data>;
-    ebo::signature "lexRegex(text, pattern) → Record"
+    ebo::signature "lexRegex(text, pattern) → Record";
+    ebo::example <urn:ebo:example:scopes/logs>
 }.
 
 <urn:ebo:std:text#findRegex>: ebo::Function {

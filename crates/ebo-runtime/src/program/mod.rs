@@ -96,6 +96,7 @@ pub use neural::TrainingCheck;
 pub use numeric::{Dual, Unary};
 mod empty;
 mod queries;
+mod relations;
 #[cfg(test)]
 mod registry_tests;
 pub mod session;

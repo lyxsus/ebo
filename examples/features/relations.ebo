@@ -1,0 +1,28 @@
+{ rowTensors, tensorGraph } = std::collections.
+...std::prelude.
+...std::binary::prelude.
+{ toFloat32 } = std::nn.
+
+:: = <urn:team:>.
+
+team = graph {
+    ada { knows bo; age 36 }.
+    bo { knows cy; age 41 }.
+    cy { knows ada; age 29 }.
+}.
+
+# One vector per column. People become positions in terms; ages stay numbers.
+links = rowTensors(match(snapshot(team), pattern(?from, ?to) { ?from knows ?to. })).
+ages = rowTensors(match(snapshot(team), pattern(?who, ?age) { ?who age ?age. })).
+older = toFloat32(ages::columns::age) + 1.
+
+# Numbers computed on tensors go back into a graph, one triple for each row.
+next = tensorGraph(ages::terms, ages::columns::who, ::nextAge, older).
+
+answer = [
+    toList(links::columns::from),
+    toList(links::columns::to),
+    links::terms,
+    toList(older),
+    count(match(snapshot(next), pattern(?who, ?age) { ?who nextAge ?age. }))
+].

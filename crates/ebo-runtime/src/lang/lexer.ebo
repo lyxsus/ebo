@@ -5,6 +5,8 @@
 ...std::text.
 
 # Alternation is ordered, so an earlier rule wins. Each group is one rule.
+# `lexRegex` leaves out what its first group matches and spaces are tokens here,
+# so that group matches nothing.
 NAME = "[[\\p{Alphabetic}\\p{N}_]--[0-9]][\\p{Alphabetic}\\p{N}_]*".
 VALID = "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4}))*\"".
 TAG = "@[A-Za-z]+(?:-[A-Za-z0-9]+)*(?:--(?:ltr|rtl))?".
@@ -14,6 +16,7 @@ rule(parts) = join(["(", join(parts, ""), ")"], "").
 
 PATTERN = join(
     [
+        rule(["$a"]),
         rule(["[ \\r\\n\\t\\x0c]+"]),
         rule(["#[^\\r\\n]*"]),
         rule(["(?:base64|hex)(?:", VALID, "(?:", TAG, ")?|", BROKEN, ")"]),
@@ -107,27 +110,24 @@ punct(text) = if {
     else => "Invalid"
 }.
 
-# Only one group matches, so the most frequent ones come first.
-kindOf(m) = {
-    g = m::groups.
-    t = m::text.
-    if {
-        g[0] != "" => "Space";
-        g[14] != "" => punct(t);
-        g[10] != "" => word(t);
-        g[9] != "" => "Path";
-        g[4] != "" => "StringLit";
-        g[1] != "" => "Comment";
-        g[2] != "" => byteKind(t);
-        g[3] != "" => "Localized";
-        g[5] != "" => "Invalid";
-        g[6] != "" => "Blank";
-        g[7] != "" => "Var";
-        g[8] != "" => "Capture";
-        g[11] != "" => "Number";
-        g[12] != "" => "Iri";
-        else => punct(t)
-    }
+# The kind of a token from the group that matched it. The most frequent ones
+# come first.
+kindOf(g, t) = if {
+    g == 1 => "Space";
+    g == 15 => punct(t);
+    g == 11 => word(t);
+    g == 10 => "Path";
+    g == 5 => "StringLit";
+    g == 2 => "Comment";
+    g == 3 => byteKind(t);
+    g == 4 => "Localized";
+    g == 6 => "Invalid";
+    g == 7 => "Blank";
+    g == 8 => "Var";
+    g == 9 => "Capture";
+    g == 12 => "Number";
+    g == 13 => "Iri";
+    else => punct(t)
 }.
 
 token(kind, text, start, end) = (kind: kind, text: text, start: start, end: end).
@@ -160,8 +160,14 @@ balance(tokens) = {
 }.
 
 pub lex(source) = {
+    found = lexRegex(source, PATTERN).
+    groups = found::groups.
+    texts = found::texts.
+    starts = found::starts.
+    ends = found::ends.
     tokens = [
-        token(kindOf(m), m::text, m::start, m::end) for m in findRegex(source, PATTERN)
+        token(kindOf(groups[i], texts[i]), texts[i], starts[i], ends[i])
+        for i in std::nn::arange(0, count(texts), 1)
     ].
     if(count(split(source, ")>>")) > 1, balance(tokens), tokens)
 }.

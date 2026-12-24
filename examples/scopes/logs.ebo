@@ -12,6 +12,7 @@ names = split(heading, " / ").
 slug = replace(lower(heading), " / ", "-").
 safeName = std::text::matchesRegex(slug, "^[a-z-]+$").
 nameMatches = std::text::findRegex(slug, "[a-z]+").
+slugTokens = std::text::lexRegex(slug, "(-+)|([a-z]+)").
 path = std::path::fileName("orders/items.csv").
 format = std::path::extension(path).
 archive = toCsv(rows).

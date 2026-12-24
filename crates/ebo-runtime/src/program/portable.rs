@@ -10,7 +10,8 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "parseXml" | "toXml" | "sortOrder" | "entries" => (1, &[]),
         "compactDelta" | "drop" | "get" => (2, &[]),
         "put" => (3, &[]),
-        "watchChanges" | "rowRecords" | "uniqueKeys" | "reverseDelta" => (1, &[]),
+        "watchChanges" | "rowRecords" | "rowTensors" | "uniqueKeys" | "reverseDelta" => (1, &[]),
+        "tensorGraph" => (4, &[]),
         "triples" | "termInfo" => (1, &[]),
         "materializeCounts" | "groupByKey" | "indexByKey" | "graphDelta" | "applyDelta" => (2, &[]),
         "trim" | "upper" | "lower" | "words" | "lines" | "parseInt" | "codepoints" | "toUtf8"
@@ -415,7 +416,8 @@ pub(crate) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         }
         (
             "watchChanges" | "rowRecords" | "uniqueKeys" | "materializeCounts" | "groupByKey"
-            | "indexByKey" | "graphDelta" | "applyDelta" | "reverseDelta" | "triples" | "termInfo",
+            | "indexByKey" | "graphDelta" | "applyDelta" | "reverseDelta" | "triples" | "termInfo"
+            | "rowTensors" | "tensorGraph",
             _,
         ) => return super::collections::run(op, xs),
         ("trim", [S(x)]) => S(x.trim().into()),

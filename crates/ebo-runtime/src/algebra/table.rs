@@ -234,10 +234,10 @@ impl<S> Table<S> {
         self.find(key).is_some()
     }
 
-    pub(super) fn terms(&self) -> &Terms {
+    pub(crate) fn terms(&self) -> &Terms {
         &self.terms
     }
-    pub(super) fn cells(&self, i: usize) -> &[u32] {
+    pub(crate) fn cells(&self, i: usize) -> &[u32] {
         &self.cells[i * self.width..][..self.width]
     }
     fn span(&self, i: usize) -> Range<usize> {

@@ -66,6 +66,8 @@ Use `|` between compatible patterns for alternatives. Use `-` to exclude matches
 
 Open [the directory](playground.html#scopes/directory.ebo). The pattern returns distinct person and team pairs. `std::collections::rowRecords` turns each into a record with `fields` and `witnesses`. Project fields after deciding whether you need the count. Keep the original rows to inspect full proofs.
 
+`rowTensors` hands the same answers to tensor code without a record for each row. It gives one vector per column: the numbers of a numeric column, and otherwise positions in a list of `terms` that all columns share. `tensorGraph(terms, subjects, predicate, objects)` goes the other way. Integer objects are positions in `terms`, and floating objects become numbers. [This program](playground.html#features/relations.ebo) does both.
+
 `groupByKey` retains input order within each group. `indexByKey` requires a unique scalar key. A person in two teams breaks the person index, even though both memberships are valid. `uniqueKeys` follows RDF term order and rejects unstable blank node keys.
 
 `graphDelta` stores both default graph snapshots plus inserted and removed membership. `applyDelta` checks base membership, then selects the destination. Use `reverseDelta` to return. This is an in-memory snapshot operation. It does not confer write access or compare source revisions.
