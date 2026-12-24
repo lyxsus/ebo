@@ -33,6 +33,8 @@ use std::{
     sync::mpsc::{Receiver, Sender, TryRecvError, channel},
 };
 
+pub(super) mod typed;
+
 /// Runs before code is worth compiling, which takes about a millisecond.
 const WARM: u32 = 8000;
 /// Steps of code in one function. Longer ones take too long to compile.
@@ -97,7 +99,10 @@ impl Slot {
             Some(at) => match at.answer.try_recv() {
                 Err(TryRecvError::Empty) => return None,
                 Err(TryRecvError::Disconnected) => None,
-                Ok(compiled) => waiting.take().and_then(|at| Machine::new(&compiled, at)),
+                Ok(compiled) => {
+                    let first = compiled.first();
+                    first.and_then(|code| Machine::new(code, waiting.take()?))
+                }
             },
         };
         *waiting = None;
@@ -201,7 +206,7 @@ fn convention(isa: &dyn TargetIsa) -> Signature {
 
 /// A function that the compiler works on.
 struct Waiting {
-    answer: Receiver<Compiled>,
+    answer: Receiver<Vec<Compiled>>,
     names: Vec<Rc<Vec<String>>>,
 }
 
@@ -211,13 +216,15 @@ struct Compiled {
 }
 
 struct Job {
-    context: Context,
+    contexts: Vec<Context>,
     isa: OwnedTargetIsa,
-    answer: Sender<Compiled>,
+    answer: Sender<Vec<Compiled>>,
 }
 
 struct Host {
     isa: OwnedTargetIsa,
+    /// The same machine, for code that is worth optimizing.
+    quick: OwnedTargetIsa,
     layout: Layout,
     compiler: RefCell<Option<Sender<Job>>>,
 }
@@ -237,7 +244,7 @@ fn start(code: &Code, slot: &Slot) -> Option<Waiting> {
         let (context, names) = emit(&*host.isa, &host.layout, code, slot)?;
         let (sender, answer) = channel();
         let job = Job {
-            context,
+            contexts: vec![context],
             isa: host.isa.clone(),
             answer: sender,
         };
@@ -261,7 +268,8 @@ impl Host {
             .name("ebo compiler".into())
             .spawn(move || {
                 for job in jobs {
-                    if let Some(compiled) = compile(job.context, &*job.isa) {
+                    let all = job.contexts.into_iter().map(|c| compile(c, &*job.isa));
+                    if let Some(compiled) = all.collect() {
                         // Nobody waits any more if the program is over.
                         let _ = job.answer.send(compiled);
                     }
@@ -285,23 +293,27 @@ fn compile(mut context: Context, isa: &dyn TargetIsa) -> Option<Compiled> {
     })
 }
 
-fn host() -> Option<Host> {
+fn target(effort: &str) -> Option<OwnedTargetIsa> {
     let mut flags = settings::builder();
     for (name, value) in [
         ("use_colocated_libcalls", "false"),
         ("is_pic", "false"),
-        // The code mostly calls and branches, so optimizing it costs more time
-        // than it saves.
-        ("opt_level", "none"),
+        ("opt_level", effort),
         // A mistake in this module then only costs speed.
         ("enable_verifier", "true"),
     ] {
         flags.set(name, value).ok()?;
     }
     let isa = cranelift_native::builder().ok()?;
-    let isa = isa.finish(settings::Flags::new(flags)).ok()?;
+    isa.finish(settings::Flags::new(flags)).ok()
+}
+
+fn host() -> Option<Host> {
     Some(Host {
-        isa,
+        // Such code mostly calls and branches, so optimizing it costs more
+        // time than it saves.
+        isa: target("none")?,
+        quick: target("speed")?,
         layout: Layout::measure()?,
         compiler: RefCell::default(),
     })

@@ -1,0 +1,1159 @@
+//! Machine code for whole functions that keeps numbers and Booleans in
+//! registers, also from one call to the next.
+//!
+//! It takes functions that only read their arguments and compute. Such a
+//! function has no effects, so whatever this code does not expect, from an
+//! overflow to a failure, ends all of it at once, and the evaluator starts the
+//! outermost call again.
+use super::super::{Body, Declared};
+use super::*;
+use cranelift::prelude::Variable;
+use std::collections::{BTreeSet, HashMap};
+
+/// Runs before a function is worth compiling.
+const WARM: u32 = 2000;
+/// Calls that the evaluator had to repeat before this code is given up.
+const MISSES: u32 = 3;
+/// Steps in all functions of one unit.
+const LARGEST: usize = 4000;
+/// Stack left for what the code calls.
+const SPARE: usize = 128 << 10;
+/// No function uses less stack for a call.
+const LEAST: usize = 16;
+
+/// How the code holds a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sort {
+    /// Not known yet, while the functions are looked through.
+    Never,
+    /// The address of a value that an argument or a constant owns.
+    Shared,
+    Integer,
+    Boolean,
+}
+
+impl Sort {
+    /// One sort for values from two places. A shared value can turn out to be
+    /// a number, but there is no room to make a number shared.
+    fn join(self, other: Self) -> Option<Self> {
+        Some(match (self, other) {
+            (a, b) if a == b => a,
+            (Self::Never, x) | (x, Self::Never) => x,
+            (Self::Shared, x) | (x, Self::Shared) => x,
+            _ => return None,
+        })
+    }
+
+    fn of(v: &Value) -> Option<Self> {
+        match v {
+            Value::Integer(_) => Some(Self::Integer),
+            Value::Bool(_) => Some(Self::Boolean),
+            Value::Residual(_) | Value::Pattern(_) => None,
+            _ => Some(Self::Shared),
+        }
+    }
+}
+
+/// How often a function ran, then its unit if it has one.
+#[derive(Default)]
+pub(in super::super) struct Slot {
+    runs: Cell<u32>,
+    misses: Cell<u32>,
+    waiting: RefCell<Option<Waiting>>,
+    unit: OnceCell<Option<Box<Unit>>>,
+}
+
+struct Waiting {
+    answer: Receiver<Vec<Compiled>>,
+    parts: Parts,
+}
+
+/// What the code refers to by its address.
+struct Parts {
+    /// The sorts of the arguments and the answer of the first function.
+    parameters: Vec<Sort>,
+    answer: Sort,
+    functions: Box<[Cell<usize>]>,
+    globals: Vec<usize>,
+    /// Where the current run keeps these definitions.
+    found: Box<[Cell<*const Value>]>,
+    limits: Box<Limits>,
+    _constants: Vec<Box<Value>>,
+    _names: Vec<Rc<Vec<String>>>,
+}
+
+#[derive(Default)]
+struct Limits {
+    /// The lowest address that the stack may reach.
+    stack: Cell<usize>,
+    jumps: Cell<usize>,
+}
+
+type Start = unsafe extern "C" fn(*const u64, *mut u64) -> u64;
+
+struct Unit {
+    start: Start,
+    parts: Parts,
+    module: Option<JITModule>,
+}
+
+impl Drop for Unit {
+    fn drop(&mut self) {
+        if let Some(module) = self.module.take() {
+            // SAFETY: only `call` runs this code, and it borrows `self`.
+            unsafe { module.free_memory() }
+        }
+    }
+}
+
+impl Slot {
+    /// The answer of a function whose arguments are in its frame, or `None`
+    /// to let the evaluator run it.
+    #[inline]
+    pub(in super::super) fn call(
+        &self,
+        run: &mut Run<'_, '_>,
+        body: &Body,
+        frame: &Frame,
+    ) -> Option<Value> {
+        let runs = self.runs.get();
+        if runs < WARM {
+            self.runs.set(runs + 1);
+            return None;
+        }
+        let unit = match self.unit.get() {
+            Some(unit) => unit.as_deref()?,
+            None => self.prepare(run, body, frame)?,
+        };
+        if self.misses.get() >= MISSES {
+            return None;
+        }
+        unit.call(run, frame, &self.misses)
+    }
+
+    #[cold]
+    fn prepare(&self, run: &Run<'_, '_>, body: &Body, frame: &Frame) -> Option<&Unit> {
+        let mut waiting = self.waiting.borrow_mut();
+        let unit = match &*waiting {
+            None => {
+                *waiting = begin(run, body, frame);
+                if waiting.is_some() {
+                    return None;
+                }
+                None
+            }
+            Some(at) => match at.answer.try_recv() {
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => None,
+                Ok(compiled) => waiting.take().and_then(|at| Unit::new(&compiled, at.parts)),
+            },
+        };
+        *waiting = None;
+        self.unit.get_or_init(|| unit.map(Box::new)).as_deref()
+    }
+}
+
+impl Unit {
+    fn new(compiled: &[Compiled], parts: Parts) -> Option<Self> {
+        let isa = HOST.with(|host| Some(host.as_ref()?.quick.clone()))?;
+        let mut module = JITModule::new(JITBuilder::with_isa(isa, default_libcall_names()));
+        let mut load = || {
+            let signature = Signature::new(module.isa().default_call_conv());
+            let mut ids = vec![];
+            for function in compiled {
+                let id = module.declare_anonymous_function(&signature).ok()?;
+                module
+                    .define_function_bytes(id, function.alignment, &function.code, &[])
+                    .ok()?;
+                ids.push(id);
+            }
+            module.finalize_definitions().ok()?;
+            Some(ids)
+        };
+        let Some(ids) = load().filter(|ids| ids.len() == parts.functions.len() + 1) else {
+            // SAFETY: no pointer into this module was ever taken.
+            unsafe { module.free_memory() }
+            return None;
+        };
+        let at = |i: usize| module.get_finalized_function(ids[i]);
+        for (i, function) in parts.functions.iter().enumerate() {
+            function.set(at(i) as usize);
+        }
+        // SAFETY: `outer` gives the last function this signature.
+        let start = unsafe { std::mem::transmute::<*const u8, Start>(at(ids.len() - 1)) };
+        Some(Self {
+            start,
+            parts,
+            module: Some(module),
+        })
+    }
+
+    fn call(&self, run: &Run<'_, '_>, frame: &Frame, misses: &Cell<u32>) -> Option<Value> {
+        const FEW: usize = 8;
+        let Parts {
+            parameters,
+            globals,
+            found,
+            limits,
+            ..
+        } = &self.parts;
+        let places = frame.places.borrow();
+        let mut words = [0; FEW];
+        for ((sort, place), word) in parameters.iter().zip(&*places).zip(&mut words) {
+            *word = match (sort, place) {
+                (Sort::Integer, Place::Full(Value::Integer(n))) => *n as u64,
+                (Sort::Boolean, Place::Full(Value::Bool(b))) => (*b).into(),
+                (Sort::Shared, Place::Full(v)) if Sort::of(v).is_some() => {
+                    std::ptr::from_ref(v) as u64
+                }
+                _ => return None,
+            };
+        }
+        for (i, found) in globals.iter().zip(found) {
+            // Only the evaluator may compute one, once something needs it.
+            found.set(run.globals.get(*i)?.as_ref()?);
+        }
+        let here = std::ptr::from_ref(&words) as usize;
+        let left = stacker::remaining_stack().unwrap_or(4 * SPARE);
+        let deep = run.limit.saturating_sub(run.depth).saturating_mul(LEAST);
+        let room = left.saturating_sub(SPARE).min(deep);
+        limits.stack.set(here - room);
+        limits.jumps.set(run.limit);
+        let mut out = 0;
+        // SAFETY: the words have the sorts that the code was made for. The
+        // values they point to stay in the frame, which is borrowed, and in
+        // the run. The code answers with a value inside one of them, or with
+        // one of its constants.
+        unsafe {
+            if (self.start)(words.as_ptr(), &mut out) == 0 {
+                misses.set(misses.get() + 1);
+                return None;
+            }
+            Some(match self.parts.answer {
+                Sort::Integer => Value::Integer(out as i64),
+                Sort::Boolean => Value::Bool(out != 0),
+                _ => (*(out as *const Value)).clone(),
+            })
+        }
+    }
+}
+
+fn begin(run: &Run<'_, '_>, body: &Body, frame: &Frame) -> Option<Waiting> {
+    let root = *run.pool.known.borrow().get(&body.id?)?;
+    let places = frame.places.borrow();
+    let parameters = places[..body.parameters].iter().map(|place| match place {
+        Place::Full(v) => Sort::of(v),
+        _ => None,
+    });
+    let mut plan = Plan {
+        run,
+        functions: vec![],
+        known: HashMap::new(),
+        globals: vec![],
+        changed: false,
+    };
+    plan.add(root, parameters.collect::<Option<_>>()?)?;
+    plan.settle()?;
+    HOST.with(|host| {
+        let host = host.as_ref()?;
+        let (contexts, parts) = plan.emit(host)?;
+        let (sender, answer) = channel();
+        host.send(Job {
+            contexts,
+            isa: host.quick.clone(),
+            answer: sender,
+        })?;
+        Some(Waiting { answer, parts })
+    })
+}
+
+/// A function of the unit.
+struct Function {
+    routine: usize,
+    body: Rc<Body>,
+    parameters: Vec<Sort>,
+    answer: Sort,
+    /// The places of the block definitions that it reads.
+    definitions: BTreeSet<usize>,
+}
+
+/// The functions that one function reaches, and the sorts of their values.
+struct Plan<'r, 'a, 'p> {
+    run: &'r Run<'a, 'p>,
+    functions: Vec<Function>,
+    known: HashMap<usize, usize>,
+    globals: Vec<usize>,
+    changed: bool,
+}
+
+/// The sorts of what the places of a frame hold.
+#[derive(Clone, Default)]
+struct Names {
+    places: HashMap<usize, Sort>,
+    /// Definitions that are being looked through.
+    open: Vec<usize>,
+    /// Definitions that were found, for the function around them.
+    definitions: BTreeSet<usize>,
+}
+
+impl Plan<'_, '_, '_> {
+    fn add(&mut self, routine: usize, parameters: Vec<Sort>) -> Option<usize> {
+        let pool = self.run.pool;
+        let mut body = pool.body(routine);
+        if body.plain.get() > 0 {
+            pool.renew(&self.run.program, &body);
+            body = pool.body(routine);
+        }
+        let checked = |d: &Declared| !d.parameters.is_empty() || d.result.is_some();
+        if body.parameters != parameters.len()
+            || parameters.len() > 8
+            || body.declared.as_ref().is_some_and(checked)
+        {
+            return None;
+        }
+        let code = body.code(self.run.program, pool)?;
+        let sizes = self
+            .functions
+            .iter()
+            .filter_map(|f| f.body.code.get()?.as_ref());
+        if sizes.map(size).sum::<usize>() + size(code) > LARGEST {
+            return None;
+        }
+        self.functions.push(Function {
+            routine,
+            body,
+            parameters,
+            answer: Sort::Never,
+            definitions: BTreeSet::new(),
+        });
+        self.known.insert(routine, self.functions.len() - 1);
+        self.changed = true;
+        Some(self.functions.len() - 1)
+    }
+
+    /// Look through all functions until nothing new turns up.
+    fn settle(&mut self) -> Option<()> {
+        while std::mem::take(&mut self.changed) {
+            let mut i = 0;
+            while i < self.functions.len() {
+                let body = self.functions[i].body.clone();
+                let mut names = self.names(i);
+                let answer = self.sort(body.code.get()?.as_ref()?, &mut names)?;
+                let f = &mut self.functions[i];
+                f.definitions = names.definitions;
+                let answer = f.answer.join(answer)?;
+                self.changed |= answer != f.answer;
+                f.answer = answer;
+                i += 1;
+            }
+        }
+        let known = |f: &Function| {
+            f.answer != Sort::Never && f.parameters.iter().all(|&p| p != Sort::Never)
+        };
+        self.functions.iter().all(known).then_some(())
+    }
+
+    fn names(&self, function: usize) -> Names {
+        let parameters = self.functions[function].parameters.iter().copied();
+        Names {
+            places: parameters.enumerate().collect(),
+            ..Names::default()
+        }
+    }
+
+    /// The sort of an operand, if it can have the given one.
+    fn operand(&mut self, code: &Code, names: &mut Names, sort: Sort) -> Option<()> {
+        self.sort(code, names)?.join(sort).filter(|s| *s == sort)?;
+        Some(())
+    }
+
+    /// The sort of the value of some code, or `None` if it is not for here.
+    fn sort(&mut self, code: &Code, names: &mut Names) -> Option<Sort> {
+        Some(match code {
+            Code::Constant(v) => Sort::of(v)?,
+            Code::Read(0, at) => *names.places.get(at)?,
+            Code::Demand(0, at, definition) => {
+                names.definitions.insert(*at);
+                if let Some(&known) = names.places.get(at) {
+                    return Some(known);
+                }
+                if names.open.contains(at) {
+                    return None;
+                }
+                names.open.push(*at);
+                let sort = self.sort(&definition.code.code, names)?;
+                names.open.pop();
+                names.places.insert(*at, sort);
+                sort
+            }
+            Code::Global(i) => {
+                if !self.globals.contains(i) {
+                    self.globals.push(*i);
+                }
+                Sort::Shared
+            }
+            Code::If(parts, _) => {
+                self.operand(&parts[0], names, Sort::Boolean)?;
+                let yes = self.sort(&parts[1], names)?;
+                yes.join(self.sort(&parts[2], names)?)?
+            }
+            Code::Fresh(_, inner) => self.sort(inner, names)?,
+            Code::Member(base, ..) => {
+                self.operand(base, names, Sort::Shared)?;
+                Sort::Shared
+            }
+            Code::Index(parts, _) => {
+                self.operand(&parts[0], names, Sort::Shared)?;
+                self.operand(&parts[1], names, Sort::Integer)?;
+                Sort::Shared
+            }
+            Code::Arithmetic(Math::Divide, ..) => return None,
+            Code::Arithmetic(_, parts, _) | Code::Floor(parts, ..) => {
+                self.operand(&parts[0], names, Sort::Integer)?;
+                self.operand(&parts[1], names, Sort::Integer)?;
+                Sort::Integer
+            }
+            Code::Negative(inner, _) => {
+                self.operand(inner, names, Sort::Integer)?;
+                Sort::Integer
+            }
+            Code::Nested(inner, ..) => self.sort(inner, names)?,
+            Code::Native(Native::Count, args, _) if args.len() == 1 => {
+                self.operand(&args[0], names, Sort::Shared)?;
+                Sort::Integer
+            }
+            Code::Not(inner, _) => {
+                self.operand(inner, names, Sort::Boolean)?;
+                Sort::Boolean
+            }
+            Code::Gate(_, parts, _) => {
+                self.operand(&parts[0], names, Sort::Boolean)?;
+                self.operand(&parts[1], names, Sort::Boolean)?;
+                Sort::Boolean
+            }
+            Code::Order(_, parts, _) => {
+                self.operand(&parts[0], names, Sort::Integer)?;
+                self.operand(&parts[1], names, Sort::Integer)?;
+                Sort::Boolean
+            }
+            Code::Equal(_, parts, _) => {
+                let a = self.sort(&parts[0], names)?;
+                a.join(self.sort(&parts[1], names)?)?;
+                Sort::Boolean
+            }
+            Code::Within(parts, _) => {
+                self.sort(&parts[0], names)?;
+                self.operand(&parts[1], names, Sort::Shared)?;
+                Sort::Boolean
+            }
+            Code::Inline(call) => {
+                for (arg, place) in call.args.iter().zip(&call.places) {
+                    let sort = self.sort(arg, names)?;
+                    if let Some(at) = place {
+                        names.places.insert(*at, sort);
+                    }
+                }
+                self.sort(&call.code, names)?
+            }
+            Code::Call(Callee::Routine(routine), args, _) => {
+                let sorts = args.iter().map(|a| self.sort(a, names));
+                let sorts = sorts.collect::<Option<Vec<_>>>()?;
+                let Some(&i) = self.known.get(routine) else {
+                    self.add(*routine, sorts)?;
+                    return Some(Sort::Never);
+                };
+                let f = &mut self.functions[i];
+                for (known, sort) in f.parameters.iter_mut().zip(sorts) {
+                    let joined = known.join(sort)?;
+                    self.changed |= joined != *known;
+                    *known = joined;
+                }
+                f.answer
+            }
+            _ => return None,
+        })
+    }
+
+    fn emit(&mut self, host: &Host) -> Option<(Vec<Context>, Parts)> {
+        let isa = &*host.quick;
+        if isa.pointer_type() != types::I64 {
+            return None;
+        }
+        let mut parts = Parts {
+            parameters: self.functions[0].parameters.clone(),
+            answer: self.functions[0].answer,
+            functions: self.functions.iter().map(|_| Cell::new(0)).collect(),
+            globals: self.globals.clone(),
+            found: self
+                .globals
+                .iter()
+                .map(|_| Cell::new(std::ptr::null()))
+                .collect(),
+            limits: Box::default(),
+            _constants: vec![],
+            _names: vec![],
+        };
+        let mut contexts = vec![];
+        let mut budget = 2 * LARGEST;
+        for i in 0..self.functions.len() {
+            contexts.push(self.function(i, host, &mut parts, &mut budget)?);
+        }
+        contexts.push(outer(isa, &parts));
+        Some((contexts, parts))
+    }
+
+    fn function(
+        &mut self,
+        i: usize,
+        host: &Host,
+        parts: &mut Parts,
+        budget: &mut usize,
+    ) -> Option<Context> {
+        let isa = &*host.quick;
+        let body = self.functions[i].body.clone();
+        let names = self.names(i);
+        let sorts = self.functions[i].parameters.clone();
+        let mut context = Context::new();
+        context.func.signature = inner(isa, sorts.len());
+        let mut scratch = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut context.func, &mut scratch);
+        let first = b.create_block();
+        b.append_block_params_for_function_params(first);
+        b.switch_to_block(first);
+        let arguments = b.block_params(first).to_vec();
+        let (again, miss) = (b.create_block(), b.create_block());
+        b.set_cold_block(miss);
+        let mut e = Typed {
+            jumps: b.declare_var(types::I64),
+            b,
+            layout: &host.layout,
+            plan: self,
+            parts,
+            budget,
+            names,
+            places: HashMap::new(),
+            made: HashMap::new(),
+            function: i,
+            again,
+            miss,
+        };
+        let here = e.b.ins().get_stack_pointer(types::I64);
+        let limit = e.cell(std::ptr::from_ref(&e.parts.limits.stack));
+        let fits = e.b.ins().icmp(IntCC::UnsignedGreaterThan, here, limit);
+        e.require(fits);
+        for (at, v) in arguments.into_iter().enumerate() {
+            let place = e.place(at);
+            e.b.def_var(place, v);
+        }
+        let zero = e.constant(0);
+        e.b.def_var(e.jumps, zero);
+        e.go(again);
+        e.b.switch_to_block(again);
+        let definitions = e.plan.functions[i].definitions.clone();
+        e.forget(definitions);
+        e.tail(body.code.get()?.as_ref()?)?;
+        e.b.switch_to_block(miss);
+        let zero = e.constant(0);
+        e.b.ins().return_(&[zero, zero]);
+        e.b.seal_all_blocks();
+        e.b.finalize(isa.frontend_config());
+        Some(context)
+    }
+}
+
+/// The signature of a function: words, then whether it has an answer and the
+/// answer.
+fn inner(isa: &dyn TargetIsa, parameters: usize) -> Signature {
+    let word = AbiParam::new(types::I64);
+    let mut signature = Signature::new(isa.default_call_conv());
+    signature.params = vec![word; parameters];
+    signature.returns = vec![word; 2];
+    signature
+}
+
+/// The function that `Unit::call` runs, which has the signature of `Start`.
+fn outer(isa: &dyn TargetIsa, parts: &Parts) -> Context {
+    let word = AbiParam::new(types::I64);
+    let mut context = Context::new();
+    context.func.signature.call_conv = isa.default_call_conv();
+    context.func.signature.params = vec![word; 2];
+    context.func.signature.returns = vec![word];
+    let mut scratch = FunctionBuilderContext::new();
+    let mut b = FunctionBuilder::new(&mut context.func, &mut scratch);
+    let start = b.create_block();
+    b.append_block_params_for_function_params(start);
+    b.switch_to_block(start);
+    let (words, out) = (b.block_params(start)[0], b.block_params(start)[1]);
+    let count = parts.parameters.len();
+    let load = |i| b.ins().load(types::I64, TRUSTED(), words, 8 * i as i32);
+    let args: Vec<_> = (0..count).map(load).collect();
+    let cell = std::ptr::from_ref(&parts.functions[0]) as i64;
+    let cell = b.ins().iconst(types::I64, cell);
+    let f = b.ins().load(types::I64, TRUSTED(), cell, 0);
+    let signature = b.import_signature(inner(isa, count));
+    let call = b.ins().call_indirect(signature, f, &args);
+    let (ok, v) = (b.inst_results(call)[0], b.inst_results(call)[1]);
+    b.ins().store(TRUSTED(), v, out, 0);
+    b.ins().return_(&[ok]);
+    b.seal_all_blocks();
+    b.finalize(isa.frontend_config());
+    context
+}
+
+struct Typed<'e, 'b, 'r, 'a, 'p> {
+    b: FunctionBuilder<'b>,
+    layout: &'e Layout,
+    plan: &'e mut Plan<'r, 'a, 'p>,
+    parts: &'e mut Parts,
+    /// Steps that may still be written. Definitions can be read many times.
+    budget: &'e mut usize,
+    names: Names,
+    places: HashMap<usize, Variable>,
+    /// Whether a block definition has its value.
+    made: HashMap<usize, Variable>,
+    jumps: Variable,
+    function: usize,
+    /// Where the function starts again when it ends in a call of itself.
+    again: Block,
+    miss: Block,
+}
+
+impl Typed<'_, '_, '_, '_, '_> {
+    fn constant(&mut self, n: i64) -> Ssa {
+        self.b.ins().iconst(types::I64, n)
+    }
+    fn pointer<T>(&mut self, p: *const T) -> Ssa {
+        self.constant(p as i64)
+    }
+    fn load(&mut self, from: Ssa, at: i32) -> Ssa {
+        self.b.ins().load(types::I64, TRUSTED(), from, at)
+    }
+    fn cell<T>(&mut self, cell: *const Cell<T>) -> Ssa {
+        let at = self.pointer(cell);
+        self.load(at, 0)
+    }
+    fn is(&mut self, x: Ssa, n: i64) -> Ssa {
+        self.b.ins().icmp_imm_u(IntCC::Equal, x, n)
+    }
+    fn go(&mut self, to: Block) {
+        self.b.ins().jump(to, &[]);
+    }
+    /// Leave everything to the evaluator unless `ok` holds.
+    fn require(&mut self, ok: Ssa) {
+        let next = self.b.create_block();
+        self.b.ins().brif(ok, next, &[], self.miss, &[]);
+        self.b.switch_to_block(next);
+    }
+    fn require_kind(&mut self, v: Ssa, kind: i64) {
+        let found = self.b.ins().uload8(types::I64, TRUSTED(), v, 0);
+        let ok = self.is(found, kind);
+        self.require(ok);
+    }
+    fn refuse_kind(&mut self, v: Ssa, kind: i64) {
+        let found = self.b.ins().uload8(types::I64, TRUSTED(), v, 0);
+        let ok = self.b.ins().icmp_imm_u(IntCC::NotEqual, found, kind);
+        self.require(ok);
+    }
+    /// Code that never has the value it should.
+    fn never(&mut self) -> Ssa {
+        self.go(self.miss);
+        let next = self.b.create_block();
+        self.b.switch_to_block(next);
+        self.constant(0)
+    }
+    fn answer(&mut self, f: *const c_void, args: &[Ssa]) -> Ssa {
+        let word = AbiParam::new(types::I64);
+        let mut signature = Signature::new(self.b.func.signature.call_conv);
+        signature.params = vec![word; args.len()];
+        signature.returns = vec![word];
+        let signature = self.b.import_signature(signature);
+        let f = self.pointer(f);
+        let call = self.b.ins().call_indirect(signature, f, args);
+        self.b.inst_results(call)[0]
+    }
+
+    fn place(&mut self, at: usize) -> Variable {
+        let b = &mut self.b;
+        *self
+            .places
+            .entry(at)
+            .or_insert_with(|| b.declare_var(types::I64))
+    }
+    fn made(&mut self, at: usize) -> Variable {
+        let b = &mut self.b;
+        *self
+            .made
+            .entry(at)
+            .or_insert_with(|| b.declare_var(types::I64))
+    }
+    fn forget(&mut self, definitions: impl IntoIterator<Item = usize>) {
+        for at in definitions {
+            let (made, no) = (self.made(at), self.constant(0));
+            self.b.def_var(made, no);
+        }
+    }
+
+    fn sort(&mut self, code: &Code) -> Option<Sort> {
+        self.plan.sort(code, &mut self.names)
+    }
+
+    /// The same value held in another way.
+    fn turn(&mut self, v: Ssa, from: Sort, to: Sort) -> Ssa {
+        match (from, to) {
+            _ if from == to => v,
+            (Sort::Shared, Sort::Integer) => {
+                self.require_kind(v, INTEGER);
+                self.load(v, PAYLOAD)
+            }
+            (Sort::Shared, Sort::Boolean) => {
+                self.require_kind(v, BOOL);
+                self.b.ins().uload8(types::I64, TRUSTED(), v, 1)
+            }
+            _ => self.never(),
+        }
+    }
+
+    /// The code that ends the function.
+    fn tail(&mut self, code: &Code) -> Option<()> {
+        let sort = self.plan.functions[self.function].answer;
+        match code {
+            Code::If(parts, _) => {
+                let (yes, no) = (self.b.create_block(), self.b.create_block());
+                self.condition(&parts[0], yes, no)?;
+                self.b.switch_to_block(yes);
+                self.tail(&parts[1])?;
+                self.b.switch_to_block(no);
+                self.tail(&parts[2])?;
+            }
+            Code::Fresh(places, inner) => {
+                self.forget(places.iter().copied());
+                self.tail(inner)?;
+            }
+            Code::Inline(call) if sort != Sort::Shared => {
+                self.arguments(call)?;
+                self.tail(&call.code)?;
+            }
+            Code::Call(Callee::Routine(routine), args, _)
+                if *routine == self.plan.functions[self.function].routine =>
+            {
+                let values = self.passed(self.function, args)?;
+                for (at, v) in values.into_iter().enumerate() {
+                    let place = self.place(at);
+                    self.b.def_var(place, v);
+                }
+                let jumps = self.b.use_var(self.jumps);
+                let limit = self.cell(std::ptr::from_ref(&self.parts.limits.jumps));
+                let fits = self.b.ins().icmp(IntCC::UnsignedLessThan, jumps, limit);
+                self.require(fits);
+                let jumps = self.b.ins().iadd_imm_u(jumps, 1);
+                self.b.def_var(self.jumps, jumps);
+                self.go(self.again);
+            }
+            _ => {
+                let v = self.value(code, sort)?;
+                if sort == Sort::Shared {
+                    // A pattern takes the name of the function.
+                    self.refuse_kind(v, PATTERN);
+                }
+                let yes = self.constant(1);
+                self.b.ins().return_(&[yes, v]);
+            }
+        }
+        Some(())
+    }
+
+    /// The arguments of a call, as the function takes them.
+    fn passed(&mut self, function: usize, args: &[Code]) -> Option<Vec<Ssa>> {
+        let sorts = self.plan.functions[function].parameters.clone();
+        let mut values = vec![];
+        for (arg, sort) in args.iter().zip(sorts) {
+            values.push(self.argument(arg, sort)?);
+        }
+        Some(values)
+    }
+
+    fn argument(&mut self, code: &Code, sort: Sort) -> Option<Ssa> {
+        let v = self.value(code, sort)?;
+        if sort == Sort::Shared && !matches!(code, Code::Read(..)) {
+            // Only the evaluator passes unknowns to a function.
+            self.refuse_kind(v, RESIDUAL);
+        }
+        Some(v)
+    }
+
+    /// Put the arguments of an inlined call where its code reads them.
+    fn arguments(&mut self, call: &Inline) -> Option<()> {
+        for (arg, place) in call.args.iter().zip(&call.places) {
+            if let Some(at) = place {
+                let sort = self.sort(arg)?;
+                let v = self.argument(arg, sort)?;
+                self.names.places.insert(*at, sort);
+                let place = self.place(*at);
+                self.b.def_var(place, v);
+            }
+        }
+        Some(())
+    }
+
+    /// The value of code, held as `sort`. `None` gives up the whole unit.
+    fn value(&mut self, code: &Code, sort: Sort) -> Option<Ssa> {
+        *self.budget = self.budget.checked_sub(1)?;
+        Some(match code {
+            Code::Constant(v) => match (v, sort) {
+                (Value::Integer(n), Sort::Integer) => self.constant(*n),
+                (Value::Bool(b), Sort::Boolean) => self.constant((*b).into()),
+                (v, Sort::Shared) if Sort::of(v)? == Sort::Shared => {
+                    let kept = Box::new(v.clone());
+                    let at = self.pointer::<Value>(&*kept);
+                    self.parts._constants.push(kept);
+                    at
+                }
+                _ => self.never(),
+            },
+            Code::Read(0, at) => {
+                let from = *self.names.places.get(at)?;
+                let place = self.place(*at);
+                let v = self.b.use_var(place);
+                self.turn(v, from, sort)
+            }
+            Code::Demand(0, at, definition) => {
+                let from = self.sort(code)?;
+                let (place, made) = (self.place(*at), self.made(*at));
+                let (first, next) = (self.b.create_block(), self.b.create_block());
+                let known = self.b.use_var(made);
+                self.b.ins().brif(known, next, &[], first, &[]);
+                self.b.switch_to_block(first);
+                let v = self.value(&definition.code.code, from)?;
+                self.b.def_var(place, v);
+                let yes = self.constant(1);
+                self.b.def_var(made, yes);
+                self.go(next);
+                self.b.switch_to_block(next);
+                let v = self.b.use_var(place);
+                self.turn(v, from, sort)
+            }
+            Code::If(parts, _) => {
+                let (yes, no) = (self.b.create_block(), self.b.create_block());
+                let done = self.b.create_block();
+                self.b.append_block_param(done, types::I64);
+                self.condition(&parts[0], yes, no)?;
+                for (block, part) in [(yes, &parts[1]), (no, &parts[2])] {
+                    self.b.switch_to_block(block);
+                    let v = self.value(part, sort)?;
+                    self.b.ins().jump(done, &[BlockArg::Value(v)]);
+                }
+                self.b.switch_to_block(done);
+                self.b.block_params(done)[0]
+            }
+            Code::Fresh(places, inner) => {
+                self.forget(places.iter().copied());
+                self.value(inner, sort)?
+            }
+            Code::Nested(inner, ..) => self.value(inner, sort)?,
+            Code::Inline(call) => {
+                self.arguments(call)?;
+                let v = self.value(&call.code, sort)?;
+                if sort == Sort::Shared {
+                    self.refuse_kind(v, PATTERN);
+                }
+                v
+            }
+            Code::Call(Callee::Routine(routine), args, _) => {
+                let i = *self.plan.known.get(routine)?;
+                let args = self.passed(i, args)?;
+                let f = self.cell(std::ptr::from_ref(&self.parts.functions[i]));
+                let mut signature = self.b.func.signature.clone();
+                signature.params = vec![AbiParam::new(types::I64); args.len()];
+                let signature = self.b.import_signature(signature);
+                let call = self.b.ins().call_indirect(signature, f, &args);
+                let (ok, v) = (self.b.inst_results(call)[0], self.b.inst_results(call)[1]);
+                self.require(ok);
+                self.turn(v, self.plan.functions[i].answer, sort)
+            }
+            Code::Member(..) | Code::Index(..) | Code::Global(_) => {
+                let v = self.shared(code)?;
+                self.turn(v, Sort::Shared, sort)
+            }
+            Code::Arithmetic(..)
+            | Code::Floor(..)
+            | Code::Negative(..)
+            | Code::Native(Native::Count, ..) => {
+                let v = self.integer(code)?;
+                self.turn(v, Sort::Integer, sort)
+            }
+            Code::Not(..)
+            | Code::Gate(..)
+            | Code::Equal(..)
+            | Code::Order(..)
+            | Code::Within(..) => {
+                let (yes, no) = (self.b.create_block(), self.b.create_block());
+                let done = self.b.create_block();
+                self.b.append_block_param(done, types::I64);
+                self.condition(code, yes, no)?;
+                for (block, answer) in [(yes, 1), (no, 0)] {
+                    self.b.switch_to_block(block);
+                    let v = self.constant(answer);
+                    self.b.ins().jump(done, &[BlockArg::Value(v)]);
+                }
+                self.b.switch_to_block(done);
+                let v = self.b.block_params(done)[0];
+                self.turn(v, Sort::Boolean, sort)
+            }
+            _ => return None,
+        })
+    }
+
+    fn integer(&mut self, code: &Code) -> Option<Ssa> {
+        Some(match code {
+            Code::Arithmetic(op, parts, _) => {
+                let a = self.value(&parts[0], Sort::Integer)?;
+                let b = self.value(&parts[1], Sort::Integer)?;
+                self.compute(*op, a, b)?
+            }
+            Code::Negative(inner, _) => {
+                let v = self.value(inner, Sort::Integer)?;
+                let zero = self.constant(0);
+                self.compute(Math::Subtract, zero, v)?
+            }
+            Code::Floor(parts, ..) => {
+                let a = self.value(&parts[0], Sort::Integer)?;
+                let b = self.value(&parts[1], Sort::Integer)?;
+                // Leave zero, and -1 with its overflow, to the evaluator.
+                let next = self.b.ins().iadd_imm_s(b, 1);
+                let fits = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, next, 1);
+                self.require(fits);
+                let n = self.b.ins().sdiv(a, b);
+                let whole = self.b.ins().imul(n, b);
+                let rest = self.b.ins().isub(a, whole);
+                // Division drops the fraction, which rounds up below zero.
+                let signs = self.b.ins().bxor(rest, b);
+                let apart = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, signs, 0);
+                let uneven = self.b.ins().icmp_imm_s(IntCC::NotEqual, rest, 0);
+                let below = self.b.ins().band(apart, uneven);
+                let below = self.b.ins().uextend(types::I64, below);
+                self.b.ins().isub(n, below)
+            }
+            Code::Native(Native::Count, args, _) => {
+                let list = self.value(&args[0], Sort::Shared)?;
+                self.require_kind(list, LIST);
+                self.load(list, PAYLOAD + self.layout.values.len)
+            }
+            _ => return None,
+        })
+    }
+
+    fn compute(&mut self, op: Math, a: Ssa, b: Ssa) -> Option<Ssa> {
+        let (n, over) = match op {
+            Math::Add => self.b.ins().sadd_overflow(a, b),
+            Math::Subtract => self.b.ins().ssub_overflow(a, b),
+            Math::Multiply => self.b.ins().smul_overflow(a, b),
+            Math::Divide => return None,
+        };
+        let next = self.b.create_block();
+        self.b.ins().brif(over, self.miss, &[], next, &[]);
+        self.b.switch_to_block(next);
+        Some(n)
+    }
+
+    /// The address of a part of a value.
+    fn shared(&mut self, code: &Code) -> Option<Ssa> {
+        Some(match code {
+            Code::Global(i) => {
+                let at = self.parts.globals.iter().position(|g| g == i)?;
+                self.cell(std::ptr::from_ref(&self.parts.found[at]))
+            }
+            Code::Member(base, name, hint, _) => {
+                let base = self.value(base, Sort::Shared)?;
+                self.require_kind(base, RECORD);
+                let done = self.b.create_block();
+                self.b.append_block_param(done, types::I64);
+                if let Some((names, at)) = hint.known() {
+                    let body = self.load(base, PAYLOAD);
+                    let found = self.load(body, self.layout.values.names);
+                    let expected = self.constant(address(&names) as i64);
+                    self.parts._names.push(names);
+                    let same = self.b.ins().icmp(IntCC::Equal, found, expected);
+                    let (near, far) = (self.b.create_block(), self.b.create_block());
+                    self.b.set_cold_block(far);
+                    self.b.ins().brif(same, near, &[], far, &[]);
+                    self.b.switch_to_block(near);
+                    let fields = self.load(body, self.layout.values.fields);
+                    let at = at as i64 * i64::from(VALUE);
+                    let v = self.b.ins().iadd_imm_u(fields, at);
+                    self.b.ins().jump(done, &[BlockArg::Value(v)]);
+                    self.b.switch_to_block(far);
+                }
+                let kept = Box::new(Value::String(name.as_str().into()));
+                let name = self.pointer::<Value>(&*kept);
+                self.parts._constants.push(kept);
+                let v = self.answer(find as *const c_void, &[name, base]);
+                self.require(v);
+                self.b.ins().jump(done, &[BlockArg::Value(v)]);
+                self.b.switch_to_block(done);
+                self.b.block_params(done)[0]
+            }
+            Code::Index(parts, _) => {
+                let base = self.value(&parts[0], Sort::Shared)?;
+                let i = self.value(&parts[1], Sort::Integer)?;
+                let kind = self.b.ins().uload8(types::I64, TRUSTED(), base, 0);
+                // A list or a tuple.
+                let kind = self.b.ins().iadd_imm_s(kind, -LIST);
+                let most = TUPLE - LIST;
+                let ok = self
+                    .b
+                    .ins()
+                    .icmp_imm_u(IntCC::UnsignedLessThanOrEqual, kind, most);
+                self.require(ok);
+                let len = self.load(base, PAYLOAD + self.layout.values.len);
+                let ok = self.b.ins().icmp(IntCC::UnsignedLessThan, i, len);
+                self.require(ok);
+                let buffer = self.load(base, PAYLOAD + self.layout.values.buffer);
+                let items = self.load(buffer, self.layout.values.elements);
+                let at = self.b.ins().imul_imm_u(i, i64::from(VALUE));
+                self.b.ins().iadd(items, at)
+            }
+            _ => return None,
+        })
+    }
+
+    fn condition(&mut self, code: &Code, yes: Block, no: Block) -> Option<()> {
+        *self.budget = self.budget.checked_sub(1)?;
+        match code {
+            Code::Constant(Value::Bool(b)) => self.go(if *b { yes } else { no }),
+            Code::Not(inner, _) => self.condition(inner, no, yes)?,
+            Code::Gate(decided, parts, _) => {
+                let next = self.b.create_block();
+                let (first_yes, first_no) = if *decided { (yes, next) } else { (next, no) };
+                self.condition(&parts[0], first_yes, first_no)?;
+                self.b.switch_to_block(next);
+                self.condition(&parts[1], yes, no)?;
+            }
+            Code::If(parts, _) => {
+                let (then, other) = (self.b.create_block(), self.b.create_block());
+                self.condition(&parts[0], then, other)?;
+                self.b.switch_to_block(then);
+                self.condition(&parts[1], yes, no)?;
+                self.b.switch_to_block(other);
+                self.condition(&parts[2], yes, no)?;
+            }
+            Code::Fresh(places, inner) => {
+                self.forget(places.iter().copied());
+                self.condition(inner, yes, no)?;
+            }
+            Code::Inline(call) => {
+                self.arguments(call)?;
+                self.condition(&call.code, yes, no)?;
+            }
+            Code::Order(than, parts, _) => {
+                let a = self.value(&parts[0], Sort::Integer)?;
+                let b = self.value(&parts[1], Sort::Integer)?;
+                let than = match than {
+                    Than::Less => IntCC::SignedLessThan,
+                    Than::AtMost => IntCC::SignedLessThanOrEqual,
+                    Than::More => IntCC::SignedGreaterThan,
+                    Than::AtLeast => IntCC::SignedGreaterThanOrEqual,
+                };
+                let ok = self.b.ins().icmp(than, a, b);
+                self.b.ins().brif(ok, yes, &[], no, &[]);
+            }
+            Code::Equal(expected, parts, _) => {
+                let (yes, no) = if *expected { (yes, no) } else { (no, yes) };
+                self.equality(&parts[0], &parts[1], yes, no)?;
+            }
+            Code::Within(parts, _) => {
+                let item = self.boxed(&parts[0])?;
+                let list = self.value(&parts[1], Sort::Shared)?;
+                let answer = self.answer(within as *const c_void, &[item, list]);
+                self.decide(answer, yes, no);
+            }
+            _ => {
+                let v = self.value(code, Sort::Boolean)?;
+                self.b.ins().brif(v, yes, &[], no, &[]);
+            }
+        }
+        Some(())
+    }
+
+    fn decide(&mut self, answer: Ssa, yes: Block, no: Block) {
+        self.require(answer);
+        let holds = self.is(answer, YES);
+        self.b.ins().brif(holds, yes, &[], no, &[]);
+    }
+
+    /// The address of a value, which can be a number that nothing owns.
+    fn boxed(&mut self, code: &Code) -> Option<Ssa> {
+        let sort = self.sort(code)?;
+        let v = self.value(code, sort)?;
+        if sort == Sort::Shared {
+            return Some(v);
+        }
+        let room = StackSlotData::new(StackSlotKind::ExplicitSlot, VALUE as u32, 3);
+        let room = self.b.create_sized_stack_slot(room);
+        let at = self.b.ins().stack_addr(types::I64, room, 0);
+        let first = if sort == Sort::Boolean {
+            // The answer is the byte after the kind.
+            let answer = self.b.ins().ishl_imm_u(v, 8);
+            self.b.ins().bor_imm_u(answer, BOOL)
+        } else {
+            self.constant(INTEGER)
+        };
+        self.b.ins().store(TRUSTED(), first, at, 0);
+        self.b.ins().store(TRUSTED(), v, at, PAYLOAD);
+        Some(at)
+    }
+
+    fn equality(&mut self, a: &Code, b: &Code, yes: Block, no: Block) -> Option<()> {
+        let sort = self.sort(a)?;
+        let sort = sort.join(self.sort(b)?)?;
+        if sort != Sort::Shared {
+            let (a, b) = (self.value(a, sort)?, self.value(b, sort)?);
+            let same = self.b.ins().icmp(IntCC::Equal, a, b);
+            self.b.ins().brif(same, yes, &[], no, &[]);
+            return Some(());
+        }
+        let (x, y) = (self.value(a, sort)?, self.value(b, sort)?);
+        let text = |code: &Code| matches!(code, Code::Constant(Value::String(t)) if !t.is_empty());
+        if text(a) || text(b) {
+            // Equal constants share their characters, so most texts that are
+            // the same have one address, and most others another length.
+            for v in [x, y] {
+                self.require_kind(v, STRING);
+            }
+            let (p, q) = (self.load(x, PAYLOAD), self.load(y, PAYLOAD));
+            let same = self.b.ins().icmp(IntCC::Equal, p, q);
+            let (other, both) = (self.b.create_block(), self.b.create_block());
+            self.b.ins().brif(same, yes, &[], other, &[]);
+            self.b.switch_to_block(other);
+            // Empty text has no address, and any length.
+            let some = self.b.ins().umin(p, q);
+            self.b.ins().brif(some, both, &[], no, &[]);
+            self.b.switch_to_block(both);
+            let (m, n) = (self.load(x, 2 * PAYLOAD), self.load(y, 2 * PAYLOAD));
+            let long = self.b.ins().icmp(IntCC::Equal, m, n);
+            let close = self.b.create_block();
+            self.b.ins().brif(long, close, &[], no, &[]);
+            self.b.switch_to_block(close);
+            let at = i64::from(self.layout.characters);
+            let (p, q) = (
+                self.b.ins().iadd_imm_u(p, at),
+                self.b.ins().iadd_imm_u(q, at),
+            );
+            let same = self.answer(alike as *const c_void, &[p, q, m]);
+            self.b.ins().brif(same, yes, &[], no, &[]);
+            return Some(());
+        }
+        let answer = self.answer(equal as *const c_void, &[x, y]);
+        self.decide(answer, yes, no);
+        Some(())
+    }
+}
+
+/// The field of a record by its name, or null.
+unsafe extern "C" fn find(name: *const Value, base: *const Value) -> *const Value {
+    match unsafe { (&*name, &*base) } {
+        (Value::String(name), Value::Record(fields)) => fields
+            .get(name.as_str())
+            .map_or(std::ptr::null(), std::ptr::from_ref),
+        _ => std::ptr::null(),
+    }
+}

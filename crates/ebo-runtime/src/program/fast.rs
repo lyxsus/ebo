@@ -222,6 +222,8 @@ struct Body {
     code: OnceCell<Option<Code>>,
     #[cfg(not(target_family = "wasm"))]
     machine: emit::Slot,
+    #[cfg(not(target_family = "wasm"))]
+    typed: emit::typed::Slot,
 }
 
 /// Declared types that are plain names such as `Int`. The evaluator checks
@@ -2024,6 +2026,13 @@ impl Run<'_, '_> {
             if left == 0 {
                 self.pool.renew(&self.program, body);
             }
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if !self.traced
+            && !self.watched
+            && let Some(v) = body.typed.call(self, body, frame)
+        {
+            return Some(Some(Step::Done(v)));
         }
         #[cfg(not(target_family = "wasm"))]
         if !self.traced
