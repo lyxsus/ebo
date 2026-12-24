@@ -9,10 +9,17 @@
 //! Only Rust heap memory counts. Metal buffers, mapped files, thread stacks
 //! and child processes do not.
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
+    alloc::{GlobalAlloc, Layout},
     cell::Cell,
     sync::atomic::{AtomicIsize, Ordering::Relaxed},
 };
+
+// Ebo makes and frees many small blocks, which mimalloc does much faster than
+// the allocators of the operating systems.
+#[cfg(not(target_family = "wasm"))]
+static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+#[cfg(target_family = "wasm")]
+static HEAP: std::alloc::System = std::alloc::System;
 
 pub const VARIABLE: &str = "EBO_MEMORY_LIMIT";
 const FALLBACK: isize = 8 << 30;
@@ -31,7 +38,7 @@ thread_local! {
     static PENDING: Cell<isize> = const { Cell::new(0) };
 }
 
-/// The system allocator with a count of live bytes.
+/// An allocator with a count of live bytes.
 pub struct Counted;
 
 #[inline]
@@ -67,25 +74,23 @@ fn counted(change: isize, request: impl FnOnce() -> *mut u8) -> *mut u8 {
     p
 }
 
-// SAFETY: every request goes unchanged to the system allocator. Counting
+// SAFETY: every request goes unchanged to `HEAP`. Counting
 // neither allocates nor unwinds.
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        counted(cost(layout.size()), || unsafe { System.alloc(layout) })
+        counted(cost(layout.size()), || unsafe { HEAP.alloc(layout) })
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        counted(cost(layout.size()), || unsafe {
-            System.alloc_zeroed(layout)
-        })
+        counted(cost(layout.size()), || unsafe { HEAP.alloc_zeroed(layout) })
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
         count(-cost(layout.size()));
-        unsafe { System.dealloc(p, layout) }
+        unsafe { HEAP.dealloc(p, layout) }
     }
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         // A failed call leaves the old block in place.
         counted(cost(size) - cost(layout.size()), || unsafe {
-            System.realloc(p, layout, size)
+            HEAP.realloc(p, layout, size)
         })
     }
 }

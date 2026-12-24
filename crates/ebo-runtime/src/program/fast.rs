@@ -5,7 +5,8 @@
 //! call that this module does not know, and gives up on a failure. The caller
 //! then repeats the call in the evaluator, which also explains the failure.
 use super::{
-    Demand, Engine, Env, Value, calls::Args, names::same, stack, text::Text, values::Fields,
+    Demand, Engine, Env, Instance, Value, calls::Args, names::same, stack, text::Text,
+    values::Fields,
 };
 use crate::exact::Op;
 use ebo_modules::{
@@ -1748,11 +1749,9 @@ pub(super) enum Quick {
 }
 
 impl Engine<'_> {
-    /// Answer a call to a module function. Its arguments already satisfy the
-    /// parameter types.
-    pub(super) fn quick(&mut self, frame: &Env, id: BindingId, params: &Node) -> Quick {
-        let program = self.program;
-        if self.slow
+    /// Whether nothing watches or changes how expressions run.
+    fn plainly(&self) -> bool {
+        !(self.slow
             || self.vm.as_ref().is_some_and(|vm| vm.watched())
             || self.demand != Demand::Value
             || self.differentiating
@@ -1764,18 +1763,61 @@ impl Engine<'_> {
             || !self.feature_reads.is_empty()
             || self.observations.is_some()
             || self.fold_trace.is_some()
-            || self.kv.is_some()
-        {
+            || self.kv.is_some())
+    }
+
+    /// The value of a module definition that loops. Others gain nothing.
+    pub(super) fn quick_value(&mut self, instance: Instance, id: BindingId) -> Option<Value> {
+        let program = self.program;
+        let b = program.binding(id);
+        if !self.plainly() || instance != b.owner || program.module(b.owner).parent.is_some() {
+            return None;
+        }
+        let loops = b.body()?.descendants().any(|n| match n.kind() {
+            Kind::Generator => true,
+            Kind::Call => n
+                .first_child()
+                .is_some_and(|f| program.native(b.owner, &f).as_deref() == Some("iterate")),
+            _ => false,
+        });
+        if !loops {
+            return None;
+        }
+        let pool = self.shared_pool();
+        let body = Rc::new(Body {
+            id: Some(id),
+            ..Body::default()
+        });
+        body.code(program, &pool)?;
+        let (check, mapping) = (self.next_check, self.mapping_remaining);
+        self.quick_depth += 1;
+        let answer = Run::new(program, &pool, Some(self)).start(&body, vec![]);
+        self.quick_depth -= 1;
+        if answer.is_none() {
+            self.evidence.checks.undo(check);
+            self.mapping_remaining = mapping;
+        }
+        answer
+    }
+
+    fn shared_pool(&mut self) -> Rc<Pool> {
+        self.pool
+            .get_or_insert_with(|| Rc::new(Pool::hosted()))
+            .clone()
+    }
+
+    /// Answer a call to a module function. Its arguments already satisfy the
+    /// parameter types.
+    pub(super) fn quick(&mut self, frame: &Env, id: BindingId, params: &Node) -> Quick {
+        let program = self.program;
+        if !self.plainly() {
             return Quick::Unknown;
         }
         let b = program.binding(id);
         if frame.instance != b.owner || program.module(b.owner).parent.is_some() {
             return Quick::Unknown;
         }
-        let pool = self
-            .pool
-            .get_or_insert_with(|| Rc::new(Pool::hosted()))
-            .clone();
+        let pool = self.shared_pool();
         let Some(at) = pool.routine(program, id) else {
             return Quick::Unknown;
         };

@@ -40,6 +40,7 @@ cranelift-jit = "0.138"
 cranelift-module = "0.138"
 cranelift-native = "0.138"
 stacker = "0.1"
+mimalloc = { version = "0.1", default-features = false }
 pollster = "0.4"
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12"] }
 

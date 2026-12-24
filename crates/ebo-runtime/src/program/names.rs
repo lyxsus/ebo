@@ -143,6 +143,11 @@ impl Engine<'_> {
             KindOfBinding::Member => self.opened_member(&env, id),
             KindOfBinding::Selective(_) => unreachable!("selective import has a forwarding edge"),
             KindOfBinding::Value => {
+                if b.annotation().is_none()
+                    && let Some(value) = self.quick_value(instance, id)
+                {
+                    return Ok(value);
+                }
                 let mut value =
                     self.argument(&env, &b.body().unwrap(), &env, b.annotation().as_ref())?;
                 if let Some(ann) = b.annotation() {
