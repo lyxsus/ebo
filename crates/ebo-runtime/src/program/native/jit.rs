@@ -20,7 +20,7 @@ use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use ebo_modules::{BindingId, Program};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 type Checked<T> = std::result::Result<T, String>;
@@ -820,6 +820,8 @@ enum Entry {
 pub struct Cache {
     entries: HashMap<(BindingId, Vec<Type>), Entry>,
     ready: usize,
+    /// Functions that were refused for the arguments of some call.
+    refused: HashSet<BindingId>,
     native: u64,
     returned: u64,
 }
@@ -857,6 +859,7 @@ impl Cache {
                 return None;
             }
             *entry = if full {
+                self.refused.insert(id);
                 Entry::Refused("the cache is full".into())
             } else {
                 let types = row.iter().map(|x| x.ty()).collect::<Vec<_>>();
@@ -872,7 +875,10 @@ impl Cache {
                         self.ready += 1;
                         Entry::Ready(code.into())
                     }
-                    Err(reason) => Entry::Refused(reason),
+                    Err(reason) => {
+                        self.refused.insert(id);
+                        Entry::Refused(reason)
+                    }
                 }
             };
         }
@@ -897,6 +903,11 @@ impl Cache {
                 None
             }
         }
+    }
+
+    /// Whether this function was refused before.
+    pub(in crate::program) fn refuses(&self, id: BindingId) -> bool {
+        self.refused.contains(&id)
     }
 
     pub fn report(&self, program: &Program) -> serde_json::Value {

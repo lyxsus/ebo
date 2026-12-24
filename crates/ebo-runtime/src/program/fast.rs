@@ -114,8 +114,31 @@ struct Body {
 /// them, because the report lists each check.
 #[derive(Default)]
 struct Declared {
-    parameters: Vec<(usize, String, Node)>,
-    result: Option<(Type, String, Node)>,
+    parameters: Vec<(usize, Check)>,
+    result: Option<Check>,
+    /// Whether machine code could take these arguments.
+    numeric: bool,
+}
+
+/// A check of one variable against its declared type.
+struct Check {
+    ty: Type,
+    name: String,
+    annotation: Node,
+    /// The place that the report gives.
+    site: OnceCell<String>,
+}
+
+impl Check {
+    /// Whether a value certainly has the declared type.
+    fn holds(&self, v: &Value) -> bool {
+        matches!(
+            (&self.ty, v),
+            (Type::Primitive("Int"), Value::Integer(_))
+                | (Type::Primitive("Bool"), Value::Bool(_))
+                | (Type::Primitive("String"), Value::String(_))
+        )
+    }
 }
 
 enum Place {
@@ -281,7 +304,7 @@ fn annotated(program: &Program, id: BindingId) -> bool {
 fn declared(program: &Program, id: BindingId) -> Option<Declared> {
     let b = program.binding(id);
     let names = parameters(program, id)?;
-    let plain = |annotation: &Node| {
+    let plain = |annotation: Node, label: &str| {
         let name = annotation.first_child()?;
         if name.kind() != Kind::Reference
             || names
@@ -290,21 +313,35 @@ fn declared(program: &Program, id: BindingId) -> Option<Declared> {
         {
             return None;
         }
-        Type::primitive(&program.native(b.owner, &name)?).filter(|t| *t != Type::Primitive("Type"))
+        let ty = Type::primitive(&program.native(b.owner, &name)?)
+            .filter(|t| *t != Type::Primitive("Type"))?;
+        Some(Check {
+            ty,
+            name: label.to_owned(),
+            annotation,
+            site: OnceCell::new(),
+        })
     };
-    let mut found = Declared::default();
+    let mut found = Declared {
+        numeric: true,
+        ..Declared::default()
+    };
     let group = b
         .statement
         .children()
         .find(|n| n.kind() == Kind::Parameters)?;
     for (i, parameter) in group.children().enumerate() {
         if let Some(annotation) = parameter.first_child() {
-            plain(&annotation)?;
-            found.parameters.push((i, names[i].clone(), annotation));
+            let check = plain(annotation, &names[i])?;
+            found.numeric &= matches!(
+                check.ty,
+                Type::Primitive("Int" | "Bool" | "Float32" | "Float64")
+            );
+            found.parameters.push((i, check));
         }
     }
     if let Some(annotation) = b.annotation() {
-        found.result = Some((plain(&annotation)?, b.name.text().into(), annotation));
+        found.result = Some(plain(annotation, b.name.text())?);
     }
     Some(found)
 }
@@ -1160,7 +1197,7 @@ fn plain(v: &Value) -> bool {
     })
 }
 
-fn result(body: &Body) -> Option<&(Type, String, Node)> {
+fn result(body: &Body) -> Option<&Check> {
     body.declared.as_ref()?.result.as_ref()
 }
 
@@ -1218,15 +1255,14 @@ impl Run<'_, '_> {
             if checks && result(&body).is_some() {
                 ends.push(body.clone());
             }
-            let mut kind = result(&body).map(|r| r.0.clone());
+            let mut kind = result(&body).map(|r| r.ty.clone());
             loop {
                 let step = self.step(body.code(self.program, self.pool)?, &frame);
                 let (next, inner) = match step? {
                     Step::Done(mut v) => {
                         self.reuse(frame);
                         while let Some(last) = ends.pop() {
-                            let (_, name, annotation) = result(&last)?;
-                            v = self.enforce(&last, v, name, annotation)?;
+                            v = self.enforce(&last, v, result(&last)?)?;
                         }
                         return Some(v);
                     }
@@ -1240,9 +1276,9 @@ impl Run<'_, '_> {
                 if self.steps.is_multiple_of(1024) && crate::memory::exceeded().is_some() {
                     return None;
                 }
-                let before = std::mem::replace(&mut kind, result(&next).map(|r| r.0.clone()));
+                let before = std::mem::replace(&mut kind, result(&next).map(|r| r.ty.clone()));
                 if let Some(declared) = result(&next) {
-                    if before.as_ref() == Some(&declared.0) {
+                    if before.as_ref() == Some(&declared.ty) {
                         if let Some(last) = ends.last_mut() {
                             *last = next.clone();
                         }
@@ -1281,7 +1317,7 @@ impl Run<'_, '_> {
         Some(match callee {
             Callee::Routine(i) => {
                 let body = self.pool.body(*i);
-                if body.code(self.program, self.pool).is_none() || self.compiles(&body) {
+                if body.code(self.program, self.pool).is_none() {
                     let values = self.values(args, from)?;
                     return self
                         .foreign(self.function(body.id?), values, at)
@@ -1289,7 +1325,10 @@ impl Run<'_, '_> {
                 }
                 let frame = self.fill(&body, None, args, from)?;
                 self.check(&body, &frame)?;
-                Step::Jump(body, frame)
+                match self.machine(&body, &frame) {
+                    Some(v) => Step::Done(v),
+                    None => Step::Jump(body, frame),
+                }
             }
             Callee::Local(up, i) => {
                 let body = self.pool.body(*i);
@@ -1320,34 +1359,58 @@ impl Run<'_, '_> {
         Value::Function(self.program.binding(id).owner, id)
     }
 
-    /// Whether the evaluator may have machine code for a typed function.
-    fn compiles(&self, body: &Body) -> bool {
+    /// The answer of machine code for a typed function, if there is any. The
+    /// arguments in the frame were checked.
+    fn machine(&mut self, body: &Body, frame: &Frame) -> Option<Value> {
         #[cfg(not(target_family = "wasm"))]
-        return self.host.as_ref().is_some_and(|h| h.jit.is_some())
-            && body
-                .declared
-                .as_ref()
-                .is_some_and(|d| d.result.is_some() || !d.parameters.is_empty());
+        {
+            let declared = body.declared.as_ref().filter(|d| d.numeric)?;
+            if declared.result.is_none() && declared.parameters.is_empty() {
+                return None;
+            }
+            let id = body.id?;
+            let host = self.host.as_mut()?;
+            let alone = host.vm.is_none();
+            let jit = host.jit.as_mut().filter(|jit| !jit.refuses(id))?;
+            let places = frame.places.borrow();
+            let arguments = places[..body.parameters].iter().filter_map(|p| match p {
+                Place::Full(v) => Some(v),
+                _ => None,
+            });
+            let value = jit.call(self.program, id, arguments, alone)?;
+            match &declared.result {
+                Some(check) if alone => self.enforce(body, value, check),
+                _ => Some(value),
+            }
+        }
         #[cfg(target_family = "wasm")]
-        false
+        {
+            let _ = (body, frame);
+            None
+        }
     }
 
     /// Check a value against a declared type. A failure repeats the call in
     /// the evaluator, which says where the value came from.
-    fn enforce(
-        &mut self,
-        body: &Body,
-        value: Value,
-        name: &str,
-        annotation: &Node,
-    ) -> Option<Value> {
+    fn enforce(&mut self, body: &Body, value: Value, check: &Check) -> Option<Value> {
         let owner = self.program.binding(body.id?).owner;
+        if check.holds(&value) {
+            let host = self.host.as_mut()?;
+            let site = check.site.get_or_init(|| {
+                let source = &host.program.module(owner).source;
+                source.site(check.annotation.first_child().unwrap().text_range())
+            });
+            if host.evidence.checks.full(site, &check.name) {
+                host.next_check += 1;
+                return Some(value);
+            }
+        }
         if !self.known(std::slice::from_ref(&value)) {
             return None;
         }
         let answer = self.ask(owner, |host, env| {
             let mut value = value;
-            host.enforce(env, annotation, &mut value, name)?;
+            host.enforce(env, &check.annotation, &mut value, &check.name)?;
             Ok(value)
         });
         if answer.is_none() {
@@ -1361,12 +1424,12 @@ impl Run<'_, '_> {
         let Some(declared) = &body.declared else {
             return Some(());
         };
-        for (i, name, annotation) in &declared.parameters {
+        for (i, check) in &declared.parameters {
             let place = std::mem::replace(&mut frame.places.borrow_mut()[*i], Place::Empty);
             let Place::Full(value) = place else {
                 return None;
             };
-            let value = self.enforce(body, value, name, annotation)?;
+            let value = self.enforce(body, value, check)?;
             frame.places.borrow_mut()[*i] = Place::Full(value);
         }
         Some(())
@@ -1380,13 +1443,15 @@ impl Run<'_, '_> {
             && let Some(i) = self.pool.routine(self.program, *id)
             && let body = self.pool.body(i)
             && body.declared.is_some()
-            && !self.compiles(&body)
             && body.parameters == values.len()
             && body.code(self.program, self.pool).is_some()
         {
             let frame = self.given(&body, None, values);
             self.check(&body, &frame)?;
-            return Some(Step::Jump(body, frame));
+            return Some(match self.machine(&body, &frame) {
+                Some(v) => Step::Done(v),
+                None => Step::Jump(body, frame),
+            });
         }
         self.foreign(target, values, at).map(Step::Done)
     }
@@ -1597,7 +1662,7 @@ impl Run<'_, '_> {
                         }
                     },
                 };
-                if body.code(self.program, self.pool).is_none() || self.compiles(&body) {
+                if body.code(self.program, self.pool).is_none() {
                     let f = self.function(body.id?);
                     for i in 0..steps {
                         state = self.foreign(f.clone(), vec![state, Value::Integer(i)], at)?;
@@ -1612,7 +1677,10 @@ impl Run<'_, '_> {
                         places[1] = Place::Full(Value::Integer(i));
                     }
                     self.check(body, &inner)?;
-                    state = self.body(body, inner)?;
+                    state = match self.machine(body, &inner) {
+                        Some(v) => v,
+                        None => self.body(body, inner)?,
+                    };
                 }
                 state
             }
@@ -2160,7 +2228,12 @@ impl Shipped {
         Self {
             program,
             pool: Pool::default(),
-            shared: Rc::new(Pool::hosted()),
+            // The program ships with Ebo, so a run does not check it again.
+            shared: Rc::new(Pool {
+                hosted: true,
+                checked: Cell::new(true),
+                ..Pool::default()
+            }),
         }
     }
 

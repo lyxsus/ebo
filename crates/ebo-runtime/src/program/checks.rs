@@ -63,6 +63,14 @@ impl Checks {
         &mut slots[i]
     }
 
+    /// Whether another success of this variable here would go unreported.
+    pub fn full(&self, site: &str, variable: &str) -> bool {
+        self.sites
+            .get(site)
+            .and_then(|slots| slots.iter().find(|s| s.variable == variable))
+            .is_some_and(|s| s.omitted.is_some() && s.kept.len() == CHECKS_PER_SITE)
+    }
+
     pub fn insert(&mut self, id: usize, check: Check) {
         let check = Rc::new(check);
         if check.status == Status::Established {
