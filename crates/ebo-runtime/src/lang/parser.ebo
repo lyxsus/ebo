@@ -116,7 +116,36 @@ within(s, k, f) = {
     withOut(inner, concat(s::out, [node(k, inner::out)]))
 }.
 
-open(s, k, f) = within(s, k, x => nested(x, f)).
+# Start an empty node one level deeper.
+inside(s) = state(
+    s::c,
+    s::at,
+    [],
+    s::ok,
+    s::diags,
+    s::depth + 1,
+    s::patterns
+).
+
+# Go back to the level of `s` with `out` as what its node holds.
+outside(s, inner, out) = state(
+    inner::c,
+    inner::at,
+    out,
+    inner::ok,
+    inner::diags,
+    s::depth,
+    inner::patterns
+).
+
+# Both of the above at once.
+open(s, k, f) = if {
+    s::depth >= 96 => within(s, k, x => nested(x, f));
+    else => {
+        inner = f(inside(s)).
+        outside(s, inner, concat(s::out, [node(k, inner::out)]))
+    }
+}.
 
 commaRest(s, item) = if(s::ok & at(s, "Comma"), commaRest(item(bump(s)), item), s).
 
@@ -373,20 +402,20 @@ binding(k) = if {
     else => []
 }.
 
-expr(s, min) = if(
-    isOperand(s) & nth(s, 1) in endings,
-    operand(s),
-    nested(s, x => pratt(x, min))
-).
+expr(s, min) = if {
+    isOperand(s) & nth(s, 1) in endings => operand(s);
+    s::depth >= 96 => fail(s, "syntax nesting limit exceeded");
+    else => {
+        x = pratt(inside(s), min).
+        outside(s, x, concat(s::out, x::out))
+    }
+}.
 
 # A single name or literal is the most common operand. It takes one step
 # instead of the way through every rule, which would build the same.
 referring = ["Name", "Path", "Iri", "Blank", "Var"].
 
 operands = ["Name", "Path", "Iri", "Blank", "Var", "StringLit", "Localized", "Number", "Bool"].
-
-# What can continue such an operand.
-continuations = ["LParen", "LBracket", "LBrace", "Question", "Scope", "Path", "Datatype"].
 
 endings = ["Comma", "RParen", "Dot", "Semi", "RBrace", "RBracket"].
 
@@ -421,18 +450,18 @@ operators(s, min, previous) = {
     }
 }.
 
+# `s::out` is empty here.
 pratt(s, min) = if {
     min == 0 & at(s, "Name") & nth(s, 1) == "FatArrow" =>
         open(s, "Lambda", x => expr(bump(bump(x)), 0));
     else => {
-        head = withOut(s, []).
         first = if(
-            kind(head) in ["Bang", "Minus", "Plus"],
-            open(head, "Unary", x => expr(bump(x), 10)),
-            postfix(head)
+            kind(s) in ["Bang", "Minus", "Plus"],
+            open(s, "Unary", x => expr(bump(x), 10)),
+            suffixed(s)
         ).
-        all = then(spacedIfFailed(first), x => operators(x, min, 0)).
-        withOut(all, concat(s::out, all::out))
+        x = if(first::ok, first, spacedIfFailed(first)).
+        if(x::ok, operators(x, min, 0), x)
     }
 }.
 
@@ -481,20 +510,15 @@ argument(s) = if {
     else => expr(s, 0)
 }.
 
-postfix(s) = if(
-    isOperand(s) & !(nth(s, 1) in continuations),
-    operand(s),
-    suffixed(s)
-).
-
-suffixed(s) = {
-    head = if(
-        isOperand(s) & !(nth(s, 1) in ["LBrace", "Scope", "Datatype"]),
-        operand(withOut(s, [])),
-        atom(withOut(s, []))
-    ).
-    all = then(spacedIfFailed(head), suffixes).
+postfix(s) = {
+    all = suffixed(withOut(s, [])).
     withOut(all, concat(s::out, all::out))
+}.
+
+# An operand with its suffixes. `s::out` is empty here.
+suffixed(s) = if {
+    isOperand(s) & !(nth(s, 1) in ["LBrace", "Scope", "Datatype"]) => suffixes(operand(s));
+    else => then(spacedIfFailed(atom(s)), suffixes)
 }.
 
 single(s, k) = open(s, k, bump).
