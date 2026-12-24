@@ -1,0 +1,304 @@
+# `ebo-reflect`: an offline experiment in reflection that gives proofs. The
+# host reads sources, runs the optimizer written in Ebo, and checks closed
+# equations against the syntax. Open equations are checked here.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, finish, follow, part, has, object } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+range(n) = [i for i in arange(0, n, 1)].
+usage() = fail(
+    "ebo-reflect --quote|--run-graph|--run-quote FILE or ebo-reflect FILE BINDING [--graph | --open-graph | --replay CERTIFICATE | --prove FUNCTION [--replay CERTIFICATE | --export CERTIFICATE]]"
+).
+printed(s, text) = ask("write", text, null(), wrote).
+line(s, text) = ask("write", concat(text, "\n"), null(), wrote).
+wrote(s, nothing) = finish(true).
+
+pub start(a) = {
+    n = count(a).
+    if {
+        n == 2 & a[0] == "--quote" => ask("quote", a[1], null(), printed);
+        n == 2 & (a[0] == "--run-graph" | a[0] == "--run-quote") => ask(
+            "runGraph",
+            (file: a[1], quoted: a[0] == "--run-quote"),
+            null(),
+            line
+        );
+        n == 3 & a[2] == "--open-graph" => ask(
+            "openGraph",
+            (file: a[0], name: a[1]),
+            null(),
+            printed
+        );
+        n == 4 & a[2] == "--prove" => prove(a, null(), false);
+        n == 6 & a[2] == "--prove" & (a[4] == "--replay" | a[4] == "--export") => prove(
+            a,
+            a[5],
+            a[4] == "--export"
+        );
+        n == 3 & a[2] == "--graph" => ask("rows", (file: a[0], name: a[1]), a, graphed);
+        n == 2 | n == 4 & a[2] == "--replay" => ask(
+            "rows",
+            (file: a[0], name: a[1]),
+            a,
+            resolved
+        );
+        else => usage()
+    }
+}.
+graphed(a, nothing) = ask("graphText", null(), null(), printed).
+resolved(a, nothing) = if(
+    count(a) == 4,
+    ask("replayClosed", a[3], null(), line),
+    ask("optimize", null(), null(), line)
+).
+
+# An identity between two functions, shown by their values on a grid.
+prove(a, file, lean) = {
+    s = (a: a, left: a[1], right: a[3], file: file, lean: lean).
+    ask("open", (file: a[0], left: a[1], right: a[3]), s, opened)
+}.
+arity(rows) = {
+    step(at, i) = if(at::done | rows[i]::op != "input", (count: at::count, done: true), (
+        count: at::count + 1,
+        done: false
+    )).
+    iterate((count: 0, done: false), count(rows), step)::count
+}.
+opened(s, o) = {
+    n = arity(o::left).
+    q = (s: s, rows: o, arity: n).
+    if {
+        n != arity(o::right) => fail("function arity mismatch");
+        isNull(s::file) => ask("proveOpen", n, q, proved);
+        else => ask("certificate", s::file, q, loaded)
+    }
+}.
+proved(q, proof) = judge(
+    q,
+    (left: q::s::left, proof: proof, right: q::s::right, source: q::rows::source),
+    true
+).
+
+# What a certificate file may hold: these fields and no others.
+keys(value) = [e::key for e in entries(value)].
+exactly(value, names) = if(
+    jsonKind(value) != "object",
+    false,
+    count(keys(value)) == count(names) & count([n for n in names if !has(value, n)]) == 0
+).
+integers(list) = if(
+    jsonKind(list) != "array",
+    false,
+    count([x for x in list if jsonKind(x) != "integer"]) == 0
+).
+goodSample(s) = if(
+    !exactly(s, ["point", "lhs", "rhs"]),
+    false,
+    integers(s::point) & jsonKind(s::lhs) == "integer" & jsonKind(s::rhs) == "integer"
+).
+goodGrid(g) = if(
+    !exactly(g, ["degrees", "evaluations"]),
+    false,
+    integers(g::degrees) & jsonKind(g::evaluations) == "array"
+        & count([s for s in g::evaluations if !goodSample(s)]) == 0
+).
+goodCertificate(c) = if(
+    !exactly(c, ["source", "left", "right", "proof"]),
+    false,
+    jsonKind(c::source) == "string" & jsonKind(c::left) == "string"
+        & jsonKind(c::right) == "string" & goodGrid(c::proof)
+).
+loaded(q, c) = if(
+    !goodCertificate(c),
+    fail("invalid certificate"),
+    judge(q, c, false)
+).
+
+judge(q, c, made) = {
+    g = c::proof.
+    fits = c::source == q::rows::source & c::left == q::s::left & c::right == q::s::right
+        & count(g::degrees) == q::arity.
+    if(!fits, fail("open certificate context mismatch"), {
+        verdict = accept(q::rows::left, q::rows::right, q::arity, g).
+        if {
+            q::s::lean => ask(
+                "write",
+                export(q::rows::left, q::rows::right, g, verdict::problem == ""),
+                verdict::problem,
+                exported
+            );
+            verdict::problem != "" => fail(verdict::problem);
+            made => line(null(), certificate(c));
+            else => line(
+                null(),
+                object([
+                    (name: "verified", value: "true"),
+                    (name: "domain", value: toJson("integer polynomials")),
+                    (name: "left", value: toJson(c::left)),
+                    (name: "right", value: toJson(c::right)),
+                    (name: "degrees", value: toJson(g::degrees)),
+                    (name: "points", value: toJson(verdict::size))
+                ])
+            )
+        }
+    })
+}.
+exported(problem, nothing) = if(problem == "", finish(true), fail(problem)).
+
+listed(texts) = join(["[", join(texts, ","), "]"], "").
+sample(s) = object([
+    (name: "point", value: toJson(s::point)),
+    (name: "lhs", value: toJson(s::lhs)),
+    (name: "rhs", value: toJson(s::rhs))
+]).
+certificate(c) = object([
+    (name: "source", value: toJson(c::source)),
+    (name: "left", value: toJson(c::left)),
+    (name: "right", value: toJson(c::right)),
+    (name: "proof", value: object([
+        (name: "degrees", value: toJson(c::proof::degrees)),
+        (name: "evaluations", value: listed([sample(s) for s in c::proof::evaluations]))
+    ]))
+]).
+
+# The value of a function at a point, or with `axis` a bound on its degree in
+# that argument. Null when 64 bits do not hold it.
+LARGEST = parseJson("9223372036854775807").
+held(x) = if(x > LARGEST | x < 0 - LARGEST - 1, null(), x).
+larger(x, y) = if(x > y, x, y).
+apply(n, v, point, axis) = {
+    op = n::op.
+    bounding = axis >= 0.
+    if {
+        op == "input" => if(bounding, if(n::number == axis, 1, 0), point[n::number]);
+        op == "literal" => if(bounding, 0, n::number);
+        op == "add" & bounding => larger(v[n::left], v[n::right]);
+        op == "add" | op == "mul" & bounding => held(v[n::left] + v[n::right]);
+        op == "mul" => held(v[n::left] * v[n::right]);
+        else => v[n::left]
+    }
+}.
+value(rows, point, axis) = {
+    step(v, i) = if(isNull(v), v, {
+        x = apply(rows[i], v, point, axis).
+        if(isNull(x), null(), concat(v, [x]))
+    }).
+    v = iterate([], count(rows), step).
+    if(isNull(v), null(), v[count(v) - 1])
+}.
+
+problem(text) = (problem: text, size: 0).
+# Accept the grid and give its size, or say what is wrong with it. The Lean
+# model of this function is `check` in `lean/Ebo/Polynomial.lean`.
+accept(a, b, arguments, g) = {
+    step(done, axis) = if(done::problem != "", done, {
+        d = g::degrees[axis].
+        inRange = d >= 0 & d <= 32.
+        x = if(inRange, value(a, [], axis), 0).
+        y = if(inRange, value(b, [], axis), 0).
+        if {
+            !inRange => problem("invalid degree bound");
+            isNull(x) | isNull(y) => problem("integer budget exceeded");
+            d != larger(x, y) => problem("invalid degree bound");
+            done::size * (d + 1) > 256 => problem("grid budget exceeded");
+            else => (problem: "", size: done::size * (d + 1))
+        }
+    }).
+    degrees = iterate((problem: "", size: 1), count(g::degrees), step).
+    if {
+        degrees::problem != "" => degrees;
+        count(g::evaluations) != degrees::size => problem("incomplete grid");
+        else => samples(a, b, arguments, g, degrees::size)
+    }
+}.
+samples(a, b, arguments, g, size) = {
+    step(done, i) = if(done::problem != "", done, {
+        s = g::evaluations[i].
+        if(
+            count(s::point) != arguments,
+            problem("wrong point dimension"),
+            checkSample(a, b, g, s, i, done)
+        )
+    }).
+    iterate((problem: "", size: size), size, step)
+}.
+onGrid(point, degrees, i) = {
+    step(at, axis) = {
+        width = degrees[axis] + 1.
+        high = std::math::floor(at::rest / width).
+        (rest: high, good: at::good & point[axis] == at::rest - width * high)
+    }.
+    iterate((rest: i, good: true), count(point), step)::good
+}.
+checkSample(a, b, g, s, i, done) = if(
+    !onGrid(s::point, g::degrees, i),
+    problem("missing or duplicate grid point"),
+    {
+        x = value(a, s::point, -1).
+        y = value(b, s::point, -1).
+        if {
+            isNull(x) | isNull(y) => problem("integer budget exceeded");
+            s::lhs != x | s::rhs != y => problem("incorrect evaluation");
+            s::lhs != s::rhs => problem(
+                join(
+                    [
+                        "counterexample [",
+                        join([toJson(c) for c in s::point], ", "),
+                        "]: ",
+                        toJson(s::lhs),
+                        " != ",
+                        toJson(s::rhs)
+                    ],
+                    ""
+                )
+            );
+            else => done
+        }
+    }
+).
+
+# The question that `accept` answered, as words for the Lean model.
+words(n) = {
+    op = n::op.
+    if {
+        op == "input" | op == "literal" => join([" ", op, " ", toJson(n::number)], "");
+        op == "add" | op == "mul" => join(
+            [" ", op, " ", toJson(n::left), " ", toJson(n::right)],
+            ""
+        );
+        else => concat(" copy ", toJson(n::left))
+    }
+}.
+numbers(items) = join(
+    concat([toJson(count(items))], [concat(" ", toJson(x)) for x in items]),
+    ""
+).
+export(a, b, g, accepted) = join(
+    concat(
+        concat(
+            ["identity certificate\n"],
+            [
+                join(concat(concat([toJson(count(rows))], [words(n) for n in rows]), ["\n"]), "")
+                for rows in [a, b]
+            ]
+        ),
+        concat(
+            concat(
+                [numbers(g::degrees), "\n", toJson(count(g::evaluations))],
+                [
+                    join(
+                        [" ", numbers(s::point), " ", toJson(s::lhs), " ", toJson(s::rhs)],
+                        ""
+                    )
+                    for s in g::evaluations
+                ]
+            ),
+            [if(accepted, "\naccepted\n", "\nrejected\n")]
+        )
+    ),
+    ""
+).
