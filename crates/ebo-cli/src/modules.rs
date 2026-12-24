@@ -52,6 +52,7 @@ fn open(
 ) -> Result<Option<(Host, Program)>, String> {
     let (mut host, mut entry) = Host::open(path, analysis.source(), network)?;
     host.configure(&mut entry, execution.profile, execution.locked)?;
+    let entry = entry.with_tree(analysis.parse.clone());
     match Program::link(entry, |from, req| host.import(from, req)) {
         Ok(program) => {
             host.verify_link(&program)?;

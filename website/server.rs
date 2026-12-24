@@ -68,7 +68,7 @@ mod web {
             let linked = Program::link(entry, |from, request| {
                 let source = project::module(files, from, request)?;
                 if source.location != uri && source.location.ends_with(".ebo") {
-                    sources.insert(source.location.clone(), source.text.clone());
+                    sources.insert(source.location.clone(), source.text().to_owned());
                 }
                 Ok(source)
             });
@@ -87,8 +87,8 @@ mod web {
                             && source.location != uri
                             && source.location.ends_with(".ebo")
                         {
-                            sources.insert(source.location.clone(), source.text.clone());
-                            queue.push((source.location, source.text));
+                            sources.insert(source.location.clone(), source.text().to_owned());
+                            queue.push((source.location.clone(), source.into_text()));
                         }
                     }
                 }

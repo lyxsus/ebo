@@ -213,7 +213,7 @@ impl Program {
         }
         // Check the static part of a selector without invoking the call.
         for (owner, module) in self.modules.iter().enumerate() {
-            if module.source.tree.is_some() {
+            if module.source.trusted {
                 continue;
             }
             if module.explicit() {

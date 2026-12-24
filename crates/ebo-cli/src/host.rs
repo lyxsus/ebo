@@ -315,7 +315,7 @@ mod tests {
             assert_eq!(url.path(), "/lib/x.ebo");
             Ok(b"x = 1.".to_vec())
         });
-        assert_eq!(host.import("local", url).unwrap().text, "x = 1.");
+        assert_eq!(host.import("local", url).unwrap().text(), "x = 1.");
         host.fetch = None;
         assert_eq!(
             host.import("https://example.invalid/lib/y.ebo", "./x.ebo")

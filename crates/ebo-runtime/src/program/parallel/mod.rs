@@ -218,7 +218,7 @@ impl Plan {
         let parallel = execute(
             &self.tasks,
             &source.location,
-            &source.text,
+            source.text(),
             workers.min(self.tasks.len()),
             policy,
             before,

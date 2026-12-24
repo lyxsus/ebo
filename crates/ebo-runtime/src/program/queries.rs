@@ -208,13 +208,13 @@ impl Engine<'_> {
 
                 let module = self.module_of(env.instance);
                 if let Some(log) = &mut self.observations {
-                    log.record(module, path.to_string(), source.text.as_bytes())
+                    log.record(module, path.to_string(), source.text().as_bytes())
                         .map_err(|s| self.error(env, node, "S002", s))?;
                 }
                 let data = Data::load_at(
                     &source.location,
                     &source.resource_iri,
-                    source.text.as_bytes(),
+                    source.text().as_bytes(),
                 )
                 .map_err(|s| self.error(env, node, "R003", format!("{} ({s})", source.location)))?;
                 let pinned = self

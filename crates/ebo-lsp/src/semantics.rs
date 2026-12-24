@@ -215,7 +215,10 @@ impl Session {
         if !file.parse.diagnostics.is_empty() {
             return vec![];
         }
-        let program = match self.linked(Source::new(uri.as_str(), file.source()), false) {
+        let program = match self.linked(
+            Source::new(uri.as_str(), file.source()).with_tree(file.parse.clone()),
+            false,
+        ) {
             Ok(p) => p,
             Err(problem) => {
                 let Some(span) = at(file, uri, &problem.site) else {
@@ -328,7 +331,8 @@ impl Session {
                 .open
                 .get(&uri)
                 .ok_or_else(|| format!("open {location} to inspect graph evidence"))?;
-            Ok(Source::new(uri.as_str(), doc.analysis(&uri).source()))
+            Ok(Source::new(uri.as_str(), doc.analysis(&uri).source())
+                .with_tree(doc.analysis(&uri).parse.clone()))
         };
         match Engine::new(&program, &mut reader)
             .limit_loops(100_000)

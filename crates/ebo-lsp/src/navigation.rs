@@ -52,7 +52,8 @@ impl Session {
             }
             for (uri, doc) in &self.open {
                 if uri.as_str() != entry.location && seen.contains(uri.as_str()) {
-                    let source = Source::new(uri.as_str(), doc.analysis(uri).source());
+                    let source = Source::new(uri.as_str(), doc.analysis(uri).source())
+                        .with_tree(doc.analysis(uri).parse.clone());
                     sources.push(
                         self.configured(source.clone())
                             .map_err(|e| source.error("M001", Default::default(), e))?,
@@ -90,7 +91,7 @@ impl Session {
                 "invalid UTF-16 position".into(),
             );
         };
-        let source = Source::new(uri.as_str(), file.source());
+        let source = Source::new(uri.as_str(), file.source()).with_tree(file.parse.clone());
         let response = match req.method.as_str() {
             "textDocument/completion" => {
                 self.complete(source, offset, !file.parse.diagnostics.is_empty())
@@ -184,14 +185,14 @@ impl Session {
     ) -> Result<Value, String> {
         let at = usize::from(offset);
         let name = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
-        let start = source.text[..at].trim_end_matches(name).len();
-        let end = source.text.len() - source.text[at..].trim_start_matches(name).len();
-        let typed = &source.text[start..at];
+        let start = source.text()[..at].trim_end_matches(name).len();
+        let end = source.text().len() - source.text()[at..].trim_start_matches(name).len();
+        let typed = &source.text()[start..at];
         let qualifier = typed.rsplit_once("::").map(|(path, _)| path.to_owned());
         // Replace the partial path in a private copy so a missing suffix
         // cannot fail link before we can offer its legal export names.
         if qualifier.is_some() || incomplete {
-            let suffix = if source.text[end..].trim().is_empty() {
+            let suffix = if source.text()[end..].trim().is_empty() {
                 "."
             } else {
                 ""
@@ -205,9 +206,9 @@ impl Session {
                         || s.starts_with("packages::")
                 })
                 .unwrap_or("eboCursor");
-            source
-                .text
-                .replace_range(start..end, &format!("{replacement}{suffix}"));
+            let (before, after) = (&source.text()[..start], &source.text()[end..]);
+            let text = format!("{before}{replacement}{suffix}{after}");
+            source.set_text(text);
         }
         let program = self.linked(source, false).map_err(|e| e.to_string())?;
         let names =

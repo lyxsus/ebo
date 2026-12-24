@@ -50,13 +50,16 @@ pub enum Profile {
 pub struct Source {
     pub location: String,
     pub resource_iri: String,
-    pub text: String,
+    text: String,
     binary: Option<std::sync::Arc<ebo_binary::Archive>>,
     foreign_rdf: Option<std::sync::Arc<[u8]>>,
     pub profile: Profile,
     /// Number of logical components consumed by a host resolving a project path.
     pub components: Option<usize>,
-    tree: Option<std::sync::Arc<ebo_syntax::Parse>>,
+    /// The tree of `text`, once something parsed it.
+    tree: std::sync::OnceLock<std::sync::Arc<ebo_syntax::Parse>>,
+    /// The names in it all resolve, so linking does not check them.
+    trusted: bool,
 }
 
 impl Source {
@@ -70,7 +73,8 @@ impl Source {
             profile: Profile::Auto,
             foreign_rdf: None,
             components: None,
-            tree: None,
+            tree: Default::default(),
+            trusted: false,
         }
     }
 
@@ -83,8 +87,32 @@ impl Source {
         tree: ebo_syntax::Parse,
     ) -> Self {
         let mut source = Self::new(location, text);
-        source.tree = Some(std::sync::Arc::new(tree));
-        source
+        source.trusted = true;
+        source.with_tree(tree)
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn into_text(self) -> String {
+        self.text
+    }
+
+    /// The same source with another text, which nothing has parsed yet.
+    pub fn set_text(&mut self, text: String) {
+        self.text = text;
+        self.tree = Default::default();
+        self.trusted = false;
+    }
+
+    /// Take over the tree of a host that already parsed this text.
+    pub fn with_tree(self, tree: ebo_syntax::Parse) -> Self {
+        debug_assert!(tree.root().text() == self.text.as_str());
+        if tree.entry() == ebo_syntax::Entry::Program {
+            let _ = self.tree.set(tree.into());
+        }
+        self
     }
 
     /// Only a single identifier can be interpolated into a static export.
@@ -113,7 +141,8 @@ impl Source {
             profile: Profile::Auto,
             foreign_rdf: None,
             components: None,
-            tree: None,
+            tree: Default::default(),
+            trusted: false,
         })
     }
 

@@ -166,7 +166,8 @@ impl Engine<'_> {
                     | Code::Call(n) => n.text_range(),
                     _ => key.1,
                 };
-                let line = 1 + self.program.module(module).source.text[..usize::from(span.start())]
+                let line = 1 + self.program.module(module).source.text()
+                    [..usize::from(span.start())]
                     .bytes()
                     .filter(|b| *b == 10)
                     .count();

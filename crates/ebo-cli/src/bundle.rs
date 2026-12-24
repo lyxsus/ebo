@@ -32,7 +32,7 @@ pub(crate) fn collect(path: &str) -> Result<Bundle> {
         b.units.insert(
             key.clone(),
             Unit {
-                source: s.text.clone(),
+                source: s.text().to_owned(),
                 profile: format!("{:?}", s.profile),
                 components: s.components,
             },

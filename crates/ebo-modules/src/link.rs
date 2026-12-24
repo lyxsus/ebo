@@ -236,10 +236,11 @@ impl Program {
     }
 
     fn register(&mut self, source: Rc<Source>, facet: bool) -> Result<()> {
-        let parse = match &source.tree {
-            Some(tree) => (**tree).clone(),
-            None => parse(&source.text, Entry::Program),
-        };
+        // Linking can register one source several times.
+        let tree = source
+            .tree
+            .get_or_init(|| parse(&source.text, Entry::Program).into());
+        let parse = (**tree).clone();
         if let Some(error) = parse.diagnostics.first() {
             return Err(source.diagnostic(error.clone()));
         }

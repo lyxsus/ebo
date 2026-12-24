@@ -68,7 +68,10 @@ pub fn load(files: &Value, from: &str, path: &str) -> Result<Source, String> {
 pub fn module(files: &Value, from: &str, path: &str) -> Result<Source, String> {
     let source = load(files, from, path)?;
     if source.location.ends_with(".ttl") || source.location.ends_with(".nt") {
-        Ok(Source::rdf(source.location, source.text.into_bytes()))
+        Ok(Source::rdf(
+            source.location.clone(),
+            source.into_text().into_bytes(),
+        ))
     } else {
         Ok(source)
     }

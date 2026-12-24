@@ -159,7 +159,7 @@ fn shared_snapshot_axes_survive_transfer_but_two_calls_cannot_align() {
     let err = execute(
         p.tasks(),
         &source.location,
-        &source.text,
+        source.text(),
         3,
         Policy::Cpu,
         &|_| {},

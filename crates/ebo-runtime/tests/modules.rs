@@ -59,11 +59,13 @@ fn a_shared_paper_is_stricter_than_two_independent_papers() {
         r#"import {pool} from "./library.ebo"."#,
     ] {
         let mut source = original.clone();
-        source.text = source
-            .text
-            .replace(r#"lib = src::"./library.ebo"."#, import);
+        source.set_text(
+            source
+                .text()
+                .replace(r#"lib = src::"./library.ebo"."#, import),
+        );
         if import.contains("{pool}") {
-            source.text = source.text.replace("lib::pool", "pool");
+            source.set_text(source.text().replace("lib::pool", "pool"));
         }
         let report = run(source).unwrap();
         assert_eq!(names(rows(&report, "same")), ["bo", "cy"]);
@@ -137,9 +139,11 @@ fn shortlist_counts_distinct_works_and_explains_exclusions() {
 #[test]
 fn absent_exclusions_require_a_complete_view() {
     let mut source = example("queries/shortlist.ebo");
-    source.text = source
-        .text
-        .replace(", complete: [::author, ::employer]", "");
+    source.set_text(
+        source
+            .text()
+            .replace(", complete: [::author, ::employer]", ""),
+    );
     let report = run(source).unwrap();
     let result = rows(&report, "rows");
     assert!(result.keys.is_empty());
@@ -635,7 +639,7 @@ fn graph_edits_reach_the_wire_even_when_projected_keys_survive() {
     let initial: Model =
         serde_json::from_str(include_str!("../../../examples/neural/scorer.json")).unwrap();
     let reference =
-        Frame::from_dataset(&ebo_data::Dataset::parse(&example("neural/frame.ebo").text).unwrap())
+        Frame::from_dataset(&ebo_data::Dataset::parse(example("neural/frame.ebo").text()).unwrap())
             .unwrap();
     for (i, (watch, table)) in watches.iter().zip(tables).enumerate() {
         let (Value::Watch(w), Value::Tensor(t)) = (watch, table) else {

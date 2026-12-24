@@ -337,8 +337,10 @@ impl Session {
         let mut out = Vec::new();
         if let Some(doc) = self.open.get(&uri) {
             let file = doc.analysis(&uri);
-            if let Ok(p) = self.linked(ebo_modules::Source::new(uri.as_str(), file.source()), false)
-            {
+            if let Ok(p) = self.linked(
+                ebo_modules::Source::new(uri.as_str(), file.source()).with_tree(file.parse.clone()),
+                false,
+            ) {
                 let analysis = ebo_runtime::static_check::analyze(&p);
                 let inside = |pos: Position| params.range.start <= pos && pos < params.range.end;
                 for (id, sort) in analysis.bindings {
