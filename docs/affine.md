@@ -63,8 +63,8 @@ through a frozen base. Integer codes and metadata stay fixed. Use
 A keyed input to `linear` is aligned to the logical input keys and its
 pullback is mapped back to the input order.
 
-`dequantize(q)` and `mergeLora` request a dense matrix. The 1,048,576-cell
-array limit still applies to these, the input, the output and adapter
+`dequantize(q)` and `mergeLora` request a dense matrix. The dense array
+limit, set by the memory limit, still applies to these, the input, the output and adapter
 intermediates. A single packed product allows at most 2³¹ scalar products.
 To train on more rows use [batchMean](higher.md#chunked-means-and-second-derivatives).
 The packed base may exceed the dense limit. The host keeps the archive

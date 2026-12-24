@@ -1,0 +1,573 @@
+# Generation restricted to a finite set of answers, or to a JSON record whose
+# fields each have one. Every permitted value is a token sequence, and only a
+# token that extends one of them can be selected.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ fail, ask, try } = src::steps.
+{ guard, act, refuse, deliver } = src::calls.
+
+# The Ebo expression that picks the next ID. A constrained choice gathers the
+# allowed scores first, so the top-k and top-p limits apply to them alone.
+pub selection(sample, constrained) = {
+    row = if(
+        constrained,
+        "logits[count(tokens) - 1][eboAllowed]",
+        "logits[count(tokens) - 1]"
+    ).
+    pick = join(
+        if(
+            sample,
+            ["sampleToken(", row, ",eboTemp,eboK,eboP,eboSeed)"],
+            ["argmax(", row, ")"]
+        ),
+        ""
+    ).
+    if(constrained, join(["eboAllowed[", pick, "]"], ""), pick)
+}.
+
+add(numbers) = {
+    step(total, i) = total + numbers[i].
+    iterate(0, count(numbers), step)
+}.
+
+# Read a constraint, inline or from @FILE. `a` has the option, its text,
+# whether there is a tokenizer, the stop tokens and the size of the vocabulary.
+pub load(a, k) = if(
+    matchesRegex(a::text, "^@"),
+    act(
+        "readNamed",
+        replaceRegex(a::text, "^@", ""),
+        (a: a, k: k),
+        opened
+    ),
+    parsed(a, a::text, k)
+).
+
+opened(s, text) = parsed(s::a, text, s::k).
+
+parsed(a, text, k) = {
+    s = (a: a, k: k).
+    if(
+        a::flag == "--record",
+        if(
+            !a::tokenizer,
+            refuse(k, "--record requires --prompt"),
+            try("recordFields", text, s, fields, unreadable)
+        ),
+        try("jsonArray", text, s, array, unreadable)
+    )
+}.
+
+unreadable(s, message) = refuse(
+    s::k,
+    join(["bad ", s::a::flag, ": ", message], "")
+).
+
+isString(text) = matchesRegex(text, "^\"").
+
+array(s, texts) = {
+    values = [parseJson(text) for text in texts].
+    t = (a: s::a, k: s::k, texts: texts, values: values).
+    if(
+        s::a::tokenizer,
+        {
+            strings = [values[i] for i in arange(0, count(texts), 1) if isString(texts[i])].
+            act("encodeAll", strings, t, encodedChoices)
+        },
+        act("tokenArrays", texts, t, listed)
+    )
+}.
+
+# Why a sequence of tokens cannot be a value, or "".
+check(ids, what, a) = if {
+    count([i for i in ids if i < 0 | i >= a::vocab]) > 0 => concat(
+        what,
+        " is outside the vocabulary"
+    );
+    count([i for i in ids if i in a::stops]) > 0 => concat(
+        what,
+        " contains a stop token"
+    );
+    else => ""
+}.
+
+# The same for a text, whose tokens have to give it back.
+encodable(text, found, a) = if(
+    found[1] != text,
+    concat("the tokenizer cannot reproduce ", toJson(text)),
+    check(found[0], toJson(text), a)
+).
+
+# `encoded` has the tokens and the decoded text of each string, in order.
+encodedChoices(s, encoded) = {
+    step(state, i) = if(
+        state::error != "",
+        state,
+        {
+            text = s::texts[i].
+            if(
+                !isString(text),
+                (
+                    error: concat("expected a string choice, not ", text),
+                    items: state::items,
+                    next: state::next
+                ),
+                {
+                    found = encoded[state::next].
+                    why = encodable(s::values[i], found, s::a).
+                    empty = count(found[0]) == 0.
+                    (
+                        error: if(
+                            why != "",
+                            why,
+                            if(empty, "a choice needs at least one token", "")
+                        ),
+                        items: concat(state::items, [(ids: found[0], text: text)]),
+                        next: state::next + 1
+                    )
+                }
+            )
+        }
+    ).
+    done = iterate((error: "", items: [], next: 0), count(s::texts), step).
+    one(s, done)
+}.
+
+# `found` has, for each text, its token IDs or why it has none.
+listed(s, found) = {
+    step(state, i) = if(
+        state::error != "",
+        state,
+        {
+            text = s::texts[i].
+            entry = found[i].
+            if(
+                entry::error != "",
+                (
+                    error: join(["choice ", text, ": ", entry::error], ""),
+                    items: state::items
+                ),
+                if(
+                    !matchesRegex(text, "^\\["),
+                    (
+                        error: concat("expected a token ID array, not ", text),
+                        items: state::items
+                    ),
+                    {
+                        why = check(entry::ids, text, s::a).
+                        empty = count(entry::ids) == 0.
+                        (
+                            error: if(
+                                why != "",
+                                why,
+                                if(empty, "a choice needs at least one token", "")
+                            ),
+                            items: concat(state::items, [(ids: entry::ids, text: text)])
+                        )
+                    }
+                )
+            )
+        }
+    ).
+    done = iterate((error: "", items: []), count(s::texts), step).
+    one(s, done)
+}.
+
+one(s, done) = {
+    ends = [i for i in s::a::stops if i >= 0 & i < s::a::vocab].
+    slot = makeSlot(done::items, ends).
+    if {
+        done::error != "" => refuse(s::k, done::error);
+        slot::error != "" => refuse(s::k, slot::error);
+        else => deliver(
+            s::k,
+            (slots: [slot], literals: [[], []], names: [])
+        )
+    }
+}.
+
+# Token IDs as one text that sorts as the sequences do.
+key(ids) = join([toJson(id + 10000000000) for id in ids], ",").
+
+# Whether the sequence begins with the other one.
+begins(ids, start) = count(start) <= count(ids) & count(
+    [i for i in arange(0, count(start), 1) if ids[i] != start[i]]
+) == 0.
+
+continues(slot, i) = if(
+    i + 1 < count(slot::items),
+    begins(slot::items[i + 1]::ids, slot::items[i]::ids),
+    false
+).
+
+# One decision between complete values, sorted by token IDs so that those with
+# a common start are adjacent. `ends` may follow a value that a longer one
+# begins with.
+makeSlot(items, ends) = {
+    keys = [key(item::ids) for item in items].
+    sorted = [items[i] for i in sortOrder(keys)].
+    slot = (items: sorted, ends: ends).
+    wrong = [
+        why(slot, i)
+        for i in arange(0, if(count(items) > 0, count(items) - 1, 0), 1)
+        if why(slot, i) != ""
+    ].
+    (
+        error: if {
+            count(items) == 0 => "the set of allowed values is empty";
+            count(wrong) > 0 => wrong[0];
+            else => ""
+        },
+        items: sorted,
+        ends: ends
+    )
+}.
+
+why(slot, i) = {
+    first = slot::items[i].
+    second = slot::items[i + 1].
+    if {
+        key(first::ids) == key(second::ids) => join(
+            ["choices ", first::text, " and ", second::text, " repeat"],
+            ""
+        );
+        continues(slot, i) & count(slot::ends) == 0 => join(
+            [
+                "choice ",
+                first::text,
+                " begins ",
+                second::text,
+                " and the model has no stop token to tell them apart"
+            ],
+            ""
+        );
+        else => ""
+    }
+}.
+
+# A record. Its fields come in the order written, which is the order generated.
+# Quotes shared by every value of a field belong to the fixed text, and the
+# token after a value then tells `doc-1` from `doc-17`. Otherwise the space
+# belongs to the value, since tokenizers join it to `null`, a number or an
+# opening quote.
+scalar(text) = !matchesRegex(text, "^[\\[{]") & !matchesRegex(
+    text,
+    "^-?[0-9]+[.eE]"
+).
+
+written(text, quoted) = if(
+    quoted,
+    replaceRegex(text, "^\"|\"$", ""),
+    concat(" ", text)
+).
+
+fields(s, found) = if(
+    count(found) == 0,
+    refuse(s::k, "--record needs at least one field"),
+    {
+        n = count(found).
+        quoted = [
+            count([v for v in found[i][1] if !isString(v)]) == 0
+            for i in arange(0, n, 1)
+        ].
+        before = [
+            if(i == 0, "{", concat(if(quoted[i - 1], "\"", ""), ", "))
+            for i in arange(0, n, 1)
+        ].
+        opening = [
+            join(
+                [before[i], toJson(found[i][0]), ":", if(quoted[i], " \"", "")],
+                ""
+            )
+            for i in arange(0, n, 1)
+        ].
+        closing = concat(if(quoted[n - 1], "\"", ""), "}").
+        # Each field asks for its fixed text and then for its values.
+        texts = gather(
+            [
+                concat(
+                    [opening[i]],
+                    [written(v, quoted[i]) for v in found[i][1] if scalar(v)]
+                )
+                for i in arange(0, n, 1)
+            ]
+        ).
+        act(
+            "encodeAll",
+            concat(texts, [closing]),
+            (
+                a: s::a,
+                k: s::k,
+                found: found,
+                quoted: quoted,
+                texts: concat(texts, [closing])
+            ),
+            encodedFields
+        )
+    }
+).
+
+gather(lists) = {
+    step(all, i) = concat(all, lists[i]).
+    iterate([], count(lists), step)
+}.
+
+# The next encoded text, or the error that it gives.
+take1(state, s, encoded) = {
+    text = s::texts[state::next].
+    found = encoded[state::next].
+    (
+        error: encodable(text, found, s::a),
+        next: state::next + 1,
+        ids: found[0]
+    )
+}.
+
+encodedFields(s, encoded) = {
+    value(state, job) = if(
+        state::error != "",
+        state,
+        {
+            text = s::found[job::field][1][job::value].
+            if(
+                !scalar(text),
+                (
+                    ...drop(state, "error"),
+                    error: join(
+                        [
+                            "field ",
+                            toJson(s::found[job::field][0]),
+                            " allows strings, integers, booleans and null, not ",
+                            text
+                        ],
+                        ""
+                    )
+                ),
+                {
+                    got = take1(state, s, encoded).
+                    (
+                        error: got::error,
+                        next: got::next,
+                        literals: state::literals,
+                        items: concat(state::items, [(ids: got::ids, text: text)]),
+                        sets: state::sets
+                    )
+                }
+            )
+        }
+    ).
+    field(state, i) = if(
+        state::error != "",
+        state,
+        {
+            got = take1(state, s, encoded).
+            opened = (
+                error: got::error,
+                next: got::next,
+                literals: concat(state::literals, [got::ids]),
+                items: [],
+                sets: state::sets
+            ).
+            values = s::found[i][1].
+            step(t, j) = value(t, (field: i, value: j)).
+            read = iterate(opened, count(values), step).
+            (
+                error: read::error,
+                next: read::next,
+                literals: read::literals,
+                items: [],
+                sets: concat(read::sets, [read::items])
+            )
+        }
+    ).
+    done = iterate(
+        (error: "", next: 0, literals: [], items: [], sets: []),
+        count(s::found),
+        field
+    ).
+    if(
+        done::error != "",
+        refuse(s::k, done::error),
+        {
+            last = take1(done, s, encoded).
+            if(
+                last::error != "",
+                refuse(s::k, last::error),
+                finished(s, done::sets, concat(done::literals, [last::ids]))
+            )
+        }
+    )
+}.
+
+finished(s, sets, literals) = {
+    names = [field[0] for field in s::found].
+    slots = [
+        makeSlot(sets[i], [literals[i + 1][j] for j in arange(0, if(count(literals[i + 1]) > 0, 1, 0), 1)])
+        for i in arange(0, count(sets), 1)
+    ].
+    wrong = [
+        join(["field ", toJson(names[i]), ": ", slots[i]::error], "")
+        for i in arange(0, count(slots), 1)
+        if slots[i]::error != ""
+    ].
+    if(
+        count(wrong) > 0,
+        refuse(s::k, wrong[0]),
+        deliver(s::k, (slots: slots, literals: literals, names: names))
+    )
+}.
+
+# Tokens that complete any answer, with a stop token where one is needed.
+pub longest(ch) = {
+    fixed = add([count(literal) for literal in ch::literals]).
+    most(slot) = {
+        step(best, i) = {
+            stop = count(ch::names) == 0 & continues(slot, i).
+            size = count(slot::items[i]::ids) + if(stop, 1, 0).
+            if(size > best, size, best)
+        }.
+        iterate(0, count(slot::items), step)
+    }.
+    fixed + add([most(slot) for slot in ch::slots])
+}.
+
+# A cursor has the value of each finished slot, the tokens read from the fixed
+# text before the current one, and the values that agree with those selected.
+fixedLeft(ch, c) = count(ch::literals[count(c::picked)]) - c::literal.
+fixedNext(ch, c) = ch::literals[count(c::picked)][c::literal].
+
+pub complete(ch, c) = count(c::picked) == count(ch::slots) & fixedLeft(ch, c) == 0.
+
+live(ch, c) = {
+    items = ch::slots[count(c::picked)]::items.
+    [items[i] for i in arange(c::low, c::high, 1)]
+}.
+
+cursorAt(picked, literal, low, high, depth) = (
+    picked: picked,
+    literal: literal,
+    low: low,
+    high: high,
+    depth: depth
+).
+
+# Move past the current slot with its first live value.
+pick(ch, c) = {
+    picked = concat(c::picked, [c::low]).
+    n = count(picked).
+    cursorAt(
+        picked,
+        0,
+        0,
+        if(n < count(ch::slots), count(ch::slots[n]::items), 0),
+        0
+    )
+}.
+
+# Whether the only live value has all its tokens.
+sole(ch, c) = c::high - c::low == 1 & count(
+    ch::slots[count(c::picked)]::items[c::low]::ids
+) == c::depth.
+
+# Finish every slot that needs no further token.
+settle(ch, c) = if {
+    fixedLeft(ch, c) != 0 => c;
+    complete(ch, c) => c;
+    sole(ch, c) => settle(ch, pick(ch, c));
+    else => c
+}.
+
+pub start(ch) = settle(
+    ch,
+    cursorAt([], 0, 0, count(ch::slots[0]::items), 0)
+).
+
+# The tokens that may follow, ascending, so that equal scores resolve as they
+# do without a constraint.
+pub allowed(ch, c) = if(
+    fixedLeft(ch, c) > 0,
+    [fixedNext(ch, c)],
+    {
+        ends = ch::slots[count(c::picked)]::ends.
+        ids = gather(
+            [
+                if(count(item::ids) > c::depth, [item::ids[c::depth]], ends)
+                for item in live(ch, c)
+            ]
+        ).
+        unique = uniqueKeys(ids).
+        [unique[i] for i in sortOrder(unique)]
+    }
+).
+
+# The cursor after a token, or null if the token is not allowed.
+pub advance(ch, c, id) = if {
+    fixedLeft(ch, c) > 0 => if(
+        fixedNext(ch, c) != id,
+        null(),
+        settle(ch, cursorAt(c::picked, c::literal + 1, c::low, c::high, c::depth))
+    );
+    complete(ch, c) => null();
+    else => within(ch, c, id)
+}.
+
+within(ch, c, id) = {
+    slot = ch::slots[count(c::picked)].
+    if(
+        count(slot::items[c::low]::ids) == c::depth & id in slot::ends,
+        {
+            # In a record this token already begins the next fixed text.
+            after = pick(ch, c).
+            read = if(fixedLeft(ch, after) > 0, 1, 0).
+            settle(
+                ch,
+                cursorAt(after::picked, read, after::low, after::high, after::depth)
+            )
+        },
+        {
+            items = live(ch, c).
+            d = c::depth.
+            # A complete value sorts first and has no token here.
+            below = count([x for x in items if if(count(x::ids) > d, x::ids[d] < id, true)]).
+            upto = count([x for x in items if if(count(x::ids) > d, x::ids[d] <= id, true)]).
+            if(
+                below == upto,
+                null(),
+                settle(
+                    ch,
+                    cursorAt(c::picked, c::literal, c::low + below, c::low + upto, d + 1)
+                )
+            )
+        }
+    )
+}.
+
+# The token that has no alternative, or null.
+pub forced(ch, c) = if(
+    complete(ch, c),
+    null(),
+    {
+        ids = allowed(ch, c).
+        if(count(ids) == 1, ids[0], null())
+    }
+).
+
+# The JSON text of the selected answer. A record's fields are sorted by name.
+pub selected(ch, c) = {
+    values = [ch::slots[i]::items[c::picked[i]]::text for i in arange(0, count(c::picked), 1)].
+    if(
+        count(ch::names) == 0,
+        values[0],
+        {
+            order = sortOrder(ch::names).
+            members = [
+                join([toJson(ch::names[i]), ":", values[i]], "")
+                for i in order
+            ].
+            join(["{", join(members, ","), "}"], "")
+        }
+    )
+}.

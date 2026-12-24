@@ -776,13 +776,17 @@ impl Engine<'_> {
     }
 }
 
+/// A list of numbers holds no tensor, so it may be longer than one. The
+/// parser counts a source file's tokens this way.
+const COUNTED: usize = 1 << 24;
+
 pub(super) fn arange(args: &[Value]) -> Result<Value> {
     let (start, end, step) = match args {
         [a, b, c] => (integer(a)?, integer(b)?, integer(c)?),
         [n] => (0, integer(n)?, 1),
         _ => unreachable!(),
     };
-    if step == 0 || end < start || (end - start).div_ceil(step) > super::neural::LIMIT {
+    if step == 0 || end < start || (end - start).div_ceil(step) > COUNTED {
         return Err("invalid or oversized range".into());
     }
     Ok(Value::List(

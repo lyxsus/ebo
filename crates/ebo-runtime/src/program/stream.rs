@@ -1,6 +1,6 @@
 //! Pure counter-addressed randomness. Explicitly split a stream to request
 //! independent draws. Reordering calls or replaying a binding has no effect.
-use super::{Engine, Env, Value, calls::Args, labeled, neural::LIMIT, ordered, tensor};
+use super::{Engine, Env, Value, calls::Args, labeled, ordered, tensor};
 use crate::Ground;
 use ebo_binary::{Scalar, Tensor, elements};
 use ebo_syntax::Node;
@@ -117,7 +117,7 @@ impl Counter {
 pub(super) fn draw(name: &str, s: Stream, p: f64, shape: &[Value]) -> Result<Value> {
     let (dims, axes) = labeled::dimensions(shape)?;
     let len = elements(&dims)?;
-    if len > LIMIT || dims.len() > 64 {
+    if len > super::tensor_cells() || dims.len() > 64 {
         return Err("random tensor budget exceeded".into());
     }
     let mut samples = Vec::with_capacity(len);

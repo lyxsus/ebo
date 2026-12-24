@@ -125,7 +125,7 @@ pub(super) fn bundle(
     Ok(blob.into())
 }
 fn parse(blob: &Bytes) -> Result<(Header, &[u8])> {
-    if blob.len() < PREFIX.len() + 68 || blob.len() > session::MAX_BYTES {
+    if blob.len() < PREFIX.len() + 68 {
         return Err("invalid model bundle size".into());
     }
     let (body, checksum) = blob.as_slice().split_at(blob.len() - 64);

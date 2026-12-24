@@ -18,9 +18,6 @@ type Checked<T> = Result<T, String>;
 
 pub(super) fn digest(x: &impl Serialize) -> Checked<String> {
     let bytes = serde_json::to_vec(x).map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_BYTES {
-        return Err("checkpoint exceeds 64 MiB".into());
-    }
     Ok(content_id(&bytes))
 }
 

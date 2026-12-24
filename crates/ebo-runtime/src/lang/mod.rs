@@ -11,7 +11,7 @@ pub mod trees;
 pub(crate) use boot::shipped;
 pub use editor::editor;
 pub use host::{Host, Tool};
-pub use print::{Doc, Page};
+pub use print::write;
 pub use sparql::sparql;
 
 use crate::program::{Value, fast::Shipped};
@@ -23,6 +23,7 @@ const PARSER: &str = include_str!("parser.ebo");
 const FORMAT: &str = include_str!("format.ebo");
 const EDITOR: &str = include_str!("editor.ebo");
 const PRINT: &str = include_str!("print.ebo");
+const REPORT: &str = include_str!("report.ebo");
 const PACKAGE: &str = include_str!("package.ebo");
 const GRANTS: &str = include_str!("grants.ebo");
 const REVISIONS: &str = include_str!("revisions.ebo");
@@ -35,6 +36,7 @@ const PROJECT: &str = include_str!("project.ebo");
 const RESOLVE: &str = include_str!("resolve.ebo");
 const STEPS: &str = include_str!("steps.ebo");
 const SPARQL: &str = include_str!("sparql.ebo");
+const CHOICES: &str = include_str!("choices.ebo");
 
 #[cfg(test)]
 fn library(name: &str, text: &str) -> Result<Program, String> {

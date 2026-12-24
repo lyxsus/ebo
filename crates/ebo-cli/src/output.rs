@@ -1,11 +1,8 @@
+use crate::system::values::{list, record, text};
 use ebo_core::{Iri, Profile, Request};
-use ebo_runtime::{Observation, Witness};
-use oxrdf::vocab::{rdf, rdfs};
+use ebo_runtime::{Observation, Witness, lang::write, program::Value};
 use serde::Serialize;
-use std::{
-    collections::BTreeMap,
-    io::{self, Write},
-};
+use std::{collections::BTreeMap, io};
 
 #[derive(Serialize)]
 struct Answer<'a> {
@@ -34,7 +31,7 @@ fn strings(key: &[Iri]) -> Vec<&str> {
     key.iter().map(|term| term.as_str()).collect()
 }
 
-pub fn json(out: &mut impl Write, result: &Observation, proofs: &[Witness]) -> io::Result<()> {
+pub fn json(out: &mut impl io::Write, result: &Observation, proofs: &[Witness]) -> io::Result<()> {
     let request = result.request();
     let pattern = request.pattern();
     let answer = Answer {
@@ -78,58 +75,23 @@ pub fn json(out: &mut impl Write, result: &Observation, proofs: &[Witness]) -> i
     writeln!(out)
 }
 
-/// A term as facts and headings write it: `bo`.
-fn short(request: &Request, iri: &Iri) -> String {
-    let text = written(request, iri);
-    match text.strip_prefix("::") {
-        Some(bare) => bare.to_owned(),
-        None => text,
-    }
+fn texts<'a>(items: impl IntoIterator<Item = &'a str>) -> Value {
+    list(items.into_iter().map(text))
 }
 
-/// A term as an expression writes it: `::bo`.
-fn written(request: &Request, iri: &Iri) -> String {
-    for (prefix, base) in request.vocabularies() {
-        if let Some(suffix) = iri.as_str().strip_prefix(base.as_str())
-            && !suffix.is_empty()
-            && !suffix.starts_with(|c: char| c.is_ascii_digit())
-            && suffix.chars().all(|c| c.is_alphanumeric() || c == '_')
-        {
-            return format!("{prefix}::{suffix}");
-        }
-    }
-    iri.to_string()
+/// The prefixes that the request declares.
+fn own(request: &Request) -> Value {
+    let own = request.vocabularies().iter();
+    list(own.map(|(prefix, base)| texts([prefix.as_str(), base.as_str()])))
 }
 
-pub fn selection(request: &Request) -> String {
-    let fields = request
-        .pattern()
-        .names()
-        .zip(request.selected())
-        .map(|(var, value)| format!("{var} = {}", written(request, value)))
-        .collect::<Vec<_>>();
-    format!("({})", fields.join(", "))
+pub fn selection(request: &Request) -> Result<String, String> {
+    let columns = texts(request.pattern().names());
+    let values = texts(strings(request.selected()));
+    write("selection", vec![own(request), columns, values])
 }
 
-fn triple(request: &Request, [s, p, o]: [&Iri; 3]) -> String {
-    let s = short(request, s);
-    let o = short(request, o);
-    if p.as_str() == rdf::TYPE.as_str() {
-        format!("{s}: {o}.")
-    } else if p.as_str() == rdfs::SUB_CLASS_OF.as_str()
-        && !request.vocabularies().contains_key("rdfs")
-    {
-        format!("{s} rdfs::subClassOf {o}.")
-    } else {
-        format!("{s} {} {o}.", short(request, p))
-    }
-}
-
-fn count(n: usize, singular: &str, plural: &str) -> String {
-    format!("{n} {}", if n == 1 { singular } else { plural })
-}
-
-pub fn human(out: &mut impl Write, result: &Observation, proofs: &[Witness]) -> io::Result<()> {
+pub fn human(result: &Observation, proofs: &[Witness]) -> Result<String, String> {
     let request = result.request();
     let pattern = request.pattern();
     let source = request.snapshot();
@@ -137,72 +99,38 @@ pub fn human(out: &mut impl Write, result: &Observation, proofs: &[Witness]) -> 
         Profile::None => "none",
         Profile::Subclass => "subclass",
     };
-    writeln!(
-        out,
-        "{} · {} · {} (infer: {profile})",
-        count(result.keys().len(), "row", "rows"),
-        count(result.witness_count(), "witness", "witnesses"),
-        source.resource.value.escape_debug()
-    )?;
-    let mut rows = vec![pattern.names().map(str::to_owned).collect::<Vec<_>>()];
-    rows.extend(
-        result
-            .keys()
-            .iter()
-            .map(|key| key.iter().map(|iri| short(request, iri)).collect()),
-    );
-    let widths: Vec<_> = (0..pattern.columns().len())
-        .map(|i| rows.iter().map(|row| row[i].chars().count()).max().unwrap())
+    let hidden: Vec<_> = pattern
+        .variables()
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !pattern.columns().iter().any(|c| c.slot.value == *i))
         .collect();
-    for row in rows {
-        if row.is_empty() {
-            write!(out, "()")?;
-        }
-        for (i, field) in row.iter().enumerate() {
-            if i + 1 == row.len() {
-                write!(out, "{field}")?;
-            } else {
-                write!(out, "{field:width$}  ", width = widths[i])?;
-            }
-        }
-        writeln!(out)?;
-    }
-    writeln!(
-        out,
-        "\nwhy{} · {}",
-        selection(request),
-        count(proofs.len(), "witness", "witnesses")
-    )?;
-    for (n, proof) in proofs.iter().enumerate() {
-        write!(out, "  {}", n + 1)?;
-        for (i, name) in pattern.variables().iter().enumerate() {
-            if !pattern.columns().iter().any(|c| c.slot.value == i) {
-                write!(out, "  {name} = {}", written(request, &proof.values[i]))?;
-            }
-        }
-        writeln!(out)?;
-        for path in &proof.paths {
-            let indent = if path.len() > 1 {
-                let [s, p, _] = result.occurrence(path[0]).unwrap();
-                let target = result.occurrence(*path.last().unwrap()).unwrap()[2];
-                writeln!(
-                    out,
-                    "     {}  (by subclass)",
-                    triple(request, [s, p, target])
-                )?;
-                "       "
-            } else {
-                "     "
-            };
-            for &i in path {
-                writeln!(
-                    out,
-                    "{indent}#{}  {}",
-                    i + 1,
-                    triple(request, result.occurrence(i).unwrap())
-                )?;
-            }
-        }
-    }
-    Ok(())
+    let fact = |&i: &usize| {
+        let triple = result.occurrence(i).expect("a fact of the proof");
+        let terms = triple.map(|t| text(t.as_str()));
+        list([Value::Integer(i as i64 + 1)].into_iter().chain(terms))
+    };
+    let proofs = proofs.iter().map(|proof| {
+        let hidden = hidden.iter();
+        let bound = hidden.map(|(i, name)| texts([name.as_str(), proof.values[*i].as_str()]));
+        let paths = proof.paths.iter().map(|path| list(path.iter().map(fact)));
+        list([list(bound), list(paths)].into_iter())
+    });
+    let page = record([
+        ("own", own(request)),
+        ("columns", texts(pattern.names())),
+        (
+            "keys",
+            list(result.keys().iter().map(|k| texts(strings(k)))),
+        ),
+        ("witnesses", Value::Integer(result.witness_count() as i64)),
+        (
+            "source",
+            text(source.resource.value.escape_debug().to_string()),
+        ),
+        ("profile", text(profile)),
+        ("selected", texts(strings(request.selected()))),
+        ("proofs", list(proofs)),
+    ]);
+    write("review", vec![page])
 }

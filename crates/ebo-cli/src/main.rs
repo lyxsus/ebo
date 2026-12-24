@@ -37,7 +37,7 @@ mod tools;
 mod ui;
 use commands::Request;
 use ebo_analysis::{Analysis, Database};
-use ebo_syntax::{Diagnostic, Entry};
+use ebo_syntax::Diagnostic;
 use std::{
     env, fs,
     io::{self, Read, Write},
@@ -106,9 +106,9 @@ fn run() -> Result<bool, String> {
         Request::Help(text) => write_stdout(&text),
         Request::Run(command, args) => {
             let given = args.clone();
-            execute(command.path, args).map_err(|e| {
+            execute(&command, args).map_err(|e| {
                 if e == USAGE {
-                    command.mistake(&given)
+                    commands::mistake(&command, &given)
                 } else {
                     e
                 }
@@ -126,7 +126,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         | ("inspect", "coverage" | "debug" | "bench") => tools::run(op, args),
         ("", "apply") => app::apply(args),
         ("", "save") => save::run(args),
-        ("", "chat") => generate::chat::run(args),
+        ("", "chat") => system::model("chat", &args),
         ("", "doc")
             if args.iter().any(|a| {
                 a == "std" || a == "host" || a.starts_with("std::") && !Path::new(a).exists()
@@ -158,12 +158,12 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app ui", _) => ui::run(op, args),
         ("app cluster", _) => system::cluster(&subcommand(args)),
         ("model", "export" | "inspect") => model::run(subcommand(args)),
-        ("model", "generate") => generate::run(args),
-        ("model", "quantize") => generate::quantize(args),
+        ("model", "generate") => system::model("generate", &args),
+        ("model", "quantize") => system::model("quantize", &args),
         ("model", "branch") => branch::run(args),
-        ("model", "document" | "tokenize" | "investigate") => generate::investigate::run(op, args),
+        ("model", "document" | "tokenize" | "investigate") => system::model(op, &args),
         ("model tensor", _) => binary::run(subcommand(args)),
-        ("model neural", _) => neural::run(subcommand(args)),
+        ("model neural", _) => system::neural(&subcommand(args)),
         ("learn", "discover") => discover::run(args),
         ("learn", "synthesize") => synthesize::run(args),
         ("learn skill", _) => skill::run(subcommand(args)),
@@ -196,104 +196,25 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("device", "coverage") => native::coverage(args),
         ("device", "gpu") => native::gpu(args),
         // The rest read one source file.
-        _ => source(op, std::mem::take(&mut args).into_iter()),
+        _ => source(op, &std::mem::take(&mut args)),
     }
 }
 
-fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool, String> {
-    let data_only = matches!(command, "roundtrip" | "export");
-    let mut entry = if data_only {
-        Entry::Dataset
-    } else {
-        Entry::Program
-    };
-    let mut check = false;
-    let mut format = None;
-    let mut version = None;
-    let mut profile = None;
-    let mut path = None;
-    let mut json = false;
-    let modules = matches!(command, "link" | "doc" | "check" | "run");
-    let mut network = false;
-    let mut self_hosted = false;
-    let mut start = false;
-    let mut syntax = false;
-    let mut types = false;
-    let mut select = None;
-    let mut execution = modules::Execution::default();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--self-hosted" if command == "check" && !self_hosted => self_hosted = true,
-            "--syntax" if command == "check" && !syntax => syntax = true,
-            "--types" if command == "check" && !types => types = true,
-            "--explicit" | "--legacy"
-                if modules && execution.profile == ebo_modules::Profile::Auto =>
-            {
-                execution.profile = if arg == "--explicit" {
-                    ebo_modules::Profile::Explicit
-                } else {
-                    ebo_modules::Profile::Legacy
-                }
-            }
-            "--offline" if modules && !execution.offline => execution.offline = true,
-            "--locked" if modules && !execution.locked => execution.locked = true,
-            "--json" if modules && !json => json = true,
-            "--device" if command == "run" && execution.device.is_none() => {
-                execution.device = Some(modules::device(&args.next().ok_or(USAGE)?)?);
-            }
-            "--reference" if command == "run" && !execution.reference => execution.reference = true,
-            "--checked" if command == "run" && !execution.strict => execution.strict = true,
-            "--full" if command == "run" && !execution.full => execution.full = true,
-            "--model" | "--live-ranker" if command == "run" && execution.model.is_none() => {
-                execution.live = arg == "--live-ranker";
-                execution.model = Some(args.next().filter(|v| !v.starts_with("--")).ok_or(USAGE)?)
-            }
-            "--allow-backward" if command == "run" && execution.backward.is_none() => {
-                execution.backward =
-                    Some(args.next().filter(|v| !v.starts_with("--")).ok_or(USAGE)?)
-            }
-            "--allow-network" if modules && !network => network = true,
-            "--select" if command == "run" && select.is_none() => {
-                select = Some(
-                    args.next()
-                        .filter(|s| !s.is_empty() && !s.starts_with("--"))
-                        .ok_or(USAGE)?,
-                )
-            }
-            "--check" if matches!(command, "fmt" | "roundtrip") && !check => check = true,
-            "--profile" if data_only && profile.is_none() => {
-                profile = Some(args.next().ok_or(USAGE)?)
-            }
-            "--format" if matches!(command, "export" | "extract") && format.is_none() => {
-                format = Some(args.next().ok_or(USAGE)?)
-            }
-            "--rdf-version" if matches!(command, "export" | "extract") && version.is_none() => {
-                version = Some(args.next().ok_or(USAGE)?)
-            }
-            "--start" if matches!(command, "check" | "fmt" | "tree" | "symbols") && !start => {
-                start = true;
-                entry = match args.next().as_deref() {
-                    Some("program") => Entry::Program,
-                    Some("dataset") => Entry::Dataset,
-                    Some("expression") => Entry::Expression,
-                    _ => return Err(USAGE.into()),
-                }
-            }
-            _ if path.is_none() && !arg.starts_with("--") => path = Some(arg),
-            _ => return Err(USAGE.into()),
-        }
-    }
-    if let Some(profile) = profile
-        && profile != ebo_data::DATA_PROFILE
-    {
-        return Err(format!(
-            "unsupported data profile {profile:?}. This build reads {}",
-            ebo_data::DATA_PROFILE
-        ));
-    }
-    if network && (execution.offline || execution.locked || command != "run") {
-        return Err("only an unlocked online run may use --allow-network. Use ebo package fetch to acquire module bytes".into());
-    }
+fn source(command: &str, args: &[String]) -> Result<bool, String> {
+    let commands::Options {
+        path,
+        entry,
+        format,
+        version,
+        json,
+        types,
+        syntax,
+        network,
+        self_hosted,
+        check,
+        select,
+        execution,
+    } = commands::options(command, args)?;
     let target = if matches!(command, "export" | "extract") {
         Some(data::target(
             format.as_deref().unwrap_or("ebo"),
@@ -302,29 +223,6 @@ fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool,
     } else {
         None
     };
-    if execution.backward.is_some() && (execution.model.is_none() || execution.live) {
-        return Err("--allow-backward requires --model".into());
-    }
-    let path = path
-        .or_else(|| {
-            (matches!(
-                command,
-                "run" | "check" | "fmt" | "doc" | "link" | "symbols"
-            ) && Path::new("main.ebo").is_file())
-            .then(|| "main.ebo".to_owned())
-        })
-        .ok_or(USAGE)?;
-    // Imports need a place to start from, so only syntax can be checked in
-    // text without one.
-    syntax |= command == "check" && (path == "-" || entry != Entry::Program);
-    if syntax && (json || types) {
-        return Err("--json and --types need a whole program in a file".into());
-    }
-    if modules && !syntax && path == "-" {
-        return Err(format!(
-            "{command} requires a source file to scope local reads"
-        ));
-    }
     let source = if path == "-" {
         let mut text = String::new();
         io::stdin()

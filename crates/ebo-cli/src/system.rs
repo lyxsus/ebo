@@ -3,6 +3,8 @@
 mod cluster;
 pub mod graphs;
 mod journal;
+mod model;
+mod neural;
 pub mod packages;
 mod peers;
 mod session;
@@ -13,6 +15,8 @@ mod web;
 
 use crate::app::{Result, decode, encode, link};
 use cluster::Cluster;
+pub use model::run as model;
+pub use self::neural::run as neural;
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
     lang::{Host, Tool},
@@ -45,7 +49,7 @@ use values::{err, field, items, list, record, size, text, word};
 use web::Web;
 
 #[derive(Default)]
-struct System {
+pub(crate) struct System {
     /// The programs that `call` runs functions of.
     programs: HashMap<String, Rc<Program>>,
     log: Option<Database>,

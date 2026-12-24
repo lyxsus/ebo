@@ -317,6 +317,8 @@ struct Lowering<'a> {
     frames: Vec<Frame>,
     functions: HashMap<(BindingId, Vec<Argument>), (Type, usize)>,
     globals: HashMap<BindingId, Code>,
+    /// The records whose fields run at the start.
+    records: Vec<BindingId>,
     active: Vec<BindingId>,
     /// Block definitions of the routine being lowered.
     locals: Vec<(Type, Ir)>,
@@ -359,6 +361,7 @@ fn lower_binding(program: &Program, id: BindingId, types: Option<&[Type]>) -> Re
         frames: vec![],
         functions: HashMap::new(),
         globals: HashMap::new(),
+        records: vec![],
         active: vec![],
         locals: vec![],
         routines: vec![],
@@ -677,6 +680,7 @@ impl Lowering<'_> {
                 }
             }
         }
+        self.record(self.module(), node)?;
         match self.program.resolve_expr(self.module(), node)? {
             Target::Declaration(id) if self.program.binding(id).kind == KindOfBinding::Value => {
                 self.global(node, id)
@@ -732,29 +736,85 @@ impl Lowering<'_> {
         if self.active.contains(&id) {
             return self.refuse(node, format!("{name} depends on itself"));
         }
+        self.active.push(id);
+        let annotation = b.annotation();
+        let code = self.module_value(b.owner, name, &b.body().unwrap(), annotation.as_ref())?;
+        self.active.pop();
+        self.globals.insert(id, code.clone());
+        Ok(code)
+    }
+
+    /// A field of a record needs the whole record. The fields that can fail
+    /// run too, before the function does.
+    fn record(&mut self, owner: ModuleId, node: &Node) -> Result<()> {
+        let program = self.program;
+        let Some((id, _)) = program.field(owner, node) else {
+            return Ok(());
+        };
+        if self.records.contains(&id) {
+            return Ok(());
+        }
+        let b = program.binding(id);
+        let Some(body) = b
+            .body()
+            .filter(|_| program.module(b.owner).parent.is_none())
+        else {
+            return self.refuse(node, format!("{}, a field of a record", node.text()));
+        };
+        self.records.push(id);
+        self.record(b.owner, &body)?;
+        match program.declaration_target(id)? {
+            Target::Record(owner, record) => self.fields(owner, &record),
+            _ => Ok(()),
+        }
+    }
+
+    fn fields(&mut self, owner: ModuleId, record: &Node) -> Result<()> {
+        for field in record.children() {
+            let value = match field.kind() {
+                Kind::NamedArgument => field.first_child().unwrap(),
+                Kind::Spread => return self.refuse(&field, "a spread in a record"),
+                _ => field,
+            };
+            if self.program.plain(owner, &value) {
+                continue;
+            }
+            if value.kind() == Kind::Record {
+                self.fields(owner, &value)?;
+            } else {
+                self.module_value(owner, "field", &value, None)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn module_value(
+        &mut self,
+        owner: ModuleId,
+        name: &str,
+        body: &Node,
+        annotation: Option<&Node>,
+    ) -> Result<Code> {
         let frame = Frame {
-            module: b.owner,
+            module: owner,
             names: HashMap::new(),
             open: vec![],
         };
         let outer = std::mem::replace(&mut self.frames, vec![frame]);
         let locals = std::mem::take(&mut self.locals);
-        self.active.push(id);
-        let body = b.body().unwrap();
-        let mut code = self.expression(&body)?;
+        let mut code = self.expression(body)?;
         let mut body_code = None;
-        let want = self.annotation(b.owner, b.annotation().as_ref())?;
+        let want = self.annotation(owner, annotation)?;
         if !matches!(code, Code::Exact(_)) || want.is_some() {
-            let (ty, text) = self.settle(&body, code.clone())?;
+            let (ty, text) = self.settle(body, code.clone())?;
             if want.is_some_and(|w| w != ty) {
-                return self.refuse(&body, format!("{name} is {}", ty.name()));
+                return self.refuse(body, format!("{name} is {}", ty.name()));
             }
             if !matches!(code, Code::Exact(_)) {
                 body_code = Some((ty, text));
                 code = Code::Run(ty, Ir::Global(self.module_values.len()));
             }
         }
-        self.active.pop();
         self.frames = outer;
         let locals = std::mem::replace(&mut self.locals, locals);
         if let Some((result, body)) = body_code {
@@ -766,7 +826,6 @@ impl Lowering<'_> {
                 body,
             });
         }
-        self.globals.insert(id, code.clone());
         Ok(code)
     }
 
@@ -871,6 +930,7 @@ impl Lowering<'_> {
                 format!("a call to {text}, which is defined in this function"),
             );
         }
+        self.record(self.module(), &head)?;
         match self.program.resolve_expr(self.module(), &head)? {
             Target::Standard(Native::Declaration(name)) => {
                 if let Some(n) = args.iter().find(|n| n.kind() == Kind::NamedArgument) {

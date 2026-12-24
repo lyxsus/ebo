@@ -3,17 +3,17 @@
 pub mod ad;
 mod array;
 mod block;
-thread_local! {static CELLS:std::cell::Cell<usize>=const{std::cell::Cell::new(1<<20)};}
-/// Configure dense numerical storage on this evaluator thread only.
+// Zero means that no size was set, and then memory decides.
+thread_local! {static CELLS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+/// Cap dense numerical storage on this evaluator thread only.
 pub fn set_tensor_cells(n: usize) -> std::result::Result<(), String> {
-    if !(1..=16_777_216).contains(&n) {
-        return Err("tensor cell budget must be 1..16777216".into());
+    if n == 0 {
+        return Err("tensor cell budget must be positive".into());
     }
     CELLS.set(n);
     Ok(())
 }
-static GRADIENT_CELLS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(1 << 24);
+static GRADIENT_CELLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Set how many numbers one differentiation may keep, for the whole process.
 pub fn set_gradient_cells(n: usize) -> std::result::Result<(), String> {
     if n == 0 {
@@ -23,10 +23,25 @@ pub fn set_gradient_cells(n: usize) -> std::result::Result<(), String> {
     Ok(())
 }
 fn gradient_cells() -> usize {
-    GRADIENT_CELLS.load(std::sync::atomic::Ordering::Relaxed)
+    match GRADIENT_CELLS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => memory_cells(),
+        n => n,
+    }
 }
 fn tensor_cells() -> usize {
-    CELLS.get()
+    match CELLS.get() {
+        0 => memory_cells(),
+        n => n,
+    }
+}
+/// As many Float64 numbers as the memory limit holds. A host without a limit,
+/// such as a browser, cannot report a failed allocation, so it gets a fixed size.
+fn memory_cells() -> usize {
+    match crate::memory::limit() {
+        n if n < isize::MAX as usize => n / 8,
+        _ if cfg!(target_family = "wasm") => 1 << 24,
+        _ => 1 << 28,
+    }
 }
 pub(crate) mod binary;
 mod calls;

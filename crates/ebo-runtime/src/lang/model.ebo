@@ -1,0 +1,498 @@
+# The commands of `ebo model` that work on files of a local checkpoint:
+# `document`, `tokenize`, `investigate` and `quantize`. The host reads the
+# formats and runs the model. What happens with the results is here.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+...std::path.
+...std::encoding.
+{ byteLength } = std::binary.
+{ arange } = std::nn.
+{ floor } = std::math.
+{ fail, ask, finish, usage, follow } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+pub start(op, a) = {
+    n = count(a).
+    if {
+        op == "quantize" & n == 2 => ask("archiveNames", a[0], a[1], opened);
+        op == "document" & n == 1 => read(a[0], null(), shown);
+        op == "tokenize" & (n == 2 | n == 3 & a[n - 1] == "--chat") => tokenize(a);
+        op == "investigate" & (n == 4 | n == 5 & a[n - 1] == "--metal") => ask(
+            "tokenizer",
+            a[1],
+            a,
+            readQuestion
+        );
+        else => usage()
+    }
+}.
+
+print(value) = ask("print", toJson(value), null(), printed).
+printed(s, nothing) = finish(true).
+
+# `quantize`: the projections of a GPT-2 or Qwen checkpoint go to fewer bits.
+GPT = "\\.(attn\\.c_attn|attn\\.c_proj|mlp\\.c_fc|mlp\\.c_proj)\\.weight$".
+
+gptKey(name) = matchesRegex(name, "^h\\.") & matchesRegex(name, GPT).
+qwenKey(name) = matchesRegex(name, "^model\\.layers\\.") & matchesRegex(
+    name,
+    "_proj\\.weight$"
+).
+
+opened(path, names) = {
+    chosen = [name for name in names if gptKey(name) | qwenKey(name)].
+    if(
+        count(chosen) == 0,
+        fail("no GPT-2 or Qwen projections"),
+        quantize((path: path, names: names, chosen: chosen, at: 0))
+    )
+}.
+
+quantize(s) = if {
+    s::at == count(s::chosen) => ask(
+        "writeQuantized",
+        s::path,
+        count(s::chosen),
+        written
+    );
+    else => ask(
+        "quantizeRows",
+        (name: s::chosen[s::at], rows: gptKey(s::chosen[s::at])),
+        s,
+        quantized
+    )
+}.
+
+quantized(s, nothing) = if(
+    concat(s::chosen[s::at], ".scale") in s::names,
+    fail("scale name collision"),
+    quantize((path: s::path, names: s::names, chosen: s::chosen, at: s::at + 1))
+).
+
+written(chosen, size) = print((bytes: size, quantized: chosen)).
+
+# A document: its digest and the text of each page.
+MOST = 67108864.
+
+read(path, s, then) = ask(
+    "contents",
+    (path: path, limit: MOST),
+    (path: path, s: s, then: then),
+    contents
+).
+
+contents(k, found) = {
+    bytes = found::bytes.
+    kind = extension(k::path).
+    s = (bytes: bytes, s: k::s, then: k::then).
+    if {
+        !found::whole => fail("document exceeds 64 MiB");
+        kind == "pdf" => ask("pdfPages", bytes, s, extracted);
+        kind == "html" | kind == "htm" => ask("textOf", bytes, s, markup);
+        kind == "json" => ask("textOf", bytes, s, source);
+        kind == "txt" | kind == "md" => ask("textOf", bytes, s, plain);
+        else => fail("expected pdf/html/json/txt/md")
+    }
+}.
+
+extracted(s, found) = if(
+    count(found::pages) == found::count,
+    paged(s, found::pages),
+    fail("partial PDF extraction")
+).
+
+markup(s, text) = ask(
+    "htmlTexts",
+    (text: text, selector: "p,li,h1,h2,h3,td"),
+    s,
+    selected
+).
+selected(s, texts) = paged(s, [join(texts, " ")]).
+plain(s, text) = paged(s, [text]).
+source(s, text) = ask("parse", text, s, data).
+data(s, value) = paged(s, [join(flatten(value), " ")]).
+
+flatten(value) = {
+    kind = jsonKind(value).
+    if {
+        kind == "object" => gather(
+            [concat([pair::key], flatten(pair::value)) for pair in entries(value)]
+        );
+        kind == "array" => gather([flatten(item) for item in value]);
+        kind == "string" => [value];
+        else => [toJson(value)]
+    }
+}.
+
+gather(lists) = {
+    join(all, i) = concat(all, lists[i]).
+    iterate([], count(lists), join)
+}.
+
+paged(s, pages) = if {
+    count([page for page in pages if trim(page) != ""]) == 0 => fail(
+        "no extractable text"
+    );
+    else => {
+        then = s::then.
+        then(s::s, (sha256: sha256(s::bytes), pages: pages))
+    }
+}.
+
+shown(s, document) = print((pages: document::pages, sha256: document::sha256)).
+
+# `tokenize`: the token numbers of a text, or of it as a chat turn.
+tokenize(a) = ask("tokenizer", a[0], (a: a, chat: count(a) == 3), readTokens).
+
+readTokens(s, nothing) = if(
+    s::chat,
+    ask(
+        "render",
+        (root: s::a[0], message: s::a[1]),
+        s,
+        rendered
+    ),
+    rendered(s, s::a[1])
+).
+
+rendered(s, text) = ask("encode", text, text, encoded).
+encoded(text, ids) = print((ids: ids, text: text)).
+
+# `investigate`: the model picks the passage of a document that answers a
+# question. A policy, an Ebo program, chooses which three windows to open.
+STRIDE = 72.
+WINDOW = 144.
+CANDIDATES = 8192.
+LABELS = ["A", "B", "C"].
+
+readQuestion(a, nothing) = read(a[2], a, investigated).
+
+investigated(a, document) = ask(
+    "read",
+    a[0],
+    (a: a, document: document),
+    policy
+).
+
+policy(s, source) = ask(
+    "linkPolicy",
+    (file: s::a[0], source: source),
+    s,
+    linked
+).
+
+terms(text) = [
+    lower(found::text)
+    for found in findRegex(text, "[\\p{Alphabetic}\\p{N}]+")
+    if byteLength(toUtf8(found::text)) > 2
+].
+
+linked(s, nothing) = {
+    keys = uniqueKeys(terms(s::a[3])).
+    if(
+        count(keys) < 1 | count(keys) > 64,
+        fail("expected 1..64 distinct query terms of length >=3"),
+        scan((
+            a: s::a,
+            document: s::document,
+            keys: keys,
+            page: 0,
+            spans: [],
+            pool: []
+        ))
+    )
+}.
+
+scan(s) = if {
+    s::page == count(s::document::pages) => open((
+        a: s::a,
+        document: s::document,
+        keys: s::keys,
+        spans: s::spans,
+        pool: s::pool,
+        opened: []
+    ));
+    else => ask("wordSpans", s::document::pages[s::page], s, spanned)
+}.
+
+# The windows of a page, a stride apart. The last one reaches its end.
+windows(words) = {
+    n = count(words).
+    more = if(n > WINDOW, floor((n - WINDOW + STRIDE - 1) / STRIDE), 0).
+    [
+        (
+            word: at,
+            start: words[at][0],
+            end: words[if(at + WINDOW - 1 < n - 1, at + WINDOW - 1, n - 1)][1]
+        )
+        for at in [i * STRIDE for i in arange(0, if(n == 0, 0, more + 1), 1)]
+    ]
+}.
+
+spanned(s, words) = {
+    found = windows(words).
+    ask(
+        "byteSlices",
+        (
+            text: s::document::pages[s::page],
+            ranges: [[w::start, w::end] for w in found]
+        ),
+        (s: s, words: words, windows: found),
+        sliced
+    )
+}.
+
+hits(keys, text) = {
+    found = terms(text).
+    [if(key in found, 1, 0) for key in keys]
+}.
+
+sliced(c, texts) = {
+    s = c::s.
+    all = [
+        (
+            page: s::page,
+            word: c::windows[i]::word,
+            start: c::windows[i]::start,
+            end: c::windows[i]::end,
+            hits: hits(s::keys, texts[i])
+        )
+        for i in arange(0, count(texts), 1)
+    ].
+    pool = concat(s::pool, [w for w in all if 1 in w::hits]).
+    if(
+        count(pool) > CANDIDATES,
+        fail("too many matching windows"),
+        scan((
+            a: s::a,
+            document: s::document,
+            keys: s::keys,
+            page: s::page + 1,
+            spans: concat(s::spans, [c::words]),
+            pool: pool
+        ))
+    )
+}.
+
+sum(numbers) = {
+    add(total, i) = total + numbers[i].
+    iterate(0, count(numbers), add)
+}.
+
+open(s) = if {
+    count(s::opened) == 3 | count(s::pool) == 0 => compose(s);
+    else => ask(
+        "choose",
+        (
+            name: "acquire",
+            count: count(s::pool),
+            inputs: (
+                matchesByTerm: gather([w::hits for w in s::pool]),
+                frequency: [
+                    sum([w::hits[i] for w in s::pool])
+                    for i in arange(0, count(s::keys), 1)
+                ],
+                windows: count(s::pool)
+            )
+        ),
+        s,
+        chosen
+    )
+}.
+
+# The stride before a window comes with it, so that it keeps its rule. A
+# window at the head of a page also gets the last words of the page before.
+chosen(s, index) = {
+    w = s::pool[index].
+    words = s::spans[w::page].
+    first = if(w::word > STRIDE, w::word - STRIDE, 0).
+    start = if(w::word == 0, w::start, words[first][0]).
+    before = if(w::page > 0, count(s::spans[w::page - 1]), 0).
+    lead = first == 0 & before > 0.
+    c = (s: s, page: w::page, start: start, end: w::end, lead: lead).
+    if {
+        lead => {
+            previous = s::spans[w::page - 1].
+            offset = previous[if(before > 32, before - 32, 0)][0].
+            ask(
+                "pageEnd",
+                (text: s::document::pages[w::page - 1], start: offset),
+                (c: c, offset: offset),
+                led
+            )
+        };
+        else => fragment(c, null())
+    }
+}.
+
+led(k, found) = fragment(
+    k::c,
+    (end: found::end, page: k::c::page, start: k::offset, text: found::text)
+).
+
+fragment(c, lead) = ask(
+    "byteSlices",
+    (text: c::s::document::pages[c::page], ranges: [[c::start, c::end]]),
+    (c: c, lead: lead),
+    added
+).
+
+added(k, texts) = {
+    c = k::c.
+    s = c::s.
+    item = if(
+        isNull(k::lead),
+        (end: c::end, page: c::page + 1, start: c::start, text: texts[0]),
+        (
+            end: c::end,
+            lead: k::lead,
+            page: c::page + 1,
+            start: c::start,
+            text: texts[0]
+        )
+    ).
+    open((
+        a: s::a,
+        document: s::document,
+        keys: s::keys,
+        spans: s::spans,
+        pool: [w for w in s::pool if w::page != c::page],
+        opened: concat(s::opened, [item])
+    ))
+}.
+
+squeezed(text) = join(words(text), " ").
+
+compose(s) = if {
+    count(s::opened) == 0 => print((
+        evidence: null(),
+        opened: [],
+        reason: "no matching windows",
+        sha256: s::document::sha256
+    ));
+    else => {
+        lines = [
+            join(
+                [
+                    LABELS[i],
+                    ": ",
+                    squeezed(join([leadText(s::opened[i]), s::opened[i]::text], " ")),
+                    "\n"
+                ],
+                ""
+            )
+            for i in arange(0, count(s::opened), 1)
+        ].
+        message = join(
+            [
+                "Identify the governing provision. Reject incidental mentions under a different rule. Which passage directly answers this question? ",
+                s::a[3],
+                "\n",
+                join(lines, ""),
+                "Reply with only the passage letter, or X if none answers."
+            ],
+            ""
+        ).
+        labels = concat([LABELS[i] for i in arange(0, count(s::opened), 1)], ["X"]).
+        label((
+            s: s,
+            message: message,
+            labels: labels,
+            actions: []
+        ))
+    }
+}.
+
+leadText(item) = {
+    record = toJson(item).
+    if(matchesRegex(record, "\"lead\":\\{"), item::lead::text, "")
+}.
+
+label(s) = if {
+    count(s::actions) == count(s::labels) => if(
+        count(uniqueKeys([toJson(id) for id in s::actions])) != count(s::actions),
+        fail("action labels must have distinct token IDs"),
+        ask(
+            "render",
+            (root: s::s::a[1], message: s::message),
+            s,
+            prompted
+        )
+    );
+    else => ask("encode", s::labels[count(s::actions)], s, labelled)
+}.
+
+labelled(s, ids) = if(
+    count(ids) != 1,
+    fail("expected single-token labels"),
+    label((
+        s: s::s,
+        message: s::message,
+        labels: s::labels,
+        actions: concat(s::actions, ids)
+    ))
+).
+
+prompted(s, text) = ask("encode", text, s, tokenized).
+
+tokenized(s, tokens) = if(
+    count(tokens) < 1 | count(tokens) > 1024,
+    fail("expected 1..1024 prompt tokens"),
+    ask(
+        "checkpointConfig",
+        s::s::a[1],
+        (s: s, tokens: tokens),
+        configured
+    )
+).
+
+configured(c, config) = if(
+    !config::tied,
+    fail("requires tied embeddings"),
+    ask("checkpoint", c::s::s::a[1], c, loaded)
+).
+
+CHUNK = 32.
+
+loaded(c, nothing) = decode((s: c::s, tokens: c::tokens, at: 0)).
+
+# The prompt goes through the model in chunks. The last one gives the answer.
+decode(c) = {
+    s = c::s::s.
+    n = count(c::tokens).
+    end = if(c::at + CHUNK < n, c::at + CHUNK, n).
+    chunk = [c::tokens[i] for i in arange(c::at, end, 1)].
+    last = end == n.
+    ask(
+        "modelPass",
+        (
+            inputs: (
+                position: c::at,
+                tokens: chunk,
+                actionIds: c::s::actions
+            ),
+            name: if(last, "choice", "hidden"),
+            count: if(last, count(c::s::labels), null()),
+            metal: count(s::a) == 5
+        ),
+        (s: c::s, tokens: c::tokens, at: end),
+        if(last, answered, passed)
+    )
+}.
+
+passed(c, nothing) = decode(c).
+
+answered(c, index) = {
+    s = c::s::s.
+    print((
+        choice: c::s::labels[index],
+        evidence: if(index < count(s::opened), s::opened[index], null()),
+        metalRequested: count(s::a) == 5,
+        opened: s::opened,
+        promptTokens: count(c::tokens),
+        question: s::a[3],
+        sha256: s::document::sha256
+    ))
+}.

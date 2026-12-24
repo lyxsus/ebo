@@ -161,3 +161,169 @@ pub owlRL() = concat(rdfsClosure(), [
     clash("prp-asyp", [[?p, rdf::type, owl::AsymmetricProperty], [?x, ?p, ?y], [?y, ?p, ?x]]),
     clash("prp-pdw", [[?p, owl::propertyDisjointWith, ?q], [?x, ?p, ?y], [?x, ?q, ?y]])
 ]).
+
+# The database's OWL RL rules. It does not copy facts between equal things yet,
+# and never derives that a thing equals itself, so those rules are left out.
+# `logic::zero` and `logic::one` stand for the non-negative integers 0 and 1.
+pub databaseOwl() = concat(
+    [r for r in owlRL() if !(r::name in ["eq-ref", "eq-rep-s", "eq-rep-p", "eq-rep-o"])],
+    [
+        clash("eq-diff1", [[?x, owl::differentFrom, ?x]]),
+        clash(
+            "prp-npa1",
+            [
+                [?n, owl::sourceIndividual, ?x],
+                [?n, owl::assertionProperty, ?p],
+                [?n, owl::targetIndividual, ?y],
+                [?x, ?p, ?y]
+            ]
+        ),
+        clash(
+            "prp-npa2",
+            [
+                [?n, owl::sourceIndividual, ?x],
+                [?n, owl::assertionProperty, ?p],
+                [?n, owl::targetValue, ?y],
+                [?x, ?p, ?y]
+            ]
+        ),
+        clash(
+            "cls-maxc1",
+            [
+                [?c, owl::maxCardinality, logic::zero],
+                [?c, owl::onProperty, ?p],
+                [?x, rdf::type, ?c],
+                [?x, ?p, ?y]
+            ]
+        ),
+        named(
+            "cls-maxc2",
+            rule(
+                [
+                    [?c, owl::maxCardinality, logic::one],
+                    [?c, owl::onProperty, ?p],
+                    [?x, rdf::type, ?c],
+                    [?x, ?p, ?y],
+                    [?x, ?p, ?z]
+                ],
+                [?y, owl::sameAs, ?z]
+            )
+        ),
+        clash(
+            "cls-maxqc1",
+            [
+                [?c, owl::maxQualifiedCardinality, logic::zero],
+                [?c, owl::onProperty, ?p],
+                [?c, owl::onClass, ?d],
+                [?x, rdf::type, ?c],
+                [?x, ?p, ?y],
+                [?y, rdf::type, ?d]
+            ]
+        ),
+        clash(
+            "cls-maxqc2",
+            [
+                [?c, owl::maxQualifiedCardinality, logic::zero],
+                [?c, owl::onProperty, ?p],
+                [?c, owl::onClass, owl::Thing],
+                [?x, rdf::type, ?c],
+                [?x, ?p, ?y]
+            ]
+        ),
+        named(
+            "cls-maxqc3",
+            rule(
+                [
+                    [?c, owl::maxQualifiedCardinality, logic::one],
+                    [?c, owl::onProperty, ?p],
+                    [?c, owl::onClass, ?d],
+                    [?x, rdf::type, ?c],
+                    [?x, ?p, ?y],
+                    [?y, rdf::type, ?d],
+                    [?x, ?p, ?z],
+                    [?z, rdf::type, ?d]
+                ],
+                [?y, owl::sameAs, ?z]
+            )
+        ),
+        named(
+            "cls-maxqc4",
+            rule(
+                [
+                    [?c, owl::maxQualifiedCardinality, logic::one],
+                    [?c, owl::onProperty, ?p],
+                    [?c, owl::onClass, owl::Thing],
+                    [?x, rdf::type, ?c],
+                    [?x, ?p, ?y],
+                    [?x, ?p, ?z]
+                ],
+                [?y, owl::sameAs, ?z]
+            )
+        ),
+        named(
+            "scm-hv",
+            rule(
+                [
+                    [?c, owl::hasValue, ?i],
+                    [?c, owl::onProperty, ?p],
+                    [?d, owl::hasValue, ?i],
+                    [?d, owl::onProperty, ?q],
+                    [?p, rdfs::subPropertyOf, ?q]
+                ],
+                [?c, rdfs::subClassOf, ?d]
+            )
+        ),
+        named(
+            "scm-svf1",
+            rule(
+                [
+                    [?c, owl::someValuesFrom, ?y],
+                    [?c, owl::onProperty, ?p],
+                    [?d, owl::someValuesFrom, ?z],
+                    [?d, owl::onProperty, ?p],
+                    [?y, rdfs::subClassOf, ?z]
+                ],
+                [?c, rdfs::subClassOf, ?d]
+            )
+        ),
+        named(
+            "scm-svf2",
+            rule(
+                [
+                    [?c, owl::someValuesFrom, ?y],
+                    [?c, owl::onProperty, ?p],
+                    [?d, owl::someValuesFrom, ?y],
+                    [?d, owl::onProperty, ?q],
+                    [?p, rdfs::subPropertyOf, ?q]
+                ],
+                [?c, rdfs::subClassOf, ?d]
+            )
+        ),
+        named(
+            "scm-avf1",
+            rule(
+                [
+                    [?c, owl::allValuesFrom, ?y],
+                    [?c, owl::onProperty, ?p],
+                    [?d, owl::allValuesFrom, ?z],
+                    [?d, owl::onProperty, ?p],
+                    [?y, rdfs::subClassOf, ?z]
+                ],
+                [?c, rdfs::subClassOf, ?d]
+            )
+        ),
+        named(
+            "scm-avf2",
+            rule(
+                [
+                    [?c, owl::allValuesFrom, ?y],
+                    [?c, owl::onProperty, ?p],
+                    [?d, owl::allValuesFrom, ?y],
+                    [?d, owl::onProperty, ?q],
+                    [?p, rdfs::subPropertyOf, ?q]
+                ],
+                [?d, rdfs::subClassOf, ?c]
+            )
+        )
+    ]
+).

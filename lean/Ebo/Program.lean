@@ -59,7 +59,6 @@ def Host.unknown : Host where
     | .std iri => iri
     | .name id => s!"name {id}"
     | .typed .. | .check .. => "type check"
-    | .member _ name => s!"::{name} of a record that fails"
     | .graph _ => "blank nodes made inside a function"
     | _ => "expression"
 
@@ -409,10 +408,7 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
     | some (.value v) => .ok v
     | some (.code e env) => ev env e
     | none => h.eval env (.name id)
-  | .member e name => match e, ev env e with
-    -- For `r::m` Ebo sometimes evaluates only `m` and not the rest of `r`.
-    | .name _, .failed _ => h.eval env (.member e name)
-    | _, base => base.bind fun v => (member name v).outcome h s!"::{name}" [v]
+  | .member e name => (ev env e).bind fun v => (member name v).outcome h s!"::{name}" [v]
   | .call f args => (ev env f).bind fun f => match f with
     | .std iri =>
       bif defined.contains iri then all (ev env) args (standard h (apply h ev) iri)
@@ -576,19 +572,7 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
     | some f => cases f with
       | value => exact .refl _
       | code => exact le _ _
-  case neg => exact le_bind (le _ _) fun _ => le_reply _ _ _ _
-  case member e name =>
-    split
-    · exact le_unknown _ _
-    · rename_i no
-      split
-      · rename_i failed
-        cases base : ev env _ with
-        | failed why => exact absurd base (no _ _ rfl)
-        | ok v => have := le env _ (by rw [base]; rfl); rw [base, failed] at this; cases this
-        | unknown => exact le_unknown _ _
-        | limit => exact le_limit _
-      · exact le_bind (le _ _) fun _ => le_reply _ _ _ _
+  case member | neg => exact le_bind (le _ _) fun _ => le_reply _ _ _ _
   case call =>
     refine le_bind (le _ _) fun f => ?_
     split

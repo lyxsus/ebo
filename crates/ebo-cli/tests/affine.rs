@@ -163,7 +163,11 @@ fn larger_than_dense_limit_stays_packed() {
     assert!(doc["device"][0]["peakTapeCells"].as_u64().unwrap() < 20_000);
     let file = put(d, "too-large.ebo", &format!("{src}\nall=dequantize(q)."));
     failure(
-        invoke(d, &file, &["run", "--select", "all"]),
+        invoke(
+            d,
+            &file,
+            &["--tensor-cells", "1048576", "run", "--select", "all"],
+        ),
         "dense dequantization exceeds",
     );
 }

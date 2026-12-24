@@ -3,7 +3,6 @@
 use super::super::{
     Value,
     array::{Array, Result},
-    neural::LIMIT,
     session,
 };
 use super::{Algorithm, Config, take};
@@ -68,7 +67,7 @@ impl Params {
             let zero = p.map(|_| 0.)?;
             Ok(Params::Leaf(Box::new([p, zero.clone(), zero])))
         }
-        let mut budget = LIMIT;
+        let mut budget = crate::program::tensor_cells();
         build(value, &mut budget)
     }
     pub(super) fn value(&self, index: usize) -> Result<Value> {

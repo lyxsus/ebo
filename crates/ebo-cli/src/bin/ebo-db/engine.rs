@@ -143,7 +143,7 @@ impl Session<'_, '_> {
     fn numbered(&mut self, version: Version, config: &Config, delta: &mut Delta) -> R<Version> {
         let mut loader = Loader::new(&version.data);
         for name in config.names()? {
-            loader.name(&name.into())?;
+            loader.name(&name)?;
         }
         let added = loader.finish()?;
         if added.terms.is_empty() {

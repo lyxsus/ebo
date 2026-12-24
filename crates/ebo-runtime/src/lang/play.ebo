@@ -1,0 +1,311 @@
+# `ebo app ui play`: a scripted session over the screens of a program. The only
+# effect of a delivery is a receipt in memory. The host reads the frames, keeps
+# the screen and checks the cards.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ byteLength } = std::binary.
+{ toUtf8 } = std::encoding.
+{ fail, ask, try, finish, usage, follow } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+option(map, name, other) = {
+    found = get(map, name).
+    if(found::tag == "Some", found::value, other)
+}.
+
+# `args` are the program, the export, whether to lock, and then permits.
+pub start(file, export, locked, args) = permits((
+    file: file,
+    export: export,
+    locked: locked,
+    args: args,
+    at: 0,
+    permits: []
+)).
+
+validId(id) = id != "" & byteLength(toUtf8(id)) <= 128.
+
+permits(s) = if {
+    s::at >= count(s::args) => load(s);
+    s::args[s::at] != "--permit" | s::at + 1 >= count(s::args) => usage();
+    !validId(s::args[s::at + 1]) | s::args[s::at + 1] in s::permits => fail(
+        "invalid or repeated permit"
+    );
+    else => permits((
+        file: s::file,
+        export: s::export,
+        locked: s::locked,
+        args: s::args,
+        at: s::at + 2,
+        permits: concat(s::permits, [s::args[s::at + 1]])
+    ))
+}.
+
+load(s) = ask(
+    "loadFrames",
+    (file: s::file, export: s::export, locked: s::locked),
+    s::permits,
+    loaded
+).
+
+# A session: the frame shown, how often it changed, the intents by their names
+# and the number of deliveries.
+session(permits, frames, index, generation, requests, commits) = (
+    permits: permits,
+    frames: frames,
+    index: index,
+    generation: generation,
+    requests: requests,
+    commits: commits
+).
+with(s, requests, commits) = session(
+    s::permits,
+    s::frames,
+    s::index,
+    s::generation,
+    requests,
+    commits
+).
+
+loaded(permits, frames) = navigate(
+    session(permits, frames, 0, 0, emptyMap(), 0),
+    0,
+    true
+).
+
+# Show another frame, and report.
+navigate(s, index, first) = try(
+    "navigate",
+    index,
+    (s: s, index: index),
+    shown,
+    refused
+).
+shown(c, changes) = {
+    s = c::s.
+    generation = if(s::index != c::index, s::generation + 1, s::generation).
+    emit(
+        session(s::permits, s::frames, c::index, generation, s::requests, s::commits),
+        object([["changes", changes], ["status", toJson("rendered")], ["verified", "true"]]),
+        false
+    )
+}.
+refused(c, message) = refuse(c::s, message).
+
+object(members) = join(
+    ["{", join([join([toJson(m[0]), ":", m[1]], "") for m in members], ","), "}"],
+    ""
+).
+
+emit(s, event, stop) = ask(
+    "emit",
+    (index: s::index, frames: s::frames, receipts: s::commits, event: event),
+    (s: s, stop: stop),
+    emitted
+).
+emitted(c, nothing) = if(c::stop, finish(true), listen(c::s)).
+refuse(s, reason) = emit(
+    s,
+    object([["reason", toJson(reason)], ["status", toJson("refused")]]),
+    false
+).
+status(s, name) = emit(s, object([["status", toJson(name)]]), false).
+
+listen(s) = ask("line", 65536, s, heard).
+heard(s, line) = if {
+    isNull(line) => finish(true);
+    !line::whole => fail("UI command exceeds 64 KiB");
+    else => try("parseCommand", line::text, s, command, refuse)
+}.
+
+command(s, c) = {
+    op = c::op.
+    if {
+        op == "show" => ask("frameInfo", s::index, s, details);
+        op == "next" => navigate(s, s::index + 1, false);
+        op == "goto" => navigate(s, c::index, false);
+        op == "select" => try("screenSelect", c::key, s, selected, refuse);
+        op == "focus" => try("screenFocus", c::key, s, focused, refuse);
+        op == "preview" => preview(s, c::id);
+        op == "cancel" => cancel(s, c::id);
+        op == "deliver" => deliver(s, c::id);
+        else => emit(s, object([["status", toJson("closed")]]), true)
+    }
+}.
+details(s, info) = emit(
+    s,
+    object([["frame", info], ["status", toJson("details")]]),
+    false
+).
+selected(s, nothing) = status(s, "selected").
+focused(s, nothing) = status(s, "focused").
+
+preview(s, id) = if(
+    get(s::requests, id)::tag == "Some" | !validId(id) | count(entries(s::requests)) >= 4096,
+    refuse(s, "invalid, repeated or excessive intent ID"),
+    ask("frame", s::index, (s: s, id: id), previewFrame)
+).
+previewFrame(c, frame) = if(
+    isNull(frame::action),
+    refuse(c::s, "no action declared in this screen"),
+    ask("selected", null(), (s: c::s, id: c::id, frame: frame), previewKey)
+).
+previewKey(c, key) = if {
+    isNull(key) => refuse(c::s, "select a card first");
+    count(key) != 2 => refuse(c::s, "expected a two-part card key");
+    else => {
+        intent = object([
+            ["add", toJson([key[0], c::frame::action, key[1]])],
+            ["base", toJson(c::frame::base)],
+            ["id", toJson(c::id)],
+            ["key", toJson(key)]
+        ]).
+        request = (
+            generation: c::s::generation,
+            base: c::frame::base,
+            key: key,
+            action: c::frame::action,
+            cancelled: false,
+            receipt: "",
+            intent: intent
+        ).
+        ask(
+            "pendingAdd",
+            (id: c::id, key: key),
+            (s: c::s, id: c::id, request: request),
+            previewed
+        )
+    }
+}.
+previewed(c, nothing) = emit(
+    with(c::s, put(c::s::requests, c::id, c::request), c::s::commits),
+    object([["intent", c::request::intent], ["status", toJson("preview")]]),
+    false
+).
+
+changed(request, cancelled, receipt) = (
+    generation: request::generation,
+    base: request::base,
+    key: request::key,
+    action: request::action,
+    cancelled: cancelled,
+    receipt: receipt,
+    intent: request::intent
+).
+
+cancel(s, id) = {
+    found = get(s::requests, id).
+    if {
+        found::tag != "Some" => refuse(s, "unknown intent");
+        found::value::receipt != "" => refuse(
+            s,
+            "already delivered, cancellation cannot undo a receipt"
+        );
+        else => ask(
+            "pendingRemove",
+            id,
+            (s: s, id: id, request: found::value),
+            cancelled
+        )
+    }
+}.
+cancelled(c, nothing) = emit(
+    with(
+        c::s,
+        put(c::s::requests, c::id, changed(c::request, true, "")),
+        c::s::commits
+    ),
+    object([["id", toJson(c::id)], ["status", toJson("cancelled")]]),
+    false
+).
+
+deliver(s, id) = {
+    found = get(s::requests, id).
+    if {
+        found::tag != "Some" => refuse(s, "unknown intent");
+        found::value::cancelled => refuse(s, "cancelled intent");
+        !(id in s::permits) => refuse(s, "host did not permit this intent");
+        found::value::receipt != "" => emit(
+            s,
+            object([["receipt", found::value::receipt], ["status", toJson("replayed")]]),
+            false
+        );
+        else => try(
+            "eligible",
+            (index: s::index, key: found::value::key),
+            (s: s, id: id, request: found::value),
+            checked,
+            deliveryRefused
+        )
+    }
+}.
+deliveryRefused(c, message) = refuse(c::s, message).
+checked(c, eligible) = ask(
+    "frame",
+    c::s::index,
+    (s: c::s, id: c::id, request: c::request, eligible: eligible),
+    compared
+).
+compared(c, frame) = {
+    stale = c::s::generation != c::request::generation |
+        frame::base != c::request::base |
+        frame::action != c::request::action.
+    ask(
+        "pendingRemove",
+        c::id,
+        (
+            s: c::s,
+            id: c::id,
+            request: c::request,
+            eligible: c::eligible,
+            stale: stale,
+            base: frame::base
+        ),
+        removed
+    )
+}.
+removed(c, nothing) = if(
+    !c::eligible | c::stale,
+    emit(
+        with(
+            c::s,
+            put(c::s::requests, c::id, changed(c::request, true, "")),
+            c::s::commits
+        ),
+        object([
+            ["eligible", toJson(c::eligible)],
+            ["id", toJson(c::id)],
+            [
+                "reason",
+                toJson(
+                    if(!c::eligible, "currently ineligible", "stale revision, preview again")
+                )
+            ],
+            ["stale", toJson(c::stale)],
+            ["status", toJson("refused")]
+        ]),
+        false
+    ),
+    ask("digest", c::request::intent, c, receipted)
+).
+receipted(c, digest) = {
+    commits = c::s::commits + 1.
+    receipt = object([
+        ["digest", toJson(digest)],
+        ["id", toJson(c::id)],
+        ["revision", toJson(c::base)],
+        ["sequence", toJson(commits)]
+    ]).
+    emit(
+        with(
+            c::s,
+            put(c::s::requests, c::id, changed(c::request, false, receipt)),
+            commits
+        ),
+        object([["receipt", receipt], ["status", toJson("recorded")]]),
+        false
+    )
+}.

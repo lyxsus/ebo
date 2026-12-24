@@ -15,12 +15,13 @@ use std::{
     sync::mpsc::{Receiver, Sender, channel},
 };
 
-const SHIPPED: [(&str, &[u8]); 31] = [
+const SHIPPED: [(&str, &[u8]); 39] = [
     ("lexer.ebo", include_bytes!("boot/lexer.tree")),
     ("parser.ebo", include_bytes!("boot/parser.tree")),
     ("format.ebo", include_bytes!("boot/format.tree")),
     ("editor.ebo", include_bytes!("boot/editor.tree")),
     ("print.ebo", include_bytes!("boot/print.tree")),
+    ("report.ebo", include_bytes!("boot/report.tree")),
     ("package.ebo", include_bytes!("boot/package.tree")),
     ("calls.ebo", include_bytes!("boot/calls.tree")),
     ("names.ebo", include_bytes!("boot/names.tree")),
@@ -33,6 +34,13 @@ const SHIPPED: [(&str, &[u8]); 31] = [
     ("limit.ebo", include_bytes!("boot/limit.tree")),
     ("stream.ebo", include_bytes!("boot/stream.tree")),
     ("session.ebo", include_bytes!("boot/session.tree")),
+    ("model.ebo", include_bytes!("boot/model.tree")),
+    ("neural.ebo", include_bytes!("boot/neural.tree")),
+    ("play.ebo", include_bytes!("boot/play.tree")),
+    ("tools.ebo", include_bytes!("boot/tools.tree")),
+    ("commands.ebo", include_bytes!("boot/commands.tree")),
+    ("generate.ebo", include_bytes!("boot/generate.tree")),
+    ("choices.ebo", include_bytes!("boot/choices.tree")),
     ("cluster.ebo", include_bytes!("boot/cluster.tree")),
     ("http.ebo", include_bytes!("boot/http.tree")),
     ("db.ebo", include_bytes!("boot/db.tree")),
@@ -80,6 +88,7 @@ pub(super) fn link(name: &str, text: &str) -> Program {
             Program::link(root, |_, path| match path {
                 "src::lexer" => saved("lexer.ebo", super::LEXER),
                 "src::parser" => saved("parser.ebo", super::PARSER),
+                "src::print" => saved("print.ebo", super::PRINT),
                 "src::grants" => saved("grants.ebo", super::GRANTS),
                 "src::revisions" => saved("revisions.ebo", super::REVISIONS),
                 "src::functions" => saved("functions.ebo", super::FUNCTIONS),
@@ -91,6 +100,7 @@ pub(super) fn link(name: &str, text: &str) -> Program {
                 "src::resolve" => saved("resolve.ebo", super::RESOLVE),
                 "src::package" => saved("package.ebo", super::PACKAGE),
                 "src::steps" => saved("steps.ebo", super::STEPS),
+                "src::choices" => saved("choices.ebo", super::CHOICES),
                 _ => Err(format!("unsupported embedded dependency {path}")),
             })
             .map_err(|e| e.to_string())

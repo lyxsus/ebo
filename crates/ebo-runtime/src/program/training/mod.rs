@@ -215,7 +215,7 @@ impl State {
         if self.step != 0 {
             return Err("restoreTraining expects the initial optimizer state".into());
         }
-        if b.len() > session::MAX_BYTES || b.len() < PROFILE.len() + 132 {
+        if b.len() < PROFILE.len() + 132 {
             return Err("invalid checkpoint length".into());
         }
         let (body, checksum) = b.as_slice().split_at(b.len() - 64);
