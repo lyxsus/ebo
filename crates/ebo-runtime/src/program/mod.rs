@@ -340,12 +340,7 @@ impl Value {
         match self {
             Self::Iri(i) => Some(Ground::Iri(i.clone())),
             Self::Term(t) => Some(t.clone()),
-            // Most text needs no escapes, and this conversion is frequent.
-            Self::String(s)
-                if (s.bytes()).all(|b| matches!(b, b' '..=b'~') && !matches!(b, b'"' | b'\\')) =>
-            {
-                Some(Ground::Other(format!("\"{}\"", s.as_str()).into()))
-            }
+            Self::String(s) if quotable(s) => Some(Ground::Other(quoted(s).into())),
             Self::String(s) => {
                 Some(oxrdf::Term::Literal(oxrdf::Literal::new_simple_literal(s.as_str())).into())
             }
@@ -857,6 +852,29 @@ impl<'p> Engine<'p> {
         self.stack -= more.bytes();
         result
     }
+}
+
+/// Whether text needs no escapes but those of `quoted`. The bytes left out
+/// begin control characters and the code points U+FFFE and U+FFFF.
+fn quotable(text: &str) -> bool {
+    text.bytes().all(|b| b >= b' ' && b != 0x7F && b != 0xEF)
+}
+
+/// Text as an RDF literal. Map keys need this often, and the general form
+/// writes one character at a time.
+fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    let mut rest = text;
+    while let Some(at) = rest.find(['"', '\\']) {
+        out.push_str(&rest[..at]);
+        out.push('\\');
+        out.push_str(&rest[at..=at]);
+        rest = &rest[at + 1..];
+    }
+    out.push_str(rest);
+    out.push('"');
+    out
 }
 
 /// Run one source-defined transformation with host-owned arguments. This
