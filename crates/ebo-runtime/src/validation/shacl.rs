@@ -4,12 +4,11 @@
 use super::{Branch, DirectField, Report, Result, SH, Target, Violation};
 use crate::{
     Ground, datatype,
-    program::{Value, trusted_call},
+    program::{Value, fast::Shipped},
     reason::Fault,
     self_host::library,
     view::View,
 };
-use ebo_modules::Program;
 use oxrdf::vocab::xsd;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,16 +18,18 @@ use std::{
 const SOURCE: &str = include_str!("shacl.ebo");
 
 /// Linked once per thread. The file is part of the build.
-fn program() -> Rc<Program> {
+fn program() -> Rc<Shipped> {
     thread_local! {
-        static LINKED: Rc<Program> =
-            Rc::new(library("shacl.ebo", SOURCE).expect("embedded SHACL links"));
+        static LINKED: Rc<Shipped> = Rc::new(Shipped::new(
+            library("shacl.ebo", SOURCE).expect("embedded SHACL links"),
+        ));
     }
     LINKED.with(Rc::clone)
 }
 
 fn call(name: &str, arguments: Vec<Value>) -> Result<Value> {
-    trusted_call(&program(), name, arguments)
+    program()
+        .evaluate(name, arguments)
         .map_err(|problem| Fault::new("V003", format!("validation stopped: {}", problem.message)))
 }
 

@@ -856,18 +856,15 @@ impl<'p> Engine<'p> {
 /// Run one source-defined transformation with host-owned arguments. This
 /// entry point has no graph loader, network resolver or neural grants.
 pub fn offline_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
-    call_within(stack::FIXED, program, name, values)
+    call_within(stack::FIXED, program, None, name, values)
 }
 
-/// `offline_call` for a program that ships with Ebo and bounds its own
-/// recursion.
-pub(crate) fn trusted_call(program: &Program, name: &str, values: Vec<Value>) -> Result<Value> {
-    call_within(stack::TRUSTED, program, name, values)
-}
-
+/// `offline_call` with room for programs that ship with Ebo and bound their
+/// own recursion, and with functions that were lowered before.
 fn call_within(
     unmeasured: usize,
     program: &Program,
+    pool: Option<Rc<fast::Pool>>,
     name: &str,
     values: Vec<Value>,
 ) -> Result<Value> {
@@ -876,7 +873,13 @@ fn call_within(
     let env = Env::default();
     engine.strict = true;
     engine.unmeasured = unmeasured;
-    engine.preflight(&env)?;
+    if !pool.as_ref().is_some_and(|p| p.checked.get()) {
+        engine.preflight(&env)?;
+    }
+    if let Some(pool) = pool {
+        pool.checked.set(true);
+        engine.pool = Some(pool);
+    }
     let target = engine.select(name)?;
     let site = program.module(0).parse.root();
     let args = calls::Args {

@@ -38,6 +38,8 @@ enum Code {
     Native(Native, Vec<Code>, At),
     /// Code for the evaluator, with the names that it reads from here.
     Outside(Vec<(Rc<str>, Code)>, At),
+    /// A name such as `sh::path`, kept once it gave an IRI.
+    Name(OnceCell<Value>, At),
     If(Box<[Code; 3]>),
     /// Forget what these definitions answered when this place ran before.
     Fresh(Vec<usize>, Box<Code>),
@@ -56,6 +58,8 @@ enum Code {
     Within(Box<[Code; 2]>, At),
     /// Loop variables and guards from left to right, then the element.
     Collect(Vec<Clause>, Box<Code>),
+    /// A loop that calls a body for each item and joins the lists it gives.
+    Steps(Box<Code>, usize),
 }
 
 enum Clause {
@@ -79,7 +83,9 @@ enum Native {
     Take,
     Sum,
     Most(Ordering),
+    Best(Ordering),
     Arange,
+    Format,
     Portable(&'static str),
     Other,
 }
@@ -128,6 +134,9 @@ struct Global {
 pub(super) struct Pool {
     /// Whether an evaluator stands by for everything else.
     hosted: bool,
+    /// Whether the program passed the checks before its first call. Later
+    /// calls also skip the calls that warm a function up.
+    pub checked: Cell<bool>,
     bodies: RefCell<Vec<Rc<Body>>>,
     known: RefCell<HashMap<BindingId, usize>>,
     globals: RefCell<Vec<Rc<Global>>>,
@@ -291,6 +300,14 @@ impl Lowering<'_> {
     }
 
     fn function(&mut self, names: Vec<String>, source: &Node) -> Option<(Code, usize)> {
+        self.function_with(names, |l| l.code(source))
+    }
+
+    fn function_with(
+        &mut self,
+        names: Vec<String>,
+        body: impl FnOnce(&mut Self) -> Option<Code>,
+    ) -> Option<(Code, usize)> {
         self.frames.push(names.len());
         self.scopes.push(Scope {
             names: names.into_iter().enumerate().map(|(i, n)| (n, i)).collect(),
@@ -298,7 +315,7 @@ impl Lowering<'_> {
             definitions: HashMap::new(),
             frame: self.frames.len(),
         });
-        let code = self.code(source)?;
+        let code = body(self)?;
         self.scopes.pop();
         Some((code, self.frames.pop()?))
     }
@@ -391,6 +408,9 @@ impl Lowering<'_> {
                 _ => continue,
             };
             names.push((base.into(), code));
+        }
+        if names.is_empty() && node.kind() == Kind::Reference {
+            return Some(Code::Name(OnceCell::new(), self.at(node)));
         }
         Some(Code::Outside(names, self.at(node)))
     }
@@ -570,7 +590,8 @@ impl Lowering<'_> {
             .descendants()
             .any(|n| matches!(n.kind(), Kind::Lambda | Kind::Parameters))
         {
-            return None;
+            let clauses: Vec<_> = parts.collect();
+            return self.stepwise(&element, &clauses);
         }
         let mut clauses = vec![];
         let depth = self.scopes.len();
@@ -580,13 +601,7 @@ impl Lowering<'_> {
                 clauses.push(Clause::Guard(value));
                 continue;
             }
-            let name = clause
-                .children_with_tokens()
-                .filter_map(|n| n.into_token())
-                .filter(|t| t.kind() == Kind::Name)
-                .nth(1)?
-                .text()
-                .to_owned();
+            let name = loop_variable(clause.clone())?;
             let at = self.place();
             clauses.push(Clause::Each(at, value));
             self.scopes.push(Scope {
@@ -599,6 +614,27 @@ impl Lowering<'_> {
         let element = self.code(&element)?;
         self.scopes.truncate(depth);
         Some(Code::Collect(clauses, Box::new(element)))
+    }
+
+    /// A loop whose every step has a frame of its own.
+    fn stepwise(&mut self, element: &Node, clauses: &[Node]) -> Option<Code> {
+        let Some((clause, rest)) = clauses.split_first() else {
+            return Some(Code::List(vec![self.code(element)?]));
+        };
+        let value = self.code(&clause.first_child()?)?;
+        if clause.kind() == Kind::Guard {
+            let inner = self.stepwise(element, rest)?;
+            return Some(Code::If(Box::new([value, inner, Code::List(vec![])])));
+        }
+        let name = loop_variable(clause.clone())?;
+        let (code, places) = self.function_with(vec![name], |l| l.stepwise(element, rest))?;
+        let body = self.pool.add(Body {
+            parameters: 1,
+            places: Cell::new(places),
+            code: OnceCell::from(Some(code)),
+            ..Body::default()
+        });
+        Some(Code::Steps(Box::new(value), body))
     }
 
     /// What a name means here.
@@ -812,7 +848,10 @@ impl Lowering<'_> {
             ("sum", 1) => Native::Sum,
             ("max", 2) => Native::Most(Ordering::Greater),
             ("min", 2) => Native::Most(Ordering::Less),
+            ("max", 1) => Native::Best(Ordering::Greater),
+            ("min", 1) => Native::Best(Ordering::Less),
             ("arange", 1 | 3) => Native::Arange,
+            ("format", _) => Native::Format,
             (name, n) => {
                 let known = PORTABLE.iter().find(|p| **p == name);
                 match known {
@@ -864,6 +903,14 @@ const PORTABLE: &[&str] = &[
     "upper",
     "words",
 ];
+
+fn loop_variable(clause: Node) -> Option<String> {
+    let names = clause
+        .children_with_tokens()
+        .filter_map(|n| n.into_token())
+        .filter(|t| t.kind() == Kind::Name);
+    Some(names.skip(1).next()?.text().to_owned())
+}
 
 /// Whether a standard function reads its arguments as values, in order.
 fn eager(name: &str, arguments: usize) -> bool {
@@ -1346,6 +1393,16 @@ impl Run<'_, '_> {
                 let step = self.enter(callee, frame, args, at)?;
                 self.finish(step)?
             }
+            Code::Name(known, at) => {
+                if let Some(v) = known.get() {
+                    return Some(v.clone());
+                }
+                let v = self.ask(at.0, |host, env| host.eval(env, &at.1))?;
+                if matches!(v, Value::Iri(_)) {
+                    let _ = known.set(v.clone());
+                }
+                v
+            }
             Code::Outside(names, at) => {
                 let mut locals = super::values::Locals::default();
                 for (name, code) in names {
@@ -1559,6 +1616,22 @@ impl Run<'_, '_> {
                     }
                 }
             }
+            Code::Steps(source, body) => {
+                let items = self.items(source, frame)?;
+                let body = self.pool.body(*body);
+                let mut out = vec![];
+                for item in &items {
+                    let inner = self.given(&body, Some(frame), vec![item.clone()]);
+                    let Value::List(found) = self.body(&body, inner)? else {
+                        return None;
+                    };
+                    out.extend(found.iter().cloned());
+                    if out.len() > super::LIST_LIMIT {
+                        return None;
+                    }
+                }
+                Value::List(out.into())
+            }
             Code::Collect(clauses, element) => {
                 let mut out = vec![];
                 let mut budget = super::LIST_LIMIT;
@@ -1566,6 +1639,14 @@ impl Run<'_, '_> {
                 Value::List(out.into())
             }
         })
+    }
+
+    fn items(&mut self, source: &Code, frame: &Rc<Frame>) -> Option<super::values::Items> {
+        match self.value(source, frame)? {
+            Value::List(items) => Some(items),
+            Value::Compiled(_) => None,
+            other => super::expr::elements(other).ok(),
+        }
     }
 
     fn unary(&mut self, op: Op, v: Value, at: &At) -> Option<Value> {
@@ -1638,13 +1719,7 @@ impl Run<'_, '_> {
                 }
             }
             Clause::Each(at, source) => {
-                let items = match self.value(source, frame)? {
-                    Value::List(items) => items,
-                    other if data(&other) || self.host.is_some() => {
-                        super::expr::elements(other).ok()?
-                    }
-                    _ => return None,
-                };
+                let items = self.items(source, frame)?;
                 *budget = budget.checked_sub(items.len())?;
                 for item in &items {
                     frame.places.borrow_mut()[*at] = Place::Full(item.clone());
@@ -1730,6 +1805,28 @@ impl Native {
             }
             (Self::Most(wanted), [Value::Integer(a), Value::Integer(b)]) => {
                 Value::Integer(if (*a).cmp(b) == *wanted { *a } else { *b })
+            }
+            (Self::Best(wanted), [Value::List(xs)]) => {
+                let mut best = None;
+                for x in xs.iter() {
+                    let Value::Integer(n) = x else { return None };
+                    if best.is_none_or(|b| n.cmp(&b) == *wanted) {
+                        best = Some(*n);
+                    }
+                }
+                Value::Integer(best?)
+            }
+            (Self::Format, args) => {
+                use std::fmt::Write;
+                let mut text = String::new();
+                for part in args {
+                    match part {
+                        Value::String(s) => text.push_str(s),
+                        Value::Integer(i) => write!(text, "{i}").ok()?,
+                        _ => return None,
+                    }
+                }
+                Value::String(text.into())
             }
             (Self::Arange, args) => super::transformer::arange(args).ok()?,
             (Self::Portable(name), args) => super::portable::apply(name, args).ok()?,
@@ -1822,7 +1919,7 @@ impl Engine<'_> {
             return Quick::Unknown;
         };
         let body = pool.body(at);
-        if body.calls.get() < WARM {
+        if body.calls.get() < WARM && !pool.checked.get() {
             body.calls.set(body.calls.get() + 1);
             return Quick::Unknown;
         }
@@ -1865,20 +1962,39 @@ impl Engine<'_> {
 pub(crate) struct Shipped {
     program: Program,
     pool: Pool,
+    /// Functions lowered for an evaluator to run.
+    shared: Rc<Pool>,
 }
 
 impl Shipped {
+    /// Call a function in an evaluator, which starts with the functions that
+    /// earlier calls lowered.
+    pub fn evaluate(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
+        // Bad input to one call says nothing about the next.
+        for body in self.shared.bodies.borrow().iter() {
+            body.failures.set(0);
+        }
+        super::call_within(
+            stack::TRUSTED,
+            &self.program,
+            Some(self.shared.clone()),
+            name,
+            values,
+        )
+    }
+
     pub fn new(program: Program) -> Self {
         Self {
             program,
             pool: Pool::default(),
+            shared: Rc::new(Pool::hosted()),
         }
     }
 
     pub fn call(&self, name: &'static str, values: Vec<Value>) -> ebo_modules::Result<Value> {
         match self.quick(name, values.clone()) {
             Some(answer) => Ok(answer),
-            None => super::trusted_call(&self.program, name, values),
+            None => self.evaluate(name, values),
         }
     }
 
@@ -1891,7 +2007,7 @@ impl Shipped {
     /// The evaluator's answer, to compare with.
     #[cfg(test)]
     pub fn reference(&self, name: &str, values: Vec<Value>) -> ebo_modules::Result<Value> {
-        super::trusted_call(&self.program, name, values)
+        super::call_within(stack::TRUSTED, &self.program, None, name, values)
     }
 }
 
