@@ -1558,7 +1558,7 @@ impl Run<'_, '_> {
         {
             let declared = body.declared.as_ref().filter(|d| d.numeric)?;
             let id = body.id?;
-            let host = self.host.as_mut()?;
+            let host = self.host.as_mut().filter(|h| h.inputs.is_empty())?;
             let alone = host.vm.is_none();
             let jit = host.jit.as_mut().filter(|jit| !jit.refuses(id))?;
             let places = frame.places.borrow();
@@ -2395,16 +2395,8 @@ impl Engine<'_> {
         !(self.slow
             || self.vm.as_ref().is_some_and(|vm| vm.watched())
             || self.demand != Demand::Value
-            || self.differentiating
             || self.symbolic
-            || self.tape.is_some()
-            || self.suspended != 0
-            || self.in_batch
-            || !self.inputs.is_empty()
-            || !self.feature_reads.is_empty()
-            || self.observations.is_some()
-            || self.fold_trace.is_some()
-            || self.kv.is_some())
+            || self.fold_trace.is_some())
     }
 
     /// The value of a module definition that loops. Others gain nothing.
