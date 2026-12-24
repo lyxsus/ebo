@@ -797,6 +797,24 @@ fn kill_during_commits(reasoning: bool) {
     assert!(confirmed > 20, "only {confirmed} commits were made");
 }
 
+/// The database's Ebo files in `dir`, with some constants of reason.ebo
+/// changed.
+fn copy_program(dir: &std::path::Path, changes: &[(&str, &str)]) {
+    let database = concat!(env!("CARGO_MANIFEST_DIR"), "/../../integration/database");
+    std::fs::create_dir(dir).unwrap();
+    for file in std::fs::read_dir(database).unwrap() {
+        let file = file.unwrap();
+        let mut text = std::fs::read_to_string(file.path()).unwrap();
+        if file.file_name() == "reason.ebo" {
+            for (from, to) in changes {
+                assert!(text.contains(from), "reason.ebo lacks {from}");
+                text = text.replace(from, to);
+            }
+        }
+        std::fs::write(dir.join(file.file_name()), text).unwrap();
+    }
+}
+
 type Quad4 = [String; 4];
 
 /// The quads that a query over both kinds of graph returns, with blank node
@@ -948,10 +966,24 @@ fn derived_quads_follow_every_edit() {
         assert!(done.status.success(), "{done:?}");
     };
     let mut fired = [0; 6];
-    for (limit, seed, default_shared) in [
-        ("1500", 21, false),
-        ("1000000000", 22, false),
-        ("1500", 23, true),
+    // Constants of reason.ebo set so that small data takes every path: many
+    // batches and merged layers, one way of joining or the other, and deriving
+    // all again where deleting would mark too much.
+    let small: &[(&str, &str)] = &[
+        ("BATCH = 1000000.", "BATCH = 20."),
+        ("ROUNDS = 8.", "ROUNDS = 2."),
+        ("WHOLE = 8.", "WHOLE = 0."),
+    ];
+    let eager: &[(&str, &str)] = &[
+        ("FEW_MARKS = 10000.", "FEW_MARKS = 0."),
+        ("WHOLE = 8.", "WHOLE = 1000000."),
+    ];
+    for (limit, seed, default_shared, changes) in [
+        ("1500", 21, false, &[][..]),
+        ("1000000000", 22, false, &[][..]),
+        ("1500", 23, true, &[][..]),
+        ("1500", 24, false, small),
+        ("1500", 25, true, eager),
     ] {
         let mut next = dice(seed);
         let temp = tempfile::tempdir().unwrap();
@@ -959,6 +991,9 @@ fn derived_quads_follow_every_edit() {
         let empty = temp.path().join("empty.nq");
         std::fs::write(&empty, "").unwrap();
         done(&["import".as_ref(), dir.as_ref(), empty.as_ref()]);
+        let program = temp.path().join("program");
+        copy_program(&program, changes);
+        let program = program.to_str().unwrap();
         let mut shared_names = vec!["<http://ex/g2>", "<http://ex/g3>"];
         let mut shared = vec!["http://ex/g2", "http://ex/g3"];
         if default_shared {
@@ -971,6 +1006,8 @@ fn derived_quads_follow_every_edit() {
                 dir.as_ref(),
                 "--profile".as_ref(),
                 profile.as_ref(),
+                "--program".as_ref(),
+                program.as_ref(),
             ];
             for g in &shared {
                 args.extend([std::ffi::OsStr::new("--shared"), g.as_ref()]);
@@ -978,7 +1015,7 @@ fn derived_quads_follow_every_edit() {
             done(&args);
         };
         reason("rdfs");
-        let options = ["--log-limit", limit];
+        let options = ["--log-limit", limit, "--program", program];
         let mut server = Server::start_with(&dir, &options);
         for round in 0..90 {
             let mut edits = vec![];

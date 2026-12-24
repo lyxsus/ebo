@@ -57,9 +57,10 @@ ranges), stores it, and from then on keeps it right in every import and update.
 - No literal or triple term becomes a subject, and nothing inside a quoted triple
   is used.
 
-An insert derives from the new facts only. A delete derives the graphs it touched
-again from their stated facts, and all graphs when it touched a shared one, so
-deletes from a large graph are slow.
+An insert derives from the new facts only. A delete takes away what had a
+derivation through a deleted fact, then brings back what still follows (delete and
+rederive). When that would take away more than half of all derived facts, it
+derives everything again instead.
 
 ## What is Ebo and what is not
 
@@ -159,9 +160,10 @@ pattern of three bytes or more. It does not serve `REGEX`, case folding such as
 
 The store keeps each shared IRI prefix once.
 
-With RDFS over 1.8 million generated facts, deriving 4.1 million more takes 9 s
-and 1.5 GB. A two-fact insert into that database takes about 40 ms, and a delete
-about 12 s.
+With RDFS over 1.8 million generated facts, deriving 4.1 million more takes about
+10 s and 1.5 GB. A two-fact insert into that database takes about 40 ms and
+deleting one data fact about 70 ms. Deleting a `rdfs:domain` that a large part of
+the facts depends on takes about 5 s.
 
 Measured on 2 million generated quads, on a few cloud CPU cores: the index takes
 20.3 bytes a quad and all files 106 MB. Opening takes 0.1 s, inserting one quad
