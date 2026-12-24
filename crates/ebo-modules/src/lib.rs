@@ -11,12 +11,15 @@ mod resolve;
 mod resources;
 mod scope;
 pub mod standard;
+// The tests need the parser that this crate declares.
+#[cfg(test)]
+use ebo_runtime as _;
 pub use resolve::Target;
 pub use resources::{Request, is_structural, requests};
 pub use scope::{Site, Usage};
 
 use ebo_core::{Iri, Vocabularies};
-use ebo_syntax::{Diagnostic, Kind, Node, Parse, TextRange, Token, WalkEvent};
+use ebo_syntax::{Diagnostic, Kind, Node, Parse, TextRange, Token, WalkEvent, find::find};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -303,6 +306,13 @@ impl Module {
     pub fn explicit(&self) -> bool {
         self.profile == Profile::Explicit
     }
+    fn inner_blocks(&self) -> Vec<Node> {
+        if self.facet_only {
+            return vec![];
+        }
+        let inside = |kind| !matches!(kind, Kind::Root | Kind::Block);
+        find(&self.root, |n| n.kind() == Kind::Block, inside)
+    }
     pub fn nodes(&self) -> impl Iterator<Item = Node> + '_ {
         let mut walk = self.root.preorder();
         let done = self.facet_only;
@@ -353,6 +363,8 @@ pub struct Program {
     bindings: Vec<Binding>,
     aliases: BTreeMap<BindingId, Vec<BindingId>>,
     terms: BTreeMap<Iri, BindingId>,
+    /// Nothing until the program is linked, because names can change until then.
+    known: Option<resolve::Known>,
 }
 
 impl Program {

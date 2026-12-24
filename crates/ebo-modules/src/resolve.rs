@@ -7,7 +7,10 @@ use crate::{
     standard::{self, Native},
 };
 use ebo_syntax::{Kind, Node, is_public, labels};
-use std::collections::{BTreeSet, HashSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeSet, HashMap, HashSet},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -21,6 +24,36 @@ pub enum Target {
     Vocabulary(BindingId),
     Term(BindingId, String),
     Dynamic,
+}
+
+/// What names of modules stand for in a linked program. Lowering and checking
+/// ask for the same few names thousands of times.
+#[derive(Default)]
+pub(crate) struct Known {
+    paths: RefCell<HashMap<String, Vec<(ModuleId, Target)>>>,
+    /// The choice among several declarations that are the same.
+    unique: RefCell<HashMap<String, Vec<(ModuleId, BindingId)>>>,
+}
+
+fn known<T: Clone>(
+    answers: &RefCell<HashMap<String, Vec<(ModuleId, T)>>>,
+    module: ModuleId,
+    name: &str,
+) -> Option<T> {
+    let answers = answers.borrow();
+    let (_, answer) = answers.get(name)?.iter().find(|(m, _)| *m == module)?;
+    Some(answer.clone())
+}
+
+fn learn<T>(
+    answers: &RefCell<HashMap<String, Vec<(ModuleId, T)>>>,
+    module: ModuleId,
+    name: &str,
+    answer: T,
+) {
+    let mut answers = answers.borrow_mut();
+    let answers = answers.entry(name.to_owned()).or_default();
+    answers.push((module, answer));
 }
 
 impl Program {
@@ -53,7 +86,15 @@ impl Program {
                 return Ok(Some(id));
             }
             if let Some(ids) = m.opens.get(name) {
-                return self.unique_id(owner, site, name, ids, depth + 1).map(Some);
+                let cache = self.known.as_ref().filter(|_| ids.len() > 1);
+                if let Some(id) = cache.and_then(|c| known(&c.unique, id, name)) {
+                    return Ok(Some(id));
+                }
+                let found = self.unique_id(owner, site, name, ids, depth + 1)?;
+                if let Some(cache) = cache {
+                    learn(&cache.unique, id, name, found);
+                }
+                return Ok(Some(found));
             }
             at = m.parent;
         }
@@ -167,12 +208,33 @@ impl Program {
         site: &Node,
         depth: usize,
     ) -> Result<Target> {
-        let m = self.module(owner);
-        let mut parts = path.split("::");
-        let name = parts.next().unwrap();
+        let name = path.split("::").next().unwrap();
         if name.is_empty() || shadowed(site, name) {
             return Ok(Target::Dynamic);
         }
+        // What `project` stands for depends on where it is.
+        let cache = self.known.as_ref().filter(|_| name != "project");
+        if let Some(target) = cache.and_then(|c| known(&c.paths, owner, path)) {
+            return Ok(target);
+        }
+        let target = self.module_target(owner, path, site, depth)?;
+        if let Some(cache) = cache {
+            learn(&cache.paths, owner, path, target.clone());
+        }
+        Ok(target)
+    }
+
+    /// The same for a name that no parameter hides.
+    fn module_target(
+        &self,
+        owner: ModuleId,
+        path: &str,
+        site: &Node,
+        depth: usize,
+    ) -> Result<Target> {
+        let m = self.module(owner);
+        let mut parts = path.split("::");
+        let name = parts.next().unwrap();
         let sealed = m.explicit()
             && (matches!(name, "std" | "host" | "self" | "packages" | "src")
                 || (name == "project"

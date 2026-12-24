@@ -61,6 +61,7 @@ impl Program {
             }
             if before == required.len() {
                 resolution?;
+                graph.known = Some(Default::default());
                 return Ok(graph);
             }
         }
@@ -187,11 +188,7 @@ impl Program {
         // Link inline scopes after files, so a block cannot change the file ID of a dependency.
         let mut i = 0;
         while i < program.modules.len() {
-            let blocks: Vec<_> = program
-                .module(i)
-                .nodes()
-                .filter(|n| n.kind() == Kind::Block)
-                .collect();
+            let blocks = program.module(i).inner_blocks();
             for block in blocks {
                 let child = program.modules.len();
                 program.modules[i].blocks.insert(block.text_range(), child);

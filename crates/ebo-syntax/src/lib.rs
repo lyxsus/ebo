@@ -3,6 +3,7 @@
 //! The parser is written in Ebo and supplied by `ebo-runtime`. A program or
 //! test that parses must link that crate, with `use ebo_runtime as _;` if it
 //! uses nothing else from it.
+pub mod find;
 pub mod image;
 pub use rowan::{NodeOrToken, TextRange, TextSize, WalkEvent};
 

@@ -1,7 +1,11 @@
 //! Static dependency discovery. Neither a computed selector nor an RDF name
 //! authorizes an I/O operation. The host resolves one literal request at a time.
 use crate::{import_path, string};
-use ebo_syntax::{Kind, Node, NodeOrToken, TextRange, labels};
+use ebo_syntax::{
+    Kind, Node, NodeOrToken, TextRange,
+    find::{Plain, find},
+    labels,
+};
 
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -92,7 +96,14 @@ fn resource(base: &str, key: &str, literal: bool, range: TextRange) -> Request {
 /// explicitly present in the syntax can become dependency edges.
 pub fn requests(root: &Node) -> std::result::Result<Vec<Request>, TextRange> {
     let mut out = Vec::new();
-    for node in root.descendants() {
+    let wanted = |n: Plain| match n.kind() {
+        Kind::Import => true,
+        Kind::Reference | Kind::Lookup => n
+            .start()
+            .is_some_and(|text| root_name(text.split("::").next().unwrap())),
+        _ => false,
+    };
+    for node in find(root, wanted, |_| true) {
         if node.kind() == Kind::Import {
             let range = node.text_range();
             let path = import_path(&node).ok_or(range)?;
