@@ -67,7 +67,7 @@ target/debug/ebo --memory-limit 512M run examples/queries/shortlist.ebo
 EBO_MEMORY_LIMIT=8G target/debug/ebo run examples/queries/shortlist.ebo
 ```
 
-Matrix products give the same bits on every machine. Put `--fast-math` before the command to hand them to the machine's math library instead, which is several times faster on large matrices and can differ in the last bits. It uses Accelerate on macOS, and oneDNN on Linux (`apt-get install libdnnl3`), where `Float64` products stay on Ebo's own kernels. The flag goes after `--memory-limit`, `--tensor-cells` and `--gradient-cells`. Matrices stored as `BF16` or `Int8`, or at an offset in a file that is not a multiple of four, also stay on Ebo's kernels.
+Matrix products and sums give the same bits on every machine. Put `--fast-math` before the command to let them round and order their terms as is fastest, so they can differ in the last bits. Matrix products go to the machine's math library where one loads: Accelerate on macOS, and oneDNN on Linux (`apt-get install libdnnl3`). All others, such as `BF16` and `Int8` matrices, matrices at an offset in a file that is not a multiple of four, and `Float64` products on Linux, run on Ebo's own kernels with fused multiply-adds. `sum` and `mean` of a tensor add in several running totals. The flag goes after `--memory-limit`, `--tensor-cells` and `--gradient-cells`.
 
 ```sh
 target/release/ebo --fast-math run program.ebo

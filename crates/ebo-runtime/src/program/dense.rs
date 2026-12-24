@@ -2,7 +2,8 @@
 //! side, but every element still adds its terms from left to right, starting
 //! at zero, with a separate rounding after each product and each sum. The
 //! bits therefore match the scalar loop on every machine, vector width and
-//! thread count. No fused multiply-add is ever requested.
+//! thread count. A host that asks for fast math also gets fused
+//! multiply-adds, whose bits differ, where the processor has them.
 use rayon::prelude::*;
 use std::{
     ops::{Add, Mul, Range},
@@ -12,15 +13,25 @@ use std::{
 pub(super) trait Real:
     Copy + Default + Send + Sync + Add<Output = Self> + Mul<Output = Self>
 {
+    /// self * b + c with one rounding.
+    fn fused(self, b: Self, c: Self) -> Self;
     /// The vendor library's product, if the host asked for one.
     fn vendor(x: &[Self], w: &[Self], k: usize, transposed: bool, z: &mut [Self]) -> bool;
 }
 impl Real for f32 {
+    #[inline(always)]
+    fn fused(self, b: Self, c: Self) -> Self {
+        self.mul_add(b, c)
+    }
     fn vendor(x: &[Self], w: &[Self], k: usize, transposed: bool, z: &mut [Self]) -> bool {
         super::vendor::single(x, w, k, transposed, z)
     }
 }
 impl Real for f64 {
+    #[inline(always)]
+    fn fused(self, b: Self, c: Self) -> Self {
+        self.mul_add(b, c)
+    }
     fn vendor(x: &[Self], w: &[Self], k: usize, transposed: bool, z: &mut [Self]) -> bool {
         super::vendor::double(x, w, k, transposed, z)
     }
@@ -234,26 +245,54 @@ pub(super) fn threads() -> usize {
     *COUNT.get_or_init(rayon::current_num_threads)
 }
 
-/// Compile the body once for the baseline and once for AVX2.
+/// Compile the body once for the baseline and once for AVX2, and with fused
+/// multiply-adds for fast math. `F` is true only where those are one
+/// instruction.
 macro_rules! vectorized {
-    (fn $name:ident<$t:ident, $c:ident>($($arg:ident: $ty:ty),* $(,)?) $(-> $out:ty)? $body:block) => {
+    (fn $name:ident<$t:ident, $c:ident, const $f:ident>($($arg:ident: $ty:ty),* $(,)?) $(-> $out:ty)? $body:block) => {
         fn $name<$t: Real, $c: Cell<$t>>($($arg: $ty),*) $(-> $out)? {
             #[inline(always)]
-            fn body<$t: Real, $c: Cell<$t>>($($arg: $ty),*) $(-> $out)? $body
+            fn body<$t: Real, $c: Cell<$t>, const $f: bool>($($arg: $ty),*) $(-> $out)? $body
             #[cfg(target_arch = "x86_64")]
             {
+                #[target_feature(enable = "avx512f,avx2,fma")]
+                fn widest<$t: Real, $c: Cell<$t>>($($arg: $ty),*) $(-> $out)? {
+                    body::<$t, $c, true>($($arg),*)
+                }
+                #[target_feature(enable = "avx2,fma")]
+                fn fused<$t: Real, $c: Cell<$t>>($($arg: $ty),*) $(-> $out)? {
+                    body::<$t, $c, true>($($arg),*)
+                }
                 #[target_feature(enable = "avx2")]
                 fn wide<$t: Real, $c: Cell<$t>>($($arg: $ty),*) $(-> $out)? {
-                    body::<$t, $c>($($arg),*)
+                    body::<$t, $c, false>($($arg),*)
+                }
+                if super::vendor::fast() && std::is_x86_feature_detected!("fma") {
+                    if std::is_x86_feature_detected!("avx512f") {
+                        // SAFETY: The processor supports these features.
+                        return unsafe { widest::<$t, $c>($($arg),*) };
+                    }
+                    if std::is_x86_feature_detected!("avx2") {
+                        // SAFETY: The processor supports these features.
+                        return unsafe { fused::<$t, $c>($($arg),*) };
+                    }
                 }
                 if std::is_x86_feature_detected!("avx2") {
                     // SAFETY: The processor supports AVX2.
                     return unsafe { wide::<$t, $c>($($arg),*) };
                 }
             }
-            body::<$t, $c>($($arg),*)
+            if cfg!(target_arch = "aarch64") && super::vendor::fast() {
+                return body::<$t, $c, true>($($arg),*);
+            }
+            body::<$t, $c, false>($($arg),*)
         }
     };
+}
+
+#[inline(always)]
+fn step<T: Real, const F: bool>(sum: T, a: T, b: T) -> T {
+    if F { a.fused(b, sum) } else { sum + a * b }
 }
 
 /// z = x @ w for row-major x[m, k] and z[m, n].
@@ -312,12 +351,12 @@ pub(super) fn product<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, z: &mut [T
 
 // The selected output columns, written densely to z[m, range].
 vectorized! {
-fn columns<T, C>(x: &[T], w: Matrix<'_, C>, range: Range<usize>, z: &mut [T]) {
+fn columns<T, C, const F>(x: &[T], w: Matrix<'_, C>, range: Range<usize>, z: &mut [T]) {
     let (k, width) = (w.k, range.len());
     z.fill(T::default());
     if !w.transposed && x.len() < ROWS * k {
         for (x, z) in x.chunks_exact(k).zip(z.chunks_exact_mut(width)) {
-            accumulate(x, w, range.clone(), z)
+            accumulate::<T, C, F>(x, w, range.clone(), z)
         }
         return;
     }
@@ -326,13 +365,13 @@ fn columns<T, C>(x: &[T], w: Matrix<'_, C>, range: Range<usize>, z: &mut [T]) {
     if w.transposed {
         for first in (0..width).step_by(LANES) {
             for start in (0..k).step_by(DEPTH) {
-                block(x, w, &range, z, &mut panel, start, first)
+                block::<T, C, F>(x, w, &range, z, &mut panel, start, first)
             }
         }
     } else {
         for start in (0..k).step_by(DEPTH) {
             for first in (0..width).step_by(LANES) {
-                block(x, w, &range, z, &mut panel, start, first)
+                block::<T, C, F>(x, w, &range, z, &mut panel, start, first)
             }
         }
     }
@@ -341,7 +380,7 @@ fn columns<T, C>(x: &[T], w: Matrix<'_, C>, range: Range<usize>, z: &mut [T]) {
 
 /// Pack one block of weights and continue every input row through it.
 #[inline(always)]
-fn block<T: Real, C: Cell<T>>(
+fn block<T: Real, C: Cell<T>, const F: bool>(
     x: &[T],
     w: Matrix<'_, C>,
     range: &Range<usize>,
@@ -366,10 +405,10 @@ fn block<T: Real, C: Cell<T>>(
     }
     for (x, z) in x.chunks(ROWS * k).zip(z.chunks_mut(ROWS * width)) {
         if x.len() == ROWS * k {
-            kernel::<T, ROWS>(x, z, start, first, lanes, panel)
+            kernel::<T, ROWS, F>(x, z, start, first, lanes, panel)
         } else {
             for (x, z) in x.chunks_exact(k).zip(z.chunks_exact_mut(width)) {
-                kernel::<T, 1>(x, z, start, first, lanes, panel)
+                kernel::<T, 1, F>(x, z, start, first, lanes, panel)
             }
         }
     }
@@ -407,7 +446,7 @@ fn gather<T: Real, C: Cell<T>>(
 }
 /// Continue R rows of partial sums through one packed block.
 #[inline(always)]
-fn kernel<T: Real, const R: usize>(
+fn kernel<T: Real, const R: usize, const F: bool>(
     x: &[T],
     z: &mut [T],
     start: usize,
@@ -425,7 +464,7 @@ fn kernel<T: Real, const R: usize>(
         for (acc, row) in acc.iter_mut().zip(&rows) {
             let c = row[h];
             for (slot, &v) in acc.iter_mut().zip(line) {
-                *slot = *slot + c * v
+                *slot = step::<T, F>(*slot, c, v)
             }
         }
     }
@@ -436,7 +475,12 @@ fn kernel<T: Real, const R: usize>(
 
 /// A single row against [k, n] storage reads the weights in file order.
 #[inline(always)]
-fn accumulate<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, range: Range<usize>, z: &mut [T]) {
+fn accumulate<T: Real, C: Cell<T>, const F: bool>(
+    x: &[T],
+    w: Matrix<'_, C>,
+    range: Range<usize>,
+    z: &mut [T],
+) {
     let n = w.cells.len() / w.k;
     let row = |h: usize| &w.cells[h * n..][range.clone()];
     let (fours, rest) = x.as_chunks::<4>();
@@ -445,12 +489,14 @@ fn accumulate<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, range: Range<usize
         let [p, q, r, s] = rows;
         for ((((z, p), q), r), s) in z.iter_mut().zip(p).zip(q).zip(r).zip(s) {
             let v = [p, q, r, s].map(|c| c.get());
-            *z = *z + c[0] * v[0] + c[1] * v[1] + c[2] * v[2] + c[3] * v[3]
+            for (&c, v) in c.iter().zip(v) {
+                *z = step::<T, F>(*z, c, v)
+            }
         }
     }
     for (i, &c) in rest.iter().enumerate() {
         for (z, w) in z.iter_mut().zip(row(4 * fours.len() + i)) {
-            *z = *z + c * w.get()
+            *z = step::<T, F>(*z, c, w.get())
         }
     }
 }

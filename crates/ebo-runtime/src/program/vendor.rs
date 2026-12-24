@@ -2,7 +2,10 @@
 //! and oneDNN on Linux. A host asks for them, because their results can differ
 //! from the kernels in [`super::dense`] in the last bits. The library is
 //! loaded when asked for, so that no build depends on it.
-use std::sync::OnceLock;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 type Gemm<T> = fn(&Library, &[T], &[T], usize, bool, &mut [T]) -> bool;
 
@@ -16,6 +19,21 @@ struct Library {
 }
 
 static LIBRARY: OnceLock<Library> = OnceLock::new();
+static FAST: AtomicBool = AtomicBool::new(false);
+
+/// Whether the host accepts results that differ in the last bits.
+pub(super) fn fast() -> bool {
+    FAST.load(Ordering::Relaxed)
+}
+
+/// From now on in this process, let matrix products and sums round and order
+/// their terms as is fastest: with the vendor library where one loads, and
+/// otherwise with fused multiply-adds in Ebo's kernels.
+pub fn use_fast_math() {
+    FAST.store(true, Ordering::Relaxed);
+    // Without the library, Ebo's own kernels are still faster than exact ones.
+    let _ = use_vendor_math();
+}
 
 /// Use the vendor library for every later FP32 matrix product of this process,
 /// and with Accelerate for FP64 too.

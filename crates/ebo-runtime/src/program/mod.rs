@@ -45,7 +45,7 @@ fn memory_cells() -> usize {
 }
 pub(crate) mod binary;
 mod vendor;
-pub use vendor::use_vendor_math;
+pub use vendor::{use_fast_math, use_vendor_math};
 mod calls;
 mod capabilities;
 mod cards;

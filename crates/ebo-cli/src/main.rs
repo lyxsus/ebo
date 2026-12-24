@@ -90,7 +90,7 @@ fn budgets(args: &mut Vec<String>) -> Result<(), String> {
     }
     if args.first().is_some_and(|a| a == "--fast-math") {
         args.remove(0);
-        ebo_runtime::program::use_vendor_math()?;
+        ebo_runtime::program::use_fast_math();
     }
     Ok(())
 }
