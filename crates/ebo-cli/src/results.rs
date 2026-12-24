@@ -357,7 +357,12 @@ struct Render<'a> {
     /// entry file declares none.
     shared: Option<&'a str>,
     page: Page,
+    /// How many items of a list or map the text shows.
+    shown: usize,
 }
+
+/// Longer lists are cut in the printed text, unless `--full` asks for all.
+const SHOWN: usize = 100;
 
 impl<'a> Render<'a> {
     fn new(program: &'a Program) -> Self {
@@ -372,6 +377,7 @@ impl<'a> Render<'a> {
             program,
             shared,
             page: Page::default(),
+            shown: SHOWN,
         }
     }
 }
@@ -921,6 +927,7 @@ pub fn emit(
     report: &Report,
     json: bool,
     receipts: Option<&[Json]>,
+    full: bool,
 ) -> Result<bool, String> {
     let text = if json {
         let values: BTreeMap<_, _> = report
@@ -946,7 +953,10 @@ pub fn emit(
         format!("{doc}\n")
     } else {
         let mut text = String::new();
-        let render = Render::new(program);
+        let mut render = Render::new(program);
+        if full {
+            render.shown = usize::MAX;
+        }
         for (name, v) in &report.values {
             render.describe(&mut text, name, v);
         }

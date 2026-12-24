@@ -106,3 +106,19 @@ fn a_mistake_gets_a_short_answer() {
     let help = success(ebo(dir.path(), &["run", "--help"]));
     assert!(help.contains("Usage: ebo run"), "{help}");
 }
+
+#[test]
+fn long_lists_are_cut_unless_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let list = |n: u32| (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
+    let source = format!("long = [{}].\nnest = [[{}]].\n", list(250), list(101));
+    let file = put(d, "long.ebo", &source);
+    let text = success(invoke(d, &file, &["run"]));
+    assert!(text.contains("… 150 more") && text.contains("… 1 more"), "{text}");
+    assert!(!text.contains("249"), "{text}");
+    let full = success(invoke(d, &file, &["run", "--full"]));
+    assert!(full.contains("249") && !full.contains("more"), "{full}");
+    let json: Value = serde_json::from_str(&success(invoke(d, &file, &["run", "--json"]))).unwrap();
+    assert_eq!(json["values"]["long"].as_array().unwrap().len(), 250);
+}

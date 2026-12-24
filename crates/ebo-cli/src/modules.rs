@@ -47,6 +47,8 @@ pub struct Execution {
     pub model: Option<String>,
     pub live: bool,
     pub backward: Option<String>,
+    /// Print every item of long lists.
+    pub full: bool,
 }
 fn open(
     path: &str,
@@ -219,7 +221,7 @@ pub fn execute(
             if let Some(runner) = &device {
                 runner.check().map_err(|e| e.to_string())?;
             }
-            results::emit(&program, &report, json, receipts.as_deref())
+            results::emit(&program, &report, json, receipts.as_deref(), execution.full)
         }
         Err(e) => {
             eprintln!("{e}");

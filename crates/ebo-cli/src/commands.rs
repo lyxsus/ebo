@@ -60,6 +60,7 @@ const COMMANDS: &[Command] = &[
             JSON,
             ("--select NAME", "Evaluate one name and what it needs"),
             ("--checked", "Stop at an unmet promise"),
+            ("--full", "Print every item of long lists"),
             LOCKED,
             OFFLINE,
             ("--allow-network", "Allow supported network dependencies"),

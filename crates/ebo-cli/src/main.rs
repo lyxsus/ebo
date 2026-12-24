@@ -31,8 +31,8 @@ mod results;
 mod run;
 mod save;
 mod skill;
-mod system;
 mod synthesize;
+mod system;
 mod tools;
 mod ui;
 use commands::Request;
@@ -243,6 +243,7 @@ fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool,
             }
             "--reference" if command == "run" && !execution.reference => execution.reference = true,
             "--checked" if command == "run" && !execution.strict => execution.strict = true,
+            "--full" if command == "run" && !execution.full => execution.full = true,
             "--model" | "--live-ranker" if command == "run" && execution.model.is_none() => {
                 execution.live = arg == "--live-ranker";
                 execution.model = Some(args.next().filter(|v| !v.starts_with("--")).ok_or(USAGE)?)
@@ -399,7 +400,14 @@ fn source(command: &str, mut args: impl Iterator<Item = String>) -> Result<bool,
             return run::execute(&path, analysis, json, execution.strict);
         }
         "check" if ok && !syntax => {
-            return modules::check(&path, analysis, json, types, (warnings.len(), said), execution);
+            return modules::check(
+                &path,
+                analysis,
+                json,
+                types,
+                (warnings.len(), said),
+                execution,
+            );
         }
         "run" | "link" | "doc" if ok => {
             return modules::execute(

@@ -262,7 +262,7 @@ fn program(args: &Value, source: &str) -> Result<Value, String> {
         engine.finish_decode()?;
     }
     let render = |structured| -> Result<String, String> {
-        results::emit(&program, &report, structured, None)?;
+        results::emit(&program, &report, structured, None, false)?;
         Ok(BUFFER.with(|b| b.take()))
     };
     let text = render(false)?;

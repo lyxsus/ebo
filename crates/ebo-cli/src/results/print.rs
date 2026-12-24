@@ -146,6 +146,14 @@ impl Render<'_> {
             [list(c.body().iter().map(triple)), triple(c.head())],
         )
     }
+    /// The first items of a long collection, then how many are left out.
+    fn first(&self, len: usize, items: impl Iterator<Item = Doc>) -> Vec<Doc> {
+        let mut first: Vec<_> = items.take(self.shown).collect();
+        if len > first.len() {
+            first.push(Text(format!("… {} more", len - first.len())));
+        }
+        first
+    }
     fn axis(&self, a: &Axis) -> Doc {
         list(a.keys().iter().map(|k| Text(self.value_term(k))))
     }
@@ -190,7 +198,9 @@ impl Render<'_> {
                 }
             }
             Value::Tracked(x) => self.value(&x.primal().expect("validated array")),
-            Value::List(items) => list(items.iter().map(|v| self.value(v))),
+            Value::List(items) => {
+                list(self.first(items.len(), items.iter().map(|v| self.value(v))))
+            }
             Value::Tuple(items) => {
                 let mut items: Vec<_> = items.iter().map(|v| self.value(v)).collect();
                 // One item keeps its comma, as in source.
@@ -209,8 +219,11 @@ impl Render<'_> {
             Value::Map(m) => call(
                 "map",
                 [list(
-                    m.values()
-                        .map(|(k, v)| list([self.value(k), self.value(v)])),
+                    self.first(
+                        m.values().count(),
+                        m.values()
+                            .map(|(k, v)| list([self.value(k), self.value(v)])),
+                    ),
                 )],
             ),
             Value::Exact(a) => self.atom(a),
@@ -397,8 +410,12 @@ impl Render<'_> {
     pub(super) fn block(&self, text: &mut String, name: &str, value: &Value) {
         match value {
             Value::List(items) | Value::Tuple(items) if items.iter().any(block) => {
-                for (i, v) in items.iter().enumerate() {
+                for (i, v) in items.iter().take(self.shown).enumerate() {
                     self.describe(text, &format!("{name}[{i}]"), v);
+                }
+                if items.len() > self.shown {
+                    let more = items.len() - self.shown;
+                    writeln!(text, "{name} · … {more} more").unwrap();
                 }
             }
             Value::Record(fields) if fields.values().any(block) => {
