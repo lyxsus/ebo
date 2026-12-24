@@ -4,8 +4,12 @@
 //! A run hands the engine any expression, value or call that needs the source,
 //! such as a query, and stops at the first problem.
 use super::{
-    Demand, Engine, Env, Instance, Value, calls::Args, names::same, stack, text::Text,
-    values::Fields,
+    Demand, Engine, Env, Instance, Value,
+    calls::Args,
+    names::same,
+    stack,
+    text::Text,
+    values::{Fields, Near},
 };
 use crate::{exact::Op, types::Type};
 use ebo_modules::{
@@ -37,6 +41,8 @@ enum Code {
     Inline(Box<Inline>),
     Iterate(Callee, Box<[Code; 2]>, At),
     Native(Native, Vec<Code>, At),
+    /// A list with these items at its end.
+    Append(Box<Code>, Vec<Code>, At),
     /// A value with a declared type.
     Typed(Box<Code>, Box<Check>, ModuleId),
     /// A function called for each item of a list.
@@ -54,7 +60,7 @@ enum Code {
     List(Vec<Code>),
     Tuple(Vec<Code>),
     Record(Rc<Vec<String>>, Vec<Code>),
-    Member(Box<Code>, String, Cell<usize>, At),
+    Member(Box<Code>, String, Near, At),
     /// A value and a key, with the place of the key.
     Index(Box<[Code; 2]>, At),
     /// A value with several keys, which feature cells need all at once.
@@ -94,6 +100,8 @@ struct Inline {
 
 struct Definition {
     id: BindingId,
+    /// How many definitions can wait for one another below it.
+    height: usize,
     code: Code,
     at: At,
 }
@@ -358,6 +366,8 @@ struct Lowering<'p> {
     growth: usize,
     /// Whether the code works on more than numbers.
     shaped: bool,
+    /// The largest height of the definitions that were read.
+    height: usize,
 }
 
 /// The names of the parameters of a function that takes one group of them.
@@ -497,6 +507,7 @@ impl<'p> Lowering<'p> {
             inlined: vec![],
             growth: 0,
             shaped: false,
+            height: 0,
         }
     }
 
@@ -656,7 +667,8 @@ impl<'p> Lowering<'p> {
                 }
                 let mut code = self.code(&node.first_child()?)?;
                 for part in node.last_token()?.text().split("::").skip(1) {
-                    code = Code::Member(Box::new(code), part.into(), Cell::new(0), self.at(node));
+                    code =
+                        Code::Member(Box::new(code), part.into(), Near::default(), self.at(node));
                 }
                 code
             }
@@ -682,7 +694,14 @@ impl<'p> Lowering<'p> {
             Kind::List if node.children().any(|n| n.kind() == Kind::Generator) => {
                 self.collect(node)?
             }
-            Kind::List => Code::List(self.all(node.children())?),
+            Kind::List => {
+                let items = self.all(node.children())?;
+                if items.is_empty() && !self.pool.hosted {
+                    Code::Constant(Value::List(vec![].into()))
+                } else {
+                    Code::List(items)
+                }
+            }
             Kind::Tuple if node.children().all(|n| n.kind() != Kind::Spread) => {
                 Code::Tuple(self.all(node.children())?)
             }
@@ -1000,7 +1019,7 @@ impl<'p> Lowering<'p> {
         if members {
             self.shaped |= path.contains("::");
             for part in path.split("::").skip(1) {
-                code = Code::Member(Box::new(code), part.into(), Cell::new(0), self.at(node));
+                code = Code::Member(Box::new(code), part.into(), Near::default(), self.at(node));
             }
         }
         Some(code)
@@ -1036,6 +1055,7 @@ impl<'p> Lowering<'p> {
         let scope = self.scopes.iter().find(|s| s.module == Some(owner))?;
         let at = *scope.definitions.get(&id)?;
         if let Some(code) = self.values.get(&id) {
+            self.height = self.height.max(code.height);
             return Some(Code::Demand(up, at, code.clone()));
         }
         if self.open.contains(&id) {
@@ -1043,7 +1063,10 @@ impl<'p> Lowering<'p> {
         }
         self.open.push(id);
         let source = self.program.binding(id).body()?;
+        let others = std::mem::take(&mut self.height);
         let mut code = self.inside(id, |l| l.code(&source))?;
+        let height = self.height + 1;
+        self.height = height.max(others);
         self.open.pop();
         if let Some(annotation) = self.program.binding(id).annotation() {
             let name = self.program.binding(id).name.text();
@@ -1058,6 +1081,7 @@ impl<'p> Lowering<'p> {
         let at_source = self.at(&source);
         let code = Rc::new(Definition {
             id,
+            height,
             code,
             at: at_source,
         });
@@ -1327,7 +1351,12 @@ impl<'p> Lowering<'p> {
                 }
             }
         };
-        let args = self.all(args.into_iter())?;
+        let mut args = self.all(args.into_iter())?;
+        if let (Native::Concat, [_, Code::List(_)]) = (&native, &args[..])
+            && let (Some(Code::List(items)), Some(list)) = (args.pop(), args.pop())
+        {
+            return Some(Code::Append(Box::new(list), items, self.at(node)));
+        }
         Some(Code::Native(native, args, self.at(node)))
     }
 }
@@ -1774,15 +1803,10 @@ impl Run<'_, '_> {
     fn step(&mut self, mut code: &Code, frame: &Rc<Frame>) -> Option<Step> {
         loop {
             match code {
-                Code::If(parts, at) => {
-                    let yes = match self.value(&parts[0], frame)? {
-                        guard @ Value::Residual(_) if at.1.kind() != Kind::Guard => {
-                            return self.either(guard, parts, frame, at).map(Step::Done);
-                        }
-                        v => self.decided(v, at)?,
-                    };
-                    code = &parts[if yes { 1 } else { 2 }];
-                }
+                Code::If(parts, at) => match self.truth(&parts[0], frame)? {
+                    Ok(yes) => code = &parts[if yes { 1 } else { 2 }],
+                    Err(guard) => return self.open(guard, parts, frame, at).map(Step::Done),
+                },
                 Code::Fresh(places, inner) => {
                     clear(frame, places);
                     code = inner;
@@ -1957,6 +1981,7 @@ impl Run<'_, '_> {
     fn machine(&mut self, body: &Body, frame: &Frame) -> Option<Value> {
         #[cfg(not(target_family = "wasm"))]
         {
+            self.host.as_ref()?;
             let declared = body.declared.as_ref().filter(|d| d.numeric)?;
             let id = body.id?;
             let traced = self.traced;
@@ -2162,12 +2187,251 @@ impl Run<'_, '_> {
         self.kept.push(Rc::downgrade(frame));
     }
 
+    /// The value of code. Most code only reads a place.
+    #[inline(always)]
     fn value(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
+        match code {
+            Code::Constant(v) => Some(v.clone()),
+            Code::Read(0, at) => match &frame.places.borrow()[*at] {
+                Place::Full(v) => Some(v.clone()),
+                _ => None,
+            },
+            _ => self.common(code, frame),
+        }
+    }
+
+    /// The common steps stand here, away from the others, which need more room
+    /// on the stack.
+    fn common(&mut self, mut code: &Code, frame: &Rc<Frame>) -> Option<Value> {
+        loop {
+            return match code {
+                Code::Constant(v) => Some(v.clone()),
+                Code::Read(up, at) => match &outward(frame, *up)?.places.borrow()[*at] {
+                    Place::Full(v) => Some(v.clone()),
+                    _ => None,
+                },
+                Code::If(parts, at) => {
+                    match self.truth(&parts[0], frame)? {
+                        Ok(yes) => code = &parts[if yes { 1 } else { 2 }],
+                        Err(guard) => return self.open(guard, parts, frame, at),
+                    }
+                    continue;
+                }
+                Code::Fresh(places, inner) => {
+                    clear(frame, places);
+                    code = inner;
+                    continue;
+                }
+                Code::Equal(..) | Code::Gate(..) | Code::Not(..) | Code::Within(..) => {
+                    match self.truth(code, frame)? {
+                        Ok(yes) => Some(Value::Bool(yes)),
+                        Err(v) => Some(v),
+                    }
+                }
+                Code::Call(callee, args, at) => {
+                    let step = self.enter(callee, frame, args, at)?;
+                    self.finish(step)
+                }
+                Code::Inline(call) => self.inline(call, frame),
+                Code::Record(names, codes) => {
+                    let values = self.values(codes, frame)?;
+                    Some(Value::Record(Fields::shaped(names.clone(), values)))
+                }
+                Code::List(items) => Some(Value::List(self.values(items, frame)?.into())),
+                Code::Append(list, items, at) => self.append(list, items, at, frame),
+                Code::Member(base, name, hint, at) => self.member(base, name, hint, at, frame),
+                Code::Index(parts, at) => self.index(parts, at, frame),
+                Code::Arithmetic(op, parts, at) => {
+                    let (a, b) = (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?);
+                    if let (Value::Integer(a), Value::Integer(b)) = (&a, &b)
+                        && !self.traced
+                        && let Some(n) = op(*a, *b)
+                    {
+                        return Some(Value::Integer(n));
+                    }
+                    self.combine(a, b, at)
+                }
+                _ => self.other(code, frame),
+            };
+        }
+    }
+
+    /// Whether a condition holds, or else its value, which is not a Boolean.
+    fn truth(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Result<bool, Value>> {
+        let v = match code {
+            Code::Equal(expected, parts, at) => {
+                let test = |a: &Value, b: &Value| {
+                    let equal = match (a, b) {
+                        (Value::String(a), Value::String(b)) => a == b,
+                        (Value::Integer(a), Value::Integer(b)) => a == b,
+                        _ if data(a) && data(b) => same(a, b),
+                        _ => return None,
+                    };
+                    Some(equal == *expected)
+                };
+                let a = if let Code::Constant(b) = &parts[1] {
+                    match self.find(&parts[0], frame, |a| test(a, b))? {
+                        Ok(yes) => return Some(Ok(yes)),
+                        Err(a) => a,
+                    }
+                } else {
+                    self.value(&parts[0], frame)?
+                };
+                match self.find(&parts[1], frame, |b| test(&a, b))? {
+                    Ok(yes) => return Some(Ok(yes)),
+                    Err(b) => self.combine(a, b, at)?,
+                }
+            }
+            Code::Not(code, at) => match self.truth(code, frame)? {
+                Ok(yes) => return Some(Ok(!yes)),
+                Err(v) => self.unary(Op::Not, v, at)?,
+            },
+            Code::Gate(decided, parts, at) => match self.truth(&parts[0], frame)? {
+                Ok(yes) if yes == *decided => return Some(Ok(yes)),
+                Ok(yes) => match self.truth(&parts[1], frame)? {
+                    Ok(yes) => return Some(Ok(yes)),
+                    Err(b) => self.combine(Value::Bool(yes), b, at)?,
+                },
+                Err(a) => {
+                    let b = match a {
+                        Value::Residual(_) => {
+                            self.branch(&parts[1], frame, at.0, &at.1.last_child()?)?
+                        }
+                        _ => self.value(&parts[1], frame)?,
+                    };
+                    self.combine(a, b, at)?
+                }
+            },
+            Code::Within(parts, at) => {
+                let test = |item: &Value, list: &Value| {
+                    let Value::List(xs) = list else {
+                        return None;
+                    };
+                    let mut found = false;
+                    for x in xs {
+                        found |= match (x, item) {
+                            (Value::String(a), Value::String(b)) => a == b,
+                            (Value::Integer(a), Value::Integer(b)) => a == b,
+                            (Value::Bool(a), Value::Bool(b)) => a == b,
+                            _ => return None,
+                        }
+                    }
+                    Some(found)
+                };
+                let item = self.value(&parts[0], frame)?;
+                match self.find(&parts[1], frame, |list| test(&item, list))? {
+                    Ok(yes) => return Some(Ok(yes)),
+                    Err(list) => self.combine(item, list, at)?,
+                }
+            }
+            Code::Order(test, parts, at) => {
+                match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
+                    (Value::Integer(a), Value::Integer(b)) => return Some(Ok(test(a.cmp(&b)))),
+                    (a, b) => self.combine(a, b, at)?,
+                }
+            }
+            _ => self.value(code, frame)?,
+        };
+        Some(match v {
+            Value::Bool(yes) => Ok(yes),
+            v => Err(v),
+        })
+    }
+
+    /// A condition that is not a Boolean.
+    #[inline(never)]
+    fn open(
+        &mut self,
+        guard: Value,
+        parts: &[Code; 3],
+        frame: &Rc<Frame>,
+        at: &At,
+    ) -> Option<Value> {
+        if matches!(guard, Value::Residual(_)) && at.1.kind() != Kind::Guard {
+            return self.either(guard, parts, frame, at);
+        }
+        self.decided(guard, at)?;
+        None
+    }
+
+    fn append(&mut self, list: &Code, items: &[Code], at: &At, frame: &Rc<Frame>) -> Option<Value> {
+        match self.value(list, frame)? {
+            Value::List(mut all)
+                if !self.traced && all.len() + items.len() <= super::LIST_LIMIT =>
+            {
+                for item in items {
+                    let v = self.value(item, frame)?;
+                    all.push(v);
+                }
+                Some(Value::List(all))
+            }
+            list => {
+                let items = Value::List(self.values(items, frame)?.into());
+                let run = |run: &mut Self| run.standard(vec![list, items], at);
+                if self.traced {
+                    self.quietly(run)
+                } else {
+                    run(self)
+                }
+            }
+        }
+    }
+
+    fn member(
+        &mut self,
+        base: &Code,
+        name: &str,
+        hint: &Near,
+        at: &At,
+        frame: &Rc<Frame>,
+    ) -> Option<Value> {
+        let base = match self.find(base, frame, |v| match v {
+            Value::Record(fields) => fields.near(name, hint).cloned(),
+            _ => None,
+        })? {
+            Ok(v) => return Some(v),
+            Err(base) => base,
+        };
+        self.ask(at.0, |host, env| host.member(env, &at.1, base, name))
+    }
+
+    fn index(&mut self, parts: &[Code; 2], at: &At, frame: &Rc<Frame>) -> Option<Value> {
+        let key = self.value(&parts[1], frame)?;
+        let i = match key {
+            Value::Integer(i) => usize::try_from(i).ok(),
+            _ => None,
+        };
+        match self.find(&parts[0], frame, |base| match (base, i) {
+            (Value::List(xs) | Value::Tuple(xs), Some(i)) => xs.get(i).cloned(),
+            _ => None,
+        })? {
+            Ok(v) => Some(v),
+            Err(base) => self.indexed(base, key, at),
+        }
+    }
+
+    #[inline(never)]
+    fn other(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
         Some(match code {
-            Code::Constant(v) => v.clone(),
-            Code::Read(up, at) => match &outward(frame, *up)?.places.borrow()[*at] {
-                Place::Full(v) => v.clone(),
-                _ => return None,
+            Code::Constant(_)
+            | Code::Read(..)
+            | Code::If(..)
+            | Code::Fresh(..)
+            | Code::Equal(..)
+            | Code::Gate(..)
+            | Code::Not(..)
+            | Code::Within(..)
+            | Code::Call(..)
+            | Code::Inline(_)
+            | Code::Record(..)
+            | Code::List(_)
+            | Code::Append(..)
+            | Code::Member(..)
+            | Code::Index(..)
+            | Code::Arithmetic(..) => unreachable!("a common step"),
+            Code::Order(..) => match self.truth(code, frame)? {
+                Ok(yes) => Value::Bool(yes),
+                Err(v) => v,
             },
             Code::Demand(up, at, code) => {
                 let home = outward(frame, *up)?;
@@ -2184,7 +2448,13 @@ impl Run<'_, '_> {
                 }
                 // `why` does not look into definitions.
                 self.defining.push(code.id);
-                let v = self.quietly(|run| run.nested(&code.code, home, &code.at))?;
+                let v = if self.traced {
+                    self.quietly(|run| run.nested(&code.code, home, &code.at))?
+                } else if code.height.is_multiple_of(64) {
+                    self.nested(&code.code, home, &code.at)?
+                } else {
+                    self.value(&code.code, home)?
+                };
                 self.defining.pop();
                 let v = self.named(v, code.id);
                 home.places.borrow_mut()[*at] = Place::Full(v.clone());
@@ -2231,11 +2501,6 @@ impl Run<'_, '_> {
                     frame: Some(home.clone()),
                 }))
             }
-            Code::Call(callee, args, at) => {
-                let step = self.enter(callee, frame, args, at)?;
-                self.finish(step)?
-            }
-            Code::Inline(call) => self.inline(call, frame)?,
             Code::Name(known, at) => {
                 if let Some(v) = known.get() {
                     return Some(v.clone());
@@ -2396,48 +2661,7 @@ impl Run<'_, '_> {
                     None => self.standard(args, at)?,
                 }
             }
-            Code::If(parts, at) => {
-                let yes = match self.value(&parts[0], frame)? {
-                    guard @ Value::Residual(_) if at.1.kind() != Kind::Guard => {
-                        return self.either(guard, parts, frame, at);
-                    }
-                    v => self.decided(v, at)?,
-                };
-                self.value(&parts[if yes { 1 } else { 2 }], frame)?
-            }
-            Code::Fresh(places, inner) => {
-                clear(frame, places);
-                self.value(inner, frame)?
-            }
-            Code::List(items) => Value::List(self.values(items, frame)?.into()),
             Code::Tuple(items) => Value::Tuple(self.values(items, frame)?.into()),
-            Code::Record(names, codes) => {
-                Value::Record(Fields::shaped(names.clone(), self.values(codes, frame)?))
-            }
-            Code::Member(base, name, hint, at) => {
-                let base = match self.find(base, frame, |v| match v {
-                    Value::Record(fields) => fields.near(name, hint).cloned(),
-                    _ => None,
-                })? {
-                    Ok(v) => return Some(v),
-                    Err(base) => base,
-                };
-                self.ask(at.0, |host, env| host.member(env, &at.1, base, name))?
-            }
-            Code::Index(parts, at) => {
-                let key = self.value(&parts[1], frame)?;
-                let i = match key {
-                    Value::Integer(i) => usize::try_from(i).ok(),
-                    _ => None,
-                };
-                match self.find(&parts[0], frame, |base| match (base, i) {
-                    (Value::List(xs) | Value::Tuple(xs), Some(i)) => xs.get(i).cloned(),
-                    _ => None,
-                })? {
-                    Ok(v) => v,
-                    Err(base) => self.indexed(base, key, at)?,
-                }
-            }
             Code::Keys(base, keys, at) => {
                 let mut value = self.value(base, frame)?;
                 if let Value::Cells(cells) = &value {
@@ -2456,10 +2680,6 @@ impl Run<'_, '_> {
                 }
                 value
             }
-            Code::Not(code, at) => match self.value(code, frame)? {
-                Value::Bool(b) => Value::Bool(!b),
-                v => self.unary(Op::Not, v, at)?,
-            },
             Code::Negative(code, at) => match self.value(code, frame)? {
                 Value::Integer(n) if n != i64::MIN && !self.traced => Value::Integer(-n),
                 v => self.unary(Op::Neg, v, at)?,
@@ -2467,55 +2687,6 @@ impl Run<'_, '_> {
             Code::Positive(code, at) => {
                 let v = self.value(code, frame)?;
                 self.unary(Op::Pos, v, at)?
-            }
-            Code::Gate(decided, parts, at) => match self.value(&parts[0], frame)? {
-                Value::Bool(b) if b == *decided => Value::Bool(b),
-                a @ Value::Residual(_) => {
-                    let b = self.branch(&parts[1], frame, at.0, &at.1.last_child()?)?;
-                    self.combine(a, b, at)?
-                }
-                a => match (a, self.value(&parts[1], frame)?) {
-                    (Value::Bool(_), Value::Bool(b)) => Value::Bool(b),
-                    (a, b) => self.combine(a, b, at)?,
-                },
-            },
-            Code::Equal(expected, parts, at) => {
-                let test = |a: &Value, b: &Value| {
-                    let equal = match (a, b) {
-                        (Value::String(a), Value::String(b)) => a == b,
-                        (Value::Integer(a), Value::Integer(b)) => a == b,
-                        _ if data(a) && data(b) => same(a, b),
-                        _ => return None,
-                    };
-                    Some(Value::Bool(equal == *expected))
-                };
-                let a = if let Code::Constant(b) = &parts[1] {
-                    match self.find(&parts[0], frame, |a| test(a, b))? {
-                        Ok(v) => return Some(v),
-                        Err(a) => a,
-                    }
-                } else {
-                    self.value(&parts[0], frame)?
-                };
-                match self.find(&parts[1], frame, |b| test(&a, b))? {
-                    Ok(v) => v,
-                    Err(b) => self.combine(a, b, at)?,
-                }
-            }
-            Code::Order(test, parts, at) => {
-                match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
-                    (Value::Integer(a), Value::Integer(b)) => Value::Bool(test(a.cmp(&b))),
-                    (a, b) => self.combine(a, b, at)?,
-                }
-            }
-            Code::Arithmetic(op, parts, at) => {
-                match (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?) {
-                    (Value::Integer(a), Value::Integer(b)) if !self.traced => match op(a, b) {
-                        Some(n) => Value::Integer(n),
-                        None => self.combine(Value::Integer(a), Value::Integer(b), at)?,
-                    },
-                    (a, b) => self.combine(a, b, at)?,
-                }
             }
             Code::Typed(code, check, owner) => {
                 let v = self.value(code, frame)?;
@@ -2614,28 +2785,6 @@ impl Run<'_, '_> {
                     return self.value(code, frame);
                 }
                 self.ask(at.0, |host, env| host.fuse_ready(env, &at.1, values))?
-            }
-            Code::Within(parts, at) => {
-                let item = self.value(&parts[0], frame)?;
-                let found = self.find(&parts[1], frame, |list| {
-                    let Value::List(xs) = list else {
-                        return None;
-                    };
-                    let mut found = false;
-                    for x in xs {
-                        found |= match (x, &item) {
-                            (Value::String(a), Value::String(b)) => a == b,
-                            (Value::Integer(a), Value::Integer(b)) => a == b,
-                            (Value::Bool(a), Value::Bool(b)) => a == b,
-                            _ => return None,
-                        }
-                    }
-                    Some(Value::Bool(found))
-                })?;
-                match found {
-                    Ok(v) => v,
-                    Err(list) => self.combine(item, list, at)?,
-                }
             }
             Code::Steps(source, body, at) => {
                 let items = self.items(source, frame, at)?;

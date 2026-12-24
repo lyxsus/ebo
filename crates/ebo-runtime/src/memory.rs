@@ -17,9 +17,48 @@ use std::{
 // Ebo makes and frees many small blocks, which mimalloc does much faster than
 // the allocators of the operating systems.
 #[cfg(not(target_family = "wasm"))]
-static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static HEAP: Small = Small;
 #[cfg(target_family = "wasm")]
 static HEAP: std::alloc::System = std::alloc::System;
+
+#[cfg(not(target_family = "wasm"))]
+struct Small;
+
+/// Whether mimalloc aligns such a block without being asked, which is faster.
+/// It aligns blocks of 16 bytes and more to 16, and smaller ones to 8.
+#[cfg(not(target_family = "wasm"))]
+#[inline]
+fn natural(size: usize, align: usize) -> bool {
+    align <= 8 || align == 16 && size >= 16
+}
+
+// SAFETY: mimalloc gives blocks of the size and alignment that it is asked for.
+#[cfg(not(target_family = "wasm"))]
+unsafe impl GlobalAlloc for Small {
+    #[inline]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let (size, align) = (layout.size(), layout.align());
+        unsafe {
+            if natural(size, align) {
+                libmimalloc_sys::mi_malloc(size).cast()
+            } else {
+                libmimalloc_sys::mi_malloc_aligned(size, align).cast()
+            }
+        }
+    }
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        unsafe { libmimalloc_sys::mi_zalloc_aligned(layout.size(), layout.align()).cast() }
+    }
+    #[inline]
+    unsafe fn dealloc(&self, p: *mut u8, _: Layout) {
+        unsafe { libmimalloc_sys::mi_free(p.cast()) }
+    }
+    #[inline]
+    unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        unsafe { libmimalloc_sys::mi_realloc_aligned(p.cast(), size, layout.align()).cast() }
+    }
+}
 
 pub const VARIABLE: &str = "EBO_MEMORY_LIMIT";
 const FALLBACK: isize = 8 << 30;

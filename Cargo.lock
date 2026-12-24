@@ -989,8 +989,8 @@ dependencies = [
  "ebo-syntax",
  "libc",
  "libm",
+ "libmimalloc-sys",
  "md-5",
- "mimalloc",
  "naga",
  "nalgebra",
  "num-bigint",
@@ -1842,15 +1842,6 @@ name = "memo-map"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5449c8c750f1a07ea702bbd212bd999fceece9b3d1508b17023b3e174583124b"
-
-[[package]]
-name = "mimalloc"
-version = "0.1.52"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
-dependencies = [
- "libmimalloc-sys",
-]
 
 [[package]]
 name = "minijinja"

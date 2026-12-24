@@ -59,6 +59,19 @@ impl Items {
         self.buffer.plain.set(plain);
     }
 
+    pub(super) fn push(&mut self, v: Value) {
+        let items = self.buffer.items.get();
+        // SAFETY: as in `append`.
+        unsafe {
+            if (*items).len() == self.len && (*items).capacity() > self.len {
+                (*items).push(v);
+                self.len += 1;
+                return;
+            }
+        }
+        self.append(std::iter::once(v));
+    }
+
     pub fn as_slice(&self) -> &[Value] {
         self
     }
@@ -186,6 +199,11 @@ impl Drop for Body {
     }
 }
 
+/// Where a field was in the last record. It holds that record's names, so no
+/// other names can take their address.
+#[derive(Default)]
+pub(super) struct Near(RefCell<Option<(Names, usize)>>);
+
 /// The fields of a record in name order. Records with the same names share
 /// them, so a million rows do not repeat their column names.
 #[derive(Clone, Default)]
@@ -240,14 +258,15 @@ impl Fields {
         let names = shared(&fields.each_ref().map(|f| f.0));
         Self::shaped(names, fields.into_iter().map(|f| f.1).collect())
     }
-    /// A field that probably stands where the last record had it.
-    pub(super) fn near(&self, name: &str, hint: &Cell<usize>) -> Option<&Value> {
-        let at = hint.get();
-        if self.0.names.get(at).is_some_and(|n| n == name) {
-            return Some(&self.0.values[at]);
+    /// A field that stands where the last record with these names had it.
+    pub(super) fn near(&self, name: &str, hint: &Near) -> Option<&Value> {
+        if let Some((names, at)) = &*hint.0.borrow()
+            && Rc::ptr_eq(names, &self.0.names)
+        {
+            return self.0.values.get(*at);
         }
         let at = self.find(name).ok()?;
-        hint.set(at);
+        *hint.0.borrow_mut() = Some((self.0.names.clone(), at));
         Some(&self.0.values[at])
     }
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
