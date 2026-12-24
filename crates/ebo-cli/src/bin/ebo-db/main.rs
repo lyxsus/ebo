@@ -9,6 +9,7 @@ mod plan;
 mod reason;
 mod server;
 mod sparql;
+mod why;
 
 use disk::Disk;
 use engine::{Code, Engine};
@@ -32,7 +33,8 @@ const USAGE: &str = "usage:
   ebo-db info   DIR
   ebo-db check  DIR [--inference]
   ebo-db compact DIR
-  ebo-db reason DIR --profile rdfs|none [--shared IRI|default]... [--limit N]
+  ebo-db why    DIR [--graph IRI] 'SUBJECT PREDICATE OBJECT'
+  ebo-db reason DIR --profile rdfs|owl-rl|none [--shared IRI|default]... [--limit N]
 Each command also takes --program DIR to run edited Ebo sources.";
 
 struct Args {
@@ -163,6 +165,12 @@ fn command() -> R<()> {
             Ok(())
         }
         "compact" if files.is_empty() => compact(&code, dir),
+        "why" if files.len() == 1 => {
+            let engine = reading(&code, dir)?;
+            let graph = args.values.get("--graph").map(String::as_str);
+            print!("{}", why::explain(&engine, graph, &files[0])?);
+            Ok(())
+        }
         "reason" if files.is_empty() => set_reasoning(&args, &code, dir),
         _ => Err(USAGE.into()),
     }

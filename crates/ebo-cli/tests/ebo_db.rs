@@ -1624,3 +1624,75 @@ fn owl_derived_quads_follow_every_edit() {
         .collect();
     assert!(rare.is_empty(), "never fired: {rare:?}");
 }
+
+#[test]
+fn why_leads_to_stated_facts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let dir = root.join("data.db");
+    let file = root.join("data.trig");
+    std::fs::write(
+        &file,
+        "@prefix owl: <http://www.w3.org/2002/07/owl#> . \
+         @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . \
+         @prefix : <http://ex/> .
+         :onto { :Dog rdfs:subClassOf :Animal . :Animal rdfs:subClassOf :Being . \
+             :Pet owl:intersectionOf (:Dog :Owned) . }
+         :a { :rex a :Dog, :Owned . :Human owl:equivalentClass :Person . }",
+    )
+    .unwrap();
+    let run = |args: &[&std::ffi::OsStr]| {
+        let done = std::process::Command::new(env!("CARGO_BIN_EXE_ebo-db"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+        String::from_utf8(done.stdout).unwrap()
+    };
+    run(&["import".as_ref(), dir.as_ref(), file.as_ref()]);
+    run(&[
+        "reason".as_ref(),
+        dir.as_ref(),
+        "--profile".as_ref(),
+        "owl-rl".as_ref(),
+        "--shared".as_ref(),
+        "http://ex/onto".as_ref(),
+    ]);
+    let why = |fact: &str| {
+        let args = ["--graph", "http://ex/a", fact];
+        let mut all: Vec<&std::ffi::OsStr> = vec!["why".as_ref(), dir.as_ref()];
+        all.extend(args.iter().map(std::ffi::OsStr::new));
+        run(&all)
+    };
+    let kind = "<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>";
+
+    // A proof through a shared graph, a list and two rules.
+    for class in ["Being", "Pet"] {
+        let proof = why(&format!("<http://ex/rex> a <http://ex/{class}>"));
+        assert!(proof.starts_with(&format!("<http://ex/rex> {kind} <http://ex/{class}>")));
+        assert!(proof.contains("stated in <http://ex/a>"), "{proof}");
+        assert!(proof.contains("<http://ex/onto>"), "{proof}");
+        // What only rules see is not shown.
+        assert!(!proof.contains("urn:ebo:"), "{proof}");
+    }
+    // Two classes that are each other's subclasses do not prove each other.
+    let proof =
+        why("<http://ex/Person> <http://www.w3.org/2002/07/owl#equivalentClass> <http://ex/Human>");
+    assert!(proof.contains("stated in <http://ex/a>"), "{proof}");
+    // Every line that no rule accounts for is stated.
+    let lines: Vec<&str> = proof.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
+        let depth = |l: &str| l.len() - l.trim_start().len();
+        let has_premises = lines
+            .get(i + 1)
+            .is_some_and(|next| depth(next) > depth(line));
+        assert!(
+            has_premises || line.contains("stated in") || line.ends_with("as above"),
+            "{proof}"
+        );
+    }
+    assert_eq!(
+        why("<http://ex/rex> a <http://ex/Cat>"),
+        "the graph does not have this fact\n"
+    );
+}

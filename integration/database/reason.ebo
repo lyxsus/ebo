@@ -676,3 +676,49 @@ changed(db, inference, change) = {
         }
     )
 }.
+
+# The ways in which the rules conclude these quads from what the store holds:
+# for each rule, a row for every way, with the graph of the conclusion and then
+# the three words of the conclusion and of each premise. A premise may be in a
+# shared graph or in the graph of the conclusion.
+pub why(db, request, goals) = {
+    inference = indexedRules(request).
+    shared = inference::shared.
+    set = rising(ints(shared)).
+    view = all_of(db).
+    one(i, local) = {
+        rule = inference::rules[i].
+        inShared = member(goals[3], set).
+        quads = chosen(goals, if(local, store::negate(inShared), inShared)).
+        few = matchable(rule::head, quads).
+        n = count(few[0]).
+        if(
+            n == 0,
+            (rule: i, columns: []),
+            {
+                head = bind(unit, rule::head, hitsOf(few, n), true).
+                start = (
+                    size: head::size,
+                    cols: head::cols,
+                    bound: head::bound,
+                    g: head::g,
+                    used: repeated(0, head::size)
+                ).
+                table = join(view, start, rule::premises, shared, local).
+                rows = if(local, whereTrue(combine("==", table::used, 1)), series(table::size)).
+                at(slot) = if(slot::var < 0, repeated(slot::id, table::size), table::cols[slot::var]).
+                atoms = concat([rule::head], rule::premises).
+                (
+                    rule: i,
+                    columns: concat(
+                        [gather(table::g, rows)],
+                        [gather(at(a[k]), rows) for a in atoms for k in POSITIONS]
+                    )
+                )
+            }
+        )
+    }.
+    [one(i, local) for i in arange(count(inference::rules)) for local in [true, false]]
+}.
+# Which of these quads are stated, and which are derived.
+pub kinds(db, quads) = [store::holds(db::layers, quads), store::holds(beneath(db), quads)].

@@ -45,7 +45,7 @@ impl Config {
         config.rules = config.digest()?;
         Ok(config)
     }
-    fn regime(&self) -> R<Regime> {
+    pub fn regime(&self) -> R<Regime> {
         match self.profile.as_str() {
             "rdfs" => Ok(Regime::Rdfs),
             "owl-rl" => Ok(Regime::OwlRl),

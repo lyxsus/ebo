@@ -51,6 +51,17 @@ three properties and keys (`hasKey`) up to two. What a list holds is worked out
 in derived facts that queries do not see. Long lists are slow: a union of 80
 classes takes about 4 s to derive.
 
+To see why a fact is in a graph:
+
+```sh
+target/release/ebo-db why data.db --graph http://example.org/a \
+    '<http://example.org/rex> a <http://example.org/Animal>'
+```
+
+It prints the rule and the premises, and theirs, down to stated facts. No proofs
+are stored: the rules run backwards from the fact when you ask. It gives one
+proof of the facts that may have several.
+
 - Each graph reasons on its own facts plus those of the shared graphs, which you
   name with `--shared`, once for each (`default` is the default graph). None is
   shared unless you name it.

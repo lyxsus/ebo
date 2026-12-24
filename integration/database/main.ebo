@@ -8,4 +8,6 @@ pub joinTerms = src::store::joinTerms.
 pub summary = src::store::summary.
 pub outgoing = src::store::outgoing.
 pub reason = src::reason::reason.
+pub why = src::reason::why.
+pub kinds = src::reason::kinds.
 pub answer = src::sparql::answer.
