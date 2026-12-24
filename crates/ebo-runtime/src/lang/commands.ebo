@@ -1139,3 +1139,171 @@ pub mistake(path, args) = {
         )
     )
 }.
+
+# The options of the commands that read one source file.
+UNEXPECTED = "unexpected arguments".
+
+option(o, name, other) = {
+    found = get(o, name).
+    if(found::tag == "Some", found::value, other)
+}.
+set(o, name) = get(o, name)::tag == "Some".
+
+# Read one argument into `o`. `failed` holds the first problem.
+read(command, args) = {
+    data = command == "roundtrip" | command == "export".
+    modules = command == "link" | command == "doc" | command == "check" | command == "run".
+    n = count(args).
+    once(s, name, value) = if(
+        set(s::o, name),
+        stop(s, UNEXPECTED),
+        (o: put(s::o, name, value), skip: false, problem: "")
+    ).
+    stop(s, problem) = (o: s::o, skip: false, problem: problem).
+    # An option with a value, which may not be another option if `plain`.
+    value(s, i, name, plain) = if(
+        i + 1 >= n,
+        stop(s, UNEXPECTED),
+        if(
+            set(s::o, name) | (plain & matchesRegex(args[i + 1], "^--")),
+            stop(s, UNEXPECTED),
+            (o: put(s::o, name, args[i + 1]), skip: true, problem: "")
+        )
+    ).
+    one(s, i, arg) = if {
+        arg == "--self-hosted" & command == "check" => once(s, "selfHosted", true);
+        arg == "--syntax" & command == "check" => once(s, "syntax", true);
+        arg == "--types" & command == "check" => once(s, "types", true);
+        (arg == "--explicit" | arg == "--legacy") & modules => once(s, "profile", arg);
+        arg == "--offline" & modules => once(s, "offline", true);
+        arg == "--locked" & modules => once(s, "locked", true);
+        arg == "--json" & modules => once(s, "json", true);
+        arg == "--allow-network" & modules => once(s, "network", true);
+        arg == "--device" & command == "run" => {
+            next = value(s, i, "device", false).
+            if(
+                next::problem == "" & !(args[i + 1] in ["auto", "metal", "cpu"]),
+                stop(s, "expected cpu, auto or metal"),
+                next
+            )
+        };
+        arg == "--reference" & command == "run" => once(s, "reference", true);
+        arg == "--checked" & command == "run" => once(s, "strict", true);
+        arg == "--full" & command == "run" => once(s, "full", true);
+        (arg == "--model" | arg == "--live-ranker") & command == "run" => {
+            next = value(s, i, "model", true).
+            if(
+                next::problem == "" & arg == "--live-ranker",
+                (o: put(next::o, "live", true), skip: true, problem: ""),
+                next
+            )
+        };
+        arg == "--allow-backward" & command == "run" => value(s, i, "backward", true);
+        arg == "--select" & command == "run" => {
+            next = value(s, i, "select", true).
+            if(
+                next::problem == "" & args[i + 1] == "",
+                stop(s, UNEXPECTED),
+                next
+            )
+        };
+        arg == "--check" & (command == "fmt" | command == "roundtrip") => once(s, "check", true);
+        arg == "--profile" & data => value(s, i, "dataProfile", false);
+        (arg == "--format" | arg == "--rdf-version") & (command == "export" | command == "extract") => value(
+            s,
+            i,
+            if(arg == "--format", "format", "version"),
+            false
+        );
+        arg == "--start" & (command == "check" | command == "fmt" | command == "tree" | command == "symbols") => {
+            next = value(s, i, "start", false).
+            if(
+                next::problem == "" & !(args[i + 1] in ["program", "dataset", "expression"]),
+                stop(s, UNEXPECTED),
+                next
+            )
+        };
+        !set(s::o, "path") & !matchesRegex(arg, "^--") => once(s, "path", arg);
+        else => stop(s, UNEXPECTED)
+    }.
+    step(s, i) = if {
+        s::problem != "" => s;
+        s::skip => (o: s::o, skip: false, problem: "");
+        else => one(s, i, args[i])
+    }.
+    iterate((o: emptyMap(), skip: false, problem: ""), n, step)
+}.
+
+# What the command was asked for, or the problem with it. `hasMain` is whether
+# the current folder has a `main.ebo`.
+pub options(command, args, hasMain) = {
+    s = read(command, args).
+    if(s::problem != "", fail(s::problem), chosen(command, s::o, hasMain))
+}.
+
+DATA_PROFILE = "ebo-data/0.2".
+
+chosen(command, o, hasMain) = {
+    data = command == "roundtrip" | command == "export".
+    modules = command == "link" | command == "doc" | command == "check" | command == "run".
+    profile = option(o, "dataProfile", DATA_PROFILE).
+    network = set(o, "network").
+    offline = set(o, "offline").
+    locked = set(o, "locked").
+    json = set(o, "json").
+    types = set(o, "types").
+    entry = option(o, "start", if(data, "dataset", "program")).
+    named = command in ["run", "check", "fmt", "doc", "link", "symbols"].
+    path = if(set(o, "path"), option(o, "path", ""), if(named & hasMain, "main.ebo", "")).
+    exported = command == "export" | command == "extract".
+    syntax = set(o, "syntax") | (command == "check" & (path == "-" | entry != "program")).
+    if {
+        profile != DATA_PROFILE => fail(
+            join(
+                [
+                    "unsupported data profile ",
+                    toJson(profile),
+                    ". This build reads ",
+                    DATA_PROFILE
+                ],
+                ""
+            )
+        );
+        network & (offline | locked | command != "run") => fail(
+            "only an unlocked online run may use --allow-network. Use ebo package fetch to acquire module bytes"
+        );
+        set(o, "backward") & (!set(o, "model") | set(o, "live")) => fail(
+            "--allow-backward requires --model"
+        );
+        path == "" => fail(UNEXPECTED);
+        syntax & (json | types) => fail(
+            "--json and --types need a whole program in a file"
+        );
+        modules & !syntax & path == "-" => fail(
+            concat(command, " requires a source file to scope local reads")
+        );
+        else => finish((
+            path: path,
+            entry: entry,
+            format: if(exported, option(o, "format", "ebo"), null()),
+            version: option(o, "version", null()),
+            json: json,
+            types: types,
+            syntax: syntax,
+            network: network,
+            selfHosted: set(o, "selfHosted"),
+            check: set(o, "check"),
+            select: option(o, "select", null()),
+            profile: option(o, "profile", null()),
+            locked: locked,
+            offline: offline,
+            device: option(o, "device", null()),
+            model: option(o, "model", null()),
+            live: set(o, "live"),
+            backward: option(o, "backward", null()),
+            reference: set(o, "reference"),
+            strict: set(o, "strict"),
+            full: set(o, "full")
+        ))
+    }
+}.

@@ -1,9 +1,12 @@
 //! Every command, its arguments and its help are in `lang/commands.ebo`. This
 //! asks it what the arguments mean.
+use crate::modules::{self, Execution};
 use ebo_runtime::{
     lang::{Host, Tool},
     program::Value,
 };
+use ebo_syntax::Entry;
+use std::path::Path;
 
 pub enum Request {
     Help(String),
@@ -25,7 +28,10 @@ fn texts(args: &[String]) -> Value {
 }
 
 fn ask(start: &'static str, arguments: Vec<Value>) -> Result<Value, String> {
-    Tool::named("commands").run(start, arguments, &mut Nothing)
+    thread_local! {
+        static TOOL: Tool = Tool::named("commands");
+    }
+    TOOL.with(|tool| tool.run(start, arguments, &mut Nothing))
 }
 
 /// Split the command from its arguments, or answer a request for help.
@@ -52,4 +58,67 @@ pub fn mistake(path: &str, args: &[String]) -> String {
         Ok(_) => "these arguments don't fit".into(),
         Err(error) => error,
     }
+}
+
+/// What a command that reads one source file was asked for.
+pub struct Options {
+    pub path: String,
+    pub entry: Entry,
+    pub format: Option<String>,
+    pub version: Option<String>,
+    pub json: bool,
+    pub types: bool,
+    pub syntax: bool,
+    pub network: bool,
+    pub self_hosted: bool,
+    pub check: bool,
+    pub select: Option<String>,
+    pub execution: Execution,
+}
+
+pub fn options(command: &str, args: &[String]) -> Result<Options, String> {
+    let has_main = Value::Bool(Path::new("main.ebo").is_file());
+    let arguments = vec![Value::String(command.into()), texts(args), has_main];
+    let answer = ask("options", arguments)?;
+    let Value::Record(fields) = &answer else {
+        return Err("expected options".into());
+    };
+    let word = |name| match fields.get(name) {
+        Some(Value::String(word)) => Some(word.to_string()),
+        _ => None,
+    };
+    let is = |name| matches!(fields.get(name), Some(Value::Bool(true)));
+    Ok(Options {
+        path: word("path").ok_or("expected a path")?,
+        entry: match word("entry").as_deref() {
+            Some("dataset") => Entry::Dataset,
+            Some("expression") => Entry::Expression,
+            _ => Entry::Program,
+        },
+        format: word("format"),
+        version: word("version"),
+        json: is("json"),
+        types: is("types"),
+        syntax: is("syntax"),
+        network: is("network"),
+        self_hosted: is("selfHosted"),
+        check: is("check"),
+        select: word("select"),
+        execution: Execution {
+            strict: is("strict"),
+            reference: is("reference"),
+            profile: match word("profile").as_deref() {
+                Some("--explicit") => ebo_modules::Profile::Explicit,
+                Some("--legacy") => ebo_modules::Profile::Legacy,
+                _ => ebo_modules::Profile::Auto,
+            },
+            locked: is("locked"),
+            offline: is("offline"),
+            device: word("device").map(|d| modules::device(&d)).transpose()?,
+            model: word("model"),
+            live: is("live"),
+            backward: word("backward"),
+            full: is("full"),
+        },
+    })
 }
