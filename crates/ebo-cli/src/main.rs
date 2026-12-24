@@ -106,9 +106,9 @@ fn run() -> Result<bool, String> {
         Request::Help(text) => write_stdout(&text),
         Request::Run(command, args) => {
             let given = args.clone();
-            execute(command.path, args).map_err(|e| {
+            execute(&command, args).map_err(|e| {
                 if e == USAGE {
-                    command.mistake(&given)
+                    commands::mistake(&command, &given)
                 } else {
                     e
                 }

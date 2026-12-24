@@ -1,0 +1,1141 @@
+# Every command, its arguments and its help. A few everyday commands stand
+# alone. The rest live in a group that says what they are for.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ arange } = std::nn.
+{ floor } = std::math.
+{ fail, finish } = src::steps.
+
+GROUPS = [
+    ["db", "Keep a graph with its history, query it and edit it"],
+    ["data", "Convert and check RDF files"],
+    ["package", "Fetch, bundle and publish packages"],
+    ["app", "Run services, sessions and long-lived processes"],
+    ["model", "Run language models and work with tensors"],
+    ["learn", "Discover programs and package skills"],
+    ["proof", "Issue and check certificates"],
+    ["inspect", "Look inside a program, debug it and time it"],
+    ["device", "Run on a chosen device and compare devices"]
+].
+SUBGROUPS = [
+    ["data exchange", "Send expressions as RDF"],
+    ["app process", "Run a durable process from a log"],
+    ["app session", "Run a program that waits for replies"],
+    ["app ui", "Inspect cards and replay interactions"],
+    ["app cluster", "Run a query plan across local workers"],
+    ["model tensor", "Export and inspect tensor files"],
+    ["model neural", "Score frames and review proposals"],
+    ["learn skill", "Package and verify a skill"],
+    ["proof plan", "Audit and replay a query plan"]
+].
+
+# Names whose new home cannot be found by looking for the same word.
+MOVED = [
+    ["lint", "check"],
+    ["typecheck", "check"],
+    ["store", "db"],
+    ["dataset", "db"],
+    ["verify", "proof verify-code"],
+    ["serve", "app serve"],
+    ["session", "app session"]
+].
+
+# The path, the forms of the arguments, one per line, what the command does,
+# and its options.
+COMMANDS = [
+    (
+        path: "new",
+        usage: "DIR",
+        about: "Create a project",
+        options: []
+    ),
+    (
+        path: "run",
+        usage: "[OPTIONS] [FILE]",
+        about: "Run a program and print its results",
+        options: [
+            ["--json", "Print one JSON document for another program"],
+            ["--select NAME", "Evaluate one name and what it needs"],
+            ["--checked", "Stop at an unmet promise"],
+            ["--full", "Print every item of long lists"],
+            ["--locked", "Fail if a dependency is missing from the lockfile"],
+            ["--offline", "Use only local files and the package cache"],
+            ["--allow-network", "Allow supported network dependencies"],
+            ["--device cpu|auto|metal", "Choose where arrays are computed"],
+            ["--model FILE", "Supply a scorer"],
+            ["--live-ranker FILE", "Rank eligible cards with a model"],
+            ["--allow-backward ROUTE", "Allow gradients for one route, with --model"],
+            ["--reference", "Use direct evaluation instead of selected plans"],
+            ["--explicit | --legacy", "Choose how names are imported"]
+        ]
+    ),
+    (
+        path: "check",
+        usage: "[OPTIONS] [FILE|-]",
+        about: "Find syntax errors, type errors and likely mistakes",
+        options: [
+            ["--json", "Print one JSON document for another program"],
+            ["--types", "Also print the type of every name"],
+            ["--syntax", "Check syntax only"],
+            ["--start KIND", "Read a program, a dataset or an expression"],
+            ["--locked", "Fail if a dependency is missing from the lockfile"],
+            ["--offline", "Use only local files and the package cache"],
+            ["--explicit | --legacy", "Choose how names are imported"],
+            ["--self-hosted", "Use the checker written in Ebo, for scalar programs"]
+        ]
+    ),
+    (
+        path: "test",
+        usage: "[FILE|DIR]",
+        about: "Run test_ and property_ functions",
+        options: []
+    ),
+    (
+        path: "fmt",
+        usage: "[OPTIONS] [FILE|-]",
+        about: "Print the formatted source",
+        options: [
+            ["--check", "Report whether formatting would change it"],
+            ["--start KIND", "Read a program, a dataset or an expression"]
+        ]
+    ),
+    (
+        path: "repl",
+        usage: "",
+        about: "Try expressions one at a time",
+        options: []
+    ),
+    (
+        path: "doc",
+        usage: "[OPTIONS] [FILE]",
+        about: "Print the documentation of a file or of std::text",
+        options: [
+            ["--json", "Print one JSON document for another program"],
+            ["--rdf", "Print the public interface as a dataset"],
+            ["--locked", "Fail if a dependency is missing from the lockfile"],
+            ["--offline", "Use only local files and the package cache"],
+            ["--explicit | --legacy", "Choose how names are imported"]
+        ]
+    ),
+    (
+        path: "apply",
+        usage: "FILE FUNCTION JSON_ARRAY|@FILE [--steps N]",
+        about: "Call one function",
+        options: []
+    ),
+    (
+        path: "save",
+        usage: "PROGRAM NAME OUTPUT.trig",
+        about: "Save a result with its facts and proofs",
+        options: []
+    ),
+    (
+        path: "chat",
+        usage: "CHECKPOINT [--program FILE] [--device cpu|metal] [--system TEXT] [--think] [--choices JSON|@FILE | --record JSON|@FILE] [--max-tokens N] [--context N] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--stats]",
+        about: "Talk to a local model",
+        options: []
+    ),
+    (
+        path: "add",
+        usage: "ALIAS [--source SOURCE] [--version RANGE] [--revision REF]",
+        about: "Add a dependency",
+        options: []
+    ),
+    (
+        path: "lsp",
+        usage: "",
+        about: "Start the language server for an editor",
+        options: []
+    ),
+    (
+        path: "db commit",
+        usage: "[--journal] PATH BASE DATA",
+        about: "Save a whole dataset. Base 0 creates the database, or a journal directory",
+        options: []
+    ),
+    (
+        path: "db head",
+        usage: "PATH",
+        about: "Describe the latest revision",
+        options: []
+    ),
+    (
+        path: "db show",
+        usage: "PATH [REVISION]",
+        about: "Print a revision as Ebo data",
+        options: []
+    ),
+    (
+        path: "db find",
+        usage: "PATH s|p|o|g TERM [REVISION]",
+        about: "Find quads by one term",
+        options: []
+    ),
+    (
+        path: "db patch",
+        usage: "PATH BASE DELETE|- INSERT|- [--name NAME] [--graph IRI]",
+        about: "Delete and insert facts. A journal can name the edit and its graph",
+        options: []
+    ),
+    (
+        path: "db restore",
+        usage: "PATH BASE REVISION",
+        about: "Make an earlier revision current",
+        options: []
+    ),
+    (
+        path: "db watch",
+        usage: "PATH START END FILE FUNCTION WORKERS\nJOURNAL PROGRAM PATTERN [--graph IRI] [--infer PROFILE] [--by COLUMN] [--complete IRI ...] [--shapes FILE] [--verify]",
+        about: "Follow a function or a pattern through the history",
+        options: []
+    ),
+    (
+        path: "db read",
+        usage: "PATH REVISION FILE FUNCTION JSON",
+        about: "Call a function on a revision",
+        options: []
+    ),
+    (
+        path: "db write",
+        usage: "PATH REVISION FILE FUNCTION JSON",
+        about: "Commit the edit a function returns",
+        options: []
+    ),
+    (
+        path: "db slice",
+        usage: "PATH REVISION AXIS TERM FILE FUNCTION JSON",
+        about: "Call a function on the quads with one term",
+        options: []
+    ),
+    (
+        path: "db decide",
+        usage: "PATH REVISION AXIS TERM FILE FUNCTION JSON",
+        about: "Commit an edit to the quads with one term",
+        options: []
+    ),
+    (
+        path: "db follow",
+        usage: "PATH START LIMIT IDLE_MS FILE FUNCTION JSON_STATE",
+        about: "Fold new revisions into a state",
+        options: []
+    ),
+    (
+        path: "db replay",
+        usage: "PATH START END FILE FUNCTION",
+        about: "Fold a range of revisions",
+        options: []
+    ),
+    (
+        path: "db session",
+        usage: "PATH FILE checked|vm",
+        about: "Answer queries from standard input",
+        options: []
+    ),
+    (
+        path: "db serve",
+        usage: "PATH FILE PORT ACCESS_FILE",
+        about: "Serve queries and edits over HTTP",
+        options: []
+    ),
+    (
+        path: "data export",
+        usage: "[--profile ebo-data/0.2] [--format ebo|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] FILE|-",
+        about: "Convert a data file to another notation",
+        options: []
+    ),
+    (
+        path: "data extract",
+        usage: "[--format ebo|trig|nquads|turtle|ntriples] [--rdf-version 1.1|1.2] FILE",
+        about: "Export the plain facts in a program",
+        options: []
+    ),
+    (
+        path: "data roundtrip",
+        usage: "[--check] [--profile ebo-data/0.2] FILE|-",
+        about: "Check that a data file survives rewriting",
+        options: []
+    ),
+    (
+        path: "data exchange inspect",
+        usage: "FILE",
+        about: "Describe an encoded expression",
+        options: []
+    ),
+    (
+        path: "data exchange roundtrip",
+        usage: "FILE",
+        about: "Decode and encode an expression",
+        options: []
+    ),
+    (
+        path: "data exchange emit",
+        usage: "NAME FILE",
+        about: "Encode a named expression",
+        options: []
+    ),
+    (
+        path: "data exchange invoke",
+        usage: "[INTEGER ...] FILE",
+        about: "Call an encoded expression",
+        options: []
+    ),
+    (
+        path: "data exchange compare",
+        usage: "PIN TRANSCRIPT PROGRAM",
+        about: "Compare a program with a recorded transcript",
+        options: []
+    ),
+    (
+        path: "package fetch",
+        usage: "[--update] [--registry DIR] [--allow-network] [--locked] [--offline] FILE",
+        about: "Fetch dependencies and write the lockfile",
+        options: []
+    ),
+    (
+        path: "package link",
+        usage: "[--explicit|--legacy] [--locked] [--offline] [--json] [FILE]",
+        about: "Show every module and where its names come from",
+        options: []
+    ),
+    (
+        path: "package build",
+        usage: "FILE OUTPUT [--executable]",
+        about: "Bundle a program and its sources, alone or with the runtime",
+        options: []
+    ),
+    (
+        path: "package invoke",
+        usage: "BUNDLE FUNCTION JSON_ARRAY",
+        about: "Call a function in a bundle",
+        options: []
+    ),
+    (
+        path: "package release",
+        usage: "DIR OUTPUT",
+        about: "Test a project and build a release",
+        options: []
+    ),
+    (
+        path: "package publish",
+        usage: "DIR REGISTRY",
+        about: "Test a project and add it to a registry",
+        options: []
+    ),
+    (
+        path: "package std",
+        usage: "DIR",
+        about: "Write the editable standard modules",
+        options: []
+    ),
+    (
+        path: "app serve",
+        usage: "FILE DIR PORT [--users FILE]",
+        about: "Serve an application over HTTP",
+        options: []
+    ),
+    (
+        path: "app state",
+        usage: "FILE DIR [JSON]",
+        about: "Start or update stored state",
+        options: []
+    ),
+    (
+        path: "app transaction",
+        usage: "FILE DIR [JSON]",
+        about: "Update stored state in one transaction",
+        options: []
+    ),
+    (
+        path: "app subscribe",
+        usage: "DIR FROM [--follow]",
+        about: "Print state changes",
+        options: []
+    ),
+    (
+        path: "app stream",
+        usage: "FILE FUNCTION JOBS [--replies FILE] [--handlers FILE] [--history record|replay] [--contract FILE] [--read KEY=FILE] [--timeout-ms N] [--cancel-file FILE]",
+        about: "Run jobs that ask for outside values",
+        options: []
+    ),
+    (
+        path: "app actors",
+        usage: "FILE HANDLER WORKERS BATCH",
+        about: "Run message handlers in parallel",
+        options: []
+    ),
+    (
+        path: "app io",
+        usage: "FILE JSON [--grant KIND KEY TARGET ...] [--record LOG | --replay LOG]",
+        about: "Run a program with granted files, URLs or commands",
+        options: []
+    ),
+    (
+        path: "app process start",
+        usage: "FILE LOG JSON",
+        about: "Start a process",
+        options: []
+    ),
+    (
+        path: "app process resident",
+        usage: "FILE LOG",
+        about: "Keep a process in memory",
+        options: []
+    ),
+    (
+        path: "app process schedule",
+        usage: "FILE ROUNDS LOG ...",
+        about: "Take turns between processes",
+        options: []
+    ),
+    (
+        path: "app process inspect",
+        usage: "FILE LOG",
+        about: "Show the current state",
+        options: []
+    ),
+    (
+        path: "app process reply",
+        usage: "FILE LOG BASE KEY JSON",
+        about: "Answer a request",
+        options: []
+    ),
+    (
+        path: "app process fulfill",
+        usage: "FILE LOG BASE --grant KIND KEY TARGET",
+        about: "Answer a request from a grant",
+        options: []
+    ),
+    (
+        path: "app process cancel",
+        usage: "FILE LOG BASE",
+        about: "Cancel a process",
+        options: []
+    ),
+    (
+        path: "app process branch",
+        usage: "FILE LOG REVISION DEST",
+        about: "Copy a process from a revision",
+        options: []
+    ),
+    (
+        path: "app session start",
+        usage: "[--locked] [--offline] PROGRAM TARGET SESSION OUT",
+        about: "Run until the first request",
+        options: []
+    ),
+    (
+        path: "app session inspect",
+        usage: "IN",
+        about: "Show a checkpoint",
+        options: []
+    ),
+    (
+        path: "app session resume",
+        usage: "[--locked] [--offline] PROGRAM IN REPLY OUT --permit CHANNEL",
+        about: "Continue with a reply",
+        options: []
+    ),
+    (
+        path: "app session replay",
+        usage: "[--locked] [--offline] PROGRAM IN",
+        about: "Recompute a checkpoint",
+        options: []
+    ),
+    (
+        path: "app session serve",
+        usage: "[--locked] [--offline] PROGRAM TARGET [--permit CHANNEL ...] [--capacity N] [--model-cache-mib N] [--device cpu|auto|metal]",
+        about: "Keep sessions in memory",
+        options: []
+    ),
+    (
+        path: "app ui play",
+        usage: "[--locked] [--offline] FILE HISTORY [--permit ID ...]",
+        about: "Try an interface in the terminal",
+        options: []
+    ),
+    (
+        path: "app ui replay",
+        usage: "[--html] [--locked] [--offline] FILE HISTORY [--model MODEL | --live-ranker MODEL [--device cpu|auto|metal]] [KEY_IRI ...]",
+        about: "Replay a history of edits",
+        options: []
+    ),
+    (
+        path: "app ui inspect",
+        usage: "[--html] FILE [GRAPH_IRI ...]",
+        about: "Show the cards in a program",
+        options: []
+    ),
+    (
+        path: "app ui trace",
+        usage: "[--html] DATA PROGRAM POLICY SCRIPT [--permit ID ...] [--live-ranker MODEL --features PATTERN]",
+        about: "Replay actions and their approvals",
+        options: []
+    ),
+    (
+        path: "app cluster run",
+        usage: "FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]",
+        about: "Run a plan on local workers",
+        options: []
+    ),
+    (
+        path: "app cluster resume",
+        usage: "FILE DEPLOYMENT VIEW GRANT DIR [--reverse] [--drop SITE] [--pause-after N] [--verify]",
+        about: "Continue a paused run",
+        options: []
+    ),
+    (
+        path: "app cluster audit",
+        usage: "FILE DEPLOYMENT",
+        about: "Check where facts are placed",
+        options: []
+    ),
+    (
+        path: "app cluster worker",
+        usage: "",
+        about: "Serve one worker. Runs start these themselves",
+        options: []
+    ),
+    (
+        path: "model generate",
+        usage: "PROGRAM CHECKPOINT JSON_IDS|--prompt TEXT --steps N [--choices JSON|@FILE | --record JSON|@FILE] [--device cpu|metal] [--kv-cache [--prefill-chunk N]] [--plan] [--no-fusion] [--temperature T] [--top-k K] [--top-p P] [--seed S] [--logits FILE | --trace FILE]",
+        about: "Generate text from a local checkpoint",
+        options: []
+    ),
+    (
+        path: "model tokenize",
+        usage: "MODEL TEXT [--chat]",
+        about: "Show the tokens in a text",
+        options: []
+    ),
+    (
+        path: "model quantize",
+        usage: "INPUT.safetensors OUTPUT.safetensors",
+        about: "Write a smaller checkpoint",
+        options: []
+    ),
+    (
+        path: "model export",
+        usage: "[--locked] [--offline] PROGRAM BINDING",
+        about: "Write trained parameters",
+        options: []
+    ),
+    (
+        path: "model inspect",
+        usage: "[--locked] [--offline] PROGRAM BINDING",
+        about: "Describe trained parameters",
+        options: []
+    ),
+    (
+        path: "model branch",
+        usage: "PROGRAM STEPS.json",
+        about: "Try several continuations",
+        options: []
+    ),
+    (
+        path: "model document",
+        usage: "FILE",
+        about: "Extract the text of a document",
+        options: []
+    ),
+    (
+        path: "model investigate",
+        usage: "POLICY MODEL FILE QUESTION [--metal]",
+        about: "Find passages that answer a question",
+        options: []
+    ),
+    (
+        path: "model tensor export",
+        usage: "PROGRAM OUTPUT NAME ...",
+        about: "Write tensors to a file",
+        options: []
+    ),
+    (
+        path: "model tensor inspect",
+        usage: "FILE",
+        about: "List the tensors in a file",
+        options: []
+    ),
+    (
+        path: "model tensor inline",
+        usage: "FILE NAME",
+        about: "Print a tensor as Ebo source",
+        options: []
+    ),
+    (
+        path: "model tensor roundtrip",
+        usage: "FILE OUTPUT",
+        about: "Copy a file through the reader",
+        options: []
+    ),
+    (
+        path: "model neural run",
+        usage: "MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]",
+        about: "Score a frame in this process",
+        options: []
+    ),
+    (
+        path: "model neural exchange",
+        usage: "MODEL FRAME [--compact] [--allow-backward ROUTE --incoming GRADIENTS]",
+        about: "Score a frame in another process",
+        options: []
+    ),
+    (
+        path: "model neural serve",
+        usage: "MODEL [--compact] [--allow-backward ROUTE]",
+        about: "Answer one frame from standard input",
+        options: []
+    ),
+    (
+        path: "model neural pack",
+        usage: "FRAME [--compact]",
+        about: "Encode a frame",
+        options: []
+    ),
+    (
+        path: "model neural inspect",
+        usage: "",
+        about: "Describe a packet from standard input",
+        options: []
+    ),
+    (
+        path: "model neural attention",
+        usage: "POOL",
+        about: "Merge attention pools",
+        options: []
+    ),
+    (
+        path: "model neural propose",
+        usage: "MODEL FRAME SUBJECT PREDICATE OBJECT [--json]",
+        about: "Propose a fact with its score",
+        options: []
+    ),
+    (
+        path: "model neural accept",
+        usage: "JOURNAL MODEL FRAME SUBJECT PREDICATE OBJECT --approve ID",
+        about: "Add an approved proposal to a journal",
+        options: []
+    ),
+    (
+        path: "learn discover",
+        usage: "FILE DEVICE [--edits | --rounds N | --policy N]",
+        about: "Find a smaller state for a function",
+        options: []
+    ),
+    (
+        path: "learn synthesize",
+        usage: "FILE DEVICE [--learn BOUND] [JSON_ACTION_IRIS|--rdf]",
+        about: "Build a controller from examples",
+        options: []
+    ),
+    (
+        path: "learn skill pack",
+        usage: "SPEC OUTPUT",
+        about: "Build a skill package",
+        options: []
+    ),
+    (
+        path: "learn skill inspect",
+        usage: "FILE",
+        about: "Describe a package",
+        options: []
+    ),
+    (
+        path: "learn skill verify",
+        usage: "FILE [--expect SHA256]",
+        about: "Check a package",
+        options: []
+    ),
+    (
+        path: "learn skill unpack",
+        usage: "FILE DIR",
+        about: "Extract a package",
+        options: []
+    ),
+    (
+        path: "learn skill witness",
+        usage: "SOURCE",
+        about: "Describe the reference program",
+        options: []
+    ),
+    (
+        path: "learn skill contract",
+        usage: "BANK [PROBES]",
+        about: "Describe an operation bank",
+        options: []
+    ),
+    (
+        path: "learn skill run",
+        usage: "FILE --expect SHA256 --bank BANK --input INPUT [--plan PLAN]",
+        about: "Run a skill",
+        options: []
+    ),
+    (
+        path: "learn skill discover",
+        usage: "FILE --expect SHA256 --bank BANK [--uses N] [--bytes N] [--output PLAN]",
+        about: "Look for a cheaper layout",
+        options: []
+    ),
+    (
+        path: "learn skill verify-plan",
+        usage: "FILE --expect SHA256 --bank BANK --plan PLAN",
+        about: "Check a layout",
+        options: []
+    ),
+    (
+        path: "proof issue",
+        usage: "PROGRAM [NAME]",
+        about: "Write a certificate for one why or evidenceFor result",
+        options: []
+    ),
+    (
+        path: "proof verify",
+        usage: "PROGRAM CERTIFICATE|- [NAME]",
+        about: "Check a certificate",
+        options: []
+    ),
+    (
+        path: "proof export",
+        usage: "PROGRAM CERTIFICATE|- [NAME]",
+        about: "Write a certificate's kernel steps for the Lean check",
+        options: []
+    ),
+    (
+        path: "proof lean",
+        usage: "[--graph] PROGRAM",
+        about: "Write any program, or the graph it is read from, for Lean",
+        options: []
+    ),
+    (
+        path: "proof compile",
+        usage: "SOURCE",
+        about: "Compile a scalar program with its proof",
+        options: []
+    ),
+    (
+        path: "proof verify-code",
+        usage: "SOURCE ARTIFACT|- [--run]",
+        about: "Check compiled code against its source",
+        options: []
+    ),
+    (
+        path: "proof plan audit",
+        usage: "FILE PLAN VIEW",
+        about: "Check a query plan",
+        options: []
+    ),
+    (
+        path: "proof plan replay",
+        usage: "FILE PLAN VIEW SCRIPT [--readable MASK] [--allow-reference]",
+        about: "Replay a plan's reads",
+        options: []
+    ),
+    (
+        path: "inspect tree",
+        usage: "[--start program|dataset|expression] FILE|-",
+        about: "Print the syntax tree",
+        options: []
+    ),
+    (
+        path: "inspect symbols",
+        usage: "[--start program|dataset|expression] [FILE|-]",
+        about: "List definitions and positions",
+        options: []
+    ),
+    (
+        path: "inspect effects",
+        usage: "FILE FUNCTION [--prove-reader]",
+        about: "Show what a function reads and writes",
+        options: []
+    ),
+    (
+        path: "inspect infer",
+        usage: "FILE NAME",
+        about: "Infer the contract of a definition",
+        options: []
+    ),
+    (
+        path: "inspect coverage",
+        usage: "FILE",
+        about: "Run the tests and count lines",
+        options: []
+    ),
+    (
+        path: "inspect debug",
+        usage: "FILE FUNCTION JSON_ARRAY",
+        about: "Step through a call",
+        options: []
+    ),
+    (
+        path: "inspect vm",
+        usage: "FILE FUNCTION JSON_ARRAY [--trace | --jit]",
+        about: "Call a function on the virtual machine",
+        options: []
+    ),
+    (
+        path: "inspect profile",
+        usage: "FILE FUNCTION JSON_ROWS",
+        about: "Time the compiled forms of a function",
+        options: []
+    ),
+    (
+        path: "inspect bench",
+        usage: "FILE FUNCTION JSON_ARRAY COUNT",
+        about: "Time repeated calls",
+        options: []
+    ),
+    (
+        path: "inspect limit",
+        usage: "MS FILE FUNCTION JSON_ARRAY",
+        about: "Call a function with a time limit",
+        options: []
+    ),
+    (
+        path: "inspect maintain",
+        usage: "FILE NAME [--verify]",
+        about: "Show how a view is kept up to date",
+        options: []
+    ),
+    (
+        path: "device compute",
+        usage: "FILE FUNCTION JSON_ARGS|- DEVICE",
+        about: "Run a function on a device",
+        options: []
+    ),
+    (
+        path: "device accelerate",
+        usage: "FILE FUNCTION --device auto|cpu|metal|cuda|tpu|xla-cpu|webgpu [--stablehlo OUTPUT]",
+        about: "Compile a function for a device",
+        options: []
+    ),
+    (
+        path: "device native",
+        usage: "FILE DEST [FUNCTION [--backend rustc|cranelift]]",
+        about: "Compile a scalar file or one numeric function to a native program",
+        options: []
+    ),
+    (
+        path: "device jit",
+        usage: "FILE FUNCTION [--check]",
+        about: "Answer rows of inputs from standard input with machine code",
+        options: []
+    ),
+    (
+        path: "device gpu",
+        usage: "FILE FUNCTION [--check] [--webgpu]",
+        about: "Answer all rows from standard input on a GPU, with Metal or WebGPU",
+        options: []
+    ),
+    (
+        path: "device coverage",
+        usage: "PATH [PATH...]",
+        about: "Report how many functions compile to machine code, and why others do not",
+        options: []
+    ),
+    (
+        path: "device compare",
+        usage: "FILE FUNCTION DEVICES COUNT",
+        about: "Compare results across devices",
+        options: []
+    )
+].
+
+isHelp(word) = word == "--help" | word == "-h".
+
+gather(lists) = {
+    step(all, i) = concat(all, lists[i]).
+    iterate([], count(lists), step)
+}.
+
+# The command with this path, or none.
+command(path) = [c for c in COMMANDS if c::path == path].
+groupNames(all) = [g[0] for g in all].
+
+answer(help, path, at) = finish((help: help, path: path, at: at)).
+helped(text) = answer(text, "", 0).
+
+# Split the command from its arguments, or answer a request for help.
+pub start(args) = {
+    n = count(args).
+    help = if(n == 0, true, args[0] == "help" | isHelp(args[0])).
+    drop = if(help & n > 0, 1, 0).
+    words = [args[i] for i in arange(drop, n, 1)].
+    most = if(count(words) < 3, count(words), 3).
+    if(count(words) == 0, helped(overview()), find(words, help, most))
+}.
+
+# The longest path that names a command or a group.
+find(words, help, n) = if {
+    n == 0 => fail(
+        join(
+            [
+                "unknown command ",
+                toJson(words[0]),
+                suggestion([words[0]]),
+                "\nRun ebo help to see the commands."
+            ],
+            ""
+        )
+    );
+    else => {
+        path = join([words[i] for i in arange(0, n, 1)], " ").
+        found = command(path).
+        groups = [g for g in concat(GROUPS, SUBGROUPS) if g[0] == path].
+        if {
+            count(found) > 0 => {
+                rest = [words[i] for i in arange(n, count(words), 1)].
+                if(
+                    help | count([a for a in rest if isHelp(a)]) > 0,
+                    helped(helpText(found[0])),
+                    answer("", path, n)
+                )
+            };
+            count(groups) > 0 => listed(words, n, path, groups[0][1]);
+            else => find(words, help, n - 1)
+        }
+    }
+}.
+
+listed(words, n, path, about) = {
+    listing = group(path, about).
+    if {
+        count(words) == n => helped(listing);
+        isHelp(words[n]) => helped(listing);
+        else => fail(
+            join(
+                [
+                    "unknown command ",
+                    toJson(words[n]),
+                    " in ebo ",
+                    path,
+                    suggestion([words[i] for i in arange(0, n + 1, 1)]),
+                    "\n\n",
+                    listing
+                ],
+                ""
+            )
+        )
+    }
+}.
+
+lastWord(path) = {
+    parts = split(path, " ").
+    parts[count(parts) - 1]
+}.
+
+suggestion(typed) = {
+    word = typed[count(typed) - 1].
+    moved = [m for m in MOVED if count(typed) == 1 & m[0] == word].
+    all = concat(
+        [c::path for c in COMMANDS],
+        groupNames(concat(GROUPS, SUBGROUPS))
+    ).
+    same = if(
+        count(moved) > 0,
+        [moved[0][1]],
+        [p for p in all if lastWord(p) == word]
+    ).
+    found = if(count(same) > 0, same, nearest(join(typed, " "), all)).
+    if(
+        count(found) == 0,
+        "",
+        join([". Did you mean ebo ", shortest(found), "?"], "")
+    )
+}.
+
+# The path with the fewest words is the most likely meaning of a shared one.
+shortest(paths) = {
+    size(path) = count(split(path, " ")).
+    step(best, i) = if(size(paths[i]) < size(best), paths[i], best).
+    iterate(paths[0], count(paths), step)
+}.
+
+# The closest of the choices, if it is close enough, as a list of at most one.
+nearest(word, choices) = if(
+    count(choices) == 0,
+    [],
+    {
+        far = [distance(word, c) for c in choices].
+        step(best, i) = if(far[i] < far[best], i, best).
+        best = iterate(0, count(choices), step).
+        if(
+            far[best] <= 1 + floor(count(codepoints(word)) / 5),
+            [choices[best]],
+            []
+        )
+    }
+).
+
+least(a, b) = if(a < b, a, b).
+
+# The inserted, dropped, replaced and swapped letters between two words.
+distance(left, right) = {
+    a = codepoints(left).
+    b = codepoints(right).
+    first = [i for i in arange(0, count(b) + 1, 1)].
+    rowStep(rows, k) = {
+        i = k + 1.
+        above = rows[1].
+        twoUp = rows[0].
+        cell(row, m) = {
+            j = m + 1.
+            change = above[j - 1] + if(a[i - 1] != b[j - 1], 1, 0).
+            best = least(change, least(above[j], row[j - 1]) + 1).
+            swapped = if(
+                i > 1 & j > 1,
+                if(
+                    a[i - 1] == b[j - 2],
+                    a[i - 2] == b[j - 1],
+                    false
+                ),
+                false
+            ).
+            concat(row, [if(swapped, least(best, twoUp[j - 2] + 1), best)])
+        }.
+        [above, iterate([i], count(b), cell)]
+    }.
+    rows = iterate([first, first], count(a), rowStep).
+    rows[1][count(b)]
+}.
+
+spaces(n) = join([" " for i in arange(0, n, 1)], "").
+
+width(text) = count(codepoints(text)).
+
+columns(rows) = {
+    most = {
+        step(best, i) = if(width(rows[i][0]) > best, width(rows[i][0]), best).
+        iterate(0, count(rows), step)
+    }.
+    join(
+        [
+            join(["  ", r[0], spaces(most - width(r[0])), "  ", r[1], "\n"], "")
+            for r in rows
+        ],
+        ""
+    )
+}.
+
+overview() = {
+    daily = [
+        [c::path, c::about]
+        for c in COMMANDS
+        if count(split(c::path, " ")) == 1
+    ].
+    join(
+        [
+            "Usage: ebo COMMAND [ARGUMENTS]\n\nEveryday commands\n",
+            columns(daily),
+            "\nMore commands, by purpose\n",
+            columns(GROUPS),
+            "\nRun ebo GROUP to list its commands, or add --help to any command.\nPut --memory-limit SIZE|none before a command to change the memory limit.\nEbo keeps parsed files and check results in your cache folder. EBO_CACHE names another folder, or off.\n"
+        ],
+        ""
+    )
+}.
+
+# The name of an entry under `path`, or none.
+below(path, entry) = {
+    parts = split(entry, " ").
+    lead = count(split(path, " ")).
+    if(
+        count(parts) != lead + 1,
+        [],
+        if(
+            join([parts[i] for i in arange(0, lead, 1)], " ") == path,
+            [parts[lead]],
+            []
+        )
+    )
+}.
+
+group(path, about) = {
+    all = concat([[c::path, c::about] for c in COMMANDS], SUBGROUPS).
+    rows = gather([[[name, e[1]] for name in below(path, e[0])] for e in all]).
+    join(
+        [about, "\n\nUsage: ebo ", path, " COMMAND [ARGUMENTS]\n\n", columns(rows)],
+        ""
+    )
+}.
+
+# Trailing spaces and tabs of a line go.
+usageText(c) = {
+    forms = split(c::usage, "\n").
+    join(
+        [
+            concat(
+                replaceRegex(
+                    join(
+                        [
+                            if(i == 0, "Usage:", "      "),
+                            " ebo ",
+                            c::path,
+                            " ",
+                            forms[i]
+                        ],
+                        ""
+                    ),
+                    "\\s+$",
+                    ""
+                ),
+                "\n"
+            )
+            for i in arange(0, count(forms), 1)
+        ],
+        ""
+    )
+}.
+
+helpText(c) = join(
+    [
+        c::about,
+        "\n\n",
+        usageText(c),
+        if(count(c::options) == 0, "", concat("\n", columns(c::options)))
+    ],
+    ""
+).
+
+flags(c) = [
+    w
+    for w in gather(
+        [
+            split(replaceRegex(t, "[\\[\\]|\n]", " "), " ")
+            for t in concat([c::usage], [o[0] for o in c::options])
+        ]
+    )
+    if matchesRegex(w, "^--")
+].
+
+# Explain arguments that fit none of this command's forms.
+pub mistake(path, args) = {
+    c = command(path)[0].
+    known = flags(c).
+    unknown = [a for a in args if matchesRegex(a, "^--") & !(a in known)].
+    problem = if {
+        count(unknown) > 0 => {
+            near = nearest(unknown[0], known).
+            join(
+                [
+                    "unknown option ",
+                    unknown[0],
+                    if(
+                        count(near) == 0,
+                        "",
+                        join([". Did you mean ", near[0], "?"], "")
+                    )
+                ],
+                ""
+            )
+        };
+        count(args) == 0 => "missing arguments";
+        else => "these arguments don't fit"
+    }.
+    finish(
+        join(
+            [problem, "\n", usageText(c), "Run ebo ", path, " --help for details."],
+            ""
+        )
+    )
+}.

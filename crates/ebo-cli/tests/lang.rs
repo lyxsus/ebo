@@ -80,6 +80,7 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/stream",
         "lang/session",
         "lang/model",
+        "lang/commands",
         "lang/neural",
         "lang/generate",
         "lang/choices",
