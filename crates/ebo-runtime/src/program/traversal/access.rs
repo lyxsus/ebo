@@ -18,7 +18,7 @@ impl Engine<'_> {
     ) -> Result<Rc<Relation>> {
         match v {
             Value::Relationship(r) => Ok(r),
-            Value::Pattern(p) => Relation::pattern(p)
+            Value::Pattern(p) => Relation::pattern(*p)
                 .map(Rc::new)
                 .map_err(|e| self.error(env, node, "G002", e)),
             _ => Err(self.error(
@@ -263,7 +263,7 @@ impl Engine<'_> {
                     return graph
                         .clone()
                         .start(start)
-                        .map(Value::Question)
+                        .map(|v| Value::Question(Box::new(v)))
                         .map_err(|e| self.error(env, node, "K001", e));
                 }
                 let data = match &source {

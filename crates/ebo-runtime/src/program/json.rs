@@ -56,7 +56,7 @@ impl Reader<'_> {
     fn value(&mut self, depth: usize) -> Result<Value> {
         let depth = depth.checked_sub(1).ok_or("JSON is nested too deeply")?;
         Ok(match self.peek() {
-            b'"' => Value::String(self.string()?),
+            b'"' => Value::String(self.string()?.into()),
             b'[' => {
                 self.at += 1;
                 let mut items = vec![];
@@ -101,7 +101,7 @@ fn number(token: &str) -> Result<Value> {
     Ok(match parse_number(token).map_err(|e| e.to_string())? {
         Atom::Decimal(n, _) => {
             let negative_zero = n.is_zero() && token.starts_with('-');
-            Value::Exact(Atom::Decimal(n, negative_zero))
+            Value::Exact(Box::new(Atom::Decimal(n, negative_zero)))
         }
         whole => Value::from_atom(whole),
     })
@@ -113,8 +113,10 @@ pub(super) fn kind(value: &Value) -> Result<&'static str> {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
         Value::Integer(_) => "integer",
-        Value::Exact(Atom::Num(n) | Atom::Decimal(n, _)) if n.is_integer() => "integer",
-        Value::Exact(Atom::Num(_) | Atom::Decimal(..)) => "number",
+        Value::Exact(atom) if matches!(&**atom, Atom::Num(n) | Atom::Decimal(n, _) if n.is_integer()) => {
+            "integer"
+        }
+        Value::Exact(atom) if matches!(**atom, Atom::Num(_) | Atom::Decimal(..)) => "number",
         Value::String(_) => "string",
         Value::List(_) => "array",
         Value::Record(_) => "object",
@@ -150,9 +152,14 @@ fn write(value: &Value, out: &mut String) -> Result<()> {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Integer(n) => out.push_str(&n.to_string()),
-        Value::Exact(Atom::Num(n)) if n.is_integer() => out.push_str(&n.to_string()),
-        Value::Exact(Atom::Num(n)) => out.push_str(&digits(n)?),
-        Value::Exact(Atom::Decimal(n, negative_zero)) => {
+        Value::Exact(atom)
+            if let Atom::Num(n) = &**atom
+                && n.is_integer() =>
+        {
+            out.push_str(&n.to_string())
+        }
+        Value::Exact(atom) if let Atom::Num(n) = &**atom => out.push_str(&digits(n)?),
+        Value::Exact(atom) if let Atom::Decimal(n, negative_zero) = &**atom => {
             if *negative_zero && n.is_zero() {
                 out.push('-');
             }

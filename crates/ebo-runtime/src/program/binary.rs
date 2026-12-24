@@ -65,7 +65,9 @@ pub(super) fn scalar(v: &Value) -> Checked<Scalar> {
         Value::Bool(b) => Ok(Scalar::Bool(*b)),
         Value::Integer(n) => Ok(Scalar::Int((*n).into())),
         Value::Float(x) => Ok(Scalar::Float(x.value())),
-        Value::Exact(Atom::Decimal(n, true)) if n.is_zero() => Ok(Scalar::Float(-0.0)),
+        Value::Exact(atom) if matches!(&**atom, Atom::Decimal(n, true) if n.is_zero()) => {
+            Ok(Scalar::Float(-0.0))
+        }
         _ => {
             let n = tensor::number(v).map_err(|_| "expected a binary scalar")?;
             if n.is_integer() {
@@ -137,7 +139,7 @@ pub(super) fn tensor(dtype: DType, shape: Option<Vec<usize>>, v: &Value) -> Chec
                 t.shape()
             ));
         }
-        return Ok(t.clone());
+        return Ok(*t.clone());
     }
     let mut flat = Vec::new();
     let inferred = infer(v, &mut flat, 0)?;
@@ -199,7 +201,7 @@ pub(super) fn gather(x: &Value, route: &Value, axis: usize) -> Checked<Value> {
             if t.len() / (*n).max(1) > LIMIT / ids.len().max(1) && !ids.is_empty() {
                 return Err("gather exceeds element budget".into());
             }
-            t.gather(axis, &ids).map(Value::Dense)
+            t.gather(axis, &ids).map(|v| Value::Dense(Box::new(v)))
         }
         Value::List(xs) if axis == 0 => {
             let mut remaining = LIMIT;
@@ -240,12 +242,9 @@ pub(super) fn index(x: &Value, key: &Value) -> Checked<Value> {
     }
     if matches!(
         x,
-        Value::Rows(_)
-            | Value::Graph(_)
-            | Value::Axis(_)
-            | Value::Fixed(_)
-            | Value::Exact(Atom::Set(_))
-    ) {
+        Value::Rows(_) | Value::Graph(_) | Value::Axis(_) | Value::Fixed(_)
+    ) || matches!(x, Value::Exact(atom) if matches!(**atom, Atom::Set(_)))
+    {
         return super::ordered::nth(x, integer(key)?);
     }
     if matches!(key, Value::List(_) | Value::Dense(_)) {
@@ -267,7 +266,7 @@ pub(super) fn index(x: &Value, key: &Value) -> Checked<Value> {
             if view.shape().is_empty() {
                 extract(&view, 0)
             } else {
-                Ok(Value::Dense(view))
+                Ok(Value::Dense(Box::new(view)))
             }
         }
         _ => Err(format!("cannot index {}", x.kind())),
@@ -291,13 +290,13 @@ pub(super) fn concat(parts: &[Value]) -> Checked<Value> {
         .iter()
         .map(|x| {
             if let Value::Dense(t) = x {
-                Ok(t)
+                Ok(&**t)
             } else {
                 Err("concat requires all tensors")
             }
         })
         .collect::<StdResult<Vec<_>, _>>()?;
-    Tensor::concat(&ts).map(Value::Dense)
+    Tensor::concat(&ts).map(|v| Value::Dense(Box::new(v)))
 }
 
 fn apply(name: &str, args: &[Value]) -> Checked<Value> {
@@ -307,7 +306,7 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
             "shapeOf" | "dtype" | "toList" | "byteLength" | "tensorBytes"
         )
     {
-        return apply(name, &[Value::Dense(t.positional()?)]);
+        return apply(name, &[Value::Dense(Box::new(t.positional()?))]);
     }
     match (name, args) {
         ("shapeOf", [Value::Cells(t)]) => Ok(Value::List(
@@ -317,17 +316,19 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
                 .collect(),
         )),
         ("dtype", [Value::Cells(t)]) => Ok(Value::String(
-            t.dtype().ok_or("untyped feature cells")?.to_string(),
+            t.dtype().ok_or("untyped feature cells")?.to_string().into(),
         )),
         ("fromBase64", [Value::String(s)]) => Bytes::from_base64(s).map(Value::Bytes),
         ("fromHex", [Value::String(s)]) => Bytes::from_hex(s).map(Value::Bytes),
-        ("toHex", [Value::Bytes(b)]) => Ok(Value::String(b.hex())),
-        ("toBase64", [Value::Bytes(b)]) => Ok(Value::String(b.base64())),
+        ("toHex", [Value::Bytes(b)]) => Ok(Value::String(b.hex().into())),
+        ("toBase64", [Value::Bytes(b)]) => Ok(Value::String(b.base64().into())),
         ("byteLength", [Value::Bytes(b)]) => Ok(Value::Integer(b.len() as i64)),
         ("byteLength", [Value::Dense(t)]) => Ok(Value::Integer(t.byte_len() as i64)),
-        ("tensor", [Value::String(s), x]) => tensor(s.parse()?, None, x).map(Value::Dense),
+        ("tensor", [Value::String(s), x]) => {
+            tensor(s.parse()?, None, x).map(|v| Value::Dense(Box::new(v)))
+        }
         ("tensor", [Value::String(s), shape, x]) => {
-            tensor(s.parse()?, Some(indices(shape)?), x).map(Value::Dense)
+            tensor(s.parse()?, Some(indices(shape)?), x).map(|v| Value::Dense(Box::new(v)))
         }
         ("tensorBytes", [Value::Dense(t)]) => Ok(Value::Bytes(t.bytes())),
         ("shapeOf", [Value::Dense(t)]) => Ok(Value::List(
@@ -336,7 +337,7 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
                 .map(|n| Value::Integer(*n as i64))
                 .collect(),
         )),
-        ("dtype", [Value::Dense(t)]) => Ok(Value::String(t.dtype().to_string())),
+        ("dtype", [Value::Dense(t)]) => Ok(Value::String(t.dtype().to_string().into())),
         ("toList", [Value::Dense(t)]) => to_list(t),
         ("toList", [Value::Bytes(b)]) if b.len() <= LIMIT => Ok(Value::List(
             b.as_slice()
@@ -344,14 +345,16 @@ fn apply(name: &str, args: &[Value]) -> Checked<Value> {
                 .map(|v| Value::Integer(i64::from(*v)))
                 .collect(),
         )),
-        ("reshape", [Value::Dense(t), shape]) => t.reshape(indices(shape)?).map(Value::Dense),
+        ("reshape", [Value::Dense(t), shape]) => t
+            .reshape(indices(shape)?)
+            .map(|v| Value::Dense(Box::new(v))),
         ("slice", [Value::Bytes(b), a, z]) => b.slice(integer(a)?..integer(z)?).map(Value::Bytes),
-        ("slice", [Value::Dense(t), a, z]) => {
-            t.slice(0, integer(a)?..integer(z)?).map(Value::Dense)
-        }
+        ("slice", [Value::Dense(t), a, z]) => t
+            .slice(0, integer(a)?..integer(z)?)
+            .map(|v| Value::Dense(Box::new(v))),
         ("slice", [Value::Dense(t), axis, a, z]) => t
             .slice(integer(axis)?, integer(a)?..integer(z)?)
-            .map(Value::Dense),
+            .map(|v| Value::Dense(Box::new(v))),
         ("gather", [x, route, axis]) => gather(x, route, integer(axis)?),
         _ => Err(format!("invalid binary arguments to {name}")),
     }
@@ -382,7 +385,7 @@ impl Engine<'_> {
                 .map(|arg| self.eval(env, &arg))
                 .collect::<Result<_>>()?;
             return tensor(dtype, None, &Value::List(elements))
-                .map(Value::Dense)
+                .map(|v| Value::Dense(Box::new(v)))
                 .map_err(|e| self.error(env, node, "B001", e));
         }
         let mut value = self.eval(env, &head)?;

@@ -2,7 +2,7 @@
 //! work. The Rust parser still loads them, and every program.
 mod boot;
 
-use crate::program::{Value, trusted_call};
+use crate::program::{Value, fast::Shipped};
 use ebo_modules::{Program, Source};
 use ebo_syntax::{Diagnostic, Entry, Parse};
 
@@ -22,14 +22,16 @@ fn library(name: &str, text: &str) -> Result<Program, String> {
 }
 
 fn formatted(source: &str, entry: Entry) -> Result<String, String> {
-    let program = library("format.ebo", FORMAT)?;
     let arguments = vec![
         Value::String(source.into()),
-        Value::String(format!("{entry:?}")),
+        Value::String(format!("{entry:?}").into()),
     ];
-    let Value::Record(answer) =
-        trusted_call(&program, "formatted", arguments).map_err(|e| e.to_string())?
-    else {
+    thread_local! {
+        static LINKED: Shipped =
+            Shipped::new(library("format.ebo", FORMAT).expect("the formatter links"));
+    }
+    let answer = LINKED.with(|program| program.call("formatted", arguments));
+    let Value::Record(answer) = answer.map_err(|e| e.to_string())? else {
         return Err("the formatter returned no record".into());
     };
     match (answer.get("ok"), answer.get("text"), answer.get("message")) {
@@ -51,4 +53,85 @@ pub fn format(parsed: &Parse) -> Result<String, Diagnostic> {
         range: root.text_range(),
         message,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !["target", "node_modules", ".git", "dist"].contains(&name.as_str()) {
+                    sources(&path, found);
+                }
+            } else if name.ends_with(".ebo") {
+                found.push(path);
+            }
+        }
+    }
+
+    /// The compact form runs both tools without help, and every answer is the
+    /// evaluator's. Half of each source exercises error recovery.
+    fn agree(limit: u64) {
+        let mut paths = vec![];
+        sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            &mut paths,
+        );
+        paths.retain(|p| p.metadata().is_ok_and(|m| m.len() < limit));
+        paths.sort();
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+        std::thread::scope(|scope| {
+            for worker in 0..workers {
+                let paths = &paths;
+                scope.spawn(move || {
+                    let tool = Shipped::new(library("format.ebo", FORMAT).unwrap());
+                    let parser = Shipped::new(library("parser.ebo", PARSER).unwrap());
+                    for path in paths.iter().skip(worker).step_by(workers) {
+                        let text = std::fs::read_to_string(path).unwrap();
+                        let half = text.chars().take(text.chars().count() / 2).collect();
+                        for (source, entry) in [
+                            (text.clone(), "Program"),
+                            (half, "Program"),
+                            (text, "Expression"),
+                        ] {
+                            let arguments = || {
+                                vec![
+                                    Value::String(source.clone().into()),
+                                    Value::String(entry.into()),
+                                ]
+                            };
+                            for (tool, name) in [(&parser, "parse"), (&tool, "formatted")] {
+                                let quick = tool.quick(name, arguments());
+                                let quick = quick.unwrap_or_else(|| {
+                                    panic!("{name} gave up on {path:?} as {entry}")
+                                });
+                                let known = tool.reference(name, arguments()).unwrap();
+                                assert!(
+                                    crate::program::fast::equal(&quick, &known),
+                                    "{name} differs on {path:?} as {entry}"
+                                );
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn the_compact_form_answers_like_the_evaluator() {
+        agree(if cfg!(debug_assertions) { 60 } else { 700 });
+    }
+
+    /// Every source in the repository. Takes many minutes.
+    #[test]
+    #[ignore]
+    fn the_compact_form_answers_like_the_evaluator_everywhere() {
+        agree(u64::MAX);
+    }
 }

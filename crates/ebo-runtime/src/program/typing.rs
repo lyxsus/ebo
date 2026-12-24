@@ -193,15 +193,16 @@ impl Engine<'_> {
                 }
                 Ok(Type::Product(contract.into()))
             }
-            Value::Exact(crate::exact::Atom::Domain(d)) => Type::primitive(&d.to_string())
-                .ok_or_else(|| {
+            Value::Exact(ref atom) if let crate::exact::Atom::Domain(d) = &**atom => {
+                Type::primitive(&d.to_string()).ok_or_else(|| {
                     self.error(
                         env,
                         node,
                         "T003",
                         format!("{d} is not a supported value contract"),
                     )
-                }),
+                })
+            }
             Value::Native(ebo_modules::standard::Native::Declaration(ty)) if ty == "Float32" => {
                 Ok(Type::Primitive("Float32"))
             }

@@ -350,8 +350,8 @@ pub fn pack(cells: &[i64]) -> Checked<Value> {
                 ("count", Value::Integer(n as i64)),
                 ("base", Value::Integer(base)),
                 ("split", Value::Integer(split)),
-                ("values", Value::Dense(values)),
-                (name, Value::Dense(codes)),
+                ("values", Value::Dense(Box::new(values))),
+                (name, Value::Dense(Box::new(codes))),
             ]
             .into_iter()
             .map(|(k, v)| (k.to_owned(), v))

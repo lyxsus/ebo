@@ -383,7 +383,7 @@ impl Cells {
             record.insert("imputed".into(), Value::Bool(cell.imputed()));
         }
         if let State::Pending(_, why) = &cell.state {
-            record.insert("reason".into(), Value::String(why.clone()));
+            record.insert("reason".into(), Value::String(why.clone().into()));
         }
         Ok(Value::Record(record.into()))
     }

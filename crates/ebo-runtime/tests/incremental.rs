@@ -36,7 +36,7 @@ fn plan(s: &str) -> Plan {
     else {
         panic!()
     };
-    p
+    *p
 }
 fn edit(w: &Watch, add: bool, s: &str) -> Watch {
     let v = w.view();

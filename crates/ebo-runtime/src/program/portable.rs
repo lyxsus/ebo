@@ -1,6 +1,7 @@
-use super::Value;
+use super::{Value, text::Text, values::Fields};
 use num_integer::Integer;
 use serde_json::Value as Json;
+use std::rc::Rc;
 type Result<T> = std::result::Result<T, String>;
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
@@ -73,34 +74,47 @@ fn find(text: &str, pattern: &str) -> Result<Value> {
         byte = to;
         Value::Integer(position as i64)
     };
+    let names = Rc::new(
+        ["end", "groups", "start", "text"]
+            .map(String::from)
+            .to_vec(),
+    );
     let mut found = vec![];
     for captures in regex.captures_iter(text) {
         if found.len() == 1 << 22 {
             return Err("too many matches".into());
         }
         let whole = captures.get(0).unwrap();
+        let text = Text::from(whole.as_str());
         // A group that took no part in the match reads as an empty string.
         let groups = captures
             .iter()
             .skip(1)
-            .map(|g| Value::String(g.map_or("", |g| g.as_str()).into()))
+            .map(|g| {
+                Value::String(match g {
+                    Some(g) if g.range() == whole.range() => text.clone(),
+                    Some(g) => g.as_str().into(),
+                    None => Text::default(),
+                })
+            })
             .collect();
-        found.push(Value::Record(
-            [
-                ("text".into(), Value::String(whole.as_str().into())),
-                ("start".into(), advance(whole.start())),
-                ("end".into(), advance(whole.end())),
-                ("groups".into(), Value::List(groups)),
-            ]
-            .into(),
-        ));
+        let start = advance(whole.start());
+        found.push(Value::Record(Fields::shaped(
+            names.clone(),
+            vec![
+                advance(whole.end()),
+                Value::List(groups),
+                start,
+                Value::String(text),
+            ],
+        )));
     }
     Ok(Value::List(found.into()))
 }
 pub fn decode(j: Json) -> Result<Value> {
     Ok(match j {
         Json::Bool(b) => Value::Bool(b),
-        Json::String(s) => Value::String(s),
+        Json::String(s) => Value::String(s.into()),
         Json::Number(n) => Value::Integer(
             n.as_i64()
                 .ok_or("expected signed integer (parseJson reads other numbers from text)")?,
@@ -119,7 +133,7 @@ pub fn encode(v: Value) -> Result<Json> {
         Value::Null => Json::Null,
         Value::Bool(b) => b.into(),
         Value::Integer(i) => i.into(),
-        Value::String(s) => s.into(),
+        Value::String(s) => s.as_str().into(),
         Value::List(a) => Json::Array(a.into_iter().map(encode).collect::<Result<_>>()?),
         Value::Record(o) => Json::Object(
             o.into_iter()
@@ -155,7 +169,7 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
     use Value::{Integer as I, List as L, String as S};
     Ok(match (op, xs) {
         ("parseXml", [S(s)]) => return super::xml::parse(s),
-        ("toXml", [v]) => return super::xml::serialize(v).map(S),
+        ("toXml", [v]) => return super::xml::serialize(v).map(|s| S(s.into())),
         ("sortOrder", [L(items)]) => {
             let mut keys = (0..items.len()).collect::<Vec<_>>();
             if items.iter().all(|v| matches!(v, I(_))) {
@@ -188,23 +202,27 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             _,
         ) => return super::collections::run(op, xs),
         ("trim", [S(x)]) => S(x.trim().into()),
-        ("upper", [S(x)]) => S(x.to_uppercase()),
-        ("lower", [S(x)]) => S(x.to_lowercase()),
+        ("upper", [S(x)]) => S(x.to_uppercase().into()),
+        ("lower", [S(x)]) => S(x.to_lowercase().into()),
         ("words", [S(x)]) => strings(x.split_whitespace())?,
         ("lines", [S(x)]) => strings(x.lines())?,
-        ("split", [S(x), S(y)]) if !y.is_empty() => strings(x.split(y))?,
+        ("split", [S(x), S(y)]) if !y.is_empty() => strings(x.split(y.as_str()))?,
         ("join", [L(xs), S(sep)]) => {
             let items = row(xs)?;
             if sep.len().saturating_mul(items.len().saturating_sub(1)) > 16 << 20 {
                 return Err("separator expansion exceeds 16 MiB".into());
             }
-            S(items.join(sep))
+            S(items.join(sep).into())
         }
         ("replace", [S(x), S(before), S(after)]) => {
-            if x.matches(before).count().saturating_mul(after.len()) > 16 << 20 {
+            if x.matches(before.as_str())
+                .count()
+                .saturating_mul(after.len())
+                > 16 << 20
+            {
                 return Err("replacement exceeds 16 MiB".into());
             }
-            S(x.replace(before, after))
+            S(x.replace(before.as_str(), after).into())
         }
         ("parseInt", [S(x)]) => I(x.parse().map_err(|_| "invalid signed integer")?),
         ("codepoints", [S(x)]) if x.chars().count() <= 65536 => {
@@ -214,8 +232,8 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
         ("fromUtf8", [Value::Bytes(b)]) => S(std::str::from_utf8(b.as_slice())
             .map_err(|e| e.to_string())?
             .into()),
-        ("sha256", [Value::Bytes(b)]) => S(b.sha256()),
-        ("digest", [Value::Bytes(b), S(name)]) => S(digest(b.as_slice(), name)?),
+        ("sha256", [Value::Bytes(b)]) => S(b.sha256().into()),
+        ("digest", [Value::Bytes(b), S(name)]) => S(digest(b.as_slice(), name)?.into()),
         ("matchesRegex", [S(x), S(p)]) => Value::Bool(regex(p)?.is_match(x)),
         ("floor", [x]) => floor(x)?,
         ("replaceRegex", [S(x), S(p), S(with)]) => {
@@ -223,11 +241,11 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             if (regex.find_iter(x).count()).saturating_mul(with.len()) > 16 << 20 {
                 return Err("replacement exceeds 16 MiB".into());
             }
-            S(regex.replace_all(x, with.as_str()).into_owned())
+            S(regex.replace_all(x, with.as_str()).into_owned().into())
         }
         ("findRegex", [S(x), S(p)]) => find(x, p)?,
         ("parseJson", [S(x)]) => return super::json::parse(x),
-        ("toJson", [v]) => return super::json::serialize(v).map(S),
+        ("toJson", [v]) => return super::json::serialize(v).map(|s| S(s.into())),
         ("null", []) => Value::Null,
         ("jsonKind", [v]) => S(super::json::kind(v)?.into()),
         ("isNull", [v]) => Value::Bool(matches!(v, Value::Null)),
@@ -255,7 +273,8 @@ pub(super) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             }
             S(
                 String::from_utf8(w.into_inner().map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?,
+                    .map_err(|e| e.to_string())?
+                    .into(),
             )
         }
         ("gcd" | "lcm", [I(a), I(b)]) => {

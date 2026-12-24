@@ -69,11 +69,8 @@ fn portable(v: &Value) -> Result<Json> {
         Value::Float(f) => {
             Ok(json!({"precision":format!("{:?}",f.precision()),"bits":f.value().to_bits()}))
         }
-        Value::Iri(_)
-        | Value::Integer(_)
-        | Value::String(_)
-        | Value::Bool(_)
-        | Value::Exact(crate::exact::Atom::Num(_)) => session::wire(v),
+        Value::Iri(_) | Value::Integer(_) | Value::String(_) | Value::Bool(_) => session::wire(v),
+        Value::Exact(atom) if matches!(**atom, crate::exact::Atom::Num(_)) => session::wire(v),
         _ => Err(format!(
             "{} is not portable in a model contract. Supply explicit data and source revisions",
             v.kind()

@@ -30,12 +30,10 @@ impl Unary {
     pub(super) fn apply(self, value: &Value) -> Result<Value> {
         if self == Self::StopGradient && !matches!(value, Value::Dual(_)) {
             // Preserve the exact primal and its signed zero.
-            if !matches!(
-                value,
-                Value::Float(_)
-                    | Value::Integer(_)
-                    | Value::Exact(crate::exact::Atom::Num(_) | crate::exact::Atom::Decimal(..))
-            ) {
+            if !matches!(value, Value::Float(_) | Value::Integer(_))
+                && !matches!(value, Value::Exact(atom)
+                if matches!(**atom, crate::exact::Atom::Num(_) | crate::exact::Atom::Decimal(..)))
+            {
                 return Err(err("stopGradient requires a closed real scalar"));
             }
             return Ok(value.clone());

@@ -82,7 +82,7 @@ pub(super) fn arithmetic(op: Op, values: &[Value]) -> Result<Value> {
             );
         }
     };
-    Ok(Value::Tracked(out))
+    Ok(Value::Tracked(Box::new(out)))
 }
 
 #[derive(Clone, PartialEq)]
@@ -131,7 +131,7 @@ impl Tree {
     fn build(&self, vars: &[Var], tracked: bool) -> Result<Value> {
         self.build_with(&|i| {
             if tracked {
-                Ok(Value::Tracked(vars[i].clone()))
+                Ok(Value::Tracked(Box::new(vars[i].clone())))
             } else {
                 vars[i].primal()
             }
@@ -385,7 +385,7 @@ impl Engine<'_> {
             return x
                 .tape
                 .push(y, graph::Rule::Replay(x.id, instance, id, node.clone()))
-                .map(Value::Tracked)
+                .map(|v| Value::Tracked(Box::new(v)))
                 .map_err(|e| fault(self, e));
         }
         if name == "batchMean" {
@@ -428,9 +428,9 @@ pub(super) fn solve(xs: &[Value], threshold: Option<&Value>) -> Result<Value> {
                 .map_err(|e| e.message)
         })
         .transpose()?;
-    Ok(Value::Tracked(
+    Ok(Value::Tracked(Box::new(
         t.read(&xs[0], p)?.solve(&t.read(&xs[1], p)?, cutoff)?,
-    ))
+    )))
 }
 /// Row-major scalar gather. A repeated parameter occurrence remains a
 /// repeated tape edge, so its pullback adds all corresponding contributions.
@@ -452,5 +452,7 @@ pub(super) fn feature_stack(
         return Err("expected same-precision scalar features".into());
     }
     let first = rows.first().ok_or("cannot infer an empty tracked block")?;
-    first.stack(&layout, &rows).map(Value::Tracked)
+    first
+        .stack(&layout, &rows)
+        .map(|v| Value::Tracked(Box::new(v)))
 }

@@ -318,7 +318,7 @@ pub(super) fn wire(v: &Value) -> Checked<Json> {
             json!({"axes":wire(&c.axis_values())?,"dtype":c.dtype().map(|d|d.to_string()),"snapshot":c.snapshot(),"cells":states})
         }
         Value::Labeled(x) => {
-            json!({"tensor":wire(&Value::Dense(x.positional()?))?,"axes":wire(&x.axis_values())?})
+            json!({"tensor":wire(&Value::Dense(Box::new(x.positional()?)))?,"axes":wire(&x.axis_values())?})
         }
         Value::Axis(a) => {
             json!({"space":a.space(),"snapshot":a.snapshot(),"keys":a.keys().iter().map(|k|k.text()).collect::<Vec<_>>()})
@@ -331,7 +331,7 @@ pub(super) fn wire(v: &Value) -> Checked<Json> {
         Value::Integer(n) => json!(n),
         Value::Null => Json::Null,
         Value::Bool(b) => json!(b),
-        Value::String(s) => json!(s),
+        Value::String(s) => json!(**s),
         Value::Iri(i) => json!({"iri":i.as_str()}),
         Value::Rows(rows) => {
             let keys = rows
@@ -423,7 +423,7 @@ impl Contract {
                     }
                 }
             }
-            return Ok(Value::Dense(tensor));
+            return Ok(Value::Dense(Box::new(tensor)));
         }
         let bad = || format!("observation expected {}", self.dtype);
         Ok(match self.dtype.as_str() {
@@ -542,7 +542,7 @@ impl Engine<'_> {
             Some(n) => wire(&self.eval(env, n)?).map_err(|e| bad(self, &e))?,
             None => Json::Null,
         };
-        self.typed_request(env, node, channel, contract, payload)
+        self.typed_request(env, node, channel.to_string(), contract, payload)
     }
 
     pub(super) fn typed_request(

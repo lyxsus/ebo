@@ -35,6 +35,7 @@ mod checks;
 mod collections;
 mod columns;
 mod packed;
+pub mod text;
 mod texts;
 pub use packed::{Packed, Short};
 pub use texts::{Store, Stores, date, moment, pack_texts};
@@ -55,6 +56,7 @@ pub use checks::{CHECKS_PER_SITE, Omitted};
 pub use values::{Fields, Items, Map};
 mod expr;
 mod facets;
+pub(crate) mod fast;
 pub mod features;
 pub mod labeled;
 mod logic;
@@ -122,14 +124,14 @@ pub enum Value {
     Derivation(Rc<crate::logic::Derivation>),
     Evidence(Rc<crate::logic::Evidence>),
     /// A symbolic graph, row set or claim, used to check a proof.
-    Question(crate::logic::replay::Question),
+    Question(Box<crate::logic::replay::Question>),
     Iri(Iri),
     Term(Ground),
     Vocabulary(Iri),
-    String(String),
+    String(text::Text),
     Bytes(ebo_binary::Bytes),
-    Dense(ebo_binary::Tensor),
-    Stream(stream::Stream),
+    Dense(Box<ebo_binary::Tensor>),
+    Stream(Box<stream::Stream>),
     Optimizer(Rc<training::State>),
     Quantized(Rc<weights::Weight>),
     Labeled(Rc<labeled::Labeled>),
@@ -145,7 +147,7 @@ pub enum Value {
     Frame(Rc<crate::neural::Frame>),
     Backward(Rc<crate::neural::Backward>),
     Dual(Dual),
-    Tracked(ad::Var),
+    Tracked(Box<ad::Var>),
     Unary(Unary),
     Lambda(Rc<Lambda>),
     Gradient(Rc<Value>),
@@ -166,7 +168,7 @@ pub enum Value {
     CountPlan(Rc<crate::discovery::CountPlan>),
     Discovery(Rc<serde_json::Value>),
     Linear(crate::tensor::Precision, crate::tensor::LinearOp),
-    Exact(crate::exact::Atom),
+    Exact(Box<crate::exact::Atom>),
     Residual(crate::exact::Expr),
     Solution(Rc<crate::exact::Solution>),
     Fixed(Rc<crate::exact::Fixed>),
@@ -174,6 +176,8 @@ pub enum Value {
     Proof(crate::exact::Proof),
     Rule(crate::exact::Rule),
     Partial(Rc<Partial>),
+    /// A function of the compact form. It never leaves a run of `fast`.
+    Compiled(Rc<fast::Closure>),
     /// A function that keeps its answers.
     Remembered(Rc<remember::Remembered>),
     Calculation {
@@ -193,9 +197,9 @@ pub enum Value {
     Module(Instance),
     Namespace(Vec<Value>),
     Single {
-        name: String,
+        name: Box<String>,
         value: Rc<Value>,
-        origin: String,
+        origin: Box<String>,
     },
     Candidates(Vec<Candidate>),
     Function(Instance, BindingId),
@@ -206,7 +210,7 @@ pub enum Value {
     Cards(Rc<crate::interactive::Cards>),
     Selection(Rc<crate::interactive::Cards>, Rc<crate::interactive::Key>),
     Interaction(Rc<serde_json::Value>),
-    Pattern(Plan),
+    Pattern(Box<Plan>),
     Traversal(Rc<traversal::Traversal>),
     Shape(Rc<traversal::Shape>),
     Relationship(Rc<traversal::Relation>),
@@ -217,7 +221,7 @@ pub enum Value {
     Explanation {
         negative: bool,
         rows: Rc<Rows>,
-        key: Key,
+        key: Box<Key>,
     },
     /// Every row that agrees with the chosen columns. The rows stay shared.
     Explanations {
@@ -287,7 +291,7 @@ impl Value {
             Self::Claim(_) => "claim",
             Self::Proof(_) => "proof",
             Self::Rule(_) => "rule",
-            Self::Partial(_) | Self::Remembered(_) => "function",
+            Self::Partial(_) | Self::Remembered(_) | Self::Compiled(_) => "function",
             Self::Calculation { .. } => "explanation",
             Self::Null => "null",
             Self::Bool(_) => "boolean",
@@ -341,13 +345,18 @@ impl Value {
             }
             Self::Bool(b) => Some(oxrdf::Term::Literal((*b).into()).into()),
             Self::Integer(i) => Some(oxrdf::Term::Literal((*i).into()).into()),
-            Self::Exact(crate::exact::Atom::Num(n)) if n.is_integer() => Some(
-                oxrdf::Term::Literal(oxrdf::Literal::new_typed_literal(
-                    n.to_string(),
-                    oxrdf::vocab::xsd::INTEGER,
-                ))
-                .into(),
-            ),
+            Self::Exact(atom)
+                if let crate::exact::Atom::Num(n) = &**atom
+                    && n.is_integer() =>
+            {
+                Some(
+                    oxrdf::Term::Literal(oxrdf::Literal::new_typed_literal(
+                        n.to_string(),
+                        oxrdf::vocab::xsd::INTEGER,
+                    ))
+                    .into(),
+                )
+            }
             _ => None,
         }
     }
@@ -760,7 +769,7 @@ impl<'p> Engine<'p> {
             _ if UNDECIDED.take() => {
                 "this program compares graphs or rows, which has no proof replay".to_owned()
             }
-            Value::Question(q) if matches!(q.kind(), "explanation" | "evidence") => return Ok(q),
+            Value::Question(q) if matches!(q.kind(), "explanation" | "evidence") => return Ok(*q),
             Value::Calculation { .. } => "why over a calculation has no proof replay".to_owned(),
             v => format!("expected a why or evidenceFor result, got {}", v.kind()),
         };

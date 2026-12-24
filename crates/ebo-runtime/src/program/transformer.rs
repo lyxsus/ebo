@@ -138,7 +138,7 @@ impl Array {
         for (out, v) in bytes.as_chunks_mut().0.iter_mut().zip(&self.data) {
             *out = v.to_le_bytes()
         }
-        Tensor::new("Float32".parse()?, self.shape, bytes.into()).map(Value::Dense)
+        Tensor::new("Float32".parse()?, self.shape, bytes.into()).map(|v| Value::Dense(Box::new(v)))
     }
     fn last(&self) -> Result<usize> {
         self.shape
@@ -346,7 +346,7 @@ pub(super) fn arithmetic(op: &Op, args: &[Value], metal: bool) -> Result<Value> 
     if *op != Op::Dot
         && let Some(t) = fuse::single::<f32>(op, args)
     {
-        return Ok(Value::Dense(t));
+        return Ok(Value::Dense(Box::new(t)));
     }
     if let [v] = args {
         let mut a = Array::read(v)?;
@@ -502,24 +502,9 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
                     _ => return Err("format expects strings and numbers".into()),
                 }
             }
-            Ok(Value::String(text))
+            Ok(Value::String(text.into()))
         }
-        ("arange", args) => {
-            let (start, end, step) = match args {
-                [a, b, c] => (integer(a)?, integer(b)?, integer(c)?),
-                [n] => (0, integer(n)?, 1),
-                _ => unreachable!(),
-            };
-            if step == 0 || end < start || (end - start).div_ceil(step) > super::neural::LIMIT {
-                return Err("invalid or oversized range".into());
-            }
-            Ok(Value::List(
-                (start..end)
-                    .step_by(step)
-                    .map(|i| Value::Integer(i as i64))
-                    .collect(),
-            ))
-        }
+        ("arange", args) => arange(args),
         ("toFloat32", [Value::List(v)]) => Array {
             shape: vec![v.len()],
             data: v.iter().map(scalar).collect::<Result<_>>()?,
@@ -553,7 +538,7 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
                 return Err("invalid or oversized axis repeat".into());
             }
             t.gather(a, &(0..n * k).map(|i| i / k).collect::<Vec<_>>())
-                .map(Value::Dense)
+                .map(|v| Value::Dense(Box::new(v)))
         }
         ("chunk", [Value::Dense(t), count]) => {
             let k = integer(count)?;
@@ -565,7 +550,7 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
             (0..k)
                 .map(|i| {
                     t.slice(t.shape().len() - 1, i * w..(i + 1) * w)
-                        .map(Value::Dense)
+                        .map(|v| Value::Dense(Box::new(v)))
                 })
                 .collect::<Result<Vec<_>>>()
                 .map(|items| Value::List(items.into()))
@@ -773,7 +758,7 @@ impl Engine<'_> {
             };
             for i in 0..count {
                 if let (Some(trace), Value::Dense(t)) = (&mut self.fold_trace, &acc) {
-                    trace.push(t.clone());
+                    trace.push(*t.clone());
                 }
                 let item = if dataset {
                     let Value::List(values) = &xs[0] else {
@@ -789,6 +774,23 @@ impl Engine<'_> {
         }
         apply(name, &xs, self.dense_metal).map_err(|e| self.error(env, node, "B002", e))
     }
+}
+
+pub(super) fn arange(args: &[Value]) -> Result<Value> {
+    let (start, end, step) = match args {
+        [a, b, c] => (integer(a)?, integer(b)?, integer(c)?),
+        [n] => (0, integer(n)?, 1),
+        _ => unreachable!(),
+    };
+    if step == 0 || end < start || (end - start).div_ceil(step) > super::neural::LIMIT {
+        return Err("invalid or oversized range".into());
+    }
+    Ok(Value::List(
+        (start..end)
+            .step_by(step)
+            .map(|i| Value::Integer(i as i64))
+            .collect(),
+    ))
 }
 
 // x @ transpose(w, 0, 1) occurs in every Qwen projection. Read the stored
@@ -815,7 +817,7 @@ fn project(input: &Value, w: &Tensor, metal: bool, files: Option<&ModelCache>) -
         {
             return Array { data, shape }.output();
         }
-        let weights = Array::read(&Value::Dense(w.clone()))?;
+        let weights = Array::read(&Value::Dense(Box::new(w.clone())))?;
         dense(&x.data, &weights.data, &mut data, *k, true)?;
         return Array { data, shape }.output();
     }
@@ -1299,7 +1301,7 @@ fn vector_lanes_cover_the_tail() {
 
 /// Symmetric per-output-channel quantization. The stored layout is [out, in].
 pub fn quantize_rows(weight: &Tensor, transpose: bool) -> Result<(Tensor, Tensor)> {
-    let mut a = Array::read(&Value::Dense(weight.clone()))?;
+    let mut a = Array::read(&Value::Dense(Box::new(weight.clone())))?;
     if a.shape.len() != 2 || a.data.iter().any(|v| !v.is_finite()) {
         return Err("expected finite matrix".into());
     }
@@ -1383,7 +1385,7 @@ fn int8_projection_roundtrip() {
             scales,
         )
     };
-    let result = run(Array::read(&Value::Dense(s)).unwrap()).unwrap();
+    let result = run(Array::read(&Value::Dense(Box::new(s))).unwrap()).unwrap();
     let y = Array::read(&result).unwrap();
     assert_eq!(y.shape, [1, 3]);
     for (v, e) in y.data.iter().zip([1., 0., -3.]) {

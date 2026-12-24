@@ -166,7 +166,7 @@ fn watch(store: &Store, path: &str, binding: &str, args: &[String]) -> Result<bo
             }
             .into();
             let next = match &state {
-                None => Watch::new(view.clone(), plan.clone(), &by)?,
+                None => Watch::new(view.clone(), *plan.clone(), &by)?,
                 Some(prior) => prior.advance(view.clone())?,
             };
             if verify {

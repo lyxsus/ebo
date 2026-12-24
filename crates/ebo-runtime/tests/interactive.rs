@@ -32,7 +32,7 @@ fn pattern(body: &str) -> Plan {
     else {
         panic!()
     };
-    plan
+    *plan
 }
 fn policy() -> Policy {
     Policy {

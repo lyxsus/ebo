@@ -28,6 +28,8 @@ struct Frame {
     tag: String,
     attrs: BTreeMap<String, Value>,
     children: Vec<Value>,
+    /// Text after the last child, which the next event may extend.
+    text: String,
 }
 impl Frame {
     fn text(&mut self, s: &str) -> Result<()> {
@@ -40,12 +42,14 @@ impl Frame {
             }
             return Err("text outside XML root".into());
         }
-        if let Some(Text(t)) = self.children.last_mut() {
-            t.push_str(s)
-        } else if !s.is_empty() {
-            self.children.push(Text(s.into()))
-        }
+        self.text.push_str(s);
         Ok(())
+    }
+    fn finish_text(&mut self) {
+        if !self.text.is_empty() {
+            let text = std::mem::take(&mut self.text);
+            self.children.push(Text(text.into()));
+        }
     }
 }
 pub(super) fn parse(s: &str) -> Result<Value> {
@@ -74,7 +78,8 @@ pub(super) fn parse(s: &str) -> Result<Value> {
                     if !valid(&v) || a.value.contains('<') {
                         return Err("invalid XML attribute".into());
                     }
-                    f.attrs.insert(name(a.key.0)?.into(), Text(v.into_owned()));
+                    f.attrs
+                        .insert(name(a.key.0)?.into(), Text(v.into_owned().into()));
                 }
                 stack.push(f)
             }
@@ -87,10 +92,13 @@ pub(super) fn parse(s: &str) -> Result<Value> {
                 .unwrap()
                 .text(&unescape(&format!("&{};", t.as_ref())).map_err(|e| e.to_string())?)?,
             Event::End(_) if stack.len() > 1 => {
-                let f = stack.pop().unwrap();
-                stack.last_mut().unwrap().children.push(Record(
+                let mut f = stack.pop().unwrap();
+                f.finish_text();
+                let parent = stack.last_mut().unwrap();
+                parent.finish_text();
+                parent.children.push(Record(
                     [
-                        ("name".into(), Text(f.tag)),
+                        ("name".into(), Text(f.tag.into())),
                         ("attributes".into(), Record(f.attrs.into())),
                         ("children".into(), List(f.children.into())),
                     ]
@@ -137,7 +145,7 @@ pub(super) fn serialize(v: &Value) -> Result<String> {
             out.push_str(&format!(
                 " {}=\"{}\"",
                 name(k)?,
-                escape(s)
+                escape(s.as_str())
                     .replace('\t', "&#9;")
                     .replace('\n', "&#10;")
                     .replace('\r', "&#13;")
@@ -149,7 +157,7 @@ pub(super) fn serialize(v: &Value) -> Result<String> {
                 if !valid(s) || s.len() + out.len() > LIMIT {
                     return Err("invalid XML text".into());
                 }
-                out.push_str(&escape(s).replace('\r', "&#13;"))
+                out.push_str(&escape(s.as_str()).replace('\r', "&#13;"))
             } else {
                 emit(child, out, depth + 1)?
             }

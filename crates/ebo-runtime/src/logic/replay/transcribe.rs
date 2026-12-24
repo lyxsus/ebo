@@ -44,7 +44,7 @@ pub fn proofs(
                 key,
             },
             Root::Rows(node),
-        ) if asked == key => {
+        ) if *asked == **key => {
             let goal: Vec<_> = lowered
                 .goal
                 .terms

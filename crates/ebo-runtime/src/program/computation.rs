@@ -43,7 +43,7 @@ impl Value {
             Atom::Term(crate::Ground::Iri(i)) => Self::Iri(i),
             Atom::Term(t) => Self::Term(t),
             Atom::List(xs) => Self::List(xs.into_iter().map(Self::from_atom).collect()),
-            v => Self::Exact(v),
+            v => Self::Exact(Box::new(v)),
         }
     }
     fn from_expr(e: Expr) -> Self {
@@ -54,7 +54,7 @@ impl Value {
     }
     pub(super) fn atom(&self) -> Option<Atom> {
         match self {
-            Self::Exact(a) => Some(a.clone()),
+            Self::Exact(a) => Some(*a.clone()),
             Self::Bool(b) => Some(Atom::Bool(*b)),
             Self::Integer(n) => Some(Atom::Num(exact::integer(*n))),
             Self::Fixed(s) => Some(Atom::Set(s.values.clone())),
@@ -212,7 +212,8 @@ impl Engine<'_> {
         // The explicit floating inference profile accepts fractional powers.
         if !self.inputs.is_empty()
             && op == Op::Pow
-            && let [x, Value::Exact(Atom::Decimal(power, _))] = values
+            && let [x, Value::Exact(atom)] = values
+            && let Atom::Decimal(power, _) = &**atom
             && !power.is_integer()
         {
             return super::transformer::scalar(x)
@@ -263,7 +264,7 @@ impl Engine<'_> {
             .native_name(env, n)
             .and_then(|name| Domain::named(&name))
         {
-            return Ok(Value::Exact(Atom::Domain(d)));
+            return Ok(Value::Exact(Box::new(Atom::Domain(d))));
         }
         self.eval(env, n)
     }
@@ -441,7 +442,7 @@ impl Engine<'_> {
         let body = args[1].first_child().unwrap();
         let mut frame = env.clone();
         match self.domain_arg(env, &args[0])? {
-            Value::Exact(Atom::Domain(d)) => {
+            Value::Exact(atom) if let Atom::Domain(d) = *atom => {
                 frame.locals.insert(
                     x.clone(),
                     Value::Residual(Expr::variable(&x, self.site(env, &args[1]))),
@@ -680,7 +681,7 @@ impl Engine<'_> {
                     .index()
                     .map_err(|e| self.math_error(env, node, e))?;
                 let out = m.drop_rows(n).map_err(|e| self.math_error(env, node, e))?;
-                Ok(Value::Exact(Atom::Matrix(Rc::new(out))))
+                Ok(Value::Exact(Box::new(Atom::Matrix(Rc::new(out)))))
             }
             "GF" => {
                 let a = self.atom_arg(env, &pos[0])?;
@@ -688,7 +689,7 @@ impl Engine<'_> {
                     .number()
                     .and_then(Domain::finite)
                     .map_err(|e| self.math_error(env, node, e))?;
-                Ok(Value::Exact(Atom::Domain(d)))
+                Ok(Value::Exact(Box::new(Atom::Domain(d))))
             }
             _ => {
                 let op = match name {

@@ -73,7 +73,7 @@ fn one(rule: &Value) -> Written {
     assert!(clause.body().len() <= 4, "{name} has too many premises");
     let clash = matches!(&clause.head()[1], Part::Name(p) if p.as_str() == CLASH);
     Written {
-        name: name.clone().leak(),
+        name: name.to_string().leak(),
         body: clause.body().to_vec(),
         head: (!clash).then(|| clause.head().clone()),
     }

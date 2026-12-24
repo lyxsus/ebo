@@ -41,7 +41,7 @@ fn evaluate(program: &Program, entry: &str, args: Vec<Value>) -> io::Result<Acti
             }
             ("compute", Some(Value::String(input))) if input.len() <= 64 => {
                 return Ok(Action::Compute(
-                    input,
+                    input.to_string(),
                     record
                         .remove("state")
                         .ok_or_else(|| io::Error::other("missing continuation"))?,

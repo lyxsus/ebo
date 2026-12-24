@@ -54,7 +54,7 @@ fn key(value: &Ground) -> Value {
         Ground::Iri(_) => '0',
         Ground::Other(_) => '1',
     };
-    Value::String(format!("{rank}{}", value.text()))
+    Value::String(format!("{rank}{}", value.text()).into())
 }
 
 fn rows(view: &View) -> Value {
@@ -106,7 +106,7 @@ fn string(value: &Value, name: &str) -> String {
     let Value::String(text) = field(value, name) else {
         panic!("expected a string in {name}");
     };
-    text.clone()
+    text.to_string()
 }
 fn boolean(value: &Value, name: &str) -> bool {
     matches!(field(value, name), Value::Bool(true))
@@ -171,7 +171,7 @@ pub(crate) fn validate(
             problems: list(b, "problems")
                 .iter()
                 .map(|problem| match problem {
-                    Value::String(text) => text.clone(),
+                    Value::String(text) => text.to_string(),
                     _ => panic!("expected a message"),
                 })
                 .collect(),

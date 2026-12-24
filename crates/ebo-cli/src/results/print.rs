@@ -420,7 +420,7 @@ impl Render<'_> {
             Value::Pattern(p) => text(format!("pattern({})", p.columns.join(", "))),
             Value::Type(t) => text(self.names(&t.to_string())),
             Value::Function(_, id) => text(self.program.binding(*id).key().to_string()),
-            Value::Lambda(_) => text("function".into()),
+            Value::Lambda(_) | Value::Compiled(_) => text("function".into()),
             Value::Unary(op) => {
                 let name = format!("{op:?}");
                 text(name[..1].to_lowercase() + &name[1..])

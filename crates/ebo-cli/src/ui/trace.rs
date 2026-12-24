@@ -115,7 +115,7 @@ impl Board {
                 Some(Scoring {
                     model: LiveRanker::new(template).map_err(explain)?,
                     columns,
-                    features: Rc::new(Watch::new(view, plan, &[]).map_err(explain)?),
+                    features: Rc::new(Watch::new(view, *plan, &[]).map_err(explain)?),
                 })
             }
             _ => {
@@ -225,7 +225,7 @@ pub(super) fn run(
     let policy = Policy {
         scope: script.scope,
         predicate: script.predicate,
-        eligible,
+        eligible: *eligible,
         profile: Regime::Subclass,
         complete: script
             .complete

@@ -127,7 +127,7 @@ impl Tape {
             if !self.same(&x.tape) {
                 return Err("differentiation scope mismatch".into());
             }
-            Ok(x.clone())
+            Ok(*x.clone())
         } else {
             // A typed scalar is already rounded. Only untyped numeric
             // constants inherit the precision of the surrounding expression.

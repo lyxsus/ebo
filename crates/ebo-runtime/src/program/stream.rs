@@ -152,10 +152,12 @@ pub(super) fn draw(name: &str, s: Stream, p: f64, shape: &[Value]) -> Result<Val
 
 fn apply(name: &str, xs: &[Value]) -> Result<Value> {
     match (name, xs) {
-        ("random", [seed]) => Ok(Value::Stream(Stream::seed(
+        ("random", [seed]) => Ok(Value::Stream(Box::new(Stream::seed(
             tensor::natural(seed).map_err(|e| e.message)?,
-        ))),
-        ("substream", [Value::Stream(s), key]) => s.substream(key).map(Value::Stream),
+        )))),
+        ("substream", [Value::Stream(s), key]) => {
+            s.substream(key).map(|v| Value::Stream(Box::new(v)))
+        }
         ("shuffle", [Value::Stream(s), v]) => {
             let Value::List(mut items) = ordered::apply("ordered", std::slice::from_ref(v))? else {
                 unreachable!()
@@ -166,7 +168,9 @@ fn apply(name: &str, xs: &[Value]) -> Result<Value> {
             }
             Ok(Value::List(items))
         }
-        ("uniform" | "normal", [Value::Stream(s), Value::List(shape)]) => draw(name, *s, 0., shape),
+        ("uniform" | "normal", [Value::Stream(s), Value::List(shape)]) => {
+            draw(name, **s, 0., shape)
+        }
         ("bernoulli", [Value::Stream(s), p, Value::List(shape)]) => {
             let p = tensor::cast(p, crate::tensor::Precision::Float64)
                 .map_err(|e| e.message)?
@@ -174,7 +178,7 @@ fn apply(name: &str, xs: &[Value]) -> Result<Value> {
             if !(0.0..=1.0).contains(&p) {
                 return Err("probability outside [0,1]".into());
             }
-            draw(name, *s, p, shape)
+            draw(name, **s, p, shape)
         }
         _ => Err(format!("invalid stream arguments to {name}")),
     }

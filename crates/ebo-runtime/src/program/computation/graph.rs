@@ -121,7 +121,7 @@ impl Engine<'_> {
                     let subject = input
                         .as_ground()
                         .ok_or_else(|| self.error(env, node, "K001", "expected a subject"))?;
-                    input = Value::Exact(Atom::Set([subject].into()));
+                    input = Value::Exact(Box::new(Atom::Set([subject].into())));
                 }
                 let edges = self.relation(env, &view, &pos[2])?;
                 self.math_op(env, node, Op::Next(Rc::new(edges)), &[input])
@@ -130,13 +130,13 @@ impl Engine<'_> {
                 let entry: Ground = self.eval(env, &pos[0])?.as_ground().ok_or_else(|| {
                     self.error(env, node, "K001", "singleton expects a closed RDF term")
                 })?;
-                Ok(Value::Exact(Atom::Set([entry].into())))
+                Ok(Value::Exact(Box::new(Atom::Set([entry].into()))))
             }
             "count" => {
                 let len = match self.eval(env, &pos[0])? {
                     Value::Traversal(path) => return Ok(path.count_value()),
                     Value::Fixed(f) => f.values.len(),
-                    Value::Exact(Atom::Set(s)) => s.len(),
+                    Value::Exact(ref atom) if let Atom::Set(s) = &**atom => s.len(),
                     Value::Graph(g) => g.dataset.triple_count(),
                     Value::Axis(a) => a.keys().len(),
                     Value::Rows(rows) => rows.keys.len(),

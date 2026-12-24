@@ -37,7 +37,7 @@ fn patterns() -> (Plan, Plan) {
         };
         plan
     };
-    (pattern("allowed"), pattern("features"))
+    (*pattern("allowed"), *pattern("features"))
 }
 
 fn input(n: usize) -> (Rc<View>, Rc<Data>) {

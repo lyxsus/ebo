@@ -177,7 +177,7 @@ impl Session<'_, '_> {
     /// The triples of some subjects, as identifiers.
     pub fn outgoing(&mut self, version: &Version, ids: &[i64], union: bool) -> R<Vec<[i64; 3]>> {
         let store = self.store(version);
-        let ids = Value::Dense(data::ints(ids.iter().copied())?);
+        let ids = Value::Dense(Box::new(data::ints(ids.iter().copied())?));
         let found = self.call("outgoing", vec![store, ids, Value::Bool(union)])?;
         let found = Tree::of(&found)?;
         let column = |name: &str| match found.get(name)? {

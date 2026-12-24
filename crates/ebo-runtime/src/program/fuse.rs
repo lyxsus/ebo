@@ -193,7 +193,7 @@ fn evaluate(term: &Term) -> Option<Value> {
             program.run()?
         }
     };
-    Some(Value::Dense(out))
+    Some(Value::Dense(Box::new(out)))
 }
 
 /// One step on positional arrays. None asks for the reference path.
@@ -693,7 +693,7 @@ mod tests {
                 .flat_map(|v| v.to_le_bytes())
                 .collect::<Vec<_>>();
             let t = Tensor::new("Float32".parse().unwrap(), shape.to_vec(), bytes.into()).unwrap();
-            (values, Value::Dense(t))
+            (values, Value::Dense(Box::new(t)))
         };
         let (a, x) = make(&shape, 1.);
         for other in [

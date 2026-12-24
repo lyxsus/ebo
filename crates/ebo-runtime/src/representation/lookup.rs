@@ -254,7 +254,7 @@ pub(crate) fn compose(bank: &Value, actions: &Value) -> Result<Value> {
         }
         Value::Dense(t) if t.shape().len() == 2 && t.shape()[0] <= 65536 && t.len() <= 1 << 20 => {
             (0..t.shape()[0])
-                .map(|i| vector(&Value::Dense(t.prefix(&[i])?)))
+                .map(|i| vector(&Value::Dense(Box::new(t.prefix(&[i])?))))
                 .collect::<Result<_>>()?
         }
         _ => return Err("expected a matrix of gather indices".into()),
@@ -266,5 +266,5 @@ pub(crate) fn compose(bank: &Value, actions: &Value) -> Result<Value> {
         .map(|&i| Scalar::Int(i as i128))
         .collect::<Vec<_>>();
     Tensor::from_values(format!("UInt{bits}").parse()?, vec![route.len()], &values)
-        .map(Value::Dense)
+        .map(|v| Value::Dense(Box::new(v)))
 }

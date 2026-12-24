@@ -103,7 +103,7 @@ impl State {
         }
         let seed = match opts.get("rng") {
             None => Stream::seed(0),
-            Some(Value::Stream(s)) => *s,
+            Some(Value::Stream(s)) => **s,
             _ => return Err("rng expects a random stream".into()),
         };
         let params = Params::new(parameters)?;
@@ -180,12 +180,15 @@ impl State {
             "rate" => Value::Float(
                 Float::new(Precision::Float64, self.config.rate).map_err(|e| e.message)?,
             ),
-            "rng" => Value::Stream(self.seed.substream(&Value::Integer(self.step.into()))?),
-            "pin" => Value::String(self.pin.clone()),
+            "rng" => Value::Stream(Box::new(
+                self.seed.substream(&Value::Integer(self.step.into()))?,
+            )),
+            "pin" => Value::String(self.pin.clone().into()),
             "dataPin" => Value::String(
                 self.data_pin
                     .clone()
-                    .ok_or("this optimizer has no declared data input")?,
+                    .ok_or("this optimizer has no declared data input")?
+                    .into(),
             ),
             "algorithm" => Value::String(
                 match self.config.kind {
@@ -276,7 +279,8 @@ impl Engine<'_> {
                 artifact::inspect(bytes).map(|j| Value::Interaction(j.into()))
             }
             ("moduleRevision", [Value::Module(instance)]) => {
-                artifact::revision(self.program, self.module_of(*instance)).map(Value::String)
+                artifact::revision(self.program, self.module_of(*instance))
+                    .map(|s| Value::String(s.into()))
             }
             ("crossEntropy", _) => ad::loss(&xs),
             ("trainingCheckpoint", [Value::Optimizer(s)]) => Ok(Value::Bytes(s.checkpoint())),

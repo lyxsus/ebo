@@ -85,14 +85,16 @@ impl Engine<'_> {
                 Kind::Number => crate::exact::parse_number(first.text())
                     .map(Value::from_atom)
                     .map_err(|e| self.math_error(env, node, e)),
-                _ => string(node).map(Value::String).ok_or_else(|| {
-                    self.error(
-                        env,
-                        node,
-                        "R001",
-                        "expected a plain string in this expression",
-                    )
-                }),
+                _ => string(node)
+                    .map(|s| Value::String(s.into()))
+                    .ok_or_else(|| {
+                        self.error(
+                            env,
+                            node,
+                            "R001",
+                            "expected a plain string in this expression",
+                        )
+                    }),
             },
             Kind::List if node.children().any(|n| n.kind() == Kind::Generator) => {
                 self.comprehension(env, node)
@@ -139,11 +141,11 @@ impl Engine<'_> {
                     })
                 })?;
                 let contracts = self.contracts(env, node, &pattern)?;
-                Ok(Value::Pattern(Plan::typed_leaf(
+                Ok(Value::Pattern(Box::new(Plan::typed_leaf(
                     pattern,
                     self.site(env, node),
                     contracts,
-                )))
+                ))))
             }
             Kind::Call => self.call(env, node),
             Kind::Choice => self.conditional(env, node, &node.children().collect::<Vec<_>>()),
@@ -344,23 +346,24 @@ impl Engine<'_> {
             }
             (Value::Pattern(l), Value::Pattern(r)) => l
                 .clone()
-                .combine(operator, r.clone())
-                .map(Value::Pattern)
+                .combine(operator, *r.clone())
+                .map(|v| Value::Pattern(Box::new(v)))
                 .map_err(err),
             (Value::Rows(l), Value::Rows(r)) => l
                 .combine(operator, r)
                 .map(|v| Value::Rows(Rc::new(v)))
                 .map_err(err),
-            (Value::Question(l), Value::Question(r)) => {
-                l.combine(operator, r).map(Value::Question).map_err(err)
-            }
+            (Value::Question(l), Value::Question(r)) => l
+                .combine(operator, r)
+                .map(|v| Value::Question(Box::new(v)))
+                .map_err(err),
             (Value::Question(l), Value::Graph(r)) => l
                 .combine(operator, &Question::raw(r.clone()))
-                .map(Value::Question)
+                .map(|v| Value::Question(Box::new(v)))
                 .map_err(err),
             (Value::Graph(l), Value::Question(r)) => Question::raw(l.clone())
                 .combine(operator, r)
-                .map(Value::Question)
+                .map(|v| Value::Question(Box::new(v)))
                 .map_err(err),
             (Value::Graph(l), Value::Graph(r)) if operator == Operator::Union => {
                 l.union(r).map(|v| Value::Graph(Rc::new(v))).map_err(err)

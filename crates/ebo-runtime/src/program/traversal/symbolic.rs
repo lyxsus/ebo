@@ -50,14 +50,14 @@ impl Engine<'_> {
         graph
             .clone()
             .start(Start::Given(Rc::new([subject].into())))
-            .map(Value::Question)
+            .map(|v| Value::Question(Box::new(v)))
             .map_err(|e| self.error(env, node, "K001", e))
     }
 
     pub(super) fn symbolic_start(&self, env: &Env, node: &Node, by: &Value) -> Result<Start> {
         match by {
             Value::Iri(class) => Ok(Start::Class(class.clone())),
-            Value::Pattern(p) if p.columns.len() == 1 => Ok(Start::Match(p.clone())),
+            Value::Pattern(p) if p.columns.len() == 1 => Ok(Start::Match(*p.clone())),
             Value::List(items) => items
                 .iter()
                 .map(|v| v.as_ground().filter(resource))
@@ -85,7 +85,7 @@ impl Engine<'_> {
             return Err(self.error(env, node, "K001", "an RDF list has no proof replay yet"));
         }
         path.follow(relation, field.and_then(|f| f.shape))
-            .map(Value::Question)
+            .map(|v| Value::Question(Box::new(v)))
             .map_err(|e| self.error(env, node, "K001", e))
     }
 
@@ -122,7 +122,7 @@ impl Engine<'_> {
             }
         };
         path.shaped(shape, blocked)
-            .map(Value::Question)
+            .map(|v| Value::Question(Box::new(v)))
             .map_err(|e| self.error(env, node, "K001", e))
     }
 

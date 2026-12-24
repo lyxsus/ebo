@@ -82,7 +82,7 @@ pub(in crate::program) fn loss(xs: &[Value]) -> Result<Value> {
     )?;
     let result = denom.sub(&chosen)?.total(true)?;
     if tracked(xs) {
-        Ok(Value::Tracked(result))
+        Ok(Value::Tracked(Box::new(result)))
     } else {
         result.primal()
     }

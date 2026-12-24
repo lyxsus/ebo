@@ -18,7 +18,7 @@ pub fn record<const N: usize>(fields: [(&str, Value); N]) -> Value {
     Value::Record(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 fn text(s: &str) -> Value {
-    Value::String(s.to_owned())
+    Value::String(s.into())
 }
 fn list(xs: Vec<Value>) -> Value {
     Value::List(xs.into())

@@ -224,6 +224,21 @@ impl Fields {
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.find(name).ok().map(|i| &self.0.values[i])
     }
+    /// A record whose names are sorted and differ.
+    pub(super) fn shaped(names: Names, values: Vec<Value>) -> Self {
+        debug_assert!(names.is_sorted_by(|a, b| a < b) && names.len() == values.len());
+        Self(Rc::new(Body::new(names, values)))
+    }
+    /// A field that probably stands where the last record had it.
+    pub(super) fn near(&self, name: &str, hint: &Cell<usize>) -> Option<&Value> {
+        let at = hint.get();
+        if self.0.names.get(at).is_some_and(|n| n == name) {
+            return Some(&self.0.values[at]);
+        }
+        let at = self.find(name).ok()?;
+        hint.set(at);
+        Some(&self.0.values[at])
+    }
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         let i = self.find(name).ok()?;
         Some(&mut self.change().values[i])

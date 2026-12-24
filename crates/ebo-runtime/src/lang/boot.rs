@@ -1,6 +1,6 @@
 //! The parser written in Ebo, started from saved syntax trees of its own
 //! sources, so that running it needs no other parser.
-use crate::program::{Value, offline_calls};
+use crate::program::{Value, fast::Shipped};
 use ebo_modules::{Program, Source};
 use ebo_syntax::{
     Diagnostic, Entry, Kind, Parse, TextRange, TextSize,
@@ -27,18 +27,15 @@ pub type Parser<'a> = dyn FnMut(&str, Entry) -> Result<Parse, String> + 'a;
 
 /// Start the parser once and parse any number of sources with it.
 pub fn with_parser<T>(work: impl FnOnce(&mut Parser<'_>) -> T) -> Result<T, String> {
-    let program = program()?;
-    offline_calls(&program, |call| {
-        work(&mut |source, entry| {
-            let arguments = vec![
-                Value::String(source.into()),
-                Value::String(format!("{entry:?}")),
-            ];
-            let answer = call("parse", arguments).map_err(|e| e.to_string())?;
-            tree(&answer, entry)
-        })
-    })
-    .map_err(|e| e.to_string())
+    let program = Shipped::new(program()?);
+    Ok(work(&mut |source, entry| {
+        let arguments = vec![
+            Value::String(source.into()),
+            Value::String(format!("{entry:?}").into()),
+        ];
+        let answer = program.call("parse", arguments);
+        tree(&answer.map_err(|e| e.to_string())?, entry)
+    }))
 }
 
 const BAD: &str = "the parser returned an unexpected value";

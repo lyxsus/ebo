@@ -73,7 +73,7 @@ fn init(base: &Value, named: &BTreeMap<String, Value>) -> Result<Value> {
     let feature = layout.axes[1]
         .as_ref()
         .map_or(Value::Integer(k as i64), |a| Value::Axis(a.clone()));
-    let draw = stream::draw("normal", *rng, 0., &[feature, Value::Integer(rank as i64)])?;
+    let draw = stream::draw("normal", **rng, 0., &[feature, Value::Integer(rank as i64)])?;
     let a = Array::read(&draw, Precision::Float32)?;
     let divisor = (k as f64).sqrt();
     let left = Layout::new(vec![k, rank], vec![layout.axes[1].clone(), None], layout.p)?;
@@ -116,7 +116,7 @@ fn projection(name: &str, xs: &[Value], kernels: &super::Kernels) -> Result<Valu
     };
     let finish = |v: Var| {
         if tracked(xs) {
-            Ok(Value::Tracked(v))
+            Ok(Value::Tracked(Box::new(v)))
         } else {
             v.primal()
         }
@@ -208,7 +208,7 @@ fn apply(
             let q = pack(&freeze(x)?, d)?.unpack()?;
             match x {
                 Value::Tracked(v) if policy == "straightThrough" => {
-                    Ok(Value::Tracked(v.surrogate(q)?))
+                    Ok(Value::Tracked(Box::new(v.surrogate(q)?)))
                 }
                 _ => q.value(),
             }
@@ -234,7 +234,7 @@ impl Engine<'_> {
                     && let Some(ty) = self.native_name(env, x)
                     && ty.parse::<DType>().is_ok()
                 {
-                    return Ok(Value::String(ty));
+                    return Ok(Value::String(ty.into()));
                 }
                 self.eval(env, x)
             })

@@ -117,15 +117,15 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
             Value::Derivation(Rc::new(Derivation::run(s.clone(), t.clone(), budget)?))
         }
         ("derive", [Value::Question(view), Value::Theory(t)]) => {
-            Value::Question(view.derive(t.clone())?)
+            Value::Question(Box::new(view.derive(t.clone())?))
         }
         // A shortcut only speeds up the search. The base rules define the result.
         ("derive", [Value::Question(view), Value::RulePlan(p)]) => {
-            Value::Question(view.derive(p.base().clone())?)
+            Value::Question(Box::new(view.derive(p.base().clone())?))
         }
-        ("conclusions", [Value::Question(run)]) => Value::Question(run.conclusions()?),
+        ("conclusions", [Value::Question(run)]) => Value::Question(Box::new(run.conclusions()?)),
         ("evidenceFor", [Value::Question(run), triple]) => {
-            Value::Question(run.evidence(row(triple)?)?)
+            Value::Question(Box::new(run.evidence(row(triple)?)?))
         }
         ("conclusions", [Value::Derivation(run)]) => Value::Graph(Rc::new(run.graph())),
         ("evidenceFor", [Value::Derivation(run), triple]) => {
@@ -141,7 +141,7 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
             ],
         ) => Value::Bool(e.verify(s, t, &row(expected)?)),
         ("assembleCode", [Value::Syntax(tree), Value::Derivation(d)]) => {
-            Value::String(crate::compiler::encode(tree, d)?)
+            Value::String(crate::compiler::encode(tree, d)?.into())
         }
         ("verifyCode", [Value::String(src), Value::String(wire)]) => {
             Value::VerifiedCode(Rc::new(ebo_code::verify(src, wire.as_bytes())?))
@@ -155,7 +155,7 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
         ("parseExpression", [Value::String(text)]) => Value::ResourceSyntax(Rc::new(
             crate::syntax_graph::ResourceSyntax::expression(text)?,
         )),
-        ("syntaxText", [Value::ResourceSyntax(tree)]) => Value::String(tree.text()),
+        ("syntaxText", [Value::ResourceSyntax(tree)]) => Value::String(tree.text().into()),
         ("parseSource", [Value::String(src)]) => {
             Value::Syntax(Rc::new(crate::syntax_graph::Syntax::parse(src)?))
         }

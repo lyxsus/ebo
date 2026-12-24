@@ -15,7 +15,7 @@ impl Engine<'_> {
                 return Value::Type(primitive);
             }
             if let Some(domain) = crate::exact::Domain::named(name) {
-                return Value::Exact(crate::exact::Atom::Domain(domain));
+                return Value::Exact(Box::new(crate::exact::Atom::Domain(domain)));
             }
         }
         Value::Native(native)
@@ -248,7 +248,7 @@ impl Engine<'_> {
                 .module(self.module_of(*instance))
                 .resources
                 .contains_key(&format!("{root}::{key}")),
-            Value::Single { name, .. } => name == key,
+            Value::Single { name, .. } => **name == key,
             _ => {
                 return Err(self.error(
                     env,

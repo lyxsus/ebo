@@ -44,7 +44,7 @@ impl Engine<'_> {
                     ],
                 ) => {
                     return Ok(Value::Cards(
-                        Cards::new(view.clone(), plan.clone(), scope.as_str().into())?.into(),
+                        Cards::new(view.clone(), *plan.clone(), scope.as_str().into())?.into(),
                     ));
                 }
                 ("scoreCards", [Value::Cards(cards), scores @ Value::Labeled(t)]) => {

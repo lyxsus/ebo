@@ -153,7 +153,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Iri(i) => json!(i.as_str()),
         Value::Term(t) => json!(t.text()),
         Value::Vocabulary(i) => json!({"kind":"vocabulary","base":i.as_str()}),
-        Value::String(s) => json!(s),
+        Value::String(s) => json!(**s),
         Value::Stream(s) => json!({"kind":"stream","profile":"ebo-stream/1","id":s.id()}),
         Value::Mapped(a, values) => {
             json!({"kind":"keyedMap","axis":tensor::axis(a),"values":values.iter().map(json_value).collect::<Vec<_>>()})
@@ -186,7 +186,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
         Value::Tracked(x) => json_value(&x.primal().expect("validated array")),
         Value::Dual(d) => json!({"primal":d.primal(),"derivative":d.derivative()}),
         Value::Unary(op) => json!({"kind":"function","native":format!("{op:?}")}),
-        Value::Lambda(_) => json!({"kind":"lambda"}),
+        Value::Lambda(_) | Value::Compiled(_) => json!({"kind":"lambda"}),
         Value::Remembered(_) => json!({"kind":"remembered"}),
         Value::Gradient(_) | Value::Jacobian(_) => {
             let mut derivative = value;
@@ -337,7 +337,7 @@ pub(crate) fn json_value(value: &Value) -> Json {
             rows,
             key: k,
         } => json!({
-            "kind":if *negative {"whyNot"} else {"why"},"columns":rows.columns,"selected":key(k),
+            "kind":if *negative {"whyNot"} else {"why"},"columns":rows.columns,"selected":key(&**k),
             "present":rows.keys.contains_key(k),
             "witnesses":rows.keys.get(k).map_or_else(Vec::new, |v|evidence(v.iter())),
             "reason":rows.reason(k).map(reason)
@@ -873,7 +873,7 @@ impl Render<'_> {
                 key,
             } => {
                 let op = if *negative { "whyNot" } else { "why" };
-                writeln!(text, "{op}({})", self.bindings(&rows.columns, key)).unwrap();
+                writeln!(text, "{op}({})", self.bindings(&rows.columns, &**key)).unwrap();
                 match rows.reason(key) {
                     None => self.proofs(text, rows.keys.get(key).unwrap().iter(), "  "),
                     Some(Reason::Missing) => writeln!(text, "  missing positive evidence").unwrap(),

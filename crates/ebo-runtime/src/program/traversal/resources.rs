@@ -63,7 +63,7 @@ impl Engine<'_> {
                 "identity" => oxrdf::NamedNode::new(source.resource_iri.clone())
                     .map(|i| Value::Iri(i.into()))
                     .map_err(|e| self.error(env, node, "G003", e.to_string())),
-                "location" => Ok(Value::String(source.location.clone())),
+                "location" => Ok(Value::String(source.location.clone().into())),
                 "validators" => self.schema_graph(id),
                 _ => Err(self.error(env, node, "G003", "expected a typed resource")),
             };
@@ -132,9 +132,12 @@ impl Engine<'_> {
                 Value::Record(
                     [
                         ("name".into(), Value::String(label.into())),
-                        ("label".into(), Value::String(shape.presentation(label).1)),
+                        (
+                            "label".into(),
+                            Value::String(shape.presentation(label).1.into()),
+                        ),
                         ("predicate".into(), Value::Iri(p.clone())),
-                        ("type".into(), Value::String(f.expected.to_string())),
+                        ("type".into(), Value::String(f.expected.to_string().into())),
                         ("required".into(), Value::Bool(bounds.min > 0)),
                         ("many".into(), Value::Bool(bounds.max.is_none())),
                     ]
