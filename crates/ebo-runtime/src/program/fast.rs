@@ -76,6 +76,8 @@ enum Code {
     Equal(bool, Box<[Code; 2]>, At),
     Order(Than, Box<[Code; 2]>, At),
     Arithmetic(Math, Box<[Code; 2]>, At),
+    /// The whole part of a quotient, with the places of the division and the call.
+    Floor(Box<[Code; 2]>, At, At),
     /// Whether the right operand holds whenever the left one does.
     Implies(Box<[Code; 2]>, At),
     /// A matrix product. The names are those that the right operand reads,
@@ -96,6 +98,7 @@ enum Math {
     Add,
     Subtract,
     Multiply,
+    Divide,
 }
 
 impl Math {
@@ -104,8 +107,17 @@ impl Math {
             Self::Add => a.checked_add(b),
             Self::Subtract => a.checked_sub(b),
             Self::Multiply => a.checked_mul(b),
+            // Other quotients are fractions.
+            Self::Divide if a.checked_rem(b) == Some(0) => Some(a / b),
+            Self::Divide => None,
         }
     }
+}
+
+/// The largest whole number that is not above `a / b`.
+fn floor(a: i64, b: i64) -> Option<i64> {
+    let below = a.checked_rem(b)? != 0 && (a < 0) != (b < 0);
+    Some(a / b - i64::from(below))
 }
 
 #[derive(Clone, Copy)]
@@ -859,7 +871,8 @@ impl<'p> Lowering<'p> {
             (Kind::Plus, _) => Code::Arithmetic(Math::Add, pair, at),
             (Kind::Minus, _) => Code::Arithmetic(Math::Subtract, pair, at),
             (Kind::Star, _) => Code::Arithmetic(Math::Multiply, pair, at),
-            (Kind::Slash | Kind::Caret | Kind::Range, _) => Code::Combine(pair, at),
+            (Kind::Slash, _) => Code::Arithmetic(Math::Divide, pair, at),
+            (Kind::Caret | Kind::Range, _) => Code::Combine(pair, at),
             (Kind::In, _) => {
                 let mut pair = pair;
                 let domain = self.native(&node.last_child()?);
@@ -1417,6 +1430,12 @@ impl<'p> Lowering<'p> {
             }
         };
         let mut args = self.all(args.into_iter())?;
+        if name == "floor" && matches!(args[..], [Code::Arithmetic(Math::Divide, ..)]) {
+            let Some(Code::Arithmetic(_, parts, division)) = args.pop() else {
+                unreachable!("just matched");
+            };
+            return Some(Code::Floor(parts, division, self.at(node)));
+        }
         if let (Native::Concat, [_, Code::List(_)]) = (&native, &args[..])
             && let (Some(Code::List(items)), Some(list)) = (args.pop(), args.pop())
         {
@@ -2777,6 +2796,23 @@ impl Run<'_, '_> {
                 match native.apply(&mut args) {
                     Some(v) => v,
                     None => self.standard(args, at)?,
+                }
+            }
+            Code::Floor(parts, division, at) => {
+                let run = |run: &mut Self| {
+                    let (a, b) = (run.value(&parts[0], frame)?, run.value(&parts[1], frame)?);
+                    if let (Value::Integer(a), Value::Integer(b)) = (&a, &b)
+                        && let Some(n) = floor(*a, *b)
+                    {
+                        return Some(Value::Integer(n));
+                    }
+                    let quotient = run.combine(a, b, division)?;
+                    run.standard(vec![quotient], at)
+                };
+                if self.traced {
+                    self.quietly(run)?
+                } else {
+                    run(self)?
                 }
             }
             Code::Tuple(items) => Value::Tuple(self.values(items, frame)?.into()),

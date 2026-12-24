@@ -275,7 +275,9 @@ fn size(code: &Code) -> usize {
         | Code::Equal(_, parts, _)
         | Code::Order(_, parts, _)
         | Code::Arithmetic(_, parts, _)
+        | Code::Floor(parts, ..)
         | Code::Within(parts, _) => all(&parts[..]),
+        Code::Nested(inner, ..) => size(inner),
         Code::Inline(call) => all(&call.args) + size(&call.code),
         _ => 0,
     }
@@ -791,6 +793,8 @@ impl Emitter<'_> {
                 | Code::Tuple(_)
                 | Code::Append(..)
                 | Code::Arithmetic(..)
+                | Code::Floor(..)
+                | Code::Nested(..)
                 | Code::Native(..)
                 | Code::Equal(..)
                 | Code::Order(..)
@@ -857,7 +861,12 @@ impl Emitter<'_> {
             Code::Append(list, items, _) => {
                 self.call(code, std::iter::once(&**list).chain(items), out, 0);
             }
-            Code::Arithmetic(..) | Code::Native(Native::Count, ..) if self.whole(code) => {
+            Code::Arithmetic(..)
+            | Code::Floor(..)
+            | Code::Nested(..)
+            | Code::Native(Native::Count, ..)
+                if self.whole(code) =>
+            {
                 let miss = self.cold();
                 let n = self.integer(code, miss);
                 let kind = self.constant(INTEGER);
@@ -958,9 +967,7 @@ impl Emitter<'_> {
             Code::Equal(_, parts, _) | Code::Gate(_, parts, _) | Code::Within(parts, _) => {
                 parts.iter().all(|p| self.cheap(p))
             }
-            Code::Order(_, parts, _) | Code::Arithmetic(_, parts, _) => {
-                parts.iter().all(|p| self.whole(p))
-            }
+            Code::Order(_, parts, _) => parts.iter().all(|p| self.whole(p)),
             Code::If(parts, _) => self.cheap(&parts[0]),
             Code::Not(inner, _) => self.cheap(inner),
             _ => self.whole(code),
@@ -1312,7 +1319,12 @@ impl Emitter<'_> {
     fn whole(&self, code: &Code) -> bool {
         match code {
             Code::Constant(v) => matches!(v, Value::Integer(_)),
-            Code::Arithmetic(_, parts, _) => parts.iter().all(|p| self.whole(p)),
+            // A quotient is often a fraction, which the evaluator would repeat.
+            Code::Arithmetic(Math::Divide, ..) => false,
+            Code::Arithmetic(_, parts, _) | Code::Floor(parts, ..) => {
+                parts.iter().all(|p| self.whole(p))
+            }
+            Code::Nested(inner, ..) => self.whole(inner),
             Code::Native(Native::Count, args, _) => self.readable(&args[0]),
             _ => self.readable(code),
         }
@@ -1325,6 +1337,20 @@ impl Emitter<'_> {
                 let (a, b) = (self.integer(&parts[0], miss), self.integer(&parts[1], miss));
                 self.compute(*op, a, b, miss)
             }
+            Code::Floor(parts, ..) => {
+                let (a, b) = (self.integer(&parts[0], miss), self.integer(&parts[1], miss));
+                self.divisor(b, miss);
+                let n = self.b.ins().sdiv(a, b);
+                let rest = self.b.ins().srem(a, b);
+                // Division drops the fraction, which rounds up below zero.
+                let signs = self.b.ins().bxor(rest, b);
+                let apart = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, signs, 0);
+                let uneven = self.b.ins().icmp_imm_s(IntCC::NotEqual, rest, 0);
+                let below = self.b.ins().band(apart, uneven);
+                let below = self.b.ins().uextend(types::I64, below);
+                self.b.ins().isub(n, below)
+            }
+            Code::Nested(inner, ..) => self.integer(inner, miss),
             Code::Native(Native::Count, args, _) => {
                 let list = self.address(&args[0], miss);
                 let kind = self.kind(list);
@@ -1342,11 +1368,22 @@ impl Emitter<'_> {
         }
     }
 
+    /// Leave zero, and -1 with its overflow, to the evaluator.
+    fn divisor(&mut self, b: Ssa, miss: Block) {
+        let next = self.b.ins().iadd_imm_s(b, 1);
+        let fits = self.b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, next, 1);
+        self.require(fits, miss);
+    }
+
     fn compute(&mut self, op: Math, a: Ssa, b: Ssa, miss: Block) -> Ssa {
         let (n, over) = match op {
             Math::Add => self.b.ins().sadd_overflow(a, b),
             Math::Subtract => self.b.ins().ssub_overflow(a, b),
             Math::Multiply => self.b.ins().smul_overflow(a, b),
+            Math::Divide => {
+                self.divisor(b, miss);
+                (self.b.ins().sdiv(a, b), self.b.ins().srem(a, b))
+            }
         };
         let fits = self.is(over, 0);
         self.require(fits, miss);
