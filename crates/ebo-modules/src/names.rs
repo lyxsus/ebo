@@ -34,10 +34,10 @@ impl Program {
     }
 
     fn unknown(&self, what: &str, owner: ModuleId, node: &Node, name: &str) -> String {
-        let visible = self.completions(owner, node.text_range().start(), None);
+        let visible = self.visible_names(owner, node.text_range().start());
         if let Some(home) = standard::source(name) {
             format!("unknown {what} {name}. Bind it with {{ {name} }} = {home}")
-        } else if let Some(near) = nearest(name, visible.keys().map(String::as_str)) {
+        } else if let Some(near) = nearest(name, visible.iter().map(String::as_str)) {
             format!("unknown {what} {name}. Did you mean {near}?")
         } else {
             format!("unknown {what} {name}")

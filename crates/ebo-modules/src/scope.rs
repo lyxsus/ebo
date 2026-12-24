@@ -452,6 +452,42 @@ impl Program {
 
     /// Completion at the innermost lexical scope. Only public members of a
     /// namespace and selected labels of a projection are visible externally.
+    /// The names that `completions` offers, without their descriptions.
+    /// Describing them parses the library, which the parser cannot do while
+    /// one of its own names is being reported as unknown: it would wait for
+    /// itself.
+    pub(crate) fn visible_names(&self, mut module: ModuleId, offset: TextSize) -> BTreeSet<String> {
+        while let Some((_, child)) = self
+            .module(module)
+            .blocks
+            .iter()
+            .find(|(r, _)| r.contains_inclusive(offset))
+        {
+            module = *child;
+        }
+        let m = self.module(module);
+        let mut visible = BTreeSet::new();
+        let mut current = Some(module);
+        while let Some(id) = current {
+            let scope = self.module(id);
+            visible.extend(scope.locals.keys().cloned());
+            visible.extend(scope.opens.keys().cloned());
+            current = scope.parent;
+        }
+        if m.explicit() {
+            visible.extend(["std", "src", "project", "packages", "host", "self"].map(String::from));
+        }
+        let site = m
+            .root
+            .descendants()
+            .filter(|n| n.text_range().contains_inclusive(offset))
+            .last()
+            .unwrap_or_else(|| m.root.clone());
+        let bound = site.ancestors().flat_map(|n| parameters(&n));
+        visible.extend(bound.map(|token| token.text().into()));
+        visible
+    }
+
     pub fn completions(
         &self,
         mut module: ModuleId,
