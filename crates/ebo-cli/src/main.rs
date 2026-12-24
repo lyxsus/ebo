@@ -33,7 +33,6 @@ mod proof;
 mod results;
 mod run;
 mod save;
-mod session;
 mod skill;
 mod system;
 mod store;
@@ -159,7 +158,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app", "actors") => system::actors(&args),
         ("app", "io") => system::io(&args),
         ("app process", _) => system::process(&subcommand(args)),
-        ("app session", _) => session::run(op, args),
+        ("app session", _) => system::session(op, &args),
         ("app ui", _) => ui::run(op, args),
         ("app cluster", _) => cluster::run(subcommand(args)),
         ("model", "export" | "inspect") => model::run(subcommand(args)),

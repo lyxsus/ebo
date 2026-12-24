@@ -1,14 +1,19 @@
 //! What the operating system does for the commands written in Ebo. Each
 //! primitive does one thing and decides nothing.
+mod session;
 mod team;
 
 use crate::app::{Result, decode, encode, link};
 use ebo_modules::{Program, Source};
 use ebo_runtime::{
     lang::{Host, Tool},
-    program::{Value, offline_call},
+    program::{
+        Value, offline_call,
+        session::{Checkpoint, Reply},
+    },
 };
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
+use session::{Inputs, Lane, Lanes, Order};
 use std::{
     collections::HashMap,
     fs::{self, File},
@@ -43,6 +48,23 @@ struct System {
     team: Option<Team>,
     /// Set when another worker of the same team failed.
     cancelled: Arc<AtomicBool>,
+    /// A program with its imports, and the checkpoint that commands work on.
+    project: Option<(Arc<Inputs>, Option<Program>)>,
+    checkpoint: Option<Checkpoint>,
+    lanes: Lanes,
+}
+
+impl System {
+    fn project(&self) -> Result<(&Arc<Inputs>, &Program)> {
+        let project = self.project.as_ref();
+        let (inputs, program) = project.ok_or("no project is linked")?;
+        Ok((inputs, program.as_ref().ok_or("the program was not kept")?))
+    }
+
+    fn checkpoint(&self) -> Result<&Checkpoint> {
+        let state = self.checkpoint.as_ref();
+        state.ok_or_else(|| "no checkpoint is open".into())
+    }
 }
 
 fn text(value: impl Into<String>) -> Value {
@@ -157,6 +179,27 @@ fn line(input: &mut impl BufRead, limit: Option<usize>) -> Result<Value> {
     }
     let whole = Value::Bool(limit.is_none_or(|n| read <= n));
     Ok(record([("text", text(line)), ("whole", whole)]))
+}
+
+/// The next line of an input, whose text is null if it is not UTF-8. A longer
+/// line than the limit is skipped and is not whole.
+fn frame(input: &mut impl BufRead, limit: usize) -> Result<Value> {
+    let mut line = vec![];
+    let most = limit as u64 + 1;
+    let read = input.by_ref().take(most).read_until(b'\n', &mut line);
+    let read = read.map_err(err)?;
+    if read == 0 {
+        return Ok(Value::Null);
+    }
+    let whole = read <= limit;
+    if !whole {
+        if !line.ends_with(b"\n") {
+            input.skip_until(b'\n').map_err(err)?;
+        }
+        line.clear();
+    }
+    let found = String::from_utf8(line).map_or(Value::Null, text);
+    Ok(record([("text", found), ("whole", Value::Bool(whole))]))
 }
 
 /// All of an input, unless it has more bytes than the limit.
@@ -410,6 +453,82 @@ impl Host for System {
                 let limit = (!matches!(value, Value::Null)).then(|| size(&value));
                 return line(&mut std::io::stdin().lock(), limit.transpose()?);
             }
+            "frame" => return frame(&mut std::io::stdin().lock(), size(&value)?),
+            "jsonParts" => {
+                let most = size(field(&value, "most")?)?;
+                return session::parts(word(field(&value, "text")?)?, most);
+            }
+            "linkProject" => {
+                let source = word(field(&value, "source")?)?;
+                let locked = matches!(field(&value, "locked")?, Value::Bool(true));
+                let (inputs, program) =
+                    Inputs::open(word(field(&value, "file")?)?, source, locked)?;
+                let keep = matches!(field(&value, "keep")?, Value::Bool(true));
+                self.project = Some((Arc::new(inputs), keep.then_some(program)));
+            }
+            "readCheckpoint" => {
+                self.checkpoint = Some(serde_json::from_str(word(&value)?).map_err(err)?);
+            }
+            "inspectCheckpoint" => self.checkpoint()?.inspect()?,
+            "checkpointText" => return Ok(text(session::write(self.checkpoint()?)?)),
+            "startCheckpoint" => {
+                let (inputs, program) = self.project()?;
+                let mut read = |from: &str, key: &str| inputs.host.graph(from, key);
+                let target = word(field(&value, "target")?)?;
+                let name = word(field(&value, "session")?)?;
+                self.checkpoint = Some(Checkpoint::start(program, &mut read, target, name)?);
+            }
+            "replayCheckpoint" => {
+                let (inputs, program) = self.project()?;
+                let mut read = |from: &str, key: &str| inputs.host.graph(from, key);
+                self.checkpoint()?.replay(program, &mut read)?;
+            }
+            "resumeCheckpoint" => {
+                let (inputs, program) = self.project()?;
+                let mut read = |from: &str, key: &str| inputs.host.graph(from, key);
+                let reply: Reply =
+                    serde_json::from_str(word(field(&value, "reply")?)?).map_err(err)?;
+                let channel = word(field(&value, "channel")?)?;
+                let state = self.checkpoint()?;
+                self.checkpoint = Some(state.resume(program, &mut read, reply, channel)?);
+            }
+            "newLane" => {
+                let (inputs, _) = self.project.as_ref().ok_or("no project is linked")?;
+                let cache = match field(&value, "cache")? {
+                    Value::Null => None,
+                    bytes => Some(size(bytes)?),
+                };
+                self.lanes.0.push(Lane::spawn(
+                    inputs.clone(),
+                    word(field(&value, "target")?)?.into(),
+                    crate::modules::device(word(field(&value, "device")?)?)?,
+                    cache,
+                )?);
+                return Ok(Value::Integer(self.lanes.0.len() as i64 - 1));
+            }
+            "askLane" => {
+                let order = field(&value, "value")?;
+                let order = match word(field(&value, "does")?)? {
+                    "open" => {
+                        let restore = matches!(field(order, "restore")?, Value::Bool(true));
+                        let state = self.checkpoint.take().filter(|_| restore);
+                        Order::Open(word(field(order, "session")?)?.into(), state)
+                    }
+                    "reply" => {
+                        let value = word(field(order, "value")?)?;
+                        let reply = Reply {
+                            id: word(field(order, "id")?)?.into(),
+                            value: serde_json::from_str(value).map_err(err)?,
+                        };
+                        Order::Reply(word(field(order, "channel")?)?.into(), reply)
+                    }
+                    "inspect" => Order::Show,
+                    "checkpoint" => Order::Save,
+                    _ => Order::Close,
+                };
+                let lane = self.lanes.0.get(size(field(&value, "lane")?)?);
+                return lane.ok_or("no such lane")?.ask(order);
+            }
             "size" => return Ok(Value::Integer(word(&value)?.len() as i64)),
             "checkIri" => {
                 oxrdf::NamedNode::new(word(&value)?).map_err(err)?;
@@ -614,4 +733,10 @@ pub fn stream(args: &[String]) -> Result<bool> {
 
 pub fn limit(args: &[String]) -> Result<bool> {
     command("limit", "start", args, &[])
+}
+
+pub fn session(op: &str, args: &[String]) -> Result<bool> {
+    let arguments = vec![text(op), texts(args), Value::Bool(false)];
+    Tool::named("session").run("start", arguments, &mut System::default())?;
+    Ok(true)
 }

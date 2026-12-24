@@ -1,0 +1,430 @@
+# `ebo app session`: programs that pause for observations. A checkpoint is a
+# file that never changes. `serve` keeps paused programs in lanes, one session
+# in each, and answers a command or a batch of them for each line.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+{ fail, try, ask, finish, finished, usage, follow, natural, isNatural } = src::steps.
+{ isText, toMap } = src::steps.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+LIMIT = 67108864.
+
+after(list, n) = [list[i] for i in std::nn::arange(n, max(count(list), n), 1)].
+
+pub start(op, arguments, locked) = {
+    flag = if(count(arguments) > 0, arguments[0], "").
+    n = count(arguments).
+    c = (op: op, arguments: arguments, locked: locked, keep: op != "serve").
+    if {
+        flag == "--locked" => start(op, after(arguments, 1), true);
+        flag == "--offline" => start(op, after(arguments, 1), locked);
+        op == "inspect" & n == 1 => load(arguments[0], c, checked);
+        op == "replay" & n == 2 => load(arguments[0], c, link);
+        op == "start" & n == 4 => load(arguments[0], c, link);
+        op == "resume" & n == 6 =>
+            if(arguments[4] == "--permit", load(arguments[0], c, link), usage());
+        op == "serve" & n >= 2 => options(
+            after(arguments, 2),
+            (command: c, permits: [], device: "", cache: null(), capacity: 0)
+        );
+        else => usage()
+    }
+}.
+
+load(path, s, next) = try(
+    "readText",
+    (path: path, limit: LIMIT),
+    (path: path, s: s, next: next),
+    loaded,
+    unloaded
+).
+
+unloaded(l, message) = fail(join([l::path, ": ", message], "")).
+
+loaded(l, content) = if(
+    content::whole,
+    {
+        next = l::next.
+        next(l::s, content::text)
+    },
+    fail("session file exceeds 64 MiB")
+).
+
+link(c, source) = ask(
+    "linkProject",
+    (file: c::arguments[0], source: source, locked: c::locked, keep: c::keep),
+    c,
+    linked
+).
+
+linked(c, nothing) = if(
+    c::op == "start",
+    ask(
+        "startCheckpoint",
+        (target: c::arguments[1], session: c::arguments[2]),
+        c::arguments[3],
+        written
+    ),
+    load(c::arguments[1], c, checked)
+).
+
+checked(c, content) = ask("readCheckpoint", content, c, inspect).
+
+inspect(c, nothing) = ask("inspectCheckpoint", null(), c, inspected).
+
+inspected(c, nothing) = if {
+    c::op == "inspect" => written(null(), null());
+    c::op == "replay" => ask("replayCheckpoint", null(), null(), written);
+    else => load(c::arguments[2], c, replied)
+}.
+
+replied(c, reply) = ask(
+    "resumeCheckpoint",
+    (reply: reply, channel: c::arguments[5]),
+    c::arguments[3],
+    written
+).
+
+# Show the checkpoint, after it is in its file if it gets one.
+written(path, nothing) = ask("checkpointText", null(), path, sized).
+
+sized(path, content) = {
+    line = concat(content, "\n").
+    ask("size", line, (path: path, line: line), store)
+}.
+
+store(w, size) = if {
+    size > LIMIT => fail("checkpoint exceeds 64 MiB");
+    isNull(w::path) => stored(w, null());
+    else => try("publish", (path: w::path, text: w::line), w, stored, unstored)
+}.
+
+stored(w, nothing) = ask("write", w::line, null(), finished).
+
+unstored(w, message) = fail(
+    if(
+        matchesRegex(message, "^failed to persist"),
+        join(["cannot create checkpoint ", w::path, ": ", message], ""),
+        message
+    )
+).
+
+# ---- Options of `serve` ----
+
+options(rest, o) = {
+    flag = if(count(rest) > 0, rest[0], "").
+    value = if(count(rest) > 1, rest[1], "").
+    set(name, value) = {
+        pick(other, old) = if(name == other, value, old).
+        options(
+            after(rest, 2),
+            (
+                command: o::command,
+                permits: pick("permits", o::permits),
+                device: pick("device", o::device),
+                cache: pick("cache", o::cache),
+                capacity: pick("capacity", o::capacity)
+            )
+        )
+    }.
+    number = if(isNatural(value), natural(value), 0).
+    if {
+        count(rest) == 0 => load(o::command::arguments[0], o, linkServer);
+        count(rest) == 1 => usage();
+        flag == "--permit" & matchesRegex(value, "\\S") =>
+            ask("size", value, (o: o, rest: rest), permitted);
+        flag == "--device" & o::device == "" => if(
+            value in ["cpu", "auto", "metal"],
+            set("device", value),
+            fail("expected cpu, auto or metal")
+        );
+        flag == "--model-cache-mib" & isNull(o::cache) => if(
+            isNatural(value) & number < 17592186044416,
+            set("cache", min(number * 1048576, 4611686018427387904)),
+            fail("expected a nonnegative, addressable model cache size in MiB")
+        );
+        flag == "--capacity" & o::capacity == 0 => if(
+            number >= 1 & number <= 16,
+            set("capacity", number),
+            fail("expected capacity from 1 to 16")
+        );
+        else => usage()
+    }
+}.
+
+permitted(p, size) = {
+    o = p::o.
+    if(
+        size > 256,
+        usage(),
+        options(
+            after(p::rest, 2),
+            (
+                command: o::command,
+                permits: concat(o::permits, [p::rest[1]]),
+                device: o::device,
+                cache: o::cache,
+                capacity: o::capacity
+            )
+        )
+    )
+}.
+
+linkServer(o, source) = {
+    c = o::command.
+    fixed = (
+        permits: o::permits,
+        lane: (
+            target: c::arguments[1],
+            device: if(o::device == "", "cpu", o::device),
+            cache: o::cache
+        ),
+        capacity: if(o::capacity == 0, 4, o::capacity)
+    ).
+    ask(
+        "linkProject",
+        (file: c::arguments[0], source: source, locked: c::locked, keep: false),
+        (fixed: fixed, lanes: 0, sessions: emptyMap()),
+        listen
+    )
+}.
+
+# ---- The server ----
+
+# `lanes` counts the threads, and `sessions` has the lane of each session.
+listen(s, nothing) = ask("frame", LIMIT + 4096, s, framed).
+
+# Without a reader of the answers there is nothing left to do.
+say(content, s, next) = try("write", content, s, next, unheard).
+
+unheard(s, message) = if(matchesRegex(message, "^Broken pipe"), finish(null()), fail(message)).
+
+failure(message) = join(["{\"error\":", toJson(message), ",\"ok\":false}"], "").
+
+framed(s, frame) = if {
+    isNull(frame) => finish(null());
+    !frame::whole => say(
+        concat(failure("session command exceeds 64 MiB plus 4 KiB framing"), "\n"),
+        s,
+        listen
+    );
+    isNull(frame::text) => say(concat(failure("a command is not UTF-8"), "\n"), s, listen);
+    else => try("jsonParts", (text: frame::text, most: 256), s, split, unsplit)
+}.
+
+unsplit(s, message) = say(concat(failure(message), "\n"), s, listen).
+
+split(s, json) = if {
+    json::object => command((s: s, rest: [], end: "\n"), json);
+    count(json::parts) == 0 => unsplit(s, "expected 1 to 256 commands in a batch");
+    else => say("[", (s: s, rest: json::parts, end: ""), entry)
+}.
+
+# The next command of a batch. `end` is what follows the answer to a command:
+# a batch writes its own separators.
+entry(b, nothing) = if {
+    b::end == "\n" | count(b::rest) == 0 => {
+        s = b::s.
+        if(b::end == "\n", listen(s, null()), say("]\n", s, listen))
+    };
+    else => {
+        next = (s: b::s, rest: after(b::rest, 1), end: "").
+        try("jsonParts", (text: b::rest[0], most: 0), next, command, garbled)
+    }
+}.
+
+answer(b, s, content) = {
+    end = if {
+        b::end == "\n" => "\n";
+        count(b::rest) > 0 => ",";
+        else => ""
+    }.
+    say(concat(content, end), (s: s, rest: b::rest, end: b::end), entry)
+}.
+
+garbled(b, message) = answer(b, b::s, failure(message)).
+
+refuse(d, message) = answer(
+    d::b,
+    d::b::s,
+    join(
+        [
+            "{\"error\":",
+            toJson(message),
+            ",\"ok\":false,\"session\":",
+            toJson(d::session),
+            "}"
+        ],
+        ""
+    )
+).
+
+# The fields of each command. A checkpoint and a value stay JSON texts.
+fieldsOf(op) = if {
+    op == "restore" => ["session", "checkpoint"];
+    op == "reply" => ["session", "channel", "id", "value"];
+    op in ["start", "inspect", "checkpoint", "close"] => ["session"];
+    else => []
+}.
+
+command(b, json) = {
+    known = toMap(fromParts(json::parts)).
+    raw(name) = if(json::object, get(known, name), (tag: "None")).
+    op = if(raw("op")::tag == "Some", parseJson(raw("op")::value), null()).
+    fields = if(isText(op), fieldsOf(op), []).
+    missing = [f for f in fields if raw(f)::tag != "Some"].
+    extra = if(
+        json::object,
+        [p::name for p in json::parts if !(p::name in fields) & p::name != "op"],
+        []
+    ).
+    texts = [f for f in fields if f != "checkpoint" & f != "value"].
+    if {
+        !json::object => garbled(b, "expected a command");
+        isNull(op) => garbled(b, "missing field `op`");
+        count(fields) == 0 => garbled(
+            b,
+            join(
+                [
+                    "unknown variant `",
+                    if(isText(op), op, toJson(op)),
+                    "`, expected one of `start`, `restore`, `reply`, `inspect`, `checkpoint`, `close`"
+                ],
+                ""
+            )
+        );
+        count(extra) > 0 => garbled(b, join(["unknown field `", extra[0], "`"], ""));
+        count(missing) > 0 => garbled(b, join(["missing field `", missing[0], "`"], ""));
+        count([f for f in texts if !isText(parseJson(raw(f)::value))]) > 0 =>
+            garbled(b, "invalid type: expected a string");
+        else => {
+            text(name) = parseJson(raw(name)::value).
+            d = (
+                b: b,
+                op: op,
+                session: text("session"),
+                reply: if(
+                    op == "reply",
+                    (channel: text("channel"), id: text("id"), value: raw("value")::value),
+                    null()
+                )
+            ).
+            if(
+                op == "restore",
+                try("readCheckpoint", raw("checkpoint")::value, d, dispatch, misread),
+                dispatch(d, null())
+            )
+        }
+    }
+}.
+
+fromParts(parts) = parseJson(
+    join(
+        [
+            "{",
+            join(
+                [join([toJson(p::name), ":", toJson(p::value)], "") for p in parts],
+                ","
+            ),
+            "}"
+        ],
+        ""
+    )
+).
+
+misread(d, message) = garbled(d::b, message).
+
+dispatch(d, nothing) = {
+    s = d::b::s.
+    lane = get(s::sessions, d::session).
+    opens = d::op == "start" | d::op == "restore".
+    taken = [e::value for e in entries(s::sessions)].
+    free = [i for i in std::nn::arange(0, s::lanes, 1) if !(i in taken)].
+    if {
+        opens & lane::tag == "Some" => refuse(d, "session is already open");
+        opens & count(free) > 0 => open(d, free[0]);
+        opens & s::lanes >= s::fixed::capacity =>
+            refuse(d, "session capacity reached. Close a session first");
+        opens => try("newLane", s::fixed::lane, d, added, refuse);
+        lane::tag == "None" => refuse(d, "unknown session");
+        if(d::op == "reply", !(d::reply::channel in s::fixed::permits), false) =>
+            refuse(d, "channel denied by resident host");
+        else => order(d, lane::value, d::op, d::reply)
+    }
+}.
+
+added(d, lane) = {
+    s = d::b::s.
+    grown = (fixed: s::fixed, lanes: lane + 1, sessions: s::sessions).
+    open(
+        (
+            b: (s: grown, rest: d::b::rest, end: d::b::end),
+            op: d::op,
+            session: d::session,
+            reply: null()
+        ),
+        lane
+    )
+}.
+
+open(d, lane) = order(d, lane, "open", (session: d::session, restore: d::op == "restore")).
+
+order(d, lane, does, value) = try(
+    "askLane",
+    (lane: lane, does: does, value: value),
+    (d: d, lane: lane),
+    told,
+    untold
+).
+
+untold(o, message) = refuse(o::d, message).
+
+told(o, reply) = {
+    d = o::d.
+    s = d::b::s.
+    sessions = if(
+        reply::released,
+        without(s::sessions, d::session),
+        put(s::sessions, d::session, o::lane)
+    ).
+    after = (fixed: s::fixed, lanes: s::lanes, sessions: sessions).
+    b = (s: after, rest: d::b::rest, end: d::b::end).
+    fields = concat(
+        reply::fields,
+        [
+            (name: "ok", value: "true"),
+            (name: "session", value: toJson(d::session)),
+            (name: "worker", value: toJson(o::lane))
+        ]
+    ).
+    order = sortOrder([f::name for f in fields]).
+    if(
+        isNull(reply::failure),
+        answer(
+            b,
+            after,
+            join(
+                [
+                    "{",
+                    join(
+                        [
+                            join([toJson(fields[i]::name), ":", fields[i]::value], "") for i in order
+                        ],
+                        ","
+                    ),
+                    "}"
+                ],
+                ""
+            )
+        ),
+        refuse((b: b, session: d::session), reply::failure)
+    )
+}.
+
+without(map, key) = {
+    kept = [e for e in entries(map) if e::key != key].
+    keep(map, i) = put(map, kept[i]::key, kept[i]::value).
+    iterate(emptyMap(), count(kept), keep)
+}.
