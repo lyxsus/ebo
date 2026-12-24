@@ -2481,7 +2481,22 @@ impl Run<'_, '_> {
                 Place::Full(v) => Some(v.clone()),
                 _ => None,
             },
+            Code::Member(..) | Code::Index(..) => self.part(code, frame),
             _ => self.common(code, frame),
+        }
+    }
+
+    /// A field or an item, which most code reads where it is.
+    #[inline(never)]
+    fn part(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
+        // SAFETY: a copy of the value runs no code that could change the frame.
+        if let Some(v) = unsafe { reach(code, frame) } {
+            return Some(v.clone());
+        }
+        match code {
+            Code::Member(base, name, hint, at) => self.member(base, name, hint, at, frame),
+            Code::Index(parts, at) => self.index(parts, at, frame),
+            _ => unreachable!("neither a field nor an item"),
         }
     }
 
@@ -2524,8 +2539,7 @@ impl Run<'_, '_> {
                 }
                 Code::List(items) => Some(Value::List(self.values(items, frame)?.into())),
                 Code::Append(list, items, at) => self.append(list, items, at, frame),
-                Code::Member(base, name, hint, at) => self.member(base, name, hint, at, frame),
-                Code::Index(parts, at) => self.index(parts, at, frame),
+                Code::Member(..) | Code::Index(..) => self.part(code, frame),
                 Code::Arithmetic(op, parts, at) => {
                     let (a, b) = (self.value(&parts[0], frame)?, self.value(&parts[1], frame)?);
                     if let (Value::Integer(a), Value::Integer(b)) = (&a, &b)
@@ -3310,31 +3324,11 @@ impl Run<'_, '_> {
         frame: &Rc<Frame>,
         look: impl FnOnce(&Value) -> R,
     ) -> Option<R> {
-        let mut root = code;
-        while let Code::Member(base, ..) = root {
-            root = base;
+        // SAFETY: `look` only reads the value. It has no way to run code.
+        if let Some(v) = unsafe { reach(code, frame) } {
+            return Some(look(v));
         }
-        match root {
-            Code::Constant(v) if !matches!(code, Code::Member(..)) => Some(look(v)),
-            Code::Read(up, at) | Code::Demand(up, at, _) => {
-                let home = outward(frame, *up)?;
-                if let Code::Demand(..) = root
-                    && !matches!(home.places.borrow()[*at], Place::Full(_))
-                {
-                    self.value(root, frame)?;
-                }
-                match &home.places.borrow()[*at] {
-                    Place::Full(v) => {
-                        if let Some(v) = dig(code, v) {
-                            return Some(look(v));
-                        }
-                    }
-                    _ => return None,
-                }
-                Some(look(&self.value(code, frame)?))
-            }
-            _ => Some(look(&self.value(code, frame)?)),
-        }
+        Some(look(&self.value(code, frame)?))
     }
 
     /// Definitions can read one another to any depth.
@@ -3403,13 +3397,41 @@ fn contains(list: &Value, item: &Value) -> Option<bool> {
     Some(false)
 }
 
-/// The field that a chain of members names, inside the value at its root.
-fn dig<'v>(code: &Code, v: &'v Value) -> Option<&'v Value> {
-    let Code::Member(base, name, hint, _) = code else {
-        return Some(v);
-    };
-    match dig(base, v)? {
-        Value::Record(fields) => fields.near(name, hint),
+/// The value of code that only reads, if it is there already. It may be a
+/// field or an item of a value in a frame.
+///
+/// # Safety
+///
+/// Nothing may write to a place of these frames while the answer is in use.
+unsafe fn reach<'v>(code: &'v Code, frame: &'v Rc<Frame>) -> Option<&'v Value> {
+    match code {
+        Code::Constant(v) => Some(v),
+        Code::Read(up, at) | Code::Demand(up, at, _) => {
+            let home = outward(frame, *up)?;
+            // SAFETY: the caller promises that nothing writes to the places.
+            match unsafe { home.places.try_borrow_unguarded() }
+                .ok()?
+                .get(*at)?
+            {
+                Place::Full(v) => Some(v),
+                _ => None,
+            }
+        }
+        // SAFETY: as above.
+        Code::Member(base, name, hint, _) => match unsafe { reach(base, frame) }? {
+            Value::Record(fields) => fields.near(name, hint),
+            _ => None,
+        },
+        Code::Index(parts, _) => {
+            // SAFETY: as above.
+            let (base, key) = unsafe { (reach(&parts[0], frame)?, reach(&parts[1], frame)?) };
+            match (base, key) {
+                (Value::List(xs) | Value::Tuple(xs), Value::Integer(i)) => {
+                    xs.get(usize::try_from(*i).ok()?)
+                }
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

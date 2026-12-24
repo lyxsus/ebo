@@ -468,7 +468,7 @@ pratt(s, min) = if {
 
 # A path such as ::name selects only when nothing separates it from what it
 # follows.
-attachedPath(s) = at(s, "Path") & matchesRegex(text(s), "^::") & s::c::raw[s::at] == s::c::raw[s::at - 1] + 1.
+attachedPath(s) = at(s, "Path") & split(text(s), "::")[0] == "" & s::c::raw[s::at] == s::c::raw[s::at - 1] + 1.
 
 suffixStarts = ["LParen", "LBracket", "Question", "Scope", "Path"].
 

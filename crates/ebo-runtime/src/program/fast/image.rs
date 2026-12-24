@@ -336,6 +336,10 @@ impl Writer {
                 self.callee(out, callee)?;
                 self.all(out, args.iter())?;
             }
+            // Only an evaluator asks which function such code comes from.
+            Code::Inline(call) if call.places.iter().all(Option::is_none) => {
+                self.code(out, &call.code)?;
+            }
             Code::Inline(call) => {
                 tag(Tag::Inline);
                 self.callee(out, &call.callee)?;

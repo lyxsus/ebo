@@ -6,6 +6,7 @@ use std::{
     cell::{Cell, RefCell, UnsafeCell},
     collections::BTreeMap,
     ops::{Deref, DerefMut},
+    ptr::NonNull,
     rc::Rc,
 };
 
@@ -202,7 +203,12 @@ impl Drop for Body {
 /// Where a field was in the last record. It holds that record's names, so no
 /// other names can take their address.
 #[derive(Default)]
-pub(super) struct Near(RefCell<Option<(Names, usize)>>);
+pub(super) struct Near {
+    /// The address of `names`, to compare without a borrow.
+    known: Cell<Option<NonNull<Vec<String>>>>,
+    at: Cell<usize>,
+    names: RefCell<Names>,
+}
 
 /// The fields of a record in name order. Records with the same names share
 /// them, so a million rows do not repeat their column names.
@@ -260,13 +266,14 @@ impl Fields {
     }
     /// A field that stands where the last record with these names had it.
     pub(super) fn near(&self, name: &str, hint: &Near) -> Option<&Value> {
-        if let Some((names, at)) = &*hint.0.borrow()
-            && Rc::ptr_eq(names, &self.0.names)
-        {
-            return self.0.values.get(*at);
+        let names = NonNull::from(&*self.0.names);
+        if hint.known.get() == Some(names) {
+            return self.0.values.get(hint.at.get());
         }
         let at = self.find(name).ok()?;
-        *hint.0.borrow_mut() = Some((self.0.names.clone(), at));
+        *hint.names.borrow_mut() = self.0.names.clone();
+        hint.known.set(Some(names));
+        hint.at.set(at);
         Some(&self.0.values[at])
     }
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
@@ -666,6 +673,7 @@ pub(super) fn vector_at<T: Clone>(sample: &[T]) -> Option<usize> {
 #[cfg(not(target_family = "wasm"))]
 impl Near {
     pub(super) fn known(&self) -> Option<(Names, usize)> {
-        self.0.borrow().clone()
+        self.known.get()?;
+        Some((self.names.borrow().clone(), self.at.get()))
     }
 }

@@ -7,9 +7,8 @@
 # Alternation is ordered, so an earlier rule wins. Each group is one rule.
 NAME = "[[\\p{Alphabetic}\\p{N}_]--[0-9]][\\p{Alphabetic}\\p{N}_]*".
 VALID = "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4}))*\"".
-TAG = "(?:@[A-Za-z]+(?:-[A-Za-z0-9]+)*(?:--(?:ltr|rtl))?)?".
+TAG = "@[A-Za-z]+(?:-[A-Za-z0-9]+)*(?:--(?:ltr|rtl))?".
 BROKEN = "\"(?:[^\"\\\\\\r\\n]|\\\\(?s:.)?)*\"?".
-QUOTED = join([VALID, TAG, "|", BROKEN], "").
 
 rule(parts) = join(["(", join(parts, ""), ")"], "").
 
@@ -17,8 +16,10 @@ PATTERN = join(
     [
         rule(["[ \\r\\n\\t\\x0c]+"]),
         rule(["#[^\\r\\n]*"]),
-        rule(["(?:base64|hex)(?:", QUOTED, ")"]),
-        rule([QUOTED]),
+        rule(["(?:base64|hex)(?:", VALID, "(?:", TAG, ")?|", BROKEN, ")"]),
+        rule([VALID, TAG]),
+        rule([VALID]),
+        rule([BROKEN]),
         rule(["_:[\\p{Alphabetic}\\p{N}_]+"]),
         rule(["\\?", NAME]),
         rule(["\\$", NAME]),
@@ -33,14 +34,6 @@ PATTERN = join(
 ).
 
 validString(text) = matchesRegex(text, join(["^", VALID, "$"], "")).
-
-validLocalized(text) = matchesRegex(text, join(["^", VALID, TAG, "$"], "")).
-
-stringKind(text) = if {
-    !validLocalized(text) => "Invalid";
-    validString(text) => "StringLit";
-    else => "Localized"
-}.
 
 # A byte literal is a plain string after its prefix.
 byteKind(text) = if(
@@ -120,17 +113,19 @@ kindOf(m) = {
     t = m::text.
     if {
         g[0] != "" => "Space";
-        g[12] != "" => punct(t);
-        g[8] != "" => word(t);
-        g[7] != "" => "Path";
+        g[14] != "" => punct(t);
+        g[10] != "" => word(t);
+        g[9] != "" => "Path";
+        g[4] != "" => "StringLit";
         g[1] != "" => "Comment";
         g[2] != "" => byteKind(t);
-        g[3] != "" => stringKind(t);
-        g[4] != "" => "Blank";
-        g[5] != "" => "Var";
-        g[6] != "" => "Capture";
-        g[9] != "" => "Number";
-        g[10] != "" => "Iri";
+        g[3] != "" => "Localized";
+        g[5] != "" => "Invalid";
+        g[6] != "" => "Blank";
+        g[7] != "" => "Var";
+        g[8] != "" => "Capture";
+        g[11] != "" => "Number";
+        g[12] != "" => "Iri";
         else => punct(t)
     }
 }.
@@ -168,5 +163,5 @@ pub lex(source) = {
     tokens = [
         token(kindOf(m), m::text, m::start, m::end) for m in findRegex(source, PATTERN)
     ].
-    if(matchesRegex(source, "\\)>>"), balance(tokens), tokens)
+    if(count(split(source, ")>>")) > 1, balance(tokens), tokens)
 }.
