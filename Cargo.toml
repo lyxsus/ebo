@@ -47,7 +47,13 @@ spargebra = { path = "vendor/spargebra" }
 # Every program is read by the parser written in Ebo, so a debug build needs a
 # quick evaluator too, and quick dependencies: the tests start these binaries
 # hundreds of times, and each start makes machine code with Cranelift.
+# The evaluator goes without its debug assertions and overflow checks here: with
+# them the database's inference test takes a third longer.
 [profile.dev.package.ebo-runtime]
-opt-level = 1
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.ebo-cli]
+opt-level = 2
 [profile.dev.package."*"]
 opt-level = 2
