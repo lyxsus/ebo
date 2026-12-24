@@ -84,6 +84,11 @@ impl Checks {
         &mut slots[i]
     }
 
+    /// Says which collection this is, until something is undone in it.
+    pub fn stamp(&self) -> u64 {
+        self.stamp.0
+    }
+
     /// Whether another success of this variable here would go unreported.
     /// `known` belongs to this variable and place.
     pub fn full(&self, site: &str, variable: &str, known: &Full) -> bool {

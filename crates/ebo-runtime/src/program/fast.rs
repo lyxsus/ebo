@@ -251,6 +251,13 @@ impl Check {
         self.annotation.first_child().expect("a type")
     }
 
+    /// Whether the report lists no more successes of this check. Not known
+    /// until the evaluator made one.
+    fn unreported(&self, checks: &super::checks::Checks) -> bool {
+        let site = self.site.get();
+        site.is_some_and(|site| checks.full(site, &self.name, &self.full))
+    }
+
     /// Whether a value certainly has the declared type.
     fn holds(&self, v: &Value) -> bool {
         matches!(
@@ -2324,11 +2331,11 @@ impl Run<'_, '_> {
     fn enforce(&mut self, owner: ModuleId, value: Value, check: &Check) -> Option<Value> {
         if check.holds(&value) {
             let host = self.host.as_mut()?;
-            let site = check.site.get_or_init(|| {
+            check.site.get_or_init(|| {
                 let source = &host.program.module(owner).source;
                 source.site(check.source().text_range())
             });
-            if host.evidence.checks.full(site, &check.name, &check.full) {
+            if check.unreported(&host.evidence.checks) {
                 host.next_check += 1;
                 return Some(value);
             }

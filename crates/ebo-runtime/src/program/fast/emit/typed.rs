@@ -5,10 +5,13 @@
 //! function has no effects, so whatever this code does not expect, from an
 //! overflow to a failure, ends all of it at once, and the evaluator starts the
 //! outermost call again.
-use super::super::{Body, Declared};
+use super::super::{Body, Check, Type, result};
 use super::*;
 use cranelift::prelude::Variable;
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeSet, HashMap},
+    rc::Weak,
+};
 
 /// Runs before a function is worth compiling.
 const WARM: u32 = 2000;
@@ -78,6 +81,11 @@ struct Parts {
     /// Where the current run keeps these definitions.
     found: Box<[Cell<*const Value>]>,
     limits: Box<Limits>,
+    /// Functions whose declared types the code relies on, and whether that
+    /// includes the type of the answer.
+    declared: Vec<(Weak<Body>, bool)>,
+    /// The checks of a run where the report lists no more of theirs.
+    unreported: Cell<u64>,
     _constants: Vec<Box<Value>>,
     _names: Vec<Rc<Vec<String>>>,
 }
@@ -197,6 +205,9 @@ impl Unit {
             limits,
             ..
         } = &self.parts;
+        if !self.parts.unreported(run) {
+            return None;
+        }
         let places = frame.places.borrow();
         let mut words = [0; FEW];
         for ((sort, place), word) in parameters.iter().zip(&*places).zip(&mut words) {
@@ -238,6 +249,48 @@ impl Unit {
     }
 }
 
+impl Parts {
+    /// Whether the report needs none of the checks that the code leaves out.
+    fn unreported(&self, run: &Run<'_, '_>) -> bool {
+        if self.declared.is_empty() {
+            return true;
+        }
+        let Some(host) = &run.host else {
+            return false;
+        };
+        let checks = &host.evidence.checks;
+        if self.unreported.get() == checks.stamp() {
+            return true;
+        }
+        let done = |(body, answer): &(Weak<Body>, bool)| {
+            let body = body.upgrade();
+            body.is_some_and(|b| checks_of(&b, *answer).all(|check| check.unreported(checks)))
+        };
+        let all = self.declared.iter().all(done);
+        if all {
+            self.unreported.set(checks.stamp());
+        }
+        all
+    }
+}
+
+fn checks_of(body: &Body, answer: bool) -> impl Iterator<Item = &Check> {
+    let answer = result(body).filter(|_| answer);
+    let declared = body.declared.iter();
+    let parameters = declared.flat_map(|d| d.parameters.iter().map(|(_, c)| c));
+    parameters.chain(answer)
+}
+
+/// How the code holds values of a declared type, if it can check that.
+fn declared(check: &Check) -> Option<Sort> {
+    match check.ty {
+        Type::Primitive("Int") => Some(Sort::Integer),
+        Type::Primitive("Bool") => Some(Sort::Boolean),
+        Type::Primitive("String") => Some(Sort::Shared),
+        _ => None,
+    }
+}
+
 fn begin(run: &Run<'_, '_>, body: &Body, frame: &Frame) -> Option<Waiting> {
     let root = *run.pool.known.borrow().get(&body.id?)?;
     let places = frame.places.borrow();
@@ -275,6 +328,9 @@ struct Function {
     answer: Sort,
     /// The places of the block definitions that it reads.
     definitions: BTreeSet<usize>,
+    /// Whether the code calls it. The evaluator checks the answer of the first
+    /// function, unless it calls itself in the middle.
+    called: bool,
 }
 
 /// The functions that one function reaches, and the sorts of their values.
@@ -297,19 +353,24 @@ struct Names {
 }
 
 impl Plan<'_, '_, '_> {
-    fn add(&mut self, routine: usize, parameters: Vec<Sort>) -> Option<usize> {
+    fn add(&mut self, routine: usize, mut parameters: Vec<Sort>) -> Option<usize> {
         let pool = self.run.pool;
         let mut body = pool.body(routine);
         if body.plain.get() > 0 {
             pool.renew(&self.run.program, &body);
             body = pool.body(routine);
         }
-        let checked = |d: &Declared| !d.parameters.is_empty() || d.result.is_some();
-        if body.parameters != parameters.len()
-            || parameters.len() > 8
-            || body.declared.as_ref().is_some_and(checked)
-        {
+        if body.parameters != parameters.len() || parameters.len() > 8 {
             return None;
+        }
+        let mut answer = Sort::Never;
+        if let Some(d) = &body.declared {
+            for (i, check) in &d.parameters {
+                parameters[*i] = parameters[*i].join(declared(check)?)?;
+            }
+            if let Some(check) = &d.result {
+                answer = declared(check)?;
+            }
         }
         let code = body.code(self.run.program, pool)?;
         let sizes = self
@@ -323,8 +384,9 @@ impl Plan<'_, '_, '_> {
             routine,
             body,
             parameters,
-            answer: Sort::Never,
+            answer,
             definitions: BTreeSet::new(),
+            called: false,
         });
         self.known.insert(routine, self.functions.len() - 1);
         self.changed = true;
@@ -490,6 +552,8 @@ impl Plan<'_, '_, '_> {
                 .map(|_| Cell::new(std::ptr::null()))
                 .collect(),
             limits: Box::default(),
+            declared: vec![],
+            unreported: Cell::new(0),
             _constants: vec![],
             _names: vec![],
         };
@@ -497,6 +561,11 @@ impl Plan<'_, '_, '_> {
         let mut budget = 2 * LARGEST;
         for i in 0..self.functions.len() {
             contexts.push(self.function(i, host, &mut parts, &mut budget)?);
+        }
+        for f in &self.functions {
+            if checks_of(&f.body, f.called).next().is_some() {
+                parts.declared.push((Rc::downgrade(&f.body), f.called));
+            }
         }
         contexts.push(outer(isa, &parts));
         Some((contexts, parts))
@@ -551,6 +620,14 @@ impl Plan<'_, '_, '_> {
         e.b.switch_to_block(again);
         let definitions = e.plan.functions[i].definitions.clone();
         e.forget(definitions);
+        // The other declared types are the sorts of the arguments.
+        for (at, check) in body.declared.iter().flat_map(|d| &d.parameters) {
+            if check.ty == Type::Primitive("String") {
+                let place = e.place(*at);
+                let v = e.b.use_var(place);
+                e.require_kind(v, STRING);
+            }
+        }
         e.tail(body.code.get()?.as_ref()?)?;
         e.b.switch_to_block(miss);
         let zero = e.constant(0);
@@ -751,7 +828,10 @@ impl Typed<'_, '_, '_, '_, '_> {
             }
             _ => {
                 let v = self.value(code, sort)?;
-                if sort == Sort::Shared {
+                let body = &self.plan.functions[self.function].body;
+                if result(body).is_some() && sort == Sort::Shared {
+                    self.require_kind(v, STRING);
+                } else if sort == Sort::Shared {
                     // A pattern takes the name of the function.
                     self.refuse_kind(v, PATTERN);
                 }
@@ -860,6 +940,7 @@ impl Typed<'_, '_, '_, '_, '_> {
             }
             Code::Call(Callee::Routine(routine), args, _) => {
                 let i = *self.plan.known.get(routine)?;
+                self.plan.functions[i].called = true;
                 let args = self.passed(i, args)?;
                 let f = self.cell(std::ptr::from_ref(&self.parts.functions[i]));
                 let mut signature = self.b.func.signature.clone();
