@@ -73,7 +73,7 @@ export const shelves = {
     foundations: 'Substitution',
     discovery: 'Observations and rank',
     composition: 'Learning a merge',
-    rca: 'Investigate a world',
+    rca: 'Research overview',
   },
   Reference: {
     examples: 'Example library',
