@@ -3,7 +3,7 @@
 //
 // `ebo_syntax::parse` and `ebo_syntax::is_name` are declared there and defined
 // here, because the evaluator that runs them sits above that crate.
-use crate::program::{Value, trusted_call};
+use crate::program::{Value, fast::Shipped};
 use ebo_modules::{Program, Source};
 use ebo_syntax::{
     Diagnostic, Entry, Kind, Parse, TextRange, TextSize,
@@ -38,8 +38,8 @@ fn saved(name: &str, bytes: &[u8]) -> Result<Source, String> {
     Ok(Source::parsed(name, image::decode(Entry::Program, bytes)?))
 }
 
-fn program() -> Program {
-    saved("parser.ebo", PARSER)
+fn program() -> Shipped {
+    let program = saved("parser.ebo", PARSER)
         .and_then(|root| {
             Program::link(root, |_, path| match path {
                 "src::lexer" => saved("lexer.ebo", LEXER),
@@ -47,15 +47,17 @@ fn program() -> Program {
             })
             .map_err(|e| e.to_string())
         })
-        .expect("the saved parser loads")
+        .expect("the saved parser loads");
+    Shipped::new(program)
 }
 
-fn run(program: &Program, source: &str, entry: Entry) -> Parse {
+fn run(program: &Shipped, source: &str, entry: Entry) -> Parse {
     let arguments = vec![
         Value::String(source.into()),
         Value::String(format!("{entry:?}")),
     ];
-    trusted_call(program, "parse", arguments)
+    program
+        .call("parse", arguments)
         .map_err(|e| e.to_string())
         .and_then(|answer| tree(&answer, entry))
         .unwrap_or_else(|failure| unparsed(source, entry, &failure))
@@ -88,11 +90,11 @@ enum Answer {
     IsName(bool),
 }
 
-fn answer(program: &Program, job: Job) -> Answer {
+fn answer(program: &Shipped, job: Job) -> Answer {
     match job {
         Job::Parse(source, entry) => Answer::Parse(run(program, &source, entry)),
         Job::IsName(text) => Answer::IsName(matches!(
-            trusted_call(program, "isName", vec![Value::String(text.into())]),
+            program.call("isName", vec![Value::String(text)]),
             Ok(Value::Bool(true))
         )),
     }
@@ -128,7 +130,7 @@ fn ask(job: Job) -> Answer {
 #[cfg(target_family = "wasm")]
 fn ask(job: Job) -> Answer {
     thread_local! {
-        static PROGRAM: Program = program();
+        static PROGRAM: Shipped = program();
     }
     PROGRAM.with(|program| answer(program, job))
 }

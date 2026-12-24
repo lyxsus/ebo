@@ -55,6 +55,7 @@ pub use checks::{CHECKS_PER_SITE, Omitted};
 pub use values::{Fields, Items, Map};
 mod expr;
 mod facets;
+pub(crate) mod fast;
 pub mod features;
 pub mod labeled;
 mod logic;
@@ -174,6 +175,8 @@ pub enum Value {
     Proof(crate::exact::Proof),
     Rule(crate::exact::Rule),
     Partial(Rc<Partial>),
+    /// A function of the compact form. It never leaves a run of `fast`.
+    Compiled(Rc<fast::Closure>),
     /// A function that keeps its answers.
     Remembered(Rc<remember::Remembered>),
     Calculation {
@@ -287,7 +290,7 @@ impl Value {
             Self::Claim(_) => "claim",
             Self::Proof(_) => "proof",
             Self::Rule(_) => "rule",
-            Self::Partial(_) | Self::Remembered(_) => "function",
+            Self::Partial(_) | Self::Remembered(_) | Self::Compiled(_) => "function",
             Self::Calculation { .. } => "explanation",
             Self::Null => "null",
             Self::Bool(_) => "boolean",

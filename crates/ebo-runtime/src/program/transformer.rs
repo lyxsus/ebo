@@ -504,22 +504,7 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
             }
             Ok(Value::String(text))
         }
-        ("arange", args) => {
-            let (start, end, step) = match args {
-                [a, b, c] => (integer(a)?, integer(b)?, integer(c)?),
-                [n] => (0, integer(n)?, 1),
-                _ => unreachable!(),
-            };
-            if step == 0 || end < start || (end - start).div_ceil(step) > super::neural::LIMIT {
-                return Err("invalid or oversized range".into());
-            }
-            Ok(Value::List(
-                (start..end)
-                    .step_by(step)
-                    .map(|i| Value::Integer(i as i64))
-                    .collect(),
-            ))
-        }
+        ("arange", args) => arange(args),
         ("toFloat32", [Value::List(v)]) => Array {
             shape: vec![v.len()],
             data: v.iter().map(scalar).collect::<Result<_>>()?,
@@ -789,6 +774,23 @@ impl Engine<'_> {
         }
         apply(name, &xs, self.dense_metal).map_err(|e| self.error(env, node, "B002", e))
     }
+}
+
+pub(super) fn arange(args: &[Value]) -> Result<Value> {
+    let (start, end, step) = match args {
+        [a, b, c] => (integer(a)?, integer(b)?, integer(c)?),
+        [n] => (0, integer(n)?, 1),
+        _ => unreachable!(),
+    };
+    if step == 0 || end < start || (end - start).div_ceil(step) > super::neural::LIMIT {
+        return Err("invalid or oversized range".into());
+    }
+    Ok(Value::List(
+        (start..end)
+            .step_by(step)
+            .map(|i| Value::Integer(i as i64))
+            .collect(),
+    ))
 }
 
 // x @ transpose(w, 0, 1) occurs in every Qwen projection. Read the stored
