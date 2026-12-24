@@ -1,0 +1,134 @@
+# What a program can ask of the outside: files, folders, pages and web
+# resources. The caller has checked that the request has a grant for `target`.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+...std::encoding.
+{ try, part, isText } = src::steps.
+
+LIMIT = 8388608.
+
+# Continue with `next` and the reply, or with `otherwise` and the problem.
+pub acquire(request, target, s, next, otherwise) = {
+    g = (request: request, target: target, s: s, next: next, otherwise: otherwise).
+    kind = part(request, "kind").
+    text = part(request, "text").
+    is(name) = if(isText(kind), kind == name, false).
+    if {
+        !isText(kind) => refuse(g, "missing provider kind");
+        is("List") => step("kindOf", target, g, folder);
+        is("Post") => if(
+            isText(text),
+            step("parseUrl", target, g, address),
+            refuse(g, "missing post body")
+        );
+        is("Get") | is("Page") => step("parseUrl", target, g, address);
+        is("Bytes") | is("Read") | is("Html") | is("Dataset") =>
+            step("kindOf", target, g, regular);
+        is("Create") => if(
+            isText(text),
+            step("size", text, g, create),
+            refuse(g, "expected text")
+        );
+        else => refuse(g, "unknown resource provider")
+    }
+}.
+
+step(does, value, g, next) = try(does, value, g, next, refuse).
+
+refuse(g, message) = {
+    otherwise = g::otherwise.
+    otherwise(g::s, message)
+}.
+
+answer(g, reply) = {
+    next = g::next.
+    next(g::s, reply)
+}.
+
+folder(g, kind) = if(
+    kind == "directory",
+    step("list", g::target, g, names),
+    refuse(g, "expected directory")
+).
+
+names(g, found) = if {
+    count(found) > 10000 => refuse(g, "directory limit");
+    count([n for n in found if matchesRegex(n, "\\x{FFFD}")]) > 0 =>
+        refuse(g, "invalid UTF-8 name");
+    else => answer(g, found)
+}.
+
+regular(g, kind) = if {
+    kind != "file" => refuse(g, "expected regular file");
+    g::request::kind == "Bytes" =>
+        step("readBytes", (path: g::target, limit: 1048576), g, bytes);
+    else => step("readText", (path: g::target, limit: LIMIT), g, received)
+}.
+
+bytes(g, found) = if(found::whole, answer(g, found::bytes), refuse(g, "binary limit")).
+
+address(g, url) = if {
+    url::scheme != "http" & url::scheme != "https" | url::user != "" | url::password =>
+        refuse(g, "expected HTTP(S) resource without credentials");
+    g::request::kind == "Post" => step("size", g::request::text, g, post);
+    else => fetch(g, null())
+}.
+
+post(g, size) = if(size > LIMIT, refuse(g, "request limit"), fetch(g, g::request::text)).
+
+fetch(g, body) = step(
+    "http",
+    (url: g::target, post: body, limit: LIMIT, milliseconds: 15000),
+    g,
+    fetched
+).
+
+fetched(g, response) = if(
+    response::status < 200 | response::status >= 300 | response::status == 206,
+    refuse(g, "expected HTTP 200"),
+    received(g, response)
+).
+
+# A text of a file or a response.
+received(g, found) = {
+    kind = g::request::kind.
+    selector = part(g::request, "selector").
+    if {
+        !found::whole => refuse(g, "resource exceeds 8 MiB");
+        kind == "Dataset" => step("countRdf", found::text, (...g, source: found::text), dataset);
+        kind != "Html" & kind != "Page" => answer(g, found::text);
+        !isText(selector) => refuse(g, "missing CSS selector");
+        count(codepoints(std::binary::toHex(toUtf8(selector)))) > 512 =>
+            refuse(g, "selector limit");
+        else => step(
+            "select",
+            (html: found::text, selector: selector, most: 10000, limit: LIMIT),
+            g,
+            selected
+        )
+    }
+}.
+
+dataset(g, counts) = answer(
+    g,
+    (source: g::source, graphs: counts::graphs, quads: counts::quads)
+).
+
+selected(g, found) = if(
+    found::whole,
+    answer(g, found::texts),
+    refuse(g, "page projection limit")
+).
+
+create(g, size) = if(
+    size > LIMIT,
+    refuse(g, "output limit"),
+    step("publish", (path: g::target, text: g::request::text), g, created)
+).
+
+created(g, nothing) = answer(
+    g,
+    (created: true, content: sha256(toUtf8(g::request::text)))
+).

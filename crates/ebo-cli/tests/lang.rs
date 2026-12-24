@@ -64,6 +64,8 @@ fn the_parser_rebuilds_the_trees_it_starts_from() {
         "lang/package",
         "lang/editor",
         "lang/print",
+        "lang/grants",
+        "lang/io",
         "lang/steps",
         "lang/actors",
         "lang/maintain",

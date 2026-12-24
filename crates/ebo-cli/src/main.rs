@@ -30,7 +30,6 @@ mod plan;
 mod profile;
 mod project;
 mod proof;
-mod provider;
 mod results;
 mod run;
 mod save;
@@ -158,7 +157,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("app", "subscribe") => system::subscribe(&args),
         ("app", "stream") => flow::run(args),
         ("app", "actors") => system::actors(&args),
-        ("app", "io") => provider::run(args),
+        ("app", "io") => system::io(&args),
         ("app process", _) => system::process(&subcommand(args)),
         ("app session", _) => session::run(op, args),
         ("app ui", _) => ui::run(op, args),

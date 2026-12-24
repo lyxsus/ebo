@@ -10,7 +10,7 @@
 # of a module: one made inside a function ends with the call that made it.
 pub fail(message) = (does: "fail", value: message).
 
-failed(s, message) = fail(message).
+pub failed(s, message) = fail(message).
 pub try(does, value, s, next, otherwise) = (
     does: does,
     value: value,
@@ -52,6 +52,7 @@ pub toMap(record) = {
 # A whole number of an argument that the host's 64 bits hold.
 LARGEST = parseJson("18446744073709551615").
 pub isNatural(text) = if(matchesRegex(text, "^[+]?[0-9]{1,40}$"), natural(text) <= LARGEST, false).
+
 # `parseInt` stops at 63 bits.
 pub natural(text) = parseJson(replaceRegex(text, "^[+]?0*([0-9])", "$1")).
 pub badNumber(text) = fail(

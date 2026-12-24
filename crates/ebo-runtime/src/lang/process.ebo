@@ -6,6 +6,7 @@
 ...std::encoding.
 { fail, try, ask, finish, finished, usage, follow } = src::steps.
 { has, isObject, isText, part, same, isNatural, natural, badNumber } = src::steps.
+{ acquire } = src::grants.
 pub resume(step, ok, answer) = follow(step, ok, answer).
 
 pub start(arguments) = if(
@@ -149,7 +150,7 @@ decide(s) = {
         kind == "step" & !same(part(action, "tag"), "Yield") => done(s, s::old);
         kind == "fulfill" => if(
             granted(action, s::event),
-            try("acquire", (request: action, target: s::event::target), s, acquired, refuse),
+            acquire(action, s::event::target, s, acquired, refuse),
             refuse(s, "read grant does not match pending request")
         );
         else => transition((...s, new: s::event, after: record), s::event)

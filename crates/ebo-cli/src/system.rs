@@ -10,7 +10,7 @@ use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableErro
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{BufRead, Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
@@ -26,6 +26,9 @@ struct System {
     /// The programs that `call` runs functions of.
     programs: HashMap<String, Program>,
     log: Option<Database>,
+    /// Files that are read line by line, and one that is written so.
+    lines: HashMap<String, BufReader<File>>,
+    record: Option<File>,
     locks: Vec<File>,
     server: Option<Server>,
     /// The request that waits for its response.
@@ -129,10 +132,9 @@ fn copy_log(path: &Path, rows: &[Value]) -> Result<()> {
     Ok(())
 }
 
-/// The next line of the input with its end, or null after the last one. A line
+/// The next line of an input with its end, or null after the last one. A line
 /// with more bytes than the limit is not whole.
-fn line(limit: Option<usize>) -> Result<Value> {
-    let mut input = std::io::stdin().lock();
+fn line(input: &mut impl BufRead, limit: Option<usize>) -> Result<Value> {
     let mut line = String::new();
     let most = limit.map_or(u64::MAX, |n| n as u64 + 1);
     let read = input
@@ -145,6 +147,70 @@ fn line(limit: Option<usize>) -> Result<Value> {
     }
     let whole = Value::Bool(limit.is_none_or(|n| read <= n));
     Ok(record([("text", text(line)), ("whole", whole)]))
+}
+
+/// All of an input, unless it has more bytes than the limit.
+fn bounded(input: impl Read, limit: usize, raw: bool) -> Result<Value> {
+    let mut bytes = vec![];
+    let most = limit as u64 + 1;
+    input.take(most).read_to_end(&mut bytes).map_err(err)?;
+    let whole = bytes.len() <= limit;
+    if !whole {
+        bytes.clear();
+    }
+    let (name, found) = if raw {
+        let bytes = bytes.into_iter().map(|b| Value::Integer(b.into()));
+        ("bytes", list(bytes))
+    } else {
+        let found = String::from_utf8(bytes);
+        let found = found.map_err(|_| "stream did not contain valid UTF-8")?;
+        ("text", text(found))
+    };
+    Ok(record([(name, found), ("whole", Value::Bool(whole))]))
+}
+
+fn http(value: &Value) -> Result<Value> {
+    let url = word(field(value, "url")?)?;
+    let time = Duration::from_millis(size(field(value, "milliseconds")?)? as u64);
+    let agent = ureq::AgentBuilder::new().redirects(0).timeout(time).build();
+    let response = match field(value, "post")? {
+        Value::Null => agent.get(url).call(),
+        body => agent
+            .post(url)
+            .set("Content-Type", "text/plain; charset=utf-8")
+            .send_string(word(body)?),
+    };
+    let response = response.map_err(err)?;
+    let status = Value::Integer(response.status().into());
+    let body = bounded(response.into_reader(), size(field(value, "limit")?)?, false)?;
+    Ok(record([
+        ("status", status),
+        ("text", field(&body, "text")?.clone()),
+        ("whole", field(&body, "whole")?.clone()),
+    ]))
+}
+
+/// The texts of the elements that a CSS selector finds in a page.
+fn select(value: &Value) -> Result<Value> {
+    let css = scraper::Selector::parse(word(field(value, "selector")?)?);
+    let css = css.map_err(|_| "invalid CSS selector")?;
+    let most = size(field(value, "most")?)?;
+    let limit = size(field(value, "limit")?)?;
+    let page = scraper::Html::parse_document(word(field(value, "html")?)?);
+    let (mut texts, mut total, mut whole) = (vec![], 0, true);
+    for element in page.select(&css) {
+        let found = element.text().collect::<String>();
+        total += found.len();
+        whole = total <= limit && texts.len() < most;
+        if !whole {
+            break;
+        }
+        texts.push(text(found));
+    }
+    Ok(record([
+        ("texts", list(texts.into_iter())),
+        ("whole", Value::Bool(whole)),
+    ]))
 }
 
 /// Do each job in a copy of the tool on one of several threads. The answers
@@ -253,7 +319,7 @@ impl Host for System {
             }
             "line" => {
                 let limit = (!matches!(value, Value::Null)).then(|| size(&value));
-                return line(limit.transpose()?);
+                return line(&mut std::io::stdin().lock(), limit.transpose()?);
             }
             "size" => return Ok(Value::Integer(word(&value)?.len() as i64)),
             "checkIri" => {
@@ -275,11 +341,51 @@ impl Host for System {
                 Path::new(word(field(&value, "path")?)?),
                 items(field(&value, "rows")?)?,
             )?,
-            "acquire" => {
-                let request = encode(field(&value, "request")?.clone())?;
-                let target = word(field(&value, "target")?)?;
-                let found = crate::provider::acquire(&request, target).map_err(err)?;
-                return decode(found);
+            "kindOf" => {
+                let found = fs::symlink_metadata(word(&value)?).map_err(err)?;
+                let kinds = [(found.is_file(), "file"), (found.is_dir(), "directory")];
+                let kind = kinds.iter().find(|(is, _)| *is);
+                return Ok(text(kind.map_or("other", |(_, kind)| kind)));
+            }
+            "readText" | "readBytes" => {
+                let file = File::open(word(field(&value, "path")?)?).map_err(err)?;
+                let limit = size(field(&value, "limit")?)?;
+                return bounded(file, limit, primitive == "readBytes");
+            }
+            "parseUrl" => {
+                let url = url::Url::parse(word(&value)?).map_err(err)?;
+                return Ok(record([
+                    ("scheme", text(url.scheme())),
+                    ("user", text(url.username())),
+                    ("password", Value::Bool(url.password().is_some())),
+                ]));
+            }
+            "http" => return http(&value),
+            "select" => return select(&value),
+            "countRdf" => {
+                let data = crate::db::parse(word(&value)?).map_err(err)?;
+                return Ok(record([
+                    ("graphs", Value::Integer(data.graphs().len() as i64)),
+                    ("quads", Value::Integer(data.triple_count() as i64)),
+                ]));
+            }
+            "openLines" => {
+                let file = File::open(word(field(&value, "path")?)?).map_err(err)?;
+                let slot = word(field(&value, "slot")?)?.to_owned();
+                self.lines.insert(slot, BufReader::new(file));
+            }
+            "lineFrom" => {
+                let lines = self.lines.get_mut(word(field(&value, "slot")?)?);
+                let limit = size(field(&value, "limit")?)?;
+                return line(lines.ok_or("no file is open")?, Some(limit));
+            }
+            "createRecord" => {
+                self.record = Some(File::create_new(word(&value)?).map_err(err)?);
+            }
+            "appendRecord" => {
+                let mut file = self.record.as_ref().ok_or("no record is open")?;
+                writeln!(file, "{}", word(&value)?).map_err(err)?;
+                file.sync_data().map_err(err)?;
             }
             "spread" => {
                 let jobs = items(field(&value, "jobs")?)?;
@@ -365,6 +471,10 @@ pub fn subscribe(args: &[String]) -> Result<bool> {
 
 pub fn process(args: &[String]) -> Result<bool> {
     command("process", "start", args, &[])
+}
+
+pub fn io(args: &[String]) -> Result<bool> {
+    command("io", "start", args, &[])
 }
 
 pub fn maintain(args: &[String]) -> Result<bool> {

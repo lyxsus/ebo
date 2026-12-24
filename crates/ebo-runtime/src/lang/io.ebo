@@ -1,0 +1,235 @@
+# `ebo app io`: a program asks for resources one after another, and gets those
+# that the command line grants. A record of the replies can be replayed.
+...std::prelude.
+...std::collections.
+...std::text.
+...std::json.
+...std::encoding.
+{ fail, failed, ask, finish, usage, follow, isText, part, same } = src::steps.
+{ acquire } = src::grants.
+pub resume(step, ok, answer) = follow(step, ok, answer).
+
+pub start(arguments) = if(
+    count(arguments) < 2,
+    usage(),
+    options(
+        (
+            file: arguments[0],
+            input: arguments[1],
+            rest: [arguments[i] for i in std::nn::arange(2, count(arguments), 1)],
+            grants: emptyMap(),
+            record: false,
+            replay: false
+        )
+    )
+).
+
+grantOf(kind, key) = toJson([kind, key]).
+
+options(o) = {
+    rest = o::rest.
+    n = count(rest).
+    flag = if(n > 0, rest[0], "").
+    if {
+        n == 0 => ask("link", (file: o::file, slot: ""), o, linked);
+        flag == "--grant" & n >= 4 => {
+            grant = grantOf(rest[1], rest[2]).
+            if(
+                get(o::grants, grant)::tag == "Some",
+                fail("duplicate grant"),
+                options(
+                    (
+                        file: o::file,
+                        input: o::input,
+                        rest: [rest[i] for i in std::nn::arange(4, n, 1)],
+                        grants: put(o::grants, grant, rest[3]),
+                        record: false,
+                        replay: false
+                    )
+                )
+            )
+        };
+        flag == "--record" & n == 2 => ask("createRecord", rest[1], chosen(o, true), ready);
+        flag == "--replay" & n == 2 & count(entries(o::grants)) == 0 =>
+            ask("kindOf", rest[1], (o: o, path: rest[1]), replayed);
+        else => fail("invalid provider arguments")
+    }
+}.
+
+chosen(o, record) = (
+    file: o::file,
+    input: o::input,
+    rest: [],
+    grants: o::grants,
+    record: record,
+    replay: !record
+).
+
+replayed(r, kind) = if(
+    kind == "file",
+    ask("openLines", (path: r::path, slot: "replay"), chosen(r::o, false), ready),
+    fail("expected regular file")
+).
+
+ready(o, nothing) = options(o).
+
+linked(o, digests) = ask("parse", o::input, (o: o, program: digests), parsed).
+
+parsed(l, input) = ask(
+    "call",
+    (slot: "", function: "request", arguments: [input]),
+    l,
+    begun
+).
+
+begun(l, request) = serve(
+    (
+        run: (o: l::o, program: l::program),
+        request: request,
+        ordinal: 0,
+        opened: false
+    )
+).
+
+# ---- One request ----
+
+serve(s) = {
+    kind = part(s::request, "kind").
+    key = part(s::request, "key").
+    lines = same(kind, "Lines").
+    if {
+        !isText(kind) => fail("missing kind");
+        !isText(key) => fail("missing resource key");
+        !lines & s::ordinal >= 64 => fail("request depth limit");
+        s::run::o::replay => ask("lineFrom", (slot: "replay", limit: 67108864), s, recalled);
+        else => {
+            grant = get(s::run::o::grants, grantOf(kind, key)).
+            if {
+                grant::tag == "None" => fail("resource grant mismatch");
+                !lines => acquire(s::request, grant::value, s, acquired, failed);
+                s::opened => nextLine(s, null());
+                else => ask("kindOf", grant::value, (s: s, path: grant::value), openLines)
+            }
+        }
+    }
+}.
+
+acquired(s, value) = observed(s, value, false).
+
+openLines(l, kind) = if(
+    kind == "file",
+    ask(
+        "openLines",
+        (path: l::path, slot: "lines"),
+        (run: l::s::run, request: l::s::request, ordinal: l::s::ordinal, opened: true),
+        nextLine
+    ),
+    fail("expected regular file")
+).
+
+nextLine(s, nothing) = ask("lineFrom", (slot: "lines", limit: 1048576), s, lineRead).
+
+lineRead(s, line) = if {
+    isNull(line) => observed(s, "", true);
+    !line::whole => fail("line too long");
+    else => observed(s, replaceRegex(line::text, "[\\r\\n]+$", ""), false)
+}.
+
+recalled(s, line) = if(
+    isNull(line),
+    fail("truncated receipt log"),
+    ask("parse", line::text, s, checked)
+).
+
+checked(s, row) = {
+    eof = part(row, "eof").
+    if {
+        !same(part(row, "program"), s::run::program) | !same(part(row, "request"), s::request) | !same(part(row, "ordinal"), s::ordinal) | !same(part(row, "digest"), digestOf(part(row, "value"))) =>
+            fail("receipt mismatch");
+        jsonKind(eof) != "boolean" => fail("missing stream marker");
+        else => observed(s, part(row, "value"), eof)
+    }
+}.
+
+digestOf(value) = sha256(toUtf8(toJson(value))).
+
+# ---- What the program makes of a reply ----
+
+observed(s, value, eof) = {
+    seen = (s: s, value: value, eof: eof, digest: digestOf(value)).
+    row = (
+        request: s::request,
+        value: value,
+        digest: seen::digest,
+        ordinal: s::ordinal,
+        program: s::run::program,
+        eof: eof
+    ).
+    if(
+        s::run::o::record,
+        ask("appendRecord", toJson(row), seen, recorded),
+        recorded(seen, null())
+    )
+}.
+
+recorded(seen, nothing) = {
+    s = seen::s.
+    observation = (value: seen::value, ordinal: s::ordinal, digest: seen::digest).
+    if {
+        seen::eof & (s::request::kind != "Lines" | !same(seen::value, "")) =>
+            fail("invalid stream end");
+        seen::eof => end(s, null());
+        else => ask(
+            "call",
+            (
+                slot: "",
+                function: "resume",
+                arguments: [part(s::request, "state"), observation]
+            ),
+            seen,
+            resumed
+        )
+    }
+}.
+
+resumed(seen, value) = {
+    s = seen::s.
+    receipt = join(
+        [
+            ":: = <urn:ebo:io/>. _:receipt: Observation { resource ",
+            toJson(s::request::key),
+            "; kind ",
+            toJson(s::request::kind),
+            "; ordinal ",
+            toJson(s::ordinal),
+            "; digest ",
+            toJson(seen::digest),
+            " }."
+        ],
+        ""
+    ).
+    lines = s::request::kind == "Lines".
+    more = lines | same(part(value, "tag"), "Request").
+    after = (
+        run: s::run,
+        request: if(lines, s::request, value),
+        ordinal: s::ordinal + 1,
+        opened: s::opened
+    ).
+    ask(
+        "print",
+        toJson((receipt: receipt, result: value)),
+        after,
+        if(more, proceed, end)
+    )
+}.
+
+proceed(s, nothing) = serve(s).
+
+end(s, nothing) = if(
+    s::run::o::replay,
+    ask("lineFrom", (slot: "replay", limit: 1), null(), ended),
+    finish(null())
+).
+
+ended(nothing, line) = if(isNull(line), finish(null()), fail("trailing receipt rows")).

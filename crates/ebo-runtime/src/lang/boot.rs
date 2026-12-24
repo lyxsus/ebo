@@ -15,7 +15,7 @@ use std::{
     sync::mpsc::{Receiver, Sender, channel},
 };
 
-const SHIPPED: [(&str, &[u8]); 13] = [
+const SHIPPED: [(&str, &[u8]); 15] = [
     ("lexer.ebo", include_bytes!("boot/lexer.tree")),
     ("parser.ebo", include_bytes!("boot/parser.tree")),
     ("format.ebo", include_bytes!("boot/format.tree")),
@@ -25,6 +25,8 @@ const SHIPPED: [(&str, &[u8]); 13] = [
     ("actors.ebo", include_bytes!("boot/actors.tree")),
     ("maintain.ebo", include_bytes!("boot/maintain.tree")),
     ("process.ebo", include_bytes!("boot/process.tree")),
+    ("grants.ebo", include_bytes!("boot/grants.tree")),
+    ("io.ebo", include_bytes!("boot/io.tree")),
     ("steps.ebo", include_bytes!("boot/steps.tree")),
     ("state.ebo", include_bytes!("boot/state.tree")),
     ("shacl.ebo", include_bytes!("boot/shacl.tree")),
@@ -62,6 +64,7 @@ pub(super) fn link(name: &str, text: &str) -> Program {
             Program::link(root, |_, path| match path {
                 "src::lexer" => saved("lexer.ebo", super::LEXER),
                 "src::parser" => saved("parser.ebo", super::PARSER),
+                "src::grants" => saved("grants.ebo", super::GRANTS),
                 "src::steps" => saved("steps.ebo", super::STEPS),
                 _ => Err(format!("unsupported embedded dependency {path}")),
             })
