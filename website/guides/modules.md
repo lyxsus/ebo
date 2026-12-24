@@ -70,6 +70,35 @@ ebo run --checked --offline --select result checkout.ebo
 
 Replace `delivery(subtotal, false)` with `rates::delivery(subtotal, false)`. You get the same answer. Trying `rates::threshold` fails. Changing the projection to expose a private name also fails.
 
+## Document a module and query the answer
+
+Put `#` lines directly above a definition to describe it. A lone `#` starts a new paragraph, and indentation after the first space is kept for examples and lists. A comment at the top of the file, followed by a blank line, describes the whole module.
+
+```text
+# Prices for a small shop. Amounts are cents.
+
+# Add up a cart.
+#
+#     total([250, 100])
+pub total(prices) = sum(prices).
+```
+
+Editors show these comments when you point at a name. `reflect` returns them as an ordinary graph, for one of your modules, for a single function or for the standard library.
+
+```text
+{ reflect } = std::logic.
+{ snapshot, match } = std::rdf.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+ebo:: = <urn:ebo:doc:>.
+csv = pattern(?signature, ?comment) {
+    <urn:ebo:std:csv#toCsv> ebo::signature ?signature.
+    <urn:ebo:std:csv#toCsv> rdfs::comment ?comment.
+}.
+answer = match(snapshot(reflect(std)), csv).
+```
+
+There is **one row**. Use `reflect(src::shipping)` for a sibling file and `reflect(self)` for the file you are in. Only public names appear. [List every text function](playground.html#queries/library-names.ebo) with the same query.
+
 ## Choose an import form
 
 | Intent | Spelling |

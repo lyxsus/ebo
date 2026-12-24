@@ -221,7 +221,7 @@ fn install_std(path: &Path) -> Result<bool> {
         ),
         (
             "prelude.ebo",
-            "pub ...std::prelude.\npub collections = src::collections.\npub groups = src::groups.\npub relations = src::relations.\npub numerics = src::numerics.\npub stats = src::stats.\npub result = src::result.\n",
+            "# The standard prelude and every module beside this one.\n\npub ...std::prelude.\npub collections = src::collections.\npub groups = src::groups.\npub relations = src::relations.\npub numerics = src::numerics.\npub stats = src::stats.\npub result = src::result.\n",
         ),
     ] {
         fs::write(path.join(name), src).map_err(err)?;

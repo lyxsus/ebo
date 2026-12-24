@@ -222,6 +222,13 @@ You get Batumi and Tbilisi with one witness each. The final line chooses the gra
 Move the second office to Tbilisi. The result has one city with two witnesses. Both employers still lead somewhere even though their destinations now agree.
 > office2 city batumi ~~ office2 city tbilisi ~~ 1 row · 2 witnesses
 
+## queries/library-names Ask the library about itself
+Which text functions can this language call, and what do they accept? The answer is data that the program can query.
+`reflect(std)` is an ordinary graph. Every standard function is a subject with a label, a signature, a description and the module it is part of.
+The pattern keeps the parts of `std::text` and returns a name beside each signature. Look for `replace` among the fourteen rows.
+Point the pattern at `std::json` instead. The rows now list the JSON functions.
+> <urn:ebo:std:text> ~~ <urn:ebo:std:json> ~~ parseJson(text)
+
 ## queries/certain Same answer, different reasons
 Two copies of the review file disagree. One says b1 covers only graphs, the other only logic. Which answers would you be willing to publish without knowing which file is right?
 `map` asks the question once per snapshot. `intersectAll` keeps rows common to all the answers. In `keys` we hide the topic first. In `supports` the topic stays part of each row.

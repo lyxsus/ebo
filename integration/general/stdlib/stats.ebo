@@ -1,10 +1,15 @@
+# Statistics over lists of numbers.
+
 ...std::prelude.
+# The arithmetic mean.
 pub average(xs) = sum(xs) / count(xs).
+# The mean squared distance from the average.
 pub variance(xs) = {
     m = average(xs).
     square(x) = (x - m) * (x - m).
     average(map(square, xs))
 }.
+# How two equally long lists vary together.
 pub covariance(xs, ys) = {
     a = average(xs).
     b = average(ys).
@@ -15,4 +20,5 @@ pub covariance(xs, ys) = {
         message: "paired samples must have equal length"
     )
 }.
+# The slope of the least-squares line through the points.
 pub slope(xs, ys) = covariance(xs, ys) / variance(xs).

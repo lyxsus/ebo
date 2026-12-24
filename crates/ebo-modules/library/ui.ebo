@@ -1,0 +1,73 @@
+# Documentation of std::ui. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:ui>: ebo::Module {
+    rdfs::label "std::ui";
+    rdfs::comment "Keyed cards, selection, ranking and changes"
+}.
+
+<urn:ebo:std:ui#scoreCards>: ebo::Function {
+    rdfs::label "scoreCards";
+    rdfs::comment "Rank the original cards with one keyed score per eligible row. A stale or mismatched axis fails.";
+    dcterms::isPartOf <urn:ebo:std:ui>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "scoreCards(cards, scores) → cards";
+    ebo::example <urn:ebo:example:programs/supplier>
+}.
+
+<urn:ebo:std:ui#cards>: ebo::Function {
+    rdfs::label "cards";
+    rdfs::comment "Build a keyed view from a watch or from a snapshot and a pattern. Supply an IRI to scope logical row identities.";
+    dcterms::isPartOf <urn:ebo:std:ui>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "cards(watch, scope) / cards(view, pattern, scope) → cards";
+    ebo::example <urn:ebo:example:ui/live>
+}.
+
+<urn:ebo:std:ui#rankCards>: ebo::Function {
+    rdfs::label "rankCards";
+    rdfs::comment "Rank eligible cards using the requested feature order and a compatible host model. Without a model the cards use key order.";
+    dcterms::isPartOf <urn:ebo:std:ui>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "rankCards(cards, features, columns) → cards";
+    ebo::example <urn:ebo:example:ui/live>
+}.
+
+<urn:ebo:std:ui#selectCard>: ebo::Function {
+    rdfs::label "selectCard";
+    rdfs::comment "Capture a selection against a revision using the full logical key, including its scope.";
+    dcterms::isPartOf <urn:ebo:std:ui>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "selectCard(cards, key) → selection";
+    ebo::example <urn:ebo:example:ui/review>
+}.
+
+<urn:ebo:std:ui#diff>: ebo::Function {
+    rdfs::label "diff";
+    rdfs::comment "Compare two row results to see how membership changes after an edit.";
+    dcterms::isPartOf <urn:ebo:std:ui>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "diff(before, after) → change report";
+    ebo::example <urn:ebo:example:ui/review>
+}.
+
+<urn:ebo:std:ui#diffByKey>: ebo::Function {
+    rdfs::label "diffByKey";
+    rdfs::comment "Compare card views by logical key. A rerank can move a card without removing it.";
+    dcterms::isPartOf <urn:ebo:std:ui>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "diffByKey(before, after) → change report";
+    ebo::example <urn:ebo:example:ui/assignment>
+}.
+
+<urn:ebo:std:ui#recheck>: ebo::Function {
+    rdfs::label "recheck";
+    rdfs::comment "Revisit a selection in a later view. A stale selection may no longer qualify. The result alone does not authorize a write.";
+    dcterms::isPartOf <urn:ebo:std:ui>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "recheck(selection, view) → decision";
+    ebo::example <urn:ebo:example:ui/review>
+}.

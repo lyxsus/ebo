@@ -2,6 +2,9 @@ use super::{Engine, Env, Value, calls::Args};
 use crate::logic::{Clause, DEFAULT_BUDGET, Derivation, Part, Policy, Result, Template};
 
 use crate::logic::{RuleDiscovery, RulePlan, RuleProof};
+use crate::view::Data;
+use ebo_data::Dataset;
+use ebo_modules::{library, standard::Native};
 use ebo_syntax::Node;
 use std::rc::Rc;
 
@@ -194,6 +197,17 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
 }
 
 impl Engine<'_> {
+    /// What a module, a function or a name of the standard library says about itself.
+    fn describe(&self, value: &Value) -> Option<String> {
+        match value {
+            Value::Module(id) => Some(self.program.facts(self.module_of(*id))),
+            Value::Function(_, id) => Some(self.program.binding_facts(*id)),
+            Value::Native(Native::Namespace(path)) => library::facts(path),
+            Value::Native(Native::Declaration(name)) => library::facts_of(name),
+            _ => None,
+        }
+    }
+
     pub(super) fn logic(
         &mut self,
         env: &Env,
@@ -216,6 +230,14 @@ impl Engine<'_> {
         } else {
             DEFAULT_BUDGET
         };
+        if name == "reflect"
+            && let [value] = values.as_slice()
+            && let Some(facts) = self.describe(value)
+        {
+            let dataset = Dataset::parse(&facts)
+                .map_err(|_| self.error(env, node, "K001", "the description is not RDF"))?;
+            return Ok(self.own_graph(env, Data::new("reflection".into(), dataset)));
+        }
         let value = apply(name, &values, budget).map_err(|e| self.error(env, node, "K001", e))?;
         Ok(match value {
             Value::Graph(data) => self.own_graph(env, Rc::unwrap_or_clone(data)),

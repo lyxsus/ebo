@@ -2,7 +2,10 @@
 //! when its binding is statically known. A vocabulary suffix is an RDF
 //! identifier and never an editor reference to a same-spelled local.
 mod members;
-use crate::{BindingId, KindOfBinding, ModuleId, Program, Target, resources::literal_key};
+use crate::{
+    BindingId, KindOfBinding, ModuleId, Program, Target, library, library::Doc,
+    resources::literal_key,
+};
 use ebo_syntax::{Entry, Kind, Node, TextRange, TextSize, Token, parse};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -101,6 +104,72 @@ impl Program {
             }
         }
         out
+    }
+
+    /// Places in a file that name a standard module or declaration, with what
+    /// the library says about each.
+    pub fn standard_uses(&self, module: ModuleId) -> Vec<(TextRange, &'static Doc)> {
+        let mut out = Vec::new();
+        for (owner, m) in self.modules().iter().enumerate() {
+            if self.root_module(owner) != module {
+                continue;
+            }
+            for node in m.nodes() {
+                if node.kind() == Kind::Projection
+                    && let Some(source) = node.first_child()
+                    && let Ok(base) = self.resolve_expr(owner, &source)
+                {
+                    self.standard_projection(owner, &node, &base, &mut out);
+                }
+                // A predicate or class in explicit mode is RDF, not a call.
+                if !matches!(node.kind(), Kind::Reference | Kind::Lookup | Kind::Select)
+                    || (m.explicit() && crate::is_structural(&node))
+                {
+                    continue;
+                }
+                let token = if node.kind() == Kind::Select {
+                    node.last_token()
+                } else {
+                    node.first_token()
+                };
+                if let Some(token) = token
+                    && let Ok(target) = self.resolve_expr(owner, &node)
+                    && let Some(entry) = library::of(&target)
+                {
+                    out.push((token.text_range(), entry));
+                }
+            }
+        }
+        out
+    }
+
+    fn standard_projection(
+        &self,
+        owner: ModuleId,
+        node: &Node,
+        target: &Target,
+        out: &mut Vec<(TextRange, &'static Doc)>,
+    ) {
+        for item in node.children().filter(|c| c.kind() == Kind::ProjectionItem) {
+            let Some(key) = item
+                .children_with_tokens()
+                .filter_map(|t| t.into_token())
+                .filter(|t| matches!(t.kind(), Kind::Path | Kind::Name))
+                .last()
+            else {
+                continue;
+            };
+            let mut base = target.clone();
+            for part in key.text().split("::") {
+                base = self.selection(owner, &item, &base, part).1;
+            }
+            if let Some(entry) = library::of(&base) {
+                out.push((key.text_range(), entry));
+            }
+            if let Some(nested) = item.first_child() {
+                self.standard_projection(owner, &nested, &base, out)
+            }
+        }
     }
 
     fn token_site(&self, owner: ModuleId, token: &Token) -> Site {
@@ -458,6 +527,12 @@ impl Program {
             }
             for (name, ids) in &scope.opens {
                 visible.entry(name.clone()).or_insert_with(|| {
+                    if let Ok(target) = self.resolve_name(module, name, site)
+                        && let Some(signature) =
+                            library::of(&target).and_then(|d| d.signature.clone())
+                    {
+                        return signature;
+                    }
                     if let Ok(Some(id)) = self.lexical(module, name, site) {
                         let origins = self.definitions(&[id]);
                         return origins

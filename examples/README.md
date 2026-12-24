@@ -185,6 +185,7 @@ Use the default program entry. Namespaces resolve vocabulary. Imports link code.
 - [Dataset queries](queries/dataset.ebo) shares a blank across patterns, selects named graphs and compares typed literals by RDF identity.
 - [Review](review.ebo) and [expression sampler](expressions.ebo) show the surface language.
 - [Library](queries/library.ebo) exports reusable patterns to [shortlist](queries/shortlist.ebo) and [witnesses](queries/witnesses.ebo) through a local module binding.
+- [Library names](queries/library-names.ebo) queries the documentation of the standard library, which `reflect(std)` returns as a graph.
 - [Hints](queries/hints.ebo) removes Cy's type evidence. It returns four candidates with one unmet promise and three filtered matches. The command exits 1 with E004.
 - [What if](queries/what-if.ebo) compares immutable graph versions. [Live](queries/live.ebo) maintains the same query across deletions and an insertion. [Recursion](queries/recursion.ebo) isolates a disconnected self-loop. [Closure](queries/closure.ebo) follows RDFS-derived edges and solves a capacity constraint.
 - [Remote dependency](queries/remote.ebo) exercises offline parsing and a missing-module diagnostic.
@@ -203,6 +204,7 @@ Run these with `ebo run --json`. Add `--checked` to stop at an unmet promise or 
 - [Qualified counts](reasoning/qualified.ebo) combines a qualified minimum with exclusive contact methods.
 - [Targets](reasoning/targets.ebo) adds a validation obligation by deriving a class.
 - [Variance](reasoning/variance.ebo) reverses the subtype question for validator inputs.
+- [Terms](reasoning/terms.ebo) reads every triple of a graph as a record, with the kind, datatype and language of each term.
 
 ### Logic and mathematics
 

@@ -1,0 +1,460 @@
+# Documentation of std::rdf. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:rdf>: ebo::Module {
+    rdfs::label "std::rdf";
+    rdfs::comment "Graphs, patterns, validation, updates and evidence"
+}.
+
+<urn:ebo:std:rdf#load>: ebo::Function {
+    rdfs::label "load";
+    rdfs::comment "Read a graph or dataset from a project file. A relative path starts in the calling module’s directory. Loading a file enables no inference.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "load(path) → Graph";
+    ebo::example <urn:ebo:example:review>
+}.
+
+<urn:ebo:std:rdf#snapshot>: ebo::Function {
+    rdfs::label "snapshot";
+    rdfs::comment "Choose a fixed view of a graph. Use shapes: schema(module) to attach a policy. The default graph starts with no inference. Select named: for a graph, infer: for rules, complete: for trusted property lists and incremental: true for a watch.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "snapshot(data) → Snapshot";
+    ebo::example <urn:ebo:example:review>
+}.
+
+<urn:ebo:std:rdf#match>: ebo::Function {
+    rdfs::label "match";
+    rdfs::comment "Match a pattern against a snapshot. Return distinct output rows and retain hidden bindings as witnesses. Use a resource or graph to query its default graph. In a session, an HTTPS endpoint IRI requests a bounded SPARQL translation with IRI outputs.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "match(view, pattern) → Rows";
+    ebo::example <urn:ebo:example:review>
+}.
+
+<urn:ebo:std:rdf#project>: ebo::Function {
+    rdfs::label "project";
+    rdfs::comment "Keep only the named columns of a pattern or result. Projecting before a join can let the sides use different witnesses.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "project(input, …columns) → Pattern or Rows";
+    ebo::example <urn:ebo:example:queries/witnesses>
+}.
+
+<urn:ebo:std:rdf#atLeast>: ebo::Function {
+    rdfs::label "atLeast";
+    rdfs::comment "Keep groups meeting a threshold. Both labels are required. Pass by: for the grouping column or list and distinct: for the column to count once per value.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "atLeast(pattern, minimum) → Pattern";
+    ebo::example <urn:ebo:example:queries/shortlist>
+}.
+
+<urn:ebo:std:rdf#intersectAll>: ebo::Function {
+    rdfs::label "intersectAll";
+    rdfs::comment "Keep keys present in every result. Supply a nonempty list of row sets with matching columns. Project first if you need agreement on keys alone.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "intersectAll(cases) → Rows";
+    ebo::example <urn:ebo:example:queries/certain>
+}.
+
+<urn:ebo:std:rdf#why>: ebo::Function {
+    rdfs::label "why";
+    rdfs::comment "Explain the selected answers. Supply column labels without the question marks. Leave out a column to explain every row that matches the others. For a supported calculation, call why(value) to inspect its reduction.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "why(result, …bindings) → explanation";
+    ebo::example <urn:ebo:example:review>
+}.
+
+<urn:ebo:std:rdf#whyNot>: ebo::Function {
+    rdfs::label "whyNot";
+    rdfs::comment "Ask why a requested key failed. Inspect exclusions, missing evidence or a missed threshold before changing the query.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "whyNot(result, …bindings) → explanation";
+    ebo::example <urn:ebo:example:queries/shortlist>
+}.
+
+<urn:ebo:std:rdf#triples>: ebo::Function {
+    rdfs::label "triples";
+    rdfs::comment "Read a default graph or a snapshot as records with subject, predicate and object. Use it when a program must work on the data as a whole.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "triples(data) → List";
+    ebo::example <urn:ebo:example:reasoning/terms>
+}.
+
+<urn:ebo:std:rdf#termInfo>: ebo::Function {
+    rdfs::label "termInfo";
+    rdfs::comment "Read the kind, spelling, datatype and language of an RDF term, and whether a literal is well formed.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "termInfo(term) → Record";
+    ebo::example <urn:ebo:example:reasoning/terms>
+}.
+
+<urn:ebo:std:rdf#isomorphic>: ebo::Function {
+    rdfs::label "isomorphic";
+    rdfs::comment "Compare datasets up to one consistent renaming of blank nodes. Text, comments and statement order can differ.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "isomorphic(left, right) → Bool";
+    ebo::example <urn:ebo:example:names/instances>
+}.
+
+<urn:ebo:std:rdf#materialize>: ebo::Function {
+    rdfs::label "materialize";
+    rdfs::comment "Create a view with a specific inference profile as the second argument. Derived statements depend on the chosen graph and rules.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:inference-and-validation>;
+    ebo::signature "materialize(data, profile) → Snapshot";
+    ebo::example <urn:ebo:example:reasoning/aliases>
+}.
+
+<urn:ebo:std:rdf#asserted>: ebo::Function {
+    rdfs::label "asserted";
+    rdfs::comment "Read the assertions behind a snapshot so that you can combine sources or change the inference policy without treating deductions as input.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:inference-and-validation>;
+    ebo::signature "asserted(view) → Graph";
+    ebo::example <urn:ebo:example:reasoning/scoped>
+}.
+
+<urn:ebo:std:rdf#canonicalize>: ebo::Function {
+    rdfs::label "canonicalize";
+    rdfs::comment "Project aliases to representatives. Distinct RDF term counts can change, so retain the original view for source-level checks.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:inference-and-validation>;
+    ebo::signature "canonicalize(view) → Snapshot";
+    ebo::example <urn:ebo:example:reasoning/aliases>
+}.
+
+<urn:ebo:std:rdf#equivalent>: ebo::Function {
+    rdfs::label "equivalent";
+    rdfs::comment "Compare supported RDF views by mutual simpleEntailment or compare inert descriptions modulo bound names with integerLogic. Neither comparison establishes identical update behavior.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:inference-and-validation>;
+    ebo::signature "equivalent(left, right, profile) → Bool";
+    ebo::example <urn:ebo:example:math/binders>
+}.
+
+<urn:ebo:std:rdf#checkTypes>: ebo::Function {
+    rdfs::label "checkTypes";
+    rdfs::comment "Check promised output columns or one value in a particular view. Inspection can show candidates whose promises remain unknown.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:inference-and-validation>;
+    ebo::signature "checkTypes(view, pattern) / checkTypes(view, value, type) → Rows or check";
+    ebo::example <urn:ebo:example:reasoning/contracts>
+}.
+
+<urn:ebo:std:rdf#validate>: ebo::Function {
+    rdfs::label "validate";
+    rdfs::comment "Check the selected data against supported SHACL shapes. Inspect targets and violations in Run mode. Run checked rejects a nonconforming report.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:inference-and-validation>;
+    ebo::signature "validate(focus) / validate(data, shapes) → Validation";
+    ebo::example <urn:ebo:example:reasoning/reports>
+}.
+
+<urn:ebo:std:rdf#conforms>: ebo::Function {
+    rdfs::label "conforms";
+    rdfs::comment "Ask whether a SHACL check passes without requiring a conforming report. Useful for comparing possible repairs.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:inference-and-validation>;
+    ebo::signature "conforms(focus) / conforms(data, shapes) → Bool";
+    ebo::example <urn:ebo:example:reasoning/aliases>
+}.
+
+<urn:ebo:std:rdf#reportGraph>: ebo::Function {
+    rdfs::label "reportGraph";
+    rdfs::comment "Convert a validation report into RDF. Match focus nodes, result paths and constraint components like ordinary facts.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:inference-and-validation>;
+    ebo::signature "reportGraph(report) → Graph";
+    ebo::example <urn:ebo:example:reasoning/reports>
+}.
+
+<urn:ebo:std:rdf#vocabulary>: ebo::Function {
+    rdfs::label "vocabulary";
+    rdfs::comment "Turn an absolute IRI or its string spelling into an open name source. Local names append exactly. No separators are inserted.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "vocabulary(base) → vocabulary";
+    ebo::example <urn:ebo:example:names/templates>
+}.
+
+<urn:ebo:std:rdf#moduleOf>: ebo::Function {
+    rdfs::label "moduleOf";
+    rdfs::comment "Construct a closed namespace with a named binding. Use a string for the export name.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "moduleOf(name, value) → module";
+    ebo::example <urn:ebo:example:names/collisions>
+}.
+
+<urn:ebo:std:rdf#mergeExports>: ebo::Function {
+    rdfs::label "mergeExports";
+    rdfs::comment "Combine exports, keeping origins. A name with conflicting candidates needs disambiguation regardless of import order.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "mergeExports(modules) → namespace";
+    ebo::example <urn:ebo:example:names/collisions>
+}.
+
+<urn:ebo:std:rdf#candidates>: ebo::Function {
+    rdfs::label "candidates";
+    rdfs::comment "Inspect the alternatives and their origins before requesting a unique lookup. Supply the local name as a string.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "candidates(namespace, name) → candidates";
+    ebo::example <urn:ebo:example:names/collisions>
+}.
+
+<urn:ebo:std:rdf#instantiate>: ebo::Function {
+    rdfs::label "instantiate";
+    rdfs::comment "Create a fresh instance, including fresh blank-node identities for evaluated graph literals.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "instantiate(module) → module";
+    ebo::example <urn:ebo:example:names/instances>
+}.
+
+<urn:ebo:std:rdf#sameInstance>: ebo::Function {
+    rdfs::label "sameInstance";
+    rdfs::comment "Test whether two module references share an instance. Equal graph shape alone cannot establish this.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "sameInstance(left, right) → Bool";
+    ebo::example <urn:ebo:example:names/instances>
+}.
+
+<urn:ebo:std:rdf#dataset>: ebo::Function {
+    rdfs::label "dataset";
+    rdfs::comment "Extract static assertions from a resource. Combine additional datasets without dropping named graphs. Graph-valued definitions stay private to the computation until used.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "dataset(resource, …others) → dataset";
+    ebo::example <urn:ebo:example:scopes/facets>
+}.
+
+<urn:ebo:std:rdf#exports>: ebo::Function {
+    rdfs::label "exports";
+    rdfs::comment "Inspect public names without opening them. Private helpers remain in their defining environment.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "exports(resource) → namespace";
+    ebo::example <urn:ebo:example:scopes/facets>
+}.
+
+<urn:ebo:std:rdf#syntax>: ebo::Function {
+    rdfs::label "syntax";
+    rdfs::comment "Inspect the source structure of a linked Ebo resource.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "syntax(resource) → syntax";
+    ebo::example <urn:ebo:example:scopes/facets>
+}.
+
+<urn:ebo:std:rdf#selectGraph>: ebo::Function {
+    rdfs::label "selectGraph";
+    rdfs::comment "Select the default graph or one named graph by IRI. Missing names fail.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:names-and-modules>;
+    ebo::signature "selectGraph(data) / selectGraph(data, name) → Graph";
+    ebo::example <urn:ebo:example:scopes/facets>
+}.
+
+<urn:ebo:std:rdf#Cardinality>: ebo::Function {
+    rdfs::label "Cardinality";
+    rdfs::comment "Bound the number of distinct values per subject, including both limits.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "Cardinality(type, min, max) → field contract";
+    ebo::example <urn:ebo:example:programs/invoice>
+}.
+
+<urn:ebo:std:rdf#identity>: ebo::Function {
+    rdfs::label "identity";
+    rdfs::comment "Read the logical module IRI or a unique resource key.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "identity(value) → IRI";
+    ebo::example <urn:ebo:example:paths/team>
+}.
+
+<urn:ebo:std:rdf#location>: ebo::Function {
+    rdfs::label "location";
+    rdfs::comment "Read the source location for diagnostics. Local paths can reveal private directory names.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "location(module) → String";
+    ebo::example <urn:ebo:example:paths/team>
+}.
+
+<urn:ebo:std:rdf#properties>: ebo::Function {
+    rdfs::label "properties";
+    rdfs::comment "Return declared field IRIs for a class or typed view.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "properties(value) → List";
+    ebo::example <urn:ebo:example:paths/team>
+}.
+
+<urn:ebo:std:rdf#validators>: ebo::Function {
+    rdfs::label "validators";
+    rdfs::comment "Inspect the selected SHACL graph for a module, class or typed view.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "validators(value) → Graph";
+    ebo::example <urn:ebo:example:paths/team>
+}.
+
+<urn:ebo:std:rdf#describe>: ebo::Function {
+    rdfs::label "describe";
+    rdfs::comment "Return field names, property IRIs, types and bounds for a direct contract.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "describe(value) → List";
+    ebo::example <urn:ebo:example:paths/team>
+}.
+
+<urn:ebo:std:rdf#editor>: ebo::Function {
+    rdfs::label "editor";
+    rdfs::comment "Derive advisory field descriptors for a form. Editing requires independent permission.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "editor(value) → List";
+    ebo::example <urn:ebo:example:paths/team>
+}.
+
+<urn:ebo:std:rdf#numericFields>: ebo::Function {
+    rdfs::label "numericFields";
+    rdfs::comment "Return the IRIs of numeric fields in a typed view.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "numericFields(value) → List";
+    ebo::example <urn:ebo:example:paths/team>
+}.
+
+<urn:ebo:std:rdf#schema>: ebo::Function {
+    rdfs::label "schema";
+    rdfs::comment "Compile targeted shape declarations to a separate SHACL graph. Pass that graph to validate or select it with shapes: on a snapshot.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "schema(module) → Graph";
+    ebo::example <urn:ebo:example:paths/team>
+}.
+
+<urn:ebo:std:rdf#view>: ebo::Function {
+    rdfs::label "view";
+    rdfs::comment "Bind a structural shape to graph subjects. Check each field on demand. Access limits remain distinct from absent values.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "view(shape, path) → path";
+    ebo::example <urn:ebo:example:paths/people>
+}.
+
+<urn:ebo:std:rdf#known>: ebo::Function {
+    rdfs::label "known";
+    rdfs::comment "Read the distinct materialized endpoints. An empty result alone cannot establish absence.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "known(path) → List";
+    ebo::example <urn:ebo:example:paths/open>
+}.
+
+<urn:ebo:std:rdf#complete>: ebo::Function {
+    rdfs::label "complete";
+    rdfs::comment "Check whether further observations are outstanding at this revision.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "complete(path) → Bool";
+    ebo::example <urn:ebo:example:paths/open>
+}.
+
+<urn:ebo:std:rdf#unique>: ebo::Function {
+    rdfs::label "unique";
+    rdfs::comment "Extract a single established endpoint. An open path can still require evidence even with one known value.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "unique(path) → value";
+    ebo::example <urn:ebo:example:programs/invoice>
+}.
+
+<urn:ebo:std:rdf#otherwise>: ebo::Function {
+    rdfs::label "otherwise";
+    rdfs::comment "Use a default only for established absence. Conflicting, denied or unknown values do not silently default.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:shapes-and-paths>;
+    ebo::signature "otherwise(path, fallback) → value";
+    ebo::example <urn:ebo:example:programs/invoice>
+}.
+
+<urn:ebo:std:rdf#add>: ebo::Function {
+    rdfs::label "add";
+    rdfs::comment "Return a revision with the supplied assertions added. The input snapshot remains readable.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "add(view, facts) → Snapshot";
+    ebo::example <urn:ebo:example:queries/live>
+}.
+
+<urn:ebo:std:rdf#remove>: ebo::Function {
+    rdfs::label "remove";
+    rdfs::comment "Return a revision with the requested assertions removed. Another witness can keep a projected answer present.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "remove(view, facts) → Snapshot";
+    ebo::example <urn:ebo:example:queries/live>
+}.
+
+<urn:ebo:std:rdf#watch>: ebo::Function {
+    rdfs::label "watch";
+    rdfs::comment "Track answers and their evidence over an incremental snapshot. An optional by: column or list requests grouped maintenance.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "watch(view, pattern) → watch";
+    ebo::example <urn:ebo:example:queries/live>
+}.
+
+<urn:ebo:std:rdf#advance>: ebo::Function {
+    rdfs::label "advance";
+    rdfs::comment "Bring a watch to a compatible later revision. Compare proof changes separately from added or removed keys.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "advance(watch, view) → watch";
+    ebo::example <urn:ebo:example:queries/live>
+}.
+
+<urn:ebo:std:rdf#current>: ebo::Function {
+    rdfs::label "current";
+    rdfs::comment "Read the rows at this watch’s revision, for example to explain one key.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "current(watch) → Rows";
+    ebo::example <urn:ebo:example:queries/live>
+}.
+
+<urn:ebo:std:rdf#verifyWatch>: ebo::Function {
+    rdfs::label "verifyWatch";
+    rdfs::comment "Check maintained state against fresh evaluation for this watch.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:live-queries-and-views>;
+    ebo::signature "verifyWatch(watch) → Bool";
+    ebo::example <urn:ebo:example:queries/live>
+}.
+
+<urn:ebo:std:rdf#moduleRevision>: ebo::Function {
+    rdfs::label "moduleRevision";
+    rdfs::comment "Identify a source module and its resolved imports independently of their physical locations.";
+    dcterms::isPartOf <urn:ebo:std:rdf>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "moduleRevision(module) → String";
+    ebo::example <urn:ebo:example:programs/calibrate>
+}.

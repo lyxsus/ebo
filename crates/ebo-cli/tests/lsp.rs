@@ -353,7 +353,12 @@ validate(ctx,policy)."#;
             assert!(history[0].is_empty());
             assert!(result(3).to_string().contains("Deferred"));
             assert!(!result(2).to_string().contains("urn:t:bo"));
-            assert_eq!(result(4), &Value::Null);
+            // The library describes the call, and nothing read from the graph appears.
+            let described = result(4).to_string();
+            assert!(described.contains("validate(focus)"), "{described}");
+            for evidence in ["rdfs3", "Evidence", "#L"] {
+                assert!(!described.contains(evidence), "{described}");
+            }
             assert_eq!(result(5), &json!([]));
         }
     }
@@ -792,4 +797,26 @@ fn inlay_types_are_range_scoped() {
         reply["result"],
         json!([{"position":{"line":0,"character":1},"kind":1,"label":": Int"}])
     );
+}
+
+#[test]
+fn standard_names_show_their_documentation() {
+    let uri = "file:///absent/text.ebo";
+    let text = "...std::text::{replace}.\nx = replace(\"a\", \"a\", \"b\").\n";
+    let at = |id: u32, method: &str, line: u32, character: u32| json!({"id":id,"method":method,"params":{"textDocument":{"uri":uri},"position":{"line":line,"character":character}}});
+    let received = exchange([
+        json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"method":"initialized","params":{}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"languageId":"ebo","text":text}}}),
+        at(2, "textDocument/hover", 0, 16),
+        at(3, "textDocument/hover", 1, 6),
+        at(4, "textDocument/completion", 1, 7),
+        json!({"id":5,"method":"shutdown"}),
+        json!({"method":"exit"}),
+    ]);
+    for id in 2..=4 {
+        let result = received.iter().find(|r| r["id"] == id).unwrap()["result"].to_string();
+        assert!(result.contains("replace(text, before, after)"), "{result}");
+        assert!(result.contains("Replace literal occurrences."), "{result}");
+    }
 }

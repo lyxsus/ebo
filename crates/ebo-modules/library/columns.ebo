@@ -1,0 +1,208 @@
+# Documentation of std::columns. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:columns>: ebo::Module {
+    rdfs::label "std::columns";
+    rdfs::comment "Whole-column arithmetic, sorting, ranges and stored texts"
+}.
+
+<urn:ebo:std:columns#series>: ebo::Function {
+    rdfs::label "series";
+    rdfs::comment "The numbers from 0 to n - 1.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "series(n) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#repeated>: ebo::Function {
+    rdfs::label "repeated";
+    rdfs::comment "One number, n times.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "repeated(value, n) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#combine>: ebo::Function {
+    rdfs::label "combine";
+    rdfs::comment "Apply + - * min max or a comparison cell by cell. Either side may be one number. A comparison gives 1 or 0.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "combine(op, left, right) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#choose>: ebo::Function {
+    rdfs::label "choose";
+    rdfs::comment "Take each cell from yes where the mask is nonzero and from no elsewhere.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "choose(mask, yes, no) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#whereTrue>: ebo::Function {
+    rdfs::label "whereTrue";
+    rdfs::comment "The positions of the nonzero cells.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "whereTrue(mask) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#sortIndex>: ebo::Function {
+    rdfs::label "sortIndex";
+    rdfs::comment "The stable order that sorts rows by the first column, then the next. Missing numbers sort last.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "sortIndex(columns) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#equalRange>: ebo::Function {
+    rdfs::label "equalRange";
+    rdfs::comment "For each wanted number, the range low to high of the cells that equal it inside the given part of a sorted column.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "equalRange(sorted, wanted, low, high) → Record";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#expandRanges>: ebo::Function {
+    rdfs::label "expandRanges";
+    rdfs::comment "Every position of every range as at, with the number of its range as parent.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "expandRanges(low, high) → Record";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#runningSum>: ebo::Function {
+    rdfs::label "runningSum";
+    rdfs::comment "The sums before each cell and, last, the total.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "runningSum(values) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#rangeSums>: ebo::Function {
+    rdfs::label "rangeSums";
+    rdfs::comment "The sum of the cells between each bound and the next.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "rangeSums(values, bounds) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#packColumn>: ebo::Function {
+    rdfs::label "packColumn";
+    rdfs::comment "Store a whole-number column in fewer bytes, as the first row of each value or as short codes. equalRange reads it like a plain column.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "packColumn(column) → Record";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#readColumn>: ebo::Function {
+    rdfs::label "readColumn";
+    rdfs::comment "The values of a packed column from row low up to high.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "readColumn(column, low, high) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#columnAt>: ebo::Function {
+    rdfs::label "columnAt";
+    rdfs::comment "The values at some rows of a column kept in several parts, one after another. A row outside them gives other.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "columnAt(parts, rows, other) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#columnValues>: ebo::Function {
+    rdfs::label "columnValues";
+    rdfs::comment "The distinct values of a sorted packed column.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "columnValues(column) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#packTexts>: ebo::Function {
+    rdfs::label "packTexts";
+    rdfs::comment "Store texts end to end as heap, starts and a table of prefixes, keeping each shared IRI prefix once. Functions that search need them sorted, or a store from textIndex.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "packTexts(texts) → Record";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#textIndex>: ebo::Function {
+    rdfs::label "textIndex";
+    rdfs::comment "Join text stores into one that keeps every row, with its sort order and, for every run of three bytes, the string literals that hold it.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "textIndex(stores) → Record";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#findText>: ebo::Function {
+    rdfs::label "findText";
+    rdfs::comment "The row of each text in a list of text stores that count as one, or -1.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "findText(stores, texts) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#textsAt>: ebo::Function {
+    rdfs::label "textsAt";
+    rdfs::comment "Read the texts at these rows. A row outside the stores gives an empty text.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "textsAt(stores, rows) → List";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#matchTexts>: ebo::Function {
+    rdfs::label "matchTexts";
+    rdfs::comment "Test stored string literals for \"contains\", \"starts\", \"ends\", \"regex\" or \"language\". A text that is not a string gives -1, unless the mode begins with \"str:\".";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "matchTexts(stores, rows, mode, pattern) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#searchTexts>: ebo::Function {
+    rdfs::label "searchTexts";
+    rdfs::comment "The rows of the string literals that pass \"contains\", \"starts\" or \"ends\", using the index to read only likely ones.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "searchTexts(stores, mode, pattern) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#valueTexts>: ebo::Function {
+    rdfs::label "valueTexts";
+    rdfs::comment "A text store of typed literals. Kind 0 is an integer, 1 a boolean, 2 a date in days since 1970 and 3 a UTC time in milliseconds since then.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "valueTexts(kinds, numbers) → Record";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:columns#rankTexts>: ebo::Function {
+    rdfs::label "rankTexts";
+    rdfs::comment "Numbers that rise with the text people read in each term, equal for equal terms.";
+    dcterms::isPartOf <urn:ebo:std:columns>;
+    dcterms::subject <urn:ebo:topic:whole-columns>;
+    ebo::signature "rankTexts(stores, rows) → Tensor";
+    ebo::example <urn:ebo:example:binary/columns>
+}.

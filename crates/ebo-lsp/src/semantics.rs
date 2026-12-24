@@ -266,6 +266,9 @@ impl Session {
                 items.push(Insight::new(range(file, usage.site.range), detail, None))
             }
         }
+        for (span, doc) in program.standard_uses(0) {
+            items.push(Insight::new(range(file, span), doc.text(), None))
+        }
         for call in &info.host_calls {
             if program.root_module(call.site.module) == 0 {
                 items.push(Insight::new(

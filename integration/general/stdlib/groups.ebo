@@ -1,3 +1,5 @@
+# Group, count and sort list items.
+
 ...std::prelude.
 ...src::collections.
 
@@ -7,9 +9,12 @@ pub groupBy(xs, key) = {
     group(k) = (key: k, rows: filter(xs, x => key(x) == k)).
     map(group, keys)
 }.
+# Count how often each item occurs.
 pub bag(xs) = map(g => (key: g::key, count: count(g::rows)), groupBy(xs, x => x)).
+# Sort by an integer or string key. Equal keys keep their order.
 pub sortBy(xs, key) = {
     order = std::collections::sortOrder(map(key, xs)).
     map(i => xs[i], order)
 }.
+# Call the handler named by the tag of a value.
 pub choose(v, handlers) = handlers::(v::tag)(v::value).

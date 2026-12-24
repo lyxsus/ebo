@@ -1,0 +1,100 @@
+# Documentation of std::diff. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:diff>: ebo::Module {
+    rdfs::label "std::diff";
+    rdfs::comment "Derivatives, Jacobians and Hessian actions"
+}.
+
+<urn:ebo:std:diff#stopGradient>: ebo::Function {
+    rdfs::label "stopGradient";
+    rdfs::comment "Keep a value on the forward pass and block its derivative on the reverse path.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "stopGradient(value) → value";
+    ebo::example <urn:ebo:example:neural/backward>
+}.
+
+<urn:ebo:std:diff#gradient>: ebo::Function {
+    rdfs::label "gradient";
+    rdfs::comment "Supply x to evaluate directly. Construct a derivative for a supported scalar function. Apply the returned function at an input.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "gradient(function) / gradient(function, x) → function or gradient";
+    ebo::example <urn:ebo:example:neural/backward>
+}.
+
+<urn:ebo:std:diff#recompute>: ebo::Function {
+    rdfs::label "recompute";
+    rdfs::comment "Recompute a pure module-level tensor function during the first derivative to release its intermediate activations. Nested derivatives use the ordinary tape.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:higher-derivatives>;
+    ebo::signature "recompute(f, x) → Tensor";
+    ebo::example <urn:ebo:example:training/checkpoint>
+}.
+
+<urn:ebo:std:diff#batchMean>: ebo::Function {
+    rdfs::label "batchMean";
+    rdfs::comment "Average a row-separable loss using chunkSize: rows at a time. A short final chunk contributes in proportion to its size.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:higher-derivatives>;
+    ebo::signature "batchMean(loss, parameters, rows) → scalar";
+    ebo::example <urn:ebo:example:training/batched>
+}.
+
+<urn:ebo:std:diff#jvp>: ebo::Function {
+    rdfs::label "jvp";
+    rdfs::comment "Follow a small change in the inputs forward through f. The direction matches the input structure.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "jvp(f, x, direction) → tangent";
+    ebo::example <urn:ebo:example:training/gradients>
+}.
+
+<urn:ebo:std:diff#vjp>: ebo::Function {
+    rdfs::label "vjp";
+    rdfs::comment "Trace a weighted combination of outputs back to the inputs. The seed matches the output structure.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "vjp(f, x, seed) → cotangent";
+    ebo::example <urn:ebo:example:training/gradients>
+}.
+
+<urn:ebo:std:diff#valueAndGrad>: ebo::Function {
+    rdfs::label "valueAndGrad";
+    rdfs::comment "Compute a scalar result and its gradient together. Repeated uses of a parameter contribute to the same gradient.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "valueAndGrad(f, x) → pair";
+    ebo::example <urn:ebo:example:training/gradients>
+}.
+
+<urn:ebo:std:diff#hvp>: ebo::Function {
+    rdfs::label "hvp";
+    rdfs::comment "Apply the Hessian to one direction without asking for every entry.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "hvp(f, x, direction) → tensor";
+    ebo::example <urn:ebo:example:training/higher>
+}.
+
+<urn:ebo:std:diff#jacobian>: ebo::Function {
+    rdfs::label "jacobian";
+    rdfs::comment "Differentiate each output with respect to the inputs.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "jacobian(f) / jacobian(f, x) → function or tensor";
+    ebo::example <urn:ebo:example:trainstep>
+}.
+
+<urn:ebo:std:diff#hessian>: ebo::Function {
+    rdfs::label "hessian";
+    rdfs::comment "Collect second derivatives of a scalar loss.";
+    dcterms::isPartOf <urn:ebo:std:diff>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "hessian(f) / hessian(f, x) → function or tensor";
+    ebo::example <urn:ebo:example:training/higher>
+}.

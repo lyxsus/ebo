@@ -1,0 +1,64 @@
+# Documentation of std::random. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:random>: ebo::Module {
+    rdfs::label "std::random";
+    rdfs::comment "Seeded streams, samples and shuffles"
+}.
+
+<urn:ebo:std:random#uniform>: ebo::Function {
+    rdfs::label "uniform";
+    rdfs::comment "Draw keyed uniform values with two arguments. Put equal weight on positions in a finite nonempty list. The items can be functions.";
+    dcterms::isPartOf <urn:ebo:std:random>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "uniform(items) / uniform(stream, axes) → distribution or tensor";
+    ebo::example <urn:ebo:example:neural/shared-choice>
+}.
+
+<urn:ebo:std:random#random>: ebo::Function {
+    rdfs::label "random";
+    rdfs::comment "Start a reproducible stream with an unsigned seed.";
+    dcterms::isPartOf <urn:ebo:std:random>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "random(seed) → stream";
+    ebo::example <urn:ebo:example:training/keys>
+}.
+
+<urn:ebo:std:random#substream>: ebo::Function {
+    rdfs::label "substream";
+    rdfs::comment "Derive a repeatable independent stream for one key, such as a layer name or a step.";
+    dcterms::isPartOf <urn:ebo:std:random>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "substream(stream, key) → stream";
+    ebo::example <urn:ebo:example:training/keys>
+}.
+
+<urn:ebo:std:random#normal>: ebo::Function {
+    rdfs::label "normal";
+    rdfs::comment "Draw normal samples addressed by their coordinates.";
+    dcterms::isPartOf <urn:ebo:std:random>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "normal(stream, axes) → Tensor";
+    ebo::example <urn:ebo:example:training/keys>
+}.
+
+<urn:ebo:std:random#shuffle>: ebo::Function {
+    rdfs::label "shuffle";
+    rdfs::comment "Permute items reproducibly with a fixed stream.";
+    dcterms::isPartOf <urn:ebo:std:random>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "shuffle(stream, items) → List";
+    ebo::example <urn:ebo:example:roster>
+}.
+
+<urn:ebo:std:random#bernoulli>: ebo::Function {
+    rdfs::label "bernoulli";
+    rdfs::comment "Draw a mask of zeroes and ones at the given success probability.";
+    dcterms::isPartOf <urn:ebo:std:random>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "bernoulli(stream, probability, axes) → Tensor";
+    ebo::example <urn:ebo:example:roster>
+}.

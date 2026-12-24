@@ -1,0 +1,451 @@
+# Documentation of std::math. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:math>: ebo::Module {
+    rdfs::label "std::math";
+    rdfs::comment "Scalar math, decompositions and solving"
+}.
+
+<urn:ebo:std:math#floor>: ebo::Function {
+    rdfs::label "floor";
+    rdfs::comment "The greatest whole number that is not above the value.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "floor(value) → Int";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:math#gcd>: ebo::Function {
+    rdfs::label "gcd";
+    rdfs::comment "Greatest common divisor of signed integers.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "gcd(a, b) → Int";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:math#lcm>: ebo::Function {
+    rdfs::label "lcm";
+    rdfs::comment "Least common multiple of signed integers.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "lcm(a, b) → Int";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:math#objects>: ebo::Function {
+    rdfs::label "objects";
+    rdfs::comment "Collect distinct objects of one property for one subject. A subject can have several objects.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "objects(data, subject, property) → set";
+    ebo::example <urn:ebo:example:objects>
+}.
+
+<urn:ebo:std:math#max>: ebo::Function {
+    rdfs::label "max";
+    rdfs::comment "Take the largest supported value from a list or compare two inputs directly.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "max(items) / max(left, right) → number";
+    ebo::example <urn:ebo:example:numbers>
+}.
+
+<urn:ebo:std:math#min>: ebo::Function {
+    rdfs::label "min";
+    rdfs::comment "Take the smallest supported value from a list or compare two inputs directly.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "min(items) / min(left, right) → number";
+    ebo::example <urn:ebo:example:numbers>
+}.
+
+<urn:ebo:std:math#sum>: ebo::Function {
+    rdfs::label "sum";
+    rdfs::comment "Add the numbers in a list. Input precision matters for floating-point evaluation.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "sum(items) → number";
+    ebo::example <urn:ebo:example:numbers>
+}.
+
+<urn:ebo:std:math#mean>: ebo::Function {
+    rdfs::label "mean";
+    rdfs::comment "Compute an arithmetic mean over a nonempty list. This gives every position the same weight.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "mean(items) → number";
+    ebo::example <urn:ebo:example:numbers>
+}.
+
+<urn:ebo:std:math#singleton>: ebo::Function {
+    rdfs::label "singleton";
+    rdfs::comment "Make a set containing just this value. Use it to seed a reachability calculation.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "singleton(value) → set";
+    ebo::example <urn:ebo:example:queries/recursion>
+}.
+
+<urn:ebo:std:math#union>: ebo::Function {
+    rdfs::label "union";
+    rdfs::comment "Combine two sets without counting repeated members twice.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "union(left, right) → set";
+    ebo::example <urn:ebo:example:queries/recursion>
+}.
+
+<urn:ebo:std:math#successors>: ebo::Function {
+    rdfs::label "successors";
+    rdfs::comment "Follow one step from a set of nodes, using a predicate on a graph or a supported two-column edge pattern on a view.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "successors(data, nodes, edges) → set";
+    ebo::example <urn:ebo:example:queries/closure>
+}.
+
+<urn:ebo:std:math#fixpoint>: ebo::Function {
+    rdfs::label "fixpoint";
+    rdfs::comment "Start from the empty set and apply a supported monotone step until stable. A disconnected loop cannot start its own reachability proof.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "fixpoint(step) → fixed point";
+    ebo::example <urn:ebo:example:queries/recursion>
+}.
+
+<urn:ebo:std:math#reduce>: ebo::Function {
+    rdfs::label "reduce";
+    rdfs::comment "Supply known values by name and simplify. Use price: 7 to fill ?price. Unbound inputs can remain visible.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "reduce(expression, …bindings) → value or residual";
+    ebo::example <urn:ebo:example:math/reduction>
+}.
+
+<urn:ebo:std:math#substitute>: ebo::Function {
+    rdfs::label "substitute";
+    rdfs::comment "Replace free slots simultaneously without capturing names bound inside the expression. Use this to rewire an open calculation.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "substitute(expression, …bindings) → expression";
+    ebo::example <urn:ebo:example:math/binders>
+}.
+
+<urn:ebo:std:math#solve>: ebo::Function {
+    rdfs::label "solve";
+    rdfs::comment "With two arguments solve a square full-rank numerical system. With one argument use exact constraints. Find satisfying bindings in the supported domain. Read the status before using the answers. A search that ran out of budget can leave a residual.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "solve(goal) / solve(A, b) → report or tensor";
+    ebo::example <urn:ebo:example:math/constraints>
+}.
+
+<urn:ebo:std:math#witness>: ebo::Function {
+    rdfs::label "witness";
+    rdfs::comment "Request one satisfying assignment. Finding one is cheaper in some searches and establishes no uniqueness.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "witness(goal) → search report";
+    ebo::example <urn:ebo:example:math/search>
+}.
+
+<urn:ebo:std:math#GF>: ebo::Function {
+    rdfs::label "GF";
+    rdfs::comment "Select arithmetic modulo a supported prime. For example, twice 3 is 1 in GF(5).";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "GF(prime) → field";
+    ebo::example <urn:ebo:example:math/domains>
+}.
+
+<urn:ebo:std:math#exists>: ebo::Function {
+    rdfs::label "exists";
+    rdfs::comment "Check for a path witness or an inferred existential. False needs established absence. With a domain and a predicate, bind one variable in an existential proposition.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "exists(path) / exists(domain, predicate) → observation or expression";
+    ebo::example <urn:ebo:example:paths/open>
+}.
+
+<urn:ebo:std:math#forall>: ebo::Function {
+    rdfs::label "forall";
+    rdfs::comment "State a universal claim over a domain. Use prove to request evidence for a supported law.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "forall(domain, predicate) → proposition";
+    ebo::example <urn:ebo:example:compiler/guarded>
+}.
+
+<urn:ebo:std:math#prove>: ebo::Function {
+    rdfs::label "prove";
+    rdfs::comment "Check a mathematical claim within the available proof methods. Inspect guards and counterexamples before treating it as a rewrite.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "prove(claim) → proof report";
+    ebo::example <urn:ebo:example:compiler/guarded>
+}.
+
+<urn:ebo:std:math#orient>: ebo::Function {
+    rdfs::label "orient";
+    rdfs::comment "Choose a direction for a proved equation. Its preconditions continue to apply.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "orient(proof, direction) → rewrite rule";
+    ebo::example <urn:ebo:example:compiler/guarded>
+}.
+
+<urn:ebo:std:math#simplify>: ebo::Function {
+    rdfs::label "simplify";
+    rdfs::comment "Apply a directed rewrite to a matching expression. A guard that cannot yet be discharged remains an obligation.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "simplify(expression, rule) → expression or value";
+    ebo::example <urn:ebo:example:compiler/guarded>
+}.
+
+<urn:ebo:std:math#encode>: ebo::Function {
+    rdfs::label "encode";
+    rdfs::comment "Quote a supported scalar expression or function, providing explicit values for captures. The resulting description is inert.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "encode(expression, …captures) → description";
+    ebo::example <urn:ebo:example:math/exchange>
+}.
+
+<urn:ebo:std:math#decode>: ebo::Function {
+    rdfs::label "decode";
+    rdfs::comment "Validate an encoded expression and recover its structure. Reading it grants no permission to invoke it.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:reduction-and-solving>;
+    ebo::signature "decode(graph) → description";
+    ebo::example <urn:ebo:example:math/exchange>
+}.
+
+<urn:ebo:std:math#vec>: ebo::Function {
+    rdfs::label "vec";
+    rdfs::comment "Construct a vector of supported scalar values for exact vector and matrix expressions.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "vec(items) → vector";
+    ebo::example <urn:ebo:example:math/matrix>
+}.
+
+<urn:ebo:std:math#matrix>: ebo::Function {
+    rdfs::label "matrix";
+    rdfs::comment "Make a rectangular matrix from row lists. Use @ to apply it to a compatible vector.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "matrix(rows) → matrix";
+    ebo::example <urn:ebo:example:math/matrix>
+}.
+
+<urn:ebo:std:math#dropRows>: ebo::Function {
+    rdfs::label "dropRows";
+    rdfs::comment "Remove the first n rows. Dropping an independent constraint can turn a unique solution into a family.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "dropRows(matrix, n) → matrix";
+    ebo::example <urn:ebo:example:math/matrix>
+}.
+
+<urn:ebo:std:math#signbit>: ebo::Function {
+    rdfs::label "signbit";
+    rdfs::comment "Inspect the sign, including the difference between positive and negative zero.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "signbit(number) → Bool";
+    ebo::example <urn:ebo:example:compiler/laws>
+}.
+
+<urn:ebo:std:math#log>: ebo::Function {
+    rdfs::label "log";
+    rdfs::comment "Compute the natural logarithm of a positive input. Log mass is useful when pooling weighted values.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "log(value) → number";
+    ebo::example <urn:ebo:example:neural/stable>
+}.
+
+<urn:ebo:std:math#exp>: ebo::Function {
+    rdfs::label "exp";
+    rdfs::comment "Compute the natural exponential. A plain number keeps its precision, and an exact number gives Float64. Large positive inputs can exceed the numerical range.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "exp(value) → number";
+    ebo::example <urn:ebo:example:neural/stable>
+}.
+
+<urn:ebo:std:math#sqrt>: ebo::Function {
+    rdfs::label "sqrt";
+    rdfs::comment "Take a square root. A plain number keeps its precision, and an exact number gives Float64. A negative input fails the finite output check.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "sqrt(value) → number or Tensor";
+    ebo::example <urn:ebo:example:gates>
+}.
+
+<urn:ebo:std:math#rsqrt>: ebo::Function {
+    rdfs::label "rsqrt";
+    rdfs::comment "Take one over the square root. Normalization formulas add a small positive term first to avoid division by zero.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "rsqrt(value) → number or Tensor";
+    ebo::example <urn:ebo:example:gates>
+}.
+
+<urn:ebo:std:math#sin>: ebo::Function {
+    rdfs::label "sin";
+    rdfs::comment "Take the sine of an angle in radians. Used to rotate attention coordinates.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "sin(value) → number or Tensor";
+    ebo::example <urn:ebo:example:gates>
+}.
+
+<urn:ebo:std:math#cos>: ebo::Function {
+    rdfs::label "cos";
+    rdfs::comment "Take the cosine of an angle in radians. Combine with sine to rotate a pair of values.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "cos(value) → number or Tensor";
+    ebo::example <urn:ebo:example:gates>
+}.
+
+<urn:ebo:std:math#leastSquares>: ebo::Function {
+    rdfs::label "leastSquares";
+    rdfs::comment "Minimize residual error, choosing the shortest solution in the retained subspace.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "leastSquares(A, b) → tensor";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#solveReport>: ebo::Function {
+    rdfs::label "solveReport";
+    rdfs::comment "Inspect numerical rank, cutoff, conditioning, uniqueness and residuals.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "solveReport(A, b) → report";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#rank>: ebo::Function {
+    rdfs::label "rank";
+    rdfs::comment "Count singular values above the relative cutoff.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "rank(A) → Int";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#pinv>: ebo::Function {
+    rdfs::label "pinv";
+    rdfs::comment "Compute a pseudoinverse with weak directions below the cutoff removed.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "pinv(A) → tensor";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#qr>: ebo::Function {
+    rdfs::label "qr";
+    rdfs::comment "Return a thin orthogonal factor and upper trapezoidal factor.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "qr(A) → factors";
+    ebo::example <urn:ebo:example:factors>
+}.
+
+<urn:ebo:std:math#svd>: ebo::Function {
+    rdfs::label "svd";
+    rdfs::comment "Get U, descending singular values and transposed right singular vectors.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "svd(A) → factors";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#cholesky>: ebo::Function {
+    rdfs::label "cholesky";
+    rdfs::comment "Factor a symmetric positive definite matrix into a lower triangular matrix and its transpose.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "cholesky(A) → tensor";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#eigen>: ebo::Function {
+    rdfs::label "eigen";
+    rdfs::comment "Return ascending eigenvalues and eigenvectors for a real symmetric matrix.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "eigen(A) → factors";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#diag>: ebo::Function {
+    rdfs::label "diag";
+    rdfs::comment "Place a vector on the diagonal of a matrix.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "diag(vector) → tensor";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#norm>: ebo::Function {
+    rdfs::label "norm";
+    rdfs::comment "Measure the square root of the sum of squared entries.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "norm(A) → number";
+    ebo::example <urn:ebo:example:training/solve>
+}.
+
+<urn:ebo:std:math#square>: ebo::Function {
+    rdfs::label "square";
+    rdfs::comment "Square each real entry.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "square(A) → tensor";
+    ebo::example <urn:ebo:example:factors>
+}.
+
+<urn:ebo:std:math#zerosLike>: ebo::Function {
+    rdfs::label "zerosLike";
+    rdfs::comment "Fill a matching array with zeroes.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "zerosLike(A) → tensor";
+    ebo::example <urn:ebo:example:factors>
+}.
+
+<urn:ebo:std:math#onesLike>: ebo::Function {
+    rdfs::label "onesLike";
+    rdfs::comment "Fill a matching array with ones.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:numerical-linear-algebra>;
+    ebo::signature "onesLike(A) → tensor";
+    ebo::example <urn:ebo:example:factors>
+}.
+
+<urn:ebo:std:math#tanh>: ebo::Function {
+    rdfs::label "tanh";
+    rdfs::comment "Map real inputs smoothly toward −1 or 1 with zero at the centre.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "tanh(x) → value";
+    ebo::example <urn:ebo:example:curves>
+}.
+
+<urn:ebo:std:math#erf>: ebo::Function {
+    rdfs::label "erf";
+    rdfs::comment "Apply the Gaussian error function to each entry.";
+    dcterms::isPartOf <urn:ebo:std:math>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "erf(x) → value";
+    ebo::example <urn:ebo:example:curves>
+}.

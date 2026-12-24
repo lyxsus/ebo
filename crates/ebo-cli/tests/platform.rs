@@ -177,6 +177,8 @@ fn portable_board() {
     let rdf = run(&["doc", entry, "--rdf"], true);
     let api = ebo_data::Dataset::parse(&rdf).unwrap();
     assert!(api.triple_count() > 12 && rdf.contains("workload") && !rdf.contains("\"contains\""));
+    assert!(run(&["doc", "std::text::replace"], true).contains("Replace literal"));
+    assert!(run(&["doc", "--rdf", "std"], true).contains("<urn:ebo:std:text#replace>"));
     run(&["package", "release", "integration/board", file], true);
     let expected = run(&["apply", entry, "workload", r#"[["R1"]]"#], true);
     assert_eq!(

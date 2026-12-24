@@ -44,7 +44,8 @@ the [example project](../examples/ebo.json). The importing program supplies
 - `check` parses a source without reading its dependencies.
 - `package link` registers declarations and resolves static imports. It reports source
   locations, SHA-256 digests, exports and origins. `doc` prints a Markdown
-  page from the same declarations and preceding `#` comments. Neither
+  page from the same declarations and preceding `#` comments, and with
+  `--rdf` a dataset that `reflect(src::library)` also returns. Neither
   command loads query data or forces a value.
 - `run` evaluates the entry file's value definitions and observations. Imported
   values are forced only when needed. An imported top-level query never runs.

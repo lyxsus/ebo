@@ -1,0 +1,72 @@
+# Documentation of std::binary. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:binary>: ebo::Module {
+    rdfs::label "std::binary";
+    rdfs::comment "Read, reshape and encode bytes and tensors"
+}.
+
+<urn:ebo:std:binary#fromHex>: ebo::Function {
+    rdfs::label "fromHex";
+    rdfs::comment "Decode a hexadecimal string into bytes. An adjacent hex string literal is also available.";
+    dcterms::isPartOf <urn:ebo:std:binary>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "fromHex(text) → Bytes";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:binary#fromBase64>: ebo::Function {
+    rdfs::label "fromBase64";
+    rdfs::comment "Decode a Base64 string. The result has no element type or dimensions until you interpret it.";
+    dcterms::isPartOf <urn:ebo:std:binary>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "fromBase64(text) → Bytes";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:binary#toHex>: ebo::Function {
+    rdfs::label "toHex";
+    rdfs::comment "Encode bytes as hexadecimal text. Useful for inspecting a packed tensor.";
+    dcterms::isPartOf <urn:ebo:std:binary>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "toHex(bytes) → String";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:binary#toBase64>: ebo::Function {
+    rdfs::label "toBase64";
+    rdfs::comment "Encode bytes for compact inline text. Keep the dtype and shape if you need to reconstruct a tensor.";
+    dcterms::isPartOf <urn:ebo:std:binary>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "toBase64(bytes) → String";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:binary#tensorBytes>: ebo::Function {
+    rdfs::label "tensorBytes";
+    rdfs::comment "Return the canonical bits of a dense tensor. Packed integer fields start at the low end of the first byte.";
+    dcterms::isPartOf <urn:ebo:std:binary>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "tensorBytes(tensor) → Bytes";
+    ebo::example <urn:ebo:example:binary/tensors>
+}.
+
+<urn:ebo:std:binary#byteLength>: ebo::Function {
+    rdfs::label "byteLength";
+    rdfs::comment "Measure the byte length of a buffer or tensor payload, including final padding. The element count can differ.";
+    dcterms::isPartOf <urn:ebo:std:binary>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "byteLength(value) → Int";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:binary#binaryResource>: ebo::Function {
+    rdfs::label "binaryResource";
+    rdfs::comment "Internal binding generated for an imported SafeTensors file. Import the file on the native host and select a named tensor. Handwriting this call cannot create a binary resource.";
+    dcterms::isPartOf <urn:ebo:std:binary>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "binaryResource(name) → host resource"
+}.

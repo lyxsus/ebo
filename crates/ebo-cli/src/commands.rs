@@ -112,7 +112,7 @@ const COMMANDS: &[Command] = &[
     Command {
         path: "doc",
         usage: "[OPTIONS] [FILE]",
-        about: "Print a module's documentation",
+        about: "Print the documentation of a file or of std::text",
         options: &[
             JSON,
             ("--rdf", "Print the public interface as a dataset"),

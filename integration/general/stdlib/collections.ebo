@@ -1,25 +1,34 @@
+# Lists built from the standard prelude.
+
 ...std::prelude.
+# Combine the items from left to right, starting from initial.
 pub reduceRows(xs, initial, f) = {
     step(a, i) = f(a, xs[i]).
     iterate(initial, count(xs), step)
 }.
+# Keep the items that pass the test, in order.
 pub filter(xs, test) = {
     keep(a, x) = if(test(x), concat(a, [x]), a).
     reduceRows(xs, [], keep)
 }.
+# Ask whether at least one item passes the test.
 pub any(xs, test) = {
     check(a, x) = if(a, true, test(x)).
     reduceRows(xs, false, check)
 }.
+# Ask whether the list has an item equal to x.
 pub contains(xs, x) = any(xs, y => y == x).
+# Keep the first occurrence of each item.
 pub distinct(xs) = {
     insert(a, x) = if(contains(a, x), a, concat(a, [x])).
     reduceRows(xs, [], insert)
 }.
+# Put the items in the opposite order.
 pub reverse(xs) = {
     push(a, x) = concat([x], a).
     reduceRows(xs, [], push)
 }.
+# Count whole numbers upward from start.
 pub range(start, count) = {
     step(a, i) = concat(a, [start + i]).
     iterate([], count, step)

@@ -35,46 +35,53 @@ function signatures() {
   }
   return map
 }
-const forms = {
-  graph: [
-    'graph { facts }',
-    'Group ground facts into an RDF graph. A graph literal has no unknown slots.',
-    'data',
-    'reasoning/contracts.ebo',
-  ],
-  src: [
-    'src::module',
-    'Resolve a sibling relative to this source. Select a public name or bind the namespace.',
-    'modules',
-    'shop/checkout.ebo',
-  ],
-  pub: [
-    'pub name = value.',
-    'Expose a binding to callers. A spread after pub re-exports the names it opens.',
-    'modules',
-    'shop/prelude.ebo',
-  ],
-  pattern: [
-    'pattern(?columns) { conditions }',
-    'Describe a relation. The header lists the visible columns. Other variables remain local witnesses.',
-    'patterns',
-    'review.ebo',
-  ],
+// The documentation is RDF, written as Ebo facts beside the linker. This reads
+// the one layout those files use and refuses anything else.
+const library = '../crates/ebo-modules/library/'
+export function facts() {
+  const blocks = []
+  for (const file of readdirSync(library).filter((p) => p.endsWith('.ebo')).sort()) {
+    const rest = readFileSync(library + file, 'utf8').replace(
+      /^<urn:ebo:([^>]+)>: ebo::(\w+) \{\n([\s\S]*?)\n\}\.$/gm,
+      (_, id, kind, body) => {
+        const block = { id, kind, file }
+        for (const line of body.split(';\n')) {
+          const m = line.match(/^ {4}(\w+)::(\w+) (?:("(?:[^"\\]|\\.)*"|\d+)|<urn:ebo:([^>]+)>)$/)
+          if (!m) throw Error(file + ' · unrecognized fact · ' + line)
+          block[m[2]] = m[3] ? JSON.parse(m[3]) : m[4]
+        }
+        blocks.push(block)
+        return ''
+      },
+    )
+    const stray = rest.split('\n').find((line) => !/^($|#|\w+:: = <)/.test(line))
+    if (stray) throw Error(file + ' · unrecognized line · ' + stray)
+  }
+  return blocks
 }
 export function builtins() {
   const entries = {},
-    signaturesByName = signatures()
-  let group, guide
-  for (const line of readFileSync('api.txt', 'utf8').trim().split(/\r?\n/)) {
-    if (!line) continue
-    if (line.startsWith('# ')) {
-      ;[group, guide] = line.slice(2).split(' | ')
-      continue
-    }
-    const [detail, info, example] = line.split(' | ')
-    const name = detail.split('(')[0]
+    signaturesByName = signatures(),
+    blocks = facts()
+  const topics = new Map(
+    blocks
+      .filter((b) => b.kind === 'Topic')
+      .sort((a, b) => a.position - b.position)
+      .map((b) => [b.id, b]),
+  )
+  const demoOf = (b) => b.example?.replace(/^example:/, '')
+  const described = blocks.filter((b) => b.kind === 'Function')
+  for (const b of described)
+    if (!topics.has(b.subject)) throw Error('Unknown section for ' + b.label)
+  const order = [...topics.keys()]
+  described.sort((a, b) => order.indexOf(a.subject) - order.indexOf(b.subject))
+  for (const b of described) {
+    const { signature: detail, comment: info } = b
+    const { label: group, guide } = topics.get(b.subject)
+    const example = demoOf(b) ?? '-'
+    const name = detail?.split('(')[0]
     const sig = signaturesByName.get(name)
-    if (!sig || !example || !info) throw Error('Check reference entry ' + line)
+    if (!sig || !info || name !== b.label) throw Error('Check reference entry ' + b.label)
     const arities = detail
       .split(' → ')[0]
       .split(' / ')
@@ -106,14 +113,14 @@ export function builtins() {
   }
   if (signaturesByName.size)
     throw Error('Undocumented calls: ' + [...signaturesByName.keys()].join(', '))
-  for (const [key, [detail, info, guide, demo]] of Object.entries(forms))
-    entries[key] = {
+  for (const b of blocks.filter((b) => b.kind === 'Form'))
+    entries[b.label] = {
       type: 'keyword',
-      group: 'Language forms',
-      detail,
-      info,
-      guide,
-      demo,
+      group: topics.get(b.subject).label,
+      detail: b.signature,
+      info: b.comment,
+      guide: b.guide,
+      demo: demoOf(b) + '.ebo',
       options: [],
     }
   for (const key of [

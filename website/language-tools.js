@@ -290,7 +290,12 @@ export function languageTools(config) {
     for (const { label, detail } of result || []) {
       options.set(label, {
         label,
-        detail: detail === label ? 'local' : detail,
+        detail:
+          detail === label
+            ? 'local'
+            : detail.startsWith(label + '(')
+              ? detail.slice(label.length)
+              : detail,
         type: detail.includes('(') ? 'function' : 'variable',
         boost: 12,
       })
@@ -319,7 +324,7 @@ export function languageTools(config) {
           const dom = document.createElement('div')
           dom.className = 'ebo-hover'
           dom.textContent = text
-          if (built?.group && !result?.contents?.value?.trim()) {
+          if (built?.group) {
             const link = document.createElement('a')
             link.textContent = 'See ' + word + ' in the reference ↗'
             link.href = 'functions.html#fn-' + word

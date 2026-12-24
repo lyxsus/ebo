@@ -2,6 +2,7 @@
 //! A link has neither a graph reader nor an evaluator.
 mod docs;
 mod exports;
+pub mod library;
 mod link;
 mod names;
 pub mod package;

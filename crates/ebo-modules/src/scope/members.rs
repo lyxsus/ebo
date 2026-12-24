@@ -162,7 +162,9 @@ impl Program {
             for name in names {
                 let (definitions, member) = self.selection(owner, node, target, &name);
                 let detail = match member {
-                    Target::Standard(Native::Declaration(n)) => format!("standard declaration {n}"),
+                    Target::Standard(Native::Declaration(n)) => crate::library::entry(&n)
+                        .and_then(|d| d.signature.clone())
+                        .unwrap_or_else(|| format!("standard declaration {n}")),
                     Target::Standard(Native::Namespace(n)) => n,
                     _ => definitions
                         .iter()

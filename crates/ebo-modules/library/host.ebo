@@ -1,0 +1,10 @@
+# Documentation of the host root.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:host>: ebo::Module {
+    rdfs::label "host";
+    rdfs::comment "Requests that a host answers. Importing a name gives no permission to use a host resource."
+}.

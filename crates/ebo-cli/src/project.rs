@@ -1,6 +1,7 @@
 use crate::app::{Result, link};
+use ebo_modules::{library, standard};
 
-use std::{fs, path::Path};
+use std::{fmt::Write, fs, path::Path};
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -48,13 +49,47 @@ pub fn tests(root: &Path) -> Result<bool> {
 
 pub use ebo_runtime::artifact::docs;
 pub fn doc(args: Vec<String>) -> Result<bool> {
-    let [file, flag] = args.as_slice() else {
-        return Err(crate::USAGE.into());
+    let file = match args.as_slice() {
+        [file, flag] | [flag, file] if flag == "--rdf" => file,
+        _ => return Err(crate::USAGE.into()),
     };
-    if flag != "--rdf" {
-        return Err(crate::USAGE.into());
+    print!("{}", link(file)?.facts(0));
+    Ok(true)
+}
+
+/// `ebo doc std`, `ebo doc std::text` and `ebo doc std::text::replace`.
+pub fn library_doc(args: Vec<String>) -> Result<bool> {
+    let (name, rdf) = match args.as_slice() {
+        [name] => (name, false),
+        [name, flag] | [flag, name] if flag == "--rdf" => (name, true),
+        _ => return Err(crate::USAGE.into()),
+    };
+    if rdf {
+        let facts = library::facts(name).ok_or_else(|| format!("no standard module {name}"))?;
+        crate::write_stdout(&facts)?;
+        return Ok(true);
     }
-    print!("{}", docs(&link(file)?)?);
+    let mut out = String::new();
+    if name == "std" {
+        for group in standard::members("std").unwrap().keys() {
+            let doc = library::module(group).unwrap();
+            writeln!(out, "std::{group}  {}", doc.comment).unwrap();
+        }
+    } else if let Some(doc) = library::module(name) {
+        writeln!(out, "## {name}\n\n{}", doc.comment).unwrap();
+        for item in library::declared(name) {
+            let title = item.signature.as_ref().unwrap_or(&item.label);
+            writeln!(out, "\n### `{title}`\n\n{}", item.comment).unwrap();
+        }
+    } else {
+        let item = name.rsplit_once("::").and_then(|(path, last)| {
+            standard::resolve(path, last)?;
+            library::entry(last)
+        });
+        let item = item.ok_or_else(|| format!("no standard module or name {name}"))?;
+        writeln!(out, "{}", item.text()).unwrap();
+    }
+    crate::write_stdout(&out)?;
     Ok(true)
 }
 pub fn release(args: Vec<String>) -> Result<bool> {

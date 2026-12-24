@@ -1,0 +1,19 @@
+# Documentation of std::session. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:session>: ebo::Module {
+    rdfs::label "std::session";
+    rdfs::comment "Request typed observations"
+}.
+
+<urn:ebo:std:session#observe>: ebo::Function {
+    rdfs::label "observe";
+    rdfs::comment "Pause a session for a host reply. A binding annotation can supply the type so the second argument can carry a payload. Choose Resumable session and enter the target binding in the playground.";
+    dcterms::isPartOf <urn:ebo:std:session>;
+    dcterms::subject <urn:ebo:topic:typed-observations>;
+    ebo::signature "observe(channel) / observe(channel, typeOrPayload) / observe(channel, type, payload) → typed reply";
+    ebo::example <urn:ebo:example:training/session>
+}.

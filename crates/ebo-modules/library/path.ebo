@@ -1,0 +1,28 @@
+# Documentation of std::path. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:path>: ebo::Module {
+    rdfs::label "std::path";
+    rdfs::comment "Slash-separated file names and extensions"
+}.
+
+<urn:ebo:std:path#fileName>: ebo::Function {
+    rdfs::label "fileName";
+    rdfs::comment "Read the final component of a slash-separated path without accessing files.";
+    dcterms::isPartOf <urn:ebo:std:path>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "fileName(path) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:path#extension>: ebo::Function {
+    rdfs::label "extension";
+    rdfs::comment "Read a filename extension or the empty string without accessing files.";
+    dcterms::isPartOf <urn:ebo:std:path>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "extension(path) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.

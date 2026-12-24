@@ -13,13 +13,13 @@ try {
   const calls = Object.values(builtins()).filter((entry) => entry.group)
   for (const call of calls)
     if (call.demo && !Object.hasOwn(demos, call.demo))
-      issue('api.txt · missing example ' + call.demo + ' for ' + call.detail)
+      issue('library · missing example ' + call.demo + ' for ' + call.detail)
   console.log('Checked ' + calls.length + ' reference entries against the runtime.')
 } catch (err) {
   issue(
-    'api.txt · ' +
+    'library · ' +
       err.message +
-      '\nAdd the signature, explanation and example key to the relevant section.',
+      '\nDescribe the name in crates/ebo-modules/library with a signature and an example.',
   )
 }
 for (const [key, demo] of Object.entries(demos)) {

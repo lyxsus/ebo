@@ -136,6 +136,13 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         ("", "apply") => app::apply(args),
         ("", "save") => save::run(args),
         ("", "chat") => generate::chat::run(args),
+        ("", "doc")
+            if args.iter().any(|a| {
+                a == "std" || a == "host" || a.starts_with("std::") && !Path::new(a).exists()
+            }) =>
+        {
+            project::library_doc(args)
+        }
         ("", "doc") if args.iter().any(|a| a == "--rdf") => project::doc(args),
         ("", "add") | ("package", "fetch") => packages::command(op, args),
         ("", "lsp") if args.is_empty() => ebo_lsp::stdio().map(|_| true).map_err(|e| e.to_string()),

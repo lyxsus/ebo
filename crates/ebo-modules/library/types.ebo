@@ -1,0 +1,256 @@
+# Documentation of std::types. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:types>: ebo::Module {
+    rdfs::label "std::types";
+    rdfs::comment "Named types and integer widths"
+}.
+
+<urn:ebo:std:types#Float32>: ebo::Function {
+    rdfs::label "Float32";
+    rdfs::comment "Round one scalar to single precision. Nearby large numbers may become indistinguishable. For a list or tensor, use toFloat32.";
+    dcterms::isPartOf <urn:ebo:std:types>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "Float32(number) → floating point";
+    ebo::example <urn:ebo:example:neural/rounding>
+}.
+
+<urn:ebo:std:types#Float64>: ebo::Function {
+    rdfs::label "Float64";
+    rdfs::comment "Convert to double precision. Exact rational values need not be exactly representable.";
+    dcterms::isPartOf <urn:ebo:std:types>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "Float64(number) → floating point";
+    ebo::example <urn:ebo:example:axes>
+}.
+
+<urn:ebo:std:types#BFloat16>: ebo::Type {
+    rdfs::label "BFloat16";
+    rdfs::comment "A 16-bit floating point number with the exponent range of Float32 and fewer digits.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Bit>: ebo::Type {
+    rdfs::label "Bit";
+    rdfs::comment "A one-bit tensor element, 0 or 1.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Bool>: ebo::Type {
+    rdfs::label "Bool";
+    rdfs::comment "True or false.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Buffer>: ebo::Type {
+    rdfs::label "Buffer";
+    rdfs::comment "Another name for Bytes.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Bytes>: ebo::Type {
+    rdfs::label "Bytes";
+    rdfs::comment "A sequence of bytes.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Clause>: ebo::Type {
+    rdfs::label "Clause";
+    rdfs::comment "A rule made of premises and a conclusion.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Complex>: ebo::Type {
+    rdfs::label "Complex";
+    rdfs::comment "A complex number with exact parts.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Derivation>: ebo::Type {
+    rdfs::label "Derivation";
+    rdfs::comment "The facts that applying a theory derived, with their support.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Evidence>: ebo::Type {
+    rdfs::label "Evidence";
+    rdfs::comment "Positive support for one derived fact, or an unknown result.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#FeatureCells>: ebo::Type {
+    rdfs::label "FeatureCells";
+    rdfs::comment "A table of computed features whose cells keep their evidence.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Float16>: ebo::Type {
+    rdfs::label "Float16";
+    rdfs::comment "A 16-bit floating point number.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Graph>: ebo::Type {
+    rdfs::label "Graph";
+    rdfs::comment "A set of RDF triples.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Int>: ebo::Type {
+    rdfs::label "Int";
+    rdfs::comment "A whole number.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#IRI>: ebo::Type {
+    rdfs::label "IRI";
+    rdfs::comment "A name for a resource, written as an IRI.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Iri>: ebo::Type {
+    rdfs::label "Iri";
+    rdfs::comment "Another spelling of IRI.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#List>: ebo::Type {
+    rdfs::label "List";
+    rdfs::comment "An ordered sequence of values.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#LookupTable>: ebo::Type {
+    rdfs::label "LookupTable";
+    rdfs::comment "A finite table of answers found by discovery.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Matrix>: ebo::Type {
+    rdfs::label "Matrix";
+    rdfs::comment "A rectangular matrix of scalar values.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Optimizer>: ebo::Type {
+    rdfs::label "Optimizer";
+    rdfs::comment "The state that training keeps between steps.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Path>: ebo::Type {
+    rdfs::label "Path";
+    rdfs::comment "The values reached from a subject, with what is still unobserved.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Pattern>: ebo::Type {
+    rdfs::label "Pattern";
+    rdfs::comment "A description of a relation that can be matched, joined and solved.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Rational>: ebo::Type {
+    rdfs::label "Rational";
+    rdfs::comment "An exact fraction.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Real>: ebo::Type {
+    rdfs::label "Real";
+    rdfs::comment "A real number.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Rows>: ebo::Type {
+    rdfs::label "Rows";
+    rdfs::comment "The distinct result rows of a match, with their witnesses.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#RuleDiscovery>: ebo::Type {
+    rdfs::label "RuleDiscovery";
+    rdfs::comment "The candidates that a rule search proposed and checked.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#RulePlan>: ebo::Type {
+    rdfs::label "RulePlan";
+    rdfs::comment "A theory extended with proved shortcuts.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#RuleProof>: ebo::Type {
+    rdfs::label "RuleProof";
+    rdfs::comment "The report of an attempt to prove a rule.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Snapshot>: ebo::Type {
+    rdfs::label "Snapshot";
+    rdfs::comment "A fixed view of a graph, with its inference profile.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#String>: ebo::Type {
+    rdfs::label "String";
+    rdfs::comment "Unicode text.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Syntax>: ebo::Type {
+    rdfs::label "Syntax";
+    rdfs::comment "The parsed syntax of a program or expression. It does not run.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Tensor>: ebo::Type {
+    rdfs::label "Tensor";
+    rdfs::comment "A multidimensional array of numbers.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Term>: ebo::Type {
+    rdfs::label "Term";
+    rdfs::comment "Any RDF term: an IRI, a literal, a blank node or a triple term.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Theory>: ebo::Type {
+    rdfs::label "Theory";
+    rdfs::comment "An ordered list of rules.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Type>: ebo::Type {
+    rdfs::label "Type";
+    rdfs::comment "A type used as a value.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#Validation>: ebo::Type {
+    rdfs::label "Validation";
+    rdfs::comment "The report of a SHACL check.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#VerifiedCode>: ebo::Type {
+    rdfs::label "VerifiedCode";
+    rdfs::comment "Code whose proof was replayed against its source.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#IntN>: ebo::Type {
+    rdfs::label "IntN";
+    rdfs::comment "A signed integer of N bits, where N is 1 to 64.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.
+
+<urn:ebo:std:types#UIntN>: ebo::Type {
+    rdfs::label "UIntN";
+    rdfs::comment "An unsigned integer of N bits, where N is 1 to 64.";
+    dcterms::isPartOf <urn:ebo:std:types>
+}.

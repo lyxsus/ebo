@@ -1,0 +1,178 @@
+# The sections of the function reference, in reading order.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:topic:text-and-portable-data>: ebo::Topic {
+    rdfs::label "Text and portable data";
+    ebo::guide "std";
+    ebo::position 1
+}.
+
+<urn:ebo:topic:graphs-and-patterns>: ebo::Topic {
+    rdfs::label "Graphs and patterns";
+    ebo::guide "patterns";
+    ebo::position 2
+}.
+
+<urn:ebo:topic:inference-and-validation>: ebo::Topic {
+    rdfs::label "Inference and validation";
+    ebo::guide "reasoning";
+    ebo::position 3
+}.
+
+<urn:ebo:topic:names-and-modules>: ebo::Topic {
+    rdfs::label "Names and modules";
+    ebo::guide "modules";
+    ebo::position 4
+}.
+
+<urn:ebo:topic:shapes-and-paths>: ebo::Topic {
+    rdfs::label "Shapes and paths";
+    ebo::guide "paths";
+    ebo::position 5
+}.
+
+<urn:ebo:topic:keyed-features>: ebo::Topic {
+    rdfs::label "Keyed features";
+    ebo::guide "keyed-features";
+    ebo::position 6
+}.
+
+<urn:ebo:topic:whole-columns>: ebo::Topic {
+    rdfs::label "Whole columns";
+    ebo::guide "expressions";
+    ebo::position 7
+}.
+
+<urn:ebo:topic:typed-observations>: ebo::Topic {
+    rdfs::label "Typed observations";
+    ebo::guide "sessions";
+    ebo::position 8
+}.
+
+<urn:ebo:topic:values-and-collections>: ebo::Topic {
+    rdfs::label "Values and collections";
+    ebo::guide "expressions";
+    ebo::position 9
+}.
+
+<urn:ebo:topic:reduction-and-solving>: ebo::Topic {
+    rdfs::label "Reduction and solving";
+    ebo::guide "solving";
+    ebo::position 10
+}.
+
+<urn:ebo:topic:live-queries-and-views>: ebo::Topic {
+    rdfs::label "Live queries and views";
+    ebo::guide "exchange";
+    ebo::position 11
+}.
+
+<urn:ebo:topic:rules-and-proofs>: ebo::Topic {
+    rdfs::label "Rules and proofs";
+    ebo::guide "logic";
+    ebo::position 12
+}.
+
+<urn:ebo:topic:scalar-compiler>: ebo::Topic {
+    rdfs::label "Scalar compiler";
+    ebo::guide "verified-compiler";
+    ebo::position 13
+}.
+
+<urn:ebo:topic:linear-algebra>: ebo::Topic {
+    rdfs::label "Linear algebra";
+    ebo::guide "planning";
+    ebo::position 14
+}.
+
+<urn:ebo:topic:axes-and-contractions>: ebo::Topic {
+    rdfs::label "Axes and contractions";
+    ebo::guide "planning";
+    ebo::position 15
+}.
+
+<urn:ebo:topic:bytes-and-dense-tensors>: ebo::Topic {
+    rdfs::label "Bytes and dense tensors";
+    ebo::guide "binary";
+    ebo::position 16
+}.
+
+<urn:ebo:topic:scoring-and-training>: ebo::Topic {
+    rdfs::label "Scoring and training";
+    ebo::guide "neural";
+    ebo::position 17
+}.
+
+<urn:ebo:topic:probabilities-and-gradients>: ebo::Topic {
+    rdfs::label "Probabilities and gradients";
+    ebo::guide "neural";
+    ebo::position 18
+}.
+
+<urn:ebo:topic:discover-summaries>: ebo::Topic {
+    rdfs::label "Discover summaries";
+    ebo::guide "checked-discovery";
+    ebo::position 19
+}.
+
+<urn:ebo:topic:query-plans-and-placement>: ebo::Topic {
+    rdfs::label "Query plans and placement";
+    ebo::guide "execution";
+    ebo::position 20
+}.
+
+<urn:ebo:topic:indexes>: ebo::Topic {
+    rdfs::label "Indexes";
+    ebo::guide "representation";
+    ebo::position 21
+}.
+
+<urn:ebo:topic:finite-lookup-tables>: ebo::Topic {
+    rdfs::label "Finite lookup tables";
+    ebo::guide "packing";
+    ebo::position 22
+}.
+
+<urn:ebo:topic:dense-models>: ebo::Topic {
+    rdfs::label "Dense models";
+    ebo::guide "transformers";
+    ebo::position 23
+}.
+
+<urn:ebo:topic:ordering-and-streams>: ebo::Topic {
+    rdfs::label "Ordering and streams";
+    ebo::guide "order";
+    ebo::position 24
+}.
+
+<urn:ebo:topic:numerical-linear-algebra>: ebo::Topic {
+    rdfs::label "Numerical linear algebra";
+    ebo::guide "numerical";
+    ebo::position 25
+}.
+
+<urn:ebo:topic:higher-derivatives>: ebo::Topic {
+    rdfs::label "Higher derivatives";
+    ebo::guide "higher";
+    ebo::position 26
+}.
+
+<urn:ebo:topic:differentiation>: ebo::Topic {
+    rdfs::label "Differentiation";
+    ebo::guide "autodiff";
+    ebo::position 27
+}.
+
+<urn:ebo:topic:training-and-adapters>: ebo::Topic {
+    rdfs::label "Training and adapters";
+    ebo::guide "training";
+    ebo::position 28
+}.
+
+<urn:ebo:topic:language-forms>: ebo::Topic {
+    rdfs::label "Language forms";
+    ebo::position 29
+}.

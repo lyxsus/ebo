@@ -1,0 +1,64 @@
+# Documentation of std::prelude. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:prelude>: ebo::Module {
+    rdfs::label "std::prelude";
+    rdfs::comment "Common types, collections, queries and control flow"
+}.
+
+<urn:ebo:std:prelude#require>: ebo::Function {
+    rdfs::label "require";
+    rdfs::comment "Return the value if the requirement holds. Supply message: for a helpful refusal.";
+    dcterms::isPartOf <urn:ebo:std:prelude>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "require(condition, value) → value";
+    ebo::example <urn:ebo:example:programs/restock>
+}.
+
+<urn:ebo:std:prelude#if>: ebo::Function {
+    rdfs::label "if";
+    rdfs::comment "Choose a branch. A concrete Boolean needs only the chosen branch. An open condition may leave a residual expression. For several conditions in a row write if { test => value; else => value }.";
+    dcterms::isPartOf <urn:ebo:std:prelude>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "if(condition, yes, no) → value";
+    ebo::example <urn:ebo:example:numbers>
+}.
+
+<urn:ebo:std:prelude#refine>: ebo::Function {
+    rdfs::label "refine";
+    rdfs::comment "Check a value and return an IRI-labelled witness.";
+    dcterms::isPartOf <urn:ebo:std:prelude>;
+    dcterms::subject <urn:ebo:topic:higher-derivatives>;
+    ebo::signature "refine(law, predicate, value) → Record";
+    ebo::example <urn:ebo:example:scopes/variants>
+}.
+
+<urn:ebo:std:prelude#checkRefinement>: ebo::Function {
+    rdfs::label "checkRefinement";
+    rdfs::comment "Replay the refinement before returning its subject.";
+    dcterms::isPartOf <urn:ebo:std:prelude>;
+    dcterms::subject <urn:ebo:topic:higher-derivatives>;
+    ebo::signature "checkRefinement(law, predicate, witness) → Value";
+    ebo::example <urn:ebo:example:scopes/variants>
+}.
+
+<urn:ebo:std:prelude#variant>: ebo::Function {
+    rdfs::label "variant";
+    rdfs::comment "Check a payload against the named alternative in a record of types and return its tag and value.";
+    dcterms::isPartOf <urn:ebo:std:prelude>;
+    dcterms::subject <urn:ebo:topic:higher-derivatives>;
+    ebo::signature "variant(schema, tag, value) → Record";
+    ebo::example <urn:ebo:example:scopes/variants>
+}.
+
+<urn:ebo:std:prelude#caseOf>: ebo::Function {
+    rdfs::label "caseOf";
+    rdfs::comment "Check the tag and payload and dispatch to one handler. The handler record must cover exactly the schema labels.";
+    dcterms::isPartOf <urn:ebo:std:prelude>;
+    dcterms::subject <urn:ebo:topic:higher-derivatives>;
+    ebo::signature "caseOf(schema, value, handlers) → Value";
+    ebo::example <urn:ebo:example:scopes/variants>
+}.

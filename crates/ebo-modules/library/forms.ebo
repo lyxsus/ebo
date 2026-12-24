@@ -1,0 +1,41 @@
+# Words of the language itself, which need no import.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:form:graph>: ebo::Form {
+    rdfs::label "graph";
+    rdfs::comment "Group ground facts into an RDF graph. A graph literal has no unknown slots.";
+    dcterms::subject <urn:ebo:topic:language-forms>;
+    ebo::signature "graph { facts }";
+    ebo::guide "data";
+    ebo::example <urn:ebo:example:reasoning/contracts>
+}.
+
+<urn:ebo:form:src>: ebo::Form {
+    rdfs::label "src";
+    rdfs::comment "Resolve a sibling relative to this source. Select a public name or bind the namespace.";
+    dcterms::subject <urn:ebo:topic:language-forms>;
+    ebo::signature "src::module";
+    ebo::guide "modules";
+    ebo::example <urn:ebo:example:shop/checkout>
+}.
+
+<urn:ebo:form:pub>: ebo::Form {
+    rdfs::label "pub";
+    rdfs::comment "Expose a binding to callers. A spread after pub re-exports the names it opens.";
+    dcterms::subject <urn:ebo:topic:language-forms>;
+    ebo::signature "pub name = value.";
+    ebo::guide "modules";
+    ebo::example <urn:ebo:example:shop/prelude>
+}.
+
+<urn:ebo:form:pattern>: ebo::Form {
+    rdfs::label "pattern";
+    rdfs::comment "Describe a relation. The header lists the visible columns. Other variables remain local witnesses.";
+    dcterms::subject <urn:ebo:topic:language-forms>;
+    ebo::signature "pattern(?columns) { conditions }";
+    ebo::guide "patterns";
+    ebo::example <urn:ebo:example:review>
+}.

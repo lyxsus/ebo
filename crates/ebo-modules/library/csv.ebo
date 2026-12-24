@@ -1,0 +1,28 @@
+# Documentation of std::csv. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:csv>: ebo::Module {
+    rdfs::label "std::csv";
+    rdfs::comment "Quoted delimited rows"
+}.
+
+<urn:ebo:std:csv#parseCsv>: ebo::Function {
+    rdfs::label "parseCsv";
+    rdfs::comment "Read equal-width rows as strings including the first row.";
+    dcterms::isPartOf <urn:ebo:std:csv>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "parseCsv(text) → List";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:csv#toCsv>: ebo::Function {
+    rdfs::label "toCsv";
+    rdfs::comment "Write quoted CSV rows with LF terminators.";
+    dcterms::isPartOf <urn:ebo:std:csv>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "toCsv(rows) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.

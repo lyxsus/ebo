@@ -1,0 +1,262 @@
+# Documentation of std::collections. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:collections>: ebo::Module {
+    rdfs::label "std::collections";
+    rdfs::comment "Order, take and locate values"
+}.
+
+<urn:ebo:std:collections#sortOrder>: ebo::Function {
+    rdfs::label "sortOrder";
+    rdfs::comment "Return a stable sorting permutation for integer or string keys.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "sortOrder(keys) → List";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:collections#remember>: ebo::Function {
+    rdfs::label "remember";
+    rdfs::comment "Keep each answer and return it when the same arguments come again. Arguments are exact numbers, text, booleans, names, and lists or tuples of them.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "remember(function) → function";
+    ebo::example <urn:ebo:example:routes>
+}.
+
+<urn:ebo:std:collections#emptyMap>: ebo::Function {
+    rdfs::label "emptyMap";
+    rdfs::comment "Start a persistent RDF-keyed map.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "emptyMap() → Map";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#put>: ebo::Function {
+    rdfs::label "put";
+    rdfs::comment "Replace one key in a new version.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "put(map, key, value) → Map";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#drop>: ebo::Function {
+    rdfs::label "drop";
+    rdfs::comment "Drop a key and retain the original map.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "drop(map, key) → Map";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#get>: ebo::Function {
+    rdfs::label "get";
+    rdfs::comment "Look up one key of a map or one field of a record as Some or None.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "get(map, key) → Record";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#entries>: ebo::Function {
+    rdfs::label "entries";
+    rdfs::comment "Return all entries of a map in RDF key order, or the fields of a record by name.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "entries(map) → List";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#compactDelta>: ebo::Function {
+    rdfs::label "compactDelta";
+    rdfs::comment "Keep changed default graph triples and membership digests.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "compactDelta(before, after) → Record";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#rowRecords>: ebo::Function {
+    rdfs::label "rowRecords";
+    rdfs::comment "Expose each answer as fields and a witness count in key order.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "rowRecords(rows) → List";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#materializeCounts>: ebo::Function {
+    rdfs::label "materializeCounts";
+    rdfs::comment "Emit a derived graph of distinct answer counts grouped by one IRI.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "materializeCounts(watch, predicate) → Graph";
+    ebo::example <urn:ebo:example:scopes/active>
+}.
+
+<urn:ebo:std:collections#watchChanges>: ebo::Function {
+    rdfs::label "watchChanges";
+    rdfs::comment "Inspect revision, membership changes and witness deltas separately.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "watchChanges(watch) → Record";
+    ebo::example <urn:ebo:example:scopes/active>
+}.
+
+<urn:ebo:std:collections#uniqueKeys>: ebo::Function {
+    rdfs::label "uniqueKeys";
+    rdfs::comment "Deduplicate scalar RDF keys in canonical order.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "uniqueKeys(items) → List";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#groupByKey>: ebo::Function {
+    rdfs::label "groupByKey";
+    rdfs::comment "Group records by a scalar field and retain input order within groups.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "groupByKey(items, field) → List";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#indexByKey>: ebo::Function {
+    rdfs::label "indexByKey";
+    rdfs::comment "Emit sorted key and value pairs and reject duplicates.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "indexByKey(items, field) → List";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#graphDelta>: ebo::Function {
+    rdfs::label "graphDelta";
+    rdfs::comment "Compare two default graphs and keep both snapshots.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "graphDelta(before, after) → Record";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#reverseDelta>: ebo::Function {
+    rdfs::label "reverseDelta";
+    rdfs::comment "Exchange base and destination and recompute the changes.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "reverseDelta(delta) → Record";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#applyDelta>: ebo::Function {
+    rdfs::label "applyDelta";
+    rdfs::comment "Check the default graph base before selecting the destination snapshot.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:graphs-and-patterns>;
+    ebo::signature "applyDelta(base, delta) → Graph";
+    ebo::example <urn:ebo:example:scopes/directory>
+}.
+
+<urn:ebo:std:collections#map>: ebo::Function {
+    rdfs::label "map";
+    rdfs::comment "Transform each list item in order. Map over keyed subjects to preserve independent contributions from resources with equal values.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "map(function, items) → List";
+    ebo::example <urn:ebo:example:numbers>
+}.
+
+<urn:ebo:std:collections#at>: ebo::Function {
+    rdfs::label "at";
+    rdfs::comment "Read an element using a zero-based index. In a type annotation, at(view, type) specifies the view that must establish a graph contract.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "at(items, index) → element";
+    ebo::example <urn:ebo:example:numbers>
+}.
+
+<urn:ebo:std:collections#count>: ebo::Function {
+    rdfs::label "count";
+    rdfs::comment "Count list positions, distinct set members or positions along a tensor’s first axis. Exact path counts require complete information.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "count(collection) → Int";
+    ebo::example <urn:ebo:example:numbers>
+}.
+
+<urn:ebo:std:collections#concat>: ebo::Function {
+    rdfs::label "concat";
+    rdfs::comment "Concatenate like parts in order. Strings, lists, bytes, compatible tensors and scored shards have separate rules.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:values-and-collections>;
+    ebo::signature "concat(…parts) → combined value";
+    ebo::example <urn:ebo:example:binary/controller>
+}.
+
+<urn:ebo:std:collections#iterate>: ebo::Function {
+    rdfs::label "iterate";
+    rdfs::comment "Repeatedly call update with the previous value and a zero-based index. Zero steps returns initial.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "iterate(initial, steps, update) → value";
+    ebo::example <urn:ebo:example:transformers/greedy>
+}.
+
+<urn:ebo:std:collections#ordered>: ebo::Function {
+    rdfs::label "ordered";
+    rdfs::comment "Materialize members in deterministic order.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "ordered(value) → List";
+    ebo::example <urn:ebo:example:roster>
+}.
+
+<urn:ebo:std:collections#first>: ebo::Function {
+    rdfs::label "first";
+    rdfs::comment "Read the first member currently present. Empty inputs fail.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "first(value) → member";
+    ebo::example <urn:ebo:example:training/keys>
+}.
+
+<urn:ebo:std:collections#orderCapabilities>: ebo::Function {
+    rdfs::label "orderCapabilities";
+    rdfs::comment "Inspect whether a value supports ordering, enumeration and indexing.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "orderCapabilities(value) → report";
+    ebo::example <urn:ebo:example:roster>
+}.
+
+<urn:ebo:std:collections#minimum>: ebo::Function {
+    rdfs::label "minimum";
+    rdfs::comment "Verify the least match using declared completeness and optionally check partition coverage.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "minimum(snapshot, pattern) / minimum(snapshot, pattern, partitions) → member";
+    ebo::example <urn:ebo:example:roster>
+}.
+
+<urn:ebo:std:collections#take>: ebo::Function {
+    rdfs::label "take";
+    rdfs::comment "Read a bounded prefix in logical order.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "take(value, count) → List";
+    ebo::example <urn:ebo:example:roster>
+}.
+
+<urn:ebo:std:collections#position>: ebo::Function {
+    rdfs::label "position";
+    rdfs::comment "Find a key’s zero-based rank in logical order.";
+    dcterms::isPartOf <urn:ebo:std:collections>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "position(rows, key) → Int";
+    ebo::example <urn:ebo:example:roster>
+}.

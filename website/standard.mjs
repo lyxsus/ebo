@@ -1,36 +1,16 @@
 import { esc } from './library.mjs'
-import { builtins } from './builtins.mjs'
+import { builtins, facts } from './builtins.mjs'
 
-// Only the descriptions live here. The interpreter supplies names and origins.
-const topics = {
-  xml: 'Ordered XML documents and mixed text',
-  csv: "Quoted delimited rows",
-  encoding: "UTF-8 encoding and SHA-256 digests",
-  json: "Portable records and lists",
-  path: "Slash-separated file names and extensions",
-  text: "Unicode text operations, regular expressions and integer parsing",
-  prelude: 'Common types, collections, queries and control flow',
-  types: 'Named types and integer widths',
-  binary: 'Read, reshape and encode bytes and tensors',
-  collections: 'Order, take and locate values',
-  columns: 'Whole-column arithmetic, sorting, ranges and stored texts',
-  diff: 'Derivatives, Jacobians and Hessian actions',
-  discovery: 'Discover, place and verify execution plans',
-  logic: 'Inference rules, evidence and checked code',
-  math: 'Scalar math, decompositions and solving',
-  nn: 'Neural layers, quantization, training and checkpoints',
-  random: 'Seeded streams, samples and shuffles',
-  rdf: 'Graphs, patterns, validation, updates and evidence',
-  relations: 'Edges, inversion and reachability',
-  session: 'Request typed observations',
-  tensor: 'Keyed axes, features and contractions',
-  ui: 'Keyed cards, selection, ranking and changes',
-}
 const id = (path) => path.replaceAll('::', '-')
 
 export function standardLibrary({ revision, scopes }) {
   if (!scopes?.std || !scopes.host || !revision) throw Error('Missing linker namespaces')
   const api = builtins()
+  const topics = Object.fromEntries(
+    facts()
+      .filter((b) => b.kind === 'Module' && b.label.startsWith('std::'))
+      .map((b) => [b.label.slice(5), b.comment]),
+  )
   const modules = Object.keys(topics).map((name) => 'std::' + name)
   if (modules.length !== Object.keys(scopes.std).length || modules.some((p) => !scopes[p]))
     throw Error('Update the standard library descriptions for ' + Object.keys(scopes.std))

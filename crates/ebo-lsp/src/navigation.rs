@@ -1,6 +1,7 @@
 //! Semantic requests use only the revisions supplied by the client.
 //! Imports refer to open URIs. No filesystem reads, fetches or evaluation.
 use super::{Session, range};
+use ebo_modules::library;
 use ebo_modules::{Problem, Program, Site, Source, requests};
 use ebo_syntax::TextSize;
 use lsp_server::{ErrorCode, Request, Response};
@@ -214,7 +215,17 @@ impl Session {
         Ok(Value::Array(
             names
                 .into_iter()
-                .map(|(label, detail)| json!({"label":label,"detail":detail}))
+                .map(|(label, detail)| {
+                    // The detail of a standard name is its signature or path.
+                    let doc = library::entry(&label)
+                        .filter(|d| d.signature.as_ref() == Some(&detail))
+                        .or_else(|| library::module(&detail).filter(|_| detail.contains("::")));
+                    let mut item = json!({"label":label,"detail":detail});
+                    if let Some(doc) = doc {
+                        item["documentation"] = doc.comment.clone().into();
+                    }
+                    item
+                })
                 .collect(),
         ))
     }

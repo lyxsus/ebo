@@ -1,0 +1,136 @@
+# Documentation of std::text. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:text>: ebo::Module {
+    rdfs::label "std::text";
+    rdfs::comment "Unicode text operations, regular expressions and integer parsing"
+}.
+
+<urn:ebo:std:text#trim>: ebo::Function {
+    rdfs::label "trim";
+    rdfs::comment "Remove leading and trailing Unicode whitespace.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "trim(text) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#upper>: ebo::Function {
+    rdfs::label "upper";
+    rdfs::comment "Apply Unicode uppercase conversion.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "upper(text) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#lower>: ebo::Function {
+    rdfs::label "lower";
+    rdfs::comment "Apply Unicode lowercase conversion.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "lower(text) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#words>: ebo::Function {
+    rdfs::label "words";
+    rdfs::comment "Split at Unicode whitespace.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "words(text) → List";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#lines>: ebo::Function {
+    rdfs::label "lines";
+    rdfs::comment "Split LF and CRLF lines.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "lines(text) → List";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#split>: ebo::Function {
+    rdfs::label "split";
+    rdfs::comment "Split text at a nonempty literal separator.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "split(text, separator) → List";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#join>: ebo::Function {
+    rdfs::label "join";
+    rdfs::comment "Join a list of strings.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "join(items, separator) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#replace>: ebo::Function {
+    rdfs::label "replace";
+    rdfs::comment "Replace literal occurrences.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "replace(text, before, after) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#replaceRegex>: ebo::Function {
+    rdfs::label "replaceRegex";
+    rdfs::comment "Replace every match of a Rust regular expression. $1 in the replacement stands for the first group.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "replaceRegex(text, pattern, with) → String";
+    ebo::example <urn:ebo:example:binary/columns>
+}.
+
+<urn:ebo:std:text#format>: ebo::Function {
+    rdfs::label "format";
+    rdfs::comment "Join one or more text and integer pieces. Useful for building a checkpoint key from a layer number.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "format(…pieces) → String";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:text#parseInt>: ebo::Function {
+    rdfs::label "parseInt";
+    rdfs::comment "Parse a signed base-ten integer.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "parseInt(text) → Int";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#codepoints>: ebo::Function {
+    rdfs::label "codepoints";
+    rdfs::comment "Read Unicode scalar values as integers.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "codepoints(text) → List";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#matchesRegex>: ebo::Function {
+    rdfs::label "matchesRegex";
+    rdfs::comment "Check whether a Rust regular expression matches any substring.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "matchesRegex(text, pattern) → Bool";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:text#findRegex>: ebo::Function {
+    rdfs::label "findRegex";
+    rdfs::comment "Find every match of a Rust regular expression in order. Each match has its text, the start and end counted in Unicode characters, and the text of its groups. A group without a match is an empty string.";
+    dcterms::isPartOf <urn:ebo:std:text>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "findRegex(text, pattern) → List";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.

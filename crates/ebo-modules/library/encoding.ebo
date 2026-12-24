@@ -1,0 +1,37 @@
+# Documentation of std::encoding. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:encoding>: ebo::Module {
+    rdfs::label "std::encoding";
+    rdfs::comment "UTF-8 encoding and SHA-256 digests"
+}.
+
+<urn:ebo:std:encoding#toUtf8>: ebo::Function {
+    rdfs::label "toUtf8";
+    rdfs::comment "Encode Unicode text into UTF-8 bytes.";
+    dcterms::isPartOf <urn:ebo:std:encoding>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "toUtf8(text) → Bytes";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:encoding#fromUtf8>: ebo::Function {
+    rdfs::label "fromUtf8";
+    rdfs::comment "Decode UTF-8 and reject malformed inputs.";
+    dcterms::isPartOf <urn:ebo:std:encoding>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "fromUtf8(bytes) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.
+
+<urn:ebo:std:encoding#sha256>: ebo::Function {
+    rdfs::label "sha256";
+    rdfs::comment "Return the hexadecimal SHA-256 digest.";
+    dcterms::isPartOf <urn:ebo:std:encoding>;
+    dcterms::subject <urn:ebo:topic:text-and-portable-data>;
+    ebo::signature "sha256(bytes) → String";
+    ebo::example <urn:ebo:example:scopes/logs>
+}.

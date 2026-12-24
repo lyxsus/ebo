@@ -1,0 +1,433 @@
+# Documentation of std::tensor. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:tensor>: ebo::Module {
+    rdfs::label "std::tensor";
+    rdfs::comment "Keyed axes, features and contractions"
+}.
+
+<urn:ebo:std:tensor#featurize>: ebo::Function {
+    rdfs::label "featurize";
+    rdfs::comment "Compute public projected functions for each subject. A tensor annotation fixes precision and axis order.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "featurize(subjects, columns) → features";
+    ebo::example <urn:ebo:example:features/computed>
+}.
+
+<urn:ebo:std:tensor#cellEvidence>: ebo::Function {
+    rdfs::label "cellEvidence";
+    rdfs::comment "Inspect a cell’s revision, paths and any imputation by semantic key.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "cellEvidence(table, row, field) → evidence";
+    ebo::example <urn:ebo:example:features/strict>
+}.
+
+<urn:ebo:std:tensor#present>: ebo::Function {
+    rdfs::label "present";
+    rdfs::comment "Identify observed cells, including zero. Supplying a fallback preserves the original presence mask.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "present(table) → mask";
+    ebo::example <urn:ebo:example:features/optional>
+}.
+
+<urn:ebo:std:tensor#fill>: ebo::Function {
+    rdfs::label "fill";
+    rdfs::comment "Fill established absences with a scalar or per-field record. Unsettled entries remain pending.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "fill(table, defaults) → table";
+    ebo::example <urn:ebo:example:programs/supplier>
+}.
+
+<urn:ebo:std:tensor#completeRows>: ebo::Function {
+    rdfs::label "completeRows";
+    rdfs::comment "Keep only fully observed rows, preserving their keys. This changes the population.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "completeRows(table) → table";
+    ebo::example <urn:ebo:example:features/optional>
+}.
+
+<urn:ebo:std:tensor#resolveCells>: ebo::Function {
+    rdfs::label "resolveCells";
+    rdfs::comment "In a session, request typed replies for unresolved cells. Replies populate the table without asserting facts.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "resolveCells(table, channel) → table";
+    ebo::example <urn:ebo:example:features/resume>
+}.
+
+<urn:ebo:std:tensor#categorical>: ebo::Function {
+    rdfs::label "categorical";
+    rdfs::comment "Encode a category by position in a stable vocabulary. Set unknown: to a fallback key or request an error.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "categorical(value, keys) → Int";
+    ebo::example <urn:ebo:example:features/gradients>
+}.
+
+<urn:ebo:std:tensor#refreshFeatures>: ebo::Function {
+    rdfs::label "refreshFeatures";
+    rdfs::comment "Recompute changed features at the new snapshot and refresh evidence. Recompute dependent reductions separately.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "refreshFeatures(previous, subjects, columns) → table";
+    ebo::example <urn:ebo:example:features/edits>
+}.
+
+<urn:ebo:std:tensor#featureChanges>: ebo::Function {
+    rdfs::label "featureChanges";
+    rdfs::comment "Inspect which feature cells were recalculated during a refresh.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:keyed-features>;
+    ebo::signature "featureChanges(table) → report";
+    ebo::example <urn:ebo:example:features/edits>
+}.
+
+<urn:ebo:std:tensor#transpose>: ebo::Function {
+    rdfs::label "transpose";
+    rdfs::comment "Reverse a relationship, swap rows and columns without conjugating or exchange two numbered tensor axes.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "transpose(table) / transpose(tensor, first, second) → relation, table or tensor";
+    ebo::example <urn:ebo:example:math/adjoint>
+}.
+
+<urn:ebo:std:tensor#adjoint>: ebo::Function {
+    rdfs::label "adjoint";
+    rdfs::comment "Conjugate and transpose the matrix. This is the linear map for the reverse inner-product identity.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "adjoint(matrix) → matrix";
+    ebo::example <urn:ebo:example:math/adjoint>
+}.
+
+<urn:ebo:std:tensor#inverse>: ebo::Function {
+    rdfs::label "inverse";
+    rdfs::comment "Invert a supported nonsingular square matrix. A reverse pass need not be an inverse.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "inverse(matrix) → matrix";
+    ebo::example <urn:ebo:example:math/adjoint>
+}.
+
+<urn:ebo:std:tensor#inner>: ebo::Function {
+    rdfs::label "inner";
+    rdfs::comment "Form an inner product, conjugating the first argument for complex vectors.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "inner(left, right) → scalar";
+    ebo::example <urn:ebo:example:math/adjoint>
+}.
+
+<urn:ebo:std:tensor#pullback>: ebo::Function {
+    rdfs::label "pullback";
+    rdfs::comment "Transport an output cotangent back to input coordinates using the adjoint.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "pullback(matrix, cotangent) → vector";
+    ebo::example <urn:ebo:example:math/adjoint>
+}.
+
+<urn:ebo:std:tensor#linearAlgebra>: ebo::Function {
+    rdfs::label "linearAlgebra";
+    rdfs::comment "Get a namespace with precision-specific norm and add operations. Use Float32 or Float64.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:linear-algebra>;
+    ebo::signature "linearAlgebra(precision) → namespace";
+    ebo::example <urn:ebo:example:names/overview>
+}.
+
+<urn:ebo:std:tensor#axis>: ebo::Function {
+    rdfs::label "axis";
+    rdfs::comment "Give an ordered set of keys a named space. You can also bind the axis to a snapshot.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "axis(space, labels) → axis";
+    ebo::example <urn:ebo:example:axes>
+}.
+
+<urn:ebo:std:tensor#keyed>: ebo::Function {
+    rdfs::label "keyed";
+    rdfs::comment "Pair every entry with its key and preserve the order. Use an existing axis when combining data from a model.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "keyed(keys, numbers) → keyed vector";
+    ebo::example <urn:ebo:example:neural/axes>
+}.
+
+<urn:ebo:std:tensor#keys>: ebo::Function {
+    rdfs::label "keys";
+    rdfs::comment "Get the ordered vector or row axis. Keep its identity when producing a compatible input.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "keys(value) → axis";
+    ebo::example <urn:ebo:example:neural/axes>
+}.
+
+<urn:ebo:std:tensor#columnKeys>: ebo::Function {
+    rdfs::label "columnKeys";
+    rdfs::comment "Get the ordered column axis of a keyed table or frame.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "columnKeys(table) → axis";
+    ebo::example <urn:ebo:example:compiler/placement>
+}.
+
+<urn:ebo:std:tensor#values>: ebo::Function {
+    rdfs::label "values";
+    rdfs::comment "Read the underlying numbers or entries. Discarding keys makes accidental positional comparisons possible.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "values(value) → entries";
+    ebo::example <urn:ebo:example:neural/axes>
+}.
+
+<urn:ebo:std:tensor#align>: ebo::Function {
+    rdfs::label "align";
+    rdfs::comment "Reorder compatible keyed values to match an explicit axis. Missing keys and incompatible spaces require a decision by the caller.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "align(value, axis) → aligned value";
+    ebo::example <urn:ebo:example:neural/axes>
+}.
+
+<urn:ebo:std:tensor#dot>: ebo::Function {
+    rdfs::label "dot";
+    rdfs::comment "Compute a dot product. Align keyed vectors before combining them. Plain lists use positions.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "dot(left, right) → scalar";
+    ebo::example <urn:ebo:example:neural/axes>
+}.
+
+<urn:ebo:std:tensor#checkDot>: ebo::Function {
+    rdfs::label "checkDot";
+    rdfs::comment "Compare a floating-point candidate against an exact dot product under explicit absolute and relative error allowances.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "checkDot(left, right, precision) → comparison";
+    ebo::example <urn:ebo:example:compiler/plans>
+}.
+
+<urn:ebo:std:tensor#weighted>: ebo::Function {
+    rdfs::label "weighted";
+    rdfs::comment "Build a two-axis table from rectangular cells and a declared algebra, such as Natural for counts.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "weighted(rows, columns, cells, algebra) → relation";
+    ebo::example <urn:ebo:example:axes>
+}.
+
+<urn:ebo:std:tensor#incidence>: ebo::Function {
+    rdfs::label "incidence";
+    rdfs::comment "Mark which subject–object pairs have the specified predicate in the view. Row and column keys specify the order.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "incidence(view, predicate, rows, columns) → relation";
+    ebo::example <urn:ebo:example:math/contraction>
+}.
+
+<urn:ebo:std:tensor#contract>: ebo::Function {
+    rdfs::label "contract";
+    rdfs::comment "Combine tables along a shared axis using Boolean existence, Natural counts or Provenance. Set optimize: false to request the reference path.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "contract(left, right, algebra) → relation";
+    ebo::example <urn:ebo:example:math/contraction>
+}.
+
+<urn:ebo:std:tensor#tabulate>: ebo::Function {
+    rdfs::label "tabulate";
+    rdfs::comment "Translate a supported two-edge query into a keyed contraction. The hidden shared variable connects the two edges.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "tabulate(view, pattern, rows, columns, algebra) → relation";
+    ebo::example <urn:ebo:example:math/contraction>
+}.
+
+<urn:ebo:std:tensor#rowSums>: ebo::Function {
+    rdfs::label "rowSums";
+    rdfs::comment "Sum entries in each row. A paper matching two topics contributes to both columns.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "rowSums(table) → counts";
+    ebo::example <urn:ebo:example:math/contraction>
+}.
+
+<urn:ebo:std:tensor#anyOver>: ebo::Function {
+    rdfs::label "anyOver";
+    rdfs::comment "Test whether a row reaches any selected column. Use it before counting when several columns can describe one item.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "anyOver(keys, table) → relation";
+    ebo::example <urn:ebo:example:math/contraction>
+}.
+
+<urn:ebo:std:tensor#asNat>: ebo::Function {
+    rdfs::label "asNat";
+    rdfs::comment "Convert Boolean membership to zero or one so the next operation counts distinct present entries.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "asNat(relation) → relation";
+    ebo::example <urn:ebo:example:math/contraction>
+}.
+
+<urn:ebo:std:tensor#applyMany>: ebo::Function {
+    rdfs::label "applyMany";
+    rdfs::comment "Apply a pair of linear maps to a batch. Reusing a product can pay off for multiple vectors.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "applyMany(left, right, vectors) → execution report";
+    ebo::example <urn:ebo:example:compiler/placement>
+}.
+
+<urn:ebo:std:tensor#comparePlans>: ebo::Function {
+    rdfs::label "comparePlans";
+    rdfs::comment "Evaluate legal implementations against the reference. Choose repeats: for timing samples. Measurements vary by host.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:axes-and-contractions>;
+    ebo::signature "comparePlans(left, right, algebra) → comparison";
+    ebo::example <urn:ebo:example:compiler/plans>
+}.
+
+<urn:ebo:std:tensor#tensor>: ebo::Function {
+    rdfs::label "tensor";
+    rdfs::comment "Infer dimensions from nested values or supply a shape and matching data. Use a string such as \"UInt8\" for the element type.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "tensor(dtype, items) / tensor(dtype, shape, data) → Tensor";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:tensor#shapeOf>: ebo::Function {
+    rdfs::label "shapeOf";
+    rdfs::comment "Read tensor axis lengths or the structural contract of a declared class. An empty shape denotes a scalar.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "shapeOf(value) → List or Shape";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:tensor#dtype>: ebo::Function {
+    rdfs::label "dtype";
+    rdfs::comment "Read the canonical element type name, including the bit width where applicable.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "dtype(tensor) → String";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:tensor#toList>: ebo::Function {
+    rdfs::label "toList";
+    rdfs::comment "Materialize tensor elements or bytes as Ebo values. Large conversions have an element budget.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "toList(value) → ordinary values";
+    ebo::example <urn:ebo:example:binary/tensors>
+}.
+
+<urn:ebo:std:tensor#reshape>: ebo::Function {
+    rdfs::label "reshape";
+    rdfs::comment "Change the dimensions without changing the element count or order.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "reshape(tensor, shape) → Tensor";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:tensor#slice>: ebo::Function {
+    rdfs::label "slice";
+    rdfs::comment "Select a half-open range from lo through hi minus one. The short form uses the first axis. Negative and out-of-range bounds are rejected.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "slice(value, lo, hi) / slice(tensor, axis, lo, hi) → slice";
+    ebo::example <urn:ebo:example:binary/tensors>
+}.
+
+<urn:ebo:std:tensor#gather>: ebo::Function {
+    rdfs::label "gather";
+    rdfs::comment "Read positions in the supplied order, including repeats. The default axis is zero.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:bytes-and-dense-tensors>;
+    ebo::signature "gather(value, indices) / gather(tensor, indices, axis) → selection";
+    ebo::example <urn:ebo:example:bytes>
+}.
+
+<urn:ebo:std:tensor#matmul>: ebo::Function {
+    rdfs::label "matmul";
+    rdfs::comment "Multiply the last two axes as matrices and broadcast any leading axes. The dense form of @.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "matmul(left, right) → Tensor";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:tensor#positional>: ebo::Function {
+    rdfs::label "positional";
+    rdfs::comment "Drop axis labels for indexing by position.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "positional(tensor) → Tensor";
+    ebo::example <urn:ebo:example:shelf>
+}.
+
+<urn:ebo:std:tensor#axesOf>: ebo::Function {
+    rdfs::label "axesOf";
+    rdfs::comment "Read the logical axes with their keys.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "axesOf(tensor) → List";
+    ebo::example <urn:ebo:example:shelf>
+}.
+
+<urn:ebo:std:tensor#withAxes>: ebo::Function {
+    rdfs::label "withAxes";
+    rdfs::comment "Give existing coordinates names without changing values.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "withAxes(tensor, axes) → Tensor";
+    ebo::example <urn:ebo:example:shelf>
+}.
+
+<urn:ebo:std:tensor#reduceSum>: ebo::Function {
+    rdfs::label "reduceSum";
+    rdfs::comment "Choose left, pairwise or wide accumulation to control rounding.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "reduceSum(tensor, policy) → number";
+    ebo::example <urn:ebo:example:shelf>
+}.
+
+<urn:ebo:std:tensor#reorder>: ebo::Function {
+    rdfs::label "reorder";
+    rdfs::comment "View an axis in a different key order.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "reorder(tensor, axis, keys) → Tensor";
+    ebo::example <urn:ebo:example:shelf>
+}.
+
+<urn:ebo:std:tensor#storageSlot>: ebo::Function {
+    rdfs::label "storageSlot";
+    rdfs::comment "Find the physical index behind a logical key.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "storageSlot(tensor, axis, key) → Int";
+    ebo::example <urn:ebo:example:training/keys>
+}.
+
+<urn:ebo:std:tensor#appendRows>: ebo::Function {
+    rdfs::label "appendRows";
+    rdfs::comment "Add rows while preserving previous slot numbers.";
+    dcterms::isPartOf <urn:ebo:std:tensor>;
+    dcterms::subject <urn:ebo:topic:ordering-and-streams>;
+    ebo::signature "appendRows(tensor, keys, rows) → Tensor";
+    ebo::example <urn:ebo:example:training/keys>
+}.

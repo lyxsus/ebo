@@ -1,0 +1,550 @@
+# Documentation of std::nn. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:nn>: ebo::Module {
+    rdfs::label "std::nn";
+    rdfs::comment "Neural layers, quantization, training and checkpoints"
+}.
+
+<urn:ebo:std:nn#frame>: ebo::Function {
+    rdfs::label "frame";
+    rdfs::comment "Read a neural message from RDF and validate the required axes, shape, mask and model identifiers.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "frame(data) → frame";
+    ebo::example <urn:ebo:example:neural/messages>
+}.
+
+<urn:ebo:std:nn#scoreFrame>: ebo::Function {
+    rdfs::label "scoreFrame";
+    rdfs::comment "Send a compatible feature frame to the host-supplied scorer. In the playground select Scorer + gradients.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "scoreFrame(frame) → scores";
+    ebo::example <urn:ebo:example:neural/messages>
+}.
+
+<urn:ebo:std:nn#framePullback>: ebo::Function {
+    rdfs::label "framePullback";
+    rdfs::comment "Send keyed upstream sensitivities through the authorized backward route. Keep the scoring keys and their order.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "framePullback(frame, upstream) → gradients";
+    ebo::example <urn:ebo:example:neural/messages>
+}.
+
+<urn:ebo:std:nn#scoreGraph>: ebo::Function {
+    rdfs::label "scoreGraph";
+    rdfs::comment "Construct features from a graph query and score them with the configured model. The revision must match the contract.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "scoreGraph(view, features, revision) → scores";
+    ebo::example <urn:ebo:example:neural/device>
+}.
+
+<urn:ebo:std:nn#graphPullback>: ebo::Function {
+    rdfs::label "graphPullback";
+    rdfs::comment "Compute the backward result for the graph feature calculation using a keyed incoming vector.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "graphPullback(view, features, revision, upstream) → gradients";
+    ebo::example <urn:ebo:example:neural/device>
+}.
+
+<urn:ebo:std:nn#featureGradients>: ebo::Function {
+    rdfs::label "featureGradients";
+    rdfs::comment "Read how the scalar objective changes with each input feature.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "featureGradients(back) → frame";
+    ebo::example <urn:ebo:example:neural/messages>
+}.
+
+<urn:ebo:std:nn#parameterGradients>: ebo::Function {
+    rdfs::label "parameterGradients";
+    rdfs::comment "Read sensitivities for the model parameters, including the bias in the example scorer.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "parameterGradients(back) → frame";
+    ebo::example <urn:ebo:example:neural/device>
+}.
+
+<urn:ebo:std:nn#trainFrame>: ebo::Function {
+    rdfs::label "trainFrame";
+    rdfs::comment "Take one authorized in-memory update using labels aligned with the predicted rows and a learning rate.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "trainFrame(frame, targets, rate) → training step";
+    ebo::example <urn:ebo:example:train>
+}.
+
+<urn:ebo:std:nn#trainGraph>: ebo::Function {
+    rdfs::label "trainGraph";
+    rdfs::comment "Compute graph features, compare scores with keyed targets and form a new model revision in memory.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "trainGraph(view, features, revision, targets, rate) → training step";
+    ebo::example <urn:ebo:example:neural/device>
+}.
+
+<urn:ebo:std:nn#continueTraining>: ebo::Function {
+    rdfs::label "continueTraining";
+    rdfs::comment "Continue from a previous update. Match labels to the updated score keys for this step.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "continueTraining(step, targets, rate) → training step";
+    ebo::example <urn:ebo:example:neural/fit>
+}.
+
+<urn:ebo:std:nn#updatedScores>: ebo::Function {
+    rdfs::label "updatedScores";
+    rdfs::comment "Read predictions after an update. Earlier score values remain available.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "updatedScores(step) → scores";
+    ebo::example <urn:ebo:example:neural/fit>
+}.
+
+<urn:ebo:std:nn#lossBefore>: ebo::Function {
+    rdfs::label "lossBefore";
+    rdfs::comment "Inspect the objective immediately before a training step. Compare the same step’s lossAfter.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "lossBefore(step) → number";
+    ebo::example <urn:ebo:example:neural/fit>
+}.
+
+<urn:ebo:std:nn#lossAfter>: ebo::Function {
+    rdfs::label "lossAfter";
+    rdfs::comment "Inspect the objective after a step. A lower training loss alone gives no evidence about new data.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "lossAfter(step) → number";
+    ebo::example <urn:ebo:example:neural/fit>
+}.
+
+<urn:ebo:std:nn#propose>: ebo::Function {
+    rdfs::label "propose";
+    rdfs::comment "Return a graph describing a proposed triple. The proposal does not assert the triple.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:scoring-and-training>;
+    ebo::signature "propose(frame, subject, predicate, object) → Graph";
+    ebo::example <urn:ebo:example:neural/messages>
+}.
+
+<urn:ebo:std:nn#checkTraining>: ebo::Function {
+    rdfs::label "checkTraining";
+    rdfs::comment "Compare forward results and derivatives on the supplied inputs. Passing these cases does not prove equality everywhere.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "checkTraining(left, right, inputs) → comparison";
+    ebo::example <urn:ebo:example:neural/backward>
+}.
+
+<urn:ebo:std:nn#expectation>: ebo::Function {
+    rdfs::label "expectation";
+    rdfs::comment "Average a scalar observation over possible choices. Reuse a choice inside the function when two calls must share it.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "expectation(distribution, function) → number";
+    ebo::example <urn:ebo:example:neural/shared-choice>
+}.
+
+<urn:ebo:std:nn#scatterAdd>: ebo::Function {
+    rdfs::label "scatterAdd";
+    rdfs::comment "Accumulate contributions at destination indices. Repeated destinations add together. Specify size: to set the result length.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "scatterAdd(values, indices) → List";
+    ebo::example <urn:ebo:example:neural/routing>
+}.
+
+<urn:ebo:std:nn#shard>: ebo::Function {
+    rdfs::label "shard";
+    rdfs::comment "Pair scores and values in one local partition. Keep their correspondence when combining partitions.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "shard(scores, values) → shard";
+    ebo::example <urn:ebo:example:neural/top-two>
+}.
+
+<urn:ebo:std:nn#topByScore>: ebo::Function {
+    rdfs::label "topByScore";
+    rdfs::comment "Select the highest-scored entries. Local winners alone need not determine the global pooled answer.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:probabilities-and-gradients>;
+    ebo::signature "topByScore(shard, k) → shard";
+    ebo::example <urn:ebo:example:neural/top-two>
+}.
+
+<urn:ebo:std:nn#arange>: ebo::Function {
+    rdfs::label "arange";
+    rdfs::comment "Generate increasing nonnegative integer positions up to but excluding end. The step must be positive.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "arange(end) / arange(start, end, step) → List";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#toFloat32>: ebo::Function {
+    rdfs::label "toFloat32";
+    rdfs::comment "Convert a numerical list or tensor to a Float32 tensor. For one scalar, use capitalized Float32.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "toFloat32(value) → Tensor";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#addmm>: ebo::Function {
+    rdfs::label "addmm";
+    rdfs::comment "Add a broadcast bias to a matrix product. Dense layer weights here have input rows and output columns.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "addmm(bias, input, weights) → Tensor";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#chunk>: ebo::Function {
+    rdfs::label "chunk";
+    rdfs::comment "Split the final axis into equal sections. That axis must divide evenly by the positive part count.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "chunk(tensor, parts) → List";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#concatLast>: ebo::Function {
+    rdfs::label "concatLast";
+    rdfs::comment "Join two floating tensors on their final axis. The preceding dimensions must match.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "concatLast(left, right) → Tensor";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#repeatAxis>: ebo::Function {
+    rdfs::label "repeatAxis";
+    rdfs::comment "Repeat each entry along the given axis consecutively. Two copies of A and B give A, A, B, B.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "repeatAxis(tensor, count, axis) → Tensor";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#meanLast>: ebo::Function {
+    rdfs::label "meanLast";
+    rdfs::comment "Average along the last dimension, retaining an axis of length one for later broadcasting.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "meanLast(tensor) → Tensor";
+    ebo::example <urn:ebo:example:gates>
+}.
+
+<urn:ebo:std:nn#gelu>: ebo::Function {
+    rdfs::label "gelu";
+    rdfs::comment "Apply the Gaussian error linear unit with the error-function formula to each element.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "gelu(tensor) → Tensor";
+    ebo::example <urn:ebo:example:gates>
+}.
+
+<urn:ebo:std:nn#geluNew>: ebo::Function {
+    rdfs::label "geluNew";
+    rdfs::comment "Apply the tanh approximation to GELU used in the GPT-2 example. The two formulas can differ.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "geluNew(tensor) → Tensor";
+    ebo::example <urn:ebo:example:gates>
+}.
+
+<urn:ebo:std:nn#silu>: ebo::Function {
+    rdfs::label "silu";
+    rdfs::comment "Multiply each number by its sigmoid. A negative input can still contribute to the output.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "silu(tensor) → Tensor";
+    ebo::example <urn:ebo:example:gates>
+}.
+
+<urn:ebo:std:nn#layerNorm>: ebo::Function {
+    rdfs::label "layerNorm";
+    rdfs::comment "Center each final-axis row, divide by the square root of population variance plus epsilon, then scale and shift.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "layerNorm(input, scale, bias, epsilon) → Tensor";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#rmsNorm>: ebo::Function {
+    rdfs::label "rmsNorm";
+    rdfs::comment "Divide by the square root of the last-axis mean square plus epsilon and apply a scale. No mean is subtracted.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "rmsNorm(input, scale, epsilon) → Tensor";
+    ebo::example <urn:ebo:example:transformers/greedy>
+}.
+
+<urn:ebo:std:nn#softmax>: ebo::Function {
+    rdfs::label "softmax";
+    rdfs::comment "Convert each final-axis row of scores into weights that sum to one, up to rounding.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "softmax(scores) → Tensor";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#causalMask>: ebo::Function {
+    rdfs::label "causalMask";
+    rdfs::comment "Hide future entries above the diagonal of each square score matrix with negative infinity. Pass the result to softmax.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "causalMask(scores) → Tensor";
+    ebo::example <urn:ebo:example:heads>
+}.
+
+<urn:ebo:std:nn#causalAttention>: ebo::Function {
+    rdfs::label "causalAttention";
+    rdfs::comment "Mix earlier and current values using scaled, masked scores. The last three axes are heads, positions and features.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "causalAttention(query, key, value) → Tensor";
+    ebo::example <urn:ebo:example:transformers/greedy>
+}.
+
+<urn:ebo:std:nn#rope>: ebo::Function {
+    rdfs::label "rope";
+    rdfs::comment "Rotate paired features across the two halves of each head using the position, frequency base and starting offset.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "rope(input, base, offset) → Tensor";
+    ebo::example <urn:ebo:example:transformers/greedy>
+}.
+
+<urn:ebo:std:nn#argmax>: ebo::Function {
+    rdfs::label "argmax";
+    rdfs::comment "Return the first zero-based index attaining the largest value in a finite vector.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "argmax(vector) → Int";
+    ebo::example <urn:ebo:example:transformers/greedy>
+}.
+
+<urn:ebo:std:nn#cachedAttention>: ebo::Function {
+    rdfs::label "cachedAttention";
+    rdfs::comment "Retain earlier keys and values during a decoding request. Call once per layer in zero-based order. Requires a cache supplied by the host.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "cachedAttention(query, key, value, layer) → Tensor";
+    ebo::example <urn:ebo:example:transformers/qwen3-cached>
+}.
+
+<urn:ebo:std:nn#int8Linear>: ebo::Function {
+    rdfs::label "int8Linear";
+    rdfs::comment "Apply an Int8 matrix in [output, input] order. Each output row has one positive scale. Arithmetic uses Float32, so the byte weights can change the result through rounding.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "int8Linear(input, weights, scales) → Tensor";
+    ebo::example <urn:ebo:example:transformers/gpt2-int8>
+}.
+
+<urn:ebo:std:nn#sampleToken>: ebo::Function {
+    rdfs::label "sampleToken";
+    rdfs::comment "Choose an ID from a vector of scores. Keep the best k IDs (0 keeps all), apply temperature, then keep the shortest prefix reaching probability p. The seed reproduces the draw. Temperature zero picks a maximum.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:dense-models>;
+    ebo::signature "sampleToken(scores, temperature, k, p, seed) → Int";
+    ebo::example <urn:ebo:example:sampling>
+}.
+
+<urn:ebo:std:nn#sigmoid>: ebo::Function {
+    rdfs::label "sigmoid";
+    rdfs::comment "Turn a score into a gate between zero and one. A score of zero gives one half.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "sigmoid(x) → value";
+    ebo::example <urn:ebo:example:curves>
+}.
+
+<urn:ebo:std:nn#relu>: ebo::Function {
+    rdfs::label "relu";
+    rdfs::comment "Replace negative entries with zero and keep positive entries unchanged.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "relu(x) → value";
+    ebo::example <urn:ebo:example:curves>
+}.
+
+<urn:ebo:std:nn#causalSoftmax>: ebo::Function {
+    rdfs::label "causalSoftmax";
+    rdfs::comment "Normalize each row using only visible positions up to the diagonal.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:differentiation>;
+    ebo::signature "causalSoftmax(scores) → tensor";
+    ebo::example <urn:ebo:example:trainstep>
+}.
+
+<urn:ebo:std:nn#keyedScores>: ebo::Function {
+    rdfs::label "keyedScores";
+    rdfs::comment "Compute a score for every keyed row. Read order for a deterministic ranking and leaders for every top tie.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "keyedScores(predict, parameters, inputs) → record";
+    ebo::example <urn:ebo:example:programs/supplier>
+}.
+
+<urn:ebo:std:nn#modelBundle>: ebo::Function {
+    rdfs::label "modelBundle";
+    rdfs::comment "Export inference parameters under an explicit contract. Add provenance: to describe how they were obtained.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "modelBundle(parameters, contract) → Bytes";
+    ebo::example <urn:ebo:example:programs/calibrate>
+}.
+
+<urn:ebo:std:nn#modelInfo>: ebo::Function {
+    rdfs::label "modelInfo";
+    rdfs::comment "Inspect a model bundle’s layout, contract and provenance before loading.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "modelInfo(bytes) → report";
+    ebo::example <urn:ebo:example:programs/calibrate>
+}.
+
+<urn:ebo:std:nn#restoreModel>: ebo::Function {
+    rdfs::label "restoreModel";
+    rdfs::comment "Load inference weights only if the layout and contract agree. Use restoreTraining to resume an optimizer.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "restoreModel(template, contract, bytes) → parameters";
+    ebo::example <urn:ebo:example:programs/calibrate>
+}.
+
+<urn:ebo:std:nn#quantize>: ebo::Function {
+    rdfs::label "quantize";
+    rdfs::comment "Pack signed four-bit or eight-bit rows. With groupSize: 32 or 64 use four-bit affine groups and a scale and offset per group. Rounding defaults to nearestEven.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "quantize(weights, dtype) → weight";
+    ebo::example <urn:ebo:example:training/adapters>
+}.
+
+<urn:ebo:std:nn#linear>: ebo::Function {
+    rdfs::label "linear";
+    rdfs::comment "Project input features through a weight matrix.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "linear(x, weight) → tensor";
+    ebo::example <urn:ebo:example:training/adapters>
+}.
+
+<urn:ebo:std:nn#fakeQuantize>: ebo::Function {
+    rdfs::label "fakeQuantize";
+    rdfs::comment "Simulate rounding with an explicit backward rule.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "fakeQuantize(weights, dtype) → tensor";
+    ebo::example <urn:ebo:example:training/adapters>
+}.
+
+<urn:ebo:std:nn#quantizedWeight>: ebo::Function {
+    rdfs::label "quantizedWeight";
+    rdfs::comment "Load row-scaled codes or pass UInt32 words with groupSize: 32 or 64 and offsets: for a packed affine projection. biases: is an alias for offsets:.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "quantizedWeight(codes, scales) → weight";
+    ebo::example <urn:ebo:example:training/affine>
+}.
+
+<urn:ebo:std:nn#freeze>: ebo::Function {
+    rdfs::label "freeze";
+    rdfs::comment "Stop gradient propagation through this value.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "freeze(x) → value";
+    ebo::example <urn:ebo:example:training/adapters>
+}.
+
+<urn:ebo:std:nn#dequantize>: ebo::Function {
+    rdfs::label "dequantize";
+    rdfs::comment "Materialize a dense floating matrix from scaled codes and any group offsets. Use linear directly for large matrices.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "dequantize(weight) → tensor";
+    ebo::example <urn:ebo:example:trainstep>
+}.
+
+<urn:ebo:std:nn#loraInit>: ebo::Function {
+    rdfs::label "loraInit";
+    rdfs::comment "Initialize adapter factors for a base weight using a rank and random stream.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "loraInit(base) → pair";
+    ebo::example <urn:ebo:example:training/adapters>
+}.
+
+<urn:ebo:std:nn#lora>: ebo::Function {
+    rdfs::label "lora";
+    rdfs::comment "Add a scaled low-rank update to the base projection.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "lora(x, base, A, B, scale) → tensor";
+    ebo::example <urn:ebo:example:training/causal>
+}.
+
+<urn:ebo:std:nn#mergeLora>: ebo::Function {
+    rdfs::label "mergeLora";
+    rdfs::comment "Form the effective weight for inference.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "mergeLora(base, A, B, scale) → tensor";
+    ebo::example <urn:ebo:example:training/adapters>
+}.
+
+<urn:ebo:std:nn#sgd>: ebo::Function {
+    rdfs::label "sgd";
+    rdfs::comment "Initialize or advance a stochastic gradient descent optimizer.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "sgd(params) / sgd(state, gradients) → state";
+    ebo::example <urn:ebo:example:trainstep>
+}.
+
+<urn:ebo:std:nn#adamw>: ebo::Function {
+    rdfs::label "adamw";
+    rdfs::comment "Initialize or update parameters and both moment estimates.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "adamw(params) / adamw(state, gradients) → state";
+    ebo::example <urn:ebo:example:training/fit>
+}.
+
+<urn:ebo:std:nn#crossEntropy>: ebo::Function {
+    rdfs::label "crossEntropy";
+    rdfs::comment "Measure the loss for the target classes.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "crossEntropy(logits, labels) → scalar";
+    ebo::example <urn:ebo:example:training/fit>
+}.
+
+<urn:ebo:std:nn#restoreTraining>: ebo::Function {
+    rdfs::label "restoreTraining";
+    rdfs::comment "Resume from a checkpoint after checking its compatibility.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "restoreTraining(initial, bytes) → state";
+    ebo::example <urn:ebo:example:training/fit>
+}.
+
+<urn:ebo:std:nn#trainingCheckpoint>: ebo::Function {
+    rdfs::label "trainingCheckpoint";
+    rdfs::comment "Serialize optimizer state and associated training information.";
+    dcterms::isPartOf <urn:ebo:std:nn>;
+    dcterms::subject <urn:ebo:topic:training-and-adapters>;
+    ebo::signature "trainingCheckpoint(state) → bytes";
+    ebo::example <urn:ebo:example:training/fit>
+}.

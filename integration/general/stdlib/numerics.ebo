@@ -1,5 +1,8 @@
+# Exact arithmetic on lists of numbers.
+
 ...std::prelude.
 ...src::collections.
+# Multiply two equally long lists item by item and add the products.
 pub dot(xs, ys) = {
     step(s, i) = s + xs[i] * ys[i].
     require(
@@ -8,7 +11,9 @@ pub dot(xs, ys) = {
         message: "unequal vector lengths"
     )
 }.
+# Multiply a list of rows by a vector.
 pub matvec(rows, x) = map(row => dot(row, x), rows).
+# Evaluate a polynomial at x. The highest power comes first.
 pub polynomial(coefficients, x) = {
     step(v, c) = v * x + c.
     reduceRows(coefficients, 0, step)

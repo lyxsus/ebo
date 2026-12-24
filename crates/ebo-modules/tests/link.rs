@@ -208,3 +208,18 @@ fn references_choose_the_nearest_parameter_or_block_declaration() {
         );
     }
 }
+
+#[test]
+fn comments_become_facts() {
+    let text = "# Prices in cents.\n\n# Add up a cart.\n#\n#     total([1])\n#       nested\npub total(xs) = xs.\nhidden(x) = x.\n";
+    let program = Program::link(Source::new("/shop/prices.ebo", text), |_, path| {
+        Err::<Source, _>(format!("unexpected {path}"))
+    })
+    .unwrap();
+    assert_eq!(program.module_documentation(0), "Prices in cents.");
+    let facts = program.facts(0);
+    let data = ebo_data::Dataset::parse(&facts).unwrap();
+    assert_eq!(data.triple_count(), 9);
+    assert!(facts.contains(r#""Add up a cart.\n\n    total([1])\n      nested""#));
+    assert!(!facts.contains("hidden") && !facts.contains("/shop"));
+}

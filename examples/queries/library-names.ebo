@@ -1,0 +1,19 @@
+# Ask the standard library about itself.
+
+...std::rdf::prelude.
+{ reflect } = std::logic.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+view = snapshot(reflect(std)).
+
+# Every function that std::text declares, with its signature.
+text = pattern(?name, ?signature) {
+    ?f dcterms::isPartOf <urn:ebo:std:text>.
+    ?f rdfs::label ?name.
+    ?f ebo::signature ?signature.
+}.
+rows = match(view, text).
+rows.
+# Expect 14 rows, one of them for replace.

@@ -1,0 +1,190 @@
+# Documentation of std::logic. Each block describes one name.
+
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+dcterms:: = <http://purl.org/dc/terms/>.
+ebo:: = <urn:ebo:doc:>.
+
+<urn:ebo:std:logic>: ebo::Module {
+    rdfs::label "std::logic";
+    rdfs::comment "Inference rules, evidence and checked code"
+}.
+
+<urn:ebo:std:logic#rule>: ebo::Function {
+    rdfs::label "rule";
+    rdfs::comment "Construct a positive rule. Each variable in the head must be supplied by the body. The rule asserts nothing on its own.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "rule(premises, conclusion) → Clause";
+    ebo::example <urn:ebo:example:clauses>
+}.
+
+<urn:ebo:std:logic#theory>: ebo::Function {
+    rdfs::label "theory";
+    rdfs::comment "Collect an ordered list of clauses. Their positions determine the rule numbers in proofs.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "theory(rules) → Theory";
+    ebo::example <urn:ebo:example:clauses>
+}.
+
+<urn:ebo:std:logic#derive>: ebo::Function {
+    rdfs::label "derive";
+    rdfs::comment "Apply supported rules in rounds on a finite IRI graph. A budget bounds the search and a failed search publishes no partial closure.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "derive(view, theory) → Derivation";
+    ebo::example <urn:ebo:example:logic/rules>
+}.
+
+<urn:ebo:std:logic#conclusions>: ebo::Function {
+    rdfs::label "conclusions";
+    rdfs::comment "Materialize initial facts and derived conclusions for ordinary queries. Keep the derivation separately for evidence.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "conclusions(derivation) → Graph";
+    ebo::example <urn:ebo:example:logic/discovery>
+}.
+
+<urn:ebo:std:logic#evidenceFor>: ebo::Function {
+    rdfs::label "evidenceFor";
+    rdfs::comment "Retrieve positive support for a ground triple or an unknown result. Missing support does not establish the opposite.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "evidenceFor(derivation, triple) → Evidence";
+    ebo::example <urn:ebo:example:logic/rules>
+}.
+
+<urn:ebo:std:logic#verifyEvidence>: ebo::Function {
+    rdfs::label "verifyEvidence";
+    rdfs::comment "Replay evidence for the supplied goal in the same snapshot and ordered theory. The consumer chooses the goal.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "verifyEvidence(view, theory, goal, evidence) → Bool";
+    ebo::example <urn:ebo:example:logic/rules>
+}.
+
+<urn:ebo:std:logic#reflect>: ebo::Function {
+    rdfs::label "reflect";
+    rdfs::comment "Describe a value as inert RDF that another query can inspect. A module gives its exports with their signatures and # comments, std gives the whole standard library and a standard name gives its own entry. Syntax, rules, theories, derivations, proofs and why answers over rows are also supported.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "reflect(value) → Graph";
+    ebo::example <urn:ebo:example:logic/rules>
+}.
+
+<urn:ebo:std:logic#proveRule>: ebo::Function {
+    rdfs::label "proveRule";
+    rdfs::comment "Attempt to derive a proposed rule using the original theory with the clause premises as assumptions. Distinguish a counterexample from budget exhaustion.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "proveRule(theory, clause) → rule proof report";
+    ebo::example <urn:ebo:example:clauses>
+}.
+
+<urn:ebo:std:logic#verifyRule>: ebo::Function {
+    rdfs::label "verifyRule";
+    rdfs::comment "Check a proposed shortcut against the specified theory and clause, keeping the claim variables rigid.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "verifyRule(theory, clause, proof) → Bool";
+    ebo::example <urn:ebo:example:clauses>
+}.
+
+<urn:ebo:std:logic#claimOf>: ebo::Function {
+    rdfs::label "claimOf";
+    rdfs::comment "Extract the clause a rule proof report is about. A claim by itself has no proof authority.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "claimOf(proof) → Clause";
+    ebo::example <urn:ebo:example:clauses>
+}.
+
+<urn:ebo:std:logic#discoverRules>: ebo::Function {
+    rdfs::label "discoverRules";
+    rdfs::comment "Search predicate slots in a bounded set of templates. Agreement on training examples only proposes candidates for checking.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "discoverRules(theory, training, label, templates) → rule search";
+    ebo::example <urn:ebo:example:logic/discovery>
+}.
+
+<urn:ebo:std:logic#ruleResults>: ebo::Function {
+    rdfs::label "ruleResults";
+    rdfs::comment "Inspect the individual rule proof reports produced by a discovery request. Look for both proved and rejected candidates.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "ruleResults(search) → List";
+    ebo::example <urn:ebo:example:discovered>
+}.
+
+<urn:ebo:std:logic#extend>: ebo::Function {
+    rdfs::label "extend";
+    rdfs::comment "Make proved shortcuts available while retaining the base theory. A shortcut proof can be expanded back to original rules.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:rules-and-proofs>;
+    ebo::signature "extend(theory, result) → execution plan";
+    ebo::example <urn:ebo:example:logic/discovery>
+}.
+
+<urn:ebo:std:logic#parseExpression>: ebo::Function {
+    rdfs::label "parseExpression";
+    rdfs::comment "Parse exactly one inert expression without resolving names or running imports.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "parseExpression(text) → Syntax";
+    ebo::example <urn:ebo:example:logic/quotation>
+}.
+
+<urn:ebo:std:logic#syntaxText>: ebo::Function {
+    rdfs::label "syntaxText";
+    rdfs::comment "Read original text from a quotation or module syntax tree.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "syntaxText(tree) → String";
+    ebo::example <urn:ebo:example:logic/quotation>
+}.
+
+<urn:ebo:std:logic#parseSource>: ebo::Function {
+    rdfs::label "parseSource";
+    rdfs::comment "Read supported scalar source into a syntax value. Parsing does not execute the program.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "parseSource(text) → Syntax";
+    ebo::example <urn:ebo:example:logic/selfhost>
+}.
+
+<urn:ebo:std:logic#syntaxRoot>: ebo::Function {
+    rdfs::label "syntaxRoot";
+    rdfs::comment "Get the identifier for the root of a parsed syntax tree. Use it to formulate a type or error claim.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "syntaxRoot(tree) → IRI";
+    ebo::example <urn:ebo:example:logic/selfhost>
+}.
+
+<urn:ebo:std:logic#assembleCode>: ebo::Function {
+    rdfs::label "assembleCode";
+    rdfs::comment "Serialize supported instruction facts and evidence into a scalar artifact for independent checking.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "assembleCode(tree, derivation) → String";
+    ebo::example <urn:ebo:example:logic/compiler>
+}.
+
+<urn:ebo:std:logic#verifyCode>: ebo::Function {
+    rdfs::label "verifyCode";
+    rdfs::comment "Replay the artifact proof against its source before executing it. Reject mismatched source, instructions or evidence.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "verifyCode(text, artifact) → VerifiedCode";
+    ebo::example <urn:ebo:example:logic/compiler>
+}.
+
+<urn:ebo:std:logic#executeCode>: ebo::Function {
+    rdfs::label "executeCode";
+    rdfs::comment "Execute code after verification. A verified comparison may still return false.";
+    dcterms::isPartOf <urn:ebo:std:logic>;
+    dcterms::subject <urn:ebo:topic:scalar-compiler>;
+    ebo::signature "executeCode(verified) → scalar";
+    ebo::example <urn:ebo:example:logic/emit>
+}.
