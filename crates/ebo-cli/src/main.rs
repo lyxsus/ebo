@@ -8,6 +8,7 @@ mod commands;
 mod contract;
 mod data;
 mod discover;
+mod edit;
 mod effects;
 mod exchange;
 mod executable;
@@ -136,6 +137,7 @@ fn execute(path: &str, mut args: Vec<String>) -> Result<bool, String> {
         | ("package", "std")
         | ("inspect", "coverage" | "debug" | "bench") => tools::run(op, args),
         ("", "apply") => app::apply(args),
+        ("", "edit") => edit::run(args),
         ("", "save") => save::run(args),
         ("", "chat") => system::model("chat", &args),
         ("", "doc")

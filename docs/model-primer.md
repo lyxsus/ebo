@@ -16,6 +16,8 @@ result = sum(map(square, [1, 2, 3])).
 
 To make a model produce only programs that parse, constrain it with [ebo.gbnf](ebo.gbnf).
 
+`ebo edit file.ebo` lists definitions by id and changes one at a time (`show`, `replace`, `insert`, `delete`, `rename`), so a program need not be rewritten whole.
+
 With `--json`, `check` and `run` report each error as one JSON object with `code`, `file`, `line`, `column`, `endLine`, `endColumn` and `message`. A misspelled or unbound name also has a `fix`: replace the text from `fix.line`, `fix.column` to `fix.endLine`, `fix.endColumn` with `fix.text`.
 
 ## Values, choices and blocks

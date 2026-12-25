@@ -31,6 +31,23 @@ With `--json`, `check` and `run` report each error as one JSON object with its
 columns count from 1, columns in characters. A misspelled or unbound name also
 has a `fix`, which replaces the given range with its `text`.
 
+## Edit one definition
+
+```sh
+ebo edit report.ebo list
+ebo edit report.ebo show report::total
+ebo edit report.ebo replace report::total 'total = count(rows)'
+ebo edit report.ebo insert 'half = total / 2' --after report::total
+ebo edit report.ebo delete old
+ebo edit report.ebo rename total size
+```
+
+A definition's id is its path of names, so editing elsewhere in the file does not
+change it. The rest of the file stays as it was. `rename` also changes the uses of
+the name. A result that would not parse is not written; other errors are listed
+in the reply, so that several edits can follow each other. `-` in place of the
+source reads it from standard input.
+
 ## Follow dependencies and run
 
 ```sh

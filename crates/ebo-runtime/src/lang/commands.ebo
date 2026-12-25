@@ -87,6 +87,12 @@ COMMANDS = [
         ]
     ),
     (
+        path: "edit",
+        usage: "FILE list|show|replace|insert|delete|rename [ARGUMENTS]",
+        about: "Change one definition and leave the rest of the file",
+        options: []
+    ),
+    (
         path: "test",
         usage: "[FILE|DIR]",
         about: "Run test_ and property_ functions",
