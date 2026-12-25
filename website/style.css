@@ -2982,7 +2982,7 @@ article .example-card h3 a:hover:after {
 }
 /* Operators are the subject here, so none may merge into another sign. */
 .post :is(code, pre),
-.post .grammar :is(b, button, input, output, select, text, textarea) {
+.post .grammar :is(b, button, code, input, output, pre, select, text, textarea) {
   font-variant-ligatures: none;
 }
 .grammar .columns {
