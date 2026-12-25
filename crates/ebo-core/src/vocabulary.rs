@@ -48,8 +48,10 @@ impl Vocabularies {
         let value = match token.kind() {
             Kind::Iri => iri(&token, &text[1..text.len() - 1])?,
             Kind::StringLit => {
-                let value = serde_json::from_str::<String>(text)
-                    .map_err(|e| error(node, "R002", format!("invalid vocabulary string ({e})")))?;
+                let value = serde_json::from_str::<String>(
+                    &ebo_syntax::normalize_string_continuations(text),
+                )
+                .map_err(|e| error(node, "R002", format!("invalid vocabulary string ({e})")))?;
                 iri(&token, &value)?
             }
             _ => return Err(error(node, "R001", "expected a concrete vocabulary IRI")),

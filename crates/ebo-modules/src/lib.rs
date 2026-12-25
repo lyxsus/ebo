@@ -3,9 +3,9 @@
 mod machine;
 pub use machine::{Span, report_as_json};
 mod code;
-mod fields;
 mod docs;
 mod exports;
+mod fields;
 pub mod library;
 mod link;
 mod names;
@@ -416,7 +416,9 @@ pub fn string(node: &Node) -> Option<String> {
     }
     let first = node.first_token()?;
     (first.kind() == Kind::StringLit)
-        .then(|| serde_json::from_str(first.text()).ok())
+        .then(|| {
+            serde_json::from_str(&ebo_syntax::normalize_string_continuations(first.text())).ok()
+        })
         .flatten()
 }
 

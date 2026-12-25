@@ -401,9 +401,11 @@ pub fn literal(node: &Node, iri: impl FnOnce(&Node) -> Result<NamedNode>) -> Res
 }
 
 fn string(token: &Token, text: &str) -> Result<String> {
-    serde_json::from_str(text).map_err(|e| Diagnostic {
-        code: "D002",
-        range: token.text_range(),
-        message: format!("invalid Unicode string ({e})"),
+    serde_json::from_str(&ebo_syntax::normalize_string_continuations(text)).map_err(|e| {
+        Diagnostic {
+            code: "D002",
+            range: token.text_range(),
+            message: format!("invalid Unicode string ({e})"),
+        }
     })
 }

@@ -8,9 +8,10 @@
 # `lexRegex` leaves out what its first group matches and spaces are tokens here,
 # so that group matches nothing.
 NAME = "[[\\p{Alphabetic}\\p{N}_]--[0-9]][\\p{Alphabetic}\\p{N}_]*".
-VALID = "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4}))*\"".
+# A backslash before a line break continues the string on the next line.
+VALID = "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9A-Fa-f]{4}|\\r?\\n[ \\t]*))*\"".
 TAG = "@[A-Za-z]+(?:-[A-Za-z0-9]+)*(?:--(?:ltr|rtl))?".
-BROKEN = "\"(?:[^\"\\\\\\r\\n]|\\\\(?s:.)?)*\"?".
+BROKEN = "\"(?:[^\"\\\\\\r\\n]|\\\\(?:\\r\\n|(?s:.))?)*\"?".
 
 rule(parts) = join(["(", join(parts, ""), ")"], "").
 

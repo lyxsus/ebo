@@ -33,7 +33,7 @@ pub(super) fn signature(name: &str, n: usize) -> Option<(usize, &'static [&'stat
 
 pub(super) fn literal(text: &str) -> Checked<Bytes> {
     let (kind, _) = text.split_once('"').ok_or("expected binary literal")?;
-    let s = serde_json::from_str::<String>(&text[kind.len()..]).map_err(|e| e.to_string())?;
+    let s = serde_json::from_str::<String>(&ebo_syntax::normalize_string_continuations(&text[kind.len()..])).map_err(|e| e.to_string())?;
     if kind == "hex" {
         Bytes::from_hex(&s)
     } else {

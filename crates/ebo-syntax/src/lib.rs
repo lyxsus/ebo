@@ -5,6 +5,8 @@
 //! uses nothing else from it.
 pub mod find;
 pub mod image;
+mod strings;
+pub use strings::normalize_string_continuations;
 pub use rowan::{NodeOrToken, TextRange, TextSize, WalkEvent};
 
 unsafe extern "Rust" {

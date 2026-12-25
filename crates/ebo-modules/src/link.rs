@@ -439,7 +439,7 @@ pub fn import_path(node: &Node) -> Option<String> {
         string(&child)
     } else {
         let path = tokens(node).find(|t| t.kind() == Kind::StringLit)?;
-        serde_json::from_str(path.text()).ok()
+        serde_json::from_str(&ebo_syntax::normalize_string_continuations(path.text())).ok()
     }
 }
 

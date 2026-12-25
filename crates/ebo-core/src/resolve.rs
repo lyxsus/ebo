@@ -146,8 +146,10 @@ impl Resolver {
                             && arg.first_child().is_none()
                     })
                     .ok_or_else(|| error(arg, "R003", "load expects one quoted path"))?;
-                let value = serde_json::from_str::<String>(token.text())
-                    .map_err(|e| error(arg, "R003", format!("invalid path string ({e})")))?;
+                let value = serde_json::from_str::<String>(
+                    &ebo_syntax::normalize_string_continuations(token.text()),
+                )
+                .map_err(|e| error(arg, "R003", format!("invalid path string ({e})")))?;
                 Ok(Value::Read(Located {
                     value,
                     range: token.text_range(),
