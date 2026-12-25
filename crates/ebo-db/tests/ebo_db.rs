@@ -1804,3 +1804,45 @@ eq-rep-o ?o owl:sameAs ?t . ?s ?p ?o => ?s ?p ?t
         assert!(fired.contains_key(rule.name), "never fired: {}", rule.name);
     }
 }
+
+/// Joining every link with every link would not fit in memory here.
+#[test]
+fn a_long_transitive_chain_is_closed_and_follows_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("db");
+    let file = temp.path().join("chain.nt");
+    let next = |i: u64| format!("<http://ex/n{i}> <http://ex/p> <http://ex/n{}> .", i + 1);
+    let mut text = "<http://ex/p> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> \
+                    <http://www.w3.org/2002/07/owl#TransitiveProperty> .\n"
+        .to_owned();
+    for i in (0..300).filter(|i| *i != 150) {
+        let _ = writeln!(text, "{}", next(i));
+    }
+    std::fs::write(&file, text).unwrap();
+    let done = |args: &[&std::ffi::OsStr]| {
+        let done = Command::new(BIN).args(args).output().unwrap();
+        assert!(done.status.success(), "{done:?}");
+    };
+    done(&["import".as_ref(), dir.as_ref(), file.as_ref()]);
+    done(&[
+        "reason".as_ref(),
+        dir.as_ref(),
+        "--profile".as_ref(),
+        "owl-rl".as_ref(),
+    ]);
+    let server = Server::start_with(&dir, &[]);
+    let pairs = || quads(&server, "").len() - 1;
+    let links = |n: usize| n * (n + 1) / 2;
+    assert_eq!(pairs(), links(150) + links(149));
+    // A link in the middle joins the two, and taking one out parts them again.
+    server
+        .send("update", &format!("INSERT DATA {{ {} }}", next(150)))
+        .unwrap();
+    assert_eq!(pairs(), links(300));
+    server
+        .send("update", &format!("DELETE DATA {{ {} }}", next(100)))
+        .unwrap();
+    assert_eq!(pairs(), links(100) + links(199));
+    drop(server);
+    done(&["check".as_ref(), dir.as_ref(), "--inference".as_ref()]);
+}

@@ -85,8 +85,10 @@ same file. `--profile none` drops it.
 With `owl-rl`, a contradiction does not stop an update. The graph gets
 `?x <urn:ebo:logic:clash> "rule-name"`, which goes when its cause does. Equal
 things (`owl:sameAs`) share their facts: see below. The datatype rules are missing, and so are
-reflexive facts such as `p rdfs:subPropertyOf p` under `rdfs`. Long chains of a
-transitive property are slow: 1,000 links take 44 s. Property chains are followed up to
+reflexive facts such as `p rdfs:subPropertyOf p` under `rdfs`. A transitive property is closed by
+extending each new link by one link at a time: 1,000 links, which give 500,000
+facts, take 13 s. Deleting from a long chain derives everything again.
+Property chains are followed up to
 three properties and keys (`hasKey`) up to two. What a list holds is worked out
 in derived facts that queries do not see. Long lists are slow: a union of 80
 classes takes about 4 s to derive.

@@ -342,22 +342,64 @@ reachable(columns, quads) = {
     ).
     whereTrue(store::both(fits(columns::p, quads[1]), fits(columns::o, quads[2])))
 }.
+# Whether premises `i` and `j` of a rule and its head are two links of one
+# relation and the link over both: x P y, y P z, so x P z.
+chains(rule, i, j) = {
+    same(a, b) = a::var == b::var & a::id == b::id.
+    a = rule::premises[i].
+    b = rule::premises[j].
+    head = rule::head.
+    ends = [a[0]::var, a[2]::var, b[2]::var].
+    others = [
+        1 for k in arange(count(rule::premises)) if k != i & k != j & count(
+            [1 for slot in rule::premises[k] if slot::var >= 0 & slot::var in ends]
+        ) > 0
+    ].
+    i != j
+        & same(a[1], b[1])
+        & same(a[1], head[1])
+        & same(a[2], b[0])
+        & same(head[0], a[0])
+        & same(head[2], b[2])
+        & a[0]::var >= 0
+        & a[2]::var >= 0
+        & b[2]::var >= 0
+        & a[0]::var != a[2]::var
+        & a[2]::var != b[2]::var
+        & a[0]::var != b[2]::var
+        & count(others) == 0
+}.
 # The premises and heads of the rules, laid out to be searched.
 indexedRules(inference) = {
     uses = [(rule: r, i: i) for r in inference::rules for i in arange(count(r::premises))].
+    links = [
+        (rule: r, i: i, j: j) for r in inference::rules for i in arange(count(r::premises)) for j in arange(count(r::premises)) if chains(r, i, j)
+    ].
+    # The uses of premises that no chain of links accounts for.
+    # Rules have their own numbers of premises, so ask each only about its own.
+    linked(u) = {
+        found = [
+            1 for i in arange(count(u::rule::premises)) for j in arange(count(u::rule::premises)) if chains(u::rule, i, j) & (i == u::i | j == u::i)
+        ].
+        count(found) > 0
+    }.
+    other = [u for u in uses if !linked(u)].
     (
         ...inference,
         uses: uses,
+        links: links,
+        other: other,
+        others: columnsOf([u::rule::premises[u::i] for u in other]),
         premises: columnsOf([u::rule::premises[u::i] for u in uses]),
         heads: columnsOf([r::head for r in inference::rules])
     )
 }.
 
-# The conclusions of every rule from these facts. They may repeat.
-derive(view, inference, delta, mine, shared, local) = {
+# The conclusions of these uses of premises from these facts.
+fired(view, inference, uses_, premises, delta, mine, shared, local) = {
     run(part) = {
-        found = reachable(inference::premises, part).
-        uses = [inference::uses[found[k]] for k in arange(count(found))].
+        found = reachable(premises, part).
+        uses = [uses_[found[k]] for k in arange(count(found))].
         wellFormed(
             view,
             stacked([fire(view, u::rule, u::i, part, mine, shared, local) for u in uses]),
@@ -365,6 +407,133 @@ derive(view, inference, delta, mine, shared, local) = {
         )
     }.
     batched(delta, run)
+}.
+# The conclusions of every rule from these facts. They may repeat.
+derive(view, inference, delta, mine, shared, local) = fired(
+    view,
+    inference,
+    inference::uses,
+    inference::premises,
+    delta,
+    mine,
+    shared,
+    local
+).
+
+# The facts among these that are links of a relation that a rule closes, with
+# UNSET for the graph of shared ones.
+linksAmong(view, inference, facts, mine, shared, local) = {
+    one(k) = {
+        link = inference::links[k].
+        rule = link::rule.
+        few = matchable(rule::premises[link::i], facts).
+        n = count(few[0]).
+        if(
+            n == 0,
+            empty(4),
+            {
+                start = bind(unit, rule::premises[link::i], hitsOf(few, n), mine).
+                rest = [
+                    rule::premises[r] for r in arange(count(rule::premises)) if r != link::i & r != link::j
+                ].
+                t = join(view, start, rest, shared, local).
+                at(slot) = if(slot::var < 0, repeated(slot::id, t::size), t::cols[slot::var]).
+                concat([at(rule::premises[link::i][k_]) for k_ in POSITIONS], [t::g])
+            }
+        )
+    }.
+    if(
+        count(facts[0]) == 0 | count(inference::links) == 0,
+        empty(4),
+        store::unique(stacked([one(k) for k in arange(count(inference::links))]))
+    )
+}.
+
+# Sorted sets of quads as layers, neighbours of a like size merged.
+compact(layers) = {
+    n = count(layers).
+    if(
+        n < 2,
+        layers,
+        if(
+            layers[n - 1]::added::size * 2 < layers[n - 2]::added::size,
+            layers,
+            compact(
+                concat(
+                    [layers[i] for i in arange(n - 2)],
+                    [store::joinLayers([layers[n - 2], layers[n - 1]])]
+                )
+            )
+        )
+    )
+}.
+
+# The links over the paths that go through one of these new links, which are
+# not in the store yet. A link is extended by one link of the store at a time,
+# at either end, so each is found through its two ends and not through every
+# point between them, and nothing else waits for a path to grow.
+closure(view, inference, edges, shared, local) = {
+    set = rising(ints(shared)).
+    lacked(q) = if(
+        local,
+        combine("==", store::holds(view::layers, q), 0),
+        {
+            add(mask, k) = store::either(
+                mask,
+                combine("==", store::holds(view::layers, inGraph(q, shared[k])), 0)
+            ).
+            iterate(repeated(0, count(q[0])), count(shared), add)
+        }
+    ).
+    step(state, i) = if(
+        count(state::front[0]) == 0,
+        state,
+        {
+            f = state::front.
+            m = count(f[0]).
+            extended(x, ends) = {
+                rows = whereTrue(
+                    store::either(member(x::g, set), combine("==", x::g, gather(f[3], x::parent)))
+                ).
+                row = gather(x::parent, rows).
+                [
+                    if(ends == 0, gather(f[0], row), gather(x::s, rows)),
+                    gather(f[1], row),
+                    if(ends == 0, gather(x::o, rows), gather(f[2], row)),
+                    gather(f[3], row)
+                ]
+            }.
+            right = store::listed(store::locate(view, bound(f[2]), bound(f[1]), free, free), m).
+            left = store::listed(store::locate(view, free, bound(f[1]), bound(f[0]), free), m).
+            candidates = store::unique(stacked([extended(right, 0), extended(left, 1)])).
+            unseen = chosen(candidates, combine("==", store::holds(state::seen, candidates), 0)).
+            new = chosen(unseen, lacked(unseen)).
+            n = count(new[0]).
+            total = require(
+                state::total + n <= inference::limit,
+                state::total + n,
+                message: "the update derives more facts than the limit allows"
+            ).
+            (
+                front: new,
+                seen: if(n == 0, state::seen, compact(concat(state::seen, [layerOf(new, empty(4))]))),
+                total: total
+            )
+        }
+    ).
+    # A block of steps at a time, so that a long path does not nest deeply.
+    run(state) = {
+        next = iterate(state, 64, step).
+        if(count(next::front[0]) == 0, next, run(next))
+    }.
+    if(
+        count(edges[0]) == 0,
+        empty(4),
+        {
+            done = run((front: edges, seen: [], total: 0)).
+            stacked([quadsOf(l::added) for l in done::seen])
+        }
+    )
 }.
 # Those of these quads that still follow from the facts in the view.
 rederive(view, inference, quads, shared, local) = {
@@ -630,7 +799,7 @@ grow(state, found, said, inference, shared, local) = {
         with_(state::view, layerOf(merged::added, merged::removed)),
         state::view
     ).
-    all = stacked([found, merged::rewritten]).
+    all = if(count(merged::rewritten[0]) == 0, found, stacked([found, merged::rewritten])).
     named = if(
         equality::any(mapped, inference::rep) & count(all[0]) > 0,
         wellFormed(mapped, equality::canon(mapped, inference::rep, all), inference::same),
@@ -671,25 +840,117 @@ grow(state, found, said, inference, shared, local) = {
                 with_(state::view, layer),
                 with_(state::base, merged_[0])
             ).
+            # What the last closure found is closed already.
+            links = linksAmong(view, inference, fresh, local, shared, local).
+            open = if(
+                count(state::closed[0]) == 0,
+                links,
+                chosen(links, combine("==", store::holds([layerOf(state::closed, empty(4))], links), 0))
+            ).
+            closed = closure(view, inference, open, shared, local).
             next = (
                 base: state::base,
                 view: view,
                 layers: merged_,
                 total: total,
-                merged: state::merged | merged::changed
+                merged: state::merged | merged::changed,
+                closed: closed
             ).
-            more = derive(view, inference, fresh, local, shared, local).
-            grow(next, more, stacked([fresh, more]), inference, shared, local)
+            more = stacked(
+                [
+                    fired(view, inference, inference::other, inference::others, fresh, local, shared, local),
+                    closed
+                ]
+            ).
+            grow(
+                next,
+                more,
+                stacked([equalities(view, inference, fresh), equalities(view, inference, more)]),
+                inference,
+                shared,
+                local
+            )
         }
     )
 }.
-begin(view, total) = (base: view, view: view, layers: [], total: total, merged: false).
+begin(view, total) = (
+    base: view,
+    view: view,
+    layers: [],
+    total: total,
+    merged: false,
+    closed: [ints([]) for k in [0, 1, 2, 3]]
+).
+
+
+# Whether taking away these facts could unmake more of a closed relation than
+# is worth marking: its rules join every link with every link next to it. The
+# store is closed, so a link has as many links before and after it as there are
+# paths that end where it starts and start where it ends.
+widely(view, inference, facts, mine, shared, local) = if(
+    count(facts[0]) == 0 | count(inference::links) == 0,
+    false,
+    {
+        sizes(s, p, o) = store::sizes(store::locate(view, s, p, o, free)).
+        edges = linksAmong(view, inference, facts, mine, shared, local).
+        n = count(edges[0]).
+        over = if(
+            n == 0,
+            false,
+            {
+                one = repeated(1, n).
+                before = sizes(free, bound(edges[1]), bound(edges[0])).
+                after_ = sizes(bound(edges[2]), bound(edges[1]), free).
+                store::total(
+                    combine("*", combine("+", before, one), combine("+", after_, one))
+                ) > FEW_MARKS
+            }
+        ).
+        # A fact that lets a whole relation be closed, such as that a property
+        # is transitive.
+        declares(k) = {
+            link = inference::links[k].
+            rule = link::rule.
+            p = rule::premises[link::i][1].
+            rest = [
+                rule::premises[r] for r in arange(count(rule::premises)) if r != link::i & r != link::j
+            ].
+            large(atom) = {
+                few = matchable(atom, facts).
+                m = count(few[0]).
+                if(
+                    m == 0 | p::var < 0,
+                    false,
+                    {
+                        t = bind(unit, atom, hitsOf(few, m), mine).
+                        if(
+                            t::bound[p::var],
+                            store::total(sizes(free, bound(t::cols[p::var]), free)) > FEW_MARKS,
+                            false
+                        )
+                    }
+                )
+            }.
+            count([1 for atom in rest if large(atom)]) > 0
+        }.
+        over | count([1 for k in arange(count(inference::links)) if declares(k)]) > 0
+    }
+).
 
 # The derived quads that have a derivation through one of these facts, in the
 # view from before the change. `state::left` holds the derived quads that are
 # not marked yet. `over` says that more than `cap` of them are marked, and then
 # deriving everything again is cheaper.
-overdelete(state, deltas, ctx, local) = {
+overdelete(state, deltas, ctx, local) = if(
+    count(
+        [
+            1 for d in deltas if widely(ctx::before, ctx::inference, d::facts, d::mine, ctx::shared, local)
+        ]
+    ) > 0,
+    (left: state::left, marks: state::marks, size: state::size, over: true),
+    spreadOver(state, deltas, ctx, local)
+).
+spreadOver(state, deltas, ctx, local) = {
     found = stacked(
         [derive(ctx::before, ctx::inference, d::facts, d::mine, ctx::shared, local) for d in deltas]
     ).
@@ -797,7 +1058,9 @@ everything(db, inference) = {
     stated = all(store::viewed(db, db::layers, [0 for l in db::layers])).
     old = store::viewed(db, beneath(db), [1 for l in beneath(db)]).
     removal = layerOf(empty(4), all(old)).
-    view = with_(all_of(db), removal).
+    # Derive over the stated layers alone: a look up pays for every quad that a
+    # later layer takes away. Taking the old ones away joins what comes after.
+    view = store::viewed(db, db::layers, [0 for l in db::layers]).
     given = chosen(stated, member(stated[3], set)).
     made = derive(view, inference, given, false, shared, false).
     first = grow(
