@@ -624,7 +624,9 @@ applied(op, a, b) = if {
     else => exactNode(op, a::value, b::value)
 }.
 # ABS keeps the kind of its number, and a cast to double reads it as one.
-CASTS = ["ABS", "http://www.w3.org/2001/XMLSchema#double"].
+# Rounding leaves a whole number as it is, and other numbers are not read here.
+ROUNDING = ["CEIL", "FLOOR", "ROUND"].
+CASTS = ["ABS", "CEIL", "FLOOR", "ROUND", "http://www.w3.org/2001/XMLSchema#double"].
 function(e) = if(e::op == "Call", e::name in CASTS & count(e::args) == 1, false).
 called(name, a) = if {
     a::tag == "None" => missed;
@@ -632,6 +634,7 @@ called(name, a) = if {
         x = a::value.
         node(combine("max", x::value, combine("*", x::value, -1)), x::ok, x::scale, x::real)
     };
+    name in ROUNDING => if(a::value::real | a::value::scale > 0, missed, a);
     else => node(asDouble(a::value), a::value::ok, 0, true)
 }.
 # A division by a whole constant such as 4 or 100 ends after a few digits, so

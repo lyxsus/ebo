@@ -174,6 +174,8 @@ const QUERIES: &[&str] = &[
     "SELECT * { ?s :age ?a FILTER(IF(?a > 40, ?a, 0) > 45) }",
     "SELECT * { ?s ?p ?v FILTER(IF(?v > 20, ?v / 2, ?v * 2) < 30) }",
     "SELECT * { ?s :age ?a OPTIONAL { ?s :rate ?r } FILTER(IF(?r > 3, ?r, ?a) > 30) }",
+    "SELECT * { ?s :age ?a FILTER(FLOOR(?a) > 40 && CEIL(?a / 1) < 60) }",
+    "SELECT * { ?s ?p ?v FILTER(ROUND(?v) > 18) }",
     "SELECT * { ?s :born ?d FILTER(?d < \"1975-01-01T00:00:00Z\"^^xsd:dateTime) }",
     "SELECT * { ?s :active ?v FILTER(?v) }",
     "SELECT * { ?s :active ?v FILTER(?v = false) }",
