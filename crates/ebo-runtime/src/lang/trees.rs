@@ -185,15 +185,22 @@ fn marks(pieces: &[&str]) -> impl Iterator<Item = u64> {
 /// Cut a source where a line without indentation follows one that ends in a
 /// period. No token or statement that is complete before such a place goes on
 /// behind it, so the pieces of a program can be parsed one by one. What is
-/// not complete there is a mistake in its piece.
+/// not complete there is a mistake in its piece. The lines of a graph stay in
+/// one piece, whatever their indentation.
 fn pieces(source: &str) -> Vec<&str> {
     let mut pieces = vec![];
     let (mut start, mut at) = (0, 0);
     let mut ended = false;
-    for line in source.split_inclusive('\n') {
+    let mut graphs = Graphs::default();
+    while let Some(line) = source[at..].split_inclusive('\n').next() {
         if ended && line.starts_with(|c: char| !" \t\r\n\x0c".contains(c)) {
             pieces.push(&source[start..at]);
             start = at;
+        }
+        if let Some(graph) = graphs.at(source, at, line) {
+            at = graph.end;
+            ended = false;
+            continue;
         }
         at += line.len();
         let text = line.trim_ascii_end();
@@ -205,6 +212,176 @@ fn pieces(source: &str) -> Vec<&str> {
         pieces.push(&source[start..]);
     }
     pieces
+}
+
+/// The bytes before the first character of a line that is no space.
+fn indentation(line: &str) -> usize {
+    line.len() - line.trim_ascii_start().len()
+}
+
+/// Finds graphs by their lines. A wrong guess leads to a mistake in what is
+/// parsed, and then the whole source is parsed at once.
+#[derive(Default)]
+struct Graphs {
+    /// No line from here on closes a graph with less indentation.
+    open: usize,
+}
+
+struct Graph<'s> {
+    /// The text that starts a statement with such a graph.
+    head: [&'s str; 2],
+    /// The lines between the one that opens it and the one that closes it.
+    lines: Range<usize>,
+    /// Where the line that closes it starts.
+    end: usize,
+}
+
+impl Graphs {
+    /// The graph that the line at `at` opens as its last word.
+    fn at<'s>(&mut self, source: &'s str, at: usize, line: &'s str) -> Option<Graph<'s>> {
+        let text = line.trim_ascii();
+        let before = text.strip_suffix('{')?;
+        if text.starts_with('#') || !line.ends_with('\n') {
+            return None;
+        }
+        let head = if before.split_ascii_whitespace().next_back() == Some("graph") {
+            ["x = graph ", "{"]
+        } else if before.starts_with("graph ") && before.split_ascii_whitespace().count() == 2 {
+            [before, "{"]
+        } else {
+            return None;
+        };
+        let least = indentation(line);
+        if least < self.open {
+            return None;
+        }
+        let first = at + line.len();
+        let mut end = first;
+        for line in source[first..].split_inclusive('\n') {
+            if line.trim_ascii_start().starts_with('}') && indentation(line) <= least {
+                return Some(Graph {
+                    head,
+                    lines: first..end,
+                    end,
+                });
+            }
+            end += line.len();
+        }
+        self.open = least + 1;
+        None
+    }
+}
+
+/// A text without most of its facts, which other parsers read as the graphs of
+/// small statements.
+struct Hollow {
+    text: String,
+    /// Where facts are missing, with the texts that have them. A number says
+    /// how much of such a text comes before the facts.
+    graphs: Vec<(usize, Vec<(usize, String)>)>,
+}
+
+/// Take the facts out of the large graphs of a text, in parts of `share` bytes.
+fn hollow(source: &str, share: usize) -> Option<Hollow> {
+    let mut hollow = Hollow {
+        text: String::new(),
+        graphs: vec![],
+    };
+    let mut graphs = Graphs::default();
+    let (mut at, mut copied) = (0, 0);
+    while let Some(line) = source[at..].split_inclusive('\n').next() {
+        let Some(graph) = graphs.at(source, at, line) else {
+            at += line.len();
+            continue;
+        };
+        at = graph.end;
+        if graph.lines.len() < 2 * share {
+            continue;
+        }
+        // The facts start behind the brace, and end with the last of them.
+        let start = source[..graph.lines.start].trim_ascii_end().len();
+        let facts = source[start..graph.end].trim_ascii_end();
+        let parts = parts(facts, graph.lines.start - start, share);
+        hollow.text.push_str(&source[copied..start]);
+        let head = graph.head.concat();
+        let part = |facts: &str| (head.len(), format!("{head}{facts}\n}}."));
+        let parts = parts.into_iter().map(part).collect();
+        hollow.graphs.push((hollow.text.len(), parts));
+        copied = start + facts.len();
+    }
+    hollow.text.push_str(&source[copied..]);
+    (!hollow.graphs.is_empty()).then_some(hollow)
+}
+
+/// Cut facts behind the period that ends a line, if the next one has the
+/// indentation of the first. `first` is where the first line starts.
+fn parts(facts: &str, first: usize, share: usize) -> Vec<&str> {
+    let mut parts = vec![];
+    let (mut start, mut at) = (0, first);
+    let mut least = None;
+    let mut ended = None;
+    // Lines without any facts are not among them.
+    for line in facts.get(first..).unwrap_or_default().split_inclusive('\n') {
+        let text = line.trim_ascii_end();
+        if !text.is_empty() {
+            let here = indentation(line);
+            if let Some(end) = ended
+                && here == *least.get_or_insert(here)
+                && end - start >= share
+            {
+                parts.push(&facts[start..end]);
+                start = end;
+            }
+            least.get_or_insert(here);
+        }
+        ended = text.ends_with('.').then_some(at + text.len());
+        at += line.len();
+    }
+    parts.push(&facts[start..]);
+    parts
+}
+
+/// Parse texts at the same time, and the facts of a large graph too.
+fn spread(texts: &[&str], share: usize, run: impl Fn(&[&str]) -> Vec<Parse>) -> Vec<Parse> {
+    let hollows: Vec<_> = texts.iter().map(|text| hollow(text, share)).collect();
+    if hollows.iter().all(Option::is_none) {
+        return run(texts);
+    }
+    let mut all: Vec<&str> = vec![];
+    for (text, hollow) in texts.iter().zip(&hollows) {
+        let Some(hollow) = hollow else {
+            all.push(text);
+            continue;
+        };
+        all.push(&hollow.text);
+        let parts = hollow.graphs.iter().flat_map(|(_, parts)| parts);
+        all.extend(parts.map(|(_, text)| text.as_str()));
+    }
+    let mut parsed = run(&all).into_iter();
+    let mut next = || parsed.next().expect("a tree for each text");
+    let each = texts.iter().zip(&hollows).map(|(text, hollow)| {
+        let whole = next();
+        let Some(hollow) = hollow else {
+            return whole;
+        };
+        let mut whole = Some(whole);
+        let graphs: Vec<_> = (hollow.graphs.iter())
+            .map(|(at, parts)| {
+                let parts: Vec<_> = parts.iter().map(|(head, _)| (*head, next())).collect();
+                (*at, parts)
+            })
+            .collect();
+        // Later facts first, so that the earlier places stay where they are.
+        for (at, parts) in graphs.iter().rev() {
+            whole = whole
+                .filter(|whole| whole.diagnostics.is_empty())
+                .and_then(|whole| image::fill(&whole, *at, parts));
+        }
+        whole
+            .or_else(|| run(&[text]).pop())
+            .expect("a tree for each text")
+    });
+    each.collect()
 }
 
 /// Another version of a source.
@@ -306,7 +483,12 @@ pub(super) fn parse(
             }));
         }
     }
-    let mut new = run(&texts).into_iter();
+    let bytes: usize = texts.iter().map(|text| text.len()).sum();
+    let mut new = match super::boot::parsers() {
+        1 => run(&texts),
+        n => spread(&texts, (bytes / n).max(SMALL), &run),
+    }
+    .into_iter();
     let each = sources.iter().zip(plans).map(|(source, plan)| {
         let (pieces, parts, old) = match plan {
             Plan::Known(parsed) => return parsed,
@@ -461,5 +643,73 @@ mod tests {
             }
         }
         assert!(reused > 10, "{reused}");
+    }
+
+    /// Graphs whose facts several parsers read, and texts that only look alike.
+    #[test]
+    fn graphs_in_parts_make_the_tree_of_the_whole() {
+        let facts = |space: &str, end: &str| {
+            let fact = |i: usize| match i % 7 {
+                0 => format!("{space}a{i} {{ knows a1;{end}{space}  age {i} }}.{end}"),
+                1 => format!("{space}# Not a fact.{end}{end}{space}a{i} age 1. # one.{end}"),
+                2 => format!("{space}a{i} says \"one.\\{end}{space}two.\".{end}"),
+                3 => format!("{space}  a{i} knows a1.{end}"),
+                // Without indentation this looks like the end of the graph.
+                4 if space.is_empty() => String::new(),
+                4 => format!("{space}a{i} {{{end}{space}knows a1{end}{space}}}.{end}"),
+                _ => format!("{space}a{i} age {i}.{end}"),
+            };
+            (0..140).map(fact).collect::<String>()
+        };
+        let plain = facts("", "\n");
+        let deep = facts("  ", "\n");
+        let far = facts("        ", "\n");
+        let good = [
+            format!(":: = <urn:t:>.\ng = graph {{\n{plain}}}.\nx = 1.\n"),
+            format!("g = graph {{\n{deep}}}.\nh = [1, graph {{\n{deep}\n  }}].\nx = 1.\n"),
+            format!("graph first {{\n{deep}}}.\ngraph <urn:b> {{\n\n{deep}  # The end.\n}}.\n"),
+            format!("f() = {{\n    g = graph {{\n{far}    }}.\n    g\n}}.\n"),
+            format!("g = graph {{\r\n{}}}.\r\n", facts("\t", "\r\n")),
+        ];
+        let bad = [
+            format!("g = graph {{\n{deep}  a knows.\n{deep}}}.\n"),
+            format!("g = graph {{\n{deep}  a {{ knows b.\n{deep}}}.\n"),
+            format!("g = graph {{\n{deep}  }}. h = graph {{\n{deep}}}.\n"),
+            format!("graph first {{\n{deep}  ...x.\n{deep}}}.\n"),
+            format!("s = \"\"\"\ng = graph {{\n{deep}}}.\n\"\"\".\n"),
+            format!("g = graph {{\n{deep}"),
+            format!("g = graph {{\n{}}}.\n", "\n".repeat(3000)),
+            format!("g = graph {{\n{deep}}}.\ng = 1.\n"),
+        ];
+        let run = |texts: &[&str]| super::super::boot::all(texts, Entry::Program);
+        for (source, certain) in
+            (good.iter().map(|s| (s, true))).chain(bad.iter().map(|s| (s, false)))
+        {
+            let right = run(&[source]).pop().unwrap();
+            for share in [40, 300, 1000] {
+                let calls = std::cell::Cell::new(0);
+                let count = |texts: &[&str]| {
+                    calls.set(calls.get() + 1);
+                    run(texts)
+                };
+                let parsed = spread(&[source], share, count).pop().unwrap();
+                assert!(image::encode(&parsed) == image::encode(&right), "{source}");
+                assert_eq!(parsed.diagnostics, right.diagnostics, "{source}");
+                if certain {
+                    assert!(right.diagnostics.is_empty(), "{:?}", right.diagnostics);
+                    assert_eq!(calls.get(), 1, "{share} {source}");
+                    let hollow = hollow(source, share).expect("a large graph");
+                    let most = hollow.graphs.iter().map(|(_, parts)| parts.len()).max();
+                    assert!(most > Some(1), "{share}");
+                }
+            }
+            if certain {
+                let pieces = pieces(source);
+                assert!(
+                    run(&pieces).iter().all(|p| p.diagnostics.is_empty()),
+                    "{pieces:?}"
+                );
+            }
+        }
     }
 }

@@ -239,6 +239,48 @@ pub fn join(slices: &[Slice<'_>]) -> Option<Parse> {
     })
 }
 
+/// Put the facts of some graphs into a graph of another tree, behind the brace
+/// that ends at `at`. Each of `parts` is a statement with one graph, which
+/// starts with `head` bytes up to its brace and ends in a line break, a brace
+/// and a period. Nothing if one of them has another form.
+pub fn fill(whole: &Parse, at: usize, parts: &[(usize, Parse)]) -> Option<Parse> {
+    let body = |parsed: &Parse, at: usize| {
+        let root = parsed.root();
+        let brace = root.token_at_offset(rowan::TextSize::try_from(at).ok()?);
+        let brace = brace.left_biased().filter(|t| t.kind() == Kind::LBrace)?;
+        let body = brace.parent().filter(|n| n.kind() == Kind::GraphBody)?;
+        (usize::from(brace.text_range().end()) == at).then_some((brace, body))
+    };
+    let mut facts = vec![];
+    for (head, parsed) in parts {
+        let (brace, inner) = body(parsed, *head)?;
+        let last = inner.last_token()?;
+        let end = parsed.root().text_range().end();
+        if !parsed.diagnostics.is_empty()
+            || last.kind() != Kind::RBrace
+            || usize::from(last.text_range().end()) + 1 != usize::from(end)
+        {
+            return None;
+        }
+        let green = inner.green();
+        let mut children = green.children().skip(brace.index() + 1);
+        children.next_back()?;
+        children
+            .next_back()?
+            .into_token()
+            .filter(|t| t.text() == "\n")?;
+        facts.extend(children.map(|child| child.to_owned()));
+    }
+    let (brace, outer) = body(whole, at)?;
+    let next = brace.index() + 1;
+    let green = outer.green().splice_children(next..next, facts);
+    Some(Parse {
+        entry: whole.entry,
+        green: outer.replace_with(green),
+        diagnostics: whole.diagnostics.clone(),
+    })
+}
+
 impl Kind {
     pub(crate) fn from_byte(raw: u8) -> Option<Self> {
         (usize::from(raw) < Kind::ALL.len())
