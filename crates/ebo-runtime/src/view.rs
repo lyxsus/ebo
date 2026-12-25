@@ -18,13 +18,34 @@ use oxrdf::{
 };
 use oxttl::{TriGParser, TurtleParser};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// Per graph, by the numbers of a triple in that graph.
 type Origins = HashMap<GraphName, HashMap<Row, Vec<Rc<Origin>>>>;
+
+/// What one `add` or `remove` touched, so that two revisions can be
+/// compared without reading their whole graphs.
+struct Revision {
+    /// The data and the graph before and after this edit.
+    from: (u64, u64),
+    to: (u64, u64),
+    name: GraphName,
+    touched: Vec<Triple>,
+}
+
+/// How many edits back a revision can be compared this way.
+const STEPS: usize = 32;
+
+fn stamp() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// The one-based event numbers of each triple in a Turtle file.
 struct Events {
@@ -67,6 +88,10 @@ pub struct Data {
     origins: Rc<Origins>,
     /// The rule program whose conclusions fill the default graph.
     derivation: Option<Rc<crate::logic::Derivation>>,
+    /// Names this data among all others. A copy keeps it.
+    stamp: u64,
+    /// The latest edits that led here, the oldest first.
+    steps: Vec<Rc<Revision>>,
 }
 
 impl std::fmt::Debug for Data {
@@ -109,6 +134,8 @@ impl Data {
             events: None,
             origins: Rc::default(),
             derivation: None,
+            stamp: stamp(),
+            steps: Vec::new(),
         }
     }
 
@@ -182,6 +209,8 @@ impl Data {
             original: None,
             origins: Rc::default(),
             derivation: None,
+            stamp: stamp(),
+            steps: Vec::new(),
         })
     }
 
@@ -245,6 +274,8 @@ impl Data {
             events: None,
             derivation: None,
             origins: Rc::new(origins),
+            stamp: stamp(),
+            steps: Vec::new(),
         }
     }
 
@@ -302,6 +333,8 @@ impl Data {
             events: None,
             derivation: None,
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
+            stamp: stamp(),
+            steps: Vec::new(),
         })
     }
 
@@ -337,6 +370,8 @@ impl Data {
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
             events: None,
             derivation: None,
+            stamp: stamp(),
+            steps: Vec::new(),
         })
     }
 
@@ -374,6 +409,8 @@ impl Data {
                 }
             }
         }
+        let stamp = stamp();
+        let steps = self.stepped(name, &dataset, stamp, other);
         Ok(Self {
             source: format!("({} {name} + {})", self.source, other.source),
             original: Some(self.original.clone().unwrap_or(source)),
@@ -381,6 +418,8 @@ impl Data {
             events: self.events.clone(),
             derivation: self.derivation.clone(),
             origins,
+            stamp,
+            steps,
         })
     }
 
@@ -402,6 +441,8 @@ impl Data {
                 *known = std::mem::take(known).into_iter().map(moved).collect();
             }
         }
+        let stamp = stamp();
+        let steps = self.stepped(name, &dataset, stamp, other);
         Ok(Self {
             source: format!("({} {name} - {})", self.source, other.source),
             original: Some(
@@ -413,7 +454,65 @@ impl Data {
             events: self.events.clone(),
             derivation: self.derivation.clone(),
             origins,
+            stamp,
+            steps,
         })
+    }
+
+    /// The edits of a revision made by adding or removing `other`.
+    fn stepped(
+        &self,
+        name: &GraphName,
+        dataset: &Dataset,
+        stamp: u64,
+        other: &Data,
+    ) -> Vec<Rc<Revision>> {
+        let edit = other.dataset.default_graph();
+        let version = |d: &Dataset| d.graph(name).map_or(0, |g| g.version());
+        // A large edit costs as much to remember as to find again.
+        let size = dataset.graph(name).map_or(0, |g| g.rows().len());
+        if edit.rows().len() > 64 + size / 8 {
+            return Vec::new();
+        }
+        let skip = (self.steps.len() + 1).saturating_sub(STEPS);
+        let mut steps = self.steps[skip..].to_vec();
+        steps.push(Rc::new(Revision {
+            from: (self.stamp, version(&self.dataset)),
+            to: (stamp, version(dataset)),
+            name: name.clone(),
+            touched: edit.triples().map(|t| t.into_owned()).collect(),
+        }));
+        steps
+    }
+
+    /// Every triple of graph `name` whose presence or sources can differ
+    /// between `before` and this revision of it, if the edits are known.
+    pub(crate) fn touched_since(
+        &self,
+        before: &Data,
+        name: &GraphName,
+    ) -> Option<HashSet<&Triple>> {
+        let version = |d: &Data| d.dataset.graph(name).map_or(0, |g| g.version());
+        // Sources without an edit of their own carry this label.
+        let kept = before.original.as_deref().unwrap_or(before.source.as_str());
+        if self.original.as_deref() != Some(kept) {
+            return None;
+        }
+        let mut at = (self.stamp, version(self));
+        let mut touched = HashSet::new();
+        for step in self.steps.iter().rev() {
+            if step.to != at {
+                return None;
+            }
+            if step.name == *name {
+                touched.extend(&step.touched);
+            }
+            at = step.from;
+            if at == (before.stamp, version(before)) {
+                return Some(touched);
+            }
+        }
+        None
     }
 }
 
@@ -688,6 +787,22 @@ impl View {
         self.arena.fact(id)
     }
 
+    /// The fact that states `triple`, if there is one.
+    pub(crate) fn find(&self, triple: &Triple) -> Option<Fact<'_>> {
+        let lookup = |term: Term| {
+            self.graph.terms.lookup(&match term {
+                Term::NamedNode(iri) => Ground::Iri(Arc::new(iri)),
+                term => Ground::Other(term.to_string().into()),
+            })
+        };
+        let row = [
+            lookup(triple.subject.clone().into())?,
+            lookup(triple.predicate.clone().into())?,
+            lookup(triple.object.clone())?,
+        ];
+        Some(self.fact(crate::reason::fact_id(&self.graph, &row)?))
+    }
+
     pub fn is_canonical(&self) -> bool {
         self.visible.is_some()
     }
@@ -752,6 +867,8 @@ impl View {
             events: None,
             derivation: None,
             origins: Rc::new(HashMap::from([(GraphName::DefaultGraph, origins)])),
+            stamp: stamp(),
+            steps: Vec::new(),
         }
     }
 

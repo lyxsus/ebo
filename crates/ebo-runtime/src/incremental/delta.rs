@@ -2,10 +2,14 @@
 //! their dependents. Neither arena numbering nor the chosen display proof is
 //! part of the comparison.
 use super::{Result, Row, View, err};
-use crate::{Ground, reason::Basis};
+use crate::{
+    Ground,
+    reason::{Basis, Fact, Regime},
+};
+use oxrdf::Triple;
 use std::{
     cell::OnceCell,
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     rc::{Rc, Weak},
 };
 type Key<'a> = [&'a Ground; 3];
@@ -103,6 +107,40 @@ impl Delta {
                 "expected tracked raw views with the same graph and profile",
             ));
         }
+        // Without rules a fact's only support is its own sources, so the
+        // edits between two revisions say where to look.
+        if a.profile == Regime::None
+            && let Some(touched) = b.data.touched_since(&a.data, &a.name)
+        {
+            return Ok(Self::at(a, b, touched));
+        }
+        Self::compare(a, b)
+    }
+    fn at(a: &View, b: &View, touched: HashSet<&Triple>) -> Self {
+        let mut delta = Self::default();
+        for triple in touched {
+            let row = |f: Fact| f.triple.map(Ground::clone);
+            match (a.find(triple), b.find(triple)) {
+                (None, Some(new)) => {
+                    delta.inserted.insert(row(new));
+                }
+                (Some(old), None) => {
+                    delta.deleted.insert(row(old));
+                }
+                (Some(old), Some(new)) => {
+                    if let (Basis::Asserted(x), Basis::Asserted(y)) = (old.basis(), new.basis())
+                        && x.origins != y.origins
+                    {
+                        delta.evidence.insert(row(new));
+                    }
+                }
+                (None, None) => (),
+            }
+        }
+        delta
+    }
+    /// Read both graphs whole.
+    fn compare(a: &View, b: &View) -> Result<Self> {
         let mut dependents = HashMap::new();
         let old = index(a, &mut dependents);
         let new = index(b, &mut dependents);
@@ -141,5 +179,68 @@ impl Delta {
     }
     pub fn is_empty(&self) -> bool {
         self.inserted.is_empty() && self.deleted.is_empty() && self.evidence.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::Data;
+    use oxrdf::GraphName;
+
+    fn data(source: &str, triples: &[(u32, u32)]) -> Data {
+        let text: String = triples
+            .iter()
+            .map(|(s, o)| format!("<urn:s{s}> <urn:p> <urn:o{o}> .\n"))
+            .collect();
+        Data::load(&format!("{source}.ttl"), text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn known_edits_give_the_delta_that_comparing_whole_graphs_gives() {
+        let view = |data: &Rc<Data>| {
+            View::tracked(
+                data.clone(),
+                Regime::None,
+                GraphName::DefaultGraph,
+                Default::default(),
+            )
+            .unwrap()
+        };
+        // Few names, so edits often meet facts that are already there.
+        let mut seed = 1u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % n
+        };
+        let all: Vec<_> = (0..40).map(|i| (i % 8, i % 5)).collect();
+        let mut revisions = vec![Rc::new(data("start", &all))];
+        for step in 0..60 {
+            let edit: Vec<_> = (0..1 + next(3)).map(|_| (next(10), next(6))).collect();
+            let edit = data(&format!("e{}", step % 7), &edit);
+            let last = revisions.last().unwrap();
+            let data = if next(2) == 0 {
+                last.add(&GraphName::DefaultGraph, &edit)
+            } else {
+                last.remove(&GraphName::DefaultGraph, &edit)
+            };
+            revisions.push(Rc::new(data.unwrap()));
+        }
+        let mut known = 0;
+        for (i, before) in revisions.iter().enumerate() {
+            for after in revisions[i + 1..].iter().step_by(3) {
+                let (a, b) = (view(before), view(after));
+                let Some(touched) = after.touched_since(before, &GraphName::DefaultGraph) else {
+                    continue;
+                };
+                known += 1;
+                let fast = Delta::at(&a, &b, touched);
+                let full = Delta::compare(&a, &b).unwrap();
+                assert_eq!(fast.inserted, full.inserted);
+                assert_eq!(fast.deleted, full.deleted);
+                assert_eq!(fast.evidence, full.evidence);
+            }
+        }
+        assert!(known > 300, "{known}");
     }
 }

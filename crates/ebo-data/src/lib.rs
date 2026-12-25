@@ -14,7 +14,13 @@ use ebo_syntax::{Diagnostic, Entry, Parse, TextRange, parse};
 use indexmap::IndexMap;
 use names::{Names, Ranges};
 use oxrdf::{GraphName, TermRef, Triple, TripleRef};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 /// Exchange profile for this reader and writer. The host may pin this value
 /// without changing the Ebo document or interpreting a comment as metadata.
@@ -26,6 +32,7 @@ pub const DATA_PROFILE: &str = "ebo-data/0.2";
 pub struct Graph {
     names: Arc<Names>,
     rows: Arc<IndexMap<Row, Ranges>>,
+    version: u64,
 }
 
 impl Graph {
@@ -46,6 +53,17 @@ impl Graph {
     /// All triples as numbers, in the order of `triples`.
     pub fn rows(&self) -> impl ExactSizeIterator<Item = Row> {
         self.rows.keys().copied()
+    }
+
+    /// Graphs with the same version have the same rows: a copy keeps the
+    /// number, and every change takes a number that no graph had before.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn touch(&mut self) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.version = NEXT.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The numbers of a triple that this graph contains.
@@ -99,6 +117,7 @@ impl Graph {
 
     /// Add one assertion and return the position of its triple.
     fn insert(&mut self, triple: Triple, ranges: &[TextRange]) -> usize {
+        self.touch();
         let names = Arc::make_mut(&mut self.names);
         let row = [
             names.intern(triple.subject.into()),
@@ -127,8 +146,10 @@ impl Graph {
     fn extend(&mut self, other: &Self) {
         if self.rows.is_empty() {
             *self = other.clone();
+            self.touch();
             return;
         }
+        self.touch();
         let numbers = (!Arc::ptr_eq(&self.names, &other.names)).then(|| self.adopt(other));
         let rows = Arc::make_mut(&mut self.rows);
         for (&row, ranges) in &*other.rows {
@@ -143,6 +164,7 @@ impl Graph {
     fn subtract(&mut self, other: &Self) {
         let gone: HashSet<Row> = other.triples().filter_map(|t| self.row(t)).collect();
         if !gone.is_empty() {
+            self.touch();
             Arc::make_mut(&mut self.rows).retain(|row, _| !gone.contains(row));
         }
     }
@@ -321,6 +343,7 @@ impl Dataset {
                 rows.map(|(row, ranges)| (row.map(|id| numbers[id as usize]), ranges.clone()))
                     .collect(),
             );
+            fresh.touch();
             *graph = fresh;
         }
     }
