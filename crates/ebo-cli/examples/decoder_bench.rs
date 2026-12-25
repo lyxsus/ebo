@@ -57,7 +57,7 @@ fn weights(root: &Path, config: &Json) -> Result<(Value, ModelCache)> {
         for (key, t) in archive.tensors() {
             if map.as_ref().is_some_and(|m| m.get(key) != Some(&name))
                 || tensors
-                    .insert(key.clone(), Value::Dense(t.clone()))
+                    .insert(key.clone(), Value::Dense(Box::new(t.clone())))
                     .is_some()
             {
                 return Err(format!("duplicate or misassigned parameter {key}"));

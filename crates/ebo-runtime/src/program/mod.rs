@@ -62,6 +62,7 @@ mod computation;
 mod dense;
 mod discovery;
 mod fuse;
+mod hands;
 mod integers;
 mod json;
 mod keys;

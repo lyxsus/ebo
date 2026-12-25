@@ -4,10 +4,11 @@
 //! bits therefore match the scalar loop on every machine, vector width and
 //! thread count. A host that asks for fast math also gets fused
 //! multiply-adds, whose bits differ, where the processor has them.
+use super::hands;
 use rayon::prelude::*;
 use std::{
     ops::{Add, Mul, Range},
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
 };
 
 pub(super) trait Real:
@@ -234,7 +235,7 @@ const ROWS: usize = 4;
 const TILE: usize = 8;
 /// Multiply-adds worth handing to another thread.
 const GRAIN: usize = 1 << 17;
-const STREAM: usize = 512;
+const STREAM: usize = 256;
 
 /// Host threads for one kernel. RAYON_NUM_THREADS lowers it.
 pub(super) fn threads() -> usize {
@@ -295,6 +296,18 @@ fn step<T: Real, const F: bool>(sum: T, a: T, b: T) -> T {
     if F { a.fused(b, sum) } else { sum + a * b }
 }
 
+/// Do something with each part, on several threads.
+fn spread<P: Send>(parts: Vec<P>, work: impl Fn(P) + Sync) {
+    let parts: Vec<_> = parts.into_iter().map(|p| Mutex::new(Some(p))).collect();
+    let one = |i: usize| {
+        let part = parts[i].lock().ok().and_then(|mut part| part.take());
+        work(part.expect("a part that nobody took"))
+    };
+    if !hands::share(threads(), parts.len(), &one) {
+        (0..parts.len()).into_par_iter().for_each(one)
+    }
+}
+
 /// z = x @ w for row-major x[m, k] and z[m, n].
 pub(super) fn product<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, z: &mut [T]) {
     if x.is_empty() || w.cells.is_empty() || z.is_empty() {
@@ -328,20 +341,14 @@ pub(super) fn product<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, z: &mut [T
             parts.push((edge(i)..edge(i + 1), part));
             rest = tail;
         }
-        parts
-            .into_par_iter()
-            .for_each(|(range, part)| columns(x, w, range, part));
+        spread(parts, |(range, part)| columns(x, w, range, part));
         return;
     }
-    let parts: Vec<_> = (0..tasks)
-        .into_par_iter()
-        .map(|i| {
-            let range = edge(i)..edge(i + 1);
-            let mut part = vec![T::default(); m * range.len()];
-            columns(x, w, range.clone(), &mut part);
-            (range, part)
-        })
-        .collect();
+    let mut parts: Vec<_> = (0..tasks).map(|i| (edge(i)..edge(i + 1), vec![])).collect();
+    spread(parts.iter_mut().collect(), |(range, part)| {
+        part.resize(m * range.len(), T::default());
+        columns(x, w, range.clone(), part);
+    });
     for (range, part) in parts {
         for (row, values) in z.chunks_exact_mut(n).zip(part.chunks_exact(range.len())) {
             row[range.clone()].copy_from_slice(values)
