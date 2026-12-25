@@ -1,0 +1,7 @@
+# Rules and theories of std::logic.
+...std::prelude.
+...std::logic::prelude.
+:: = <urn:x:>.
+# --- A rule and a theory are values.
+r = rule([[?x, ::p, ?y], [?y, ::p, ?z]], [?x, ::p, ?z]).
+[r, theory([r, rule([[?a, ?q, ?b]], [?b, ?q, ?a])]), theory([])].

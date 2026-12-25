@@ -1,0 +1,17 @@
+# Rules that Ebo refuses.
+...std::prelude.
+...std::logic::prelude.
+:: = <urn:x:>.
+# --- A variable of the head must be in the body.
+rule([[?x, ::p, ?y]], [?x, ::q, ?z]).
+# ---
+rule([], [::a, ::p, ::b]).
+# ---
+rule([[?x, ::p, "s"]], [?x, ::p, ?x]).
+# ---
+rule([[?x, ::p]], [?x, ::p, ?x]).
+# ---
+r = rule([[?x, ::p, ?y]], [?x, ::p, ?y]).
+theory([r, r]).
+# ---
+theory([1]).

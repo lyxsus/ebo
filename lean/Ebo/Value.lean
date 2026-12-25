@@ -58,6 +58,18 @@ inductive Expr where
   | other (kind text : String) (parts : List Expr)
   deriving Repr, Inhabited
 
+/-- A part of a triple in a rule: an IRI or a variable such as `?x`. -/
+inductive Part where
+  | name (iri : String)
+  | var (name : String)
+  deriving DecidableEq, Repr
+
+/-- A rule. Each variable of the head must be in the body. -/
+structure Clause where
+  body : List (Part × Part × Part)
+  head : Part × Part × Part
+  deriving DecidableEq, Repr
+
 mutual
 inductive Value where
   | int (n : Int)
@@ -86,6 +98,9 @@ inductive Value where
   | snapshot (g : Rdf.Graph) (coverage : Rdf.Coverage)
   | pattern (p : Rdf.Plan)
   | rows (r : Rdf.Rows)
+  | clause (c : Clause)
+  /-- Rules in their order. -/
+  | theory (rules : List Clause)
   /-- A value that only the host knows, such as a table. -/
   | foreign (id : Nat)
 

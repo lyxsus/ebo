@@ -394,7 +394,60 @@ def defined : List String :=
   ["urn:ebo:std:collections#count", "urn:ebo:std:collections#map",
     "urn:ebo:std:collections#iterate", "urn:ebo:std:rdf#snapshot",
     "urn:ebo:std:rdf#snapshot(complete)", "urn:ebo:std:rdf#match", "urn:ebo:std:rdf#project",
-    "urn:ebo:std:rdf#atLeast(by,distinct)"] ++ Dense.names
+    "urn:ebo:std:rdf#atLeast(by,distinct)", "urn:ebo:std:logic#rule",
+    "urn:ebo:std:logic#theory"] ++ Dense.names
+
+def Value.part : Value → Reply ⊕ Part
+  | .iri s => .inr (.name s)
+  | .variable x => .inr (.var x)
+  | v => .inl <| bif v.inert then .fails "expected an IRI or a bare logical variable" else .ask
+
+def template : Value → Reply ⊕ (Part × Part × Part)
+  | .list [s, p, o] => match s.part, p.part, o.part with
+    | .inr s, .inr p, .inr o => .inr (s, p, o)
+    | .inl r, _, _ | _, .inl r, _ | _, _, .inl r => .inl r
+  | .list _ => .inl (.fails "expected [subject, predicate, object]")
+  | v => .inl <| bif v.inert then .fails "expected a triple template" else .ask
+
+def templates : List Value → Reply ⊕ List (Part × Part × Part)
+  | [] => .inr []
+  | v :: rest => match template v with
+    | .inl r => .inl r
+    | .inr t => match templates rest with
+      | .inl r => .inl r
+      | .inr ts => .inr (t :: ts)
+
+def Part.isVar : Part → Bool
+  | .var _ => true
+  | .name _ => false
+
+def Clause.parts (t : Part × Part × Part) : List Part := [t.1, t.2.1, t.2.2]
+
+/-- `rule(body, head)` -/
+def rule (body : List Value) (head : Value) : Reply := match templates body with
+  | .inl r => r
+  | .inr body => match template head with
+    | .inl r => r
+    | .inr head =>
+      bif body.isEmpty || decide (body.length > 32) then .fails "a rule requires 1..=32 premises"
+      else bif (Clause.parts head).all fun p => !p.isVar || (body.flatMap Clause.parts).contains p
+        then .value (.clause ⟨body, head⟩)
+      else .fails "unbound head variable"
+
+def clauses : List Value → Reply ⊕ List Clause
+  | [] => .inr []
+  | .clause c :: rest => match clauses rest with
+    | .inl r => .inl r
+    | .inr cs => .inr (c :: cs)
+  | v :: _ => .inl <| bif v.inert then .fails "theory requires a list of rules" else .ask
+
+/-- `theory(rules)` -/
+def theory (items : List Value) : Reply := match clauses items with
+  | .inl r => r
+  | .inr cs =>
+    bif decide (cs.length > 1024) then .fails "at most 1024 rules per theory"
+    else bif cs.eraseDups.length == cs.length then .value (.theory cs)
+    else .fails "duplicate clause in theory"
 
 /-- `sum` of a list adds its items to 0 from left to right. -/
 def total : List Value → Value → Reply
@@ -408,6 +461,8 @@ def total : List Value → Value → Reply
 def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     (args : List Value) : Outcome :=
   match iri, args with
+  | "urn:ebo:std:logic#rule", [.list body, head] => Reply.outcome h iri args (rule body head)
+  | "urn:ebo:std:logic#theory", [.list items] => Reply.outcome h iri args (theory items)
   | "urn:ebo:std:math#sum", [.list items] => Reply.outcome h iri args (total items (.int 0))
   | "urn:ebo:std:collections#count", [v] => Reply.outcome h iri args <| match v with
     | .list items => .value (.int items.length)
@@ -608,6 +663,8 @@ theorem le_standard (h : Host) {f g : Value → List Value → Outcome}
     (standard .unknown f iri args).le (standard h g iri args) := by
   unfold standard
   split
+  · exact le_reply _ _ _ _
+  · exact le_reply _ _ _ _
   · exact le_reply _ _ _ _
   · exact le_reply _ _ _ _
   · split

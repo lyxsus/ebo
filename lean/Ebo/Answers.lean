@@ -29,6 +29,8 @@ deriving instance ToExpr for Tensor.Dtype
 deriving instance ToExpr for Tensor.Cells
 deriving instance ToExpr for Tensor
 deriving instance ToExpr for Weights
+deriving instance ToExpr for Part
+deriving instance ToExpr for Clause
 
 /-- A value as a Lean term. A function has none, because it carries every
 definition around it. -/
@@ -59,6 +61,8 @@ partial def Value.quoted : Value → Option Quoted
     some <| mkApp2 (mkConst ``Value.snapshot) (toExpr (g : List Rdf.Triple)) (toExpr c)
   | .pattern p => some <| mkApp (mkConst ``Value.pattern) (toExpr p)
   | .rows r => some <| mkApp (mkConst ``Value.rows) (toExpr r)
+  | .clause c => some <| mkApp (mkConst ``Value.clause) (toExpr c)
+  | .theory rs => some <| mkApp (mkConst ``Value.theory) (toExpr rs)
   | .function .. | .foreign _ => none
 where
   listed (type : Quoted) (items : List Quoted) : Quoted :=
@@ -81,6 +85,15 @@ def Tensor.json (t : Tensor) : Json :=
     | .real _ xs => xs.map Float.Num.json
   Json.mkObj [("cells", Json.arr cells.toArray), ("dtype", t.dtype.name), ("kind", "tensor"),
     ("shape", toJson t.shape)]
+
+def Part.text : Part → String
+  | .name s => s
+  | .var x => x
+
+def Clause.json (c : Clause) : Json :=
+  let row := fun (t : Part × Part × Part) => toJson [t.1.text, t.2.1.text, t.2.2.text]
+  Json.mkObj [("body", Json.arr (c.body.map row).toArray), ("head", row c.head),
+    ("kind", "clause")]
 
 /-- A value as JSON, in the form of `ebo run --json`. A graph carries its
 triples, and rows the number of their witnesses. -/
@@ -108,6 +121,8 @@ partial def Value.json : Value → Json
   | .pattern p => Json.mkObj [("kind", "pattern"), ("columns", toJson p.columns)]
   | .rows r => Json.mkObj [("kind", "rows"), ("columns", toJson r.columns),
       ("keys", toJson (r.keys.map (·.map (·.shown)))), ("witness_count", r.bag.length)]
+  | .clause c => c.json
+  | .theory rs => Json.mkObj [("kind", "theory"), ("rules", Json.arr (rs.map Clause.json).toArray)]
   | .foreign _ => Json.null
 
 /-- The standard functions and the syntax in an expression that only the host
