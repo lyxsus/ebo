@@ -37,29 +37,33 @@ regex-syntax = "0.8"
 rustc-hash = "2"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-cranelift = "0.138"
-cranelift-jit = "0.138"
-cranelift-module = "0.138"
-cranelift-native = "0.138"
+cranelift = { version = "0.138", optional = true }
+cranelift-jit = { version = "0.138", optional = true }
+cranelift-module = { version = "0.138", optional = true }
+cranelift-native = { version = "0.138", optional = true }
 stacker = "0.1"
 libmimalloc-sys = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }
-pollster = "0.4"
-wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12"] }
+pollster = { version = "0.4", optional = true }
+wgpu = { version = "31", optional = true, default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12"] }
+naga = { version = "31", optional = true, features = ["wgsl-in"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError"] }
-objc2-metal = { version = "0.3.2", default-features = false, features = [
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-metal = { version = "0.3.2", optional = true, default-features = false, features = [
     "std", "block2", "MTLAllocation", "MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder",
     "MTLCommandQueue", "MTLComputeCommandEncoder", "MTLComputePipeline",
     "MTLDevice", "MTLLibrary", "MTLResource", "MTLTypes",
 ] }
 
-[dev-dependencies]
-naga = { version = "31", features = ["wgsl-in"] }
-
 [features]
+# The full runtime remains the default. A CPU-only consumer disables these
+# features without changing the interpreter, value layout or graph APIs.
+default = ["jit", "metal", "webgpu"]
+jit = ["dep:cranelift", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native"]
+metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
+webgpu = ["dep:wgpu", "dep:pollster", "dep:naga"]
 decoder-profile = []

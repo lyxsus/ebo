@@ -76,13 +76,13 @@ impl Items {
         self
     }
 
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub(super) fn block(&self) -> &Block<Cell<usize>> {
         &self.buffer
     }
 
     /// Whether `more` elements fit behind these without a new buffer.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub(super) fn fits(&self, more: usize) -> bool {
         let used = self.buffer.used();
         used == self.len && self.buffer.room() - used >= more
@@ -218,11 +218,11 @@ impl Default for Fields {
 }
 
 impl Fields {
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub(super) fn block(&self) -> &Block<Head> {
         &self.0
     }
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub(super) fn shared_names(&self) -> &Names {
         self.names()
     }
@@ -620,7 +620,7 @@ mod tests {
 
 /// Where machine code finds the parts of a list or a record, in bytes. The
 /// compiler may order the fields of a struct as it likes, so these are measured.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 #[derive(Clone, Copy)]
 pub(super) struct Offsets {
     /// In a list: the pointer to its buffer, and its length.
@@ -633,7 +633,7 @@ pub(super) struct Offsets {
     pub fields: i32,
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 impl Offsets {
     /// `None` if this build does not lay values out in a way that is known.
     pub(super) fn measure() -> Option<Self> {
@@ -650,7 +650,7 @@ impl Offsets {
 }
 
 /// The address that a shared pointer holds.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub(super) fn address<T>(shared: &Rc<T>) -> usize {
     const { assert!(size_of::<Rc<T>>() == size_of::<usize>()) };
     // SAFETY: a pointer to a sized value is one word, checked above.
@@ -659,7 +659,7 @@ pub(super) fn address<T>(shared: &Rc<T>) -> usize {
 
 /// From the address in a shared pointer to the value, if the count of owners
 /// comes first there.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub(super) fn shared_at<T>(shared: &Rc<T>) -> Option<usize> {
     let start = address(shared);
     let count = || {
@@ -675,7 +675,7 @@ pub(super) fn shared_at<T>(shared: &Rc<T>) -> Option<usize> {
 }
 
 /// Where a vector holds the address of its elements.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub(super) fn vector_at<T: Clone>(sample: &[T]) -> Option<usize> {
     let vector = sample.to_vec();
     const { assert!(size_of::<Vec<T>>() == 3 * size_of::<usize>()) };
@@ -685,7 +685,7 @@ pub(super) fn vector_at<T: Clone>(sample: &[T]) -> Option<usize> {
     Some(at * size_of::<usize>())
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 impl Near {
     pub(super) fn known(&self) -> Option<(Names, usize)> {
         self.known.get()?;

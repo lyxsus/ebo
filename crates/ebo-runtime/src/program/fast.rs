@@ -28,7 +28,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 mod emit;
 mod image;
 
@@ -178,9 +178,9 @@ struct Inline {
 /// Code that may run often without being a function of its own.
 struct Hot {
     code: Code,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     machine: emit::Slot,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     typed: emit::typed::Slot,
 }
 
@@ -188,9 +188,9 @@ impl From<Code> for Hot {
     fn from(code: Code) -> Self {
         Self {
             code,
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             machine: emit::Slot::default(),
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             typed: emit::typed::Slot::default(),
         }
     }
@@ -253,9 +253,9 @@ struct Body {
     saved: Option<image::Part>,
     /// Nothing until the first run, then `None` if lowering refused.
     code: OnceCell<Option<Code>>,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     machine: emit::Slot,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     typed: emit::typed::Slot,
 }
 
@@ -1772,7 +1772,7 @@ struct Run<'r, 'p> {
     /// Finished frames, to use again.
     spare: Vec<Rc<Frame>>,
     /// The call that ends the machine code that just ran.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     next: Option<Step>,
 }
 
@@ -1811,7 +1811,7 @@ impl<'r, 'p> Run<'r, 'p> {
             kept: vec![],
             prune: 1024,
             spare: vec![],
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             next: None,
         }
     }
@@ -2131,7 +2131,7 @@ impl Run<'_, '_> {
                 self.pool.renew(&self.program, body);
             }
         }
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         if !self.traced
             && !self.watched
             && !self.metered
@@ -2139,7 +2139,7 @@ impl Run<'_, '_> {
         {
             return Some(Some(Step::Done(v)));
         }
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         if !self.traced
             && !self.watched
             && !self.metered
@@ -2157,7 +2157,7 @@ impl Run<'_, '_> {
 
     /// The value of code that may run often.
     fn hot(&mut self, hot: &Hot, frame: &Rc<Frame>) -> Option<Value> {
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         if !self.traced
             && !self.watched
             && !self.metered
@@ -2254,7 +2254,7 @@ impl Run<'_, '_> {
     }
 
     /// The same with values that machine code computed.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     fn enter_with(
         &mut self,
         callee: &Callee,
@@ -2387,7 +2387,7 @@ impl Run<'_, '_> {
         if self.metered {
             return None;
         }
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         {
             self.host.as_ref()?;
             let declared = body.declared.as_ref().filter(|d| d.numeric)?;
@@ -2415,7 +2415,7 @@ impl Run<'_, '_> {
                 _ => Some(value),
             }
         }
-        #[cfg(target_family = "wasm")]
+        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
         {
             let _ = (body, frame);
             None
@@ -3103,7 +3103,7 @@ impl Run<'_, '_> {
                 }
                 let mut i = 0;
                 while i < steps {
-                    #[cfg(not(target_family = "wasm"))]
+                    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
                     if !self.watched && self.unfollowed() {
                         i = body
                             .typed
@@ -3259,14 +3259,14 @@ impl Run<'_, '_> {
                 }
                 let mut remaining = super::neural::LIMIT;
                 let mut out = Vec::with_capacity(items.len());
-                #[cfg(target_family = "wasm")]
+                #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
                 let _ = call;
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(all(feature = "jit", not(target_family = "wasm")))]
                 let quick = !self.traced && !self.watched && !self.metered;
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(all(feature = "jit", not(target_family = "wasm")))]
                 let start = (quick && items.len() >= 8 && !call.typed.hurried())
                     .then(std::time::Instant::now);
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(all(feature = "jit", not(target_family = "wasm")))]
                 let inner = (quick && items.len() >= 8).then(|| {
                     Rc::new(Frame {
                         outer: None,
@@ -3275,7 +3275,7 @@ impl Run<'_, '_> {
                     })
                 });
                 for (i, item) in items.iter().enumerate() {
-                    #[cfg(not(target_family = "wasm"))]
+                    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
                     if let Some(inner) = &inner {
                         let root = emit::typed::Root::Loop(1, &[], &call.code);
                         let more = (call.typed).items(self, root, inner, &items[i..], 0);
@@ -3292,7 +3292,7 @@ impl Run<'_, '_> {
                             call.typed.hurry(start.elapsed(), i, items.len());
                         }
                     }
-                    #[cfg(target_family = "wasm")]
+                    #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
                     let _ = i;
                     let step = match &target {
                         Value::Compiled(f)
@@ -3466,7 +3466,7 @@ impl Run<'_, '_> {
         }
     }
 
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     fn unfollowed(&self) -> bool {
         (self.host.as_ref()).is_none_or(|host| host.fold_trace.is_none())
     }
@@ -3656,11 +3656,14 @@ impl Run<'_, '_> {
         };
         budget = left;
         // Most lists are short, and a look at the clock is not free.
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         let start = (items.len() >= 8 && !element.typed.hurried()).then(std::time::Instant::now);
-        #[cfg_attr(target_family = "wasm", expect(unused_variables))]
+        #[cfg_attr(
+            not(all(feature = "jit", not(target_family = "wasm"))),
+            expect(unused_variables)
+        )]
         for (i, item) in items.iter().enumerate() {
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             if !self.traced && !self.watched && !self.metered {
                 let root = emit::typed::Root::Loop(*at, rest, &element.code);
                 let more = (element.typed).items(self, root, frame, &items[i..], budget);
@@ -3675,7 +3678,7 @@ impl Run<'_, '_> {
             frame.places.borrow_mut()[*at] = Place::Full(item.clone());
             self.collect(rest, element, frame, &mut out, &mut budget)?;
             // A few slow items are worth compiling for as well as many.
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             if let Some(start) = start
                 && (i + 1).is_power_of_two()
             {
@@ -3823,7 +3826,7 @@ fn clear(frame: &Frame, places: &[usize]) {
 
 impl Native {
     /// Whether it only reads its arguments, and its answer has no part of them.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     fn reads(&self) -> bool {
         match self {
             Self::Sum | Self::Most(_) | Self::Best(_) | Self::Format => true,

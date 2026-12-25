@@ -37,21 +37,21 @@ pub(super) struct Affine {
     pub(super) offsets: Tensor,
     params: Vec<[f32; 2]>,
     identity: OnceCell<Json>,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(feature = "metal", target_os = "macos"))]
     gpu: OnceCell<crate::neural::device::Packed4>,
     // The archive holding the codes and their byte position in it.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(feature = "metal", target_os = "macos"))]
     home: Option<(Shared, usize)>,
 }
 /// One archive's bytes as Metal sees them, opened on first use and shared by
 /// every weight inside it. None records storage Metal cannot read in place.
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 #[derive(Clone)]
 struct Shared {
     file: ebo_binary::Bytes,
     view: Rc<OnceCell<Option<Rc<crate::neural::device::Mapped>>>>,
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 impl Shared {
     fn open(&self) -> Result<Option<Rc<crate::neural::device::Mapped>>> {
         if let Some(view) = self.view.get() {
@@ -154,9 +154,9 @@ impl Weight {
                 offsets: *offsets.clone(),
                 params,
                 identity: OnceCell::new(),
-                #[cfg(target_os = "macos")]
+                #[cfg(all(feature = "metal", target_os = "macos"))]
                 gpu: OnceCell::new(),
-                #[cfg(target_os = "macos")]
+                #[cfg(all(feature = "metal", target_os = "macos"))]
                 home: None,
             })),
         })
@@ -343,7 +343,7 @@ impl Weight {
         let input = x.data.narrow();
         let mut output = vec![0f32; out.len()];
         let (uploaded, scratch) = if metal && !output.is_empty() {
-            #[cfg(target_os = "macos")]
+            #[cfg(all(feature = "metal", target_os = "macos"))]
             {
                 let fresh = a.gpu.get().is_none();
                 if fresh {
@@ -362,8 +362,8 @@ impl Weight {
                 let bytes = a.gpu.get().unwrap().project(&input, &mut output, reverse)?;
                 (fresh, Some(bytes))
             }
-            #[cfg(not(target_os = "macos"))]
-            return Err("Metal requires macOS".into());
+            #[cfg(not(all(feature = "metal", target_os = "macos")))]
+            return Err(crate::neural::device::metal_unavailable("Metal requires macOS").into());
         } else {
             for (xrow, yrow) in input.chunks_exact(k).zip(output.chunks_exact_mut(n)) {
                 let group = a.group;
@@ -424,11 +424,11 @@ struct Pool {
     hits: usize,
     misses: usize,
     // One entry per archive, in the same order.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(feature = "metal", target_os = "macos"))]
     mapped: Vec<Shared>,
     // Matrices that Metal cannot address in the file, uploaded once. Their
     // bytes count toward the limit.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(feature = "metal", target_os = "macos"))]
     copies: Vec<(Tensor, crate::neural::device::Mapped)>,
     in_place: usize,
     from_copies: usize,
@@ -453,7 +453,7 @@ impl ModelCache {
             .flat_map(|a| a.storage().cloned())
             .collect();
         Self(Rc::new(RefCell::new(Pool {
-            #[cfg(target_os = "macos")]
+            #[cfg(all(feature = "metal", target_os = "macos"))]
             mapped: archives
                 .iter()
                 .map(|file| Shared {
@@ -467,7 +467,7 @@ impl ModelCache {
             reserved: 0,
             hits: 0,
             misses: 0,
-            #[cfg(target_os = "macos")]
+            #[cfg(all(feature = "metal", target_os = "macos"))]
             copies: Vec::new(),
             in_place: 0,
             from_copies: 0,
@@ -489,7 +489,7 @@ impl ModelCache {
     /// It is read inside the mapped file when Metal can address it there, and
     /// otherwise uploaded once within the limit. Returns false for any tensor
     /// that is not an FP32 or BF16 matrix from the archive or does not fit.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(feature = "metal", target_os = "macos"))]
     pub(in crate::program) fn project(
         &self,
         w: &Tensor,
@@ -546,7 +546,7 @@ impl ModelCache {
         pool.from_copies += 1;
         Ok(true)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(all(feature = "metal", target_os = "macos")))]
     pub(in crate::program) fn project(
         &self,
         _: &Tensor,
@@ -585,9 +585,9 @@ impl ModelCache {
                     pool.hits += 1;
                     return Ok(Value::Quantized(q));
                 }
-                #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+                #[cfg_attr(not(all(feature = "metal", target_os = "macos")), allow(unused_mut))]
                 let mut weight = Weight::load_affine(codes, scales, offsets, None, group)?;
-                #[cfg(target_os = "macos")]
+                #[cfg(all(feature = "metal", target_os = "macos"))]
                 if let Encoding::Affine(a) = &mut weight.encoding {
                     a.home = pool.mapped.iter().find_map(|shared| {
                         let offset = codes.bytes().offset_in(&shared.file)?;

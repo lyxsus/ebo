@@ -166,7 +166,7 @@ impl<H> Block<H> {
     /// # Safety
     /// Nothing may use the block afterwards. The caller took the head and the
     /// values out.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub unsafe fn hollow(self) {
         let block = ManuallyDrop::new(self);
         // SAFETY: the caller's promise.

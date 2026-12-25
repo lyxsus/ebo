@@ -1,12 +1,14 @@
 //! Machine code against the virtual machine.
 use ebo_modules::{Program, Source};
 use ebo_runtime::program::{
-    Value,
-    native::{
-        self, Input, Type,
-        jit::{Compiled, Outcome},
-    },
+    native::{self, Input, Type},
     vm::Prepared,
+};
+
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
+use ebo_runtime::program::{
+    Value,
+    native::jit::{Compiled, Outcome},
 };
 
 fn link(text: &str) -> Program {
@@ -132,15 +134,18 @@ f(a: Float64, b: Float64, m: Int, n: Int, p: Bool): {} = {{
     }
 }
 
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 #[test]
 fn generated_double_functions_agree() {
     generated_functions_agree(Type::Float64);
 }
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 #[test]
 fn generated_single_functions_agree() {
     generated_functions_agree(Type::Float32);
 }
 
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 fn generated_functions_agree(float: Type) {
     let inputs = [float, float, Type::Int, Type::Int, Type::Bool];
     let mut random = Random(5, false);
@@ -185,6 +190,7 @@ f(a: Float64, b: Float64, m: Int, n: Int, p: Bool): {} = {{
     assert!(values > 1500 && errors > 100 && outgrown > 20 && refused < 60);
 }
 
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 #[test]
 fn hot_calls_switch_to_machine_code() {
     let program = link(
@@ -259,6 +265,7 @@ inverses(xs) = [inverse(x) for x in xs].
     );
 }
 
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 fn text(value: &Value) -> String {
     match value {
         Value::Float(x) => format!("{:?}", x.value()),
@@ -421,6 +428,7 @@ f(a: Float32, b: Float32, m: Int, n: Int, p: Bool): Float32 = {
 }
 
 /// Every generated shader has to be valid WGSL, with a GPU or without one.
+#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 #[test]
 fn generated_shaders_are_valid() {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -443,6 +451,7 @@ fn generated_shaders_are_valid() {
 }
 
 /// A kernel, or nothing on a machine without a WebGPU device.
+#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 fn webgpu(f: &native::Function) -> Option<native::webgpu::Kernel> {
     match native::webgpu::Kernel::new(f) {
         Ok(kernel) => Some(kernel),
@@ -456,6 +465,7 @@ fn webgpu(f: &native::Function) -> Option<native::webgpu::Kernel> {
 
 /// The shader's own Float32 arithmetic against the processor's: the same bits
 /// on every row, and a flag only where a value leaves the normal range.
+#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 #[test]
 fn webgpu_single_arithmetic_rounds_like_the_processor() {
     type Operation = fn(f32, f32) -> f32;
@@ -522,6 +532,7 @@ fn webgpu_single_arithmetic_rounds_like_the_processor() {
 }
 
 /// The shader's two-word whole numbers against the processor's.
+#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 #[test]
 fn webgpu_whole_arithmetic_agrees() {
     type Operation = fn(i64, i64) -> Option<i64>;
@@ -577,6 +588,7 @@ fn webgpu_whole_arithmetic_agrees() {
 }
 
 /// Comparisons, conversions and whole programs against the virtual machine.
+#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
 #[test]
 fn webgpu_functions_agree() {
     let inputs = [

@@ -8,20 +8,23 @@ pub struct Answers {
     pub device: String,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 pub use metal::Kernel;
 
 /// Metal exists on macOS only.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(feature = "metal", target_os = "macos")))]
 pub struct Kernel;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(feature = "metal", target_os = "macos")))]
 impl Kernel {
     pub fn new(f: &Function) -> Result<Self, String> {
+        #[cfg(feature = "metal")]
         f.metal()?;
-        Err("Metal needs macOS".into())
+        #[cfg(not(feature = "metal"))]
+        let _ = f;
+        Err(crate::neural::device::metal_unavailable("Metal needs macOS").into())
     }
     pub fn run(&self, _: &[Vec<Input>]) -> Result<Answers, String> {
-        Err("Metal needs macOS".into())
+        Err(crate::neural::device::metal_unavailable("Metal needs macOS").into())
     }
 }
 
@@ -69,7 +72,7 @@ pub(super) fn answer(ty: Type, word: u64) -> Input {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 mod metal {
     use super::{Answers, Function, Input, Type, answer, word};
     use objc2::{

@@ -94,9 +94,9 @@ impl Kernels {
             self.note(None, false);
             return Ok(x);
         }
-        #[cfg(not(target_os = "macos"))]
-        return Err("Metal requires macOS".into());
-        #[cfg(target_os = "macos")]
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        return Err(crate::neural::device::metal_unavailable("Metal requires macOS").into());
+        #[cfg(all(feature = "metal", target_os = "macos"))]
         {
             let r = a.layout.rank();
             if r < 2

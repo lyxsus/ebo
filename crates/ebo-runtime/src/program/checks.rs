@@ -85,7 +85,7 @@ impl Checks {
     }
 
     /// Says which collection this is, until something is undone in it.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub fn stamp(&self) -> u64 {
         self.stamp.0
     }

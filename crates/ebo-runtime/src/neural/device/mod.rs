@@ -1,16 +1,16 @@
 //! Host-selected neural execution with an independent full CPU reference.
 //! Store execution evidence apart from RDF frame contents and identities.
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 mod job;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 mod metal;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 use super::{Activation, ChoiceScope};
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 use job::Job;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 pub use metal::Resident;
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 pub(crate) use metal::{Mapped, Matrix, Packed4, dense, dense_impl};
 
 use super::{
@@ -26,6 +26,16 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Value as Json, json};
 use std::{cell::RefCell, rc::Rc};
+
+/// Say whether the backend was omitted at build time, rather than on this host.
+#[cfg(not(all(feature = "metal", target_os = "macos")))]
+pub(crate) fn metal_unavailable(platform: &'static str) -> &'static str {
+    if cfg!(feature = "metal") {
+        platform
+    } else {
+        "Metal backend is not enabled in this build"
+    }
+}
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,7 +271,7 @@ fn derivatives(model: &Model, scores: &[f64], incoming: &[f64], train: bool) -> 
         .collect()
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(all(feature = "metal", target_os = "macos"), test))]
 fn compare(raw: &Raw, reference: &Raw, tolerance: Tolerance, exact_scores: bool) -> Result<f64> {
     if raw.counts != reference.counts {
         return Err(numeric("feature counts differ from exact RDF contraction"));
@@ -419,16 +429,18 @@ impl Runner {
                     "Metal requires a Float32 model with Int32 or Float32 features",
                 ));
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(all(feature = "metal", target_os = "macos"))]
             {
                 let job = Job::new(model, input, sparse, values, rate);
                 let raw = metal::run(&job).map_err(numeric)?;
                 let error = compare(&raw, &reference, tolerance, exact_scores)?;
                 Ok((raw, error))
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(all(feature = "metal", target_os = "macos")))]
             {
-                Err(numeric("Metal is unavailable on this platform"))
+                Err(numeric(metal_unavailable(
+                    "Metal is unavailable on this platform",
+                )))
             }
         };
         let (raw, actual, fallback, max) = if self.requested == Device::Cpu {

@@ -252,3 +252,25 @@ fn invalid_training_requests_never_reach_a_device() {
         runner.check().unwrap();
     }
 }
+
+#[cfg(not(feature = "metal"))]
+#[test]
+fn omitted_metal_is_refused_explicitly_and_auto_records_cpu() {
+    let (model, input, _) = fixture();
+    let strict = Runner::new(Device::Metal);
+    let error = strict.run(&model, &input, Pass::Forward).unwrap_err();
+    assert!(error.message.contains("not enabled in this build"));
+    assert!(strict.receipts().is_empty());
+
+    let automatic = Runner::new(Device::Auto);
+    let output = automatic.run(&model, &input, Pass::Forward).unwrap();
+    assert_eq!(output.scores.values(), [5., 3., 3., 3.]);
+    let receipts = automatic.receipts();
+    assert_eq!(receipts[0]["actual"], "cpu");
+    assert!(
+        receipts[0]["fallback"]
+            .as_str()
+            .unwrap()
+            .contains("not enabled in this build")
+    );
+}

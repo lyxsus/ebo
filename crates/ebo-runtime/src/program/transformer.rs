@@ -246,11 +246,11 @@ fn offset(mut idx: usize, out: &[usize], input: &[usize]) -> usize {
     }
     base
 }
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "metal", target_os = "macos"))]
 use crate::neural::device::dense;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(feature = "metal", target_os = "macos")))]
 fn dense(_: &[f32], _: &[f32], _: &mut [f32], _: usize, _: bool) -> Result<usize> {
-    Err("Metal requires macOS".into())
+    Err(crate::neural::device::metal_unavailable("Metal requires macOS").into())
 }
 impl Engine<'_> {
     pub fn enable_dense_metal(&mut self) -> Result<()> {
@@ -1176,7 +1176,7 @@ fn argmax_keeps_the_first_of_equal_values() {
     assert!(!finite(&data));
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, feature = "metal", target_os = "macos"))]
 #[test]
 #[ignore = "requires live Metal"]
 fn dense_metal_matches_cpu() {
@@ -1207,7 +1207,7 @@ fn dense_metal_matches_cpu() {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, feature = "metal", target_os = "macos"))]
 #[test]
 #[ignore = "requires live Metal"]
 fn mapped_projection_reads_the_checkpoint_in_place() {

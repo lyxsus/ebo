@@ -272,7 +272,7 @@ pub struct Prepared<'a> {
     /// The program passed the checks before its first call. It cannot change
     /// while borrowed here, so later calls skip them.
     checked: bool,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     jit: Option<super::native::jit::Cache>,
     /// Facts about the source that every call would otherwise work out again.
     lookups: Lookups,
@@ -284,7 +284,7 @@ impl<'a> Prepared<'a> {
             vm: Vm::default(),
             dense_metal: false,
             checked: false,
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             jit: None,
             lookups: Lookups::default(),
         }
@@ -298,12 +298,23 @@ impl<'a> Prepared<'a> {
     }
     /// Run hot numeric functions as machine code from now on. Answers and
     /// failures stay those of the virtual machine.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub fn enable_jit(&mut self) {
         self.jit.get_or_insert_default();
     }
+
+    /// Ask for the optional JIT without silently selecting the interpreter.
+    pub fn try_enable_jit(&mut self) -> std::result::Result<(), String> {
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        {
+            self.enable_jit();
+            Ok(())
+        }
+        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+        Err("JIT backend is not available in this build".into())
+    }
     /// What was compiled, what was refused and why.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub fn jit_report(&self) -> Option<serde_json::Value> {
         Some(self.jit.as_ref()?.report(self.program))
     }
@@ -329,7 +340,7 @@ impl<'a> Prepared<'a> {
             kernel: self.vm.kernel.take(),
             ..Vm::default()
         });
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         {
             engine.jit = self.jit.take();
         }
@@ -337,7 +348,7 @@ impl<'a> Prepared<'a> {
         self.vm = engine.vm.take().unwrap();
         let lowered = engine.lowered() - before;
         engine.swap_lookups(&mut self.lookups);
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         {
             self.jit = engine.jit.take();
         }

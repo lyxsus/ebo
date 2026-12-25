@@ -6,11 +6,14 @@
 //! depend on an input are Float32, Float64, Bool or whole numbers. A whole number
 //! that outgrows the machine is a failure of the backend, never a wrong answer.
 pub mod gpu;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub mod jit;
 mod msl;
 mod rust;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "webgpu", not(target_family = "wasm")))]
+pub mod webgpu;
+#[cfg(all(not(feature = "webgpu"), not(target_family = "wasm")))]
+#[path = "webgpu_unavailable.rs"]
 pub mod webgpu;
 mod wgsl;
 
@@ -27,7 +30,7 @@ type Result<T> = std::result::Result<T, Problem>;
 
 /// Whether Cranelift checks the code it is given. Its check takes a tenth of
 /// the time of an uncached `ebo check`, so only tests ask for it.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(feature = "jit", not(target_family = "wasm")))]
 pub(super) fn verifies() -> &'static str {
     if std::env::var_os("EBO_VERIFY_CODE").is_some() {
         "true"

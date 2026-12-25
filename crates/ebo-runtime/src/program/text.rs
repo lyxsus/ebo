@@ -9,7 +9,7 @@ pub struct Text(Option<Rc<str>>);
 
 impl Text {
     /// The characters with their count of owners, unless the text is empty.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub(super) fn shared(&self) -> Option<&Rc<str>> {
         self.0.as_ref()
     }

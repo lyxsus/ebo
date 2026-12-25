@@ -103,9 +103,9 @@ pub use neural::TrainingCheck;
 pub use numeric::{Dual, Unary};
 mod empty;
 mod queries;
-mod relations;
 #[cfg(test)]
 mod registry_tests;
+mod relations;
 pub mod session;
 mod tensor;
 pub mod training;
@@ -494,7 +494,7 @@ struct Lookups {
 
 pub struct Engine<'p> {
     vm: Option<vm::Vm>,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     jit: Option<native::jit::Cache>,
     /// Functions in their compact form, and runs of it that are open.
     pool: Option<Rc<fast::Pool>>,
@@ -566,7 +566,7 @@ impl<'p> Engine<'p> {
             program,
             read,
             vm: None,
-            #[cfg(not(target_family = "wasm"))]
+            #[cfg(all(feature = "jit", not(target_family = "wasm")))]
             jit: None,
             pool: None,
             frames: fast::Frames::default(),
@@ -987,16 +987,27 @@ impl Engine<'_> {
     /// Run hot numeric functions as machine code. Outside the virtual machine
     /// a report lists every check that passed, so only a function that would
     /// record none while it runs is compiled there.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(all(feature = "jit", not(target_family = "wasm")))]
     pub fn enable_jit(&mut self) {
         self.jit.get_or_insert_default();
+    }
+
+    /// Ask for the optional JIT without silently selecting the interpreter.
+    pub fn try_enable_jit(&mut self) -> std::result::Result<(), String> {
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
+        {
+            self.enable_jit();
+            Ok(())
+        }
+        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
+        Err("JIT backend is not available in this build".into())
     }
 
     /// Answer a call from machine code. The arguments already satisfy the
     /// parameter types. `None` leaves the call to the ordinary path, which
     /// also explains any failure.
     fn compiled(&mut self, env: &Env, id: ebo_modules::BindingId, params: &Node) -> Option<Value> {
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(all(feature = "jit", not(target_family = "wasm")))]
         {
             let program = self.program;
             if self.vm.as_ref().is_some_and(|vm| vm.watched())
@@ -1016,7 +1027,7 @@ impl Engine<'_> {
             let alone = self.vm.is_none();
             self.jit.as_mut()?.call(program, id, arguments, alone)
         }
-        #[cfg(target_family = "wasm")]
+        #[cfg(not(all(feature = "jit", not(target_family = "wasm"))))]
         {
             let _ = (env, id, params);
             None

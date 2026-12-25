@@ -425,16 +425,16 @@ impl Relation {
 
 #[derive(Default)]
 pub struct DeviceSession {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(feature = "metal", target_os = "macos"))]
     inputs: crate::neural::device::Resident,
 }
 impl DeviceSession {
     pub fn writes(&self) -> usize {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(feature = "metal", target_os = "macos"))]
         {
             self.inputs.writes
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
         {
             0
         }
@@ -458,7 +458,7 @@ impl DeviceSession {
         {
             return Err("invalid binary matrix".into());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(all(feature = "metal", target_os = "macos"))]
         {
             let cast = |x: &[u32]| x.iter().map(|&v| v as f32).collect::<Vec<_>>();
             let mut out = vec![0.; (a.len() / k) * (b.len() / k)];
@@ -480,8 +480,8 @@ impl DeviceSession {
                 })
                 .collect()
         }
-        #[cfg(not(target_os = "macos"))]
-        Err("Metal requires macOS".into())
+        #[cfg(not(all(feature = "metal", target_os = "macos")))]
+        Err(crate::neural::device::metal_unavailable("Metal requires macOS").into())
     }
 }
 pub fn metal_counts(a: &[u32], b: &[u32], k: usize) -> std::result::Result<Vec<u32>, String> {
