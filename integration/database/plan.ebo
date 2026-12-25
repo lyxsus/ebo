@@ -8,21 +8,48 @@ store = src::store.
 
 MARK = "\u0001".
 RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
+XSD = "http://www.w3.org/2001/XMLSchema#".
 
 no = (ok: false).
 
-slot(open, name, key) = (open: open, name: name, key: key, inline: store::NONE, current: false).
+slot(open, name, key, inline) = (open: open, name: name, key: key, inline: inline, current: false).
 
-named(t) = t[0] == "V" | t[0] == "B".
-nameOf(t) = if(t[0] == "V", t[1], join(["_:", t[1]], "")).
+# Variables and blank nodes. `[]` is a blank node of its own.
+named(t) = t[0] == "V" | t[0] == "B" | t[0] == "A".
+nameOf(t) = if {
+    t[0] == "V" => t[1];
+    t[0] == "B" => join(["_:", t[1]], "");
+    else => format("_:#", t[1])
+}.
 
-handled(t) = t[0] == "V" | t[0] == "B" | t[0] == "I" | t[0] == "R" & t[1] == "type".
+# Dates and times may be their own identifiers, which plan.rs still works out.
+datatype(t) = if(t[0] == "N", join([XSD, t[2]], ""), t[2][1]).
+handled(t) = if {
+    named(t) | t[0] == "I" | t[0] == "S" | t[0] == "L" => true;
+    t[0] == "R" => t[1] == "type";
+    t[0] == "N" | t[0] == "D" => !(datatype(t) in [join([XSD, "date"], ""), join([XSD, "dateTime"], "")]);
+    else => false
+}.
+
+# The identifier of a whole number or Boolean in its usual spelling.
+inline(kind, x) = if {
+    kind == join([XSD, "integer"], "") & matchesRegex(x, "^(0|-?[1-9][0-9]{0,11})$") => store::INTEGER + parseInt(x);
+    kind == join([XSD, "boolean"], "") & (x == "true" | x == "false") => store::TRUTH + if(x == "true", 1, 0);
+    else => store::NONE
+}.
+
+constant(parts, id) = slot(false, "", join(parts, MARK), id).
+tag(written) = lower(replaceRegex(written, "^@", "")).
 
 # A term of a triple pattern.
 term(t) = if {
-    named(t) => slot(true, nameOf(t), "");
-    t[0] == "I" => slot(false, "", join(["I", t[1]], MARK));
-    else => slot(false, "", join(["I", join([RDF, "type"], "")], MARK))
+    named(t) => slot(true, nameOf(t), "", store::NONE);
+    t[0] == "I" => constant(["I", t[1]], store::NONE);
+    t[0] == "R" => constant(["I", join([RDF, "type"], "")], store::NONE);
+    t[0] == "S" => constant(["S", t[1]], store::NONE);
+    t[0] == "L" => constant(["L", t[1], tag(t[2])], store::NONE);
+    datatype(t) == join([XSD, "string"], "") => constant(["S", t[1]], store::NONE);
+    else => constant(["T", datatype(t), t[1]], inline(datatype(t), t[1]))
 }.
 
 ordered(texts) = {
