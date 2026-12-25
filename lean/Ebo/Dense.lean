@@ -684,7 +684,8 @@ def names : List String :=
     "urn:ebo:std:nn#concatLast",
     "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
     "urn:ebo:std:tensor#gather", "urn:ebo:std:nn#meanLast",
-    "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:nn#addmm", "urn:ebo:std:nn#layerNorm",
+    "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:math#square",
+    "urn:ebo:std:math#onesLike", "urn:ebo:std:math#zerosLike", "urn:ebo:std:nn#addmm", "urn:ebo:std:nn#layerNorm",
     "urn:ebo:std:nn#rmsNorm", "urn:ebo:std:nn#int8Linear", "urn:ebo:std:nn#softmax",
     "urn:ebo:std:nn#silu", "urn:ebo:std:nn#geluNew", "urn:ebo:std:math#sin",
     "urn:ebo:std:math#cos", "urn:ebo:std:nn#causalMask", "urn:ebo:std:nn#linear",
@@ -733,6 +734,14 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:tensor#gather", [.tensor t, .list ids, .int axis] => gather t ids axis
   | "urn:ebo:std:tensor#gather", [.list items, .list ids] => choose items ids
   | "urn:ebo:std:nn#meanLast", [.tensor t] => meanLast t
+  | "urn:ebo:std:math#square", [.tensor t] =>
+    bif decide (t.dtype = .float .float32) then
+      apply32 (fun x => Float.mul Float.binary32 x x) t
+    else .ask
+  | "urn:ebo:std:math#onesLike", [.tensor t] =>
+    bif decide (t.dtype = .float .float32) then apply32 (fun _ => some (ofWhole 1)) t else .ask
+  | "urn:ebo:std:math#zerosLike", [.tensor t] =>
+    bif decide (t.dtype = .float .float32) then apply32 (fun _ => some (ofWhole 0)) t else .ask
   | "urn:ebo:std:math#sqrt", [.tensor t] => apply32 (Float.sqrt Float.binary32) t
   | "urn:ebo:std:math#rsqrt", [.tensor t] => apply32 rsqrt t
   | "urn:ebo:std:nn#addmm", [.tensor b, .tensor x, .tensor w] => addmm b x w

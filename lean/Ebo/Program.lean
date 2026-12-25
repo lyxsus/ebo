@@ -225,7 +225,14 @@ def member (name : String) : Value → Reply
   | .weights w => Dense.member w name
   | v => .need "a record" v.inert
 
+/-- One step along a predicate from the nodes of a path, or a field of a record. -/
+def stepped (name iri : String) : Value → Reply
+  | .path g nodes => .value (.path g ((nodes.flatMap fun s =>
+      g.filterMap fun t => bif decide (t.s = s) && t.p == iri then some t.o else none).eraseDups))
+  | v => member name v
+
 def at_ : Value → Value → Reply
+  | .graph g, .iri s => .value (.path g [.iri s])
   | .list items, .int (.ofNat i) | .tuple items, .int (.ofNat i) => match items[i]? with
     | some v => .value v
     | none => .fails "out of bounds"
@@ -835,6 +842,70 @@ def floor (v : Value) : Reply := match asRatio v with
   | some (n, d) => .value (.int (Int.fdiv n d))
   | none => .ask
 
+/-! Maps. The keys of one map are of one kind, ordered by their spelling. -/
+
+def mapKey (k : Value) : Bool := oneKind [k]
+
+def putInto (k v : Value) : List (Value × Value) → List (Value × Value)
+  | [] => [(k, v)]
+  | (j, w) :: rest =>
+    bif j.spelling == k.spelling then (k, v) :: rest
+    else bif decide (k.spelling ≤ j.spelling) then (k, v) :: (j, w) :: rest
+    else (j, w) :: putInto k v rest
+
+/-- Run `then_` if the key can stand beside the keys of the map. -/
+def keyed (es : List (Value × Value)) (k : Value) (then_ : Reply) : Reply :=
+  bif oneKind (k :: es.map (·.1)) then then_ else .ask
+
+def found : Option Value → Value
+  | some v => .record [("tag", .str "Some"), ("value", v)]
+  | none => .record [("tag", .str "None")]
+
+def atKey (es : List (Value × Value)) (k : Value) : Option Value :=
+  (es.find? fun e => e.1.spelling == k.spelling).map (·.2)
+
+def entry (k v : Value) : Value := .record [("key", k), ("value", v)]
+
+/-- The value of an RDF term, for the terms that have a plain one. -/
+def plainTerm : Rdf.Term → Option Value
+  | .iri s => some (.iri s)
+  | .literal (.typed text datatype) =>
+    bif datatype == "http://www.w3.org/2001/XMLSchema#string" then some (.str text)
+    else bif datatype == "http://www.w3.org/2001/XMLSchema#integer" then
+      match text.data with
+      | [] => none
+      | cs => (digitsValue cs 0).bind fun n => bif toString n == text then some (.int n) else none
+    else none
+  | _ => none
+
+/-- `rowRecords(rows)`: each answer with the number of its witnesses. Only names
+are turned into values here. -/
+def rowRecords (r : Rdf.Rows) : Reply :=
+  let names : List String := r.columns.map fun c => ⟨c.data.dropWhile (· == '?')⟩
+  match r.keys.mapM fun k => (k.mapM plainTerm).map fun vs =>
+      Value.record [("fields", .record (names.zip vs)),
+        ("witnesses", .int (r.bag.filter fun j => decide (j = k)).length)] with
+  | some out => .value (.list out)
+  | none => .ask
+
+/-- `variant(schema, tag, value)`: the value must have the type of its tag. -/
+def variant (schema : Value) (tag : String) (v : Value) : Reply :=
+  match schema with
+  | .record types => match field types tag with
+    | none => .fails "unknown variant tag"
+    | some t => match hasType 64 t v with
+      | some true => .value (.record [("tag", .str tag), ("value", v)])
+      | some false => .fails "wrong type"
+      | none => .ask
+  | _ => .ask
+
+/-- `unique(path)`: the one value that the path reaches. -/
+def single (ns : List Rdf.Term) : Reply := match ns with
+  | [n] => match plainTerm n with
+    | some v => .value v
+    | none => .ask
+  | _ => .fails "unique requires one endpoint"
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -854,6 +925,20 @@ def logic (iri : String) (args : List Value) : Reply :=
     .value (.snapshot (g.distinct.minus h) (.only []))
   | "urn:ebo:std:rdf#asserted", [.snapshot g (.only [])] => .value (.graph g.distinct)
   | "urn:ebo:std:rdf#isomorphic", [.graph g, .graph h] => isomorphic g h
+  | "urn:ebo:std:rdf#unique", [.path _ ns] => single ns
+  | "urn:ebo:std:rdf#otherwise", [.path _ ns, other] => match ns with
+    | [] => .value other
+    | _ => single ns
+  | "urn:ebo:std:prelude#variant", [schema, .str tag, v] => variant schema tag v
+  | "urn:ebo:std:collections#emptyMap", [] => .value (.map [])
+  | "urn:ebo:std:collections#put", [.map es, k, v] => keyed es k (.value (.map (putInto k v es)))
+  | "urn:ebo:std:collections#drop", [.map es, k] => keyed es k (.value (.map (es.filter fun e => e.1.spelling != k.spelling)))
+  | "urn:ebo:std:collections#get", [.map es, k] => keyed es k (.value (found (atKey es k)))
+  | "urn:ebo:std:collections#get", [.record fields, .str name] => .value (found (fields.lookup name))
+  | "urn:ebo:std:collections#entries", [.map es] => .value (.list (es.map fun e => entry e.1 e.2))
+  | "urn:ebo:std:collections#entries", [.record fields] => .value (.list
+    ((sortBy (fun a b => decide (a.1 ≤ b.1)) fields).map fun f => entry (.str f.1) f.2))
+  | "urn:ebo:std:collections#rowRecords", [.rows r] => rowRecords r
   | "urn:ebo:std:math#max", [.list items] => extreme true items
   | "urn:ebo:std:math#max", [a, b] => extreme true [a, b]
   | "urn:ebo:std:math#min", [.list items] => extreme false items
@@ -952,6 +1037,9 @@ def defined : List String :=
     "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
     "urn:ebo:std:rdf#add", "urn:ebo:std:rdf#remove", "urn:ebo:std:rdf#asserted",
     "urn:ebo:std:rdf#isomorphic",
+    "urn:ebo:std:rdf#unique", "urn:ebo:std:rdf#otherwise",
+    "urn:ebo:std:prelude#variant", "urn:ebo:std:prelude#caseOf",
+    "urn:ebo:std:collections#emptyMap", "urn:ebo:std:collections#put", "urn:ebo:std:collections#drop", "urn:ebo:std:collections#get", "urn:ebo:std:collections#entries", "urn:ebo:std:collections#rowRecords",
     "urn:ebo:std:math#max", "urn:ebo:std:math#min", "urn:ebo:std:math#floor",
     "urn:ebo:std:json#null", "urn:ebo:std:json#toJson", "urn:ebo:std:json#jsonKind", "urn:ebo:std:json#isNull",
     "urn:ebo:std:text#lines", "urn:ebo:std:csv#parseCsv", "urn:ebo:std:csv#toCsv", "urn:ebo:std:math#gcd", "urn:ebo:std:math#lcm", "urn:ebo:std:text#codepoints",
@@ -965,6 +1053,13 @@ def total : List Value → Value → Reply
     | .value sum => total rest sum
     | r => r
 
+/-- Whether the handlers have the labels of the schema and no others. -/
+def covers (schema : Value) (handlers : List (String × Value)) : Bool :=
+  match schema with
+  | .record types => types.length == handlers.length &&
+      types.all fun t => handlers.any fun h => h.1 == t.1
+  | _ => false
+
 /-- Standard functions. `f` calls a function value. -/
 def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     (args : List Value) : Outcome :=
@@ -973,6 +1068,7 @@ def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
   | "urn:ebo:std:collections#count", [v] => Reply.outcome h iri args <| match v with
     | .list items => .value (.int items.length)
     | .rows r => .value (.int r.keys.length)
+    | .path _ ns => .value (.int ns.length)
     | .graph g => .value (.int g.length)
     | .tensor ⟨_, d :: _, _⟩ => .value (.int d)
     | v => .need "a list" v.inert
@@ -983,6 +1079,16 @@ def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     | .int (.ofNat steps), .function [_, _] _ _ => repeated (fun v i => f g [v, i]) steps steps v
     | .int _, .function .. => .failed "iterate needs a count and a function of two arguments"
     | n, g => Reply.outcome h iri args (.need "a count and a function" (n.inert && g.inert))
+  | "urn:ebo:std:prelude#caseOf", [schema, .record item, .record handlers] =>
+    match item.lookup "tag", item.lookup "value" with
+    | some (.str tag), some payload => match variant schema tag payload with
+      | .value _ => match handlers.lookup tag with
+        | some handler => match covers schema handlers with
+          | true => f handler [payload]
+          | false => .failed "handlers do not match the schema"
+        | none => .failed "handlers do not match the schema"
+      | r => Reply.outcome h iri args r
+    | _, _ => Reply.outcome h iri args .ask
   | iri, args => Reply.outcome h iri args (relational iri args)
 
 /-- Call a value. `ev` evaluates with one step less. -/
@@ -1057,6 +1163,8 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
     | some (.code e env) => ev env e
     | none => h.eval env (.name id)
   | .member e name => (ev env e).bind fun v => (member name v).outcome h s!"::{name}" [v]
+  | .step e name iri =>
+    (ev env e).bind fun v => (stepped name iri v).outcome h s!"::{name}" [v]
   | .call f args => (ev env f).bind fun f => match f with
     | .std iri => match chosen iri args with
       | some (c, a, b) => (ev env c).bind fun
@@ -1203,6 +1311,8 @@ theorem le_standard (h : Host) {f g : Value → List Value → Outcome}
     · exact le_repeated (fun _ _ => fg _ _) _ _ _
     · exact .refl _
     · exact le_reply _ _ _ _
+  · repeat' split
+    all_goals first | exact fg _ _ | exact le_reply _ _ _ _ | exact .refl _
   · exact le_reply _ _ _ _
 
 theorem le_apply (h : Host) {ev ev' : Env → Expr → Outcome}
@@ -1279,7 +1389,7 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
     | some f => cases f with
       | value => exact .refl _
       | code => exact le _ _
-  case member | neg => exact le_bind (le _ _) fun _ => le_reply _ _ _ _
+  case member | step | neg => exact le_bind (le _ _) fun _ => le_reply _ _ _ _
   case call =>
     refine le_bind (le _ _) fun f => ?_
     split
@@ -1364,5 +1474,57 @@ theorem Program.answer_final {p : Program} {n i : Nat} {o : Outcome}
   cases e : p.results[i]? with
   | none => rfl
   | some r => rw [e] at settled; exact le_eval h n m nm _ _ settled
+
+/-! ### Files that a program loads
+
+`load` reads a file when it runs, so the file is not part of the program. A program
+file states the contents that it assumes, and its theorems are about the program with
+each `load` of such a path replaced by those triples. -/
+
+mutual
+def Expr.loaded (files : List (String × Rdf.Graph)) : Expr → Expr
+  | .call f args => match f, args with
+    | .std "urn:ebo:std:rdf#load", [.str path] => match files.lookup path with
+      | some g => .graph g
+      | none => .call f args
+    | _, _ => .call (f.loaded files) (Expr.loadedList files args)
+  | .member e n => .member (e.loaded files) n
+  | .step e n i => .step (e.loaded files) n i
+  | .index e k => .index (e.loaded files) (k.loaded files)
+  | .items e ks => .items (e.loaded files) (Expr.loadedList files ks)
+  | .not e => .not (e.loaded files)
+  | .neg e => .neg (e.loaded files)
+  | .bin op a b => .bin op (a.loaded files) (b.loaded files)
+  | .ite c a b => .ite (c.loaded files) (a.loaded files) (b.loaded files)
+  | .lam ps b => .lam ps (b.loaded files)
+  | .block ds b => .block (Expr.loadedDefs files ds) (b.loaded files)
+  | .list es => .list (Expr.loadedList files es)
+  | .tuple es => .tuple (Expr.loadedList files es)
+  | .record fs => .record (Expr.loadedFields files fs)
+  | .each i xs b => .each i (xs.loaded files) (b.loaded files)
+  | .typed e t => .typed (e.loaded files) (t.loaded files)
+  | .check i t n => .check i (t.loaded files) (n.loaded files)
+  | .pattern cs as => .pattern cs (Expr.loadedList files as)
+  | .other k t ps => .other k t (Expr.loadedList files ps)
+  | e => e
+
+def Expr.loadedList (files : List (String × Rdf.Graph)) : List Expr → List Expr
+  | [] => []
+  | e :: rest => e.loaded files :: Expr.loadedList files rest
+
+def Expr.loadedDefs (files : List (String × Rdf.Graph)) : List (Nat × Expr) → List (Nat × Expr)
+  | [] => []
+  | (i, e) :: rest => (i, e.loaded files) :: Expr.loadedDefs files rest
+
+def Expr.loadedFields (files : List (String × Rdf.Graph)) :
+    List (String × Expr) → List (String × Expr)
+  | [] => []
+  | (n, e) :: rest => (n, e.loaded files) :: Expr.loadedFields files rest
+end
+
+def Program.loaded (p : Program) (files : List (String × Rdf.Graph)) : Program :=
+  { defs := Expr.loadedDefs files p.defs
+    results := Expr.loadedFields files p.results
+    statements := Expr.loadedList files p.statements }
 
 end Ebo

@@ -66,6 +66,14 @@ partial def Value.quoted : Value → Option Quoted
   | .theory rs => some <| mkApp (mkConst ``Value.theory) (toExpr rs)
   | .inferred g => some <| mkApp (mkConst ``Value.inferred) (toExpr (g : List Rdf.Triple))
   | .derivation g => some <| mkApp (mkConst ``Value.derivation) (toExpr (g : List Rdf.Triple))
+  | .map es => do
+    let pair := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Value) (mkConst ``Value)
+    let entries ← es.mapM fun (e : Value × Value) => do
+      let key ← quoted e.1
+      let value ← quoted e.2
+      return mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Value) (mkConst ``Value) key value
+    return mkApp (mkConst ``Value.map) (listed pair entries)
+  | .path g ns => some <| mkApp2 (mkConst ``Value.path) (toExpr (g : List Rdf.Triple)) (toExpr ns)
   | .function .. | .foreign _ => none
 where
   listed (type : Quoted) (items : List Quoted) : Quoted :=
@@ -129,6 +137,8 @@ partial def Value.json : Value → Json
   | .theory rs => Json.mkObj [("kind", "theory"), ("rules", Json.arr (rs.map Clause.json).toArray)]
   | .inferred g => Json.mkObj [("kind", "snapshot"), ("triples", g.length)]
   | .derivation _ => Json.mkObj [("kind", "derivation")]
+  | .map _ => Json.mkObj [("kind", "map")]
+  | .path .. => Json.mkObj [("kind", "path")]
   | .foreign _ => Json.null
 
 /-- The standard functions and the syntax in an expression that only the host
@@ -136,7 +146,7 @@ knows. -/
 partial def Expr.unknown : Ebo.Expr → List String
   | .std s => if defined.contains s || (typeOf (.std s)).isSome
       || (Dense.dtype s).isSome then [] else [s]
-  | .member e _ | .not e | .neg e | .lam _ e => e.unknown
+  | .member e _ | .step e _ _ | .not e | .neg e | .lam _ e => e.unknown
   | .call f es | .items f es => (f :: es).flatMap unknown
   | .index a b | .bin _ a b | .each _ a b | .typed a b | .check _ a b => a.unknown ++ b.unknown
   | .ite a b c => [a, b, c].flatMap unknown

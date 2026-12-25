@@ -1,0 +1,8 @@
+# Persistent maps.
+...std::prelude.
+...std::collections.
+m = put(put(put(emptyMap(), "b", 2), "a", 1), "b", 3).
+# --- Entries in key order.
+[entries(m), entries(drop(m, "a")), get(m, "a"), get(m, "z")].
+# --- Records as maps.
+[get((x: 1), "x"), get((x: 1), "y"), entries((b: 2, a: 1))].

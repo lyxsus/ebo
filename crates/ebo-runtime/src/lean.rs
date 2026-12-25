@@ -14,7 +14,7 @@ pub fn to_lean(program: &Program) -> Result<String, String> {
     let graph = Value::Graph(Rc::new(code(program, &program.files())));
     let translate = library("translate.ebo", TRANSLATE)?;
     match offline_call(&translate, "toLean", vec![graph]).map_err(|e| e.to_string())? {
-        Value::String(text) => Ok(text.to_string()),
+        Value::String(text) => Ok(crate::lean_inputs::with_inputs(program, text.to_string())),
         _ => Err("the translation is not text".into()),
     }
 }

@@ -25,6 +25,9 @@ inductive Expr where
   /-- A name of the standard library. -/
   | std (iri : String)
   | member (e : Expr) (field : String)
+  /-- `e::name` in a file with a default vocabulary: a field of a record, or one
+  step along the predicate `iri` from the nodes of a path. -/
+  | step (e : Expr) (name iri : String)
   | call (f : Expr) (args : List Expr)
   | index (e key : Expr)
   /-- `e[a, b, …]` with two or more keys. -/
@@ -108,6 +111,10 @@ inductive Value where
   | theory (rules : List Clause)
   /-- The facts that rules conclude from a snapshot, the given ones first. -/
   | derivation (facts : Rdf.Graph)
+  /-- A map with its entries in the order of their keys. -/
+  | map (entries : List (Value × Value))
+  /-- The nodes that a path reaches in a graph. -/
+  | path (g : Rdf.Graph) (nodes : List Rdf.Term)
   /-- A value that only the host knows, such as a table. -/
   | foreign (id : Nat)
 

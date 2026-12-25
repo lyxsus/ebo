@@ -20,6 +20,7 @@ pub mod interactive;
 mod join;
 pub mod lang;
 pub mod lean;
+mod lean_inputs;
 pub mod logic;
 pub mod memory;
 pub mod neural;

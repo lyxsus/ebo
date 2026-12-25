@@ -167,7 +167,7 @@ def same(expected, answer):
 
 def comparable(answer):
     """Ebo prints functions, derivations and names such as `Int` in forms of their own."""
-    return not any(f'"kind": "{k}"' in json.dumps(answer) for k in ("function", "standard", "weights", "derivation", "masked"))
+    return not any(f'"kind": "{k}"' in json.dumps(answer) for k in ("function", "standard", "weights", "derivation", "masked", "map", "path"))
 
 
 # ---- One program ----
@@ -273,7 +273,9 @@ def compare(program):
 
 def check(program, name, report, answer):
     found = report.get("observations" if name.isdigit() else "values", {})
-    if not comparable(answer) or not name.isdigit() and name not in found:
+    module = lambda v: isinstance(v, dict) and v.get("kind") == "module"
+    theirs = found.get(name) if not name.isdigit() else None
+    if not comparable(answer) or not name.isdigit() and name not in found or module(theirs):
         program.counts["not compared"] += 1
         return
     expected = found[int(name)] if name.isdigit() else found[name]
