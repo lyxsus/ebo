@@ -14,6 +14,8 @@ result = sum(map(square, [1, 2, 3])).
 
 `ebo run file.ebo` prints every definition, `ebo run --select result file.ebo` prints one, `--json` gives JSON and `ebo check file.ebo` reports all errors without running.
 
+To make a model produce only programs that parse, constrain it with [ebo.gbnf](ebo.gbnf).
+
 With `--json`, `check` and `run` report each error as one JSON object with `code`, `file`, `line`, `column`, `endLine`, `endColumn` and `message`. A misspelled or unbound name also has a `fix`: replace the text from `fix.line`, `fix.column` to `fix.endLine`, `fix.endColumn` with `fix.text`.
 
 ## Values, choices and blocks
