@@ -5,10 +5,14 @@
 ...std::collections.
 ...std::text.
 { jsonKind, parseJson } = std::json.
+{ floor } = std::math.
 store = src::store.
+terms = src::terms.
 
 MARK = "\u0001".
 PART = "\u0002".
+DAY = 1333065489701666816.
+MOMENT = 1405123083739594752.
 RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
 XSD = "http://www.w3.org/2001/XMLSchema#".
 
@@ -43,15 +47,47 @@ datatype(t) = if(t[0] == "N", join([XSD, t[2]], ""), t[2][1]).
 handled(t) = if {
     t[0] == "T" => handled(t[1]) & handled(t[2]) & handled(t[3]);
     named(t) | t[0] == "I" | t[0] == "S" | t[0] == "L" => true;
-    t[0] == "R" => t[1] == "type";
-    t[0] == "N" | t[0] == "D" => !(datatype(t) in [join([XSD, "date"], ""), join([XSD, "dateTime"], "")]);
+    t[0] == "R" | t[0] == "N" | t[0] == "D" => true;
     else => false
 }.
 
-# The identifier of a whole number or Boolean in its usual spelling.
+# The days since 1970 of a day of the calendar, or nothing.
+civil(year, month, day) = {
+    leap = year - 4 * floor(year / 4) == 0 & (year - 100 * floor(year / 100) != 0 | year - 400 * floor(year / 400) == 0).
+    lengths = [31, if(leap, 29, 28), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31].
+    if(
+        year == 0 | month < 1 | month > 12,
+        [],
+        if(day < 1 | day > lengths[month - 1], [], [terms::days(year, month, day)])
+    )
+}.
+DATE = "^([0-9]{4})-([0-9]{2})-([0-9]{2})$".
+TIME = "^([0-9]{4})-([0-9]{2})-([0-9]{2})T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])(?:\\.([0-9]{0,2}[1-9]))?Z$".
+# A date without a zone, and a time in UTC, in their usual spellings.
+dateValue(x) = {
+    found_ = findRegex(x, DATE).
+    g = if(count(found_) == 0, [], found_[0]::groups).
+    day = if(count(g) == 0, [], civil(parseInt(g[0]), parseInt(g[1]), parseInt(g[2]))).
+    if(count(day) == 0, store::NONE, DAY + day[0])
+}.
+timeValue(x) = {
+    found_ = findRegex(x, TIME).
+    g = if(count(found_) == 0, [], found_[0]::groups).
+    day = if(count(g) == 0, [], civil(parseInt(g[0]), parseInt(g[1]), parseInt(g[2]))).
+    if(
+        count(day) == 0,
+        store::NONE,
+        MOMENT + 86400000 * day[0] + 3600000 * parseInt(g[3]) + 60000 * parseInt(g[4]) + 1000 * parseInt(g[5])
+            + if(g[6] == "", 0, parseInt(g[6]) * if(matchesRegex(g[6], "^.$"), 100, if(matchesRegex(g[6], "^..$"), 10, 1)))
+    )
+}.
+
+# The identifier of a value in its usual spelling.
 inline(kind, x) = if {
     kind == join([XSD, "integer"], "") & matchesRegex(x, "^(0|-?[1-9][0-9]{0,11})$") => store::INTEGER + parseInt(x);
     kind == join([XSD, "boolean"], "") & (x == "true" | x == "false") => store::TRUTH + if(x == "true", 1, 0);
+    kind == join([XSD, "date"], "") => dateValue(x);
+    kind == join([XSD, "dateTime"], "") => timeValue(x);
     else => store::NONE
 }.
 
@@ -61,7 +97,7 @@ tag(written) = lower(replaceRegex(written, "^@", "")).
 # The key of a constant.
 keyed(t) = if {
     t[0] == "I" => join(["I", t[1]], MARK);
-    t[0] == "R" => join(["I", join([RDF, "type"], "")], MARK);
+    t[0] == "R" => join(["I", join([RDF, t[1]], "")], MARK);
     t[0] == "S" => join(["S", t[1]], MARK);
     t[0] == "L" => join(["L", t[1], tag(t[2])], MARK);
     t[0] == "T" => join(["Q", join([keyed(t[1]), keyed(t[2]), keyed(t[3])], PART)], MARK);
@@ -298,7 +334,7 @@ expr(ctx, t, at, scope) = if {
     t[0] == "V" => named_("Variable", variable(ctx, t[1]));
     t[0] == "Bound" => named_("Bound", variable(ctx, t[1][1]));
     t[0] == "I" | t[0] == "S" | t[0] == "L" | t[0] == "D" | t[0] == "N" => constantOf(keyed(t));
-    t[0] == "R" & t[1] == "type" => constantOf(keyed(t));
+    t[0] == "R" => constantOf(keyed(t));
     t[0] in BINARY => word(t[0], children(ctx, [t[1], t[2]], at, scope), at);
     t[0] == "Plus" | t[0] == "Not" => word(t[0], children(ctx, [t[1]], at, scope), at);
     t[0] == "Neg-" => word("Negate", children(ctx, [t[1]], at, scope), at);
@@ -415,8 +451,7 @@ walked(ctx, tree, at) = {
 }.
 
 # A cell of VALUES: UNDEF is empty.
-cellKnown(c) = count(c) == 0 | ground(c) & handledKey(c) | fixed(c).
-handledKey(c) = c[0] != "R" | c[1] == "type".
+cellKnown(c) = count(c) == 0 | ground(c) | fixed(c).
 cell(c) = if(count(c) == 0, join(["E", ""], MARK), keyed(c)).
 
 listed(ctx, tree, at) = if(
