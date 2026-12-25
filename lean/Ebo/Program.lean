@@ -396,10 +396,19 @@ def defined : List String :=
     "urn:ebo:std:rdf#snapshot(complete)", "urn:ebo:std:rdf#match", "urn:ebo:std:rdf#project",
     "urn:ebo:std:rdf#atLeast(by,distinct)"] ++ Dense.names
 
+/-- `sum` of a list adds its items to 0 from left to right. -/
+def total : List Value → Value → Reply
+  | [], sum => .value sum
+  | .tensor _ :: _, _ => .ask
+  | x :: rest, sum => match binary .add sum x with
+    | .value sum => total rest sum
+    | r => r
+
 /-- Standard functions. `f` calls a function value. -/
 def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     (args : List Value) : Outcome :=
   match iri, args with
+  | "urn:ebo:std:math#sum", [.list items] => Reply.outcome h iri args (total items (.int 0))
   | "urn:ebo:std:collections#count", [v] => Reply.outcome h iri args <| match v with
     | .list items => .value (.int items.length)
     | .rows r => .value (.int r.keys.length)
@@ -599,6 +608,7 @@ theorem le_standard (h : Host) {f g : Value → List Value → Outcome}
     (standard .unknown f iri args).le (standard h g iri args) := by
   unfold standard
   split
+  · exact le_reply _ _ _ _
   · exact le_reply _ _ _ _
   · split
     · exact le_all (fun _ => fg _ _) _ fun _ => .refl _

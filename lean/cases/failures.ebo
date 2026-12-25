@@ -510,3 +510,12 @@ x: Float64[1] = Float32[[1]].
 ...std::types.
 f(s: UInt2[2]) = s.
 x = f([1, 2, 3]).
+# ---
+...std::math.
+sum([1, "a"]).
+# ---
+...std::math.
+sum([true]).
+# ---
+...std::math.
+sum([[1, 2], [3, 4]]).
