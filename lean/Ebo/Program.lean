@@ -758,6 +758,52 @@ def codepoints (x : String) : Reply :=
   bif decide (x.data.length > 65536) then .ask
   else .value (.list (x.data.map fun c => .int c.toNat))
 
+/-! JSON. `null` is a value of its own, kept apart from every other. -/
+
+def nullValue : Value := .std "urn:ebo:json:null"
+
+def jsonChar (c : Char) : List Char :=
+  if c == '"' then ['\\', '"']
+  else if c == '\\' then ['\\', '\\']
+  else if c == '\n' then ['\\', 'n']
+  else if c == '\r' then ['\\', 'r']
+  else if c == '\t' then ['\\', 't']
+  else if c.toNat == 8 then ['\\', 'b']
+  else if c.toNat == 12 then ['\\', 'f']
+  else if c.toNat < 32 then
+    ['\\', 'u', '0', '0', if c.toNat < 16 then '0' else '1', Nat.digitChar (c.toNat % 16)]
+  else [c]
+
+def jsonText (t : String) : String := ⟨'"' :: t.data.flatMap jsonChar ++ ['"']⟩
+
+/-- `toJson` of whole numbers, texts, booleans, `null`, lists and records. -/
+def writeJson : Nat → Value → Option String
+  | 0, _ => none
+  | d + 1, v => match v with
+    | .int n => some (toString n)
+    | .str t => some (jsonText t)
+    | .bool b => some (if b then "true" else "false")
+    | .std s => bif s == "urn:ebo:json:null" then some "null" else none
+    | .list items => (items.mapM (writeJson d)).map fun ts => "[" ++ joinedText "," ts ++ "]"
+    | .record fields =>
+      ((sortBy (fun a b => decide (a.1 ≤ b.1)) fields).mapM fun f =>
+          (writeJson d f.2).map fun t => jsonText f.1 ++ ":" ++ t).map
+        fun ts => "{" ++ joinedText "," ts ++ "}"
+    | _ => none
+
+def kindOfJson : Value → Option String
+  | .int _ => some "integer"
+  | .str _ => some "string"
+  | .bool _ => some "boolean"
+  | .list _ => some "array"
+  | .record _ => some "object"
+  | .std s => bif s == "urn:ebo:json:null" then some "null" else none
+  | _ => none
+
+def said : Option String → Reply
+  | some t => .value (.str t)
+  | none => .ask
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -777,6 +823,12 @@ def logic (iri : String) (args : List Value) : Reply :=
     .value (.snapshot (g.distinct.minus h) (.only []))
   | "urn:ebo:std:rdf#asserted", [.snapshot g (.only [])] => .value (.graph g.distinct)
   | "urn:ebo:std:rdf#isomorphic", [.graph g, .graph h] => isomorphic g h
+  | "urn:ebo:std:json#null", [] => .value nullValue
+  | "urn:ebo:std:json#toJson", [v] => said (writeJson 100 v)
+  | "urn:ebo:std:json#jsonKind", [v] => said (kindOfJson v)
+  | "urn:ebo:std:json#isNull", [v] => match kindOfJson v with
+    | some k => .value (.bool (k == "null"))
+    | none => .ask
   | "urn:ebo:std:text#lines", [.str x] => lines x
   | "urn:ebo:std:csv#parseCsv", [.str x] => parseCsv x
   | "urn:ebo:std:csv#toCsv", [.list rows] => toCsv rows
@@ -864,6 +916,7 @@ def defined : List String :=
     "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
     "urn:ebo:std:rdf#add", "urn:ebo:std:rdf#remove", "urn:ebo:std:rdf#asserted",
     "urn:ebo:std:rdf#isomorphic",
+    "urn:ebo:std:json#null", "urn:ebo:std:json#toJson", "urn:ebo:std:json#jsonKind", "urn:ebo:std:json#isNull",
     "urn:ebo:std:text#lines", "urn:ebo:std:csv#parseCsv", "urn:ebo:std:csv#toCsv", "urn:ebo:std:math#gcd", "urn:ebo:std:math#lcm", "urn:ebo:std:text#codepoints",
     "urn:ebo:std:text#trim", "urn:ebo:std:text#upper", "urn:ebo:std:text#lower", "urn:ebo:std:text#words", "urn:ebo:std:text#split", "urn:ebo:std:text#join", "urn:ebo:std:text#replace", "urn:ebo:std:text#parseInt"] ++ Dense.names
 
