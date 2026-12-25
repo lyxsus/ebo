@@ -3,26 +3,139 @@
   "name": "Ebo",
   "scopeName": "source.ebo",
   "patterns": [
-    { "name": "comment.line.number-sign.ebo", "match": "#.*$" },
+    {
+      "name": "comment.line.number-sign.ebo",
+      "match": "#.*$"
+    },
+    {
+      "begin": "(?<=^|[{;])\\s*(?:([\\p{L}_][\\p{L}\\d_-]*)?(::))?(comment)\\s+(\")",
+      "beginCaptures": {
+        "1": {
+          "name": "entity.name.namespace.ebo"
+        },
+        "2": {
+          "name": "punctuation.separator.namespace.ebo"
+        },
+        "3": {
+          "name": "support.type.property-name.ebo"
+        },
+        "4": {
+          "name": "comment.block.documentation.ebo"
+        }
+      },
+      "end": "\"|$",
+      "contentName": "comment.block.documentation.ebo",
+      "endCaptures": {
+        "0": {
+          "name": "comment.block.documentation.ebo"
+        }
+      },
+      "patterns": [
+        {
+          "name": "constant.character.escape.ebo",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "match": "(?<=^|[{;.])\\s*(class|property|datatype|enum)\\s+(?:([\\p{L}_][\\p{L}\\d_-]*)?(::))?([\\p{L}_][\\p{L}\\d_-]*)(?=\\s*(?:[:.{=]|->|as\\b))",
+      "captures": {
+        "1": {
+          "name": "storage.type.ebo"
+        },
+        "2": {
+          "name": "entity.name.namespace.ebo"
+        },
+        "3": {
+          "name": "punctuation.separator.namespace.ebo"
+        },
+        "4": {
+          "name": "entity.name.type.class.ebo"
+        }
+      }
+    },
+    {
+      "match": "^\\s*(?:([\\p{L}_][\\p{L}\\d_-]*)?(::))?([\\p{L}_][\\p{L}\\d_-]*)(?=\\s*:(?!:))",
+      "captures": {
+        "1": {
+          "name": "entity.name.namespace.ebo"
+        },
+        "2": {
+          "name": "punctuation.separator.namespace.ebo"
+        },
+        "3": {
+          "name": "entity.name.type.class.ebo"
+        }
+      }
+    },
+    {
+      "match": "(?<=^|[{;])\\s*(?!(?:import|pub|graph|shape|pattern|rule|forall|exists|if|else|when|why|whyNot|solve|load|snapshot|reduce|otherwise|match|for|true|false)\\b)(?:([\\p{L}_][\\p{L}\\d_-]*)?(::))?([\\p{L}_][\\p{L}\\d_-]*)(?=\\s+(?!(?:in|implies|as|if|when|for)\\b)(?:[\\p{L}\\d_\"\\[{?$]|<[^<>\\s]+>)|(?<=[a-z][A-Z][a-z]{0,20})\\s*$)",
+      "captures": {
+        "1": {
+          "name": "entity.name.namespace.ebo"
+        },
+        "2": {
+          "name": "punctuation.separator.namespace.ebo"
+        },
+        "3": {
+          "name": "support.type.property-name.ebo"
+        }
+      }
+    },
     {
       "name": "string.quoted.double.ebo",
       "begin": "\"",
       "end": "\"|$",
-      "patterns": [{ "name": "constant.character.escape.ebo", "match": "\\\\." }]
+      "patterns": [
+        {
+          "name": "constant.character.escape.ebo",
+          "match": "\\\\."
+        }
+      ]
     },
-    { "name": "markup.underline.link.iri.ebo", "match": "<[^<>\\s]+>" },
-    { "name": "variable.other.readwrite.special.ebo", "match": "[?$][\\p{L}_][\\p{L}\\d_-]*" },
-    { "name": "constant.other.blank-node.ebo", "match": "_:[\\w-]+" },
-    { "name": "constant.numeric.ebo", "match": "\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?" },
-    { "name": "constant.language.boolean.ebo", "match": "\\b(?:true|false)\\b" },
+    {
+      "name": "markup.underline.link.iri.ebo",
+      "match": "<[^<>\\s]+>"
+    },
+    {
+      "name": "variable.other.readwrite.special.ebo",
+      "match": "[?$][\\p{L}_][\\p{L}\\d_-]*"
+    },
+    {
+      "name": "constant.other.blank-node.ebo",
+      "match": "_:[\\w-]+"
+    },
+    {
+      "name": "constant.numeric.ebo",
+      "match": "\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?"
+    },
+    {
+      "name": "constant.language.boolean.ebo",
+      "match": "\\b(?:true|false)\\b"
+    },
     {
       "name": "keyword.control.ebo",
       "match": "\\b(?:graph|import|pub|self|shape|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|else|when|otherwise|reduce)\\b"
     },
-    { "name": "entity.name.namespace.ebo", "match": "[\\p{L}_][\\p{L}\\d_-]*(?=::)" },
-    { "name": "entity.name.function.ebo", "match": "[\\p{L}_][\\p{L}\\d_-]*(?=\\s*\\()" },
-    { "name": "entity.name.type.ebo", "match": "\\b[A-Z][\\w-]*" },
-    { "name": "variable.other.ebo", "match": "[\\p{L}_][\\p{L}\\d_-]*" },
-    { "name": "keyword.operator.ebo", "match": "\\.\\.\\.|[=+*/:<>!@|&^?-]+" }
+    {
+      "name": "entity.name.namespace.ebo",
+      "match": "[\\p{L}_][\\p{L}\\d_-]*(?=::)"
+    },
+    {
+      "name": "entity.name.function.ebo",
+      "match": "[\\p{L}_][\\p{L}\\d_-]*(?=\\s*\\()"
+    },
+    {
+      "name": "entity.name.type.ebo",
+      "match": "\\b[A-Z][\\w-]*"
+    },
+    {
+      "name": "variable.other.ebo",
+      "match": "[\\p{L}_][\\p{L}\\d_-]*"
+    },
+    {
+      "name": "keyword.operator.ebo",
+      "match": "\\.\\.\\.|[=+*/:<>!@|&^?-]+"
+    }
   ]
 }

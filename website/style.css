@@ -1250,8 +1250,12 @@ summary,
 .tok-meta {
   color: var(--op);
 }
-.tok-variableName2 {
+.tok-variableName2,
+.tok-labelName {
   color: var(--var);
+}
+.tok-definition {
+  font-weight: 600;
 }
 #meta {
   white-space: pre-wrap;

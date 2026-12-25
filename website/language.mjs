@@ -4,30 +4,60 @@ import { shell } from '@codemirror/legacy-modes/mode/shell'
 import { rust } from '@codemirror/legacy-modes/mode/rust'
 import { turtle } from '@codemirror/legacy-modes/mode/turtle'
 
+const name = String.raw`[\p{L}_][\p{L}\d_-]*`
+const re = (source) => new RegExp('^(?:' + source + ')', 'u')
+const word = re(name)
+const declaration = re(String.raw`(?:class|property|datatype|enum)(?=\s+(?:(?:${name})?::)?${name}\s*(?:[:.{=]|->|as\b))`)
+const prefix = re(String.raw`(?:${name})?::`)
+const subject = re(String.raw`${name}(?=\s*:(?!:))`)
+// A name that starts a statement and has a value after it: the property of a fact.
+const field = re(
+  String.raw`(?!(?:import|pub|graph|shape|pattern|rule|forall|exists|if|else|when|why|whyNot|solve|load|snapshot|reduce|otherwise|match|for|true|false)\b)` +
+    String.raw`(?:${name}(?=\s+(?!(?:in|implies|as|if|when|for)\b)(?:[\p{L}\d_"\[{?$]|<[^<>\s]+>))|[a-z]+[A-Z][a-z]*(?=\s*$))`,
+)
+
+function token(stream, state) {
+  if (stream.match(/^#.*/)) return 'comment'
+  if (stream.match(/^"(?:[^"\\]|\\.)*"?/)) return state.documentation ? 'comment' : 'string'
+  if (stream.match(/^<[^<>\s]+>/)) return 'link'
+  if (stream.match(/^[?$][\p{L}_][\p{L}\d_-]*/u)) return 'variableName.special'
+  if (stream.match(/^_:[\w-]+/)) return 'atom'
+  if (stream.match(/^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/)) return 'number'
+  if (stream.match(/^(?:true|false)\b/)) return 'bool'
+  if (state.start && stream.match(declaration)) return 'keyword'
+  if (stream.match(prefix)) return 'namespace'
+  if (state.declaring && stream.match(word)) return 'variableName.definition'
+  if (state.start && stream.match(subject)) return 'variableName.definition'
+  if (state.start && stream.match(field)) return 'labelName'
+  if (
+    stream.match(
+      /^(?:graph|import|pub|self|shape|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|else|reduce)\b/,
+    )
+  )
+    return 'keyword'
+  if (stream.match(/^[\p{L}_][\p{L}\d_-]*(?=\s*\()/u)) return 'propertyName'
+  if (stream.match(/^[A-Z][\w-]*/)) return 'typeName'
+  if (stream.match(word)) return 'variableName'
+  if (stream.match(/^(?:\.\.\.|[=+*/:<>!@|&^?-]+)/)) return 'operator'
+  stream.next()
+  return null
+}
+
 const ebo = StreamLanguage.define({
   name: 'ebo',
-  token(stream) {
+  // start: a statement can begin here. documentation: after `comment`.
+  startState: () => ({ start: true, declaring: false, documentation: false }),
+  token(stream, state) {
     if (stream.eatSpace()) return null
-    if (stream.match(/^#.*/)) return 'comment'
-    if (stream.match(/^"(?:[^"\\]|\\.)*"?/)) return 'string'
-    if (stream.match(/^<[^<>\s]+>/)) return 'link'
-    if (stream.match(/^[?$][\p{L}_][\p{L}\d_-]*/u)) return 'variableName.special'
-    if (stream.match(/^_:[\w-]+/)) return 'atom'
-    if (stream.match(/^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/)) return 'number'
-    if (stream.match(/^(?:true|false)\b/)) return 'bool'
-    if (
-      stream.match(
-        /^(?:graph|import|pub|self|shape|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|else|reduce)\b/,
-      )
-    )
-      return 'keyword'
-    if (stream.match(/^[\p{L}_][\p{L}\d_-]*(?=::)/u)) return 'namespace'
-    if (stream.match(/^[\p{L}_][\p{L}\d_-]*(?=\s*\()/u)) return 'propertyName'
-    if (stream.match(/^[A-Z][\w-]*/)) return 'typeName'
-    if (stream.match(/^[\p{L}_][\p{L}\d_-]*/u)) return 'variableName'
-    if (stream.match(/^(?:\.\.\.|[=+*/:<>!@|&^?-]+)/)) return 'operator'
-    stream.next()
-    return null
+    const style = token(stream, state)
+    const text = stream.current()
+    if (style === 'comment' && text.startsWith('#')) return style
+    // A prefix leaves the name after it where the prefix stood.
+    if (style === 'namespace') return style
+    state.declaring = style === 'keyword' && /^(?:class|property|datatype|enum)$/.test(text)
+    state.documentation = style === 'labelName' && text === 'comment'
+    state.start = /[{;.]$/.test(text) && style === null
+    return style
   },
 })
 const langs = {
