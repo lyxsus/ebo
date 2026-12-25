@@ -67,6 +67,7 @@ collect(parsed, spots, quotes) = {
         inQuote = i >= s::skip.
         if {
             !inQuote => s;
+            t::text == " " & lookup(quotes, i, -1) < 0 => s;
             t::kind == "Space" & lookup(quotes, i, -1) < 0 => (
                 items: s::items,
                 expanded: s::expanded,
@@ -131,6 +132,7 @@ token(s, spots, quotes, t, i) = {
                     kind: kind,
                     text: text,
                     size: size,
+                    folded: quoted | continued,
                     parent: parent,
                     breaks: s::breaks,
                     at: i
@@ -192,7 +194,7 @@ afterComments(items, i, end) = if(
     i
 ).
 
-wrapArms(state) = {
+wrapArms(state, part) = {
     items = state::items.
     gap(start, j) = if(j > start & !attaches(items[j], items[j - 1]), 1, 0).
     measure(start, end) = sum(
@@ -205,7 +207,8 @@ wrapArms(state) = {
             1 for j in std::nn::arange(start, end, 1) if expandedAt(state, j) | items[j]::kind == "Comment"
         ]
     ) == 0.
-    step(s, i) = {
+    step(s, n) = {
+        i = part::low + n.
         k = items[i]::kind.
         choice = items[i]::parent == "Choice".
         ends = choice & k in ["RBrace", "Semi"].
@@ -230,7 +233,7 @@ wrapArms(state) = {
         }.
         (arms: next, wrapped: wrapped)
     }.
-    iterate((arms: [], wrapped: emptyMap()), count(items), step)::wrapped
+    iterate((arms: [], wrapped: emptyMap()), part::high - part::low, step)::wrapped
 }.
 
 # ---- Paragraphs ----
@@ -320,9 +323,10 @@ opener = ["LBrace", "LBracket", "LParen"].
 
 closer = ["RBrace", "RBracket", "RParen"].
 
-# How deeply each item is nested in expanded groups.
-depths(items, expanded) = {
-    step(s, i) = {
+# How deeply each item of a part is nested in expanded groups.
+depths(items, expanded, part) = {
+    step(s, n) = {
+        i = part::low + n.
         k = items[i]::kind.
         wide = lookup(expanded, i, false).
         depth = if(k in closer & wide, s::depth - 1, s::depth).
@@ -331,7 +335,7 @@ depths(items, expanded) = {
             all: concat(s::all, [depth])
         )
     }.
-    iterate((depth: 0, all: []), count(items), step)::all
+    iterate((depth: 0, all: []), part::high - part::low, step)::all
 }.
 
 spaced(items, i) = if(attaches(items[i], items[i - 1]), 0, 1).
@@ -380,12 +384,12 @@ continued(c, items, s, values) = {
     )
 }.
 
-wrapField(c, items, expanded, levels, s, n) = {
+wrapField(c, items, expanded, level, s, n) = {
     inner = children(n).
     values = [inner[i] for i in std::nn::arange(1, count(inner), 1)].
     low = firstItem(c, n).
     high = endItem(c, n).
-    indentation = 4 * (levels[low] + lookup(s::depth, low, 0)).
+    indentation = 4 * (level + lookup(s::depth, low, 0)).
     simple = count(values) == 1 & values[0]::node in ["Literal", "Reference"].
     if(
         (count(values) > 1 | simple) & indentation + delimiters(items, expanded, high, high, false, flatWidth(items, low, high)) > MAX_WIDTH,
@@ -396,7 +400,7 @@ wrapField(c, items, expanded, levels, s, n) = {
 
 # The types, parents, domains and ranges of a declaration are sequences of
 # their own. A plain fact has none.
-wrapHeader(c, items, expanded, levels, s, n) = {
+wrapHeader(c, items, expanded, level, s, n) = {
     step(h, i) = {
         k = n::kids[i].
         if {
@@ -418,7 +422,7 @@ wrapHeader(c, items, expanded, levels, s, n) = {
     header = iterate((groups: [], end: endItem(c, n), done: false), count(n::kids), step).
     low = firstItem(c, n).
     end = header::end.
-    indentation = 4 * (levels[low] + lookup(s::depth, low, 0)).
+    indentation = 4 * (level + lookup(s::depth, low, 0)).
     long = [g for g in header::groups if count(g) > 1].
     each(t, i) = continued(c, items, t, long[i]).
     if(
@@ -428,13 +432,18 @@ wrapHeader(c, items, expanded, levels, s, n) = {
     )
 }.
 
-wrapSequences(c, items, expanded, nodes) = {
-    levels = depths(items, expanded).
-    step(s, i) = if(
-        nodes[i]::node == "Field",
-        wrapField(c, items, expanded, levels, s, nodes[i]),
-        wrapHeader(c, items, expanded, levels, s, nodes[i])
-    ).
+wrapSequences(c, items, expanded, part) = {
+    nodes = part::nodes.
+    levels = depths(items, expanded, part).
+    step(s, i) = {
+        level = levels[nodes[i]::item - part::low].
+        n = nodes[i]::of.
+        if(
+            n::node == "Field",
+            wrapField(c, items, expanded, level, s, n),
+            wrapHeader(c, items, expanded, level, s, n)
+        )
+    }.
     iterate((breaks: emptyMap(), depth: emptyMap()), count(nodes), step)
 }.
 
@@ -625,14 +634,59 @@ suffixWidth(items, expanded, breaks, i, width) = if(
 
 # ---- Layout ----
 
+# Every declaration starts a line without indentation, so each is laid out on
+# its own. A part holds the items from `low` up to `high`, and the fields and
+# facts among them.
+partsOf(c, items, nodes) = {
+    step(s, i) = {
+        k = items[i]::kind.
+        comment = k == "Comment".
+        starts = s::ended & (!comment | items[i]::breaks > 0 | items[max(i - 1, 0)]::kind == "Comment").
+        depth = if {
+            k in opener => s::depth + 1;
+            k in closer => s::depth - 1;
+            else => s::depth
+        }.
+        (
+            lows: if(starts, concat(s::lows, [i]), s::lows),
+            depth: depth,
+            ended: depth == 0 & (k == "Dot" | (comment & s::ended & !starts))
+        )
+    }.
+    lows = iterate((lows: [0], depth: 0, ended: false), count(items), step)::lows.
+    all = [(item: firstItem(c, n), of: n) for n in nodes].
+    # The nodes are in the order of their first items.
+    until(j, high) = if(j < count(all) & all[min(j, count(all) - 1)]::item < high, until(j + 1, high), j).
+    part(s, i) = {
+        high = if(i + 1 < count(lows), lows[min(i + 1, count(lows) - 1)], count(items)).
+        next = until(s::next, high).
+        (
+            next: next,
+            all: concat(
+                s::all,
+                [
+                    (
+                        low: lows[i],
+                        high: high,
+                        nodes: [all[j] for j in std::nn::arange(s::next, next, 1)]
+                    )
+                ]
+            )
+        )
+    }.
+    iterate((next: 0, all: []), count(lows), part)::all
+}.
+
 indent(n) = join(["    " for i in std::nn::arange(0, n, 1)], "").
 
-# Write the items with the breaks of `plan`. With `track`, say where each
-# stands.
+# Write the items of a part with the breaks of `plan`. With `track`, say where
+# each stands.
 render(plan) = {
     items = plan::items.
     expanded = plan::expanded.
-    step(s, i) = {
+    part = plan::part.
+    step(s, n) = {
+        i = part::low + n.
         item = items[i].
         k = item::kind.
         closing = k in closer.
@@ -641,9 +695,10 @@ render(plan) = {
         depth = if(closing & wide, s::depth - 1, s::depth).
         level = depth + lookup(plan::depth, i, 0) + lookup(plan::deeper, i, 0).
         wrappedBefore = lookup(plan::wrapped, i - 1, false).
+        margin = level + if(wrappedBefore, 1, 0).
         gap = if(
             i == 0,
-            "",
+            (text: "", lines: 0, width: 0),
             {
                 before = items[i - 1].
                 group = if(count(stack) > 0, last(stack), (kind: "", expanded: false)).
@@ -657,42 +712,39 @@ render(plan) = {
                     item::breaks > 0 | before::kind == "Comment",
                     before::kind in ["Comment", "Dot"] | (closing & wide) | opened | separator | wrappedBefore
                 ).
+                apart = lookup(plan::blank, i, false) | (item::breaks > 1 & before::kind in ["Dot", "Comment"] & !closing).
                 if {
-                    line => join(
-                        [
-                            plan::newline,
-                            if(
-                                lookup(plan::blank, i, false) | (item::breaks > 1 & before::kind in ["Dot", "Comment"] & !closing),
-                                plan::newline,
-                                ""
-                            ),
-                            indent(level + if(wrappedBefore, 1, 0))
-                        ],
-                        ""
+                    line => (
+                        text: join([plan::newline, if(apart, plan::newline, ""), indent(margin)], ""),
+                        lines: if(apart, 2, 1),
+                        width: 4 * margin
                     );
-                    k == "Comment" | !attaches(item, before) => " ";
-                    else => ""
+                    k == "Comment" | !attaches(item, before) => (text: " ", lines: 0, width: 1);
+                    else => (text: "", lines: 0, width: 0)
                 }
             }
         ).
-        column = columnAfter(s::column, gap).
+        column = if(gap::lines > 0, 0, s::column) + gap::width.
+        wraps = lookup(plan::strings, i, false).
         text = if(
-            lookup(plan::strings, i, false),
+            wraps,
             wrapString(
                 item::text,
                 column,
-                level + 1 + if(wrappedBefore, 1, 0),
+                margin + 1,
                 suffixWidth(items, expanded, plan::breaks, i + 1, 0),
                 plan::newline
             ),
             item::text
         ).
-        after = columnAfter(column, text).
-        line = s::line + if(plan::track, lineCount(gap), 0).
-        end = line + if(plan::track, lineCount(text), 0).
+        # Only these texts may span several lines.
+        folded = wraps | item::folded.
+        after = if(folded, columnAfter(column, text), column + item::size).
+        line = s::line + gap::lines.
+        end = line + if(folded & plan::track, lineCount(text), 0).
         opening = k in opener.
         (
-            out: concat(s::out, [gap, text]),
+            out: concat(s::out, [gap::text, text]),
             spots: if(
                 plan::track,
                 concat(s::spots, [(line: line, column: column, end: end, after: after)]),
@@ -706,23 +758,21 @@ render(plan) = {
     }.
     done = iterate(
         (out: [], spots: [], stack: [], depth: 0, line: 0, column: 0),
-        count(items),
+        part::high - part::low,
         step
     ).
-    (
-        text: if(count(done::out) == 0, "", join(concat(done::out, [plan::newline]), "")),
-        spots: done::spots
-    )
+    (text: join(done::out, ""), spots: done::spots)
 }.
 
-# Lay out with these groups expanded, before any expression is continued.
-planned(c, items, expanded) = {
+# Lay out a part with these groups expanded, before any expression is continued.
+planned(c, items, expanded, part) = {
     state = (expanded: expanded, items: items).
-    sequences = wrapSequences(c, items, expanded, c::nodes).
+    sequences = wrapSequences(c, items, expanded, part).
     (
         items: items,
+        part: part,
         expanded: expanded,
-        wrapped: wrapArms(state),
+        wrapped: wrapArms(state, part),
         breaks: sequences::breaks,
         depth: sequences::depth,
         continues: emptyMap(),
@@ -738,6 +788,7 @@ planned(c, items, expanded) = {
 # group or continues a line that it had not, so this ends.
 fit(c, plan) = {
     written = render(plan).
+    part = plan::part.
     if(
         !plan::track,
         written::text,
@@ -745,9 +796,9 @@ fit(c, plan) = {
             lines = split(written::text, "\n").
             wide = [width(replaceRegex(l, "\\r$", "")) > MAX_WIDTH for l in lines].
             choose(best, j) = {
-                i = j + 1.
-                now = written::spots[i].
-                before = written::spots[i - 1].
+                i = part::low + j + 1.
+                now = written::spots[j + 1].
+                before = written::spots[j].
                 if(
                     !(now::line < count(wide) & wide[min(now::line, count(wide) - 1)] & before::end == now::line & before::after > 0 & !lookup(plan::continues, i, false) & !lookup(plan::breaks, i, false) & has(c::boundaries, i)),
                     best,
@@ -763,7 +814,7 @@ fit(c, plan) = {
                     }
                 )
             }.
-            best = iterate(emptyMap(), max(count(plan::items) - 1, 0), choose).
+            best = iterate(emptyMap(), max(part::high - part::low - 1, 0), choose).
             choices = [
                 lookup(best, l, (item: 0, rank: 0, fits: false))::item for l in std::nn::arange(0, count(lines), 1) if has(best, l)
             ].
@@ -801,8 +852,8 @@ continueAt(c, plan, choices) = {
     }.
     expanded = iterate(plan::expanded, count(choices), open).
     if(
-        expandedCount(expanded, count(plan::items)) > expandedCount(plan::expanded, count(plan::items)),
-        fit(c, planned(c, plan::items, expanded)),
+        expandedCount(expanded, plan::part) > expandedCount(plan::expanded, plan::part),
+        fit(c, planned(c, plan::items, expanded, plan::part)),
         {
             mark(p, j) = {
                 i = choices[j].
@@ -824,6 +875,7 @@ continueAt(c, plan, choices) = {
                 c,
                 (
                     items: plan::items,
+                    part: plan::part,
                     expanded: plan::expanded,
                     wrapped: plan::wrapped,
                     breaks: plan::breaks,
@@ -840,8 +892,8 @@ continueAt(c, plan, choices) = {
     )
 }.
 
-expandedCount(expanded, n) = count(
-    [1 for i in std::nn::arange(0, n, 1) if lookup(expanded, i, false)]
+expandedCount(expanded, part) = count(
+    [1 for i in std::nn::arange(part::low, part::high, 1) if lookup(expanded, i, false)]
 ).
 
 pub layout(parsed) = {
@@ -868,7 +920,6 @@ pub layout(parsed) = {
     c = (
         raw: base::raw,
         itemOf: base::itemOf,
-        nodes: nodes,
         boundaries: found,
         groups: groups(items),
         strings: iterate(emptyMap(), count(data), mark),
@@ -876,7 +927,8 @@ pub layout(parsed) = {
         newline: if(state::crlf, "\r\n", "\n"),
         track: count(entries(found)) > 0
     ).
-    fit(c, planned(c, items, state::expanded))
+    written = [fit(c, planned(c, items, state::expanded, part)) for part in partsOf(base, items, nodes)].
+    if(count(items) == 0, "", join(concat(written, [c::newline]), ""))
 }.
 
 # ---- The check ----
