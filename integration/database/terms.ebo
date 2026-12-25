@@ -88,7 +88,7 @@ shapes = [
     "^([+-]?)0*([0-9]*)\\.?([0-9]*)(?:[eE]([+-]?[0-9]{1,3}))?$"
 ].
 or(x, other) = if(x == "", other, x).
-real(n, rank) = tensor(if(rank == 2, "Float32", "Float64"), [n])[0].
+pub real(n, rank) = tensor(if(rank == 2, "Float32", "Float64"), [n])[0].
 none = (rank: -1, n: 0).
 read(x, rank) = {
     m = findRegex(x, shapes[rank]).

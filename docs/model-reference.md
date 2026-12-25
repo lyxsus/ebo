@@ -160,7 +160,7 @@ Import a name with `{ name } = std::module.`
 - `choose(mask, yes, no) → Tensor` Take each cell from yes where the mask is nonzero and from no elsewhere.
 - `columnAt(parts, rows, other) → Tensor` The values at some rows of a column kept in several parts, one after another.
 - `columnValues(column) → Tensor` The distinct values of a sorted packed column.
-- `combine(op, left, right) → Tensor` Apply + - * min max or a comparison cell by cell.
+- `combine(op, left, right) → Tensor` Apply + - * / min max or a comparison cell by cell.
 - `equalRange(sorted, wanted, low, high) → Record` For each wanted number, the range low to high of the cells that equal it inside the given part of a sorted column.
 - `expandRanges(low, high) → Record` Every position of every range as at, with the number of its range as parent.
 - `findText(stores, texts) → Tensor` The row of each text in a list of text stores that count as one, or -1.
