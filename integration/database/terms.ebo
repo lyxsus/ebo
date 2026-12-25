@@ -128,6 +128,17 @@ pub show(rank, n) = typed(
     },
     ranks[rank]
 ).
+# Whether a result is past the largest number of its rank, which is an error.
+past(rank, op, p, q) = {
+    top = if(rank == 2, 34 * 10 ^ 37, 179 * 10 ^ 306).
+    size(x) = if(x < 0, 0 - x, x).
+    if {
+        rank < 2 => false;
+        op == "Multiply" => size(p) > 1 & size(q) > real(top, rank) / size(p);
+        op == "Divide" => size(q) < 1 & size(p) > real(top, rank) * size(q);
+        else => size(p / 2 + if(op == "Add", q, 0 - q) / 2) > real(top, rank) / 2
+    }
+}.
 pub calculate(op, a, b) = {
     x = number(a).
     y = number(b).
@@ -136,6 +147,8 @@ pub calculate(op, a, b) = {
     q = if(rank > 1, real(y::n, rank), y::n).
     if {
         x::rank < 0 | y::rank < 0 => fail;
+        op == "Divide" & q == 0 => fail;
+        past(rank, op, p, q) => fail;
         op == "Add" => padded(show(rank, p + q), max(places(a), places(b)));
         op == "Subtract" => padded(show(rank, p - q), max(places(a), places(b)));
         op == "Multiply" => show(rank, p * q);

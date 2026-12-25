@@ -105,6 +105,12 @@ fn dataset() -> String {
         "",
     );
     quad("<http://ex/p3>", "big", &typed("7".into(), "integer"), "");
+    quad(
+        "<http://ex/p6>",
+        "huge",
+        &typed("1.5E300".into(), "double"),
+        "",
+    );
     quad("<http://ex/p4>", "odd", "\"x\"^^<http://ex/unit>", "");
     quad("<http://ex/p5>", "odd", &typed("abc".into(), "integer"), "");
     quad("_:a", "about", "<http://ex/p1>", "");
@@ -148,6 +154,8 @@ const QUERIES: &[&str] = &[
     "SELECT * { ?s :score ?v ; :rate ?r FILTER(?v + ?r > 12 && ?v / ?r > 2) }",
     "SELECT * { ?s ?p ?v FILTER(?v - 1 > 17) }",
     "SELECT * { ?s :age ?a ; :score ?v FILTER(?a * ?a > ?v * 100) }",
+    "SELECT * { ?s :huge ?v FILTER(?v / 2 > 1 && ?v + ?v > ?v) }",
+    "SELECT * { ?s :huge ?v FILTER(?v > 1.0E20) }",
     "SELECT * { ?s :born ?d FILTER(?d < \"1975-01-01T00:00:00Z\"^^xsd:dateTime) }",
     "SELECT * { ?s :active ?v FILTER(?v) }",
     "SELECT * { ?s :active ?v FILTER(?v = false) }",
