@@ -140,16 +140,17 @@ impl Engine<'_> {
         self.open_blocks += 1;
         let value = run(self, &frame, &result);
         self.open_blocks -= 1;
-        // A tape releases its own blocks after it has read their numbers. An
-        // opening or a schema made here may be shared with an outer scope.
-        if let Ok(value) = &value
-            && self.tape.is_none()
-            && self.opened.len() == opened
-            && self.schemas.len() == schemas
-        {
+        // A tape releases its own blocks after it has read their numbers.
+        // Schemas remain conservatively retained if this block made one.
+        // A Problem contains diagnostic text, not an escaping runtime value.
+        if self.tape.is_none() && self.schemas.len() == schemas {
             let mut todo = Vec::new();
-            let reached = reach(value, &mut todo);
-            self.finish_block(instance, forced, todo, reached);
+            let reached = match &value {
+                Ok(value) => reach(value, &mut todo),
+                Err(_) => Some(()),
+            };
+            let openings_changed = self.opened.len() != opened;
+            self.finish_block(instance, forced, openings_changed, todo, reached);
         }
         if self.open_blocks == 0 {
             self.forced.clear();
@@ -158,16 +159,27 @@ impl Engine<'_> {
     }
 
     /// Forget the instances made since `start` that neither the block's
-    /// value nor an outer binding forced meanwhile can still reach.
+    /// value nor an outer binding/opening forced meanwhile can still reach.
     fn finish_block(
         &mut self,
         start: Instance,
         forced: usize,
+        openings_changed: bool,
         mut todo: Vec<Instance>,
         mut reached: super::values::Reach,
     ) {
         for key in self.forced[forced..].iter().filter(|key| key.0 < start) {
             reached = reached.and_then(|()| self.cache.get(key)?.value.reach(&mut todo));
+        }
+        // Opening values can hold modules/functions even when the demanded
+        // member was a scalar. Old owner entries are roots; a locally owned
+        // opening is reachable only if its owner is reachable.
+        if openings_changed {
+            for ((owner, _), cached) in &self.opened {
+                if *owner < start {
+                    reached = reached.and_then(|()| cached.value.reach(&mut todo));
+                }
+            }
         }
         let mut kept = BTreeSet::new();
         while let Some(i) = todo.pop() {
@@ -180,6 +192,13 @@ impl Engine<'_> {
             for key in self.forced[forced..].iter().filter(|key| key.0 == i) {
                 reached = reached.and_then(|()| self.cache.get(key)?.value.reach(&mut todo));
             }
+            if openings_changed {
+                for ((owner, _), cached) in &self.opened {
+                    if *owner == i {
+                        reached = reached.and_then(|()| cached.value.reach(&mut todo));
+                    }
+                }
+            }
         }
         if reached.is_none() {
             return;
@@ -188,6 +207,9 @@ impl Engine<'_> {
         for i in (start..self.instances.len()).filter(|&i| gone(i)) {
             self.captures.remove(&i);
             self.datasets.remove(&i);
+        }
+        if openings_changed {
+            self.opened.retain(|(owner, _), _| !gone(*owner));
         }
         let mut rest = self.forced.split_off(forced);
         rest.retain(|key| {
@@ -375,5 +397,439 @@ impl Engine<'_> {
             self.captures.insert(id, env);
         }
         Value::Module(id)
+    }
+}
+
+#[cfg(test)]
+mod lifetime_diagnostics {
+    use super::*;
+    use ebo_modules::{Program, Source};
+    use serde_json::json;
+
+    /// The engine initializes one slot per static program module. Dynamic
+    /// slots above this boundary may be retained or merely high-water holes.
+    /// Map-owned IDs describe stored entries, not a proof of reachability.
+    fn snapshot(engine: &Engine<'_>, fixture: &str, phase: &str, step: usize) {
+        let static_slots = engine.program.modules().len();
+        let slots = engine.instances.len();
+        let mut owned = BTreeSet::new();
+        let mut counts = |ids: Vec<Instance>| {
+            let mut static_count = 0;
+            let mut dynamic_count = 0;
+            let mut invalid_count = 0;
+            for instance in ids {
+                if instance >= slots {
+                    invalid_count += 1;
+                } else if instance < static_slots {
+                    static_count += 1;
+                } else {
+                    dynamic_count += 1;
+                    owned.insert(instance);
+                }
+            }
+            json!({"static":static_count, "dynamic":dynamic_count, "invalid":invalid_count})
+        };
+        let cache = counts(engine.cache.keys().map(|key| key.0).collect());
+        let opened = counts(engine.opened.keys().map(|key| key.0).collect());
+        let captures = counts(engine.captures.keys().copied().collect());
+        let datasets = counts(engine.datasets.keys().copied().collect());
+        // Observe only the direct instance references in these simple test
+        // fixtures. Do not call Value::reach here: that walk can populate
+        // interior plain-value caches and change the measured execution.
+        let mut direct_roots = BTreeSet::new();
+        let static_values = engine
+            .cache
+            .iter()
+            .filter(|(key, _)| key.0 < static_slots)
+            .map(|(_, cached)| &cached.value)
+            .chain(
+                engine
+                    .opened
+                    .iter()
+                    .filter(|(key, _)| key.0 < static_slots)
+                    .map(|(_, cached)| &cached.value),
+            );
+        for value in static_values {
+            if let Value::Function(instance, _)
+            | Value::Module(instance)
+            | Value::ResourceRoot(instance, _) = value
+                && *instance >= static_slots
+                && *instance < slots
+            {
+                direct_roots.insert(*instance);
+            }
+        }
+        let mut capture_parents = BTreeSet::new();
+        for instance in &direct_roots {
+            let mut next = *instance;
+            while next >= static_slots && next < slots && capture_parents.insert(next) {
+                let Some(outer) = engine.captures.get(&next) else {
+                    break;
+                };
+                next = outer.instance;
+            }
+        }
+        let row = json!({
+            "fixture":fixture,"phase":phase,"step":step,
+            "staticSlots":static_slots,"dynamicSlots":slots.saturating_sub(static_slots),
+            "instanceVectorCapacity":engine.instances.capacity(),
+            "mapOwnedDynamicInstances":owned.len(),
+            "dynamicSlotsWithoutOwnerMap":slots.saturating_sub(static_slots).saturating_sub(owned.len()),
+            "cache":cache,"opened":opened,"captures":captures,"datasets":datasets,
+            "directStaticRootedDynamicIDs":direct_roots,
+            "directStaticRootedCaptureChainIDs":capture_parents,
+            "schemas":engine.schemas.len(),
+            "forced":engine.forced.len(),"active":engine.active.len(),"openBlocks":engine.open_blocks,
+            "mapCapacity":{"cache":engine.cache.capacity(),"opened":engine.opened.capacity(),
+                           "captures":engine.captures.capacity(),"datasets":engine.datasets.capacity()},
+        });
+        println!("LIFETIME_DIAGNOSTIC {row}");
+        // Settled execution should not leave an active evaluation stack.
+        // Retention counts are observations, not pass/fail requirements.
+        assert_eq!(engine.open_blocks, 0);
+        assert!(engine.active.is_empty());
+        assert!(engine.forced.is_empty());
+        assert!(engine.instances.len() >= static_slots);
+    }
+
+    fn owner_signature(engine: &Engine<'_>) -> (usize, usize, usize, usize, usize) {
+        let boundary = engine.program.modules().len();
+        let slots = engine.instances.len();
+        let mut owners = BTreeSet::new();
+        let mut count = |ids: Vec<Instance>| {
+            ids.into_iter()
+                .filter(|&id| {
+                    assert!(id < slots, "invalid owner instance {id}");
+                    if id >= boundary {
+                        owners.insert(id);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .count()
+        };
+        let cache = count(engine.cache.keys().map(|key| key.0).collect());
+        let opened = count(engine.opened.keys().map(|key| key.0).collect());
+        let captures = count(engine.captures.keys().copied().collect());
+        let datasets = count(engine.datasets.keys().copied().collect());
+        (owners.len(), cache, opened, captures, datasets)
+    }
+
+    fn integer(value: Value) -> i64 {
+        match value {
+            Value::Integer(value) => value,
+            other => panic!("expected integer, got {}", other.kind()),
+        }
+    }
+
+    fn call_integer(engine: &mut Engine<'_>, name: &str, seed: i64, expected: i64) {
+        let value = engine.skill_call(name, vec![Value::Integer(seed)]).unwrap();
+        assert_eq!(integer(value), expected, "{name} at seed {seed}");
+    }
+
+    fn fail(engine: &mut Engine<'_>, seed: i64) {
+        let error = engine
+            .skill_call("fail", vec![Value::Integer(seed)])
+            .err()
+            .expect("deliberate failure");
+        assert!(
+            error.message.contains("expected deliberate failure"),
+            "{}",
+            error.message
+        );
+    }
+
+    fn run_fixture(
+        source: &str,
+        label: &str,
+        prewarm: impl Fn(&mut Engine<'_>),
+        success: impl Fn(&mut Engine<'_>, i64),
+    ) {
+        let program = Program::link(Source::new("lifetime-diagnostic.ebo", source), |_, _| {
+            Err("no imports".into())
+        })
+        .unwrap();
+        for warm in [false, true] {
+            let mut deny = |_: &str, _: &str| Err("no reads".into());
+            let mut engine = Engine::new(&program, &mut deny);
+            engine.prepare_skill().unwrap();
+            let fixture = format!("{label}-{}", if warm { "prewarm" } else { "cold" });
+            snapshot(&engine, &fixture, "prepared", 0);
+            if warm {
+                prewarm(&mut engine);
+                snapshot(&engine, &fixture, "prewarmed", 0);
+            }
+            let expected_owners = 0;
+            let mut stable = warm.then(|| owner_signature(&engine));
+            if let Some(signature) = stable {
+                assert_eq!(
+                    signature.0, expected_owners,
+                    "{fixture} prewarm owner count"
+                );
+            }
+            for seed in 1..=16 {
+                fail(&mut engine, seed);
+                if matches!(seed, 1 | 2 | 4 | 8 | 16) {
+                    snapshot(&engine, &fixture, "post-failure", seed as usize);
+                }
+                let failed = owner_signature(&engine);
+                assert_eq!(failed.0, expected_owners, "{fixture} failed at {seed}");
+                if let Some(signature) = stable {
+                    assert_eq!(
+                        failed, signature,
+                        "{fixture} failed dynamic growth at {seed}"
+                    );
+                } else {
+                    stable = Some(failed);
+                }
+                success(&mut engine, seed);
+                assert_eq!(
+                    owner_signature(&engine),
+                    stable.unwrap(),
+                    "{fixture} success dynamic growth at {seed}"
+                );
+                if matches!(seed, 1 | 2 | 4 | 8 | 16) {
+                    snapshot(&engine, &fixture, "post-success", seed as usize);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tensor_block_failures_cold_and_prewarmed() {
+        let source = r#"
+            ...std::prelude.
+            ...std::nn::prelude.
+            transient(seed) = {
+                numbers = [seed + index for index in arange(256)].
+                temporaryTensor = tensor("Int64", numbers).
+                sum(toList(temporaryTensor))
+            }.
+            pub fail(seed) = {
+                temporary = transient(seed).
+                require(temporary < 0, temporary, message: "expected deliberate failure")
+            }.
+            pub good(seed) = {
+                temporary = transient(seed).
+                temporary + 1
+            }.
+            pub warm(seed) = require(true, seed).
+        "#;
+        run_fixture(
+            source,
+            "tensor",
+            |engine| {
+                call_integer(engine, "warm", 0, 0);
+                call_integer(engine, "good", 0, 32641);
+            },
+            |engine, seed| call_integer(engine, "good", seed, 256 * seed + 32641),
+        );
+    }
+
+    #[test]
+    fn shared_closure_and_successful_escapes_cold_and_prewarmed() {
+        let source = r#"
+            ...std::prelude.
+            shared = { base = 73. add(extra) = base + extra. add }.
+            pub fail(seed) = {
+                localTotal = shared(seed).
+                require(localTotal < 0, localTotal, message: "expected deliberate failure")
+            }.
+            pub recover(seed) = shared(seed).
+            closure(seed) = {
+                base = seed * 13.
+                add(extra) = base + extra.
+                add
+            }.
+            pub escape(seed) = {
+                first = closure(seed).
+                second = closure(seed + 1).
+                first(2) + second(3)
+            }.
+            pub warm(seed) = require(true, seed).
+        "#;
+        let success = |engine: &mut Engine<'_>, seed| {
+            call_integer(engine, "recover", seed, 73 + seed);
+            call_integer(engine, "escape", seed, 26 * seed + 18);
+        };
+        run_fixture(
+            source,
+            "closure",
+            |engine| {
+                call_integer(engine, "warm", 0, 0);
+                success(engine, 0);
+            },
+            success,
+        );
+    }
+
+    #[test]
+    fn local_dataset_and_opening_cold_and_prewarmed() {
+        let source = r#"
+            ...std::prelude.
+            localSize(seed) = {
+                ...std::rdf::prelude.
+                localResource = { :: = <urn:local:>. item: Kind. }.
+                observed = count(dataset(localResource)).
+                observed + seed
+            }.
+            pub fail(seed) = {
+                temporary = localSize(seed).
+                require(temporary < 0, temporary, message: "expected deliberate failure")
+            }.
+            pub good(seed) = localSize(seed).
+            pub warm(seed) = require(true, seed).
+        "#;
+        run_fixture(
+            source,
+            "local-dataset",
+            |engine| {
+                call_integer(engine, "warm", 0, 0);
+                call_integer(engine, "good", 0, 1);
+            },
+            |engine, seed| call_integer(engine, "good", seed, seed + 1),
+        );
+    }
+    #[test]
+    fn outer_opened_module_is_rooted_even_when_first_member_is_scalar() {
+        let source = r#"
+            ...std::prelude.
+            ...{ pub exposed = 42. pub other = 43. }.
+            pub fail(seed) = {
+                temporary = exposed + seed.
+                require(temporary < 0, temporary, message: "expected deliberate failure")
+            }.
+            pub recover(seed) = other + seed.
+        "#;
+        let program = Program::link(Source::new("outer-opening.ebo", source), |_, _| {
+            Err("no imports".into())
+        })
+        .unwrap();
+        let mut deny = |_: &str, _: &str| Err("no reads".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.prepare_skill().unwrap();
+        fail(&mut engine, 0);
+        snapshot(&engine, "outer-opening", "first-failure", 0);
+        assert_eq!(owner_signature(&engine).0, 1);
+        assert!(engine.opened.iter().any(|((owner, _), cached)| *owner == 0
+            && matches!(&cached.value, Value::Module(id) if *id>=engine.program.modules().len())));
+        call_integer(&mut engine, "recover", 0, 43);
+        let stable = owner_signature(&engine);
+        for seed in 1..=16 {
+            fail(&mut engine, seed);
+            call_integer(&mut engine, "recover", seed, 43 + seed);
+            assert_eq!(owner_signature(&engine), stable);
+        }
+        snapshot(&engine, "outer-opening", "post-recovery", 16);
+    }
+
+    #[test]
+    fn returned_module_function_and_dataset_aliases_survive_failures() {
+        let source = r#"
+            ...std::prelude.
+            ...std::rdf::prelude.
+            pub makeClosure(seed) = { base = seed * 2. f(extra) = base + extra. f }.
+            pub makeModule(seed) = {
+                localResource = { :: = <urn:local:>. item: Kind. pub sample(extra) = seed + extra. }.
+                localResource
+            }.
+            pub useClosure(f, extra) = f(extra).
+            pub useModule(holder, extra) = holder::sample(extra) + count(dataset(holder)).
+            pub copyGraph(holder) = dataset(holder).
+            pub useGraph(data) = count(data).
+            pub fail(seed) = {
+                temporary = seed + 1.
+                require(temporary < 0, temporary, message: "expected deliberate failure")
+            }.
+        "#;
+        let program = Program::link(Source::new("returned-aliases.ebo", source), |_, _| {
+            Err("no imports".into())
+        })
+        .unwrap();
+        let mut deny = |_: &str, _: &str| Err("no reads".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.prepare_skill().unwrap();
+        let closure = engine
+            .skill_call("makeClosure", vec![Value::Integer(7)])
+            .unwrap();
+        let holder = engine
+            .skill_call("makeModule", vec![Value::Integer(11)])
+            .unwrap();
+        let graph = engine
+            .skill_call("copyGraph", vec![holder.clone()])
+            .unwrap();
+        let check = |engine: &mut Engine<'_>, extra: i64| {
+            assert_eq!(
+                integer(
+                    engine
+                        .skill_call("useClosure", vec![closure.clone(), Value::Integer(extra)])
+                        .unwrap()
+                ),
+                14 + extra
+            );
+            assert_eq!(
+                integer(
+                    engine
+                        .skill_call("useModule", vec![holder.clone(), Value::Integer(extra)])
+                        .unwrap()
+                ),
+                12 + extra
+            );
+            assert_eq!(
+                integer(engine.skill_call("useGraph", vec![graph.clone()]).unwrap()),
+                1
+            );
+        };
+        check(&mut engine, 0);
+        let stable = owner_signature(&engine);
+        assert!(
+            stable.0 > 0 && stable.4 > 0,
+            "returned resource and dataset retain their reachable owners"
+        );
+        for seed in 1..=16 {
+            fail(&mut engine, seed);
+            check(&mut engine, seed);
+            assert_eq!(owner_signature(&engine), stable);
+        }
+        snapshot(&engine, "returned-aliases", "post-recovery", 16);
+    }
+
+    #[test]
+    fn callback_error_after_evaluation_releases_temporary_scope() {
+        let source = "...std::prelude. pub anchor = { temporary = 41. temporary + 1 }.";
+        let program = Program::link(Source::new("callback-error.ebo", source), |_, _| {
+            Err("no imports".into())
+        })
+        .unwrap();
+        let mut deny = |_: &str, _: &str| Err("no reads".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.prepare_skill().unwrap();
+        let block = program
+            .module(0)
+            .parse
+            .root()
+            .descendants()
+            .find(|node| node.kind() == Kind::Block)
+            .unwrap();
+        let result: Result<Value> = engine.block_with(
+            &Env::default(),
+            &block,
+            |engine, frame, result| {
+                let actual = engine.eval(frame, result)?;
+                assert_eq!(integer(actual), 42);
+                Err(ebo_modules::Problem {
+                    code: "CANCEL",
+                    site: "synthetic callback".into(),
+                    message: "synthetic cancellation error".into(),
+                    notes: vec![],
+                    span: None,
+                })
+            },
+            Value::reach,
+        );
+        assert_eq!(result.err().unwrap().code, "CANCEL");
+        assert_eq!(owner_signature(&engine), (0, 0, 0, 0, 0));
+        snapshot(&engine, "callback-error", "post-error", 1);
     }
 }

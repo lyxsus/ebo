@@ -198,6 +198,23 @@ impl Traversal {
 }
 
 impl Engine<'_> {
+    /// At an outer skill boundary only, release views for which the cache
+    /// is the sole owner of the complete graph snapshot and its identity.
+    pub(super) fn prune_closed_view_cache(&mut self) {
+        if self.open_blocks != 0
+            || !self.active.is_empty()
+            || self.tape.is_some()
+            || !self.feature_reads.is_empty()
+        {
+            return;
+        }
+        self.closed_views.retain(|data, view| {
+            *data != Rc::as_ptr(&view.data)
+                || Rc::strong_count(view) != 1
+                || !view.closed_cache_payload_is_unshared()
+        });
+    }
+
     fn closed_view(
         &mut self,
         env: &Env,
@@ -435,5 +452,333 @@ impl Traversal {
             }
         }
         self.existential.len() != initial
+    }
+}
+
+#[cfg(test)]
+mod closed_view_diagnostics {
+    use super::*;
+    use crate::view::Data;
+    use ebo_modules::{Program, Source};
+    use serde_json::json;
+    use std::rc::Weak;
+
+    const SOURCE: &str = r#"
+        ...std::prelude.
+        ...std::rdf::prelude.
+        ...std::tensor::prelude.
+        :: = <urn:closed-view:>.
+        pub walk(g) = {
+            people = subjects(g,[::item]).
+            people::age
+        }.
+        pub good(g) = {
+            path = walk(g).
+            unique(path)
+        }.
+        pub fail(g) = {
+            observed = good(g).
+            require(observed < 0, observed, message: "expected deliberate failure")
+        }.
+        pub feature(g) = {
+            people = subjects(g,[::item]).
+            columns = src::f::{years,score}.
+            X: Float64[people,[::score,::years]] = featurize(people,columns).
+            X
+        }.
+        pub proof(t) = cellEvidence(t,::item,::years).
+        pub tick(seed) = seed.
+    "#;
+
+    fn program() -> Program {
+        Program::link(Source::new("closed-view-diagnostic.ebo", SOURCE), |_, request| {
+            if request != "src::f" {
+                return Err("unexpected import".into());
+            }
+            Ok(Source::new("f", r#"
+                :: = <urn:closed-view:>.
+                ...std::rdf::prelude.
+                pub years(p) = p::age.
+                pub score(p) = unique(p::age) * 2.
+            "#))
+        }).unwrap()
+    }
+
+    fn graph(number: i64) -> Rc<Data> {
+        let turtle = format!("<urn:closed-view:item> <urn:closed-view:age> {number} .");
+        Rc::new(Data::load("closed-view-fixture.ttl", turtle.as_bytes()).unwrap())
+    }
+
+    // Direct bound subject uses the actual cache but no Ebo block that
+    // returns an unhandled Traversal value and conservatively keeps captures.
+    fn direct_path(engine: &mut Engine<'_>, program: &Program, graph: &Rc<Data>) -> Rc<Traversal> {
+        let subject = oxrdf::NamedNode::new("urn:closed-view:item").unwrap();
+        let Value::Traversal(path) = engine.bind_subject(
+            &Env::default(), &program.module(0).parse.root(),
+            Value::Graph(graph.clone()), Value::Iri(subject.into()),
+        ).unwrap() else {
+            panic!("expected traversal");
+        };
+        assert!(path.valid() && path.complete());
+        assert_eq!(path.keys.len(), 1);
+        path
+    }
+
+    fn tick(engine: &mut Engine<'_>) {
+        assert_eq!(integer(engine.skill_call("tick", vec![Value::Integer(0)]).unwrap()), 0);
+    }
+
+    fn integer(value: Value) -> i64 {
+        match value {
+            Value::Integer(number) => number,
+            other => panic!("expected integer, got {}", other.kind()),
+        }
+    }
+
+    fn check_view(view: &View, number: i64) {
+        let mut facts = view.edges(None, "urn:closed-view:age", None);
+        let (_, fact) = facts.next().unwrap();
+        assert_eq!(integer(scalar(fact.triple[2])), number);
+        assert!(facts.next().is_none());
+    }
+
+    fn check_path(path: &Traversal, number: i64) {
+        let known = path.known();
+        assert_eq!(known.len(), 1);
+        assert_eq!(integer(known.into_iter().next().unwrap()), number);
+        check_view(&path.view, number);
+    }
+
+    fn row(engine: &Engine<'_>, data: &Weak<Data>, fixture: &str, phase: &str, step: usize) {
+        let view = engine.closed_views.get(&data.as_ptr()).expect("cache entry");
+        assert_eq!(Rc::as_ptr(&view.data), data.as_ptr());
+        let [data_count, arena_count, axis_count] = view.test_closed_owner_counts();
+        let dynamic_limit = engine.program.modules().len();
+        println!("CLOSED_VIEW_DIAG {}", json!({
+            "fixture": fixture, "phase": phase, "step": step,
+            "entries": engine.closed_views.len(), "capacity": engine.closed_views.capacity(),
+            "viewStrong": Rc::strong_count(view), "dataStrong": data_count,
+            "arenaStrong": arena_count, "axisStrong": axis_count,
+            "dataWeakStrong": data.strong_count(),
+            "graphRows": view.data.dataset.default_graph().rows().len(),
+            "totalGraphRows": engine.closed_views.values().map(|v| v.data.dataset.default_graph().rows().len()).sum::<usize>(),
+            "dynamicCaptures": engine.captures.keys().filter(|id| **id >= dynamic_limit).count(),
+            "dynamicDatasets": engine.datasets.keys().filter(|id| **id >= dynamic_limit).count(),
+            "openBlocks": engine.open_blocks, "active": engine.active.len()
+        }));
+    }
+
+    fn weak_view(engine: &Engine<'_>, data: &Weak<Data>) -> Weak<View> {
+        Rc::downgrade(engine.closed_views.get(&data.as_ptr()).unwrap())
+    }
+
+    #[test]
+    fn fresh_ephemeral_graphs() {
+        let program = program();
+        let mut deny = |_: &str, _: &str| Err("no reads".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.prepare_skill().unwrap();
+        let untouched = graph(-1);
+        let untouched_weak = Rc::downgrade(&untouched);
+        drop(untouched);
+        assert_eq!(untouched_weak.strong_count(), 0);
+        assert!(engine.closed_views.is_empty());
+        for number in 1..=64 {
+            let data = graph(number);
+            let observer = Rc::downgrade(&data);
+            let path = direct_path(&mut engine, &program, &data);
+            check_view(&path.view, number);
+            let view_observer = Rc::downgrade(&path.view);
+            drop(path);
+            drop(data);
+            assert_eq!(engine.closed_views.len(), 1);
+            let cached = engine.closed_views.get(&observer.as_ptr()).unwrap();
+            assert_eq!(Rc::strong_count(cached), 1);
+            assert_eq!(cached.test_closed_owner_counts(), [2, 1, 1]);
+            if matches!(number, 1 | 8 | 32 | 64) {
+                row(&engine, &observer, "ephemeral", "before-boundary", number as usize);
+            }
+            tick(&mut engine);
+            assert!(engine.closed_views.is_empty());
+            assert_eq!(observer.strong_count(), 0);
+            assert_eq!(view_observer.strong_count(), 0);
+            assert!(engine.captures.keys().all(|id| *id < engine.program.modules().len()));
+            if matches!(number, 1 | 8 | 32 | 64) {
+                println!("CLOSED_VIEW_RELEASED {}", json!({
+                    "fixture":"ephemeral", "step":number,
+                    "entries":engine.closed_views.len(), "capacity":engine.closed_views.capacity(),
+                    "viewWeakStrong":view_observer.strong_count(), "dataWeakStrong":observer.strong_count()
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn same_live_graph_identity_and_axis() {
+        let program = program();
+        let mut deny = |_: &str, _: &str| Err("no reads".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.prepare_skill().unwrap();
+        let data = graph(7);
+        let weak = Rc::downgrade(&data);
+        let first = direct_path(&mut engine, &program, &data);
+        let view_observer = Rc::downgrade(&first.view);
+        drop(first);
+        // Graph alone, with no axis or Traversal retained, preserves view.
+        for step in 1..=32 {
+            tick(&mut engine);
+            let rebound = direct_path(&mut engine, &program, &data);
+            assert_eq!(Rc::as_ptr(&rebound.view), view_observer.as_ptr());
+            drop(rebound);
+            if matches!(step, 1 | 32) {
+                row(&engine, &weak, "same-live", "graph-only", step);
+            }
+        }
+        let current = direct_path(&mut engine, &program, &data);
+        let axis = current.axis().unwrap();
+        drop(current);
+        let identical = graph(7);
+        let rebound = direct_path(&mut engine, &program, &identical);
+        assert_eq!(data.source, identical.source);
+        assert_ne!(Rc::as_ptr(&rebound.view), view_observer.as_ptr());
+        assert_ne!(&*rebound.axis().unwrap(), &*axis);
+        assert!(!axis.belongs_to(&rebound.view));
+        drop(rebound);
+        drop(identical);
+        drop(data);
+        tick(&mut engine);
+        row(&engine, &weak, "same-live", "axis-only", 33);
+        let cached = engine.closed_views.get(&weak.as_ptr()).unwrap();
+        assert_eq!(Rc::strong_count(cached), 1);
+        assert!(axis.belongs_to(cached));
+        assert_eq!(cached.test_closed_owner_counts(), [2, 1, 2]);
+        drop(axis);
+        tick(&mut engine);
+        assert!(engine.closed_views.is_empty());
+        assert_eq!(weak.strong_count(), 0);
+        assert_eq!(view_observer.strong_count(), 0);
+    }
+
+    #[test]
+    fn escaped_traversal_and_trace() {
+        let program = program();
+        let mut deny = |_: &str, _: &str| Err("no reads".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.prepare_skill().unwrap();
+        let data = graph(17);
+        let weak = Rc::downgrade(&data);
+        let path = direct_path(&mut engine, &program, &data);
+        let observer = Rc::downgrade(&path.view);
+        let fact_id = path.view.edges(None, "urn:closed-view:age", None).next().unwrap().0;
+        let trace = path.view.trace(vec![fact_id]);
+        drop(data);
+        for number in 100..116 {
+            let transient = graph(number);
+            drop(direct_path(&mut engine, &program, &transient));
+            drop(transient);
+            tick(&mut engine);
+            assert_eq!(engine.closed_views.len(), 1);
+        }
+        check_view(&path.view, 17);
+        assert_eq!(trace.assertions().len(), 1);
+        assert_eq!(integer(scalar(trace.conclusions().next().unwrap().triple[2])), 17);
+        row(&engine, &weak, "escape", "path-and-trace", 16);
+        drop(path);
+        tick(&mut engine);
+        row(&engine, &weak, "escape", "trace-only", 17);
+        let cached = engine.closed_views.get(&weak.as_ptr()).unwrap();
+        assert_eq!(Rc::strong_count(cached), 1);
+        assert_eq!(cached.test_closed_owner_counts(), [2, 2, 1]);
+        assert_eq!(trace.assertions().len(), 1);
+        drop(trace);
+        tick(&mut engine);
+        assert!(engine.closed_views.is_empty());
+        assert_eq!(weak.strong_count(), 0);
+        assert_eq!(observer.strong_count(), 0);
+    }
+
+    #[test]
+    fn returned_feature_tensor_and_conservative_reach() {
+        let program = program();
+        let mut deny = |_: &str, _: &str| Err("no reads".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.prepare_skill().unwrap();
+        let data = graph(23);
+        let weak = Rc::downgrade(&data);
+        let tensor = engine.skill_call("feature", vec![Value::Graph(data.clone())]).unwrap();
+        let Value::Labeled(labeled) = &tensor else { panic!("expected typed feature tensor"); };
+        assert!(labeled.features.is_some());
+        assert_eq!(labeled.shape(), &[1,2]);
+        let positional = labeled.positional().unwrap();
+        for (index, key) in labeled.axes()[1].as_ref().unwrap().keys().iter().enumerate() {
+            let expected = match key.text() {
+                "urn:closed-view:years" => 23.0,
+                "urn:closed-view:score" => 46.0,
+                other => panic!("unexpected feature key {other}"),
+            };
+            assert_eq!(positional.get(index).unwrap(), ebo_binary::Scalar::Float(expected));
+        }
+        // Separately document the existing unresolved owner reachability;
+        // this test must not imply cache cleanup solves dynamic captures.
+        assert!(tensor.reach(&mut Vec::new()).is_none());
+        let origin = weak_view(&engine, &weak);
+        drop(data);
+        for number in 200..216 {
+            let other = graph(number);
+            drop(direct_path(&mut engine, &program, &other));
+            drop(other);
+            tick(&mut engine);
+            assert_eq!(engine.closed_views.len(), 1);
+        }
+        let Value::Record(evidence) = engine.skill_call("proof", vec![tensor.clone()]).unwrap() else { panic!("expected evidence"); };
+        let Value::List(paths) = &evidence["paths"] else { panic!("expected paths"); };
+        let [Value::Traversal(path)] = paths.as_slice() else { panic!("expected one path"); };
+        check_path(path, 23);
+        assert_eq!(Rc::as_ptr(&path.view), origin.as_ptr());
+        assert!(labeled.axes()[0].as_ref().unwrap().belongs_to(&path.view));
+        assert!(Value::Traversal(path.clone()).reach(&mut Vec::new()).is_none());
+        drop(evidence);
+        row(&engine, &weak, "tensor", "provenance-verified", 16);
+        assert!(origin.strong_count() > 1);
+        drop(tensor);
+        tick(&mut engine);
+        // Old dynamic block captures can still root this view; no claim of
+        // collection and no mutation of that separate ownership mechanism.
+        row(&engine, &weak, "tensor", "separate-reachability-unresolved", 17);
+        assert!(origin.strong_count() > 1);
+        assert!(!engine.captures.is_empty());
+    }
+
+    #[test]
+    fn scoped_success_and_error() {
+        let program = program();
+        let mut deny = |_: &str, _: &str| Err("no reads".into());
+        let mut engine = Engine::new(&program, &mut deny);
+        engine.prepare_skill().unwrap();
+        for number in 1..=16 {
+            for failing in [false, true] {
+                let data = graph(number);
+                let weak = Rc::downgrade(&data);
+                if failing {
+                    let failure = engine.skill_call("fail", vec![Value::Graph(data.clone())]).err().expect("deliberate failure");
+                    assert!(failure.message.contains("expected deliberate failure"));
+                } else {
+                    assert_eq!(integer(engine.skill_call("good", vec![Value::Graph(data.clone())]).unwrap()), number);
+                }
+                drop(data);
+                assert_eq!(engine.open_blocks, 0);
+                assert!(engine.active.is_empty());
+                let step = 2 * (number as usize - 1) + 1 + usize::from(failing);
+                assert_eq!(engine.closed_views.len(), 1);
+                row(&engine, &weak, "scope", if failing { "error" } else { "success" }, step);
+                let observer = weak_view(&engine, &weak);
+                assert_eq!(engine.closed_views.get(&weak.as_ptr()).unwrap().test_closed_owner_counts(), [2,1,1]);
+                tick(&mut engine);
+                assert!(engine.closed_views.is_empty());
+                assert_eq!(weak.strong_count(),0);
+                assert_eq!(observer.strong_count(),0);
+                assert!(engine.captures.keys().all(|id| *id < engine.program.modules().len()));
+            }
+        }
     }
 }

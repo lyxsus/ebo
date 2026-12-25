@@ -347,11 +347,20 @@ pub fn decode(j: Json) -> Result<Value> {
         Json::Null => Value::Null,
     })
 }
+// Application results carry the already rounded finite Float value as a JSON
+// number. Inputs retain their existing, stricter decoding contract.
+fn encode_float(value: f64) -> Result<Json> {
+    serde_json::Number::from_f64(value)
+        .map(Json::Number)
+        .ok_or_else(|| "nonfinite application result".into())
+}
+
 pub fn encode(v: Value) -> Result<Json> {
     Ok(match v {
         Value::Null => Json::Null,
         Value::Bool(b) => b.into(),
         Value::Integer(i) => i.into(),
+        Value::Float(x) => encode_float(x.value())?,
         Value::String(s) => s.as_str().into(),
         Value::List(a) => Json::Array(a.into_iter().map(encode).collect::<Result<_>>()?),
         Value::Record(o) => Json::Object(
@@ -543,5 +552,75 @@ mod tests {
         }
         assert_eq!(plain(r"\\p{N}"), r"\\p{N}");
         assert_eq!(plain(r"(?-u)\p{N}"), r"(?-u)\p{N}");
+    }
+}
+
+#[cfg(test)]
+mod application_float_tests {
+    use super::*;
+    use crate::tensor::{Float, Precision};
+
+    #[test]
+    fn finite_float_results_round_trip() {
+        for (precision, values) in [
+            (
+                Precision::Float64,
+                vec![0.0, -0.0, 0.1, f64::from_bits(1), -f64::MAX, f64::MAX],
+            ),
+            (
+                Precision::Float32,
+                vec![
+                    0.0,
+                    -0.0,
+                    0.1,
+                    f64::from(f32::from_bits(1)),
+                    -f64::from(f32::MAX),
+                    f64::from(f32::MAX),
+                ],
+            ),
+        ] {
+            for value in values {
+                let scalar = Float::new(precision, value).unwrap();
+                let wire = encode(Value::Float(scalar)).unwrap();
+                assert!(wire.is_number());
+                let decoded: f64 = wire.to_string().parse().unwrap();
+                assert_eq!(decoded.to_bits(), scalar.value().to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn nested_results_preserve_old_wire_values() {
+        let old = serde_json::json!({"old":[null,true,7,"text"]});
+        let scalar = Float::new(Precision::Float32, 0.1).unwrap();
+        let nested = Value::Record(
+            [
+                ("legacy".into(), decode(old.clone()).unwrap()),
+                (
+                    "float".into(),
+                    Value::List(vec![Value::Float(scalar)].into()),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let result = encode(nested).unwrap();
+        assert_eq!(result["legacy"], old);
+        assert_eq!(
+            result["float"][0].as_f64().unwrap().to_bits(),
+            scalar.value().to_bits()
+        );
+        assert!(decode(serde_json::json!(0.1)).is_err());
+    }
+
+    #[test]
+    fn nonfinite_application_results_are_not_null() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                encode_float(value).unwrap_err(),
+                "nonfinite application result"
+            );
+            assert!(Float::new(Precision::Float64, value).is_err());
+        }
     }
 }

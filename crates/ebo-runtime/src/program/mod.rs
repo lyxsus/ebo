@@ -1016,6 +1016,7 @@ impl Engine<'_> {
         self.preflight(&Env::default())
     }
     pub(crate) fn skill_call(&mut self, name: &str, values: Vec<Value>) -> Result<Value> {
+        self.prune_closed_view_cache();
         self.evidence = Evidence::default();
         self.mapping_remaining = neural::LIMIT;
         let target = self.select(name)?;

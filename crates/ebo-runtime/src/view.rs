@@ -583,6 +583,18 @@ impl View {
         })
     }
 
+    /// A default closed view owns its Data directly and through its Arena.
+    /// This checks a sufficient, deliberately conservative cache-only case.
+    /// Independent traces and graph-scoped axes must also have no owners.
+    pub(crate) fn closed_cache_payload_is_unshared(&self) -> bool {
+        self.paths_closed
+            && self.profile == Regime::None
+            && self.name == GraphName::DefaultGraph
+            && Rc::strong_count(&self.data) == 2
+            && Rc::strong_count(&self.arena) == 1
+            && Arc::strong_count(&self.axis_identity) == 1
+    }
+
     pub(crate) fn scope(&self) -> Rc<str> {
         self.identity.clone()
     }
@@ -948,5 +960,17 @@ impl View {
             checks.push(check);
         }
         Ok((checks, unproven))
+    }
+}
+
+#[cfg(test)]
+impl View {
+    // No clones: Arc/Rc counts are taken directly from the live owners.
+    pub(crate) fn test_closed_owner_counts(&self) -> [usize; 3] {
+        [
+            Rc::strong_count(&self.data),
+            Rc::strong_count(&self.arena),
+            Arc::strong_count(&self.axis_identity),
+        ]
     }
 }

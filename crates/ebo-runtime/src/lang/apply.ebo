@@ -74,15 +74,18 @@ next(s, values) = if(
     ask("call", (slot: "p", function: s::a[1], arguments: values), s, called)
 ).
 called(s, v) = if {
-    !s::looping => print(toJson(v));
+    !s::looping => printResult(v);
     jsonKind(v) != "object" => fail("expected tagged step");
     !has(v, "value") => fail("expected tagged step");
-    part(v, "tag") == "Done" => print(toJson(v::value));
+    part(v, "tag") == "Done" => printResult(v::value);
     part(v, "tag") == "Continue" => next(
         (a: s::a, looping: true, left: s::left - 1),
         [v::value]
     );
     else => fail("invalid step tag")
 }.
+# A result may hold floating numbers, which `toJson` does not write.
+printResult(value) = ask("encode", value, null(), printed).
+printed(s, text) = print(text).
 print(text) = ask("write", concat(text, "\n"), null(), wrote).
 wrote(s, nothing) = finish(true).
