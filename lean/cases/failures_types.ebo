@@ -1,0 +1,7 @@
+# Values of the wrong type.
+# --- A rule is not a theory.
+f(c: Theory) = c.
+f(rule([[?x, <urn:p>, ?y]], [?x, <urn:q>, ?y])).
+# --- A number is not a rule.
+g2(c: Clause) = c.
+g2(2).

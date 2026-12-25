@@ -1,0 +1,6 @@
+# Types of rules.
+# --- A value of each type.
+c: Clause = rule([[?x, <urn:p>, ?y]], [?x, <urn:q>, ?y]).
+t: Theory = theory([c]).
+d: Derivation = derive(snapshot(graph { <urn:a> <urn:p> <urn:b>. }), t).
+conclusions(d).

@@ -40,7 +40,8 @@ these ends with an error. A tensor type such as `Float32[2, 2]` makes a list int
 a tensor and checks the dtype and shape of a tensor. Other types are `unknown`.
 
 Of `std::logic`, `rule`, `theory`, `derive` and `conclusions` are defined. `derive`
-applies the rules until nothing new appears. It is `unknown` when Ebo might reach
+applies the rules until nothing new appears. The types `Clause`, `Theory` and
+`Derivation` are checked. It is `unknown` when Ebo might reach
 its budget of probes or its limit on facts first.
 
 [Rdf.lean](Ebo/Rdf.lean) defines RDF as Ebo has it:

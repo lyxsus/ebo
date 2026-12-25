@@ -235,7 +235,15 @@ def typeOf : Expr → Option (Value → Bool)
   | .std "urn:ebo:std:types#Int" => some fun | .int _ => true | _ => false
   | .std "urn:ebo:std:types#Bool" => some fun | .bool _ => true | _ => false
   | .std "urn:ebo:std:types#String" => some fun | .str _ => true | _ => false
+  | .std "urn:ebo:std:types#Clause" => some fun | .clause _ => true | _ => false
+  | .std "urn:ebo:std:types#Theory" => some fun | .theory _ => true | _ => false
+  | .std "urn:ebo:std:types#Derivation" => some fun | .derivation _ => true | _ => false
   | _ => none
+
+/-- A rule, a theory or a derivation. -/
+def Value.logical : Value → Bool
+  | .clause _ | .theory _ | .derivation _ => true
+  | _ => false
 
 /-- One answer for several checks. One that fails is enough. -/
 def every : List (Option Bool) → Option Bool
@@ -252,7 +260,7 @@ def hasType : (depth : Nat) → (type v : Value) → Option Bool
   | 0, _, _ => none
   | d + 1, type, v => match type with
     | .std s => match typeOf (.std s) with
-      | some test => bif v.inert then some (test v) else none
+      | some test => bif v.inert || v.logical then some (test v) else none
       | none => none
     | .record types => match v with
       | .record fields => every (types.map fun (k, t) => match field fields k with
