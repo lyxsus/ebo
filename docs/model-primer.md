@@ -128,6 +128,8 @@ result = count(match(snapshot(known), pattern(?who) { ada ancestor ?who. })).
 
 A Parquet or Arrow file is imported like a module: `sales = import("./sales.parquet").`, then `sales::rows` is a list of records, one field per column.
 
+`httpRequest(method, url, headers, body)` from `std::http` returns `status`, `headers` and `body`; headers are `[name, value]` pairs and the response body is bytes, so read text with `fromUtf8`. It works only under `ebo run --allow-net`.
+
 ## Tensors
 
 ```ebo

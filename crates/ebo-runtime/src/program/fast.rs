@@ -1673,7 +1673,8 @@ fn loop_variable(clause: Node) -> Option<String> {
 /// Whether a standard function reads its arguments as values, in order.
 fn eager(name: &str, arguments: usize) -> bool {
     // Its argument can name a class, which belongs to the module that says so.
-    if name == "shapeOf" {
+    // A request must happen once, and compiled code may run a call again.
+    if name == "shapeOf" || name == "httpRequest" {
         return false;
     }
     super::portable::signature(name)

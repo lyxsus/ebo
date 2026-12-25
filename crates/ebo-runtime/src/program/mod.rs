@@ -84,6 +84,7 @@ pub use logic::code;
 mod messages;
 mod names;
 pub mod native;
+pub mod network;
 mod neural;
 mod numeric;
 mod ordered;

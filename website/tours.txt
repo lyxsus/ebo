@@ -1463,3 +1463,10 @@ The two operand ports point to one literal. The compiler emits a single definiti
 The reconstructed source computes four times four. The verified result is 16.
 Change the input literal to seven. The same wiring now computes 49.
 > number 4 ~~ number 7 ~~ answer = 49
+
+## scopes/fetch Call a web service
+How does a program read from a web service?
+Describe the request with a method, address, headers and body. Run it with ebo run --allow-net.
+The function is ready to call, and nothing is sent until it is.
+Ask for another address by changing the URL.
+> example.com ~~ example.org ~~ ready

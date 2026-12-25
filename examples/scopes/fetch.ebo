@@ -1,0 +1,9 @@
+# Run with `ebo run --allow-net` and call page(address) to send the request.
+...std::prelude.
+{ httpRequest } = std::http.
+{ fromUtf8 } = std::encoding.
+
+page(url) = fromUtf8(httpRequest("GET", url, [["accept", "text/html"]], "")::body).
+
+address = "https://example.com".
+result = "ready".

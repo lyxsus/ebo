@@ -102,7 +102,12 @@ pub fn options(command: &str, args: &[String]) -> Result<Options, String> {
         syntax: is("syntax"),
         network: is("network"),
         self_hosted: is("selfHosted"),
-        check: is("check"),
+        check: {
+            if is("net") {
+                ebo_runtime::program::network::allow(crate::net::send);
+            }
+            is("check")
+        },
         select: word("select"),
         execution: Execution {
             strict: is("strict"),

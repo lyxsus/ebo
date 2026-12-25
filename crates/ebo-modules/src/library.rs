@@ -14,6 +14,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("diff", include_str!("../library/diff.ebo")),
     ("discovery", include_str!("../library/discovery.ebo")),
     ("encoding", include_str!("../library/encoding.ebo")),
+    ("http", include_str!("../library/http.ebo")),
     ("json", include_str!("../library/json.ebo")),
     ("logic", include_str!("../library/logic.ebo")),
     ("math", include_str!("../library/math.ebo")),

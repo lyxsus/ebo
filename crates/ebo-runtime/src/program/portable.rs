@@ -10,6 +10,7 @@ pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> 
         "parseXml" | "toXml" | "sortOrder" | "entries" => (1, &[]),
         "compactDelta" | "drop" | "get" => (2, &[]),
         "put" => (3, &[]),
+        "httpRequest" => (4, &[]),
         "watchChanges" | "rowRecords" | "rowTensors" | "uniqueKeys" | "reverseDelta" => (1, &[]),
         "tensorGraph" => (4, &[]),
         "triples" | "termInfo" => (1, &[]),
@@ -443,6 +444,7 @@ pub(crate) fn apply(op: &str, xs: &[Value]) -> Result<Value> {
             }
             S(x.replace(before.as_str(), after).into())
         }
+        ("httpRequest", _) => super::network::request(xs)?,
         ("parseInt", [S(x)]) => I(x.parse().map_err(|_| "invalid signed integer")?),
         ("codepoints", [S(x)]) if x.chars().count() <= 65536 => {
             L(x.chars().map(|c| I(c as i64)).collect())

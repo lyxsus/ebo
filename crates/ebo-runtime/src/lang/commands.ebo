@@ -63,6 +63,7 @@ COMMANDS = [
             ["--locked", "Fail if a dependency is missing from the lockfile"],
             ["--offline", "Use only local files and the package cache"],
             ["--allow-network", "Allow supported network dependencies"],
+            ["--allow-net", "Let the program make HTTP requests"],
             ["--device cpu|auto|metal", "Choose where arrays are computed"],
             ["--model FILE", "Supply a scorer"],
             ["--live-ranker FILE", "Rank eligible cards with a model"],
@@ -1196,6 +1197,7 @@ read(command, args) = {
         arg == "--reference" & command == "run" => once(s, "reference", true);
         arg == "--checked" & command == "run" => once(s, "strict", true);
         arg == "--full" & command == "run" => once(s, "full", true);
+        arg == "--allow-net" & command == "run" => once(s, "net", true);
         (arg == "--model" | arg == "--live-ranker") & command == "run" => {
             next = value(s, i, "model", true).
             if(
@@ -1309,7 +1311,8 @@ chosen(command, o, hasMain) = {
             backward: option(o, "backward", null()),
             reference: set(o, "reference"),
             strict: set(o, "strict"),
-            full: set(o, "full")
+            full: set(o, "full"),
+            net: set(o, "net")
         ))
     }
 }.
