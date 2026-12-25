@@ -1,0 +1,12 @@
+# Keys, order and concatenation.
+...std::prelude.
+...std::collections.
+:: = <urn:x:>.
+# --- Keys by spelling.
+[uniqueKeys([10, 9, -2, -10, 100, 9]), uniqueKeys(["b", "a", "B", "aa", ""]), uniqueKeys([true, false, true]), uniqueKeys([::b, ::a])].
+# --- A stable order.
+[sortOrder([10, 9, -2, -10, 100, 9]), sortOrder(["b", "a", "B", "aa", ""]), sortOrder([])].
+# --- Groups and an index.
+[groupByKey([(k: 2, v: 1), (k: 1, v: 2), (k: 2, v: 3)], "k"), indexByKey([(k: "b", v: 1), (k: "a", v: 2)], "k")].
+# --- Joining.
+[concat([1], [2, 3], []), concat("a", "b"), concat(), at([1, 2, 3], 1)].

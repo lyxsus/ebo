@@ -1,0 +1,18 @@
+# What keys, order and concatenation refuse.
+...std::prelude.
+...std::collections.
+:: = <urn:x:>.
+# --- 0.
+at([1], 1).
+# --- 1.
+at([1], -1).
+# --- 2.
+concat([1], "a").
+# --- 3.
+concat("a", 1).
+# --- 4.
+indexByKey([(k: 1), (k: 1)], "k").
+# --- 5.
+groupByKey([(j: 1)], "k").
+# --- 6.
+groupByKey([1], "k").

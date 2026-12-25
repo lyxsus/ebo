@@ -520,6 +520,106 @@ def infer (g : Rdf.Graph) (name : String) : Reply :=
     | .inr facts => .value (.inferred facts)
     | .inl r => r
 
+/-- Whether two keys are of one kind that Ebo orders here: whole numbers, texts,
+booleans or names. -/
+def oneKind : List Value → Bool
+  | [] => true
+  | .int _ :: rest => rest.all fun v => match v with | .int _ => true | _ => false
+  | .str _ :: rest => rest.all fun v => match v with | .str _ => true | _ => false
+  | .bool _ :: rest => rest.all fun v => match v with | .bool _ => true | _ => false
+  | .iri _ :: rest => rest.all fun v => match v with | .iri _ => true | _ => false
+  | _ => false
+
+/-- How RDF keys are ordered: by their spelling, also for numbers. -/
+def Value.spelling : Value → String
+  | .int n => toString n
+  | .str s => s
+  | .bool b => if b then "true" else "false"
+  | .iri s => s
+  | _ => ""
+
+/-- Put `x` before the first item that is not below it. Sorting by these insertions
+keeps the order of equal items, and the kernel can run it. -/
+def insertBy {α : Type} (le : α → α → Bool) (x : α) : List α → List α
+  | [] => [x]
+  | y :: rest => bif le x y then x :: y :: rest else y :: insertBy le x rest
+
+def sortBy {α : Type} (le : α → α → Bool) (items : List α) : List α :=
+  items.foldr (insertBy le) []
+
+/-- `uniqueKeys(items)` -/
+def uniqueKeys (items : List Value) : Reply :=
+  bif !oneKind items then .ask
+  else
+    let sorted := sortBy (fun a b => decide (a.spelling ≤ b.spelling)) items
+    .value <| .list <| sorted.foldr (init := []) fun v kept => match kept with
+      | u :: _ => bif v.spelling == u.spelling then kept else v :: kept
+      | [] => [v]
+
+/-- `sortOrder(keys)`: the places of the keys from the least up. Equal keys keep
+their order. Numbers are ordered by value here. -/
+def sortOrder (keys : List Value) : Reply :=
+  bif !oneKind keys then .ask
+  else
+    let le (a b : Value) : Bool := match a, b with
+      | .int m, .int n => decide (m ≤ n)
+      | .str x, .str y => decide (x ≤ y)
+      | _, _ => true
+    match keys with
+    | .int _ :: _ | .str _ :: _ | [] =>
+      .value <| .list <| (sortBy (fun a b => le a.1 b.1) keys.zipIdx).map fun a => .int a.2
+    | _ => .ask
+
+/-- The value of a field in each record, with the record. -/
+def fieldKeys (field : String) : List Value → Reply ⊕ List (Value × Value)
+  | [] => .inr []
+  | .record fs :: rest => match fs.lookup field with
+    | none => .inl (.fails "missing key")
+    | some k => match fieldKeys field rest with
+      | .inl r => .inl r
+      | .inr found => .inr ((k, .record fs) :: found)
+  | v :: _ => .inl <| bif v.inert then .fails "expected record" else .ask
+
+/-- `groupByKey` and `indexByKey`: the records of each key, with the keys in order. -/
+def byKey (one : Bool) (items : List Value) (field : String) : Reply :=
+  match fieldKeys field items with
+  | .inl r => r
+  | .inr found => match uniqueKeys (found.map (·.1)) with
+    | .value (.list keys) =>
+      let group (k : Value) := found.filterMap fun p =>
+        bif p.1.spelling == k.spelling then some p.2 else none
+      bif !one then
+        .value <| .list <| keys.map fun k => .record [("items", .list (group k)), ("key", k)]
+      else bif keys.length != found.length then .fails "duplicate key"
+      else .value <| .list <| keys.map fun k =>
+        .record [("key", k), ("value", (group k).headD k)]
+    | r => r
+
+def joinLists : List Value → List Value → Reply
+  | [], done => .value (.list done)
+  | .list items :: rest, done => joinLists rest (done ++ items)
+  | v :: _, _ => bif v.inert then .fails "expected only lists" else .ask
+
+def joinTexts : List Value → String → Reply
+  | [], done => .value (.str done)
+  | .str t :: rest, done => joinTexts rest (done ++ t)
+  | v :: _, _ => bif v.inert then .fails "concat requires strings" else .ask
+
+/-- `concat` of lists or of texts. Tensors and other parts are not defined here. -/
+def concat : List Value → Reply
+  | .list items :: rest => joinLists rest items
+  | .str t :: rest => joinTexts rest t
+  | [] => .value (.str "")
+  | .int _ :: _ | .bool _ :: _ => .fails "concat requires strings"
+  | _ => .ask
+
+/-- `at(list, index)` -/
+def itemAt (items : List Value) (i : Int) : Reply :=
+  bif decide (i < 0) then .fails "expected a nonnegative integer"
+  else match items[i.toNat]? with
+    | some v => .value v
+    | none => .fails "list index out of bounds"
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -527,6 +627,12 @@ def logic (iri : String) (args : List Value) : Reply :=
   | "urn:ebo:std:rdf#match", [.inferred g, .pattern p] =>
     bif p.settled (.only []) then .value (.rows (p.rows g)) else .ask
   | "urn:ebo:std:collections#position", [.list items, key] => position items key
+  | "urn:ebo:std:collections#uniqueKeys", [.list items] => uniqueKeys items
+  | "urn:ebo:std:collections#sortOrder", [.list keys] => sortOrder keys
+  | "urn:ebo:std:collections#groupByKey", [.list items, .str field] => byKey false items field
+  | "urn:ebo:std:collections#indexByKey", [.list items, .str field] => byKey true items field
+  | "urn:ebo:std:collections#concat", parts => concat parts
+  | "urn:ebo:std:collections#at", [.list items, .int i] => itemAt items i
   | "urn:ebo:std:text#format", part :: parts => format (part :: parts) ""
   | "urn:ebo:std:logic#rule", [.list body, head] => rule body head
   | "urn:ebo:std:logic#theory", [.list items] => theory items
@@ -594,7 +700,10 @@ def defined : List String :=
     "urn:ebo:std:rdf#atLeast(by,distinct)", "urn:ebo:std:logic#rule",
     "urn:ebo:std:logic#theory", "urn:ebo:std:logic#derive", "urn:ebo:std:logic#derive(budget)",
     "urn:ebo:std:logic#conclusions", "urn:ebo:std:collections#position",
-    "urn:ebo:std:text#format", "urn:ebo:std:rdf#snapshot(infer)"] ++ Dense.names
+    "urn:ebo:std:text#format", "urn:ebo:std:rdf#snapshot(infer)",
+    "urn:ebo:std:collections#uniqueKeys", "urn:ebo:std:collections#sortOrder",
+    "urn:ebo:std:collections#groupByKey", "urn:ebo:std:collections#indexByKey",
+    "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at"] ++ Dense.names
 
 /-- `sum` of a list adds its items to 0 from left to right. -/
 def total : List Value → Value → Reply
