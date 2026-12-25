@@ -185,6 +185,8 @@ the definitions against it:
 python3 lean/programs.py
 ```
 
+For a quick check, name the files: `python3 lean/programs.py lean/cases/answers.ebo`.
+
 It takes the programs in [cases](cases), the examples and random programs from
 [generate.py](generate.py). For each it compares the syntax tree in the Lean file
 with the graph that `ebo proof lean --graph` prints, every proved answer with

@@ -321,8 +321,8 @@ def judge(program):
 # ---- All programs ----
 
 
-def cases(directory):
-    for file in sorted(CASES.glob("*.ebo")):
+def cases(directory, files=None):
+    for file in files or sorted(CASES.glob("*.ebo")):
         first, *parts = re.split(r"^# ---.*\n", file.read_text(), flags=re.M)
         for i, part in enumerate(parts or [""]):
             path = directory / f"{file.stem}_{i}.ebo"
@@ -414,7 +414,13 @@ def main():
             "random": lambda: random_programs(directory, asked.seed, asked.random),
         }
         if asked.files:
-            groups = {"files": lambda: [Program(str(f), f.resolve()) for f in asked.files]}
+            # A file of cases is split and judged as in the full run.
+            given = [f.resolve() for f in asked.files]
+            ours = [f for f in given if f.parent == CASES]
+            groups = {
+                "files": lambda: [Program(str(f), f) for f in given if f not in ours]
+                + list(cases(directory, ours) if ours else [])
+            }
         elif asked.only:
             groups = {asked.only: groups[asked.only]}
         groups = {title: list(find()) for title, find in groups.items()}
