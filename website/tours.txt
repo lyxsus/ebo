@@ -1526,3 +1526,10 @@ Name and nickname use arrow ranges, while address records its schema.org include
 The output has 26 distinct triples and one blank node, as in the explicit graph. Source nesting and RDF domain assertions are distinguishable.
 Give nickname a second Label range. One new assertion is emitted; the separate shared declaration stays untouched.
 > property nickname -> xsd::string. ~~ property nickname -> xsd::string, Label. ~~ 27 triples
+
+## logic/graph-program Revise a program without changing the original
+A program can be parsed into syntax, reflected as RDF and revised through an explicit edit.
+The original graph remains immutable. The byte offsets target the multiplication constant in the source, and the caller specifies a type and fuel contract for the exported function.
+The original function computes 42, the revised one computes 63, and calling the original again still computes 42.
+Change the input to seven. The original returns 14 and the revised function returns 21, without editing either graph.
+> input = 21 ~~ input = 7 ~~ answer = 14

@@ -1,0 +1,11 @@
+...std::prelude.
+...std::logic::prelude.
+
+program = parseProgram("...std::prelude. pub twice(x:Int):Int=x*2.").
+original = reflect(program).
+revised = reviseProgram(original, [(start: 40, end: 41, text: "3")]).
+contract = (inputs: ["Int"], output: "Int", fuel: 1000).
+input = 21.
+answer = invokeGraph(original, "twice", [input], contract).
+updated = invokeGraph(revised, "twice", [input], contract).
+unchanged = invokeGraph(original, "twice", [input], contract).

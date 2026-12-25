@@ -194,7 +194,8 @@ ebo:: = <urn:ebo:doc:>.
     rdfs::comment "Parse a whole program from text into its syntax. reflect turns it into a graph that reviseProgram and invokeGraph accept.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:scalar-compiler>;
-    ebo::signature "parseProgram(text) → Syntax"
+    ebo::signature "parseProgram(text) → Syntax";
+    ebo::example <urn:ebo:example:logic/graph-program>
 }.
 
 <urn:ebo:std:logic#reviseProgram>: ebo::Function {
@@ -202,7 +203,8 @@ ebo:: = <urn:ebo:doc:>.
     rdfs::comment "Apply text edits to a program graph and return the new program graph. The original stays unchanged.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:scalar-compiler>;
-    ebo::signature "reviseProgram(graph, edits) → Graph"
+    ebo::signature "reviseProgram(graph, edits) → Graph";
+    ebo::example <urn:ebo:example:logic/graph-program>
 }.
 
 <urn:ebo:std:logic#invokeGraph>: ebo::Function {
@@ -210,5 +212,6 @@ ebo:: = <urn:ebo:doc:>.
     rdfs::comment "Run a public function of a program graph in an isolated evaluator. The contract states input and output types and a fuel limit. File, network and model access are refused.";
     dcterms::isPartOf <urn:ebo:std:logic>;
     dcterms::subject <urn:ebo:topic:scalar-compiler>;
-    ebo::signature "invokeGraph(graph, name, arguments, contract) → value"
+    ebo::signature "invokeGraph(graph, name, arguments, contract) → value";
+    ebo::example <urn:ebo:example:logic/graph-program>
 }.
