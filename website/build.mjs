@@ -74,7 +74,8 @@ for (const line of read('lesson-cards.txt').split(/\r?\n/).filter(Boolean)) {
 // New technical reports are readable as soon as they land. A curated
 // chapter can introduce them later without changing the public URL.
 // Keep repository-only pages out of both incremental builds and auto-discovery.
-const retired = new Set(['roadmap', 'migration'])
+// The pages for models stay in the repository: a model reads them as files.
+const retired = new Set(['roadmap', 'migration', 'model-primer', 'model-reference'])
 for (const key of retired) rmSync('dist/' + key + '.html', { force: true })
 const standalone = new Set()
 const readNote = (key) =>
