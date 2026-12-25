@@ -553,6 +553,32 @@ def normalize (x : Tensor) (w : Value) (b : Option Value) (e : Value) : Reply :=
               | none => nonfinite
           | _ => .ask
 
+/-- `int8Linear(x, w, scales)`: each row of `x` times each row of the Int8 matrix `w`, in
+Float32, times the scale of that row. -/
+def int8Linear (x w : Tensor) (scales : Value) : Reply :=
+  bif decide (x.dtype ≠ .float .float32 ∨ w.dtype ≠ .int 8) then .ask
+  else match singles (.tensor x) with
+  | .inl r => r
+  | .inr (s, xs) => match singles scales with
+    | .inl r => r
+    | .inr (ss, fs) => match w.shape, w.cells, s.reverse with
+      | [out, k], .whole ws, width :: front =>
+        bif width != k || ss != [out] || fs.any (fun f => f.neg || f.man == 0) then
+          .fails "expected Int8[out,in] with positive row scales and matching input"
+        else bif decide (size w.shape = 0 ∨ size front.reverse * out > 4096) then .ask
+        else
+          let columns := split k out (ws.map ofWhole)
+          let dot := fun (row column : List Num) => (row.zip column).foldlM
+            (fun acc (a, b) => (Float.mul Float.binary32 a b).bind (Float.add Float.binary32 acc))
+            (⟨false, 0, Float.binary32.low⟩ : Num)
+          match every (fun row => every (fun (column, scale) =>
+              (dot row column).bind (Float.mul Float.binary32 · scale)) (columns.zip fs))
+              (split k (size front.reverse) xs) with
+          | some rows => .value (.tensor ⟨.float .float32, front.reverse ++ [out],
+              .real .float32 rows.flatten⟩)
+          | none => nonfinite
+      | _, _, _ => .ask
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -574,7 +600,7 @@ def names : List String :=
     "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
     "urn:ebo:std:tensor#gather", "urn:ebo:std:nn#meanLast",
     "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:nn#addmm", "urn:ebo:std:nn#layerNorm",
-    "urn:ebo:std:nn#rmsNorm",
+    "urn:ebo:std:nn#rmsNorm", "urn:ebo:std:nn#int8Linear",
     "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
@@ -626,6 +652,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:nn#addmm", [.tensor b, .tensor x, .tensor w] => addmm b x w
   | "urn:ebo:std:nn#layerNorm", [.tensor x, w, b, e] => normalize x w (some b) e
   | "urn:ebo:std:nn#rmsNorm", [.tensor x, w, e] => normalize x w none e
+  | "urn:ebo:std:nn#int8Linear", [.tensor x, .tensor w, s] => int8Linear x w s
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v

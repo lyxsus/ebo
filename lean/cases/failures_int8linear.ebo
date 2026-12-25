@@ -1,0 +1,5 @@
+# Scales must be positive.
+...std::nn.
+...std::tensor.
+# ---
+int8Linear(tensor("Float32", [1, 2]), tensor("Int8", [[1, 2]]), tensor("Float32", [0])).
