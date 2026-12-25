@@ -365,9 +365,9 @@ out(
   'index.html',
   shell(
     'index',
-    'Ask a question. Keep the why.',
+    'White-box computation.',
     home,
-    'Ebo is a graph-native, evidence-aware neuro-symbolic programming language for facts, rules, functions and neural models. Run examples and inspect their evidence in your browser.',
+    'White-box computation. Ebo is a graph-native language for reasoning, learning and verification. Run examples and inspect their evidence in your browser.',
   ),
 )
 out(

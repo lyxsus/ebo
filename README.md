@@ -1,6 +1,8 @@
 # Ebo
 
-**A graph-native, evidence-aware programming language for symbolic and neural computation.**
+**White-box computation.**
+
+*A graph-native language for reasoning, learning and verification.*
 
 Ebo brings RDF graphs, functional and declarative programs, logic, constraints,
 and differentiable computation into one language. Supported calculations can
