@@ -327,7 +327,7 @@ def cases(directory):
         for i, part in enumerate(parts or [""]):
             path = directory / f"{file.stem}_{i}.ebo"
             path.write_text(first + part)
-            yield Program(f"{file.relative_to(ROOT)} #{i}: {part.strip()}", path, file.stem)
+            yield Program(f"{file.relative_to(ROOT)} #{i}: {part.strip()}", path, file.stem.split("_")[0])
 
 
 def examples():

@@ -104,13 +104,30 @@ impl Program {
         }
     }
 
-    /// A bare name in a graph that nothing declares is an RDF name.
+    /// A bare name that nothing declares is an RDF name in a graph, and also
+    /// in a file without imports that declares a default vocabulary.
     fn term(&self, owner: ModuleId, node: &Node) -> Option<(Meaning, String)> {
-        if node.kind() != Kind::Reference || !crate::is_structural(node) {
+        if node.kind() != Kind::Reference {
+            return None;
+        }
+        if !crate::is_structural(node) && !self.defaulted(owner, node) {
             return None;
         }
         let iri = self.module(owner).vocabularies.resolve(node).ok()?.value;
         Some((Meaning::Term(iri.as_str().to_owned()), String::new()))
+    }
+
+    /// Whether the evaluator reads this name in the default vocabulary.
+    fn defaulted(&self, owner: ModuleId, node: &Node) -> bool {
+        let module = self.module(owner);
+        let token = node.first_token();
+        let name = token.as_ref().map_or("", |t| t.text());
+        !module.explicit()
+            && module.declared_default
+            && ebo_syntax::is_name(name)
+            && !name.starts_with('_')
+            && matches!(self.resolve_expr(owner, node), Ok(Target::Dynamic))
+            && matches!(self.lexical(owner, name, node), Ok(None))
     }
 
     fn meaning(&self, owner: ModuleId, node: &Node) -> Option<(Meaning, String)> {
