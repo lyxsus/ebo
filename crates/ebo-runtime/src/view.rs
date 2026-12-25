@@ -516,6 +516,14 @@ impl Data {
     }
 }
 
+/// A term as a view numbers it.
+fn ground(term: Term) -> Ground {
+    match term {
+        Term::NamedNode(iri) => Ground::Iri(Arc::new(iri)),
+        term => Ground::Other(term.to_string().into()),
+    }
+}
+
 // Turtle reader labels belong to one parse, including inside quoted triples.
 fn scope(t: &mut Triple, names: &mut HashMap<BlankNode, BlankNode>) {
     if let NamedOrBlankNode::BlankNode(b) = &mut t.subject {
@@ -616,14 +624,17 @@ impl View {
     }
 
     pub fn revise(&self, data: Rc<Data>) -> Result<Self, Fault> {
-        let mut view = Self::build(
-            data,
-            self.profile,
-            self.name.clone(),
-            self.complete.clone(),
-            self.supports().is_some(),
-            Some(&self.arena),
-        )?;
+        let mut view = match self.shared_revision(&data) {
+            Some(view) => view,
+            None => Self::build(
+                data,
+                self.profile,
+                self.name.clone(),
+                self.complete.clone(),
+                self.supports().is_some(),
+                Some(&self.arena),
+            )?,
+        };
         view.schema = self.schema.clone();
         view.paths_closed = self.paths_closed;
         view.scoped = self.scoped.clone();
@@ -632,6 +643,74 @@ impl View {
         } else {
             Ok(view)
         }
+    }
+
+    /// A view of `data` that shares this one's indexes and holds only its
+    /// edits: the same answers as a view built whole, for the cost of the
+    /// edit. Nothing where rules apply, the edits are not known, or they
+    /// have grown large enough to build anew.
+    fn shared_revision(&self, data: &Rc<Data>) -> Option<Self> {
+        if self.profile != Regime::None || self.is_canonical() {
+            return None;
+        }
+        let selected = data.dataset.graph(&self.name)?;
+        let touched = data.touched_since(&self.data, &self.name)?;
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        for triple in touched {
+            let now = selected.row(triple.as_ref());
+            match (self.row_of(triple), now) {
+                (Some(row), None) => removed.push(row),
+                (None, Some(row)) => added.push((selected.position(row)?, triple)),
+                _ => (),
+            }
+        }
+        added.sort_unstable_by_key(|&(position, _)| position);
+        let mut facts: Vec<usize> = removed
+            .iter()
+            .map(|row| crate::reason::fact_id(&self.graph, row))
+            .collect::<Option<_>>()?;
+        facts.sort_unstable();
+        let mut terms = self.graph.terms.revision();
+        let added: Vec<_> = added
+            .into_iter()
+            .map(|(_, triple)| {
+                [
+                    triple.subject.clone().into(),
+                    Term::from(triple.predicate.clone()),
+                    triple.object.clone(),
+                ]
+                .map(|term| terms.add(ground(term)))
+            })
+            .collect();
+        let index = self.graph.index.revised(&removed, &added)?;
+        let terms = Arc::new(terms);
+        let arena = self
+            .arena
+            .revised(data.clone(), terms.clone(), &facts, &added);
+        let graph = Graph {
+            terms,
+            index,
+            occurrences: Vec::new(),
+            rdf_type: self.graph.rdf_type,
+            subclass: self.graph.subclass,
+        };
+        let identity = format!("{} {} {}", data.source, self.name, self.profile.name()).into();
+        Some(Self {
+            data: data.clone(),
+            profile: self.profile,
+            name: self.name.clone(),
+            complete: self.complete.clone(),
+            scoped: BTreeSet::new(),
+            paths_closed: false,
+            graph,
+            identity,
+            axis_identity: Arc::new(()),
+            arena: Rc::new(arena),
+            watch_delta: Default::default(),
+            schema: None,
+            visible: None,
+        })
     }
 
     fn build(
@@ -789,18 +868,19 @@ impl View {
 
     /// The fact that states `triple`, if there is one.
     pub(crate) fn find(&self, triple: &Triple) -> Option<Fact<'_>> {
-        let lookup = |term: Term| {
-            self.graph.terms.lookup(&match term {
-                Term::NamedNode(iri) => Ground::Iri(Arc::new(iri)),
-                term => Ground::Other(term.to_string().into()),
-            })
-        };
+        let row = self.row_of(triple)?;
+        Some(self.fact(crate::reason::fact_id(&self.graph, &row)?))
+    }
+
+    /// The numbers of a triple that this view states.
+    fn row_of(&self, triple: &Triple) -> Option<[u32; 3]> {
+        let lookup = |term: Term| self.graph.terms.lookup(&ground(term));
         let row = [
             lookup(triple.subject.clone().into())?,
             lookup(triple.predicate.clone().into())?,
             lookup(triple.object.clone())?,
         ];
-        Some(self.fact(crate::reason::fact_id(&self.graph, &row)?))
+        self.graph.index.edge(&row).map(|_| row)
     }
 
     pub fn is_canonical(&self) -> bool {
@@ -1089,5 +1169,92 @@ impl View {
             Rc::strong_count(&self.arena),
             Arc::strong_count(&self.axis_identity),
         ]
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+    use crate::reason::Basis;
+
+    fn data(source: &str, triples: &[(u32, u32, u32)]) -> Data {
+        let text: String = triples
+            .iter()
+            .map(|(s, p, o)| format!("<urn:s{s}> <urn:p{p}> <urn:o{o}> .\n"))
+            .collect();
+        Data::load(&format!("{source}.ttl"), text.as_bytes()).unwrap()
+    }
+
+    /// Facts in order, with their sources, and every bucket by fact number.
+    fn contents(view: &View) -> (Vec<String>, Vec<Vec<usize>>) {
+        let facts = view.facts().map(|fact| {
+            let sources = match fact.basis() {
+                Basis::Asserted(a) => format!("{:?}", a.origins),
+                Basis::Derived { .. } => unreachable!(),
+            };
+            format!("{:?} {sources}", fact.triple)
+        });
+        let term = |kind, i| {
+            Ground::Iri(Arc::new(oxrdf::NamedNode::new_unchecked(format!(
+                "urn:{kind}{i}"
+            ))))
+        };
+        let mut buckets = Vec::new();
+        for p in 0..3 {
+            let p = format!("urn:p{p}");
+            for s in [None].into_iter().chain((0..14).map(Some)) {
+                for o in [None].into_iter().chain((0..10).map(Some)) {
+                    let (s, o) = (s.map(|s| term("s", s)), o.map(|o| term("o", o)));
+                    let found = view.edges(s.as_ref(), &p, o.as_ref());
+                    buckets.push(found.map(|(id, _)| id).collect());
+                }
+            }
+        }
+        (facts.collect(), buckets)
+    }
+
+    #[test]
+    fn a_shared_revision_reads_like_a_view_built_whole() {
+        let view = |data: Data, tracked: bool| {
+            let build = if tracked { View::tracked } else { View::new };
+            build(
+                Rc::new(data),
+                Regime::None,
+                GraphName::DefaultGraph,
+                Default::default(),
+            )
+            .unwrap()
+        };
+        let mut seed = 1u32;
+        let mut next = move |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) % n
+        };
+        let mut shared = 0;
+        for tracked in [false, true] {
+            let all: Vec<_> = (0..120).map(|i| (i % 12, i % 3, i % 8)).collect();
+            let mut last = view(data("start", &all), tracked);
+            // Buckets built early are the ones that revisions share.
+            contents(&last);
+            for step in 0..120 {
+                // A few names are new, and many edits meet facts that are there.
+                let edit: Vec<_> = (0..1 + next(3))
+                    .map(|_| (next(14), next(3), next(10)))
+                    .collect();
+                let edit = data(&format!("e{}", step % 7), &edit);
+                let changed = if next(2) == 0 {
+                    last.data.add(&GraphName::DefaultGraph, &edit)
+                } else {
+                    last.data.remove(&GraphName::DefaultGraph, &edit)
+                };
+                let changed = Rc::new(changed.unwrap());
+                shared += usize::from(last.shared_revision(&changed).is_some());
+                let revised = last.revise(changed.clone()).unwrap();
+                let whole = view((*changed).clone(), tracked);
+                assert_eq!(contents(&revised), contents(&whole), "step {step}");
+                last = revised;
+            }
+        }
+        assert!(shared > 150, "{shared}");
     }
 }

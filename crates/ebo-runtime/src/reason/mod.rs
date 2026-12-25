@@ -141,7 +141,7 @@ pub(crate) struct Input {
 #[derive(Debug)]
 pub(crate) struct Arena {
     terms: Arc<Terms>,
-    rows: Vec<Triple>,
+    rows: Rows,
     /// The first facts are the triples of the input graph in order.
     stated: usize,
     /// The rule of each derived fact and the end of its premises.
@@ -150,7 +150,70 @@ pub(crate) struct Arena {
     pub(crate) supports: Option<Vec<Derivation>>,
     pub(crate) reused: usize,
     input: Input,
-    assertions: OnceCell<Box<[OnceCell<Rc<Assertion>>]>>,
+    assertions: OnceCell<Assertions>,
+}
+
+/// Room for the assertions of a view, made a block at a time.
+type Block = Box<[OnceCell<Rc<Assertion>>]>;
+type Assertions = Box<[OnceCell<Block>]>;
+const BLOCK: usize = 256;
+
+/// The row of each fact. Revisions share all but their edits.
+#[derive(Debug, Default)]
+struct Rows {
+    shared: Arc<Vec<Triple>>,
+    /// Numbers of shared rows that this revision lacks, in order.
+    gone: Vec<u32>,
+    added: Vec<Triple>,
+}
+
+impl Rows {
+    fn len(&self) -> usize {
+        self.shared.len() - self.gone.len() + self.added.len()
+    }
+    fn get(&self, id: usize) -> &Triple {
+        // Count the gone rows that come before the fact.
+        let (mut low, mut high) = (0, self.gone.len());
+        while low < high {
+            let middle = (low + high) / 2;
+            if self.gone[middle] as usize - middle <= id {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let place = id + low;
+        match place.checked_sub(self.shared.len()) {
+            None => &self.shared[place],
+            Some(added) => &self.added[added],
+        }
+    }
+    /// Without the facts `removed`, given in order, and with `added`.
+    fn revised(&self, removed: &[usize], added: &[Triple]) -> Self {
+        let mut gone = self.gone.clone();
+        let mut more = self.added.clone();
+        let kept = self.shared.len() - self.gone.len();
+        for &id in removed.iter().rev() {
+            match id.checked_sub(kept) {
+                Some(at) => {
+                    more.remove(at);
+                }
+                None => {
+                    let skipped = (0..self.gone.len())
+                        .take_while(|&i| self.gone[i] as usize - i <= id)
+                        .count();
+                    gone.push((id + skipped) as u32);
+                }
+            }
+        }
+        gone.sort_unstable();
+        more.extend_from_slice(added);
+        Self {
+            shared: self.shared.clone(),
+            gone,
+            added: more,
+        }
+    }
 }
 
 /// Fact IDs are local to this snapshot. A trace can keep several roots,
@@ -201,7 +264,10 @@ impl Arena {
         Self {
             terms: Arc::default(),
             stated: rows.len(),
-            rows,
+            rows: Rows {
+                shared: Arc::new(rows),
+                ..Rows::default()
+            },
             rules: Vec::new(),
             premises: Vec::new(),
             supports: track.then(Vec::new),
@@ -249,9 +315,41 @@ impl Arena {
         self.rows.len()
     }
 
+    /// The evidence of a revision of a view without rules: the facts `removed`
+    /// are gone, given in order, and `added` come after the others.
+    pub fn revised(
+        &self,
+        data: Rc<Data>,
+        terms: Arc<Terms>,
+        removed: &[usize],
+        added: &[Triple],
+    ) -> Self {
+        let rows = self.rows.revised(removed, added);
+        let tracked = self.supports.is_some();
+        Self {
+            terms,
+            stated: rows.len(),
+            reused: if tracked {
+                self.len() - removed.len()
+            } else {
+                0
+            },
+            rows,
+            rules: Vec::new(),
+            premises: Vec::new(),
+            supports: tracked.then(Vec::new),
+            input: Input {
+                label: data.source.as_str().into(),
+                data,
+                name: self.input.name.clone(),
+            },
+            assertions: OnceCell::new(),
+        }
+    }
+
     pub fn fact(&self, id: usize) -> Fact<'_> {
         Fact {
-            triple: self.rows[id].map(|term| self.terms.value(term)),
+            triple: self.rows.get(id).map(|term| self.terms.value(term)),
             arena: self,
             id,
         }
@@ -262,11 +360,11 @@ impl Arena {
     }
 
     pub fn term(&self, fact: usize, position: usize) -> &Ground {
-        self.terms.value(self.rows[fact][position])
+        self.terms.value(self.rows.get(fact)[position])
     }
 
     fn derive(&mut self, row: Triple, rule: &'static str, premises: &[usize]) {
-        self.rows.push(row);
+        Arc::make_mut(&mut self.rows.shared).push(row);
         self.premises.extend_from_slice(premises);
         self.rules.push((rule, self.premises.len()));
     }
@@ -287,10 +385,12 @@ impl Arena {
     }
 
     fn assertion(&self, id: usize) -> &Rc<Assertion> {
+        let blocks = self.stated.div_ceil(BLOCK);
         let all = self
             .assertions
-            .get_or_init(|| (0..self.stated).map(|_| OnceCell::new()).collect());
-        all[id].get_or_init(|| {
+            .get_or_init(|| (0..blocks).map(|_| OnceCell::new()).collect());
+        let block = all[id / BLOCK].get_or_init(|| (0..BLOCK).map(|_| OnceCell::new()).collect());
+        block[id % BLOCK].get_or_init(|| {
             let origins = self.origins(id);
             Rc::new(Assertion {
                 triple: self.fact(id).triple.map(Ground::clone),
@@ -338,7 +438,7 @@ impl Arena {
                 ),
                 Some((rule, premises)) => format!("{rule} from {premises:?}"),
             };
-            let [s, p, o] = self.rows[id].map(|term| terms.value(term).text());
+            let [s, p, o] = self.rows.get(id).map(|term| terms.value(term).text());
             fault.notes.push(format!("#{id} {s} {p} {o} ({why})"));
         }
         fault.notes.push(format!(

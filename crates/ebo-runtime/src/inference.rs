@@ -42,7 +42,7 @@ impl Paths {
 
     pub(crate) fn all_classes(graph: &mut Graph) {
         let mut up: HashMap<Id, Vec<(Id, usize)>> = HashMap::new();
-        for edge in graph.index.bucket(None, graph.subclass, None) {
+        for edge in graph.index.bucket(None, graph.subclass, None).slice() {
             if let Support::Asserted(origins) = graph.index.source(edge) {
                 up.entry(edge.row[0])
                     .or_default()
@@ -52,6 +52,7 @@ impl Paths {
         let mut seeds: Vec<_> = graph
             .index
             .bucket(None, graph.rdf_type, None)
+            .slice()
             .iter()
             .map(|edge| edge.row)
             .collect();
@@ -82,7 +83,11 @@ impl Paths {
         let mut starts = HashMap::new();
         while let Some(parent) = todo.pop_front() {
             let level = distance[&parent];
-            for row in graph.index.bucket(None, graph.rdf_type, Some(parent)) {
+            for row in graph
+                .index
+                .bucket(None, graph.rdf_type, Some(parent))
+                .slice()
+            {
                 // Never seed another target with an inherited membership.
                 if let Support::Asserted(origins) = graph.index.source(row) {
                     let choice = (level, graph.terms.value(parent), origins[0]);
@@ -90,7 +95,11 @@ impl Paths {
                     *best = choice.min(*best);
                 }
             }
-            for edge in graph.index.bucket(None, graph.subclass, Some(parent)) {
+            for edge in graph
+                .index
+                .bucket(None, graph.subclass, Some(parent))
+                .slice()
+            {
                 let child = edge.row[0];
                 let Support::Asserted(origins) = graph.index.source(edge) else {
                     continue;
