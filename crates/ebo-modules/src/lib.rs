@@ -366,6 +366,10 @@ impl Module {
     pub fn vocabulary(&self, name: &str) -> Option<&Iri> {
         self.vocabularies.get(name)
     }
+
+    pub fn vocabulary_alias(&self, name: &str) -> Option<&Iri> {
+        self.vocabularies.named_alias(name)
+    }
 }
 
 /// IDs belong to this program. Module zero is the entry source. Runtime

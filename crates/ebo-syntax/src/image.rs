@@ -202,6 +202,7 @@ pub fn join(slices: &[Slice<'_>]) -> Option<Parse> {
         Kind::Definition,
         Kind::Import,
         Kind::Destructure,
+        Kind::VocabularyImport,
     ]
     .map(kind);
     let name = kind(Kind::Name);
@@ -213,11 +214,17 @@ pub fn join(slices: &[Slice<'_>]) -> Option<Parse> {
                 && binding.contains(&n.kind())
             {
                 let tokens = n.children().filter_map(NodeOrToken::into_token);
-                let mut bound = tokens.filter(|t| t.kind() == name).map(|t| t.text());
+                // A vocabulary import ends in the prefix, after `from`.
+                let mut bound = tokens
+                    .take_while(|t| t.kind() != kind(Kind::From))
+                    .filter(|t| t.kind() == name)
+                    .map(|t| t.text());
                 // `::` stands for a namespace without a name. An import and a
                 // destructuring bind all their names, and the others one.
                 let first = bound.next().unwrap_or("::");
-                let many = [kind(Kind::Import), kind(Kind::Destructure)].contains(&n.kind());
+                let many = [Kind::Import, Kind::Destructure, Kind::VocabularyImport]
+                    .map(kind)
+                    .contains(&n.kind());
                 if !names.insert(first) || many && !bound.all(|name| names.insert(name)) {
                     return None;
                 }

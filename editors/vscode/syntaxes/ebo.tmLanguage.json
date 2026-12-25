@@ -1,0 +1,28 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Ebo",
+  "scopeName": "source.ebo",
+  "patterns": [
+    { "name": "comment.line.number-sign.ebo", "match": "#.*$" },
+    {
+      "name": "string.quoted.double.ebo",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{ "name": "constant.character.escape.ebo", "match": "\\\\." }]
+    },
+    { "name": "markup.underline.link.iri.ebo", "match": "<[^<>\\s]+>" },
+    { "name": "variable.other.readwrite.special.ebo", "match": "[?$][\\p{L}_][\\p{L}\\d_-]*" },
+    { "name": "constant.other.blank-node.ebo", "match": "_:[\\w-]+" },
+    { "name": "constant.numeric.ebo", "match": "\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?" },
+    { "name": "constant.language.boolean.ebo", "match": "\\b(?:true|false)\\b" },
+    {
+      "name": "keyword.control.ebo",
+      "match": "\\b(?:graph|import|pub|self|shape|pattern|match|in|implies|forall|exists|rule|why|whyNot|solve|snapshot|load|if|else|when|otherwise|reduce)\\b"
+    },
+    { "name": "entity.name.namespace.ebo", "match": "[\\p{L}_][\\p{L}\\d_-]*(?=::)" },
+    { "name": "entity.name.function.ebo", "match": "[\\p{L}_][\\p{L}\\d_-]*(?=\\s*\\()" },
+    { "name": "entity.name.type.ebo", "match": "\\b[A-Z][\\w-]*" },
+    { "name": "variable.other.ebo", "match": "[\\p{L}_][\\p{L}\\d_-]*" },
+    { "name": "keyword.operator.ebo", "match": "\\.\\.\\.|[=+*/:<>!@|&^?-]+" }
+  ]
+}

@@ -541,6 +541,20 @@ impl Engine<'_> {
         let capture = base.starts_with('$');
         let name = base.strip_prefix('$').unwrap_or(base);
         let local = env.locals.get(name).cloned();
+        if !capture
+            && parts.peek().is_none()
+            && let Some(iri) = m.vocabulary_alias(name)
+        {
+            if local.is_some() || m.locals.contains_key(name) || m.opens.contains_key(name) {
+                return Err(self.error(
+                    env,
+                    node,
+                    "R002",
+                    format!("lexical binding {name} conflicts with a named RDF import"),
+                ));
+            }
+            return Ok(Value::Iri(iri.clone()));
+        }
         if rdf && !capture && m.explicit() && parts.peek().is_none() {
             return self.member(env, node, default()?, name);
         }

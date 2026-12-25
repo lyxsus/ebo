@@ -85,7 +85,10 @@ pub fn extract(path: &str, analysis: &Analysis, format: Format) -> Result<bool, 
     if analysis.parse.root().children().any(|n| {
         !matches!(
             n.kind(),
-            ebo_syntax::Kind::Namespace | ebo_syntax::Kind::Fact | ebo_syntax::Kind::NamedGraph
+            ebo_syntax::Kind::Namespace
+                | ebo_syntax::Kind::VocabularyImport
+                | ebo_syntax::Kind::Fact
+                | ebo_syntax::Kind::NamedGraph
         )
     }) {
         eprintln!(

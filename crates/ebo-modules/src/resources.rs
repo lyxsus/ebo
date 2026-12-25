@@ -42,7 +42,12 @@ pub fn is_structural(node: &Node) -> bool {
         .any(|p| {
             matches!(
                 p.kind(),
-                Kind::Fact | Kind::NamedGraph | Kind::Triple | Kind::Field | Kind::Namespace
+                Kind::Fact
+                    | Kind::NamedGraph
+                    | Kind::Triple
+                    | Kind::Field
+                    | Kind::Namespace
+                    | Kind::VocabularyImport
             )
         })
 }
@@ -65,6 +70,7 @@ pub(crate) fn defines_local(scope: &Node, name: &str) -> bool {
         Kind::Namespace,
         Kind::Import,
         Kind::Destructure,
+        Kind::VocabularyImport,
     ];
     declares(scope, &kinds, name)
 }
@@ -189,7 +195,11 @@ impl crate::Program {
             let declares = |n: Plain| {
                 matches!(
                     n.kind(),
-                    Kind::Definition | Kind::Namespace | Kind::Destructure | Kind::Import
+                    Kind::Definition
+                        | Kind::Namespace
+                        | Kind::Destructure
+                        | Kind::Import
+                        | Kind::VocabularyImport
                 )
             };
             for n in find(root, declares, |_| true) {

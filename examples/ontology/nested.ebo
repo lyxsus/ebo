@@ -1,0 +1,29 @@
+:: = <https://schema.example.test/ns/core#>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+schema:: = <https://schema.org/>.
+
+import { comment } from rdfs.
+
+class Resource.
+class Person: Resource {
+    comment "A person";
+    property oldTerm;
+    property { comment "An ordinary blank object" };
+    property name as owl::DatatypeProperty, owl::FunctionalProperty -> xsd::string, Label {
+        comment "Display name"
+    }.
+    property address as owl::ObjectProperty {
+        schema::domainIncludes Person;
+        schema::rangeIncludes Address
+    }.
+    property groupedOnly {
+        comment "Source grouping only"
+    }.
+    property nickname -> xsd::string.
+    ::comment "A local annotation"
+}.
+
+property shared: Person, Resource -> Address.

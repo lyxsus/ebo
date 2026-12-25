@@ -197,19 +197,30 @@ definitionScan(s, i, depth) = {
 
 hasDefinitionHead(s) = at(s, "Name") & nth(s, 1) in ["LParen", "Colon", "Equal"] & definitionScan(s, s::at, 0).
 
-choiceScan(s, i, depth) = {
+choiceScan(s, i, depth, arrow) = {
     k = kindAt(s, i).
     if {
         k == "Eof" => false;
-        isOpen(k) => choiceScan(s, i + 1, depth + 1);
+        isOpen(k) => choiceScan(s, i + 1, depth + 1, arrow);
         isClose(k) & depth == 0 => false;
-        isClose(k) => choiceScan(s, i + 1, depth - 1);
-        k == "FatArrow" & depth == 0 => true;
-        else => choiceScan(s, i + 1, depth)
+        isClose(k) => choiceScan(s, i + 1, depth - 1, arrow);
+        k == arrow & depth == 0 => true;
+        else => choiceScan(s, i + 1, depth, arrow)
     }
 }.
 
-startsChoice(s) = at(s, "Name") & nth(s, 1) == "LBrace" & text(s) == "if" & choiceScan(s, s::at + 2, 0).
+# `if { test => value; else => value }` or
+# `when { test: value; otherwise: value }`. The delimiter separates either from
+# a fact about a subject with that name, whose fields have none.
+startsChoice(s) = at(s, "Name") & nth(s, 1) == "LBrace" & if {
+    text(s) == "if" => choiceScan(s, s::at + 2, 0, "FatArrow");
+    text(s) == "when" => choiceScan(s, s::at + 2, 0, "Colon");
+    else => false
+}.
+
+# A `when { .. }` expression is read as a choice even without a colon, to
+# report what is missing.
+whenHead(s) = at(s, "Name") & nth(s, 1) == "LBrace" & text(s) == "when".
 
 shapeScan(s, i, depth) = {
     k = kindAt(s, i).
@@ -298,10 +309,146 @@ factBody(s, inPattern) = if {
     )
 }.
 
-fact(s, inPattern) = open(
+fact(s, inPattern) = if(
+    !inPattern & ontologyHead(s) != "",
+    ontologyFact(s, ontologyHead(s), false),
+    open(s, "Fact", x => then(reference(x, inPattern, true), y => factBody(y, inPattern)))
+).
+
+# ---- Ontology declarations ----
+
+# `enum`, `datatype`, `class` and `property` are words only where an ordinary
+# fact could not continue this way, so they stay usable as names. The head
+# stays a token of the Fact, before the subject.
+ontologyHead(s) = if {
+    !(at(s, "Name") & nth(s, 1) in ["Name", "Path", "Iri"]) => "";
+    text(s) == "enum" & nth(s, 2) == "Equal" => "enum";
+    text(s) == "datatype" & nth(s, 2) == "Colon" => "datatype";
+    text(s) in ["class", "property"] & nth(s, 2) in ["Dot", "Colon", "As", "LBrace"] => text(s);
+    else => ""
+}.
+
+named(s) = reference(s, false, false).
+
+referenceList(s) = {
+    x = named(s).
+    if(x::ok & at(x, "Comma"), referenceList(bump(x)), x)
+}.
+
+# The references after `token`, if it comes next.
+after(s, token) = if(s::ok & at(s, token), referenceList(bump(s)), s).
+
+ontologyFact(s, head, nested) = open(
     s,
     "Fact",
-    x => then(reference(x, inPattern, true), y => factBody(y, inPattern))
+    x => {
+        subject = then(expect(x, "Name"), named).
+        then(
+            subject,
+            y => if {
+                head == "enum" => then(expect(y, "Equal"), enumValues);
+                head == "datatype" => then(then(expect(y, "Colon"), named), facets);
+                else => declared(then(y, z => after(z, "As")), head, nested)
+            }
+        )
+    }
+).
+
+enumValue(s) = if(
+    kind(s) in ["StringLit", "Localized", "Number", "Bool", "Plus", "Minus"],
+    literal(s),
+    fail(s, "a datatype enum requires literal values")
+).
+
+enumValues(s) = open(
+    s,
+    "Collection",
+    x => {
+        y = expect(x, "LBracket").
+        then(
+            y,
+            z => if(
+                at(z, "RBracket"),
+                fail(z, "an enum requires at least one literal"),
+                commaList(z, "RBracket", enumValue)
+            )
+        )
+    }
+).
+
+facet(s) = open(
+    s,
+    "Field",
+    x => then(
+        named(x),
+        y => if(
+            kind(y) in ["StringLit", "Number", "Plus", "Minus"],
+            literal(y),
+            fail(y, "expected a datatype facet literal")
+        )
+    )
+).
+
+facetItems(s) = {
+    x = facet(s).
+    if(x::ok & at(x, "Semi"), facetItems(bump(x)), x)
+}.
+
+facets(s) = open(
+    s,
+    "Fields",
+    x => then(then(expect(x, "LBrace"), facetItems), want("RBrace"))
+).
+
+# What follows the subject and the types of a class or a property.
+declared(s, head, nested) = {
+    header = then(s, x => heading(x, head, nested)).
+    then(
+        header,
+        x => if {
+            !at(x, "LBrace") => x;
+            head == "class" => classFields(x);
+            nth(x, 1) == "RBrace" => open(x, "Fields", y => bump(bump(y)));
+            else => fields(x, false, false)
+        }
+    )
+}.
+
+heading(s, head, nested) = if {
+    nested => if {
+        at(s, "Arrow") => referenceList(bump(s));
+        at(s, "LBrace") => s;
+        else => fail(s, "a nested property requires '-> Range' or an annotation body")
+    };
+    !at(s, "Colon") => s;
+    head == "class" => referenceList(bump(s));
+    else => {
+        domain = referenceList(bump(s)).
+        then(then(domain, want("Arrow")), referenceList)
+    }
+}.
+
+# A property declared inside a class, which a field named `property` is not.
+startsNestedProperty(s) = at(s, "Name") & text(s) == "property" & nth(s, 1) in ["Name", "Path", "Iri"] & nth(s, 2) in ["Dot", "As", "Arrow", "Colon", "LBrace"].
+
+classItems(s) = if {
+    !s::ok | kind(s) in ["RBrace", "Eof"] => s;
+    startsNestedProperty(s) =>
+        classItems(then(ontologyFact(s, "property", true), want("Dot")));
+    else => {
+        x = field(s, false).
+        if {
+            !(x::ok & at(x, "Semi")) => x;
+            nth(x, 1) == "RBrace" => fail(bump(x), "expected a field after ';'");
+            else => classItems(bump(x))
+        }
+    }
+}.
+
+classFields(s) = open(
+    s,
+    "Fields",
+    x => then(classItems(expect(x, "LBrace")), want("RBrace"))
 ).
 
 factOrExpr(s, inPattern) = if(startsFact(s, inPattern), fact(s, inPattern), expr(s, 0)).
@@ -528,7 +675,7 @@ atom(s) = {
     k = kind(s).
     if {
         k == "Name" & nth(s, 1) == "LBrace" & text(s) == "shape" => structure(s, true);
-        k == "Name" & startsChoice(s) => choice(s);
+        k == "Name" & (startsChoice(s) | whenHead(s)) => choice(s);
         (k == "Name" | k == "Path") & nth(s, 1) == "Scope" & nth(s, 2) != "LBrace" =>
             open(s, "Lookup", x => selector(bump(bump(x))));
         k == "Capture" & s::patterns == 0 => fail(s, "a $capture belongs inside a pattern");
@@ -625,33 +772,46 @@ listBody(start) = {
 
 # `if { test => value; else => value }`. Each later arm is the third child of
 # the one before it.
+# `if { test => value; else => value }`. Each later arm is the third child of
+# the one before it.
 choice(s) = within(
     s,
     "Choice",
     start => {
-        x = choiceArms(bump(bump(start)), true, 1).
+        form = if(
+            text(start) == "when",
+            (arrow: "Colon", sign: ":", last: "otherwise"),
+            (arrow: "FatArrow", sign: "=>", last: "else")
+        ).
+        x = choiceArms(bump(bump(start)), form, true, 1).
         then(x, y => expect(eat(y, "Semi"), "RBrace"))
     }
 ).
 
+lastArm(form) = join(["expected a final arm, ", form::last, if(form::sign == ":", ": ", " => "), "value"], "").
+
 # Read arms into one node and return with any further arms nested inside it.
-choiceArms(s, first, depth) = if {
-    at(s, "Name") & nth(s, 1) == "FatArrow" & text(s) == "else" => if(
+choiceArms(s, form, first, depth) = if {
+    at(s, "Name") & nth(s, 1) == form::arrow & text(s) == form::last => if(
         first,
-        fail(s, "expected a condition before else"),
+        fail(s, join(["expected a condition before ", form::last], "")),
         expr(bump(bump(s)), 0)
     );
-    !first & at(s, "RBrace") => fail(s, "expected a final arm, else => value");
+    !first & at(s, "RBrace") => fail(s, lastArm(form));
     !first & depth == 64 => fail(s, "a choice accepts at most 64 conditions");
-    !first => within(s, "Choice", x => oneArm(x, depth + 1));
-    else => oneArm(s, depth)
+    !first => within(s, "Choice", x => oneArm(x, form, depth + 1));
+    else => oneArm(s, form, depth)
 }.
 
-oneArm(s, depth) = {
+oneArm(s, form, depth) = {
     test = expr(s, 1).
     arrow = then(
         test,
-        x => if(at(x, "FatArrow"), bump(x), fail(x, "expected '=>' after a condition"))
+        x => if(
+            at(x, form::arrow),
+            bump(x),
+            fail(x, join(["expected '", form::sign, "' after a condition"], ""))
+        )
     ).
     value = then(arrow, x => expr(x, 0)).
     semi = then(
@@ -659,10 +819,10 @@ oneArm(s, depth) = {
         x => if(
             at(x, "Semi"),
             bump(x),
-            fail(x, "expected ';' and a final arm, else => value")
+            fail(x, join(["expected ';' and a final arm, ", form::last, if(form::sign == ":", ": ", " => "), "value"], ""))
         )
     ).
-    then(semi, x => choiceArms(x, false, depth))
+    then(semi, x => choiceArms(x, form, false, depth))
 }.
 
 shapeFields(s, named) = {
@@ -758,6 +918,36 @@ importBody(start) = {
 }.
 
 importStatement(s) = open(s, "Import", importBody).
+
+# `import {A, B} from prefix` names terms of a vocabulary. It ends in a bare
+# prefix, where an import of a module ends in a quoted path.
+closesVocabulary(s, i) = {
+    k = kindAt(s, i).
+    if {
+        k == "Eof" | k == "Dot" => false;
+        k == "RBrace" => kindAt(s, i + 1) == "From" & kindAt(s, i + 2) == "Name";
+        else => closesVocabulary(s, i + 1)
+    }
+}.
+
+startsVocabularyImport(s) = kind(s) == "ImportKw" & nth(s, 1) == "LBrace" & closesVocabulary(s, s::at + 2).
+
+vocabularyImport(s) = open(
+    s,
+    "VocabularyImport",
+    x => steps(
+        x,
+        [
+            want("ImportKw"),
+            want("LBrace"),
+            want("Name"),
+            nameRest,
+            want("RBrace"),
+            want("From"),
+            want("Name")
+        ]
+    )
+).
 
 annotation(s) = if(at(s, "Colon"), open(s, "Annotation", x => expr(bump(x), 0)), s).
 
@@ -1014,6 +1204,7 @@ targetShape(s) = open(
 statement(s, entry) = {
     k = kind(s).
     if {
+        startsVocabularyImport(s) => vocabularyImport(s);
         entry == "Program" & k == "Name" & text(s) == "shape" & nth(s, 1) in ["Name", "Path", "Iri"] & nth(s, 2) in ["LBrace", "Equal"] =>
             targetShape(s);
         entry == "Program" & startsDeclaration(s) => declaration(s);
@@ -1101,7 +1292,7 @@ expression(s) = {
 
 # ---- Names bound twice ----
 
-bindable = ["Namespace", "Definition", "Import", "Destructure"].
+bindable = ["Namespace", "Definition", "Import", "Destructure", "VocabularyImport"].
 
 # The names that one statement binds, each with the token that spells it.
 namesOf(c, item) = {
@@ -1114,6 +1305,8 @@ namesOf(c, item) = {
         );
         item::node == "Import" | item::node == "Destructure" =>
             [(name: c::sig[i]::text, token: i, node: false) for i in names];
+        item::node == "VocabularyImport" =>
+            [(name: c::sig[i]::text, token: i, node: false) for i in take(names, count(names) - 1)];
         else => [(name: c::sig[names[0]]::text, token: names[0], node: false)]
     }
 }.

@@ -61,6 +61,7 @@ impl Program {
             )
             && self.lexical(owner, name, node).is_ok_and(|id| id.is_none())
             && !m.resources.contains_key(name)
+            && m.vocabulary_alias(name).is_none()
             && !m
                 .declarations(name)
                 .any(|id| self.binding(id).kind == KindOfBinding::Rdf)

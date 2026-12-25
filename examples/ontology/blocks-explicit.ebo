@@ -1,0 +1,30 @@
+:: = <https://schema.example.test/ns/core#>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+schema:: = <https://schema.org/>.
+
+Resource: owl::Class.
+Address: owl::Class {
+    rdfs::subClassOf Resource, SpatialEntity;
+    rdfs::comment "A mailing address";
+    owl::hasKey [street, postcode];
+    schema::alternateName "Postal address"
+}.
+Label: rdfs::Class.
+Descriptor: owl::Class, rdfs::Class.
+
+street: owl::DatatypeProperty {
+    schema::domainIncludes Address;
+    schema::rangeIncludes Text;
+    rdfs::comment "Street name"
+}.
+postcode: rdf::Property, owl::FunctionalProperty {
+    schema::rangeIncludes Text
+}.
+related: rdf::Property {
+    rdfs::domain Resource, Address;
+    rdfs::range Resource, Address;
+    rdfs::comment "Exact independent domains and ranges"
+}.
+label: rdf::Property.

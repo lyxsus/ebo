@@ -1,0 +1,13 @@
+:: = <https://schema.example.test/ns/core#>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+
+import { comment } from rdfs.
+import { hasKey } from owl.
+
+class Resource.
+class Address: Resource {
+    comment "A mailing address";
+    hasKey [street, postcode];
+    ::comment "A local annotation"
+}.

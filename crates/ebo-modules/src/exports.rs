@@ -39,6 +39,12 @@ impl Program {
                         .strip_prefix("::")
                         .unwrap_or(token.text())
                         .to_owned();
+                    // A named import owns the bare export spelling.
+                    // ::name remains the default IRI in the graph, but must
+                    // not replace the alias's export based on source order.
+                    if token.text().starts_with("::") && m.vocabulary_alias(&key).is_some() {
+                        continue;
+                    }
                     if key.contains("::") || !seen.insert(key.clone()) {
                         continue;
                     }
@@ -137,6 +143,19 @@ impl Program {
         }
 
         self.resolve_openings()?;
+        for module in &self.modules {
+            if let Some(name) = module
+                .opens
+                .keys()
+                .find(|name| module.vocabulary_alias(name).is_some())
+            {
+                return Err(module.source.error(
+                    "M004",
+                    module.root.text_range(),
+                    format!("opened member {name} conflicts with a named RDF import"),
+                ));
+            }
+        }
         // A bare assertion must not silently create a second public identity
         // for an RDF name brought in by a private spread.
         for (id, term) in self

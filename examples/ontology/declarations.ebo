@@ -1,0 +1,22 @@
+:: = <urn:example:ontology:>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+
+enum Role = ["reader", "editor"].
+
+datatype Slug: xsd::string {
+    xsd::pattern "[A-Z]+";
+    xsd::minLength 1;
+    xsd::maxLength 64
+}.
+
+datatype Score: xsd::integer {
+    xsd::minInclusive 0;
+    xsd::maxInclusive 100
+}.
+
+class Person.
+class Researcher: Person.
+class Organization.
+property employer: Researcher -> Organization.
+property role: Person -> Role.
+property slug: Organization -> Slug.

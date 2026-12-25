@@ -280,19 +280,32 @@ pub fn prepare_at(parsed: &Parse, resource: &str) -> Result<Request> {
     if parsed.entry() != Entry::Program {
         return Err(error(&root, "R001", "execution requires a program"));
     }
+    // Namespace declarations are scope-wide in the data reader too.
+    for namespace in root
+        .children()
+        .filter(|node| node.kind() == Kind::Namespace)
+    {
+        if namespace.first_token().unwrap().kind() == Kind::NamespaceKw {
+            return Err(error(
+                &namespace,
+                "R001",
+                "use a concrete vocabulary such as :: = <urn:example:>.",
+            ));
+        }
+        resolver.scope.vocabularies.declare(&namespace)?;
+    }
+    for import in root
+        .children()
+        .filter(|node| node.kind() == Kind::VocabularyImport)
+    {
+        resolver.scope.vocabularies.declare_import(&import)?;
+    }
     let mut nodes = root.children().peekable();
     let mut definitions = Vec::new();
     let mut observation = None;
     while let Some(node) = nodes.next() {
         match node.kind() {
-            Kind::Namespace if node.first_token().unwrap().kind() == Kind::NamespaceKw => {
-                return Err(error(
-                    &node,
-                    "R001",
-                    "use a concrete vocabulary such as :: = <urn:example:>.",
-                ));
-            }
-            Kind::Namespace => resolver.scope.vocabularies.declare(&node)?,
+            Kind::Namespace | Kind::VocabularyImport => (),
             Kind::Definition => {
                 let name = node.first_token().unwrap().text().to_owned();
                 if matches!(name.as_str(), "load" | "snapshot" | "match" | "why") {

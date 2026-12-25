@@ -101,7 +101,7 @@ kinds! {
     Parameter, Annotation, Pattern, Output, Structure, Shape, TargetShape, ShapeField, ProjectionItem, ProjectionFields, Group, List, Generator, Guard,
     Lookup, Call, Index, ByteLiteral, NamedArgument, Unary, Binary, Lambda,
     PubKw, Ellipsis, Open, Destructure, Expose, Select, Projection, Spread, Tuple, Record,
-    Block, ResultExpr, ArgumentSlot, ExpressionOpen, ExpressionClose, Quotation, QuotedText, Choice,
+    Block, ResultExpr, ArgumentSlot, ExpressionOpen, ExpressionClose, Quotation, QuotedText, Choice, VocabularyImport,
 }
 
 /// An internal reference to a pre-evaluated argument. No lexer production
@@ -136,11 +136,16 @@ pub fn first_part(path: &str) -> &str {
 /// Labels of a projection, destructuring declaration or public list, never
 /// names occurring inside its expression.
 pub fn labels(node: &Node) -> impl Iterator<Item = Token> {
-    node.children_with_tokens().filter_map(|e| {
+    // The last name of `import {A, B} from prefix` says where they come from.
+    let source = (node.kind() == Kind::VocabularyImport)
+        .then(|| node.last_token())
+        .flatten();
+    node.children_with_tokens().filter_map(move |e| {
         if e.kind() == Kind::ProjectionItem {
             return e.into_node()?.first_token();
         }
-        e.into_token().filter(|t| t.kind() == Kind::Name)
+        e.into_token()
+            .filter(|t| t.kind() == Kind::Name && Some(t) != source.as_ref())
     })
 }
 

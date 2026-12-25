@@ -326,15 +326,31 @@ impl Program {
             declarations: Vec::new(),
             exports: Default::default(),
         };
+        // Vocabularies and named RDF aliases are lexical, not host imports.
+        // Register concrete prefixes before selecting terms, regardless of
+        // declaration order within this scope, matching the dataset reader.
+        for statement in root
+            .children()
+            .filter(|node| !facet_only && node.kind() == Kind::Namespace)
+        {
+            module
+                .vocabularies
+                .declare(&statement)
+                .map_err(|d| module.source.diagnostic(d))?;
+        }
+        for statement in root
+            .children()
+            .filter(|node| !facet_only && node.kind() == Kind::VocabularyImport)
+        {
+            module
+                .vocabularies
+                .declare_import(&statement)
+                .map_err(|d| module.source.diagnostic(d))?;
+        }
         for statement in root.children().filter(|_| !facet_only) {
             let kind = match statement.kind() {
-                Kind::Namespace => {
-                    module
-                        .vocabularies
-                        .declare(&statement)
-                        .map_err(|d| module.source.diagnostic(d))?;
-                    KindOfBinding::Vocabulary
-                }
+                Kind::Namespace => KindOfBinding::Vocabulary,
+                Kind::VocabularyImport => continue,
                 Kind::Open | Kind::Expose => {
                     module.declarations.push(statement);
                     continue;
@@ -354,6 +370,16 @@ impl Program {
                 }
             };
             for name in tokens(&statement).filter(|t| t.kind() == Kind::Name) {
+                if module.vocabularies.named_alias(name.text()).is_some() {
+                    return Err(module.source.error(
+                        "M004",
+                        name.text_range(),
+                        format!(
+                            "lexical binding {} conflicts with a named RDF import",
+                            name.text()
+                        ),
+                    ));
+                }
                 if module.explicit() {
                     check_root(&module.source, kind, &name)?;
                 }

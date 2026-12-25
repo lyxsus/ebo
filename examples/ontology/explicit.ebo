@@ -1,0 +1,31 @@
+:: = <urn:example:ontology:>.
+rdf:: = <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+xsd:: = <http://www.w3.org/2001/XMLSchema#>.
+
+Role: rdfs::Datatype { owl::oneOf ["reader", "editor"] }.
+
+Slug: rdfs::Datatype {
+    owl::onDatatype xsd::string;
+    owl::withRestrictions [
+        { xsd::pattern "[A-Z]+" },
+        { xsd::minLength 1 },
+        { xsd::maxLength 64 }
+    ]
+}.
+
+Score: rdfs::Datatype {
+    owl::onDatatype xsd::integer;
+    owl::withRestrictions [
+        { xsd::minInclusive 0 },
+        { xsd::maxInclusive 100 }
+    ]
+}.
+
+Person: owl::Class.
+Researcher: owl::Class { rdfs::subClassOf Person }.
+Organization: owl::Class.
+employer: rdf::Property { rdfs::domain Researcher; rdfs::range Organization }.
+role: rdf::Property { rdfs::domain Person; rdfs::range Role }.
+slug: rdf::Property { rdfs::domain Organization; rdfs::range Slug }.

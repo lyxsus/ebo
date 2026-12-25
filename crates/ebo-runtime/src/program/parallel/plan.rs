@@ -21,7 +21,7 @@ impl Plan {
         let entry = program.module(0);
         for statement in entry.root.children() {
             match statement.kind() {
-                Kind::Definition | Kind::Namespace => (),
+                Kind::Definition | Kind::Namespace | Kind::VocabularyImport => (),
                 Kind::Open
                     if statement.first_child().is_some_and(|path| {
                         path.kind() == Kind::Reference
