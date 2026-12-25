@@ -123,6 +123,12 @@ struct Target {
     body: Option<Weak<Body>>,
 }
 
+impl Target {
+    fn reached(&self) -> (usize, Home) {
+        (self.routine, self.home)
+    }
+}
+
 /// Where a function finds the names around it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Home {
@@ -175,6 +181,8 @@ struct Limits {
     jumps: Cell<usize>,
     /// How many items the lists inside a list expression may have.
     budget: Cell<usize>,
+    /// How many calls the evaluator still allows `map`.
+    mapped: Cell<usize>,
 }
 
 /// Values that the code made. They keep their addresses until the code goes
@@ -486,7 +494,15 @@ impl Unit {
     }
 
     fn start(&self, run: &Run<'_, '_>, words: &[u64], misses: &Cell<u32>) -> Option<Value> {
+        let left = run.host.as_ref().map(|host| &host.mapping_remaining);
+        let mapped = &self.parts.limits.mapped;
+        mapped.set(left.map_or(super::super::super::neural::LIMIT, Cell::get));
         let answer = self.run(Depth::of(run), words);
+        if let Some(left) = left
+            && answer.is_some()
+        {
+            left.set(mapped.get());
+        }
         if answer.is_none() {
             misses.set(misses.get() + 1);
         }
@@ -1109,10 +1125,7 @@ impl Plan<'_, '_, '_> {
             Callee::Local(up, i) => Some((*i, Home::Level(self.level(names.function, *up)?))),
             Callee::Foreign(_) => None,
             Callee::Value(code) => match self.passed(code, names)? {
-                Sort::Function(target) => {
-                    let Target { routine, home, .. } = self.targets[target];
-                    Some((routine, home))
-                }
+                Sort::Function(target) => Some(self.targets[target].reached()),
                 _ => None,
             },
         }
@@ -1217,24 +1230,29 @@ impl Plan<'_, '_, '_> {
         Some(f.answer)
     }
 
+    /// The sort of the items that a loop goes through.
+    fn items(&mut self, source: &Code, names: &mut Names) -> Option<Sort> {
+        Some(match source {
+            Code::Native(Native::Arange, args, _) => {
+                for arg in args {
+                    self.operand(arg, names, Sort::Integer)?;
+                }
+                Sort::Integer
+            }
+            _ => {
+                self.operand(source, names, Sort::Shared)?;
+                Sort::Shared
+            }
+        })
+    }
+
     /// Look through a list expression.
     fn looped(&mut self, clauses: &[Clause], element: &Code, names: &mut Names) -> Option<()> {
         for clause in clauses {
             match clause {
                 Clause::Guard(test, _) => self.operand(&test.code, names, Sort::Boolean)?,
                 Clause::Each(at, source, _) => {
-                    let sort = match source {
-                        Code::Native(Native::Arange, args, _) => {
-                            for arg in args {
-                                self.operand(arg, names, Sort::Integer)?;
-                            }
-                            Sort::Integer
-                        }
-                        _ => {
-                            self.operand(source, names, Sort::Shared)?;
-                            Sort::Shared
-                        }
-                    };
+                    let sort = self.items(source, names)?;
                     names.places.insert(*at, sort);
                 }
             }
@@ -1374,6 +1392,15 @@ impl Plan<'_, '_, '_> {
                 self.passes(routine, vec![answer, Sort::Integer])?;
                 let i = *self.known.get(&key(routine, &[]))?;
                 self.functions[i].parameters[0]
+            }
+            Code::Map(parts, ..) => {
+                let Sort::Function(f) = self.passed(&parts[0], names)? else {
+                    return None;
+                };
+                let item = self.items(&parts[1], names)?;
+                self.passes(self.targets[f].reached(), vec![item])?;
+                self.builds = true;
+                Sort::Boxed
             }
             Code::Not(inner, _) => {
                 self.operand(inner, names, Sort::Boolean)?;
@@ -1627,6 +1654,15 @@ enum Source {
     List(Ssa),
     /// The first number and the step to the next one.
     Numbers(Ssa, Ssa),
+}
+
+impl Source {
+    fn sort(self) -> Sort {
+        match self {
+            Self::List(_) => Sort::Shared,
+            Self::Numbers(..) => Sort::Integer,
+        }
+    }
 }
 
 struct Typed<'e, 'b, 'r, 'a, 'p> {
@@ -1891,6 +1927,22 @@ impl Typed<'_, '_, '_, '_, '_> {
         self.answer(open as *const c_void, &[arena])
     }
 
+    /// Add a value to a list.
+    fn append(&mut self, list: Ssa, v: Ssa, sort: Sort) {
+        let ok = if sort == Sort::Integer {
+            self.answer(append_integer as *const c_void, &[list, v])
+        } else {
+            let v = self.in_memory(v, sort);
+            if self.plan.crew {
+                let arena = self.pointer::<Arena>(&*self.parts.arena);
+                self.answer(crew::append as *const c_void, &[list, v, arena])
+            } else {
+                self.answer(append as *const c_void, &[list, v])
+            }
+        };
+        self.require(ok);
+    }
+
     /// The loops and guards of a list expression, then its element.
     fn clauses(
         &mut self,
@@ -1911,18 +1963,7 @@ impl Typed<'_, '_, '_, '_, '_> {
             }
             let sort = self.item(element)?;
             let v = self.value(element, sort)?;
-            let ok = if sort == Sort::Integer {
-                self.answer(append_integer as *const c_void, &[list, v])
-            } else {
-                let v = self.in_memory(v, sort);
-                if self.plan.crew {
-                    let arena = self.pointer::<Arena>(&*self.parts.arena);
-                    self.answer(crew::append as *const c_void, &[list, v, arena])
-                } else {
-                    self.answer(append as *const c_void, &[list, v])
-                }
-            };
-            self.require(ok);
+            self.append(list, v, sort);
             return Some(());
         };
         match clause {
@@ -1935,21 +1976,8 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.b.switch_to_block(no);
             }
             Clause::Each(at, source, _) => {
-                let (source, count) = match source {
-                    Code::Native(Native::Arange, args, _) => {
-                        self.names.places.insert(*at, Sort::Integer);
-                        self.numbers(args)?
-                    }
-                    _ => {
-                        let v = self.value(source, Sort::Shared)?;
-                        self.names.places.insert(*at, Sort::Shared);
-                        self.require_kind(v, LIST);
-                        let count = self.load(v, PAYLOAD + self.layout.values.len);
-                        let buffer = self.load(v, PAYLOAD + self.layout.values.buffer);
-                        let items = self.load(buffer, self.layout.values.elements);
-                        (Source::List(items), count)
-                    }
-                };
+                let (source, count) = self.source(source)?;
+                self.names.places.insert(*at, source.sort());
                 let left = self.b.use_var(budget);
                 let fits = (self.b.ins()).icmp(IntCC::UnsignedLessThanOrEqual, count, left);
                 self.require(fits);
@@ -1959,6 +1987,64 @@ impl Typed<'_, '_, '_, '_, '_> {
             }
         }
         Some(())
+    }
+
+    /// The items that a loop goes through and how many there are.
+    fn source(&mut self, source: &Code) -> Option<(Source, Ssa)> {
+        if let Code::Native(Native::Arange, args, _) = source {
+            return self.numbers(args);
+        }
+        let v = self.value(source, Sort::Shared)?;
+        self.require_kind(v, LIST);
+        let count = self.load(v, PAYLOAD + self.layout.values.len);
+        let buffer = self.load(v, PAYLOAD + self.layout.values.buffer);
+        let items = self.load(buffer, self.layout.values.elements);
+        Some((Source::List(items), count))
+    }
+
+    /// A list of what a function answers for the items of another.
+    fn map(&mut self, parts: &[Code; 2]) -> Option<Ssa> {
+        // The calls that are left are known to one thread only.
+        self.plan.apart = false;
+        let sort = self.plan.passed(&parts[0], &mut self.names)?;
+        let Sort::Function(target) = sort else {
+            return None;
+        };
+        let reached = self.plan.targets[target].reached();
+        let i = *self.plan.known.get(&key(reached, &[]))?;
+        self.plan.functions[i].called = true;
+        let f = self.value(&parts[0], sort)?;
+        let around = matches!(reached.1, Home::Made(_)).then_some(f);
+        let (source, count) = self.source(&parts[1])?;
+        let limit = std::ptr::from_ref(&self.parts.limits.mapped);
+        let left = self.cell(limit);
+        let enough = (self.b.ins()).icmp(IntCC::UnsignedLessThanOrEqual, count, left);
+        self.require(enough);
+        let left = self.b.ins().isub(left, count);
+        let limit = self.pointer(limit);
+        self.b.ins().store(TRUSTED(), left, limit, 0);
+        let left = self.constant(super::super::super::neural::LIMIT as i64);
+        let left = self.spill(&[left]);
+        let list = self.open();
+        let (given, answer) = {
+            let f = &self.plan.functions[i];
+            (f.parameters[0], f.answer)
+        };
+        self.repeat(source, count, |e, item| {
+            let item = e.turn(item, source.sort(), given);
+            let args: Vec<_> = [item].into_iter().chain(around).collect();
+            let v = e.invoke(i, &args);
+            // There are no more numbers than calls.
+            if answer.held() {
+                let ok = e.answer(fits as *const c_void, &[v, left]);
+                e.require(ok);
+            }
+            e.append(list, v, answer);
+            Some(())
+        })?;
+        let arena = self.pointer::<Arena>(&*self.parts.arena);
+        let close = self.either(close as *const c_void, crew::close as *const c_void);
+        Some(self.answer(close, &[arena]))
     }
 
     /// The numbers of a range and how many there are.
@@ -2000,6 +2086,20 @@ impl Typed<'_, '_, '_, '_, '_> {
         rest: (&[Clause], &Code),
         to: (Ssa, Variable),
     ) -> Option<()> {
+        self.repeat(source, count, |e, item| {
+            let place = e.place(at);
+            e.b.def_var(place, item);
+            e.clauses(rest, to)
+        })
+    }
+
+    /// Run a step for each item of a loop.
+    fn repeat(
+        &mut self,
+        source: Source,
+        count: Ssa,
+        step: impl FnOnce(&mut Self, Ssa) -> Option<()>,
+    ) -> Option<()> {
         let mark = self.cell(std::ptr::from_ref(&self.parts.arena.len));
         let [i, item] = [(); 2].map(|()| self.b.declare_var(types::I64));
         let zero = self.constant(0);
@@ -2013,9 +2113,8 @@ impl Typed<'_, '_, '_, '_, '_> {
         let more = self.b.ins().icmp(IntCC::UnsignedLessThan, n, count);
         self.b.ins().brif(more, body, &[], done, &[]);
         self.b.switch_to_block(body);
-        let (place, v) = (self.place(at), self.b.use_var(item));
-        self.b.def_var(place, v);
-        self.clauses(rest, to)?;
+        let v = self.b.use_var(item);
+        step(self, v)?;
         self.trim(mark, None);
         let n = self.b.use_var(i);
         let n = self.b.ins().iadd_imm_u(n, 1);
@@ -2328,6 +2427,10 @@ impl Typed<'_, '_, '_, '_, '_> {
                 let arena = self.pointer::<Arena>(&*self.parts.arena);
                 let close = self.either(close as *const c_void, crew::close as *const c_void);
                 let v = self.answer(close, &[arena]);
+                self.turn(v, Sort::Boxed, sort)
+            }
+            Code::Map(parts, ..) => {
+                let v = self.map(parts)?;
                 self.turn(v, Sort::Boxed, sort)
             }
             Code::Nested(inner, ..) => self.value(inner, sort)?,
@@ -3058,6 +3161,11 @@ unsafe extern "C" fn open(arena: *const Arena) -> *mut Vec<Value> {
     let mut building = unsafe { &*arena }.building.borrow_mut();
     building.push(Box::default());
     &mut **building.last_mut().expect("just pushed")
+}
+
+/// Whether a value is within what `map` may still answer.
+unsafe extern "C" fn fits(v: *const Value, left: *mut usize) -> i64 {
+    unsafe { super::super::super::neural::fits(&*v, &mut *left) }.into()
 }
 
 /// The list that was opened last.

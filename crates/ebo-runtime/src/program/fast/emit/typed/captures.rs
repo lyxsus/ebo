@@ -109,6 +109,7 @@ impl Search<'_, '_, '_> {
                 self.code(&call.code, frame)
             }
             Code::If(parts, _) => self.all(&parts[..], frame),
+            Code::Map(parts, ..) => self.all(&parts[..], frame),
             Code::Fresh(_, inner)
             | Code::Member(inner, ..)
             | Code::Not(inner, _)

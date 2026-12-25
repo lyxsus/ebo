@@ -544,7 +544,7 @@ pub struct Engine<'p> {
     ad_depth: usize,
     ad_frames: Vec<Instance>,
     in_batch: bool,
-    mapping_remaining: usize,
+    mapping_remaining: std::cell::Cell<usize>,
     scorer: Option<(crate::neural::Model, Option<crate::neural::Grant>)>,
     live_ranker: Option<crate::interactive::LiveRanker>,
     device: Option<crate::neural::device::Runner>,
@@ -604,7 +604,7 @@ impl<'p> Engine<'p> {
             ad_depth: 0,
             ad_frames: vec![],
             in_batch: false,
-            mapping_remaining: neural::LIMIT,
+            mapping_remaining: std::cell::Cell::new(neural::LIMIT),
             scorer: None,
             live_ranker: None,
             device: None,
@@ -873,7 +873,7 @@ impl<'p> Engine<'p> {
             return Err(self.error(env, node, "M008", "graph program recursion limit"));
         }
         if self.depth == 0 {
-            self.mapping_remaining = neural::LIMIT;
+            self.mapping_remaining.set(neural::LIMIT);
         }
         if let Some(message) = crate::memory::exceeded() {
             return Err(self.error(env, node, "M009", message));
@@ -1032,7 +1032,7 @@ impl Engine<'_> {
     pub(crate) fn skill_call(&mut self, name: &str, values: Vec<Value>) -> Result<Value> {
         self.prune_closed_view_cache();
         self.evidence = Evidence::default();
-        self.mapping_remaining = neural::LIMIT;
+        self.mapping_remaining.set(neural::LIMIT);
         let target = self.select(name)?;
         let site = self.program.module(0).parse.root();
         let args = calls::Args {

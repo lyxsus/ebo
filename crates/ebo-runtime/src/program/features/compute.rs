@@ -177,10 +177,10 @@ impl Engine<'_> {
             ),
         ];
         let size = capacity(&axes).map_err(bad)?;
-        self.mapping_remaining = self
-            .mapping_remaining
+        let left = (self.mapping_remaining.get())
             .checked_sub(size)
             .ok_or_else(|| bad("feature call budget exceeded".into()))?;
+        self.mapping_remaining.set(left);
         let mut old = BTreeMap::new();
         if let Some(table) = previous {
             let Some(prev) = table.computed.as_deref() else {

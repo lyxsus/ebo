@@ -428,6 +428,7 @@ fn size(code: &Code) -> usize {
         | Code::Arithmetic(_, parts, _)
         | Code::Floor(parts, ..)
         | Code::Within(parts, _) => all(&parts[..]),
+        Code::Map(parts, ..) => all(&parts[..]),
         Code::Nested(inner, ..) => size(inner),
         Code::Inline(call) => all(&call.args) + size(&call.code),
         _ => 0,

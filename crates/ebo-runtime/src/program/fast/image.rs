@@ -374,7 +374,7 @@ impl Writer {
                 self.code(out, list)?;
                 self.all(out, items.iter())?;
             }
-            Code::Map(parts, _) => {
+            Code::Map(parts, ..) => {
                 tag(Tag::Map);
                 self.some(out, &parts[..])?;
             }
@@ -734,7 +734,7 @@ impl Reader<'_> {
             Tag::Iterate => Code::Iterate(self.callee()?, self.pair()?, self.at()),
             Tag::Native => Code::Native(self.native()?, self.all()?, self.at()),
             Tag::Append => Code::Append(self.boxed()?, self.all()?, self.at()),
-            Tag::Map => Code::Map(self.pair()?, self.at()),
+            Tag::Map => Code::map(self.pair()?, self.at()),
             Tag::Combine => Code::Combine(self.pair()?, self.at()),
             Tag::If => Code::If(
                 Box::new([self.code()?, self.code()?, self.code()?]),

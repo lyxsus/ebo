@@ -54,8 +54,9 @@ enum Code {
     Append(Box<Code>, Vec<Code>, At),
     /// A value with a declared type.
     Typed(Box<Code>, Box<Check>, ModuleId),
-    /// A function called for each item of a list.
-    Map(Box<[Code; 2]>, At),
+    /// A function called for each item of a list, and the call as the code of
+    /// a loop in a frame with the function and the item.
+    Map(Box<[Code; 2]>, Box<Hot>, At),
     /// An operator that only the evaluator knows, on operands from here.
     Combine(Box<[Code; 2]>, At),
     /// Code for the evaluator, with the names that it reads from here.
@@ -107,6 +108,14 @@ enum Math {
     Subtract,
     Multiply,
     Divide,
+}
+
+impl Code {
+    fn map(parts: Box<[Self; 2]>, at: At) -> Self {
+        let callee = Callee::Value(Box::new(Self::Read(0, 0)));
+        let call = Self::Call(callee, vec![Self::Read(0, 1)], at.clone());
+        Self::Map(parts, Box::new(call.into()), at)
+    }
 }
 
 impl Math {
@@ -1558,7 +1567,7 @@ impl<'p> Lowering<'p> {
             }
             ("map", 2) => {
                 let parts = [self.code(&args[0])?, self.code(&args[1])?];
-                return Some(Code::Map(Box::new(parts), self.at(node)));
+                return Some(Code::map(Box::new(parts), self.at(node)));
             }
             ("count", 1) => Native::Count,
             ("concat", _) => Native::Concat,
@@ -3217,15 +3226,15 @@ impl Run<'_, '_> {
                 let v = self.value(code, frame)?;
                 self.enforce(*owner, v, check)?
             }
-            Code::Map(parts, at) => {
+            Code::Map(parts, call, at) => {
                 let target = self.value(&parts[0], frame)?;
                 let items = match self.value(&parts[1], frame)? {
                     Value::List(items) => items,
                     other => return self.standard(vec![target, other], at),
                 };
-                if let Some(host) = &mut self.host {
-                    match host.mapping_remaining.checked_sub(items.len()) {
-                        Some(left) => host.mapping_remaining = left,
+                if let Some(host) = &self.host {
+                    match host.mapping_remaining.get().checked_sub(items.len()) {
+                        Some(left) => host.mapping_remaining.set(left),
                         None => {
                             let message = "map and expectation call budget exceeded";
                             return self.fail(at, "N001", message);
@@ -3234,7 +3243,41 @@ impl Run<'_, '_> {
                 }
                 let mut remaining = super::neural::LIMIT;
                 let mut out = Vec::with_capacity(items.len());
-                for item in &items {
+                #[cfg(target_family = "wasm")]
+                let _ = call;
+                #[cfg(not(target_family = "wasm"))]
+                let quick = !self.traced && !self.watched && !self.metered;
+                #[cfg(not(target_family = "wasm"))]
+                let start = (quick && items.len() >= 8 && !call.typed.hurried())
+                    .then(std::time::Instant::now);
+                #[cfg(not(target_family = "wasm"))]
+                let inner = (quick && items.len() >= 8).then(|| {
+                    Rc::new(Frame {
+                        outer: None,
+                        places: vec![Place::Full(target.clone()), Place::Empty].into(),
+                        kept: Cell::new(false),
+                    })
+                });
+                for (i, item) in items.iter().enumerate() {
+                    #[cfg(not(target_family = "wasm"))]
+                    if let Some(inner) = &inner {
+                        let root = emit::typed::Root::Loop(1, &[], &call.code);
+                        let more = (call.typed).items(self, root, inner, &items[i..], 0);
+                        if let Some(mut more) = more {
+                            if !more.iter().all(|v| super::neural::fits(v, &mut remaining)) {
+                                return self.fail(at, "N001", "map exceeds element budget");
+                            }
+                            out.append(&mut more);
+                            break;
+                        }
+                        if let Some(start) = start
+                            && i.is_power_of_two()
+                        {
+                            call.typed.hurry(start.elapsed(), i, items.len());
+                        }
+                    }
+                    #[cfg(target_family = "wasm")]
+                    let _ = i;
                     let step = match &target {
                         Value::Compiled(f)
                             if f.body.parameters == 1

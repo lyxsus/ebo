@@ -515,3 +515,77 @@ total(xs, k) = { add(acc, x) = acc + x * k. fold(add, xs, 0, 0) }.";
     ];
     same(functions, often, &calls);
 }
+
+#[test]
+fn mapped_lists() {
+    let functions = "
+sq(x) = x * x.
+inc(x) = x + 1.
+pair(x) = [x, x].
+own(f, xs) = map(f, xs).
+scale(n, xs) = map(x => x * n, xs).
+range(f, n) = map(f, arange(0, n, 1)).
+nested(xss, n) = map(xs => sum(map(x => x + n, xs)), xss).
+inner(xs, ys) = { m = sum(map(sq, ys)). map(x => x + m, xs) }.
+again(f, xs, n) = if(n == 0, xs, again(f, map(f, xs), n - 1)).
+total(n) = sum(map(i => i * n, arange(0, 3, 1))).";
+    let often =
+        "sum(own(sq, [i])) + sum(scale(2, [1])) + sum(range(inc, 1)) + count(own(pair, [1]))
+        + sum(nested([[1]], 1)) + sum(inner([1], [2])) + sum(again(inc, [1], 1)) + total(2)";
+    let calls = [
+        "[own(f, [1, 2.5, -3]) for f in [sq, inc, pair]]",
+        "own(sq, [])",
+        "own(sq, 3)",
+        "own(3, [1])",
+        "own(sq, [1, \"a\"])",
+        "own(x => x > 1, [1, 2])",
+        "scale(3, arange(0, 10, 1))",
+        "scale(9223372036854775807, [1, 2])",
+        "[range(pair, n) for n in [0, 1, 3]]",
+        "nested([[1, 2], [], [3]], 10)",
+        "inner([1, 2, 3], [4, 5])",
+        "again(inc, [1, 2, 3], 1000)",
+        "again(pair, [1], 5)",
+        "map(sq, [1, 2, 3, 4, 5, 6, 7, 8, \"a\"])",
+        "map(x => if(x < 9, x, sum(map(sq, arange(0, x, 1)))), arange(0, 12, 1))",
+    ];
+    same(functions, often, &calls);
+}
+
+#[test]
+fn limits_of_mapped_lists() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("main.ebo");
+    let functions = "
+sq(x) = x * x.
+pair(x) = [x, x].
+range(f, n) = map(f, arange(0, n, 1)).
+total(n) = sum(map(i => i * n, arange(0, 3, 1))).";
+    let run = |call: &str| outcome(&file, &format!("{NAMES}{functions}\nresult = {call}.\n"));
+    for (call, answer) in [
+        ("count(range(sq, 1048576))", "1048576"),
+        ("count(range(pair, 524288))", "524288"),
+        ("count(map(total, arange(0, 262144, 1)))", "262144"),
+        (
+            "[count(range(sq, 500000)), count(range(pair, 500000))]",
+            "[500000, 500000]",
+        ),
+    ] {
+        assert_eq!(run(call), format!("result = {answer}\n"), "{call}");
+    }
+    for (call, problem) in [
+        ("count(range(sq, 1048577))", "call budget exceeded"),
+        ("count(range(pair, 524289))", "element budget"),
+        (
+            "count(map(total, arange(0, 262145, 1)))",
+            "call budget exceeded",
+        ),
+        (
+            "[count(range(sq, 600000)), count(range(sq, 500000))]",
+            "call budget exceeded",
+        ),
+    ] {
+        let report = run(call);
+        assert!(report.contains(problem), "{call}: {report}");
+    }
+}

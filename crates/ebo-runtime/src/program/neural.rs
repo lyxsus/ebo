@@ -137,8 +137,7 @@ impl Engine<'_> {
         }
         // Nested expectations share a budget. Charging each input separately
         // would still allow an exponential number of function applications.
-        self.mapping_remaining = self
-            .mapping_remaining
+        let left = (self.mapping_remaining.get())
             .checked_sub(values.len())
             .ok_or_else(|| {
                 self.error(
@@ -148,6 +147,7 @@ impl Engine<'_> {
                     "map and expectation call budget exceeded",
                 )
             })?;
+        self.mapping_remaining.set(left);
         let mut remaining = LIMIT;
         values
             .into_iter()
@@ -418,7 +418,7 @@ fn independent_draws_are_charged_across_the_whole_expression() {
     // Simulate an outer caller with only five applications remaining.
     // The expression needs two outer and four inner calls.
     engine.depth = 1;
-    engine.mapping_remaining = 5;
+    engine.mapping_remaining.set(5);
     let failure = engine
         .select("v")
         .err()
@@ -426,5 +426,5 @@ fn independent_draws_are_charged_across_the_whole_expression() {
     assert!(failure.message.contains("call budget"));
     engine.depth = 0;
     assert!(engine.select("v").is_ok());
-    assert_eq!(engine.mapping_remaining, LIMIT - 6);
+    assert_eq!(engine.mapping_remaining.get(), LIMIT - 6);
 }
