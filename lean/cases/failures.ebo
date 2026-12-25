@@ -322,37 +322,7 @@ Float32(1) + Float64(1).
 ...std::tensor.
 ...std::math.
 ...std::nn.
-Int8[1] + 1.
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
-Int8[1] + Int8[1].
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
--Int8[1].
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
-sum(Int8[1]).
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
 Int8[1] @ Int8[1].
-# ---
-...std::types.
-...std::tensor.
-...std::math.
-...std::nn.
-transpose(Int8[[1]]).
 # ---
 ...std::types.
 ...std::tensor.

@@ -7,6 +7,7 @@ It is about the dtypes `Int1` to `Int64`, `UInt1` to `UInt64`, `Float32` and
 `Float64`. It asks about labelled axes, gradients, arithmetic on tensors
 without cells, and every function that it does not name.
 -/
+import Ebo.Math32
 import Ebo.Value
 
 namespace Ebo.Dense
@@ -221,6 +222,8 @@ def calculate (op : Op) : Value → Value → Reply
     | op => bif !Op.arithmetic op then .ask else match s.cells, t.cells with
       | .real p xs, .real q ys => bif p == q then filled p op s.shape t.shape xs ys
         else .fails "the precisions differ"
+      -- Ebo computes these exactly. This file does not define that.
+      | .whole _, .whole _ => .ask
       | _, _ => .fails "only Float32 and Float64 tensors have arithmetic"
   | .float p x, .tensor t => scaled op t (.float p x) true
   | .float p x, v => match meet p v with
@@ -246,6 +249,7 @@ where
     | op => bif !Op.arithmetic op then .ask else match t.cells with
       | .whole _ => match v with
         | .decimal .. | .float .. => .fails "only Float32 and Float64 tensors have arithmetic"
+        | .int _ => .ask
         | v => .need "a floating point tensor" v.inert
       | .real p xs => match meet p v with
         | some (some y) => bif swapped then filled p op [] t.shape [y] xs
@@ -301,7 +305,6 @@ def negated : Value → Reply
   | .float p x => .value (.float p x.negate)
   | .tensor ⟨t, s, .real p xs⟩ => bif size s == 0 then .ask
     else .value (.tensor ⟨t, s, .real p (xs.map (·.negate))⟩)
-  | .tensor ⟨_, _, .whole _⟩ => .fails "only Float32 and Float64 tensors have arithmetic"
   | _ => .ask
 
 /-! ## Functions -/
@@ -346,7 +349,7 @@ def dequantize (w : Weights) : Reply := match w.codes, w.scales.cells with
 
 def exchange (t : Tensor) (i j : Nat) : Reply :=
   bif size t.shape == 0 then .ask else match t.cells with
-  | .whole _ => .fails "expected a Float32 or Float64 tensor"
+  | .whole _ => .ask
   | .real p xs => bif decide (i ≥ t.shape.length) || decide (j ≥ t.shape.length)
     then .fails "no such axis"
     else match Tensor.transpose i j t.shape xs with
@@ -579,6 +582,22 @@ def int8Linear (x w : Tensor) (scales : Value) : Reply :=
           | none => nonfinite
       | _, _, _ => .ask
 
+/-- `sin` or `cos` of a Float32 tensor, while every cell is small enough. -/
+def circular (f : Num → Option Num) (t : Tensor) : Reply :=
+  match singles (.tensor t) with
+  | .inr (_, xs) => bif xs.all Math32.reducible then apply32 f t else .ask
+  | .inl r => bif decide (t.dtype = .float .float64) then .ask else r
+
+/-- `softmax`: every row of a Float32 tensor. -/
+def softmax (t : Tensor) : Reply :=
+  bif decide (t.dtype = .float .float64) then .ask else match singles (.tensor t) with
+  | .inl r => r
+  | .inr (s, xs) => match s.reverse with
+    | [] => .fails "expected a feature axis"
+    | n :: front => match every Math32.softmax (split n (size front.reverse) xs) with
+      | some rows => .value (.tensor ⟨.float .float32, s, .real .float32 rows.flatten⟩)
+      | none => nonfinite
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -600,7 +619,9 @@ def names : List String :=
     "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
     "urn:ebo:std:tensor#gather", "urn:ebo:std:nn#meanLast",
     "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:nn#addmm", "urn:ebo:std:nn#layerNorm",
-    "urn:ebo:std:nn#rmsNorm", "urn:ebo:std:nn#int8Linear",
+    "urn:ebo:std:nn#rmsNorm", "urn:ebo:std:nn#int8Linear", "urn:ebo:std:nn#softmax",
+    "urn:ebo:std:nn#silu", "urn:ebo:std:nn#geluNew", "urn:ebo:std:math#sin",
+    "urn:ebo:std:math#cos",
     "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
@@ -610,7 +631,6 @@ def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
 
 def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:math#sum", [.tensor ⟨_, _, .real p xs⟩] => reduce p xs "left"
-  | "urn:ebo:std:math#sum", [.tensor _] => .fails "expected a Float32 or Float64 tensor"
   | "urn:ebo:std:math#mean", [.tensor ⟨_, _, .real p xs⟩] => mean p xs
   | "urn:ebo:std:math#mean", [.tensor _] => .fails "expected a Float32 or Float64 tensor"
   | "urn:ebo:std:tensor#reduceSum", [.tensor ⟨_, _, .real p xs⟩, .str policy] => reduce p xs policy
@@ -653,6 +673,11 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:nn#layerNorm", [.tensor x, w, b, e] => normalize x w (some b) e
   | "urn:ebo:std:nn#rmsNorm", [.tensor x, w, e] => normalize x w none e
   | "urn:ebo:std:nn#int8Linear", [.tensor x, .tensor w, s] => int8Linear x w s
+  | "urn:ebo:std:nn#softmax", [.tensor t] => softmax t
+  | "urn:ebo:std:nn#silu", [.tensor t] => apply32 Math32.silu t
+  | "urn:ebo:std:nn#geluNew", [.tensor t] => apply32 Math32.geluNew t
+  | "urn:ebo:std:math#sin", [.tensor t] => circular Math32.sin t
+  | "urn:ebo:std:math#cos", [.tensor t] => circular Math32.cos t
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v

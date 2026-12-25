@@ -72,14 +72,19 @@ SPARQL does:
 tensors, and [Dense.lean](Ebo/Dense.lean) says what Ebo does with them:
 
 - `Int1` to `Int64` and `UInt1` to `UInt64` hold exact whole numbers. A cell outside
-  its dtype is an error, and so is any arithmetic, because Ebo has none for these
-  tensors.
+  its dtype is an error. Ebo adds, subtracts, multiplies, sums and transposes these
+  tensors exactly, and this is `unknown` here.
 - `Float32` and `Float64` hold finite IEEE 754 numbers. `+ - * /` round the exact
   result once, to the nearest number and to an even last digit in a tie. A result that
   is not finite is an error. A number that meets a tensor takes its dtype.
 - Shapes are row-major and broadcast from their last axes. `sum`, `mean`, `@` and
   `reduceSum(…, "left")` add from left to right and round after each step.
   `"pairwise"` adds halves, and `"wide"` adds in `Float64`.
+- Of the operations of dense models, `arange`, `gather`, `chunk`, `concatLast`,
+  `repeatAxis`, `meanLast`, `addmm`, `int8Linear`, `layerNorm`, `rmsNorm`, `softmax`,
+  `silu`, `geluNew`, `sqrt`, `rsqrt`, `sin` and `cos` are defined, for Float32 where
+  numbers round. [Math32.lean](Ebo/Math32.lean) has the same math library as Ebo's CPU,
+  so its answers have the same bits. A GPU uses its own, and nothing here covers it.
 - `quantize` to `Int4` and `Int8` gives one scale for each row, and `dequantize`
   brings the weights back.
 
@@ -277,6 +282,7 @@ floating-point numbers, or the exact rational laws of `prove` and `orient`.
 | [Ebo/Match.lean](Ebo/Match.lean) | Patterns and plans, and the proof that matching is sound and complete |
 | [Ebo/Float.lean](Ebo/Float.lean) | Rounding of `Float32` and `Float64`, and its error |
 | [Ebo/Tensor.lean](Ebo/Tensor.lean) | Shapes, broadcasting, sums, products and quantization |
+| [Ebo/Math32.lean](Ebo/Math32.lean) | `exp`, `tanh`, `sin` and `cos` in Float32, as Ebo computes them |
 | [Ebo/Dense.lean](Ebo/Dense.lean) | Ebo's operations on tensors, with their errors |
 | [Ebo/Backend.lean](Ebo/Backend.lean) | What kernels must keep, and error bounds for other orders |
 | [Ebo/Value.lean](Ebo/Value.lean) | Expressions and values |
