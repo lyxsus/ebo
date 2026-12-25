@@ -29,3 +29,22 @@ fn sixteen_bit_floats_compute_as_float32() {
         assert_eq!(run(dtype, &source(dtype)), wide, "{dtype}");
     }
 }
+
+#[test]
+fn integer_tensors_add_multiply_and_sum_exactly() {
+    let source = |body: &str| {
+        format!(
+            "...std::prelude.\n...std::tensor.\n\
+             x = tensor(\"Int8\", [[100, -2], [3, 4]]).\nresult = {body}.\n"
+        )
+    };
+    let said = run(
+        "int",
+        &source(
+            "[sum(x), sum(x - 1), sum(-x), sum(x + x - x), sum(transpose(x)), argmax(reshape(x, [4]))]",
+        ),
+    );
+    assert_eq!(said, "result = [105, 101, -105, 105, 105, 0]\n");
+    let said = run("overflow", &source("x * x"));
+    assert!(said.contains("10000 does not fit Int8"), "{said}");
+}

@@ -209,6 +209,9 @@ impl Engine<'_> {
         if super::ad::tracked(values) {
             return super::ad::arithmetic(op, values).map_err(|e| self.error(env, n, "N003", e));
         }
+        if let Some(done) = super::integers::arithmetic(&op, values) {
+            return done.map_err(|e| self.error(env, n, "B002", e));
+        }
         if super::array::use_reference(&op, values) {
             return super::array::arithmetic(&op, values)
                 .map_err(|e| self.error(env, n, "O003", e));

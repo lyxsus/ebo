@@ -307,6 +307,10 @@ impl Engine<'_> {
                 let results = self.mapped(env, node, f, d.as_ref().clone())?;
                 self.total(env, node, &results, true)
             }
+            ("sum", [x]) if super::integers::integers(x).is_some() => {
+                let t = super::integers::integers(x).unwrap();
+                super::integers::sum(t).map_err(|e| error(&e))
+            }
             ("sum" | "mean", [x @ (Value::Dense(_) | Value::Labeled(_))]) => {
                 super::linalg::reduce(x, name == "mean").map_err(|e| error(&e))
             }

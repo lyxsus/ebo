@@ -686,6 +686,12 @@ impl Engine<'_> {
         {
             return super::ad::apply(name, &xs).map_err(|e| self.error(env, node, "N003", e));
         }
+        if name == "argmax"
+            && let [x] = xs.as_slice()
+            && let Some(t) = super::integers::integers(x)
+        {
+            return super::integers::argmax(t).map_err(|e| self.error(env, node, "B002", e));
+        }
         if name == "transpose" && super::array::reference(&xs[0]) {
             return super::linalg::transpose(&xs[0], Some((&xs[1], &xs[2])))
                 .map_err(|e| self.error(env, node, "A003", e));

@@ -61,6 +61,7 @@ mod computation;
 mod dense;
 mod discovery;
 mod fuse;
+mod integers;
 mod json;
 mod linalg;
 mod remember;
