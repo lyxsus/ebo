@@ -156,13 +156,29 @@ effect(layers, added, removed) = {
 # The new layers and term file of a commit. The host names each quad to add
 # and to remove, and no quad is in both lists. Stated quads go to `layer`. The
 # derived ones, which a log replays, go to `derived`, and those that only rules
-# see to `helpers`.
-pub change(db, raw) = (
-    terms: if(count(raw::terms) == 0, [], [joinTerms(raw::terms)]),
-    layer: effect(db::layers, raw::added, raw::removed),
-    derived: effect(db::derived, raw::derivedAdded, raw::derivedRemoved),
-    helpers: effect(db::helpers, raw::helperAdded, raw::helperRemoved)
-).
+# see to `helpers`: they are the ones with a predicate in `helping`.
+pub change(db, raw) = {
+    added = divided(raw::derivedAdded, raw::helping).
+    removed = divided(raw::derivedRemoved, raw::helping).
+    (
+        terms: if(count(raw::terms) == 0, [], [joinTerms(raw::terms)]),
+        layer: effect(db::layers, raw::added, raw::removed),
+        derived: effect(db::derived, added::rest, removed::rest),
+        helpers: effect(db::helpers, added::helping, removed::helping)
+    )
+}.
+# Quads as those with a predicate in `helping` and the rest.
+divided(quads, helping) = {
+    among = iterate(
+        repeated(0, count(quads[1])),
+        count(helping),
+        { step(mask, i) = either(mask, combine("==", quads[1], helping[i])). step }
+    ).
+    (
+        helping: pick(quads, whereTrue(among)),
+        rest: pick(quads, whereTrue(negate(among)))
+    )
+}.
 
 # New terms are numbered in the order of their texts. `keys` are those of the
 # terms from `first` on, in the order the host saw them, and the quads use those

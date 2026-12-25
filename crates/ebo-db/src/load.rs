@@ -123,19 +123,16 @@ impl Delta {
                 Ok(found.map(|id| id as i64))
             })
             .collect::<R<Vec<_>>>()?;
-        let split = |rows: &[Row]| -> (Vec<Row>, Vec<Row>) {
-            rows.iter().partition(|row| helping.contains(&Some(row[1])))
-        };
-        let (helper_added, derived_added) = split(&self.derived_added);
-        let (helper_removed, derived_removed) = split(&self.derived_removed);
         Ok(Tree::record([
             ("terms", Tree::List(terms)),
             ("added", quads(&self.added)?),
             ("removed", quads(&self.removed)?),
-            ("derivedAdded", quads(&derived_added)?),
-            ("derivedRemoved", quads(&derived_removed)?),
-            ("helperAdded", quads(&helper_added)?),
-            ("helperRemoved", quads(&helper_removed)?),
+            ("derivedAdded", quads(&self.derived_added)?),
+            ("derivedRemoved", quads(&self.derived_removed)?),
+            (
+                "helping",
+                Tree::Cells(data::ints(helping.into_iter().flatten())?),
+            ),
         ]))
     }
 }
