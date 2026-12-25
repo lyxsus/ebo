@@ -452,6 +452,28 @@ def choose (items indices : List Value) : Reply := match positions indices with
     else bif decide (ids.length > 4096) || !items.all Value.simple then .ask
     else .value (.list (ids.filterMap (items[·]?)))
 
+/-- The sum of a row in Float32, from left to right, divided by its length. -/
+def rowMean : List Num → Option Num
+  | [] => none
+  | x :: rest => (rest.foldlM (Float.add Float.binary32) x).bind
+    (Float.div Float.binary32 · (ofWhole (rest.length + 1)))
+
+/-- The first `rows` rows of `n` cells. -/
+def split {α : Type} (n : Nat) : Nat → List α → List (List α)
+  | 0, _ => []
+  | rows + 1, xs => xs.take n :: split n rows (xs.drop n)
+
+/-- `meanLast` of a Float32 tensor: the mean of each row, on an axis of length one. Ebo
+averages other dtypes in another way, which this file does not define. -/
+def meanLast (t : Tensor) : Reply :=
+  bif decide (t.dtype ≠ .float .float32) then .ask else match singles (.tensor t) with
+  | .inl r => r
+  | .inr (s, xs) => match s.reverse with
+    | [] => .fails "expected a feature axis"
+    | n :: front => match every rowMean (split n (size front.reverse) xs) with
+      | some ys => .value (.tensor ⟨.float .float32, front.reverse ++ [1], .real .float32 ys⟩)
+      | none => nonfinite
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -471,7 +493,8 @@ def names : List String :=
     "urn:ebo:std:nn#arange",
     "urn:ebo:std:nn#concatLast",
     "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
-    "urn:ebo:std:tensor#gather", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
+    "urn:ebo:std:tensor#gather", "urn:ebo:std:nn#meanLast",
+    "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
   | _, some x => finite p x
@@ -516,6 +539,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:tensor#gather", [.tensor t, .list ids] => gather t ids 0
   | "urn:ebo:std:tensor#gather", [.tensor t, .list ids, .int axis] => gather t ids axis
   | "urn:ebo:std:tensor#gather", [.list items, .list ids] => choose items ids
+  | "urn:ebo:std:nn#meanLast", [.tensor t] => meanLast t
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
