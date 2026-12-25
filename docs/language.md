@@ -546,6 +546,9 @@ weights = solve((M @ ?w) == target).
 | `->` | Function type, right |
 | `x => body` | One-argument lambda, right |
 
+`+` also joins two strings: `"hello, " + name`. It does not turn a number
+into text; `format("layer ", n)` does.
+
 Write `(A & B) == A` for inclusion by intersection. `A & B == A` compares B
 with A first. Use `implies` for implication. `=>` begins the body of a lambda or the value of a
 case in `if { }`.

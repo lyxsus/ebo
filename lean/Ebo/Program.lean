@@ -150,7 +150,9 @@ def union (a b : Rdf.Plan) : Reply :=
 /-- An operator on values other than numbers with rounding and tensors. -/
 def plain (op : Op) : Value → Value → Reply
   | .int a, .int b => integers op a b
-  | .str a, .str b => same op (a == b)
+  | .str a, .str b => match op with
+    | .add => .value (.str (a ++ b))
+    | _ => same op (a == b)
   | .bool a, .bool b => same op (a == b)
   | .iri a, .iri b => same op (a == b)
   | .graph g, .graph h => match op with

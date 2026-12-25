@@ -249,6 +249,9 @@ impl Engine<'_> {
         {
             return Ok(answer);
         }
+        if let (Op::Add, [Value::String(a), Value::String(b)]) = (&op, values) {
+            return Ok(Value::String(format!("{a}{b}").into()));
+        }
         if super::ad::tracked(values) {
             return super::ad::arithmetic(op, values).map_err(|e| self.error(env, n, "N003", e));
         }

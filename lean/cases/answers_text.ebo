@@ -9,3 +9,5 @@
 [replace("a.b.c", ".", "::"), replace("aaa", "aa", "b"), words("  one two\t three "), words("")].
 # --- Numbers.
 [parseInt("42"), parseInt("-7"), parseInt("+3"), parseInt("9223372036854775807")].
+# --- Joining with plus.
+["a" + "b" + "", "" + "é😀"].

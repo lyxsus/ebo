@@ -407,6 +407,9 @@ impl Checker<'_> {
                         if kinds.contains(&"DenseTensor") {
                             return "DenseTensor";
                         }
+                        if op.kind() == Kind::Plus && kinds.iter().all(|k| *k == "String") {
+                            return "String";
+                        }
                         if kinds.iter().all(|k| *k == "Int")
                             && matches!(op.kind(), Kind::Star | Kind::Plus)
                         {
@@ -796,7 +799,7 @@ impl Checker<'_> {
                         &child,
                         args,
                         "+",
-                        &["Int", "Rational", "Float", "Decimal", "DenseTensor"],
+                        &["Int", "Rational", "Float", "Decimal", "DenseTensor", "String"],
                     );
                 }
             }
