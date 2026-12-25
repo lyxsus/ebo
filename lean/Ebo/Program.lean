@@ -893,6 +893,7 @@ def logic (iri : String) (args : List Value) : Reply :=
     .value (.snapshot (g.distinct.minus h) (.only []))
   | "urn:ebo:std:rdf#asserted", [.snapshot g (.only [])] => .value (.graph g.distinct)
   | "urn:ebo:std:rdf#isomorphic", [.graph g, .graph h] => isomorphic g h
+  | "urn:ebo:std:prelude#variant", [schema, .str tag, v] => variant schema tag v
   | "urn:ebo:std:collections#emptyMap", [] => .value (.map [])
   | "urn:ebo:std:collections#put", [.map es, k, v] => keyed es k (.value (.map (putInto k v es)))
   | "urn:ebo:std:collections#drop", [.map es, k] => keyed es k (.value (.map (es.filter fun e => e.1.spelling != k.spelling)))
@@ -1000,6 +1001,7 @@ def defined : List String :=
     "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
     "urn:ebo:std:rdf#add", "urn:ebo:std:rdf#remove", "urn:ebo:std:rdf#asserted",
     "urn:ebo:std:rdf#isomorphic",
+    "urn:ebo:std:prelude#variant", "urn:ebo:std:prelude#caseOf",
     "urn:ebo:std:collections#emptyMap", "urn:ebo:std:collections#put", "urn:ebo:std:collections#drop", "urn:ebo:std:collections#get", "urn:ebo:std:collections#entries", "urn:ebo:std:collections#rowRecords",
     "urn:ebo:std:math#max", "urn:ebo:std:math#min", "urn:ebo:std:math#floor",
     "urn:ebo:std:json#null", "urn:ebo:std:json#toJson", "urn:ebo:std:json#jsonKind", "urn:ebo:std:json#isNull",
@@ -1013,6 +1015,24 @@ def total : List Value → Value → Reply
   | x :: rest, sum => match binary .add sum x with
     | .value sum => total rest sum
     | r => r
+
+/-- `variant(schema, tag, value)`: the value must have the type of its tag. -/
+def variant (schema : Value) (tag : String) (v : Value) : Reply :=
+  match schema with
+  | .record types => match field types tag with
+    | none => .fails "unknown variant tag"
+    | some t => match hasType 64 t v with
+      | some true => .value (.record [("tag", .str tag), ("value", v)])
+      | some false => .fails "wrong type"
+      | none => .ask
+  | _ => .ask
+
+/-- Whether the handlers have the labels of the schema and no others. -/
+def covers (schema : Value) (handlers : List (String × Value)) : Bool :=
+  match schema with
+  | .record types => types.length == handlers.length &&
+      types.all fun t => handlers.any fun h => h.1 == t.1
+  | _ => false
 
 /-- Standard functions. `f` calls a function value. -/
 def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
@@ -1032,6 +1052,15 @@ def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     | .int (.ofNat steps), .function [_, _] _ _ => repeated (fun v i => f g [v, i]) steps steps v
     | .int _, .function .. => .failed "iterate needs a count and a function of two arguments"
     | n, g => Reply.outcome h iri args (.need "a count and a function" (n.inert && g.inert))
+  | "urn:ebo:std:prelude#caseOf", [schema, .record item, .record handlers] =>
+    match item.lookup "tag", item.lookup "value" with
+    | some (.str tag), some payload => match variant schema tag payload with
+      | .value _ => match handlers.lookup tag with
+        | some handler => bif covers schema handlers then f handler [payload]
+            else .failed "handlers do not match the schema"
+        | none => .failed "handlers do not match the schema"
+      | r => Reply.outcome h iri args r
+    | _, _ => Reply.outcome h iri args .ask
   | iri, args => Reply.outcome h iri args (relational iri args)
 
 /-- Call a value. `ev` evaluates with one step less. -/
@@ -1252,6 +1281,8 @@ theorem le_standard (h : Host) {f g : Value → List Value → Outcome}
     · exact le_repeated (fun _ _ => fg _ _) _ _ _
     · exact .refl _
     · exact le_reply _ _ _ _
+  · repeat' split
+    all_goals first | exact fg _ _ | exact le_reply _ _ _ _ | exact .refl _
   · exact le_reply _ _ _ _
 
 theorem le_apply (h : Host) {ev ev' : Env → Expr → Outcome}
