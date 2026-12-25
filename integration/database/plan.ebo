@@ -4,7 +4,7 @@
 ...std::prelude.
 ...std::collections.
 ...std::text.
-{ jsonKind } = std::json.
+{ jsonKind, parseJson } = std::json.
 store = src::store.
 
 MARK = "\u0001".
@@ -303,6 +303,110 @@ ordering(tree, at, base) = {
     )))
 }.
 
+# Property paths.
+ONE = [("Rev", "Reverse"), ("ZoM", "ZeroOrMore"), ("OoM", "OneOrMore"), ("ZoO", "ZeroOrOne")].
+TWO = [("Seq", "Sequence"), ("Alt", "Alternative")].
+steps(p) = if {
+    p[0] in ["Rev", "ZoM", "OoM", "ZoO"] => {
+        inner = steps(p[1]).
+        op = [pair[1] for pair in ONE if pair[0] == p[0]][0].
+        if(inner::ok, (ok: true, path: (op: op, path: inner::path)), no)
+    };
+    p[0] in ["Seq", "Alt"] => {
+        a = steps(p[1]).
+        b = steps(p[2]).
+        op = [pair[1] for pair in TWO if pair[0] == p[0]][0].
+        if(a::ok & b::ok, (ok: true, path: (op: op, left: a::path, right: b::path)), no)
+    };
+    p[0] == "Neg" => if(
+        count([t for t in p[1] if !handled(t)]) > 0,
+        no,
+        (ok: true, path: (op: "Not", terms: [term(t) for t in p[1]]))
+    );
+    handled(p) => (ok: true, path: (op: "Step", term: term(p)));
+    else => no
+}.
+
+walked(tree, at) = {
+    path = steps(tree[2]).
+    if(!path::ok | !handled(tree[1]) | !handled(tree[3]), no, {
+        vars = ordered([nameOf(t) for t in [tree[1], tree[3]] if named(t)]).
+        made(vars, vars, (
+            op: "Path", id: at, vars: vars, seen: [], sure: [],
+            s: term(tree[1]), o: term(tree[3]), g: (kind: "default"), path: path::path
+        ))
+    })
+}.
+
+# A cell of VALUES: UNDEF is empty.
+cellKnown(c) = count(c) == 0 | c[0] == "I" | c[0] == "S" | c[0] == "L" | c[0] == "N" | c[0] == "D" | c[0] == "R" & c[1] == "type".
+cell(c) = if(count(c) == 0, join(["E", ""], MARK), literalKey(c)).
+# The key alone, which dates have like any literal.
+literalKey(t) = if {
+    t[0] == "N" | t[0] == "D" => join(
+        if(
+            datatype(t) == join([XSD, "string"], ""),
+            ["S", t[1]],
+            ["T", datatype(t), t[1]]
+        ),
+        MARK
+    );
+    else => term(t)::key
+}.
+
+listed(tree, at) = if(
+    count([c for row in tree[2] for c in row if !cellKnown(c)]) > 0,
+    no,
+    {
+        columns = [v[1] for v in tree[1]].
+        rows = [[cell(c) for c in row] for row in tree[2]].
+        sure = ordered([
+            columns[k]
+            for k in std::nn::arange(0, count(columns), 1)
+            if count([row for row in tree[2] if count(row[k]) == 0]) == 0
+        ]).
+        vars = ordered(columns).
+        made(vars, sure, (op: "Values", id: at, vars: vars, seen: [], sure: [], names: columns, rows: rows))
+    }
+).
+
+# Aggregates.
+FOLDS = [
+    ("COUNT", "Count"), ("SUM", "Sum"), ("AVG", "Avg"), ("MIN", "Min"), ("MAX", "Max"),
+    ("SAMPLE", "Sample"), ("GROUP_CONCAT", "GroupConcat")
+].
+aggregate(name, a, at, base) = if(
+    a[0] == "CountAll",
+    (ok: true, made: (
+        name: name, fn: "CountRows", expression: parseJson("{}"), distinct: a[1], separator: " "
+    )),
+    {
+        fold = [pair[1] for pair in FOLDS if pair[0] == a[1]][0].
+        value = expr(a[2], at, "", base).
+        separator = if(fold == "GroupConcat" & count(a[4]) > 0, a[4][0], " ").
+        if(!value::ok, no, (ok: true, made: (
+            name: name, fn: fold, expression: value::e, distinct: a[3], separator: separator
+        )))
+    }
+).
+
+grouped(tree, at, base) = {
+    inner = node(tree[1], format(at, ".1"), base).
+    columns = [v[1] for v in tree[2]].
+    folds = [
+        aggregate(tree[3][i][0][1], tree[3][i][1], format(at, ".a", i), base)
+        for i in std::nn::arange(0, count(tree[3]), 1)
+    ].
+    if(!inner::ok | count([f for f in folds if !f::ok]) > 0, no, {
+        vars = ordered(concat(columns, [pair[0][1] for pair in tree[3]])).
+        sure = [x for x in inner::sure if x in columns].
+        made(vars, sure, (
+            op: "Group", id: at, vars: vars, seen: [], sure: inner::sure, inner: inner::node,
+            names: columns, aggregates: [f::made for f in folds]
+        ))
+    })
+}.
+
 node(tree, at, base) = if {
     tree[0] == "Bgp" => bgp(tree[1], at);
     tree[0] == "Join" | tree[0] == "Union" | tree[0] == "Minus" => two(tree, at, base);
@@ -313,6 +417,9 @@ node(tree, at, base) = if {
     tree[0] == "LeftJoin" => optional(tree, at, base);
     tree[0] == "Extend" => extended(tree, at, base);
     tree[0] == "OrderBy" => ordering(tree, at, base);
+    tree[0] == "Path" => walked(tree, at);
+    tree[0] == "Values" => listed(tree, at);
+    tree[0] == "Group" => grouped(tree, at, base);
     else => no
 }.
 
