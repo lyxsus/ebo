@@ -166,8 +166,8 @@ def same(expected, answer):
 
 
 def comparable(answer):
-    """Ebo prints functions and names such as `Int` in forms of their own."""
-    return not any(f'"kind": "{k}"' in json.dumps(answer) for k in ("function", "standard", "weights"))
+    """Ebo prints functions, derivations and names such as `Int` in forms of their own."""
+    return not any(f'"kind": "{k}"' in json.dumps(answer) for k in ("function", "standard", "weights", "derivation"))
 
 
 # ---- One program ----

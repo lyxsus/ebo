@@ -1,0 +1,10 @@
+# Searches that Ebo refuses.
+...std::prelude.
+...std::logic::prelude.
+...std::rdf::prelude.
+:: = <urn:x:>.
+t = theory([rule([[?x, ::p, ?y], [?y, ::p, ?z]], [?x, ::p, ?z])]).
+# --- Rules take IRI triples.
+conclusions(derive(snapshot(graph { a p "s". }), t)).
+# ---
+derive(snapshot(graph { a p b. }), t, budget: 20000000).

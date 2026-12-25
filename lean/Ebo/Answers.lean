@@ -63,6 +63,7 @@ partial def Value.quoted : Value → Option Quoted
   | .rows r => some <| mkApp (mkConst ``Value.rows) (toExpr r)
   | .clause c => some <| mkApp (mkConst ``Value.clause) (toExpr c)
   | .theory rs => some <| mkApp (mkConst ``Value.theory) (toExpr rs)
+  | .derivation g => some <| mkApp (mkConst ``Value.derivation) (toExpr (g : List Rdf.Triple))
   | .function .. | .foreign _ => none
 where
   listed (type : Quoted) (items : List Quoted) : Quoted :=
@@ -123,6 +124,7 @@ partial def Value.json : Value → Json
       ("keys", toJson (r.keys.map (·.map (·.shown)))), ("witness_count", r.bag.length)]
   | .clause c => c.json
   | .theory rs => Json.mkObj [("kind", "theory"), ("rules", Json.arr (rs.map Clause.json).toArray)]
+  | .derivation _ => Json.mkObj [("kind", "derivation")]
   | .foreign _ => Json.null
 
 /-- The standard functions and the syntax in an expression that only the host

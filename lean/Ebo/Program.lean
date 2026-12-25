@@ -343,60 +343,6 @@ def covered : List Value → Option (List String)
   | .iri p :: rest => (covered rest).map (p :: ·)
   | _ => none
 
-/-- The standard functions of graphs, patterns and rows, and then those of tensors. The name lists the
-named arguments, which follow the others. -/
-def relational (iri : String) (args : List Value) : Reply :=
-  match iri, args with
-  | "urn:ebo:std:rdf#snapshot", [.graph g] => .value (.snapshot g (.only []))
-  | "urn:ebo:std:rdf#snapshot(complete)", [.graph g, .bool b] =>
-    .value (.snapshot g (bif b then .all else .only []))
-  | "urn:ebo:std:rdf#snapshot(complete)", [.graph g, .list ps] => match covered ps with
-    | some ps => .value (.snapshot g (.only ps))
-    | none => .ask
-  | "urn:ebo:std:rdf#match", [.graph g, .pattern p] =>
-    bif p.settled (.only []) then .value (.rows (p.rows g)) else .ask
-  | "urn:ebo:std:rdf#match", [.snapshot g c, .pattern p] =>
-    bif p.settled c then .value (.rows (p.rows g)) else .ask
-  | "urn:ebo:std:rdf#project", .pattern p :: names => match columns p.columns names with
-    | .inr names => .value (.pattern (.project names p))
-    | .inl r => r
-  | "urn:ebo:std:rdf#project", .rows r :: names => match columns r.columns names with
-    | .inr names => .value (.rows (r.project names))
-    | .inl r => r
-  | "urn:ebo:std:rdf#atLeast(by,distinct)", [.pattern p, .int n, by_, .variable d] =>
-    let by_ := match by_ with | .list names => names | v => [v]
-    match columns p.columns by_, columns p.columns [.variable d] with
-    | .inr by_, .inr _ => bif decide (n ≤ 0) then .fails "expected a positive threshold"
-      else .value (.pattern (.atLeast n.toNat by_ d p))
-    | .inl r, _ | _, .inl r => r
-  | iri, args => Dense.function iri args
-
-/-- Evaluate a list of things from left to right. -/
-def all {α : Type} (f : α → Outcome) : List α → (List Value → Outcome) → Outcome
-  | [], k => k []
-  | a :: rest, k => (f a).bind fun v => all f rest fun vs => k (v :: vs)
-
-/-- Join the lists that `f` gives for each item. -/
-def joined (h : Host) (f : Value → Outcome) : List Value → List Value → Outcome
-  | [], done => .ok (.list done)
-  | a :: rest, done => (f a).bind fun
-    | .list items => joined h f rest (done ++ items)
-    | v => h.call "for" [v]
-
-/-- `iterate`: `f` gets the last answer and the number of steps before it. -/
-def repeated (f : Value → Value → Outcome) (steps : Nat) : Nat → Value → Outcome
-  | 0, v => .ok v
-  | left + 1, v => (f v (.int (steps - (left + 1) : Nat))).bind (repeated f steps left)
-
-/-- The standard functions that this file defines. Ebo evaluates all of their
-arguments. For any other function it does not say whether that happens. -/
-def defined : List String :=
-  ["urn:ebo:std:collections#count", "urn:ebo:std:collections#map",
-    "urn:ebo:std:collections#iterate", "urn:ebo:std:rdf#snapshot",
-    "urn:ebo:std:rdf#snapshot(complete)", "urn:ebo:std:rdf#match", "urn:ebo:std:rdf#project",
-    "urn:ebo:std:rdf#atLeast(by,distinct)", "urn:ebo:std:logic#rule",
-    "urn:ebo:std:logic#theory"] ++ Dense.names
-
 def Value.part : Value → Reply ⊕ Part
   | .iri s => .inr (.name s)
   | .variable x => .inr (.var x)
@@ -449,6 +395,148 @@ def theory (items : List Value) : Reply := match clauses items with
     else bif cs.eraseDups.length == cs.length then .value (.theory cs)
     else .fails "duplicate clause in theory"
 
+/-- A fact of a rule search: the IRIs of its subject, predicate and object. -/
+abbrev Fact := String × String × String
+
+/-- What the variables of a rule stand for. -/
+abbrev Binding := List (String × String)
+
+def Part.unify (p : Part) (iri : String) (b : Binding) : Option Binding :=
+  match p with
+  | .name n => if n = iri then some b else none
+  | .var x => match b.lookup x with
+    | some v => if v = iri then some b else none
+    | none => some ((x, iri) :: b)
+
+def unify (t : Part × Part × Part) (f : Fact) (b : Binding) : Option Binding :=
+  ((t.1.unify f.1 b).bind (t.2.1.unify f.2.1)).bind (t.2.2.unify f.2.2)
+
+/-- All ways the facts satisfy the body. `probes` is at least what Ebo counts against its budget,
+and there is no answer above it. -/
+def joins (facts : List Fact) (budget : Nat) :
+    List (Part × Part × Part) → List Binding → Nat → Option (List Binding × Nat)
+  | [], bs, probes => some (bs, probes)
+  | t :: rest, bs, probes =>
+    let probes := probes + bs.length * (1 + facts.length)
+    bif decide (probes ≤ budget) then
+      joins facts budget rest (bs.flatMap fun b => facts.filterMap (unify t · b)) probes
+    else none
+
+def Part.ground (b : Binding) : Part → String
+  | .name n => n
+  | .var x => (b.lookup x).getD x
+
+/-- One round: every rule on the same facts. It also counts the matches. -/
+def conclude (facts : List Fact) (budget : Nat) :
+    List Clause → List Fact → Nat → Nat → Option (List Fact × Nat × Nat)
+  | [], heads, probes, matched => some (heads, probes, matched)
+  | c :: rest, heads, probes, matched => match joins facts budget c.body [[]] probes with
+    | none => none
+    | some (bs, probes) =>
+      let heads := bs.foldl (fun heads b =>
+        let f := (c.head.1.ground b, c.head.2.1.ground b, c.head.2.2.ground b)
+        bif facts.contains f || heads.contains f then heads else heads ++ [f]) heads
+      conclude facts budget rest heads probes (matched + bs.length)
+
+/-- Apply the rules until nothing new appears. No answer if Ebo might reach a limit first. -/
+def closure (rules : List Clause) (budget : Nat) :
+    Nat → List Fact → Nat → Nat → Option (List Fact)
+  | 0, _, _, _ => none
+  | rounds + 1, facts, probes, matched =>
+    match conclude facts budget rules [] probes matched with
+    | none => none
+    | some (heads, probes, matched) =>
+      bif decide (matched ≤ 16384 ∧ facts.length + heads.length ≤ 16384) then
+        bif heads.isEmpty then some facts
+        else closure rules budget rounds (facts ++ heads) probes matched
+      else none
+
+def assertions : Rdf.Graph → Option (List Fact)
+  | [] => some []
+  | ⟨.iri s, p, .iri o⟩ :: rest => (assertions rest).map ((s, p, o) :: ·)
+  | _ => none
+
+/-- `derive(snapshot, theory)`, with Ebo's budget of probes. -/
+def derive (g : Rdf.Graph) (rules : List Clause) (budget : Int) : Reply :=
+  match assertions g.distinct with
+  | none => .fails "rule inference requires IRI triples"
+  | some given =>
+    bif decide (budget > 10000000) then .fails "rule search input exceeds limits"
+    else bif decide (budget < 0 ∨ given.length > 16384) then .ask
+    else match closure rules budget.toNat 16385 given 0 0 with
+      | some facts => .value (.derivation (facts.map fun f => ⟨.iri f.1, f.2.1, .iri f.2.2⟩))
+      | none => .ask
+
+/-- The functions of `std::logic`. -/
+def logic (iri : String) (args : List Value) : Reply :=
+  match iri, args with
+  | "urn:ebo:std:logic#rule", [.list body, head] => rule body head
+  | "urn:ebo:std:logic#theory", [.list items] => theory items
+  | "urn:ebo:std:logic#derive", [.snapshot g _, .theory rs] =>
+    derive g rs 1000000
+  | "urn:ebo:std:logic#derive(budget)", [.snapshot g _, .theory rs, .int budget] =>
+    derive g rs budget
+  | "urn:ebo:std:logic#conclusions", [.derivation g] =>
+    .value (.graph g)
+  | _, _ => .ask
+
+/-- The standard functions of graphs, patterns and rows, and then those of tensors. The name lists the
+named arguments, which follow the others. -/
+def relational (iri : String) (args : List Value) : Reply :=
+  match iri, args with
+  | "urn:ebo:std:rdf#snapshot", [.graph g] => .value (.snapshot g (.only []))
+  | "urn:ebo:std:rdf#snapshot(complete)", [.graph g, .bool b] =>
+    .value (.snapshot g (bif b then .all else .only []))
+  | "urn:ebo:std:rdf#snapshot(complete)", [.graph g, .list ps] => match covered ps with
+    | some ps => .value (.snapshot g (.only ps))
+    | none => .ask
+  | "urn:ebo:std:rdf#match", [.graph g, .pattern p] =>
+    bif p.settled (.only []) then .value (.rows (p.rows g)) else .ask
+  | "urn:ebo:std:rdf#match", [.snapshot g c, .pattern p] =>
+    bif p.settled c then .value (.rows (p.rows g)) else .ask
+  | "urn:ebo:std:rdf#project", .pattern p :: names => match columns p.columns names with
+    | .inr names => .value (.pattern (.project names p))
+    | .inl r => r
+  | "urn:ebo:std:rdf#project", .rows r :: names => match columns r.columns names with
+    | .inr names => .value (.rows (r.project names))
+    | .inl r => r
+  | "urn:ebo:std:rdf#atLeast(by,distinct)", [.pattern p, .int n, by_, .variable d] =>
+    let by_ := match by_ with | .list names => names | v => [v]
+    match columns p.columns by_, columns p.columns [.variable d] with
+    | .inr by_, .inr _ => bif decide (n ≤ 0) then .fails "expected a positive threshold"
+      else .value (.pattern (.atLeast n.toNat by_ d p))
+    | .inl r, _ | _, .inl r => r
+  | iri, args => match logic iri args with
+    | .ask => Dense.function iri args
+    | r => r
+
+/-- Evaluate a list of things from left to right. -/
+def all {α : Type} (f : α → Outcome) : List α → (List Value → Outcome) → Outcome
+  | [], k => k []
+  | a :: rest, k => (f a).bind fun v => all f rest fun vs => k (v :: vs)
+
+/-- Join the lists that `f` gives for each item. -/
+def joined (h : Host) (f : Value → Outcome) : List Value → List Value → Outcome
+  | [], done => .ok (.list done)
+  | a :: rest, done => (f a).bind fun
+    | .list items => joined h f rest (done ++ items)
+    | v => h.call "for" [v]
+
+/-- `iterate`: `f` gets the last answer and the number of steps before it. -/
+def repeated (f : Value → Value → Outcome) (steps : Nat) : Nat → Value → Outcome
+  | 0, v => .ok v
+  | left + 1, v => (f v (.int (steps - (left + 1) : Nat))).bind (repeated f steps left)
+
+/-- The standard functions that this file defines. Ebo evaluates all of their
+arguments. For any other function it does not say whether that happens. -/
+def defined : List String :=
+  ["urn:ebo:std:collections#count", "urn:ebo:std:collections#map",
+    "urn:ebo:std:collections#iterate", "urn:ebo:std:rdf#snapshot",
+    "urn:ebo:std:rdf#snapshot(complete)", "urn:ebo:std:rdf#match", "urn:ebo:std:rdf#project",
+    "urn:ebo:std:rdf#atLeast(by,distinct)", "urn:ebo:std:logic#rule",
+    "urn:ebo:std:logic#theory", "urn:ebo:std:logic#derive", "urn:ebo:std:logic#derive(budget)",
+    "urn:ebo:std:logic#conclusions"] ++ Dense.names
+
 /-- `sum` of a list adds its items to 0 from left to right. -/
 def total : List Value → Value → Reply
   | [], sum => .value sum
@@ -461,8 +549,6 @@ def total : List Value → Value → Reply
 def standard (h : Host) (f : Value → List Value → Outcome) (iri : String)
     (args : List Value) : Outcome :=
   match iri, args with
-  | "urn:ebo:std:logic#rule", [.list body, head] => Reply.outcome h iri args (rule body head)
-  | "urn:ebo:std:logic#theory", [.list items] => Reply.outcome h iri args (theory items)
   | "urn:ebo:std:math#sum", [.list items] => Reply.outcome h iri args (total items (.int 0))
   | "urn:ebo:std:collections#count", [v] => Reply.outcome h iri args <| match v with
     | .list items => .value (.int items.length)
@@ -663,8 +749,6 @@ theorem le_standard (h : Host) {f g : Value → List Value → Outcome}
     (standard .unknown f iri args).le (standard h g iri args) := by
   unfold standard
   split
-  · exact le_reply _ _ _ _
-  · exact le_reply _ _ _ _
   · exact le_reply _ _ _ _
   · exact le_reply _ _ _ _
   · split

@@ -101,6 +101,8 @@ inductive Value where
   | clause (c : Clause)
   /-- Rules in their order. -/
   | theory (rules : List Clause)
+  /-- The facts that rules conclude from a snapshot, the given ones first. -/
+  | derivation (facts : Rdf.Graph)
   /-- A value that only the host knows, such as a table. -/
   | foreign (id : Nat)
 

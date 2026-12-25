@@ -39,6 +39,10 @@ tuples, records and loops; `count`, `map` and `iterate`; and the types `Int`,
 these ends with an error. A tensor type such as `Float32[2, 2]` makes a list into
 a tensor and checks the dtype and shape of a tensor. Other types are `unknown`.
 
+Of `std::logic`, `rule`, `theory`, `derive` and `conclusions` are defined. `derive`
+applies the rules until nothing new appears. It is `unknown` when Ebo might reach
+its budget of probes or its limit on facts first.
+
 [Rdf.lean](Ebo/Rdf.lean) defines RDF as Ebo has it:
 
 - Two literals are equal if their spelling, datatype and language are equal. So
