@@ -8,7 +8,10 @@ mod graph;
 mod pattern;
 
 use super::{Demand, Engine, Env, Value, calls::Args};
-use crate::exact::{self, Atom, Claim, Domain, Expr, Op, Reduction};
+use crate::exact::{
+    self, Atom, Claim, Domain, Expr, Op, Reduction,
+    word::{self, Word},
+};
 use ebo_modules::{Problem, Result};
 use ebo_syntax::{Kind, Node};
 use num_traits::ToPrimitive;
@@ -82,6 +85,23 @@ fn small(op: &Op, a: i64, b: i64) -> Option<Value> {
         Op::Gt => Value::Bool(a > b),
         Op::Ge => Value::Bool(a >= b),
         _ => return None,
+    })
+}
+
+/// A step on two numbers when at least one is a fraction, and all parts are
+/// small. `None` leaves the step to exact arithmetic.
+pub(super) fn fraction(op: &Op, a: &Value, b: &Value) -> Option<Value> {
+    let read = |v: &Value| match v {
+        Value::Integer(n) => Some(Word::from(*n)),
+        Value::Exact(atom) => Word::read(atom),
+        _ => None,
+    };
+    Some(match word::apply(op, read(a)?, read(b)?)? {
+        word::Answer::Truth(yes) => Value::Bool(yes),
+        word::Answer::Number(n) => match n.integer() {
+            Some(n) => Value::Integer(n),
+            None => Value::Exact(Box::new(n.atom())),
+        },
     })
 }
 
@@ -203,6 +223,12 @@ impl Engine<'_> {
         if let [Value::Integer(a), Value::Integer(b)] = values
             && self.demand != Demand::Trace
             && let Some(answer) = small(&op, *a, *b)
+        {
+            return Ok(answer);
+        }
+        if let [a, b] = values
+            && self.demand != Demand::Trace
+            && let Some(answer) = fraction(&op, a, b)
         {
             return Ok(answer);
         }

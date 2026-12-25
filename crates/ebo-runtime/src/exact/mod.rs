@@ -9,6 +9,7 @@ mod proof;
 mod reduce;
 mod sets;
 mod solve;
+pub(crate) mod word;
 
 pub use atom::{Atom, Domain, Matrix, Number};
 pub(crate) use complex::matrix;

@@ -599,6 +599,12 @@ unsafe extern "C" fn combine(
         else {
             unreachable!("an operator on two values")
         };
+        if let Code::Arithmetic(op, ..) = &*code
+            && let Some(n) = super::super::computation::fraction(&op.op(), &*a, &*b)
+        {
+            out.write(n);
+            return 1;
+        }
         match run!(run).combine((*a).clone(), (*b).clone(), at) {
             Some(v) => {
                 out.write(v);

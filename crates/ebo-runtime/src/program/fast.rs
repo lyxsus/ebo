@@ -110,6 +110,15 @@ enum Math {
 }
 
 impl Math {
+    fn op(self) -> Op {
+        match self {
+            Self::Add => Op::Add,
+            Self::Subtract => Op::Sub,
+            Self::Multiply => Op::Mul,
+            Self::Divide => Op::Div,
+        }
+    }
+
     fn apply(self, a: i64, b: i64) -> Option<i64> {
         match self {
             Self::Add => a.checked_add(b),
@@ -2664,6 +2673,11 @@ impl Run<'_, '_> {
                         && let Some(n) = op.apply(*a, *b)
                     {
                         return Some(Value::Integer(n));
+                    }
+                    if !self.traced
+                        && let Some(n) = super::computation::fraction(&op.op(), &a, &b)
+                    {
+                        return Some(n);
                     }
                     self.combine(a, b, at)
                 }
