@@ -1,0 +1,5 @@
+# Products that have no finite result.
+...std::nn.
+...std::tensor.
+# ---
+addmm(tensor("Float32", [0]), tensor("Float32", [[300000000000000000000]]), tensor("Float32", [[300000000000000000000]])).

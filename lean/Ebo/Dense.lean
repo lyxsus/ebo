@@ -271,6 +271,31 @@ def times : Value → Value → Reply
     | _, _ => .fails "only Float32 and Float64 tensors have products"
   | _, _ => .ask
 
+/-- The first `rows` rows of `n` cells. -/
+def split {α : Type} (n : Nat) : Nat → List α → List (List α)
+  | 0, _ => []
+  | rows + 1, xs => xs.take n :: split n rows (xs.drop n)
+
+/-- `addmm(bias, x, w)` is `x @ w + bias` in Float32: each row of the product gets the
+bias. Only Float32 matrices with a bias of the width of `w` are defined here. -/
+def addmm (bias x w : Tensor) : Reply :=
+  bif decide (bias.dtype = .float .float32 ∧ x.dtype = .float .float32 ∧
+      w.dtype = .float .float32) then
+    match x.shape, w.shape, bias.shape with
+    | [m, k], [k', n], [n'] =>
+      bif decide (k = k' ∧ n = n' ∧ 0 < m ∧ 0 < k ∧ 0 < n ∧ m * n ≤ 4096) then
+        match x.cells, w.cells, bias.cells with
+        | .real _ xs, .real _ ws, .real _ bs =>
+          match (matmul (floating Float.binary32) x.shape w.shape xs ws).bind fun zs =>
+              every (fun row => every (fun (z, b) => Float.add Float.binary32 z b) (row.zip bs))
+                (split n m zs) with
+          | some rows => .value (.tensor ⟨.float .float32, [m, n], .real .float32 rows.flatten⟩)
+          | none => nonfinite
+        | _, _, _ => .ask
+      else .ask
+    | _, _, _ => .ask
+  else .ask
+
 def negated : Value → Reply
   | .decimal n d => bif n == 0 then .ask else .value (.decimal (-n) d)
   | .float p x => .value (.float p x.negate)
@@ -458,11 +483,6 @@ def rowMean : List Num → Option Num
   | x :: rest => (rest.foldlM (Float.add Float.binary32) x).bind
     (Float.div Float.binary32 · (ofWhole (rest.length + 1)))
 
-/-- The first `rows` rows of `n` cells. -/
-def split {α : Type} (n : Nat) : Nat → List α → List (List α)
-  | 0, _ => []
-  | rows + 1, xs => xs.take n :: split n rows (xs.drop n)
-
 /-- `meanLast` of a Float32 tensor: the mean of each row, on an axis of length one. Ebo
 averages other dtypes in another way, which this file does not define. -/
 def meanLast (t : Tensor) : Reply :=
@@ -507,7 +527,7 @@ def names : List String :=
     "urn:ebo:std:nn#concatLast",
     "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
     "urn:ebo:std:tensor#gather", "urn:ebo:std:nn#meanLast",
-    "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt",
+    "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:nn#addmm",
     "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
@@ -556,6 +576,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:nn#meanLast", [.tensor t] => meanLast t
   | "urn:ebo:std:math#sqrt", [.tensor t] => apply32 (Float.sqrt Float.binary32) t
   | "urn:ebo:std:math#rsqrt", [.tensor t] => apply32 rsqrt t
+  | "urn:ebo:std:nn#addmm", [.tensor b, .tensor x, .tensor w] => addmm b x w
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
