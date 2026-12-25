@@ -390,6 +390,27 @@ def repeatAxis (t : Tensor) (count axis : Int) : Reply :=
         Cells.map (repeatEach (size (t.shape.drop (axis.toNat + 1))) count.toNat
           (size (t.shape.take (axis.toNat + 1)))) t.cells⟩)
 
+/-- Part `i` of each row of cells, where a row has `k` parts of `width` cells. -/
+def part {α : Type} (width k i : Nat) : Nat → List α → List α
+  | 0, _ => []
+  | rows + 1, xs => (xs.drop (i * width)).take width ++ part width k i rows (xs.drop (k * width))
+
+/-- `chunk`: the last axis cut into `count` equal tensors. Above 4,096 Lean does not
+compute them. -/
+def chunk (t : Tensor) (count : Int) : Reply :=
+  bif decide (count < 0) then .fails "expected a nonnegative integer"
+  else bif size t.shape == 0 then .ask
+  else match t.shape.reverse with
+    | [] => .fails "chunk needs a feature axis"
+    | n :: front =>
+      let k := count.toNat
+      bif decide (k = 0 ∨ k > 65536 ∨ n % k ≠ 0) then
+        .fails "chunk needs an evenly divisible feature axis"
+      else bif decide (k > 4096 ∨ size t.shape > 65536) then .ask
+      else .value (.list ((List.range k).map fun i =>
+        .tensor ⟨t.dtype, front.reverse ++ [n / k],
+          Cells.map (part (n / k) k i (size front.reverse)) t.cells⟩))
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -408,7 +429,8 @@ def names : List String :=
     "urn:ebo:std:nn#toFloat32", "urn:ebo:std:nn#quantize", "urn:ebo:std:nn#dequantize",
     "urn:ebo:std:nn#arange",
     "urn:ebo:std:nn#concatLast",
-    "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
+    "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
+    "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
   | _, some x => finite p x
@@ -449,6 +471,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:nn#dequantize", [.weights w] => dequantize w
   | "urn:ebo:std:nn#concatLast", [a, b] => concatLast a b
   | "urn:ebo:std:nn#repeatAxis", [.tensor t, .int count, .int axis] => repeatAxis t count axis
+  | "urn:ebo:std:nn#chunk", [.tensor t, .int count] => chunk t count
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v

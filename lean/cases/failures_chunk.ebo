@@ -1,0 +1,7 @@
+# The last axis cut into equal parts.
+...std::nn.
+...std::tensor.
+# ---
+chunk(tensor("Float32", [1, 2, 3]), 2).
+# ---
+chunk(tensor("Float32", [1, 2]), 0).
