@@ -500,7 +500,7 @@ meaning(ctx, t, at) = {
 # that fits neither reading is marked 2 and taken the general way.
 ARITHMETIC = ["Add", "Subtract", "Multiply", "Divide", "Negate", "Plus"].
 EXACT = 2 ^ 52.
-HUGE = 10 ^ 18.
+HUGE = 10 ^ 300.
 floats(x) = terms::real(x, 3).
 within(xs, limit) = store::both(combine(">", xs, 0 - limit), combine("<", xs, limit)).
 node(value, ok, scale, real) = found((value: value, ok: ok, scale: scale, real: real)).

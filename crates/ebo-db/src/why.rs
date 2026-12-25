@@ -1,242 +1,114 @@
-//! Why a fact is in a graph. No proofs are stored: the rules run backwards from
-//! the fact until every branch ends in stated facts.
+//! Why a fact is in a graph. `lang/why.ebo` searches for the proof and
+//! writes it; this reads the fact and answers what the program asks.
 use crate::{
     R, data,
-    engine::{Engine, Session, Version, Way},
+    engine::{Engine, Session, Version},
     reason::{Config, HELPERS, SAME},
+    values::{list, record, text},
 };
-use ebo_runtime::reason::rule_clauses;
+use ebo_runtime::{
+    lang::{Host, Tool},
+    program::Value,
+    reason::rule_clauses,
+};
 use oxrdf::{NamedNode, Term};
 use oxrdfio::{RdfFormat, RdfParser};
-use std::{
-    collections::{HashMap, HashSet},
-    fmt::Write,
-};
 
 type Row = [i64; 4];
-/// How many derived facts a search looks into.
-const GOALS: usize = 100_000;
-/// In place of a rule: the fact is another name for its premise.
-const RENAMED: usize = usize::MAX;
-/// In place of a rule: the two are members of one group.
-const GROUPED: usize = usize::MAX - 1;
 
-/// What gives a derived fact: a rule, and the copy of each premise it used.
-struct Proof {
-    rule: usize,
-    premises: Vec<Row>,
+fn row(row: &[i64]) -> Value {
+    list(row.iter().map(|n| Value::Integer(*n)))
 }
 
-/// A search for the proof of one fact.
-struct Search {
-    shared: Vec<i64>,
-    /// Copies of facts that are stated.
-    stated: HashSet<Row>,
-    /// The ways that each derived fact was concluded, in the order asked.
-    ways: Vec<(Row, Way)>,
-    /// Facts that are other names for a fact, each with that fact.
-    renamed: Vec<(Row, Row)>,
-    proofs: HashMap<Row, Proof>,
-}
-impl Search {
-    fn holds(&self, fact: Row) -> bool {
-        self.stated.contains(&fact) || self.proofs.contains_key(&fact)
-    }
-    /// The graphs that a premise of a conclusion in `graph` may be in, that one
-    /// first.
-    fn graphs(&self, graph: i64) -> impl Iterator<Item = i64> {
-        let own = (!self.shared.contains(&graph)).then_some(graph);
-        own.into_iter().chain(self.shared.iter().copied())
-    }
-    /// Prove what the facts that hold so far allow. A fact is proved from
-    /// facts that held before it, so no proof goes in a circle.
-    fn settle(&mut self) {
-        let mut more = true;
-        while more {
-            more = false;
-            for (goal, way) in &self.ways {
-                if self.holds(*goal) {
-                    continue;
-                }
-                let copies: Option<Vec<Row>> = way
-                    .premises
-                    .iter()
-                    .map(|[s, p, o]| {
-                        self.graphs(goal[3])
-                            .map(|g| [*s, *p, *o, g])
-                            .find(|fact| self.holds(*fact))
-                    })
-                    .collect();
-                let Some(premises) = copies else { continue };
-                // A graph that is not shared concludes with a fact of its own.
-                if !self.shared.contains(&goal[3]) && premises.iter().all(|p| p[3] != goal[3]) {
-                    continue;
-                }
-                let proof = Proof {
-                    rule: way.rule,
-                    premises,
-                };
-                self.proofs.insert(*goal, proof);
-                more = true;
+fn rows(value: &Value) -> R<Vec<Row>> {
+    let number = |n: &Value| match n {
+        Value::Integer(n) => R::Ok(*n),
+        _ => Err("expected a number".into()),
+    };
+    let Value::List(facts) = value else {
+        return Err("expected facts".into());
+    };
+    facts
+        .iter()
+        .map(|fact| match fact {
+            Value::List(f) if f.len() == 4 => {
+                let f = f.iter().map(number).collect::<R<Vec<_>>>()?;
+                Ok([f[0], f[1], f[2], f[3]])
             }
-            for (goal, original) in &self.renamed {
-                if !self.holds(*goal) && self.holds(*original) {
-                    let proof = Proof {
-                        rule: RENAMED,
-                        premises: vec![*original],
-                    };
-                    self.proofs.insert(*goal, proof);
-                    more = true;
-                }
-            }
-        }
-    }
-    /// Ask for the ways of more and more facts, the nearest first, until the
-    /// target is proved or there is nothing left to ask.
-    fn run(
-        &mut self,
-        session: &mut Session,
-        version: &Version,
-        config: &Config,
-        target: Row,
-    ) -> R<bool> {
-        let mut asked = HashSet::from([target]);
-        let mut frontier = vec![target];
-        while !frontier.is_empty() {
-            // What groups of equal things give, before the rules.
-            let equal = session.originals(version, config, &frontier)?;
-            for (goal, same) in frontier.iter().zip(&equal.same) {
-                if *same && !self.holds(*goal) {
-                    let proof = Proof {
-                        rule: GROUPED,
-                        premises: vec![],
-                    };
-                    self.proofs.insert(*goal, proof);
-                }
-            }
-            let mut others = vec![];
-            for (goal, original, stated) in equal.copies {
-                self.renamed.push((frontier[goal], original));
-                if stated {
-                    self.stated.insert(original);
-                } else if asked.insert(original) {
-                    others.push(original);
-                }
-            }
-            self.settle();
-            if self.proofs.contains_key(&target) {
-                return Ok(true);
-            }
-            let ways = session.ways(version, config, &frontier)?;
-            let mut copies = HashSet::new();
-            for way in ways {
-                let [s, p, o] = way.head;
-                let goal = [s, p, o, way.graph];
-                for [s, p, o] in &way.premises {
-                    copies.extend(self.graphs(way.graph).map(|g| [*s, *p, *o, g]));
-                }
-                self.ways.push((goal, way));
-            }
-            let mut copies: Vec<Row> = copies.into_iter().collect();
-            copies.sort_unstable();
-            let kinds = session.kinds(version, &copies)?;
-            frontier = others;
-            for (fact, (stated, derived)) in copies.into_iter().zip(kinds) {
-                if stated {
-                    self.stated.insert(fact);
-                } else if derived && asked.insert(fact) {
-                    frontier.push(fact);
-                }
-            }
-            if asked.len() > GOALS {
-                return Err("the proof is too large to search".into());
-            }
-            self.settle();
-            if self.proofs.contains_key(&target) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
+            _ => Err("expected a fact".into()),
+        })
+        .collect()
 }
 
-/// Lines that name terms.
-struct Printer<'a> {
-    search: &'a Search,
+struct Search<'a, 'b, 'c> {
+    session: &'a mut Session<'b, 'c>,
+    version: &'a Version,
+    config: Option<&'a Config>,
     reader: data::Reader,
-    names: Vec<&'static str>,
-    helping: Vec<i64>,
-    shown: HashSet<Row>,
-    out: String,
 }
-impl Printer<'_> {
-    fn term(&self, id: i64) -> String {
-        self.reader
-            .term(id)
-            .map_or_else(|| format!("?{id}"), |t| t.to_string())
-    }
-    /// The premises of a proof as a reader sees them: what a list holds is
-    /// replaced by the facts that say so.
-    fn visible(&self, premises: &[Row], into: &mut Vec<Row>) {
-        for premise in premises {
-            match self.search.proofs.get(premise) {
-                Some(proof) if self.helping.contains(&premise[1]) => {
-                    self.visible(&proof.premises, into);
-                }
-                _ if !into.contains(premise) => into.push(*premise),
-                _ => {}
+
+impl Search<'_, '_, '_> {
+    fn run(&mut self, primitive: &str, value: &Value) -> R<Value> {
+        let config = || self.config.ok_or("nothing is derived here");
+        Ok(match primitive {
+            "kinds" => {
+                let kinds = self.session.kinds(self.version, &rows(value)?)?;
+                list(kinds.into_iter().map(|(stated, derived)| {
+                    list([Value::Bool(stated), Value::Bool(derived)].into_iter())
+                }))
             }
-        }
-    }
-    fn fact(&mut self, fact: Row, depth: usize) -> R<()> {
-        let graph = match fact[3] {
-            data::NONE => "the default graph".to_owned(),
-            g => self.term(g),
-        };
-        let line = format!(
-            "{}{} {} {}",
-            "  ".repeat(depth),
-            self.term(fact[0]),
-            self.term(fact[1]),
-            self.term(fact[2])
-        );
-        let search = self.search;
-        match search.proofs.get(&fact) {
-            None => writeln!(self.out, "{line}    stated in {graph}")?,
-            Some(_) if !self.shown.insert(fact) => {
-                writeln!(self.out, "{line}    in {graph}, as above")?;
+            "originals" => {
+                let found = self
+                    .session
+                    .originals(self.version, config()?, &rows(value)?)?;
+                record([
+                    ("same", list(found.same.into_iter().map(Value::Bool))),
+                    (
+                        "copies",
+                        list(found.copies.into_iter().map(|(goal, fact, stated)| {
+                            record([
+                                ("goal", Value::Integer(goal as i64)),
+                                ("fact", row(&fact)),
+                                ("stated", Value::Bool(stated)),
+                            ])
+                        })),
+                    ),
+                ])
             }
-            Some(proof) => {
-                let rule = match proof.rule {
-                    GROUPED => {
-                        writeln!(self.out, "{line}    in {graph}, one group")?;
-                        return Ok(());
-                    }
-                    RENAMED => "owl:sameAs",
-                    rule => self.names[rule],
+            "ways" => {
+                let ways = self.session.ways(self.version, config()?, &rows(value)?)?;
+                list(ways.into_iter().map(|way| {
+                    record([
+                        ("rule", Value::Integer(way.rule as i64)),
+                        ("within", Value::Integer(way.graph)),
+                        ("head", row(&way.head)),
+                        ("premises", list(way.premises.iter().map(|p| row(p)))),
+                    ])
+                }))
+            }
+            "names" => {
+                let Value::List(ids) = value else {
+                    return Err("expected numbers".into());
                 };
-                writeln!(self.out, "{line}    in {graph}, by {rule}")?;
-                let mut premises = vec![];
-                self.visible(&proof.premises, &mut premises);
-                for premise in &premises {
-                    self.fact(*premise, depth + 1)?;
-                }
-                if proof.rule == RENAMED {
-                    for (from, to) in premises[0].into_iter().zip(fact).take(3) {
-                        if from != to {
-                            writeln!(
-                                self.out,
-                                "{}{} <{SAME}> {}    one group",
-                                "  ".repeat(depth + 1),
-                                self.term(from),
-                                self.term(to)
-                            )?;
-                        }
+                list(ids.iter().map(|id| {
+                    match id {
+                        Value::Integer(id) => text(
+                            self.reader
+                                .term(*id)
+                                .map_or_else(|| format!("?{id}"), |t| t.to_string()),
+                        ),
+                        _ => text("?"),
                     }
-                }
+                }))
             }
-        }
-        Ok(())
+            _ => return Err(format!("unknown primitive {primitive}").into()),
+        })
+    }
+}
+
+impl Host for Search<'_, '_, '_> {
+    fn perform(&mut self, primitive: &str, value: Value) -> Result<Value, String> {
+        self.run(primitive, &value).map_err(|e| e.to_string())
     }
 }
 
@@ -298,49 +170,35 @@ pub fn explain(engine: &Engine, graph: Option<&str>, text: &str) -> R<String> {
     for name in HELPERS {
         helping.extend(number(&NamedNode::new(name)?.into())?);
     }
-    let asked = version.clone();
-    let (search, found) = engine.run(move |session| {
-        let mut search = Search {
-            shared,
-            stated: HashSet::new(),
-            ways: vec![],
-            renamed: vec![],
-            proofs: HashMap::new(),
-        };
-        let (stated, derived) = session.kinds(&asked, &[target])?[0];
-        let found = if stated {
-            search.stated.insert(target);
-            true
-        } else if let Some(config) = &config {
-            // A fact can also be shown under names that no layer has.
-            let proved = search.run(session, &asked, config, target)?;
-            if derived && !proved {
-                return Err("this fact is derived, but no proof of it was found".into());
-            }
-            proved
-        } else {
-            false
-        };
-        Ok((search, found))
-    })?;
-    if !found {
-        return Ok(absent.into());
-    }
-    let names = match &engine.reasoning() {
+    let names: Vec<&str> = match &config {
         Some(config) => rule_clauses(config.regime()?)
             .iter()
             .map(|r| r.name)
             .collect(),
         None => vec![],
     };
-    let mut printer = Printer {
-        search: &search,
-        reader: version.data.reader(),
-        names,
-        helping,
-        shown: HashSet::new(),
-        out: String::new(),
-    };
-    printer.fact(target, 0)?;
-    Ok(printer.out)
+    let asked = version.clone();
+    let found = engine.run(move |session| {
+        let question = record([
+            ("target", row(&target)),
+            ("shared", row(&shared)),
+            ("reasoning", Value::Bool(config.is_some())),
+            ("none", Value::Integer(data::NONE)),
+            ("helping", row(&helping)),
+            ("names", list(names.into_iter().map(crate::values::text))),
+            ("same", crate::values::text(SAME)),
+        ]);
+        let mut search = Search {
+            session,
+            version: &asked,
+            config: config.as_ref(),
+            reader: asked.data.reader(),
+        };
+        let found = Tool::named("why").run("start", vec![question], &mut search)?;
+        Ok(match found {
+            Value::String(proof) => Some(proof.to_string()),
+            _ => None,
+        })
+    })?;
+    Ok(found.unwrap_or_else(|| absent.into()))
 }

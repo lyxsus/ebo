@@ -108,6 +108,12 @@ pub(super) fn scalar_value(dtype: DType, value: Scalar) -> Checked<Value> {
     })
 }
 
+/// A whole number too wide for any integer dtype, which a float one still holds.
+fn large(v: &Value) -> Option<Scalar> {
+    let x = tensor::number(v).ok()?.to_f64()?;
+    x.is_finite().then_some(Scalar::Float(x))
+}
+
 fn infer(v: &Value, flat: &mut Vec<Scalar>, depth: usize) -> Checked<Vec<usize>> {
     if depth > 128 {
         return Err("nested literal rank exceeds 128".into());
@@ -124,7 +130,7 @@ fn infer(v: &Value, flat: &mut Vec<Scalar>, depth: usize) -> Checked<Vec<usize>>
         }
         Ok(shape)
     } else {
-        flat.push(scalar(v)?);
+        flat.push(scalar(v).or_else(|e| large(v).ok_or(e))?);
         Ok(Vec::new())
     }
 }
