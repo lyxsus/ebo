@@ -1470,3 +1470,59 @@ Describe the request with a method, address, headers and body. Run it with ebo r
 The function is ready to call, and nothing is sent until it is.
 Ask for another address by changing the URL.
 > example.com ~~ example.org ~~ ready
+
+## ontology/blocks-explicit Describe an ontology with explicit RDF
+How do you model a mailing address without confusing class membership with a record about that class?
+Read the Address record as an RDF description of a class. Its two superclass assertions and key list have distinct meanings. The property declarations describe domains, ranges and annotations independently.
+The output has 28 distinct triples and two blank nodes. The key is an ordered RDF list; it is not a new address instance or a proof of record uniqueness.
+Add Place as a third superclass of Address. Exactly one assertion is added, while the key list remains unchanged.
+> rdfs::subClassOf Resource, SpatialEntity; ~~ rdfs::subClassOf Resource, SpatialEntity, Place; ~~ 29 triples
+
+## ontology/blocks Declare classes and properties directly
+The same ontology can be written using the native class and property declarations rather than explicit RDF records.
+A class header names the class and its superclasses. The property header can name domains and ranges. Annotations use the same vocabulary names as explicit graph facts.
+The output contains the same 28 triples and two blank nodes as the explicit version. These declarations describe knowledge rather than instantiate objects in an object-oriented language.
+Add Place as a third superclass of Address. The resulting ontology gains one superclass assertion without changing its other facts.
+> class Address: Resource, SpatialEntity { ~~ class Address: Resource, SpatialEntity, Place { ~~ 29 triples
+
+## ontology/declarations Constrain the vocabulary
+An ontology needs classes, properties and named datatypes. How do the constraints become facts that a reasoner can inspect?
+The Role enumeration names allowed literals. Slug and Score describe datatype restrictions. The property arrows declare domains and ranges rather than imperative assignments.
+The output contains 40 triples and 12 blank nodes. The enumeration and each facet list are expressed as RDF, not as automatically executed validators.
+Extend Role with an owner literal. The ordered enumeration gains a cell and two triples; the other datatype restrictions stay as they were.
+> ["reader", "editor"] ~~ ["reader", "editor", "owner"] ~~ 42 triples
+
+## ontology/explicit Inspect datatype restrictions as RDF
+An explicit graph shows what lies beneath the declarative datatype and enumeration syntax.
+Role uses oneOf with a list, while Slug and Score use an onDatatype and a withRestrictions list. Each inline facet block becomes a distinct resource.
+The output contains 40 triples and 12 blank nodes, corresponding to the native declaration example. Reading the graph does not by itself validate a particular value.
+Add owner to the Role list. A new list cell contributes two facts, and the domain and range declarations do not change.
+> ["reader", "editor"] ~~ ["reader", "editor", "owner"] ~~ 42 triples
+
+## ontology/imported-explicit Keep same-named predicates distinct
+A standard comment and a local comment can have the same spelling while referring to different RDF resources.
+The rdfs prefix qualifies the standard comment, and the default namespace qualifies the local one. The hasKey annotation uses the independent OWL vocabulary.
+Look for ten triples and two blank nodes, including both comments. These are schema declarations rather than address instances.
+Add city to the key list. The new list cell adds two triples while both comment predicates retain their identities.
+> owl::hasKey [street, postcode] ~~ owl::hasKey [street, postcode, city] ~~ 12 triples
+
+## ontology/imported Import named ontology terms
+Selective imports make an ontology easier to read without dropping the identity of its standard vocabulary terms.
+The imports bind comment and hasKey to RDFS and OWL respectively. The explicitly qualified local comment still uses the default vocabulary and is a different predicate.
+The output contains ten triples and two blank nodes, exactly as in the fully qualified variant. Naming an imported term does not create a new local resource.
+Add city to the key annotation. The key list grows by two triples and all names retain their original vocabulary identities.
+> hasKey [street, postcode] ~~ hasKey [street, postcode, city] ~~ 12 triples
+
+## ontology/nested-explicit Distinguish grouping from domain
+A property can have a declared domain, a vocabulary annotation or simply a source-level association with a class.
+The name and nickname records have explicit domains. Address has schema.org domainIncludes, whereas groupedOnly has no domain assertion. The ordinary property value in Person is not a nested declaration.
+The output has 26 triples and one blank node. A class hierarchy and property declaration remain separate RDF statements.
+Give name an additional Text range. An extra assertion appears, without changing the ordinary property values on Person.
+> rdfs::range xsd::string, Label; ~~ rdfs::range xsd::string, Label, Text; ~~ 27 triples
+
+## ontology/nested Group property declarations in a class
+Property declarations can live near the class they describe while ordinary RDF property values keep their usual meaning.
+Name and nickname use arrow ranges, while address records its schema.org includes annotations. GroupedOnly only carries a comment. The class body also includes an ordinary blank-object property.
+The output has 26 distinct triples and one blank node, as in the explicit graph. Source nesting and RDF domain assertions are distinguishable.
+Give nickname a second Label range. One new assertion is emitted; the separate shared declaration stays untouched.
+> property nickname -> xsd::string. ~~ property nickname -> xsd::string, Label. ~~ 27 triples

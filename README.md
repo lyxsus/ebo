@@ -1,6 +1,11 @@
 # Ebo
 
-**A programming language for knowledge graphs, neural computation and independently checked programs.**
+**A graph-native, evidence-aware programming language for symbolic and neural computation.**
+
+Ebo brings RDF graphs, functional and declarative programs, logic, constraints,
+and differentiable computation into one language. Supported calculations can
+retain their evidence, be inspected as graphs, and be checked independently.
+[Explore the language profile and its current limits](https://lyxsus.github.io/ebo/overview.html#language-profile).
 
 Ask Ebo a question and you can ask why it gave that answer. This one looks for
 reviewers who wrote papers on the topics you need. `match` finds them and `why`

@@ -1,17 +1,17 @@
 <main id="main" class="home">
   <section class="hero">
     <div class="pitch">
-      <small>The Ebo language</small>
+      <small>A graph-native, neuro-symbolic language</small>
       <h1>Ask a question.<br />Keep the <em>why.</em></h1>
       <p>
-        Ebo is one small language for facts, logic, programs and neural networks. Ask what you want
-        to know, and follow the evidence when something changes.
+        Write facts, rules, functions and neural models in one language. Ebo lets you inspect the
+        evidence behind an answer and check what survives when the data or the computation changes.
       </p>
       <div class="calls">
         <a class="go" href="intro.html">Run your first query <span>→</span></a
         ><a class="more" href="playground.html">Playground ↗</a>
       </div>
-      <p class="quiet"><a href="programs.html">Seven complete programs →</a> · <a href="vision.html">Vision &amp; Research →</a></p>
+      <p class="quiet"><a href="overview.html#language-profile">Language profile →</a> · <a href="vision.html">Vision &amp; Research →</a></p>
     </div>
     <!--deck-->
   </section>
@@ -21,8 +21,8 @@
       <!--introduction-->
     </div>
     <p>
-      A database query, a count and a layer of a neural network can be the same operation. In Ebo
-      they are, so they fit in one program.
+      A graph traversal, a count and a neural layer share the algebra of composition. In Ebo,
+      you can express these computations together without losing their distinct meanings.
     </p>
     <figure class="overture" aria-label="The same operator in a database query, a count and a neural network">
       <div><small>A database query</small><code>grandparent = parent</code><b>@</b><code>parent</code></div>
@@ -36,19 +36,23 @@
       </a>
       <a href="proofs.html">
         <h3>Reasons you can check</h3>
-        <p>Turn an answer into a certificate. A small checker replays it without repeating the search.</p>
+        <p>Inspect supporting facts, missing evidence or counterexamples. A small checker replays supported certificates independently.</p>
       </a>
       <a href="self-hosting.html">
-        <h3>Everything is a graph</h3>
-        <p>Data, proofs and programs share one shape, so one query language reads all three.</p>
+        <h3>Programs as data</h3>
+        <p>Reflect supported programs, rules and proofs into RDF. Query their structure and evidence with the same tools.</p>
       </a>
       <a href="accelerator.html">
         <h3>One source, many machines</h3>
-        <p>Ebo compiles for CPUs, Apple and NVIDIA GPUs, and TPUs, and checks what comes back.</p>
+        <p>Plan compatible computations for CPU and GPU. Checked placement and replay preserve the requested result.</p>
       </a>
       <a href="checked-discovery.html">
         <h3>Programs that find programs</h3>
-        <p>Say what you need to know. Ebo finds a cheaper program and checks that it always agrees.</p>
+        <p>Discover smaller representations and cheaper plans, then check agreement within the declared domain.</p>
+      </a>
+      <a href="autodiff.html">
+        <h3>Functions that learn</h3>
+        <p>Differentiate functions over tensors and parameter trees. Train models while keeping symbolic contracts explicit.</p>
       </a>
     </div>
   </section>
