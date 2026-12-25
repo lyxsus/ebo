@@ -397,7 +397,10 @@ impl Session<'_, '_> {
         let base = base.map(str::to_owned);
         let equality = equality(&version.data.texts)?;
         let planned = match tree {
-            Some(tree) => match self.call("plan", vec![tree.value()])? {
+            Some(tree) => match self.call("plan", vec![
+                tree.value(),
+                Value::String(base.as_deref().unwrap_or("").into()),
+            ])? {
                 Value::Record(mut answer) => answer.remove("node"),
                 _ => return Err("plan returned no record".into()),
             },

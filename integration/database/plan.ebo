@@ -4,6 +4,7 @@
 ...std::prelude.
 ...std::collections.
 ...std::text.
+{ jsonKind } = std::json.
 store = src::store.
 
 MARK = "\u0001".
@@ -95,9 +96,9 @@ either(at, a, b) = {
 minus(at, a, b) = made(a::vars, a::sure, (
     op: "Minus", id: at, vars: a::vars, seen: b::vars, sure: a::sure, left: a::node, right: b::node, shared: ""
 )).
-two(tree, at) = {
-    a = node(tree[1], format(at, ".1")).
-    b = node(tree[2], format(at, ".2")).
+two(tree, at, base) = {
+    a = node(tree[1], format(at, ".1"), base).
+    b = node(tree[2], format(at, ".2"), base).
     if {
         !a::ok | !b::ok => no;
         tree[0] == "Join" => joined(at, a, b);
@@ -106,8 +107,8 @@ two(tree, at) = {
     }
 }.
 
-selected(tree, at) = {
-    inner = node(tree[1], format(at, ".1")).
+selected(tree, at, base) = {
+    inner = node(tree[1], format(at, ".1"), base).
     if(
         !inner::ok,
         no,
@@ -122,8 +123,8 @@ selected(tree, at) = {
     )
 }.
 
-distinct(tree, at) = {
-    inner = node(tree[1], format(at, ".1")).
+distinct(tree, at, base) = {
+    inner = node(tree[1], format(at, ".1"), base).
     if(!inner::ok, no, made(inner::vars, inner::sure, (
         op: "Distinct", id: at, vars: inner::vars, seen: [], sure: inner::sure, inner: inner::node
     )))
@@ -133,24 +134,189 @@ distinct(tree, at) = {
 numberOr(written, missing) = if(count(written) == 0, missing, parseInt(written[0])).
 # Too large a number is left to plan.rs, which says so.
 fits(written) = count(written) == 0 | matchesRegex(written[0], "^[0-9]{1,18}$").
-slice(tree, at) = {
-    inner = node(tree[1], format(at, ".1")).
+slice(tree, at, base) = {
+    inner = node(tree[1], format(at, ".1"), base).
     if(!inner::ok | !fits(tree[2]) | !fits(tree[3]), no, made(inner::vars, inner::sure, (
         op: "Slice", id: at, vars: inner::vars, seen: [], sure: inner::sure, inner: inner::node,
         low: numberOr(tree[2], 0), count: numberOr(tree[3], 0 - 1)
     )))
 }.
 
-node(tree, at) = if {
+# Expressions. `scope` says which solutions BNODE("label") is being called for.
+BINARY = [
+    "Or", "And", "Equal", "SameTerm", "Greater", "GreaterOrEqual", "Less", "LessOrEqual",
+    "Add", "Subtract", "Multiply", "Divide"
+].
+PLAIN = [
+    "STR", "LANG", "LANGMATCHES", "LANGDIR", "DATATYPE", "BNODE", "RAND", "ABS", "CEIL", "FLOOR",
+    "ROUND", "CONCAT", "SUBSTR", "STRLEN", "REPLACE", "UCASE", "LCASE", "ENCODE_FOR_URI",
+    "CONTAINS", "STRSTARTS", "STRENDS", "STRBEFORE", "STRAFTER", "YEAR", "MONTH", "DAY", "HOURS",
+    "MINUTES", "SECONDS", "TIMEZONE", "TZ", "UUID", "STRUUID", "MD5", "SHA1", "SHA256", "SHA384",
+    "SHA512", "STRLANG", "STRLANGDIR", "STRDT", "TRIPLE", "SUBJECT", "PREDICATE", "OBJECT", "REGEX"
+].
+# The names that the evaluator spells otherwise.
+spelled = [
+    ("URI", "IRI"), ("ISIRI", "isIRI"), ("ISURI", "isIRI"), ("ISBLANK", "isBlank"),
+    ("ISLITERAL", "isLiteral"), ("ISNUMERIC", "isNumeric"), ("ISTRIPLE", "isTRIPLE"),
+    ("HASLANG", "hasLANG"), ("HASLANGDIR", "hasLANGDIR")
+].
+# The function a call names, or "" for one plan.rs has to speak of.
+called(written) = if {
+    jsonKind(written) != "string" => written[1];
+    written in PLAIN | written == "IRI" => written;
+    else => {
+        other = [pair[1] for pair in spelled if pair[0] == written].
+        if(count(other) == 0, "", other[0])
+    }
+}.
+
+failed = (ok: false).
+found(vars, fresh, record) = (ok: true, vars: vars, fresh: fresh, e: record).
+
+# The key of a literal or an IRI.
+keyOf(t) = term(t)::key.
+
+word(op, values, at) = {
+    bad = count([v for v in values if !v::ok]) > 0.
+    if(bad, failed, {
+        vars = ordered([name for v in values for name in v::vars]).
+        fresh = count([v for v in values if v::fresh]) > 0.
+        found(vars, fresh, (op: op, args: [v::e for v in values], vars: vars, fresh: fresh))
+    })
+}.
+
+constantOf(key) = found([], false, (op: "Constant", key: key, args: [], vars: [], fresh: false)).
+
+named_(op, name) = found([name], false, (op: op, name: name, args: [], vars: [name], fresh: false)).
+
+children(trees, at, scope, base) =
+    [expr(trees[i], format(at, ".", i), scope, base) for i in std::nn::arange(0, count(trees), 1)].
+
+call(t, at, scope, base) = {
+    name = called(t[1]).
+    values = children(t[2], at, scope, base).
+    if {
+        name == "" => failed;
+        name == "NOW" => word("Now", [], at);
+        count([v for v in values if !v::ok]) > 0 => failed;
+        else => {
+            fresh = name in ["RAND", "UUID", "STRUUID", "BNODE"].
+            own = if(name == "BNODE" & count(values) > 0, scope, at).
+            extra = if {
+                fresh => [constantOf(join(["S", own], MARK))];
+                name == "IRI" & base != "" => [constantOf(join(["S", base], MARK))];
+                else => []
+            }.
+            args = concat(values, extra).
+            vars = ordered([x for v in args for x in v::vars]).
+            any = fresh | count([v for v in values if v::fresh]) > 0.
+            found(vars, any, (op: "Call", name: name, args: [v::e for v in args], vars: vars, fresh: any))
+        }
+    }
+}.
+
+exists(t, at, scope, base) = {
+    inner = node(t[1], format(at, ".e"), base).
+    if(!inner::ok, failed, found(inner::vars, false, (
+        op: "Exists", inner: inner::node, args: [], vars: inner::vars, fresh: false
+    )))
+}.
+
+expr(t, at, scope, base) = if {
+    t[0] == "V" => named_("Variable", t[1]);
+    t[0] == "Bound" => named_("Bound", t[1][1]);
+    t[0] == "I" | t[0] == "S" | t[0] == "L" | t[0] == "D" | t[0] == "N" => constantOf(keyOf(t));
+    t[0] == "R" & t[1] == "type" => constantOf(keyOf(t));
+    t[0] in BINARY => word(t[0], children([t[1], t[2]], at, scope, base), at);
+    t[0] == "Plus" | t[0] == "Not" => word(t[0], children([t[1]], at, scope, base), at);
+    t[0] == "Neg-" => word("Negate", children([t[1]], at, scope, base), at);
+    t[0] == "In" => word("In", children(concat([t[1]], t[2]), at, scope, base), at);
+    t[0] == "If" => word("If", children([t[1], t[2], t[3]], at, scope, base), at);
+    t[0] == "Coalesce" => word("Coalesce", children(t[1], at, scope, base), at);
+    t[0] == "Exists" => exists(t, at, scope, base);
+    t[0] == "Call" => call(t, at, scope, base);
+    else => failed
+}.
+
+# The conditions of a filter, each on its own so it can apply early.
+conditions(t) = if(t[0] == "And", concat(conditions(t[1]), conditions(t[2])), [t]).
+tests(trees, at, base) = {
+    values = [expr(trees[i], format(at, ".t", i), "", base) for i in std::nn::arange(0, count(trees), 1)].
+    good = [v for v in values if v::ok].
+    (
+        ok: count(good) == count(values),
+        list: [v::e for v in good],
+        seen: ordered([x for v in good for x in v::vars])
+    )
+}.
+
+filtered(tree, at, base) = {
+    inner = node(tree[2], format(at, ".1"), base).
+    kept = tests(conditions(tree[1]), at, base).
+    if(!inner::ok | !kept::ok, no, made(inner::vars, inner::sure, (
+        op: "Filter", id: at, vars: inner::vars, seen: kept::seen, sure: inner::sure,
+        inner: inner::node, tests: kept::list
+    )))
+}.
+
+optional(tree, at, base) = {
+    a = node(tree[1], format(at, ".1"), base).
+    b = node(tree[2], format(at, ".2"), base).
+    kept = tests(if(count(tree[3]) == 0, [], conditions(tree[3])), at, base).
+    if(!a::ok | !b::ok | !kept::ok, no, {
+        vars = union(a::vars, b::vars).
+        made(vars, a::sure, (
+            op: "LeftJoin", id: at, vars: vars, seen: union(b::vars, kept::seen), sure: a::sure,
+            left: a::node, right: b::node, tests: kept::list
+        ))
+    })
+}.
+
+# BIND and SELECT expressions that follow one another see the same solutions.
+bottom(tree, at) = if(tree[0] == "Extend", bottom(tree[1], format(at, ".1")), at).
+
+extended(tree, at, base) = {
+    inner = node(tree[1], format(at, ".1"), base).
+    value = expr(tree[3], format(at, ".x"), bottom(tree, at), base).
+    name = tree[2][1].
+    if(!inner::ok | !value::ok, no, {
+        vars = union(inner::vars, [name]).
+        made(vars, inner::sure, (
+            op: "Extend", id: at, vars: vars, seen: value::vars, sure: inner::sure,
+            inner: inner::node, name: name, expression: value::e
+        ))
+    })
+}.
+
+ordering(tree, at, base) = {
+    inner = node(tree[1], format(at, ".1"), base).
+    keys = [
+        expr(tree[2][i][1], format(at, ".k", i), "", base)
+        for i in std::nn::arange(0, count(tree[2]), 1)
+    ].
+    if(!inner::ok | count([k for k in keys if !k::ok]) > 0, no, made(inner::vars, inner::sure, (
+        op: "OrderBy", id: at, vars: inner::vars, seen: [], sure: inner::sure, inner: inner::node,
+        keys: [
+            (expression: keys[i]::e, down: tree[2][i][0] == "DESC")
+            for i in std::nn::arange(0, count(keys), 1)
+        ]
+    )))
+}.
+
+node(tree, at, base) = if {
     tree[0] == "Bgp" => bgp(tree[1], at);
-    tree[0] == "Join" | tree[0] == "Union" | tree[0] == "Minus" => two(tree, at);
-    tree[0] == "Project" => selected(tree, at);
-    tree[0] == "Distinct" | tree[0] == "Reduced" => distinct(tree, at);
-    tree[0] == "Slice" => slice(tree, at);
+    tree[0] == "Join" | tree[0] == "Union" | tree[0] == "Minus" => two(tree, at, base);
+    tree[0] == "Project" => selected(tree, at, base);
+    tree[0] == "Distinct" | tree[0] == "Reduced" => distinct(tree, at, base);
+    tree[0] == "Slice" => slice(tree, at, base);
+    tree[0] == "Filter" => filtered(tree, at, base);
+    tree[0] == "LeftJoin" => optional(tree, at, base);
+    tree[0] == "Extend" => extended(tree, at, base);
+    tree[0] == "OrderBy" => ordering(tree, at, base);
     else => no
 }.
 
-pub plan(tree) = {
-    found = node(tree, "n").
-    if(found::ok, (ok: true, node: found::node), no)
+pub plan(tree, base) = {
+    found_ = node(tree, "n", base).
+    if(found_::ok, (ok: true, node: found_::node), no)
 }.
