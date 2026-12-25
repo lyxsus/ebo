@@ -1,6 +1,6 @@
 //! The request that `answer` of main.ebo takes: what `plan.ebo` made of the
 //! query, and what only the host knows.
-use crate::sparql::algebra::QueryDataset;
+use crate::sparql::QueryDataset;
 use crate::{R, data};
 use ebo_runtime::program::Value;
 use oxrdf::{BlankNode, Literal, NamedNode, vocab::xsd};

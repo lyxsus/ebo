@@ -1,7 +1,7 @@
 //! Threads that run the Ebo program. Each prepares it once and shares the
 //! immutable columns of the store with the others. One more thread merges the
 //! layers that commits leave behind.
-use crate::sparql::{Parsed, algebra::QueryDataset};
+use crate::sparql::{Parsed, QueryDataset};
 use crate::{
     R,
     data::{self, Data, Part, Tree},

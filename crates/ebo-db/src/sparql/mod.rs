@@ -1,23 +1,35 @@
-//! SPARQL 1.1 and 1.2. The parser and the algebra it builds are written in
-//! Ebo, in `ebo-runtime/src/lang/sparql.ebo`; this turns its answer into
-//! types.
+//! SPARQL 1.1 and 1.2. The parser is written in Ebo, in
+//! `ebo-runtime/src/lang/sparql.ebo`, and the planner in
+//! `integration/database/plan.ebo`; this turns the parser's answer into what
+//! the host reads of it.
 // The types say everything a text means; the executor does not use all of it.
 #![allow(dead_code)]
-pub mod algebra;
 mod decode;
 pub mod term;
 
-use algebra::{GraphPattern, GraphTarget, QueryDataset};
 use ebo_runtime::program::Value;
 use oxiri::Iri;
 use oxrdf::NamedNode;
 use term::{GraphName, GroundQuad, GroundQuadPattern, Quad, QuadPattern, TriplePattern};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueryDataset {
+    pub default: Vec<NamedNode>,
+    pub named: Option<Vec<NamedNode>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GraphTarget {
+    NamedNode(NamedNode),
+    DefaultGraph,
+    NamedGraphs,
+    AllGraphs,
+}
+
 #[derive(Debug)]
 pub enum Query {
     Select {
         dataset: Option<QueryDataset>,
-        pattern: GraphPattern,
         /// The pattern as parsed, with its IRIs resolved.
         tree: Parsed,
         base_iri: Option<Iri<String>>,
@@ -25,21 +37,18 @@ pub enum Query {
     Construct {
         template: Vec<TriplePattern>,
         dataset: Option<QueryDataset>,
-        pattern: GraphPattern,
         /// The pattern as parsed, with its IRIs resolved.
         tree: Parsed,
         base_iri: Option<Iri<String>>,
     },
     Describe {
         dataset: Option<QueryDataset>,
-        pattern: GraphPattern,
         /// The pattern as parsed, with its IRIs resolved.
         tree: Parsed,
         base_iri: Option<Iri<String>>,
     },
     Ask {
         dataset: Option<QueryDataset>,
-        pattern: GraphPattern,
         /// The pattern as parsed, with its IRIs resolved.
         tree: Parsed,
         base_iri: Option<Iri<String>>,

@@ -1,6 +1,6 @@
 //! The server's side of the SPARQL protocol: sockets, threads and the engine.
 //! `handle` of `lang/database.ebo` says what each request gets.
-use crate::sparql::{Query, algebra::QueryDataset};
+use crate::sparql::{Query, QueryDataset};
 use crate::{
     R,
     disk::Disk,

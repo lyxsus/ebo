@@ -2,7 +2,7 @@
 use crate::sparql::Parsed;
 use crate::sparql::{
     GraphUpdateOperation, Query, SparqlParser,
-    algebra::{GraphPattern, GraphTarget, QueryDataset},
+    GraphTarget, QueryDataset,
     term::{
         GraphName as TemplateGraph, GraphNamePattern, GroundTerm, GroundTermPattern,
         NamedNodePattern, TermPattern, TriplePattern,
@@ -126,26 +126,22 @@ pub fn answer(
     let (Query::Select {
         base_iri,
         dataset: own,
-        pattern,
         tree,
     }
     | Query::Ask {
         base_iri,
         dataset: own,
-        pattern,
         tree,
     }
     | Query::Construct {
         base_iri,
         dataset: own,
-        pattern,
         tree,
         ..
     }
     | Query::Describe {
         base_iri,
         dataset: own,
-        pattern,
         tree,
     }) = query;
     let base = base_iri.as_ref().map(|i| i.as_str());
@@ -153,7 +149,7 @@ pub fn answer(
     let rows = session.answer(version, tree, dataset, scope, base)?;
     Ok(match query {
         Query::Select { .. } => {
-            let variables = projected(pattern).to_vec();
+            let variables = projected(tree)?;
             let columns: Vec<_> = variables
                 .iter()
                 .map(|v| rows.columns.get(v.as_str()))
@@ -222,15 +218,29 @@ pub fn query_within(
     }
 }
 
-fn projected(pattern: &GraphPattern) -> &[Variable] {
-    use GraphPattern as G;
-    match pattern {
-        G::Project { variables, .. } => variables,
-        G::Slice { inner, .. }
-        | G::Distinct { inner }
-        | G::Reduced { inner }
-        | G::OrderBy { inner, .. } => projected(inner),
-        _ => &[],
+/// The variables of a SELECT, which its Project lists.
+fn projected(mut tree: &Parsed) -> R<Vec<Variable>> {
+    let bad = || "the query has no list of variables";
+    loop {
+        let Parsed::List(items) = tree else {
+            return Err(bad().into());
+        };
+        match items.as_slice() {
+            [Parsed::Text(kind), _, Parsed::List(names)] if kind == "Project" => {
+                return names
+                    .iter()
+                    .map(|name| match name {
+                        Parsed::List(v) => match v.as_slice() {
+                            [_, Parsed::Text(name)] => Ok(Variable::new_unchecked(name.clone())),
+                            _ => Err(bad().into()),
+                        },
+                        _ => Err(bad().into()),
+                    })
+                    .collect();
+            }
+            [_, inner, ..] => tree = inner,
+            _ => return Err(bad().into()),
+        }
     }
 }
 

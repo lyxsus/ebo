@@ -1,10 +1,6 @@
 //! The answer of `sparql.ebo` as types. Its IRIs are resolved here.
 use super::{
-    GraphUpdateOperation, Parsed, Query, Update,
-    algebra::{
-        AggregateExpression, AggregateFunction, Expression, Function, GraphPattern, GraphTarget,
-        OrderExpression, PropertyPathExpression, QueryDataset,
-    },
+    GraphTarget, GraphUpdateOperation, Parsed, Query, QueryDataset, Update,
     term::{
         GraphName, GraphNamePattern, GroundQuad, GroundQuadPattern, GroundTerm, GroundTermPattern,
         GroundTriple, GroundTriplePattern, NamedNodePattern, Quad, QuadPattern, TermPattern,
@@ -244,264 +240,6 @@ impl<'a> Decoder<'a> {
         list(v)?.iter().map(|t| self.triple(t)).collect()
     }
 
-    fn path(&self, v: &Value) -> R<PropertyPathExpression> {
-        use PropertyPathExpression as P;
-        let (kind, items) = node(v)?;
-        let part = |i| Ok::<_, String>(Box::new(self.path(at(items, i)?)?));
-        Ok(match kind {
-            "Rev" => P::Reverse(part(1)?),
-            "Seq" => P::Sequence(part(1)?, part(2)?),
-            "Alt" => P::Alternative(part(1)?, part(2)?),
-            "ZoM" => P::ZeroOrMore(part(1)?),
-            "OoM" => P::OneOrMore(part(1)?),
-            "ZoO" => P::ZeroOrOne(part(1)?),
-            "Neg" => P::NegatedPropertySet(
-                list(at(items, 1)?)?
-                    .iter()
-                    .map(|n| self.iri(n))
-                    .collect::<R<_>>()?,
-            ),
-            _ => P::NamedNode(self.iri(v)?),
-        })
-    }
-
-    fn ground(&self, v: &Value) -> R<GroundTerm> {
-        let (kind, items) = node(v)?;
-        Ok(match kind {
-            "I" | "P" | "R" => GroundTerm::NamedNode(self.iri(v)?),
-            "T" => GroundTerm::Triple(Box::new(GroundTriple {
-                subject: self.iri(at(items, 1)?)?,
-                predicate: self.iri(at(items, 2)?)?,
-                object: self.ground(at(items, 3)?)?,
-            })),
-            _ => GroundTerm::Literal(self.literal(v)?),
-        })
-    }
-
-    fn variables(v: &Value) -> R<Vec<Variable>> {
-        list(v)?.iter().map(Self::variable).collect()
-    }
-
-    fn pattern(&mut self, v: &Value) -> R<GraphPattern> {
-        use GraphPattern as G;
-        let (kind, items) = node(v)?;
-        let item = |i| at(items, i);
-        Ok(match kind {
-            "Bgp" => G::Bgp {
-                patterns: self.triples(item(1)?)?,
-            },
-            "Path" => G::Path {
-                subject: self.term(item(1)?)?,
-                path: self.path(item(2)?)?,
-                object: self.term(item(3)?)?,
-            },
-            "Join" => G::Join {
-                left: Box::new(self.pattern(item(1)?)?),
-                right: Box::new(self.pattern(item(2)?)?),
-            },
-            "Union" => G::Union {
-                left: Box::new(self.pattern(item(1)?)?),
-                right: Box::new(self.pattern(item(2)?)?),
-            },
-            "Minus" => G::Minus {
-                left: Box::new(self.pattern(item(1)?)?),
-                right: Box::new(self.pattern(item(2)?)?),
-            },
-            "Lateral" => G::Lateral {
-                left: Box::new(self.pattern(item(1)?)?),
-                right: Box::new(self.pattern(item(2)?)?),
-            },
-            "LeftJoin" => G::LeftJoin {
-                left: Box::new(self.pattern(item(1)?)?),
-                right: Box::new(self.pattern(item(2)?)?),
-                expression: match list(item(3)?)? {
-                    [] => None,
-                    _ => Some(self.expression(item(3)?)?),
-                },
-            },
-            "Filter" => G::Filter {
-                expr: self.expression(item(1)?)?,
-                inner: Box::new(self.pattern(item(2)?)?),
-            },
-            "Graph" => G::Graph {
-                name: self.predicate(item(1)?)?,
-                inner: Box::new(self.pattern(item(2)?)?),
-            },
-            "Extend" => G::Extend {
-                inner: Box::new(self.pattern(item(1)?)?),
-                variable: Self::variable(item(2)?)?,
-                expression: self.expression(item(3)?)?,
-            },
-            "Values" => G::Values {
-                variables: Self::variables(item(1)?)?,
-                bindings: list(item(2)?)?
-                    .iter()
-                    .map(|row| {
-                        list(row)?
-                            .iter()
-                            .map(|v| match list(v)? {
-                                [] => Ok(None),
-                                _ => self.ground(v).map(Some),
-                            })
-                            .collect()
-                    })
-                    .collect::<R<_>>()?,
-            },
-            "OrderBy" => G::OrderBy {
-                inner: Box::new(self.pattern(item(1)?)?),
-                expression: list(item(2)?)?
-                    .iter()
-                    .map(|order| {
-                        let (way, items) = node(order)?;
-                        let key = self.expression(at(items, 1)?)?;
-                        Ok(if way == "DESC" {
-                            OrderExpression::Desc(key)
-                        } else {
-                            OrderExpression::Asc(key)
-                        })
-                    })
-                    .collect::<R<_>>()?,
-            },
-            "Project" => G::Project {
-                inner: Box::new(self.pattern(item(1)?)?),
-                variables: Self::variables(item(2)?)?,
-            },
-            "Distinct" => G::Distinct {
-                inner: Box::new(self.pattern(item(1)?)?),
-            },
-            "Reduced" => G::Reduced {
-                inner: Box::new(self.pattern(item(1)?)?),
-            },
-            "Slice" => {
-                let count = |i, what| {
-                    list(item(i)?)?
-                        .first()
-                        .map(|n| {
-                            word(n)?.parse::<usize>().map_err(|_| {
-                                format!("the query {what} should be a non negative integer")
-                            })
-                        })
-                        .transpose()
-                };
-                G::Slice {
-                    inner: Box::new(self.pattern(item(1)?)?),
-                    start: count(2, "offset")?.unwrap_or(0),
-                    length: count(3, "limit")?,
-                }
-            }
-            "Group" => G::Group {
-                inner: Box::new(self.pattern(item(1)?)?),
-                variables: Self::variables(item(2)?)?,
-                aggregates: list(item(3)?)?
-                    .iter()
-                    .map(|pair| {
-                        let pair = list(pair)?;
-                        Ok((Self::variable(at(pair, 0)?)?, self.aggregate(at(pair, 1)?)?))
-                    })
-                    .collect::<R<_>>()?,
-            },
-            "Service" => G::Service {
-                name: self.predicate(item(1)?)?,
-                inner: Box::new(self.pattern(item(2)?)?),
-                silent: flag(item(3)?)?,
-            },
-            _ => return Err(bad()),
-        })
-    }
-
-    fn aggregate(&mut self, v: &Value) -> R<AggregateExpression> {
-        let (kind, items) = node(v)?;
-        if kind == "CountAll" {
-            return Ok(AggregateExpression::CountSolutions {
-                distinct: flag(at(items, 1)?)?,
-            });
-        }
-        let name = match word(at(items, 1)?)? {
-            "COUNT" => AggregateFunction::Count,
-            "SUM" => AggregateFunction::Sum,
-            "MIN" => AggregateFunction::Min,
-            "MAX" => AggregateFunction::Max,
-            "AVG" => AggregateFunction::Avg,
-            "SAMPLE" => AggregateFunction::Sample,
-            "GROUP_CONCAT" => AggregateFunction::GroupConcat {
-                separator: list(at(items, 4)?)?
-                    .first()
-                    .map(|s| word(s).map(str::to_owned))
-                    .transpose()?,
-            },
-            _ => return Err(bad()),
-        };
-        Ok(AggregateExpression::FunctionCall {
-            name,
-            expr: self.expression(at(items, 2)?)?,
-            distinct: flag(at(items, 3)?)?,
-        })
-    }
-
-    fn expressions(&mut self, v: &Value) -> R<Vec<Expression>> {
-        list(v)?.iter().map(|e| self.expression(e)).collect()
-    }
-
-    fn expression(&mut self, v: &Value) -> R<Expression> {
-        use Expression as E;
-        let (kind, items) = node(v)?;
-        let item = |i| at(items, i);
-        macro_rules! one {
-            ($as:path) => {
-                $as(Box::new(self.expression(item(1)?)?))
-            };
-        }
-        macro_rules! two {
-            ($as:path) => {
-                $as(
-                    Box::new(self.expression(item(1)?)?),
-                    Box::new(self.expression(item(2)?)?),
-                )
-            };
-        }
-        Ok(match kind {
-            "V" => E::Variable(Self::variable(v)?),
-            "I" | "P" | "R" => E::NamedNode(self.iri(v)?),
-            "S" | "L" | "D" | "N" => E::Literal(self.literal(v)?),
-            "Or" => two!(E::Or),
-            "And" => two!(E::And),
-            "Equal" => two!(E::Equal),
-            "SameTerm" => two!(E::SameTerm),
-            "Greater" => two!(E::Greater),
-            "GreaterOrEqual" => two!(E::GreaterOrEqual),
-            "Less" => two!(E::Less),
-            "LessOrEqual" => two!(E::LessOrEqual),
-            "Add" => two!(E::Add),
-            "Subtract" => two!(E::Subtract),
-            "Multiply" => two!(E::Multiply),
-            "Divide" => two!(E::Divide),
-            "Plus" => one!(E::UnaryPlus),
-            "Neg-" => one!(E::UnaryMinus),
-            "Not" => one!(E::Not),
-            "In" => E::In(
-                Box::new(self.expression(item(1)?)?),
-                self.expressions(item(2)?)?,
-            ),
-            "Exists" => E::Exists(Box::new(self.pattern(item(1)?)?)),
-            "Bound" => E::Bound(Self::variable(item(1)?)?),
-            "If" => E::If(
-                Box::new(self.expression(item(1)?)?),
-                Box::new(self.expression(item(2)?)?),
-                Box::new(self.expression(item(3)?)?),
-            ),
-            "Coalesce" => E::Coalesce(self.expressions(item(1)?)?),
-            "Call" => {
-                let function = match item(1)? {
-                    Value::String(name) => function(name)?,
-                    iri => Function::Custom(self.iri(iri)?),
-                };
-                E::FunctionCall(function, self.expressions(item(2)?)?)
-            }
-            "Agg" => return Err("Unexpected aggregate".into()),
-            _ => return Err(bad()),
-        })
-    }
-
     fn dataset(&self, v: &Value) -> R<Option<QueryDataset>> {
         let all = |v| list(v)?.iter().map(|g| self.iri(g)).collect::<R<Vec<_>>>();
         Ok(match list(v)? {
@@ -521,36 +259,31 @@ impl<'a> Decoder<'a> {
     pub fn query(mut self) -> R<Query> {
         let (form, items) = node(self.body)?;
         let dataset = self.dataset(at(items, 1)?)?;
-        let pattern = self.pattern(at(items, 2)?)?;
+        let tree = self.checked(at(items, 2)?)?;
         let template = match form {
             "Construct" => self.triples(at(items, 3)?)?,
             _ => vec![],
         };
-        let tree = self.resolved(at(items, 2)?)?;
         let base_iri = self.bases.pop().or(self.base);
         Ok(match form {
             "Select" => Query::Select {
                 dataset,
-                pattern,
                 tree,
                 base_iri,
             },
             "Ask" => Query::Ask {
                 dataset,
-                pattern,
                 tree,
                 base_iri,
             },
             "Describe" => Query::Describe {
                 dataset,
-                pattern,
                 tree,
                 base_iri,
             },
             "Construct" => Query::Construct {
                 template,
                 dataset,
-                pattern,
                 tree,
                 base_iri,
             },
@@ -558,25 +291,44 @@ impl<'a> Decoder<'a> {
         })
     }
 
-    /// Refuse what a pattern cannot say, then resolve its names.
+    /// The tree as `plan.ebo` reads it, with each IRI and prefixed name as
+    /// `["I", iri]`, after refusing what a pattern cannot say.
     fn checked(&mut self, v: &Value) -> R<Parsed> {
-        self.pattern(v)?;
-        self.resolved(v)
-    }
-
-    /// The tree with each IRI and prefixed name as `["I", iri]`.
-    fn resolved(&self, v: &Value) -> R<Parsed> {
         Ok(match v {
             Value::String(s) => Parsed::Text(s.to_string()),
             Value::Integer(n) => Parsed::Number(*n),
             Value::Bool(b) => Parsed::Flag(*b),
-            _ => match list(v)? {
-                [Value::String(kind), ..] if matches!(&**kind, "I" | "P") => Parsed::List(vec![
-                    Parsed::Text("I".into()),
-                    Parsed::Text(self.iri(v)?.into_string()),
-                ]),
-                items => Parsed::List(items.iter().map(|x| self.resolved(x)).collect::<R<_>>()?),
-            },
+            _ => {
+                let items = list(v)?;
+                match items {
+                    [Value::String(kind), ..] => match &**kind {
+                        "I" | "P" => {
+                            return Ok(Parsed::List(vec![
+                                Parsed::Text("I".into()),
+                                Parsed::Text(self.iri(v)?.into_string()),
+                            ]));
+                        }
+                        "L" => {
+                            self.literal(v)?;
+                        }
+                        "Agg" => return Err("Unexpected aggregate".into()),
+                        "Slice" => {
+                            for (i, what) in [(2, "offset"), (3, "limit")] {
+                                if let Some(n) = list(at(items, i)?)?.first()
+                                    && word(n)?.parse::<usize>().is_err()
+                                {
+                                    return Err(format!(
+                                        "the query {what} should be a non negative integer"
+                                    ));
+                                }
+                            }
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+                Parsed::List(items.iter().map(|x| self.checked(x)).collect::<R<_>>()?)
+            }
         })
     }
 
@@ -724,69 +476,6 @@ impl<'a> Decoder<'a> {
     fn deletions(&mut self, v: &Value) -> R<Vec<GroundQuadPattern>> {
         self.quads(v)?.into_iter().map(deletion).collect()
     }
-}
-
-fn function(name: &str) -> R<Function> {
-    use Function as F;
-    Ok(match name {
-        "STR" => F::Str,
-        "LANG" => F::Lang,
-        "LANGMATCHES" => F::LangMatches,
-        "LANGDIR" => F::LangDir,
-        "DATATYPE" => F::Datatype,
-        "IRI" | "URI" => F::Iri,
-        "BNODE" => F::BNode,
-        "RAND" => F::Rand,
-        "ABS" => F::Abs,
-        "CEIL" => F::Ceil,
-        "FLOOR" => F::Floor,
-        "ROUND" => F::Round,
-        "CONCAT" => F::Concat,
-        "SUBSTR" => F::SubStr,
-        "STRLEN" => F::StrLen,
-        "REPLACE" => F::Replace,
-        "UCASE" => F::UCase,
-        "LCASE" => F::LCase,
-        "ENCODE_FOR_URI" => F::EncodeForUri,
-        "CONTAINS" => F::Contains,
-        "STRSTARTS" => F::StrStarts,
-        "STRENDS" => F::StrEnds,
-        "STRBEFORE" => F::StrBefore,
-        "STRAFTER" => F::StrAfter,
-        "YEAR" => F::Year,
-        "MONTH" => F::Month,
-        "DAY" => F::Day,
-        "HOURS" => F::Hours,
-        "MINUTES" => F::Minutes,
-        "SECONDS" => F::Seconds,
-        "TIMEZONE" => F::Timezone,
-        "TZ" => F::Tz,
-        "NOW" => F::Now,
-        "UUID" => F::Uuid,
-        "STRUUID" => F::StrUuid,
-        "MD5" => F::Md5,
-        "SHA1" => F::Sha1,
-        "SHA256" => F::Sha256,
-        "SHA384" => F::Sha384,
-        "SHA512" => F::Sha512,
-        "STRLANG" => F::StrLang,
-        "STRLANGDIR" => F::StrLangDir,
-        "STRDT" => F::StrDt,
-        "ISIRI" | "ISURI" => F::IsIri,
-        "ISBLANK" => F::IsBlank,
-        "ISLITERAL" => F::IsLiteral,
-        "ISNUMERIC" => F::IsNumeric,
-        "HASLANG" => F::HasLang,
-        "HASLANGDIR" => F::HasLangDir,
-        "REGEX" => F::Regex,
-        "TRIPLE" => F::Triple,
-        "SUBJECT" => F::Subject,
-        "PREDICATE" => F::Predicate,
-        "OBJECT" => F::Object,
-        "ISTRIPLE" => F::IsTriple,
-        "ADJUST" => F::Adjust,
-        _ => return Err(bad()),
-    })
 }
 
 fn subject(term: TermPattern) -> R<NamedOrBlankNode> {
