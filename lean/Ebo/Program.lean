@@ -17,6 +17,7 @@ every host holds for Ebo.
 Ebo also stops a program that uses too much memory, too many steps or numbers
 that are too large. Those limits are not part of this file.
 -/
+import Ebo.Infer
 import Ebo.Dense
 
 namespace Ebo
@@ -504,9 +505,27 @@ def format : List Value → String → Reply
     | .bool _ | .iri _ | .list _ | .record _ | .tuple _ => .fails "format expects strings and numbers"
     | _ => .ask
 
+def profile : String → Option (List Infer.Rule)
+  | "infer:subclass" => some Infer.subclass
+  | "infer:rdfs" | "infer:rdfsClosure" => some Infer.rdfsClosure
+  | "infer:owlRL" => some Infer.owlRL
+  | _ => none
+
+/-- `snapshot(graph, infer: name)` -/
+def infer (g : Rdf.Graph) (name : String) : Reply :=
+  bif name == "infer:none" then .value (.snapshot g (.only []))
+  else match profile name with
+  | none => .ask
+  | some rules => match Infer.closure rules 4097 g.distinct 0 with
+    | .inr facts => .value (.inferred facts)
+    | .inl r => r
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
+  | "urn:ebo:std:rdf#snapshot(infer)", [.graph g, .str name] => infer g name
+  | "urn:ebo:std:rdf#match", [.inferred g, .pattern p] =>
+    bif p.settled (.only []) then .value (.rows (p.rows g)) else .ask
   | "urn:ebo:std:collections#position", [.list items, key] => position items key
   | "urn:ebo:std:text#format", part :: parts => format (part :: parts) ""
   | "urn:ebo:std:logic#rule", [.list body, head] => rule body head
@@ -575,7 +594,7 @@ def defined : List String :=
     "urn:ebo:std:rdf#atLeast(by,distinct)", "urn:ebo:std:logic#rule",
     "urn:ebo:std:logic#theory", "urn:ebo:std:logic#derive", "urn:ebo:std:logic#derive(budget)",
     "urn:ebo:std:logic#conclusions", "urn:ebo:std:collections#position",
-    "urn:ebo:std:text#format"] ++ Dense.names
+    "urn:ebo:std:text#format", "urn:ebo:std:rdf#snapshot(infer)"] ++ Dense.names
 
 /-- `sum` of a list adds its items to 0 from left to right. -/
 def total : List Value → Value → Reply

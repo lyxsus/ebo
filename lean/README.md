@@ -44,6 +44,10 @@ applies the rules until nothing new appears. The types `Clause`, `Theory` and
 `Derivation` are checked. It is `unknown` when Ebo might reach
 its budget of probes or its limit on facts first.
 
+`snapshot(g, infer: p)` with the profile `none`, `subclass`, `rdfs`, `rdfsClosure` or
+`owlRL` is defined, and `match` on it. [Infer.lean](Ebo/Infer.lean) holds the rules of
+`reason/rules.ebo`; a contradiction is an error. It is `unknown` when the closure is large.
+
 [Rdf.lean](Ebo/Rdf.lean) defines RDF as Ebo has it:
 
 - Two literals are equal if their spelling, datatype and language are equal. So

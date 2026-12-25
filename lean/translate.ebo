@@ -401,7 +401,13 @@ options(t, f, args) = {
     names = [declared(t, a) for a in own].
     order = sortOrder(names).
     first = [expr(t, a) for a in args if kind(t, a) != "NamedArgument"].
-    last = [expr(t, children(t, own[i])[0]) for i in order].
+    # Ebo reads the profile of `snapshot(g, infer: name)` from the written word.
+    value(a) = {
+        word = children(t, a)[0].
+        profile = matchesRegex(f, "#snapshot$") & declared(t, a) == "infer" & kind(t, word) == "Reference".
+        if(profile, term("str", [string(concat("infer:", text(t, word)))]), expr(t, word))
+    }.
+    last = [value(own[i]) for i in order].
     head = concat(f, "(", join([names[i] for i in order], ","), ")").
     term("call", [term("std", [string(head)]), list(concat(first, last))])
 }.

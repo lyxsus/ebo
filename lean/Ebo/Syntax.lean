@@ -324,7 +324,12 @@ def call (c : Context) (n : Node) (parts : List (Node × Expr)) : Expr :=
         | some es => .call f es
         | none => other sub n
       | .standard s =>
-        let options := byName (args.filterMap named)
+        -- Ebo reads the profile of `snapshot(g, infer: name)` from the written word.
+        let options := byName <| args.filterMap fun a => (named a).map fun (l, e) =>
+          match a.1.children with
+          | [word] => if ends s "#snapshot" && l = "infer" && word.kind = "Reference"
+              then (l, .str ("infer:" ++ word.text)) else (l, e)
+          | _ => (l, e)
         let first := (args.filter fun a => (named a).isNone).map (·.2)
         .call (.std (s ++ "(" ++ ",".intercalate (options.map (·.1)) ++ ")"))
           (first ++ options.map (·.2))

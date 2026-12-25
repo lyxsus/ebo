@@ -64,6 +64,7 @@ partial def Value.quoted : Value → Option Quoted
   | .rows r => some <| mkApp (mkConst ``Value.rows) (toExpr r)
   | .clause c => some <| mkApp (mkConst ``Value.clause) (toExpr c)
   | .theory rs => some <| mkApp (mkConst ``Value.theory) (toExpr rs)
+  | .inferred g => some <| mkApp (mkConst ``Value.inferred) (toExpr (g : List Rdf.Triple))
   | .derivation g => some <| mkApp (mkConst ``Value.derivation) (toExpr (g : List Rdf.Triple))
   | .function .. | .foreign _ => none
 where
@@ -126,6 +127,7 @@ partial def Value.json : Value → Json
       ("keys", toJson (r.keys.map (·.map (·.shown)))), ("witness_count", r.bag.length)]
   | .clause c => c.json
   | .theory rs => Json.mkObj [("kind", "theory"), ("rules", Json.arr (rs.map Clause.json).toArray)]
+  | .inferred g => Json.mkObj [("kind", "snapshot"), ("triples", g.length)]
   | .derivation _ => Json.mkObj [("kind", "derivation")]
   | .foreign _ => Json.null
 

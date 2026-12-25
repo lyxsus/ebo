@@ -1,0 +1,9 @@
+# Snapshots with inference.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:x:>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+# --- A contradiction.
+g = graph { A owl::disjointWith B. ::x: A. ::x: B. }.
+snapshot(g, infer: owlRL).

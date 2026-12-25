@@ -101,6 +101,8 @@ inductive Value where
   | snapshot (g : Rdf.Graph) (coverage : Rdf.Coverage)
   | pattern (p : Rdf.Plan)
   | rows (r : Rdf.Rows)
+  /-- A snapshot with inference: the triples of the graph and all that the rules add. -/
+  | inferred (facts : Rdf.Graph)
   | clause (c : Clause)
   /-- Rules in their order. -/
   | theory (rules : List Clause)

@@ -1,0 +1,16 @@
+# Snapshots with inference.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:x:>.
+rdfs:: = <http://www.w3.org/2000/01/rdf-schema#>.
+owl:: = <http://www.w3.org/2002/07/owl#>.
+# --- RDFS.
+g = graph { A rdfs::subClassOf B. ::x: A. p rdfs::domain D. ::x p "lit". p rdfs::range R. }.
+s = snapshot(g, infer: rdfsClosure).
+[s, snapshot(g, infer: subclass), snapshot(g, infer: none)].
+# ---
+g = graph { A rdfs::subClassOf B. B rdfs::subClassOf C. ::x: A. }.
+match(snapshot(g, infer: rdfsClosure), pattern(?c) { ::x: ?c. }).
+# --- OWL.
+g = graph { lab employs bo. employs owl::inverseOf employer. employer { rdfs::domain Fellow; rdfs::range Organization }. Fellow rdfs::subClassOf Researcher. }.
+match(snapshot(g, infer: owlRL), pattern(?who, ?where) { ?who { employer ?where }. ?who: Researcher. }).
