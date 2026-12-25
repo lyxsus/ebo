@@ -1,0 +1,11 @@
+# Text functions.
+...std::prelude.
+...std::text.
+# --- Case and space.
+[trim("  Ab c \n"), upper("abC1!"), lower("abC1!"), trim("   ")].
+# --- Cutting and joining.
+[split("a / b / ", " / "), split("aaa", "aa"), split("", ","), join(["x", "y", "z"], ", "), join([], ",")].
+# --- Replacing and words.
+[replace("a.b.c", ".", "::"), replace("aaa", "aa", "b"), words("  one two\t three "), words("")].
+# --- Numbers.
+[parseInt("42"), parseInt("-7"), parseInt("+3"), parseInt("9223372036854775807")].

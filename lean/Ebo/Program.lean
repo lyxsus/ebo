@@ -620,6 +620,79 @@ def itemAt (items : List Value) (i : Int) : Reply :=
     | some v => .value v
     | none => .fails "list index out of bounds"
 
+/-! Text. Only ASCII texts have a case and spaces here: Unicode's rules are not
+defined. -/
+
+def ascii (cs : List Char) : Bool := cs.all fun c => decide (c.toNat < 128)
+
+def space (c : Char) : Bool := c == ' ' || decide (9 ≤ c.toNat ∧ c.toNat ≤ 13)
+
+def trimmed (cs : List Char) : List Char :=
+  (cs.dropWhile space).reverse.dropWhile space |>.reverse
+
+def textMap (f : List Char → List Char) (x : String) : Reply :=
+  bif ascii x.data then .value (.str ⟨f x.data⟩) else .ask
+
+/-- The pieces of a text between the places of `sep`, from the left. `skip` counts
+the characters of a separator still to pass. -/
+def pieces (sep : List Char) : List Char → Nat → List Char → List String
+  | [], _, done => [⟨done.reverse⟩]
+  | _ :: rest, skip + 1, done => pieces sep rest skip done
+  | c :: rest, 0, done =>
+    bif sep.isPrefixOf (c :: rest) then
+      ⟨done.reverse⟩ :: pieces sep rest (sep.length - 1) []
+    else pieces sep rest 0 (c :: done)
+
+def split (x sep : String) : Reply :=
+  bif sep.data.isEmpty then .ask
+  else .value (.list ((pieces sep.data x.data 0 []).map .str))
+
+def texts : List Value → Reply ⊕ List String
+  | [] => .inr []
+  | .str t :: rest => match texts rest with
+    | .inl r => .inl r
+    | .inr ts => .inr (t :: ts)
+  | v :: _ => .inl <| bif v.inert then .fails "expected text" else .ask
+
+def joinedText (sep : String) : List String → String
+  | [] => ""
+  | [t] => t
+  | t :: rest => t ++ sep ++ joinedText sep rest
+
+def joinWith (items : List Value) (sep : String) : Reply := match texts items with
+  | .inl r => r
+  | .inr ts => .value (.str (joinedText sep ts))
+
+def replace (x before after : String) : Reply :=
+  bif before.data.isEmpty then .ask
+  else .value (.str (joinedText after (pieces before.data x.data 0 [])))
+
+def words (x : String) : Reply :=
+  bif !ascii x.data then .ask
+  else
+    let cut := x.data.foldr (init := [[]]) fun c done => match done with
+      | w :: ws => bif space c then [] :: w :: ws else (c :: w) :: ws
+      | [] => [[c]]
+    .value (.list ((cut.filter (!·.isEmpty)).map fun w => .str ⟨w⟩))
+
+def digitsValue : List Char → Nat → Option Nat
+  | [], n => some n
+  | c :: rest, n =>
+    bif c.isDigit then digitsValue rest (n * 10 + (c.toNat - 48)) else none
+
+/-- `parseInt`: a signed whole number of 64 bits. -/
+def parseInt (x : String) : Reply :=
+  let (minus, digits) := match x.data with
+    | '-' :: rest => (true, rest)
+    | '+' :: rest => (false, rest)
+    | all => (false, all)
+  match bif digits.isEmpty then none else digitsValue digits 0 with
+  | none => .fails "invalid signed integer"
+  | some n =>
+    let v : Int := if minus then -(n : Int) else (n : Int)
+    bif decide (-9223372036854775808 ≤ v ∧ v ≤ 9223372036854775807) then .value (.int v)
+    else .fails "invalid signed integer"
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -633,6 +706,14 @@ def logic (iri : String) (args : List Value) : Reply :=
   | "urn:ebo:std:collections#indexByKey", [.list items, .str field] => byKey true items field
   | "urn:ebo:std:collections#concat", parts => concat parts
   | "urn:ebo:std:collections#at", [.list items, .int i] => itemAt items i
+  | "urn:ebo:std:text#trim", [.str x] => textMap trimmed x
+  | "urn:ebo:std:text#upper", [.str x] => textMap (·.map Char.toUpper) x
+  | "urn:ebo:std:text#lower", [.str x] => textMap (·.map Char.toLower) x
+  | "urn:ebo:std:text#words", [.str x] => words x
+  | "urn:ebo:std:text#split", [.str x, .str sep] => split x sep
+  | "urn:ebo:std:text#join", [.list items, .str sep] => joinWith items sep
+  | "urn:ebo:std:text#replace", [.str x, .str before, .str after] => replace x before after
+  | "urn:ebo:std:text#parseInt", [.str x] => parseInt x
   | "urn:ebo:std:text#format", part :: parts => format (part :: parts) ""
   | "urn:ebo:std:logic#rule", [.list body, head] => rule body head
   | "urn:ebo:std:logic#theory", [.list items] => theory items
@@ -703,7 +784,8 @@ def defined : List String :=
     "urn:ebo:std:text#format", "urn:ebo:std:rdf#snapshot(infer)",
     "urn:ebo:std:collections#uniqueKeys", "urn:ebo:std:collections#sortOrder",
     "urn:ebo:std:collections#groupByKey", "urn:ebo:std:collections#indexByKey",
-    "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at"] ++ Dense.names
+    "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
+    "urn:ebo:std:text#trim", "urn:ebo:std:text#upper", "urn:ebo:std:text#lower", "urn:ebo:std:text#words", "urn:ebo:std:text#split", "urn:ebo:std:text#join", "urn:ebo:std:text#replace", "urn:ebo:std:text#parseInt"] ++ Dense.names
 
 /-- `sum` of a list adds its items to 0 from left to right. -/
 def total : List Value → Value → Reply

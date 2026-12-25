@@ -1,0 +1,13 @@
+# Texts that are not numbers.
+...std::prelude.
+...std::text.
+# --- 0.
+parseInt("1.5").
+# --- 1.
+parseInt("").
+# --- 2.
+parseInt(" 1").
+# --- 3.
+parseInt("9223372036854775808").
+# --- 4.
+join([1], ",").
