@@ -257,6 +257,8 @@ impl Writer {
             Native::Arange => 8,
             Native::Format => 9,
             Native::Portable(_) => 10,
+            Native::Float(Precision::Float32) => 11,
+            Native::Float(Precision::Float64) => 12,
             Native::Floor | Native::Other => return None,
         });
         if let Native::Portable(name) = native {
@@ -664,6 +666,8 @@ impl Reader<'_> {
             8 => Native::Arange,
             9 => Native::Format,
             10 => Native::Portable(self.text()?),
+            11 => Native::Float(Precision::Float32),
+            12 => Native::Float(Precision::Float64),
             _ => return None,
         })
     }

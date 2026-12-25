@@ -351,3 +351,28 @@ last() = parseJson(written()[59999])::id.";
     let many = "count([1 for a in arange(0, 6000, 1) for b in arange(0, 3000, 1) if b == a])";
     assert!(run(many).contains("generator budget exceeded"));
 }
+
+#[test]
+fn floating_numbers() {
+    let functions = "
+{ Float64, Float32 } = std::types.
+add(x, i, n) = if(i == n, x, add(x + Float64(i) * 0.5 - x / 7, i + 1, n)).
+half(x: Float64): Float64 = x / 2.
+narrow(i) = Float32(i) / Float32(7) * -Float32(i).
+kind(i) = (less: Float64(i) < 3, same: Float64(i) == i, wide: Float64(narrow(i)), of: +Float64(i)).
+item(xs, i) = xs[i] * 2 + i.
+inv(i) = Float64(1) / i.";
+    let calls = [
+        "add(Float64(0), 0, 3000)",
+        "half(half(Float64(9)))",
+        "[kind(i) for i in [0, 2, 3, 100]]",
+        "item([Float64(1.5), Float64(-2)], 1)",
+        "item([Float32(1.5)], 0)",
+        "item([1, 2], 1)",
+        "narrow(123456789)",
+        "inv(0)",
+        "Float32(1) + Float64(1)",
+        "half(Float64(179000000000000000000000000000.0)) * Float64(100)",
+    ];
+    same(functions, "half(add(Float64(1), 0, 3)) < 3", &calls);
+}
