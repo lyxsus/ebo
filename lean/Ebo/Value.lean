@@ -108,6 +108,8 @@ inductive Value where
   | theory (rules : List Clause)
   /-- The facts that rules conclude from a snapshot, the given ones first. -/
   | derivation (facts : Rdf.Graph)
+  /-- A map with its entries in the order of their keys. -/
+  | map (entries : List (Value × Value))
   /-- A value that only the host knows, such as a table. -/
   | foreign (id : Nat)
 

@@ -66,6 +66,13 @@ partial def Value.quoted : Value → Option Quoted
   | .theory rs => some <| mkApp (mkConst ``Value.theory) (toExpr rs)
   | .inferred g => some <| mkApp (mkConst ``Value.inferred) (toExpr (g : List Rdf.Triple))
   | .derivation g => some <| mkApp (mkConst ``Value.derivation) (toExpr (g : List Rdf.Triple))
+  | .map es => do
+    let pair := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Value) (mkConst ``Value)
+    let entries ← es.mapM fun (e : Value × Value) => do
+      let key ← quoted e.1
+      let value ← quoted e.2
+      return mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Value) (mkConst ``Value) key value
+    return mkApp (mkConst ``Value.map) (listed pair entries)
   | .function .. | .foreign _ => none
 where
   listed (type : Quoted) (items : List Quoted) : Quoted :=
@@ -129,6 +136,7 @@ partial def Value.json : Value → Json
   | .theory rs => Json.mkObj [("kind", "theory"), ("rules", Json.arr (rs.map Clause.json).toArray)]
   | .inferred g => Json.mkObj [("kind", "snapshot"), ("triples", g.length)]
   | .derivation _ => Json.mkObj [("kind", "derivation")]
+  | .map _ => Json.mkObj [("kind", "map")]
   | .foreign _ => Json.null
 
 /-- The standard functions and the syntax in an expression that only the host

@@ -835,6 +835,45 @@ def floor (v : Value) : Reply := match asRatio v with
   | some (n, d) => .value (.int (Int.fdiv n d))
   | none => .ask
 
+/-! Maps. The keys of one map are of one kind, ordered by their spelling. -/
+
+def mapKey (k : Value) : Bool := oneKind [k]
+
+def putInto (k v : Value) : List (Value × Value) → List (Value × Value)
+  | [] => [(k, v)]
+  | (j, w) :: rest =>
+    bif j.spelling == k.spelling then (k, v) :: rest
+    else bif decide (k.spelling ≤ j.spelling) then (k, v) :: (j, w) :: rest
+    else (j, w) :: putInto k v rest
+
+/-- Run `then_` if the key can stand beside the keys of the map. -/
+def keyed (es : List (Value × Value)) (k : Value) (then_ : Reply) : Reply :=
+  bif oneKind (k :: es.map (·.1)) then then_ else .ask
+
+def found : Option Value → Value
+  | some v => .record [("tag", .str "Some"), ("value", v)]
+  | none => .record [("tag", .str "None")]
+
+def atKey (es : List (Value × Value)) (k : Value) : Option Value :=
+  (es.find? fun e => e.1.spelling == k.spelling).map (·.2)
+
+def entry (k v : Value) : Value := .record [("key", k), ("value", v)]
+
+/-- The value of an RDF term, for the terms that have a plain one. -/
+def plain : Rdf.Term → Option Value
+  | .iri s => some (.iri s)
+  | _ => none
+
+/-- `rowRecords(rows)`: each answer with the number of its witnesses. Only names
+are turned into values here. -/
+def rowRecords (r : Rdf.Rows) : Reply :=
+  let names : List String := r.columns.map fun c => ⟨c.data.dropWhile (· == '?')⟩
+  match r.keys.mapM fun k => (k.mapM plain).map fun vs =>
+      Value.record [("fields", .record (names.zip vs)),
+        ("witnesses", .int (r.bag.filter fun j => decide (j = k)).length)] with
+  | some out => .value (.list out)
+  | none => .ask
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -854,6 +893,15 @@ def logic (iri : String) (args : List Value) : Reply :=
     .value (.snapshot (g.distinct.minus h) (.only []))
   | "urn:ebo:std:rdf#asserted", [.snapshot g (.only [])] => .value (.graph g.distinct)
   | "urn:ebo:std:rdf#isomorphic", [.graph g, .graph h] => isomorphic g h
+  | "urn:ebo:std:collections#emptyMap", [] => .value (.map [])
+  | "urn:ebo:std:collections#put", [.map es, k, v] => keyed es k (.value (.map (putInto k v es)))
+  | "urn:ebo:std:collections#drop", [.map es, k] => keyed es k (.value (.map (es.filter fun e => e.1.spelling != k.spelling)))
+  | "urn:ebo:std:collections#get", [.map es, k] => keyed es k (.value (found (atKey es k)))
+  | "urn:ebo:std:collections#get", [.record fields, .str name] => .value (found (fields.lookup name))
+  | "urn:ebo:std:collections#entries", [.map es] => .value (.list (es.map fun e => entry e.1 e.2))
+  | "urn:ebo:std:collections#entries", [.record fields] => .value (.list
+    ((sortBy (fun a b => decide (a.1 ≤ b.1)) fields).map fun f => entry (.str f.1) f.2))
+  | "urn:ebo:std:collections#rowRecords", [.rows r] => rowRecords r
   | "urn:ebo:std:math#max", [.list items] => extreme true items
   | "urn:ebo:std:math#max", [a, b] => extreme true [a, b]
   | "urn:ebo:std:math#min", [.list items] => extreme false items
@@ -952,6 +1000,7 @@ def defined : List String :=
     "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
     "urn:ebo:std:rdf#add", "urn:ebo:std:rdf#remove", "urn:ebo:std:rdf#asserted",
     "urn:ebo:std:rdf#isomorphic",
+    "urn:ebo:std:collections#emptyMap", "urn:ebo:std:collections#put", "urn:ebo:std:collections#drop", "urn:ebo:std:collections#get", "urn:ebo:std:collections#entries", "urn:ebo:std:collections#rowRecords",
     "urn:ebo:std:math#max", "urn:ebo:std:math#min", "urn:ebo:std:math#floor",
     "urn:ebo:std:json#null", "urn:ebo:std:json#toJson", "urn:ebo:std:json#jsonKind", "urn:ebo:std:json#isNull",
     "urn:ebo:std:text#lines", "urn:ebo:std:csv#parseCsv", "urn:ebo:std:csv#toCsv", "urn:ebo:std:math#gcd", "urn:ebo:std:math#lcm", "urn:ebo:std:text#codepoints",
