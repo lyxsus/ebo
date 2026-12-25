@@ -9,13 +9,17 @@ use oxrdf::{NamedNode, Term};
 use serde::{Deserialize, Serialize};
 
 /// The predicates of derived quads that rules see and queries do not.
-pub const HELPERS: [&str; 5] = [
+pub const HELPERS: [&str; 6] = [
     "urn:ebo:logic:under",
     "urn:ebo:logic:has",
     "urn:ebo:logic:apart",
     "urn:ebo:logic:and",
     "urn:ebo:logic:all",
+    REP,
 ];
+/// The predicate of the facts that put a term in a group of equal ones.
+pub const REP: &str = "urn:ebo:logic:rep";
+pub const SAME: &str = "http://www.w3.org/2002/07/owl#sameAs";
 
 /// The most facts that one change may derive, unless the database says.
 pub const LIMIT: u64 = 100_000_000;
@@ -73,6 +77,10 @@ impl Config {
         for graph in self.shared.iter().filter(|g| *g != "default") {
             names.push(NamedNode::new(graph.as_str())?.into());
         }
+        // Where a rule says that things are equal, groups of them are kept.
+        if names.contains(&NamedNode::new(SAME)?.into()) {
+            names.push(NamedNode::new(REP)?.into());
+        }
         names.sort_by_cached_key(ToString::to_string);
         names.dedup();
         Ok(names)
@@ -108,22 +116,34 @@ impl Config {
                 g => id(&NamedNode::new(g)?.into())?,
             }))
         });
-        // The number of `owl:sameAs`, when a rule names it.
-        let same: Term = NamedNode::new("http://www.w3.org/2002/07/owl#sameAs")?.into();
-        let same = if self.names()?.contains(&same) {
-            id(&same)?
-        } else {
-            -2
+        let names = self.names()?;
+        let number = |name: &str| -> R<i64> {
+            let name: Term = NamedNode::new(name)?.into();
+            if names.contains(&name) {
+                id(&name)
+            } else {
+                Ok(-2)
+            }
         };
+        let same = number(SAME)?;
+        let rep = number(REP)?;
+        // The words of the rules, which stand for any group that holds them.
+        let words = names
+            .iter()
+            .filter(|n| matches!(n, Term::NamedNode(_)))
+            .map(|n| Ok(Value::Integer(id(n)?)))
+            .collect::<R<Vec<_>>>()?;
         let mut helping = vec![];
         for name in HELPERS {
             let name: Term = NamedNode::new(name)?.into();
-            if self.names()?.contains(&name) {
+            if names.contains(&name) {
                 helping.push(Value::Integer(id(&name)?));
             }
         }
         Ok(record([
             ("same", Value::Integer(same)),
+            ("rep", Value::Integer(rep)),
+            ("names", Value::List(words.into())),
             ("helping", Value::List(helping.into())),
             ("rules", Value::List(rules.into())),
             ("shared", Value::List(shared.collect::<R<Vec<_>>>()?.into())),

@@ -130,6 +130,7 @@ impl Planner {
         dataset: Option<&QueryDataset>,
         union: bool,
         stated: bool,
+        [rep, same]: [i64; 2],
     ) -> R<Value> {
         let graphs = |list_of: &[NamedNode]| -> R<Value> {
             Ok(list(
@@ -144,6 +145,8 @@ impl Planner {
         let now = Literal::new_typed_literal(now(), xsd::DATE_TIME);
         Ok(record([
             ("node", self.finish(node)),
+            ("rep", Value::Integer(rep)),
+            ("same", Value::Integer(same)),
             (
                 "dataset",
                 record([

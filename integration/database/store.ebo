@@ -443,14 +443,6 @@ pub some(found, n) = if(
     }
 ).
 
-# The triples that start at any of these subjects, for DESCRIBE.
-pub outgoing(db, ids, union, stated) = {
-    free = (bound: false, constant: false, at: NONE).
-    x = listed(locate(opened(db, !stated), (bound: true, constant: false, at: ids), free, free, free), count(ids)).
-    rows = whereTrue(if(union, repeated(1, x::size), combine("<", x::g, 0))).
-    (s: gather(x::s, rows), p: gather(x::p, rows), o: gather(x::o, rows))
-}.
-
 # What kind of term each identifier is. The host's codes are listed in the README.
 pub BLANK = 0.
 pub IRI = 1.

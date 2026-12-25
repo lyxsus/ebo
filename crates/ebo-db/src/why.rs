@@ -3,7 +3,7 @@
 use crate::{
     R, data,
     engine::{Engine, Session, Version, Way},
-    reason::{Config, HELPERS},
+    reason::{Config, HELPERS, SAME},
 };
 use ebo_runtime::reason::rule_clauses;
 use oxrdf::{NamedNode, Term};
@@ -16,6 +16,10 @@ use std::{
 type Row = [i64; 4];
 /// How many derived facts a search looks into.
 const GOALS: usize = 100_000;
+/// In place of a rule: the fact is another name for its premise.
+const RENAMED: usize = usize::MAX;
+/// In place of a rule: the two are members of one group.
+const GROUPED: usize = usize::MAX - 1;
 
 /// What gives a derived fact: a rule, and the copy of each premise it used.
 struct Proof {
@@ -30,6 +34,8 @@ struct Search {
     stated: HashSet<Row>,
     /// The ways that each derived fact was concluded, in the order asked.
     ways: Vec<(Row, Way)>,
+    /// Facts that are other names for a fact, each with that fact.
+    renamed: Vec<(Row, Row)>,
     proofs: HashMap<Row, Proof>,
 }
 impl Search {
@@ -73,6 +79,16 @@ impl Search {
                 self.proofs.insert(*goal, proof);
                 more = true;
             }
+            for (goal, original) in &self.renamed {
+                if !self.holds(*goal) && self.holds(*original) {
+                    let proof = Proof {
+                        rule: RENAMED,
+                        premises: vec![*original],
+                    };
+                    self.proofs.insert(*goal, proof);
+                    more = true;
+                }
+            }
         }
     }
     /// Ask for the ways of more and more facts, the nearest first, until the
@@ -87,6 +103,30 @@ impl Search {
         let mut asked = HashSet::from([target]);
         let mut frontier = vec![target];
         while !frontier.is_empty() {
+            // What groups of equal things give, before the rules.
+            let equal = session.originals(version, config, &frontier)?;
+            for (goal, same) in frontier.iter().zip(&equal.same) {
+                if *same && !self.holds(*goal) {
+                    let proof = Proof {
+                        rule: GROUPED,
+                        premises: vec![],
+                    };
+                    self.proofs.insert(*goal, proof);
+                }
+            }
+            let mut others = vec![];
+            for (goal, original, stated) in equal.copies {
+                self.renamed.push((frontier[goal], original));
+                if stated {
+                    self.stated.insert(original);
+                } else if asked.insert(original) {
+                    others.push(original);
+                }
+            }
+            self.settle();
+            if self.proofs.contains_key(&target) {
+                return Ok(true);
+            }
             let ways = session.ways(version, config, &frontier)?;
             let mut copies = HashSet::new();
             for way in ways {
@@ -100,7 +140,7 @@ impl Search {
             let mut copies: Vec<Row> = copies.into_iter().collect();
             copies.sort_unstable();
             let kinds = session.kinds(version, &copies)?;
-            frontier = vec![];
+            frontier = others;
             for (fact, (stated, derived)) in copies.into_iter().zip(kinds) {
                 if stated {
                     self.stated.insert(fact);
@@ -167,12 +207,32 @@ impl Printer<'_> {
                 writeln!(self.out, "{line}    in {graph}, as above")?;
             }
             Some(proof) => {
-                let rule = self.names[proof.rule];
+                let rule = match proof.rule {
+                    GROUPED => {
+                        writeln!(self.out, "{line}    in {graph}, one group")?;
+                        return Ok(());
+                    }
+                    RENAMED => "owl:sameAs",
+                    rule => self.names[rule],
+                };
                 writeln!(self.out, "{line}    in {graph}, by {rule}")?;
                 let mut premises = vec![];
                 self.visible(&proof.premises, &mut premises);
-                for premise in premises {
-                    self.fact(premise, depth + 1)?;
+                for premise in &premises {
+                    self.fact(*premise, depth + 1)?;
+                }
+                if proof.rule == RENAMED {
+                    for (from, to) in premises[0].into_iter().zip(fact).take(3) {
+                        if from != to {
+                            writeln!(
+                                self.out,
+                                "{}{} <{SAME}> {}    one group",
+                                "  ".repeat(depth + 1),
+                                self.term(from),
+                                self.term(to)
+                            )?;
+                        }
+                    }
                 }
             }
         }
@@ -244,17 +304,20 @@ pub fn explain(engine: &Engine, graph: Option<&str>, text: &str) -> R<String> {
             shared,
             stated: HashSet::new(),
             ways: vec![],
+            renamed: vec![],
             proofs: HashMap::new(),
         };
         let (stated, derived) = session.kinds(&asked, &[target])?[0];
         let found = if stated {
             search.stated.insert(target);
             true
-        } else if let (true, Some(config)) = (derived, &config) {
-            if !search.run(session, &asked, config, target)? {
+        } else if let Some(config) = &config {
+            // A fact can also be shown under names that no layer has.
+            let proved = search.run(session, &asked, config, target)?;
+            if derived && !proved {
                 return Err("this fact is derived, but no proof of it was found".into());
             }
-            true
+            proved
         } else {
             false
         };

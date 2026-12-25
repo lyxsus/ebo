@@ -162,14 +162,15 @@ pub owlRL() = concat(rdfsClosure(), [
     clash("prp-pdw", [[?p, owl::propertyDisjointWith, ?q], [?x, ?p, ?y], [?x, ?q, ?y]])
 ]).
 
-# The database's OWL RL rules. It does not copy facts between equal things yet,
-# and never derives that a thing equals itself, so those rules are left out.
+# The database's OWL RL rules. It keeps one representative for each group of
+# equal things (integration/database/same.ebo) where the eq rules would copy
+# facts between them, and never derives that a thing equals itself.
 # `logic::zero` and `logic::one` stand for the non-negative integers 0 and 1.
 # The rules named `list` find what a list holds, in facts that queries do not
 # see: under, has, apart, and, all. Chains and keys are matched up to three and
 # two properties.
 pub databaseOwl() = concat(
-    [r for r in owlRL() if !(r::name in ["eq-ref", "eq-rep-s", "eq-rep-p", "eq-rep-o"])],
+    [r for r in owlRL() if !(r::name in ["eq-ref", "eq-sym", "eq-trans", "eq-rep-s", "eq-rep-p", "eq-rep-o"])],
     [
         named("scm-cls", rule([[?c, rdf::type, owl::Class]], [?c, rdfs::subClassOf, ?c])),
         named("scm-cls", rule([[?c, rdf::type, owl::Class]], [?c, owl::equivalentClass, ?c])),

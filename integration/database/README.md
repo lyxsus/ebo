@@ -83,14 +83,22 @@ ranges), stores it, and from then on keeps it right in every import and update.
 same file. `--profile none` drops it.
 
 With `owl-rl`, a contradiction does not stop an update. The graph gets
-`?x <urn:ebo:logic:clash> "rule-name"`, which goes when its cause does. Which
-things are equal is derived (`owl:sameAs`), but equal things do not share their
-facts yet. The datatype rules are missing, and so are
+`?x <urn:ebo:logic:clash> "rule-name"`, which goes when its cause does. Equal
+things (`owl:sameAs`) share their facts: see below. The datatype rules are missing, and so are
 reflexive facts such as `p rdfs:subPropertyOf p` under `rdfs`. Long chains of a
 transitive property are slow: 1,000 links take 44 s. Property chains are followed up to
 three properties and keys (`hasKey`) up to two. What a list holds is worked out
 in derived facts that queries do not see. Long lists are slow: a union of 80
 classes takes about 4 s to derive.
+
+Equal things are not handled by copying facts. `same.ebo` keeps a group for each
+set of equal things with one representative, the derived facts name only that
+one, and a query reads each under every name of its members. A literal is not a
+name of a thing: `?x owl:sameAs "7"` is kept as a fact and replaces nothing. A
+thing that is the same as itself is left unsaid unless stated. Two words of the
+rules, such as `rdf:type` and `rdfs:subClassOf`, cannot be declared equal.
+Groups only grow: a delete in a database that has any group derives everything
+again, and so does a change to a group of the shared graphs.
 
 To see why a fact is in a graph:
 
@@ -118,7 +126,7 @@ proof of the facts that may have several.
 - No literal or triple term becomes a subject, and nothing inside a quoted triple
   is used.
 
-An insert derives from the new facts only. A delete takes away what had a
+An insert derives from the new facts only (but see equal things above). A delete takes away what had a
 derivation through a deleted fact, then brings back what still follows (delete and
 rederive). When that would take away more than half of all derived facts, it
 derives everything again instead.
@@ -126,6 +134,7 @@ derives everything again instead.
 ## What is Ebo and what is not
 
 Ebo does the database work: `reason.ebo` derives, `store.ebo` sorts the quads into indexes,
+`same.ebo` keeps groups of equal things,
 `match.ebo` joins patterns and follows paths, `sparql.ebo` runs the operators,
 `expression.ebo` and `terms.ebo` evaluate filters and functions, `group.ebo`
 sorts and aggregates.

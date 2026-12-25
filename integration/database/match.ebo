@@ -7,6 +7,7 @@
 ...std::text.
 store = src::store.
 table = src::table.
+equality = src::same.
 
 free = (bound: false, constant: false, at: store::NONE).
 fixed(at) = (bound: true, constant: false, at: at).
@@ -65,8 +66,13 @@ select(x, rows) = (
 ).
 # Repeats of a triple are neighbours within one layer, because the graph sorts
 # last. Rows from several layers have to be sorted first.
-quads(ctx, t, g, found) = {
-    x = store::listed(found, t::size).
+# The quads that match, for each of n rows.
+find(ctx, n, s, p, o, gslot) = if(
+    ctx::equal,
+    equality::read(ctx::db, ctx::maps, ctx::rep, ctx::same, ctx::stated, n, s, p, o, gslot),
+    store::listed(store::locate(ctx::db, s, p, o, gslot), n)
+).
+narrowed(ctx, t, g, x) = {
     y = if(
         plain(ctx, g),
         x,
@@ -80,12 +86,24 @@ quads(ctx, t, g, found) = {
     )
 }.
 
+quads(ctx, t, g, s, p, o, gslot) = narrowed(ctx, t, g, find(ctx, t::size, s, p, o, gslot)).
+graphWanted(ctx, t, g) = if(ctx::dataset::given, free, graphSlot(ctx, t, g)).
+
 locate(ctx, t, q) = store::locate(
     ctx::db,
     want(ctx, t, q::s),
     want(ctx, t, q::p),
     want(ctx, t, q::o),
-    if(ctx::dataset::given, free, graphSlot(ctx, t, q::g))
+    graphWanted(ctx, t, q::g)
+).
+matched(ctx, t, q) = quads(
+    ctx,
+    t,
+    q::g,
+    want(ctx, t, q::s),
+    want(ctx, t, q::p),
+    want(ctx, t, q::o),
+    graphWanted(ctx, t, q::g)
 ).
 
 # New columns for the open positions. A repeated variable must agree with itself.
@@ -102,7 +120,7 @@ settle(cells)(state, i) = {
     )
 }.
 pub extend(ctx, t, q) = {
-    x = quads(ctx, t, q::g, locate(ctx, t, q)).
+    x = matched(ctx, t, q).
     chosen = if(openGraph(t, q::g), [(slot: q::g::slot, at: x::g)], []).
     cells = [
         (name: c::slot::name, at: c::at) for c in concat(
@@ -133,7 +151,9 @@ ints = store::ints.
 cost(ctx, few, q) = {
     sizes = store::sizes(locate(ctx, few, q)).
     each = store::total(sizes).
-    if(count(sizes) == few::size, each, each * few::size)
+    total = if(count(sizes) == few::size, each, each * few::size).
+    # A name that only a group has is in no quad, so the sizes say nothing.
+    if(ctx::equal & total == 0, few::size, total)
 }.
 cheapest(ctx, t, goals) = {
     few = sampled(t).
@@ -206,12 +226,7 @@ pub patterns(ctx, t, goals, tests) = {
 hop(ctx, t, g, back, predicate, low) = {
     node = fixed(low::node).
     seen = table::rows(t, low::row).
-    x = quads(
-        ctx,
-        seen,
-        g,
-        store::locate(ctx::db, if(back, free, node), predicate, if(back, node, free), free)
-    ).
+    x = quads(ctx, seen, g, if(back, free, node), predicate, if(back, node, free), free).
     (row: gather(low::row, x::parent), node: if(back, x::s, x::o), p: x::p)
 }.
 allow(x, rows) = (row: gather(x::row, rows), node: gather(x::node, rows)).
@@ -261,7 +276,7 @@ pub graphs(ctx, t, slot) = {
     )
 }.
 nodes(ctx, t, slot, g) = {
-    x = quads(ctx, t, g, store::locate(ctx::db, free, free, free, free)).
+    x = quads(ctx, t, g, free, free, free, free).
     all = once((row: concat(x::parent, x::parent), node: concat(x::s, x::o))).
     table::with(table::rows(t, all::row), slot::name, all::node)
 }.
@@ -286,17 +301,11 @@ anchored(ctx, t, q) = {
 }.
 isNode(ctx, t, g, at) = {
     side(s, o) = {
-        found = store::locate(
-            ctx::db,
-            s,
-            free,
-            o,
-            if(ctx::dataset::given, free, graphSlot(ctx, t, g))
-        ).
+        gslot = if(ctx::dataset::given, free, graphSlot(ctx, t, g)).
         if(
-            plain(ctx, g),
-            store::some(found, t::size),
-            table::marked(quads(ctx, t, g, found)::parent, t::size)
+            plain(ctx, g) & !ctx::equal,
+            store::some(store::locate(ctx::db, s, free, o, gslot), t::size),
+            table::marked(quads(ctx, t, g, s, free, o, gslot)::parent, t::size)
         )
     }.
     store::either(side(fixed(at), free), side(free, fixed(at)))
@@ -326,4 +335,20 @@ walk(ctx, t, q) = {
         goal::bound => table::keep(next, combine("==", x::node, goal::at));
         else => table::with(next, end::name, x::node)
     }
+}.
+
+# The triples that start at any of these subjects, for DESCRIBE.
+pub outgoing(db, ids, union, stated, rep, same) = {
+    maps = store::viewed(db, db::helpers, [1 for l in db::helpers]).
+    ctx = (
+        db: store::opened(db, !stated),
+        maps: maps,
+        stated: db::layers,
+        rep: rep,
+        same: same,
+        equal: !stated & equality::any(maps, rep)
+    ).
+    x = find(ctx, count(ids), (bound: true, constant: false, at: ids), free, free, free).
+    rows = whereTrue(if(union, repeated(1, x::size), combine("<", x::g, 0))).
+    (s: gather(x::s, rows), p: gather(x::p, rows), o: gather(x::o, rows))
 }.

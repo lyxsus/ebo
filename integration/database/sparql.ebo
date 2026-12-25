@@ -9,6 +9,7 @@
 store = src::store.
 table = src::table.
 matching = src::match.
+equality = src::same.
 expression = src::expression.
 grouping = src::group.
 
@@ -170,6 +171,11 @@ pub solve(ctx, node, t) = {
 # The pattern inside each named graph on its own, with the graph's name added.
 within(ctx, id) = (
     db: ctx::db,
+    maps: ctx::maps,
+    stated: ctx::stated,
+    rep: ctx::rep,
+    same: ctx::same,
+    equal: ctx::equal,
     dataset: ctx::dataset,
     now: ctx::now,
     seed: ctx::seed,
@@ -199,8 +205,14 @@ onlyIf(ctx, t, node) = {
 }.
 
 pub answer(db, request) = {
+    maps = store::viewed(db, db::helpers, [1 for l in db::helpers]).
     ctx = (
         db: store::opened(db, !request::dataset::stated),
+        maps: maps,
+        stated: db::layers,
+        rep: request::rep,
+        same: request::same,
+        equal: !request::dataset::stated & equality::any(maps, request::rep),
         dataset: request::dataset,
         now: src::terms::parse(request::now),
         seed: request::seed,

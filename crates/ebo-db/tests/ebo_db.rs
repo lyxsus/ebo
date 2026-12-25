@@ -879,6 +879,9 @@ scm-dp ?p rdf:type owl:DatatypeProperty => ?p rdfs:subPropertyOf ?p
 scm-dp ?p rdf:type owl:DatatypeProperty => ?p owl:equivalentProperty ?p
 eq-sym ?x owl:sameAs ?y => ?y owl:sameAs ?x
 eq-trans ?x owl:sameAs ?y . ?y owl:sameAs ?z => ?x owl:sameAs ?z
+eq-rep-s ?s owl:sameAs ?t . ?s ?p ?o => ?t ?p ?o
+eq-rep-p ?p owl:sameAs ?q . ?s ?p ?o => ?s ?q ?o
+eq-rep-o ?o owl:sameAs ?t . ?s ?p ?o => ?s ?p ?t
 scm-eqc1 ?x owl:equivalentClass ?y => ?x rdfs:subClassOf ?y
 scm-eqc1 ?x owl:equivalentClass ?y => ?y rdfs:subClassOf ?x
 scm-eqc2 ?x rdfs:subClassOf ?y . ?y rdfs:subClassOf ?x => ?x owl:equivalentClass ?y
@@ -1195,6 +1198,14 @@ fn follows(
                     }
                     let mut left = (0..rule.body.len()).filter(|i| *i != first).collect();
                     let mut found = |binding: &Binding| {
+                        // A literal or triple term is not another name of a
+                        // thing, so nothing is replaced by one.
+                        if rule.name.starts_with("eq-rep") {
+                            let other = known(&rule.body[0][2], binding).unwrap();
+                            if other.starts_with('"') || other.starts_with("<<") {
+                                return;
+                            }
+                        }
                         let [s, p, o] = rule
                             .head
                             .each_ref()
@@ -1706,7 +1717,6 @@ fn why_leads_to_stated_facts() {
 }
 
 #[test]
-#[ignore = "owl:sameAs groups are being built"]
 fn equal_things_share_their_facts_after_every_edit() {
     // The rules that the facts below can meet.
     const SAME: &str = "
@@ -1752,7 +1762,11 @@ eq-rep-o ?o owl:sameAs ?t . ?s ?p ?o => ?s ?p ?t
             let graph = next(3);
             // One predicate in the facts can be equal to another.
             let fact = match next(5) {
-                0 | 1 => format!("<http://ex/s{}> owl:sameAs <http://ex/s{}>", next(5), next(5)),
+                0 | 1 => format!(
+                    "<http://ex/s{}> owl:sameAs <http://ex/s{}>",
+                    next(5),
+                    next(5)
+                ),
                 2 if next(3) == 0 => "<http://ex/p0> owl:sameAs <http://ex/p1>".to_owned(),
                 _ => format!(
                     "<http://ex/s{}> <http://ex/p{}> <http://ex/s{}>",

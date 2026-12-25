@@ -28,7 +28,7 @@ macro_rules! sources {
         [$(($name, include_str!(concat!("../../../integration/database/", $name)))),*]
     };
 }
-const SOURCES: [(&str, &str); 9] = sources!(
+const SOURCES: [(&str, &str); 10] = sources!(
     "main.ebo",
     "store.ebo",
     "table.ebo",
@@ -37,7 +37,8 @@ const SOURCES: [(&str, &str); 9] = sources!(
     "expression.ebo",
     "group.ebo",
     "sparql.ebo",
-    "reason.ebo"
+    "reason.ebo",
+    "same.ebo"
 );
 
 /// Where the database's Ebo source comes from: the copy built into this
@@ -223,6 +224,28 @@ impl Session<'_, '_> {
         }
         Ok(ways)
     }
+    /// What these quads owe to groups of equal things.
+    pub fn originals(&mut self, version: &Version, config: &Config, asked: &[Row]) -> R<Originals> {
+        let store = self.store(version);
+        let inference = config.request(false, number(&version.data.texts))?;
+        let goals = quads(asked)?;
+        let found = self.call("originals", vec![store, inference, goals.value()])?;
+        let made = Tree::of(&found)?;
+        let cells = |name: &str| match made.get(name)? {
+            Tree::Cells(t) => R::Ok(data::cells(t)),
+            _ => Err("originals returned an unexpected shape".into()),
+        };
+        let found = rows(&columns(made.get("quads")?)?);
+        let goals = cells("goal")?.into_iter().map(usize::try_from);
+        Ok(Originals {
+            same: cells("same")?.into_iter().map(|s| s > 0).collect(),
+            copies: goals
+                .zip(found)
+                .zip(cells("stated")?)
+                .map(|((goal, row), stated)| Ok((goal?, row, stated > 0)))
+                .collect::<R<_>>()?,
+        })
+    }
     /// Whether each quad is stated, and whether it is derived.
     pub fn kinds(&mut self, version: &Version, asked: &[Row]) -> R<Vec<(bool, bool)>> {
         let store = self.store(version);
@@ -337,6 +360,7 @@ impl Session<'_, '_> {
     pub fn outgoing(&mut self, version: &Version, ids: &[i64], scope: Scope) -> R<Vec<[i64; 3]>> {
         let store = self.store(version);
         let ids = Value::Dense(Box::new(data::ints(ids.iter().copied())?));
+        let [rep, same] = equality(&version.data.texts)?;
         let found = self.call(
             "outgoing",
             vec![
@@ -344,6 +368,8 @@ impl Session<'_, '_> {
                 ids,
                 Value::Bool(scope.union),
                 Value::Bool(scope.stated),
+                Value::Integer(rep),
+                Value::Integer(same),
             ],
         )?;
         let found = Tree::of(&found)?;
@@ -364,7 +390,9 @@ impl Session<'_, '_> {
         base: Option<&str>,
     ) -> R<Rows> {
         let base = base.map(str::to_owned);
-        let request = Planner::new(base).request(pattern, dataset, scope.union, scope.stated)?;
+        let equality = equality(&version.data.texts)?;
+        let request =
+            Planner::new(base).request(pattern, dataset, scope.union, scope.stated, equality)?;
         let store = self.store(version);
         let Value::Record(mut answer) = self.call("answer", vec![store, request])? else {
             return Err("answer returned no record".into());
@@ -407,12 +435,31 @@ impl Session<'_, '_> {
     }
 }
 
+/// See `originals` of reason.ebo.
+pub struct Originals {
+    /// For each quad, whether it follows from a group alone.
+    pub same: Vec<bool>,
+    /// Facts that a quad is another name for: which quad, the fact, and
+    /// whether it is stated.
+    pub copies: Vec<(usize, Row, bool)>,
+}
+
 /// A conclusion of a rule and the premises that give it.
 pub struct Way {
     pub rule: usize,
     pub graph: i64,
     pub head: [i64; 3],
     pub premises: Vec<[i64; 3]>,
+}
+
+/// The numbers that the store has for the predicate of its map facts and for
+/// `owl:sameAs`, or -2. See same.ebo.
+fn equality(texts: &ebo_runtime::program::Stores) -> R<[i64; 2]> {
+    let number = |name: &str| -> R<i64> {
+        let key = data::key(&oxrdf::NamedNode::new(name)?.into())?;
+        Ok(texts.find(&key)?.map_or(-2, |id| id as i64))
+    };
+    Ok([number(crate::reason::REP)?, number(crate::reason::SAME)?])
 }
 
 /// The number that the store has for a term of the rules, by its key.

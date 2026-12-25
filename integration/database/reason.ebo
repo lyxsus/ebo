@@ -16,6 +16,7 @@
 ...std::columns.
 ...std::binary::prelude.
 store = src::store.
+equality = src::same.
 ints = store::ints.
 { arange } = std::nn.
 
@@ -400,14 +401,257 @@ with_(view, layer) = store::viewed(
     concat(view::stacks, [1])
 ).
 
+# The sameAs facts among these quads between things that can have other names; a
+# literal cannot. A graph that says a thing is itself takes the shared facts
+# about it as its own.
+equalities(view, inference, q) = if(
+    inference::rep < 0,
+    empty(4),
+    {
+        said = chosen(q, combine("==", q[1], inference::same)).
+        node(ids) = {
+            class = store::classes(view, ids).
+            store::either(
+                combine("==", class, store::BLANK),
+                combine("==", class, store::IRI)
+            )
+        }.
+        chosen(
+            said,
+            store::both(node(said[0]), node(said[2]))
+        )
+    }
+).
+
+# The facts of these graphs, one for each term, that name the term. `parent`
+# says which term.
+naming(view, rep, terms, graphs) = {
+    found(k) = {
+        slot(i) = if(i == k, bound(terms), free).
+        x = store::listed(
+            store::locate(view, slot(0), slot(1), slot(2), bound(graphs)),
+            count(terms)
+        ).
+        rows = whereTrue(
+            store::both(
+                combine("==", x::g, gather(graphs, x::parent)),
+                combine("!=", x::p, repeated(rep, x::size))
+            )
+        ).
+        (
+            quads: [gather(x::s, rows), gather(x::p, rows), gather(x::o, rows), gather(x::g, rows)],
+            parent: gather(x::parent, rows)
+        )
+    }.
+    parts = [found(k) for k in POSITIONS].
+    (
+        quads: stacked([x::quads for x in parts]),
+        parent: store::glue([x::parent for x in parts])
+    )
+}.
+# The quads of which the store has a derived copy and no stated one.
+derivedOnly(inference, q) = chosen(q, combine("==", store::holds(inference::stated, q), 0)).
+
+apart = (
+    changed: false,
+    added: [ints([]) for k in [0, 1, 2, 3]],
+    removed: [ints([]) for k in [0, 1, 2, 3]],
+    gone: [ints([]) for k in [0, 1, 2, 3]],
+    rewritten: [ints([]) for k in [0, 1, 2, 3]],
+    reflexive: [ints([]) for k in [0, 1, 2, 3]]
+).
+
+# Put the two ends of each of these sameAs facts in one group: a group of the
+# shared graphs, or with `local`, of the graph of the fact. Returns the change
+# to the map facts, the derived quads that name a term that no longer stands
+# for itself, and the facts to state again under representatives.
+merge(view, inference, facts, local) = if(
+    count(facts[0]) == 0,
+    apart,
+    {
+        rep = inference::rep.
+        n = count(facts[0]).
+        scope = if(local, facts[3], repeated(rep, n)).
+        a = equality::lookup(view, rep, facts[0], scope).
+        b = equality::lookup(view, rep, facts[2], scope).
+        # A graph that says what the shared graphs say takes the group as its own.
+        news = whereTrue(
+            store::either(
+                combine("!=", a, b),
+                store::negate(equality::has(view, rep, a, scope))
+            )
+        ).
+        if(
+            count(news) == 0,
+            apart,
+            united(view, inference, gather(scope, news), gather(a, news), gather(b, news), local)
+        )
+    }
+).
+
+# The labels of the vertices after following the edges until nothing changes:
+# each vertex gets the least label of those it is joined to.
+labelled(label, order, ea, eb) = {
+    at = concat(series(count(label)), concat(ea, eb)).
+    offered = concat(label, concat(gather(label, eb), gather(label, ea))).
+    by = sortIndex([at, offered]).
+    first = whereTrue(store::changed([gather(at, by)])).
+    least = gather(offered, gather(by, first)).
+    jumped = gather(least, gather(order, least)).
+    if(
+        store::total(combine("!=", jumped, label)) == 0,
+        label,
+        labelled(jumped, order, ea, eb)
+    )
+}.
+
+united(view, inference, scope, a, b, local) = {
+    rep = inference::rep.
+    ends = [concat(scope, scope), concat(a, b)].
+    by = sortIndex(ends).
+    sorted = store::pick(ends, by).
+    vertices = store::pick(sorted, whereTrue(store::changed(sorted))).
+    vs = vertices[0].
+    vr = vertices[1].
+    index(s, t) = {
+        outer = equalRange(vs, s, 0, count(vs)).
+        equalRange(vr, t, outer::low, outer::high)::low
+    }.
+    # The words of the rules stand for their groups, then IRIs, then blank nodes.
+    fixed = member(vr, rising(ints(inference::names))).
+    iri = combine("==", store::classes(view, vr), store::IRI).
+    rank = combine("*", combine("-", 2, iri), store::negate(fixed)).
+    order = sortIndex([rank, vr, vs]).
+    position = sortIndex([order]).
+    label = labelled(position, order, index(scope, a), index(scope, b)).
+    stands = gather(vr, gather(order, label)).
+    checked = require(
+        store::total(store::both(fixed, combine("!=", stands, vr))) == 0,
+        stands,
+        message: "owl:sameAs between two words of the rules is not supported"
+    ).
+
+    names = equality::members(view, rep, vr, vs).
+    term = names::term.
+    at = gather(vs, names::parent).
+    old = gather(vr, names::parent).
+    new = gather(checked, names::parent).
+    n = count(term).
+    wanted = [term, repeated(rep, n), new, at].
+    former = [term, repeated(rep, n), old, at].
+    added = chosen(wanted, combine("==", store::holds(view::layers, wanted), 0)).
+    removed = chosen(
+        former,
+        store::both(
+            combine("!=", old, new),
+            combine(">", store::holds(view::layers, former), 0)
+        )
+    ).
+    after_ = with_(view, layerOf(added, removed)).
+    moved = whereTrue(combine("!=", old, new)).
+    movedTerm = gather(term, moved).
+    movedAt = gather(at, moved).
+
+    # For the shared graphs, every fact of theirs that names a member. For
+    # another graph, its facts that name a term that moved, and the shared
+    # facts that name a member, as facts of its own.
+    inShared(terms, scopes, h) = {
+        x = naming(view, rep, terms, repeated(h, count(terms))).
+        (quads: x::quads, scopes: gather(scopes, x::parent))
+    }.
+    sharedNaming = [inShared(term, at, h) for h in inference::shared].
+    lost = if(
+        local,
+        naming(view, rep, movedTerm, movedAt)::quads,
+        stacked([inShared(movedTerm, movedAt, h)::quads for h in inference::shared])
+    ).
+    again = if(
+        local,
+        stacked(
+            concat(
+                [lost],
+                [[x::quads[0], x::quads[1], x::quads[2], x::scopes] for x in sharedNaming]
+            )
+        ),
+        stacked([x::quads for x in sharedNaming])
+    ).
+    reflexive = store::unique(
+        [new, repeated(inference::same, n), new, if(local, at, repeated(store::NONE, n))]
+    ).
+    (
+        changed: count(added[0]) + count(removed[0]) > 0,
+        added: added,
+        removed: removed,
+        gone: store::unique(derivedOnly(inference, lost)),
+        rewritten: equality::canon(after_, rep, store::unique(again)),
+        reflexive: reflexive
+    )
+}.
+
+# These facts under representatives, those that name a member of a group.
+grouped(view, inference, facts) = if(
+    !equality::any(view, inference::rep) | count(facts[0]) == 0,
+    empty(4),
+    {
+        rep = inference::rep.
+        x = equality::canon(view, rep, facts).
+        among = [equality::mentioned(view, rep, x[k], x[3]) for k in POSITIONS].
+        chosen(x, store::either(among[0], store::either(among[1], among[2])))
+    }
+).
+# New shared facts that name a member of a group that a graph has, as facts of
+# that graph.
+copies(view, inference, facts) = if(
+    !equality::any(view, inference::rep) | count(facts[0]) == 0,
+    empty(4),
+    {
+        rep = inference::rep.
+        of(k) = {
+            x = store::listed(
+                store::locate(view, bound(facts[k]), const(rep), free, free),
+                count(facts[0])
+            ).
+            rows = whereTrue(combine("!=", x::g, repeated(rep, x::size))).
+            mine = gather(x::parent, rows).
+            [gather(facts[0], mine), gather(facts[1], mine), gather(facts[2], mine), gather(x::g, rows)]
+        }.
+        equality::canon(view, rep, store::unique(stacked([of(k) for k in POSITIONS])))
+    }
+).
+
 # Add the conclusions that are new, and apply the rules to them until nothing
-# new follows. `state` holds the store as it was at the start, the store now,
-# the layers made so far and how many facts they hold.
-grow(state, found, inference, shared, local) = {
-    fresh = unknown(state::view, store::unique(found), shared, local).
+# new follows. `said` are facts that may say that two things are one. `state`
+# holds the store as it was at the start, the store now, the layers made so far
+# and how many facts they hold.
+grow(state, found, said, inference, shared, local) = {
+    merged = merge(state::view, inference, equalities(state::view, inference, said), local).
+    mapped = if(
+        merged::changed,
+        with_(state::view, layerOf(merged::added, merged::removed)),
+        state::view
+    ).
+    all = stacked([found, merged::rewritten]).
+    named = if(
+        equality::any(mapped, inference::rep) & count(all[0]) > 0,
+        wellFormed(mapped, equality::canon(mapped, inference::rep, all), inference::same),
+        found
+    ).
+    kept = if(
+        count(merged::gone[0]) == 0,
+        mapped,
+        with_(mapped, layerOf(empty(4), merged::gone))
+    ).
+    fresh = store::unique(
+        stacked(
+            [
+                unknown(kept, store::unique(named), shared, local),
+                unknown(kept, merged::reflexive, shared, local)
+            ]
+        )
+    ).
     n = count(fresh[0]).
     if(
-        n == 0,
+        n == 0 & !merged::changed & count(merged::gone[0]) == 0,
         state,
         {
             total = require(
@@ -415,26 +659,31 @@ grow(state, found, inference, shared, local) = {
                 state::total + n,
                 message: "the update derives more facts than the limit allows"
             ).
-            layer = layerOf(fresh, empty(4)).
+            layer = layerOf(
+                stacked([fresh, merged::added]),
+                stacked([merged::gone, merged::removed])
+            ).
             layers = concat(state::layers, [layer]).
             keep = count(layers) == 1 | count(layers) < ROUNDS & total > SMALL.
-            merged = if(keep, layers, [store::joinLayers(layers)]).
+            merged_ = if(keep, layers, [store::joinLayers(layers)]).
             view = if(
                 keep,
                 with_(state::view, layer),
-                with_(state::base, merged[0])
+                with_(state::base, merged_[0])
             ).
             next = (
                 base: state::base,
                 view: view,
-                layers: merged,
-                total: total
+                layers: merged_,
+                total: total,
+                merged: state::merged | merged::changed
             ).
-            grow(next, derive(view, inference, fresh, local, shared, local), inference, shared, local)
+            more = derive(view, inference, fresh, local, shared, local).
+            grow(next, more, stacked([fresh, more]), inference, shared, local)
         }
     )
 }.
-begin(view, total) = (base: view, view: view, layers: [], total: total).
+begin(view, total) = (base: view, view: view, layers: [], total: total, merged: false).
 
 # The derived quads that have a derivation through one of these facts, in the
 # view from before the change. `state::left` holds the derived quads that are
@@ -513,7 +762,7 @@ all(view) = {
 # which `db` already has. `inference` holds the rules, the shared graphs, the
 # limit and whether to derive everything again.
 pub reason(db, request, change) = {
-    inference = indexedRules(request).
+    inference = (...indexedRules(request), stated: db::layers).
     split(
         if(inference::full, everything(db, inference), changed(db, inference, change)),
         inference::helping
@@ -550,17 +799,21 @@ everything(db, inference) = {
     removal = layerOf(empty(4), all(old)).
     view = with_(all_of(db), removal).
     given = chosen(stated, member(stated[3], set)).
+    made = derive(view, inference, given, false, shared, false).
     first = grow(
         begin(view, 0),
-        derive(view, inference, given, false, shared, false),
+        stacked([made, grouped(view, inference, given)]),
+        stacked([made, given]),
         inference,
         shared,
         false
     ).
     local = chosen(stated, store::negate(member(stated[3], set))).
+    own = derive(first::view, inference, local, true, shared, true).
     second = grow(
         begin(first::view, first::total),
-        derive(first::view, inference, local, true, shared, true),
+        stacked([own, grouped(first::view, inference, local)]),
+        stacked([own, local]),
         inference,
         shared,
         true
@@ -611,8 +864,10 @@ changed(db, inference, change) = {
         ctx,
         false
     ).
+    # Groups are not taken apart: a removal where there are any derives all again.
+    split_ = count(removed[0]) > 0 & equality::any(all_of(db), inference::rep).
     if(
-        sharedGone::over,
+        split_ | sharedGone::over,
         everything(db, inference),
         {
             marked = stacked(sharedGone::marks).
@@ -621,9 +876,11 @@ changed(db, inference, change) = {
             candidates = store::unique(inGraph(stacked([marked, sharedRemoved]), store::NONE)).
             back = rederive(view, inference, candidates, shared, false).
             given = chosen(added, member(added[3], set)).
+            made = stacked([back, derive(view, inference, given, false, shared, false)]).
             first = grow(
                 begin(view, 0),
-                stacked([back, derive(view, inference, given, false, shared, false)]),
+                stacked([made, grouped(view, inference, given)]),
+                stacked([made, given]),
                 inference,
                 shared,
                 false
@@ -641,8 +898,9 @@ changed(db, inference, change) = {
                 ctx,
                 true
             ).
+            # A change to the shared groups changes what every graph says.
             if(
-                localGone::over,
+                localGone::over | first::merged,
                 everything(db, inference),
                 {
                     localMarked = stacked(localGone::marks).
@@ -657,15 +915,23 @@ changed(db, inference, change) = {
                         concat([given], [quadsOf(l::added) for l in first::layers])
                     ).
                     news = store::unique(inGraph(newShared, store::NONE)).
+                    own = stacked(
+                        [
+                            back2,
+                            derive(view2, inference, fresh, true, shared, true),
+                            derive(view2, inference, news, false, shared, true)
+                        ]
+                    ).
                     second = grow(
                         begin(view2, first::total),
                         stacked(
                             [
-                                back2,
-                                derive(view2, inference, fresh, true, shared, true),
-                                derive(view2, inference, news, false, shared, true)
+                                own,
+                                grouped(view2, inference, fresh),
+                                copies(view2, inference, news)
                             ]
                         ),
+                        stacked([own, fresh]),
                         inference,
                         shared,
                         true
@@ -720,5 +986,61 @@ pub why(db, request, goals) = {
     }.
     [one(i, local) for i in arange(count(inference::rules)) for local in [true, false]]
 }.
+# What these quads owe to groups of equal things. For each: whether it says of
+# a member of a group that it is the same as a member, which no rule concludes.
+# Then the facts that it is another name for: facts of its graph or of a shared
+# one that differ only in which names of equal things they use. `goal` says
+# which quad each is of.
+pub originals(db, request, goals) = {
+    rep = request::rep.
+    maps = all_of(db).
+    n = count(goals[0]).
+    if(
+        !equality::any(maps, rep),
+        (same: repeated(0, n), goal: ints([]), quads: empty(4), stated: ints([])),
+        {
+            stands = equality::canon(maps, rep, goals).
+            shown = combine(">", store::holds(maps::layers, stands), 0).
+            one = store::all(
+                [
+                    shown,
+                    combine("==", stands[1], repeated(request::same, n)),
+                    combine("==", stands[0], stands[2]),
+                    equality::mentioned(maps, rep, stands[0], stands[3])
+                ]
+            ).
+            # Every way to name what the quads that are shown say.
+            rows = whereTrue(shown).
+            start = [rows, gather(stands[0], rows), gather(stands[1], rows), gather(stands[2], rows), gather(stands[3], rows)].
+            expand(state, k) = {
+                names = equality::members(maps, rep, state[k + 1], state[4]).
+                [if(i == k + 1, names::term, gather(state[i], names::parent)) for i in [0, 1, 2, 3, 4]]
+            }.
+            named = iterate(start, 3, expand).
+            in_(graphs) = [named[0], named[1], named[2], named[3], graphs].
+            tables = concat(
+                [in_(named[4])],
+                [in_(repeated(h, count(named[0]))) for h in request::shared]
+            ).
+            found = store::unique(stacked5(tables)).
+            quads = [found[1], found[2], found[3], found[4]].
+            at = found[0].
+            stated = combine(">", store::holds(db::layers, quads), 0).
+            held = store::either(stated, combine(">", store::holds(beneath(db), quads), 0)).
+            other = store::negate(
+                store::all([combine("==", quads[k], gather(goals[k], at)) for k in [0, 1, 2, 3]])
+            ).
+            keep = whereTrue(store::both(held, other)).
+            (
+                same: one,
+                goal: gather(at, keep),
+                quads: store::pick(quads, keep),
+                stated: gather(stated, keep)
+            )
+        }
+    )
+}.
+stacked5(tables) = [store::glue([t[k] for t in tables]) for k in [0, 1, 2, 3, 4]].
+
 # Which of these quads are stated, and which are derived.
 pub kinds(db, quads) = [store::holds(db::layers, quads), store::holds(beneath(db), quads)].
