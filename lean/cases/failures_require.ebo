@@ -1,0 +1,8 @@
+# Requirements that do not hold.
+...std::prelude.
+# --- 0.
+require(false, 1).
+# --- 1.
+require(false, 1 / 0, message: "custom").
+# --- 2.
+require(1, 2).

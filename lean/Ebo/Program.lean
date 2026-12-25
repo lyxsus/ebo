@@ -865,6 +865,15 @@ def chosen (iri : String) : List Expr → Option (Expr × Expr × Expr)
   | [c, a, b] => bif iri == "urn:ebo:std:prelude#if" then some (c, a, b) else none
   | _ => none
 
+/-- The parts of `require(condition, value)`: the value is evaluated only if the
+condition holds. The last part is what a refusal says. -/
+def required (iri : String) : List Expr → Option (Expr × Expr × String)
+  | [c, a] => bif iri == "urn:ebo:std:prelude#require" then some (c, a, "precondition failed")
+      else none
+  | [c, a, .str why] =>
+    bif iri == "urn:ebo:std:prelude#require(message)" then some (c, a, why) else none
+  | _ => none
+
 def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) : Outcome :=
   match e with
   | .int n => .ok (.int n)
@@ -884,9 +893,15 @@ def evalWith (h : Host) (ev : Env → Expr → Outcome) (env : Env) (e : Expr) :
         | .bool true => ev env a
         | .bool false => ev env b
         | v => (Reply.need "a Boolean" v.inert).outcome h "if" [v]
-      | none =>
-        bif defined.contains iri then all (ev env) args (standard h (apply h ev) iri)
-        else h.eval env (.call (.std iri) args)
+      | none => match required iri args with
+        | some (c, a, why) => (ev env c).bind fun
+          | .bool true => ev env a
+          | .bool false => .failed why
+          | v => (bif v.inert then .fails "require expects a Boolean condition" else .ask :
+              Reply).outcome h "require" [v]
+        | none =>
+          bif defined.contains iri then all (ev env) args (standard h (apply h ev) iri)
+          else h.eval env (.call (.std iri) args)
     | f => all (ev env) args (apply h ev f)
   | .index e key => (ev env e).bind fun v => (ev env key).bind fun k =>
     (at_ v k).outcome h "index" [v, k]
@@ -1106,9 +1121,17 @@ theorem le_evalWith (h : Host) {ev ev' : Env → Expr → Outcome}
         · exact le _ _
         · exact le_reply _ _ _ _
       | none =>
-        cases defined.contains _
-        · exact le_unknown _ _
-        · exact le_all (le _) _ fun _ => le_standard h (le_apply h le) _ _
+        cases required _ _ with
+        | some parts =>
+          refine le_bind (le _ _) fun v => ?_
+          split
+          · exact le _ _
+          · exact Outcome.le.refl _
+          · exact le_reply _ _ _ _
+        | none =>
+          cases defined.contains _
+          · exact le_unknown _ _
+          · exact le_all (le _) _ fun _ => le_standard h (le_apply h le) _ _
     · exact le_all (le _) _ fun _ => le_apply h le _ _
   case index => exact le_bind (le _ _) fun _ => le_bind (le _ _) fun _ => le_reply _ _ _ _
   case decimal => exact le_reply _ _ _ _

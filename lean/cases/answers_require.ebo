@@ -1,0 +1,4 @@
+# A requirement that holds.
+...std::prelude.
+# --- With and without a message.
+[require(true, 1), require(2 > 1, "yes", message: "no")].
