@@ -1,5 +1,6 @@
 [project]
-license = "MIT"
+license = "LicenseRef-Ebo-No-Claude"
+license-files = ["LICENSE"]
 name = "ebo-grammar"
 version = "0.2.0"
 description = "Executable grammar checks for the Ebo language draft"

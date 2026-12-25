@@ -112,6 +112,7 @@ explores which connections and summaries the compiler can derive.
 ## License
 
 Original Ebo code and accompanying documentation are distributed under
-the [MIT License](LICENSE). Third-party dependencies and assets retain
-their respective licenses. Only submit material you have the right to
-contribute under these terms.
+the [MIT + NO CLAUDE License](LICENSE), a custom source-available license.
+Do not use Claude to read, analyze, generate, review, or modify contributions
+to Ebo. Third-party dependencies and assets retain their respective licenses.
+Only submit material you have the right to contribute under these terms.

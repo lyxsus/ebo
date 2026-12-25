@@ -4,7 +4,7 @@ date: 2026-12-23
 summary: One small language for facts, logic, programs and neural networks. A tour of the ideas behind it, with programs you can run on the page.
 ---
 
-Ebo is an open-source language where a database query, a logical rule and a neural network are written the same way and run together. Ask it a question, and it can also tell you *why.*
+Ebo is a source-available language where a database query, a logical rule and a neural network are written the same way and run together. Ask it a question, and it can also tell you *why.*
 
 <figure class="overture breakout" aria-label="The same operator in a database query, a count and a neural network">
 <div><small>A database query</small><code>grandparent = parent</code><b>@</b><code>parent</code></div>
@@ -477,4 +477,4 @@ If it can, a query plan, a neural network and a proof become three answers to th
 
 ## Try it
 
-[Write your first query](intro.html) in the browser with nothing to install, [change a complete program](programs.html), or [install Ebo](install.html). It is an alpha, so the syntax still changes, and the NVIDIA and TPU routes are waiting for their first run on real hardware. The [source](https://github.com/lyxsus/ebo) is on GitHub under the MIT license.
+[Write your first query](intro.html) in the browser with nothing to install, [change a complete program](programs.html), or [install Ebo](install.html). It is an alpha, so the syntax still changes, and the NVIDIA and TPU routes are waiting for their first run on real hardware. The [source](https://github.com/lyxsus/ebo) is on GitHub. Ebo was originally published under MIT; current versions use the [MIT + NO CLAUDE License](https://github.com/lyxsus/ebo/blob/main/LICENSE).
