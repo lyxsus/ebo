@@ -2679,9 +2679,16 @@ impl Run<'_, '_> {
     #[inline(never)]
     fn part(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
         // SAFETY: a copy of the value runs no code that could change the frame.
-        if let Some(v) = unsafe { reach(code, frame) } {
-            return Some(v.clone());
+        match unsafe { reach(code, frame) } {
+            Some(v) => Some(v.clone()),
+            None => self.made_part(code, frame),
         }
+    }
+
+    /// The same for a part of a value that is not there yet. This needs much
+    /// more room on the stack.
+    #[inline(never)]
+    fn made_part(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
         match code {
             Code::Member(base, name, hint, at) => self.member(base, name, hint, at, frame),
             Code::Index(parts, at) => self.index(parts, at, frame),
@@ -2750,7 +2757,16 @@ impl Run<'_, '_> {
     }
 
     /// Whether a condition holds, or else its value, which is not a Boolean.
+    #[inline]
     fn truth(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Result<bool, Value>> {
+        match plain_truth(code, frame) {
+            Some(yes) => Some(Ok(yes)),
+            None => self.computed_truth(code, frame),
+        }
+    }
+
+    #[inline(never)]
+    fn computed_truth(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Result<bool, Value>> {
         let v = match code {
             Code::Equal(expected, parts, at) => {
                 let test = |a: &Value, b: &Value| {
@@ -3732,22 +3748,20 @@ fn contains(list: &Value, item: &Value) -> Option<bool> {
 unsafe fn reach<'v>(code: &'v Code, frame: &'v Rc<Frame>) -> Option<&'v Value> {
     match code {
         Code::Constant(v) => Some(v),
-        Code::Read(up, at) | Code::Demand(up, at, _) => {
-            let home = outward(frame, *up)?;
-            // SAFETY: the caller promises that nothing writes to the places.
-            match unsafe { home.places.try_borrow_unguarded() }
-                .ok()?
-                .get(*at)?
-            {
-                Place::Full(v) => Some(v),
+        // SAFETY: the caller promises that nothing writes to the places.
+        Code::Read(up, at) | Code::Demand(up, at, _) => unsafe { placed(frame, *up, *at) },
+        Code::Member(base, name, hint, _) => {
+            let base = match &**base {
+                // SAFETY: as above.
+                Code::Read(up, at) => unsafe { placed(frame, *up, *at) },
+                // SAFETY: as above.
+                base => unsafe { reach(base, frame) },
+            };
+            match base? {
+                Value::Record(fields) => fields.near(name, hint),
                 _ => None,
             }
         }
-        // SAFETY: as above.
-        Code::Member(base, name, hint, _) => match unsafe { reach(base, frame) }? {
-            Value::Record(fields) => fields.near(name, hint),
-            _ => None,
-        },
         Code::Index(parts, _) => {
             // SAFETY: as above.
             let (base, key) = unsafe { (reach(&parts[0], frame)?, reach(&parts[1], frame)?) };
@@ -3760,6 +3774,42 @@ unsafe fn reach<'v>(code: &'v Code, frame: &'v Rc<Frame>) -> Option<&'v Value> {
         }
         _ => None,
     }
+}
+
+/// The value in a place, if there is one already.
+///
+/// # Safety
+///
+/// Nothing may write to a place of these frames while the answer is in use.
+#[inline(always)]
+unsafe fn placed(frame: &Rc<Frame>, up: usize, at: usize) -> Option<&Value> {
+    let home = outward(frame, up)?;
+    // SAFETY: the caller promises that nothing writes to the places.
+    match unsafe { home.places.try_borrow_unguarded() }
+        .ok()?
+        .get(at)?
+    {
+        Place::Full(v) => Some(v),
+        _ => None,
+    }
+}
+
+/// Most conditions compare a value that is there with a text or a number.
+#[inline]
+fn plain_truth(code: &Code, frame: &Rc<Frame>) -> Option<bool> {
+    let Code::Equal(expected, parts, _) = code else {
+        return None;
+    };
+    let Code::Constant(b) = &parts[1] else {
+        return None;
+    };
+    // SAFETY: a comparison runs no code that could change the frame.
+    let equal = match (unsafe { reach(&parts[0], frame) }?, b) {
+        (Value::String(a), Value::String(b)) => a == b,
+        (Value::Integer(a), Value::Integer(b)) => a == b,
+        _ => return None,
+    };
+    Some(equal == *expected)
 }
 
 fn clear(frame: &Frame, places: &[usize]) {

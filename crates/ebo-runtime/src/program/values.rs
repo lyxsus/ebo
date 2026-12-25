@@ -273,11 +273,17 @@ impl Fields {
         Self::shaped(names, fields.into_iter().map(|f| f.1))
     }
     /// A field that stands where the last record with these names had it.
+    #[inline]
     pub(crate) fn near(&self, name: &str, hint: &Near) -> Option<&Value> {
         let names = NonNull::from(&**self.names());
         if hint.known.get() == Some(names) {
             return self.all().get(hint.at.get());
         }
+        self.far(name, hint, names)
+    }
+    #[cold]
+    #[inline(never)]
+    fn far(&self, name: &str, hint: &Near, names: NonNull<Vec<String>>) -> Option<&Value> {
         let at = self.find(name).ok()?;
         *hint.names.borrow_mut() = self.names().clone();
         hint.known.set(Some(names));
