@@ -804,6 +804,35 @@ def said : Option String → Reply
   | some t => .value (.str t)
   | none => .ask
 
+/-- A whole number or a fraction as a numerator and a denominator. -/
+def asRatio : Value → Option (Int × Nat)
+  | .int n => some (n, 1)
+  | .frac n d => some (n, d)
+  | _ => none
+
+def exactNumbers : List Value → Reply ⊕ List (Value × Int × Nat)
+  | [] => .inr []
+  | v :: rest => match asRatio v with
+    | none => .inl <| match v with
+      | .str _ | .bool _ => .fails "expected an exact rational"
+      | _ => .ask
+    | some r => match exactNumbers rest with
+      | .inl e => .inl e
+      | .inr rs => .inr ((v, r) :: rs)
+
+/-- `max` or `min` of whole numbers and fractions. -/
+def extreme (largest : Bool) (items : List Value) : Reply := match exactNumbers items with
+  | .inl r => r
+  | .inr [] => .ask
+  | .inr (first :: rest) =>
+    let less (a b : Value × Int × Nat) : Bool := decide (a.2.1 * b.2.2 < b.2.1 * a.2.2)
+    .value (rest.foldl (init := first) fun best next =>
+      bif (if largest then less best next else less next best) then next else best).1
+
+def floor (v : Value) : Reply := match asRatio v with
+  | some (n, d) => .value (.int (Int.fdiv n d))
+  | none => .ask
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -823,6 +852,11 @@ def logic (iri : String) (args : List Value) : Reply :=
     .value (.snapshot (g.distinct.minus h) (.only []))
   | "urn:ebo:std:rdf#asserted", [.snapshot g (.only [])] => .value (.graph g.distinct)
   | "urn:ebo:std:rdf#isomorphic", [.graph g, .graph h] => isomorphic g h
+  | "urn:ebo:std:math#max", [.list items] => extreme true items
+  | "urn:ebo:std:math#max", [a, b] => extreme true [a, b]
+  | "urn:ebo:std:math#min", [.list items] => extreme false items
+  | "urn:ebo:std:math#min", [a, b] => extreme false [a, b]
+  | "urn:ebo:std:math#floor", [v] => floor v
   | "urn:ebo:std:json#null", [] => .value nullValue
   | "urn:ebo:std:json#toJson", [v] => said (writeJson 100 v)
   | "urn:ebo:std:json#jsonKind", [v] => said (kindOfJson v)
@@ -916,6 +950,7 @@ def defined : List String :=
     "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
     "urn:ebo:std:rdf#add", "urn:ebo:std:rdf#remove", "urn:ebo:std:rdf#asserted",
     "urn:ebo:std:rdf#isomorphic",
+    "urn:ebo:std:math#max", "urn:ebo:std:math#min", "urn:ebo:std:math#floor",
     "urn:ebo:std:json#null", "urn:ebo:std:json#toJson", "urn:ebo:std:json#jsonKind", "urn:ebo:std:json#isNull",
     "urn:ebo:std:text#lines", "urn:ebo:std:csv#parseCsv", "urn:ebo:std:csv#toCsv", "urn:ebo:std:math#gcd", "urn:ebo:std:math#lcm", "urn:ebo:std:text#codepoints",
     "urn:ebo:std:text#trim", "urn:ebo:std:text#upper", "urn:ebo:std:text#lower", "urn:ebo:std:text#words", "urn:ebo:std:text#split", "urn:ebo:std:text#join", "urn:ebo:std:text#replace", "urn:ebo:std:text#parseInt"] ++ Dense.names
