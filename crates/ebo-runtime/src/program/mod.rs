@@ -236,7 +236,8 @@ pub enum Value {
     ResourceRoot(Instance, Box<String>),
     Projection(Rc<Value>, Box<std::collections::BTreeSet<String>>),
     Module(Instance),
-    Namespace(Box<Vec<Value>>),
+    /// Shared, since the weights of a model are one with hundreds of names.
+    Namespace(Rc<Vec<Value>>),
     Single(Box<Named>),
     Candidates(Box<Vec<Candidate>>),
     Function(Instance, BindingId),

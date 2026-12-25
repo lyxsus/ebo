@@ -78,6 +78,30 @@ fn arbitrary_rank_empty_and_scalar_shapes() {
 }
 
 #[test]
+fn whole_byte_and_packed_values_are_picked_alike() {
+    for name in ["UInt7", "UInt8", "Int16", "Int32", "UInt64"] {
+        // Start inside a larger tensor.
+        let values: Vec<_> = (0..48).map(Scalar::Int).collect();
+        let all = Tensor::from_values(ty(name), vec![2, 2, 3, 4], &values).unwrap();
+        let t = all.prefix(&[1]).unwrap();
+        for axis in 0..3 {
+            let (n, stride) = (t.shape()[axis], [12, 4, 1][axis]);
+            for picked in [vec![1, 0, 1], vec![0, 1], vec![1], vec![n - 1, 0, 1, n - 1]] {
+                let g = t.gather(axis, &picked).unwrap();
+                for i in 0..g.len() {
+                    let (block, inner) = (i / stride, i % stride);
+                    let (outer, k) = (block / picked.len(), block % picked.len());
+                    let from = (outer * n + picked[k]) * stride + inner;
+                    assert_eq!(g.get(i).unwrap(), t.get(from).unwrap(), "{name} {axis}");
+                }
+            }
+            let end = t.gather(axis, &(1..n).collect::<Vec<_>>()).unwrap();
+            assert_eq!(t.slice(axis, 1..n).unwrap(), end);
+        }
+    }
+}
+
+#[test]
 fn interior_slices_gather_repetitions_and_nonfinite_patterns() {
     let t = Tensor::from_values(
         ty("UInt5"),

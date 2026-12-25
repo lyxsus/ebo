@@ -220,8 +220,25 @@ impl Tensor {
         let count = elements(&shape)?;
         let width = self.dtype.bits();
         let mut out = allocate(self.dtype.byte_len(count)?)?;
-        if count != 0 {
-            let stride = elements(&shape[axis + 1..])?;
+        let stride = elements(&shape[axis + 1..])?;
+        if count != 0 && width.is_multiple_of(8) && self.bit.is_multiple_of(8) {
+            // Whole bytes. Neighbours that stay neighbours are copied at once.
+            let bytes = self.bytes();
+            let step = stride * width / 8;
+            let blocks = bytes.as_slice().chunks_exact(n * step);
+            for (from, to) in blocks.zip(out.chunks_exact_mut(size * step)) {
+                let mut i = 0;
+                while i < size {
+                    let (start, first) = (i, index(i));
+                    i += 1;
+                    while i < size && index(i) == first + i - start {
+                        i += 1;
+                    }
+                    let run = first * step..(first + i - start) * step;
+                    to[start * step..i * step].copy_from_slice(&from[run]);
+                }
+            }
+        } else if count != 0 {
             for i in 0..count {
                 let block = i / stride;
                 let source = (block / size * n + index(block % size)) * stride + i % stride;

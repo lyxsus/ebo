@@ -4,8 +4,8 @@ use super::{
     Engine, Env, Value,
     binary::integer,
     calls::Args,
-    dense::{Matrix, product},
-    fuse,
+    dense::{Matrix, each, product},
+    fuse, math32,
     weights::ModelCache,
 };
 use crate::{
@@ -206,7 +206,7 @@ impl Array {
             let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let mut total = 0.;
             for x in row.iter_mut() {
-                *x = super::math32::exp(*x - max);
+                *x = math32::exp(*x - max);
                 total += *x
             }
             for x in row {
@@ -605,25 +605,18 @@ fn apply(name: &str, xs: &[Value], metal: bool) -> Result<Value> {
                     // score equals the minimum representable number.
                     return a.encode();
                 }
-                _ => {
-                    for x in &mut a.data {
-                        let v = *x;
-                        *x = match name {
-                            "gelu" => {
-                                0.5 * v * (1. + libm::erff(v * std::f32::consts::FRAC_1_SQRT_2))
-                            }
-                            "geluNew" => {
-                                0.5 * v * (1. + super::math32::tanh(0.7978846 * (v + 0.044715 * v * v * v)))
-                            }
-                            "silu" => v / (1. + super::math32::exp(-v)),
-                            "sin" => super::math32::sin(v),
-                            "cos" => super::math32::cos(v),
-                            "sqrt" => v.sqrt(),
-                            "rsqrt" => v.sqrt().recip(),
-                            _ => return Err(format!("invalid arguments for {name}")),
-                        }
-                    }
-                }
+                "gelu" => each(&mut a.data, |v| {
+                    0.5 * v * (1. + libm::erff(v * std::f32::consts::FRAC_1_SQRT_2))
+                }),
+                "geluNew" => each(&mut a.data, |v| {
+                    0.5 * v * (1. + math32::tanh(0.7978846 * (v + 0.044715 * v * v * v)))
+                }),
+                "silu" => each(&mut a.data, |v| v / (1. + math32::exp(-v))),
+                "sin" => each(&mut a.data, math32::sin),
+                "cos" => each(&mut a.data, math32::cos),
+                "sqrt" => each(&mut a.data, f32::sqrt),
+                "rsqrt" => each(&mut a.data, |v| v.sqrt().recip()),
+                _ => return Err(format!("invalid arguments for {name}")),
             }
             a.output()
         }

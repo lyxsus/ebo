@@ -308,6 +308,20 @@ fn spread<P: Send>(parts: Vec<P>, work: impl Fn(P) + Sync) {
     }
 }
 
+/// How many numbers one thread computes a function of at once.
+const RUN: usize = 512;
+
+/// Replace each number by a function of it.
+pub(super) fn each(values: &mut [f32], f: impl Fn(f32) -> f32 + Sync) {
+    let one = |part: &mut [f32]| part.iter_mut().for_each(|v| *v = f(*v));
+    let run = RUN.max(values.len().div_ceil(threads() * 4));
+    if values.len() < 2 * RUN || threads() == 1 {
+        one(values)
+    } else {
+        spread(values.chunks_mut(run).collect(), one)
+    }
+}
+
 /// z = x @ w for row-major x[m, k] and z[m, n].
 pub(super) fn product<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, z: &mut [T]) {
     if x.is_empty() || w.cells.is_empty() || z.is_empty() {
@@ -523,6 +537,15 @@ mod tests {
                 (s as f32 / u32::MAX as f32 - 0.5) * 2f32.powi((s % 24) as i32 - 12)
             })
             .collect()
+    }
+    #[test]
+    fn a_function_of_each_number_reaches_all_of_them() {
+        for n in [0, 1, 2 * RUN - 1, 2 * RUN, 3072, 40_001] {
+            let mut z = numbers(n, 3);
+            let expected: Vec<_> = z.iter().map(|v| (v * 3. + 1.).to_bits()).collect();
+            each(&mut z, |v| v * 3. + 1.);
+            assert!(z.iter().map(|v| v.to_bits()).eq(expected), "{n}");
+        }
     }
     fn scalar<T: Real, C: Cell<T>>(x: &[T], w: Matrix<'_, C>, n: usize) -> Vec<T> {
         let mut out = vec![];
