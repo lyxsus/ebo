@@ -165,6 +165,8 @@ class GrammarTests(unittest.TestCase):
             ("if { x => 1; else => 2 }", "choice"),
             ("if { x < 1 => y => y; ready => 2; else => else => 3; }", "choice"),
             ("if(x, 1, 2)", "call"),
+            ("when { x: 1; otherwise: 2; }", "guarded_choice"),
+            ("when { x < 1: when { y: 2; otherwise: 3 }; otherwise: 4 }", "guarded_choice"),
             ("A -> B -> C", "arrow_type"),
             ("x in A implies x in B", "implies"),
             ("[1, -2, 3e-2]", "list_expr"),
@@ -182,12 +184,18 @@ class GrammarTests(unittest.TestCase):
             "if { x => 1, else => 2 }",
             "if { x => 1; else 2 }",
             "if { x => 1; else => 2; y => 3 }",
+            "when { x: 1 }",
+            "when { otherwise: 1 }",
+            "when { x: 1; }",
+            "when { x: 1; otherwise: 2; y: 3 }",
+            "when { x: 1; otherwise: 2; otherwise: 3 }",
         ):
             with self.subTest(source=source), self.assertRaises(SyntaxError):
                 parse(source, "expression")
         # Without an arrow the same braces still describe a resource.
         fact = parse("if { likes tea }.").children[0]
         self.assertEqual(fact.data, "fact")
+        self.assertEqual(parse("when { likes tea }.").children[0].data, "fact")
         guard = parse("[x for x in xs if if { x => a; else => b }]", "expression")
         self.assertEqual(guard.children[0].data, "comprehension")
 

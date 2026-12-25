@@ -138,10 +138,10 @@ fn formatting_uses_the_open_revision_utf16_and_the_cli_formatter() {
 }
 
 #[test]
-fn formatting_separates_top_level_shapes() {
+fn formatting_separates_top_level_shapes_and_public_functions() {
     let uri = "untitled:paragraphs.ebo";
-    let input = "shape A { x:Int }.\nshape B { y:Int }.";
-    let formatted = "shape A { x: Int }.\n\nshape B { y: Int }.\n";
+    let input = "shape A { x:Int }.\nshape B { y:Int }.\nhelper(x)=x.\npub query(x)=helper(x).\npub queryInput(x)=query(x).";
+    let formatted = "shape A { x: Int }.\n\nshape B { y: Int }.\n\nhelper(x) = x.\n\npub query(x) = helper(x).\n\npub queryInput(x) = query(x).\n";
     let messages = exchange([
         json!({"id":1,"method":"initialize","params":{"capabilities":{}}}),
         json!({"method":"initialized","params":{}}),

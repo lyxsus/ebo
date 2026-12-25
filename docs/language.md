@@ -511,8 +511,11 @@ weights = solve((M @ ?w) == target).
 - In an expression a bare name refers to a definition, a parameter or an import.
   Write `::name` for an RDF term. Facts, patterns and types read a bare name as a
   term. An unbound name in an expression is error M003, with the closest spelling.
-- `if { test => value; else => value }` returns the value of the first test that
-  holds. The `else` arm is required. `if(test, yes, no)` covers a single test.
+- `when { test: value; otherwise: value; }` returns the value of the first
+  condition that holds. It takes one or more conditions and requires a final
+  `otherwise` arm. Unselected values and later conditions are not evaluated.
+  `if(test, yes, no)` covers a single test. The earlier arrow form
+  `if { test => value; else => value }` remains supported.
   `&`, `|` and `!` combine tests, and skip a right side that cannot matter.
 - `?x` is a logical variable. `$t` captures a lexical value inside a pattern.
   A pattern signature lists its projected variables. Other witnesses stay local.
@@ -552,7 +555,7 @@ case in `if { }`.
 Names use Unicode word characters and cannot begin with a decimal digit.
 The reserved unqualified words are `namespace`, `import`, `as`, `from`, `graph`,
 `pattern`, `in`, `implies`, `true` and `false`. Use a qualified name or an
-absolute IRI for other spellings. `pub`, `shape`, `if` and `else` are contextual.
+absolute IRI for other spellings. `pub`, `shape`, `if`, `else`, `when` and `otherwise` are contextual.
 `#` starts a line comment outside tokens.
 Strings use double quotes and JSON-style escapes. Language tags attach directly
 as in `"Bo"@en`. For matrix multiplication following a string, separate `@`

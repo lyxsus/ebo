@@ -96,7 +96,7 @@ spread: "..." expr
      | "graph" graph_value_body              -> graph_value
      | "[" expr (_FOR NAME "in" expr)+ [_GUARD expr] "]" -> comprehension
      | "[" [expr ("," expr)*] "]"            -> list_expr
-     | structure | named_shape | choice | block
+     | structure | named_shape | choice | guarded_choice | block
 ?product_value: "(" expr ")"                     -> grouped
               | "(" ")"                          -> tuple_value
               | "(" expr "," [argument ("," argument)* ","?] ")" -> tuple_value
@@ -106,10 +106,12 @@ spread: "..." expr
 // the arrow is a condition here. It never introduces a lambda parameter.
 choice: _CHOICE "{" arm (";" arm)* ";" _ELSE "=>" expr ";"? "}"
 arm: arrow "=>" expr
+guarded_choice: _WHEN "{" guarded_arm (";" guarded_arm)* ";" _OTHERWISE ":" expr ";"? "}"
+guarded_arm: arrow ":" expr
 block: "{" (declaration ".")* block_result? "}"
 block_result: expr
 graph_value_body: "{" ((fact | spread) ".")* "}"
-%declare _FOR _GUARD _OPT_CELL _SHAPEINTRO _PUB _BIND _SHAPE SUFFIX _VOCAB _CHOICE _ELSE
+%declare _FOR _GUARD _OPT_CELL _SHAPEINTRO _PUB _BIND _SHAPE SUFFIX _VOCAB _CHOICE _ELSE _WHEN _OTHERWISE
 
 // In an expression, braces construct a structural type. In an RDF object
 // position they construct a blank node. Group a compound field type with ().

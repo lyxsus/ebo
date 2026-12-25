@@ -96,9 +96,12 @@ unchanged.
 
 ## Choices
 
-`if { test => value; test => value; else => value }` replaces nested `if` calls. The
-call `if(test, yes, no)` stays for a single condition. A test that is not a Boolean
-now reports `a condition must be a Boolean`.
+`when { test: value; test: value; otherwise: value; }` is the guarded expression
+for an ordered chain of conditions. Its single final `otherwise` arm is required;
+conditions and values remain lazy as in nested `if` calls. The earlier
+`if { test => value; else => value }` remains valid. The call
+`if(test, yes, no)` stays for a single condition. A reached non-Boolean condition
+reports `a condition must be a Boolean`.
 
 ## One home for each library name
 

@@ -307,6 +307,7 @@ fn source(command: &str, args: &[String]) -> Result<bool, String> {
             if ok
                 && select.is_none()
                 && execution.model.is_none()
+                && execution.device.is_none()
                 && !execution.locked
                 && !execution.offline
                 && execution.profile == ebo_modules::Profile::Auto

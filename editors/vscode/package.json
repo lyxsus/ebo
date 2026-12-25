@@ -19,6 +19,13 @@
         "icon": { "light": "./icons/ebo.svg", "dark": "./icons/ebo.svg" }
       }
     ],
+    "grammars": [
+      {
+        "language": "ebo",
+        "scopeName": "source.ebo",
+        "path": "./syntaxes/ebo.tmLanguage.json"
+      }
+    ],
     "configurationDefaults": {
       "[ebo]": {
         "editor.tabSize": 4,

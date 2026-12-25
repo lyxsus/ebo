@@ -84,7 +84,7 @@ See [facts and graphs](data.html) for working records and both export formats.
 | `by(n)(x) = x * n.` | Supply arguments in stages. |
 | `x => x + 1` | An unnamed function, also called a lambda. |
 | `if(ready, 1, 2)` | One condition and two values. |
-| `if { a => 1; b => 2; else => 3 }` | The value of the first condition that holds. [See an example](#choose-between-several-cases). |
+| `when { a: 1; b: 2; otherwise: 3; }` | The value of the first condition that holds. [See an example](#choose-between-several-cases). |
 | `pattern(?a) { ?a likes ?t. }` | Return a column named a. Keep the topic as a witness. |
 | `?x`, `$t` | Bind an unknown, or capture an outer value in a pattern. |
 | `shape { email: String?; employer: Company+ }` | An RDF shape. No suffix means one, `?` at most one, `+` one or more and `*` any number. |
@@ -96,22 +96,22 @@ In a class header `:` asserts membership. In a definition or output annotation i
 
 ## Choose between several cases
 
-List the conditions in order, each with its value. Ebo takes the first one that holds, and does not evaluate the rest. `else` covers everything that is left, so it is always the last line.
+List the conditions in order, each with its value. Ebo takes the first one that holds, and does not evaluate the rest. `otherwise` covers everything that is left, so it is always the last arm and is required.
 
 ```ebo
 ...std::prelude.
-delivery(cents, express) = if {
-    express => 900;
-    cents >= 5000 => 0;
-    cents < 0 | cents > 100000 => require(false, 0, message: "check the total");
-    else => 450
+delivery(cents, express) = when {
+    express: 900;
+    cents >= 5000: 0;
+    cents < 0 | cents > 100000: require(false, 0, message: "check the total");
+    otherwise: 450;
 }.
 prices = [delivery(1200, false), delivery(5000, false), delivery(1200, true)].
 ```
 
 The prices are 450, 0 and 900. `|` between two conditions means *or*, `&` means *and*, and `!` means *not*. Like the choice itself, `|` and `&` skip the right side when the left side already decides. `&` binds tighter than `|`.
 
-With a single condition, `if(ready, 1, 2)` is shorter. Both forms can be used anywhere a value can.
+With a single condition, `if(ready, 1, 2)` is shorter. Both forms can be used anywhere a value can. The earlier `if { condition => value; else => value }` spelling remains supported.
 
 ## Bare names
 

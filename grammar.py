@@ -10,8 +10,8 @@ from lark import Lark, Token, Tree, UnexpectedInput
 STARTS = ("program", "dataset", "expression")
 
 
-def _is_choice(tokens: list[Token], at: int) -> bool:
-    """An arrow at the top level of the braces separates a choice from a fact."""
+def _is_choice(tokens: list[Token], at: int, delimiter: str = "=>") -> bool:
+    """A delimiter at the top level separates a choice from a fact."""
     if at + 1 >= len(tokens) or tokens[at + 1] != "{":
         return False
     depth = 0
@@ -22,7 +22,7 @@ def _is_choice(tokens: list[Token], at: int) -> bool:
             if depth == 0:
                 return False
             depth -= 1
-        elif token == "=>" and depth == 0:
+        elif token == delimiter and depth == 0:
             return True
     return False
 
@@ -120,6 +120,18 @@ class ContextualNames:
                     tokens[i] = token.update(type="_GUARD")
             if tokens[i].type == "NAME" and token == "if" and _is_choice(tokens, i):
                 tokens[i] = token.update(type="_CHOICE")
+            elif tokens[i].type == "NAME" and token == "when" and _is_choice(tokens, i, ":"):
+                tokens[i] = token.update(type="_WHEN")
+            elif (
+                token.type == "NAME"
+                and token == "otherwise"
+                and nxt == ":"
+                and prev == ";"
+                and stack
+                and stack[-1][0] > 0
+                and tokens[stack[-1][0] - 1].type == "_WHEN"
+            ):
+                tokens[i] = token.update(type="_OTHERWISE")
             elif (
                 token.type == "NAME"
                 and token == "else"
@@ -134,7 +146,7 @@ class ContextualNames:
                 shape = (
                     token == "{"
                     and prev != "::"
-                    and (prev is None or prev.type != "_SHAPEINTRO")
+                    and (prev is None or prev.type not in ("_SHAPEINTRO", "_WHEN"))
                     and (i < 2 or tokens[i-2].type != "_TARGET_SHAPE")
                     and nxt is not None
                     and nxt.type in ("NAME", "QUALIFIED", "IRI")
