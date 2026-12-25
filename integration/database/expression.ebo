@@ -634,12 +634,71 @@ called(name, a) = if {
     };
     else => node(asDouble(a::value), a::value::ok, 0, true)
 }.
+# A division by a whole constant such as 4 or 100 ends after a few digits, so
+# it stays exact as a multiplication by 0.25 or 0.01.
+reciprocal(e) = {
+    n = if(
+        e::op == "Constant",
+        {
+            term = terms::parse(e::key).
+            short = matchesRegex(term::x, "^[1-9][0-9]{0,5}$").
+            if(terms::number(term)::rank == 0 & short, parseInt(term::x), 0)
+        },
+        0
+    ).
+    places = if(n == 0, [], [s for s in arange(0, 7, 1) if floor(10 ^ s / n) * n == 10 ^ s]).
+    if(count(places) == 0, missed, found((by: floor(10 ^ places[0] / n), scale: places[0])))
+}.
+divided(t, a, b, divisor) = {
+    r = reciprocal(divisor).
+    exact = if(a::tag == "Some" & r::tag == "Some", true, false).
+    if(
+        exact,
+        if(
+            a::value::real,
+            applied("Divide", a, b),
+            applied(
+                "Multiply",
+                a,
+                node(column(t, r::value::by), repeated(1, t::size), r::value::scale, false)
+            )
+        ),
+        applied("Divide", a, b)
+    )
+}.
+# IF takes the number of the branch that its condition picks. Both branches
+# have to read the same way.
+chosen(ctx, t, condition, a, b) = {
+    both = if(a::tag == "Some", b::tag == "Some", false).
+    alike = if(both, a::value::real == b::value::real, false).
+    if(
+        !alike,
+        missed,
+        {
+            c = truth(ctx, t, condition).
+            first = combine("==", c, 1).
+            pick(x, y) = choose(first, x, y).
+            known = combine(">=", c, 0).
+            scale = max(a::value::scale, b::value::scale).
+            x = if(a::value::real, a::value, scaled(a::value, scale)).
+            y = if(b::value::real, b::value, scaled(b::value, scale)).
+            node(
+                pick(x::value, y::value),
+                store::both(known, pick(x::ok, y::ok)),
+                scale,
+                a::value::real
+            )
+        }
+    )
+}.
 numberNode(ctx, t, e, double) = {
     arg(i) = numberNode(ctx, t, e::args[i], double).
     if {
         e::op == "Variable" => variableNode(ctx, t, e::name, double);
         e::op == "Constant" => constantNode(t, e::key);
-        e::op in ["Add", "Subtract", "Multiply", "Divide"] => applied(e::op, arg(0), arg(1));
+        e::op == "Divide" => divided(t, arg(0), arg(1), e::args[1]);
+        e::op in ["Add", "Subtract", "Multiply"] => applied(e::op, arg(0), arg(1));
+        e::op == "If" => chosen(ctx, t, e::args[0], arg(1), arg(2));
         e::op == "Negate" => applied("Subtract", constantNode(t, ZERO), arg(0));
         e::op == "Plus" => applied("Add", constantNode(t, ZERO), arg(0));
         function(e) => called(e::name, arg(0));
@@ -714,7 +773,7 @@ arithmetic(ctx, t, e) = {
     )
 }.
 measured(e) = if(e::op == "Call", e::name == "STRLEN", false).
-calculated(e) = e::op in ARITHMETIC | function(e) | measured(e).
+calculated(e) = e::op in ARITHMETIC | e::op == "If" | function(e) | measured(e).
 computes(e) = calculated(e::args[0]) | calculated(e::args[1]).
 
 pub truth(ctx, t, e) = {
