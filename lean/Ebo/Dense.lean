@@ -642,6 +642,28 @@ def linear (x w : Tensor) : Reply :=
     | _, _, _, _ => .ask
   else .ask
 
+/-- `lora(x, w, a, b, scale)` is `linear(x, w) + ((x @ a) @ b) * scale`, with adapter
+matrices `a` of `[in, rank]` and `b` of `[rank, out]`, in Float32. -/
+def lora (x w a b : Tensor) (scale : Value) : Reply :=
+  match linear x w with
+  | .value (.tensor base) =>
+    bif decide (a.dtype = .float .float32 ∧ b.dtype = .float .float32) then
+      match x.shape, a.shape, b.shape with
+      | [m, k], [k', r], [r', n] => match x.cells, a.cells, b.cells, base.cells, meet .float32 scale with
+        | .real _ xs, .real _ as_, .real _ bs, .real _ ys, some (some c) =>
+          bif decide (k = k' ∧ r = r' ∧ base.shape = [m, n] ∧ 0 < r ∧ r ≤ min n k) then
+            match ((matmul (floating Float.binary32) [m, k] [k, r] xs as_).bind fun xa =>
+                (matmul (floating Float.binary32) [m, r] [r, n] xa bs).bind
+                  (every fun d => Float.mul Float.binary32 d c)).bind fun delta =>
+                every (fun (y, d) => Float.add Float.binary32 y d) (ys.zip delta) with
+            | some zs => .value (.tensor ⟨.float .float32, [m, n], .real .float32 zs⟩)
+            | none => nonfinite
+          else .ask
+        | _, _, _, _, _ => .ask
+      | _, _, _ => .ask
+    else .ask
+  | r => r
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -666,7 +688,7 @@ def names : List String :=
     "urn:ebo:std:nn#rmsNorm", "urn:ebo:std:nn#int8Linear", "urn:ebo:std:nn#softmax",
     "urn:ebo:std:nn#silu", "urn:ebo:std:nn#geluNew", "urn:ebo:std:math#sin",
     "urn:ebo:std:math#cos", "urn:ebo:std:nn#causalMask", "urn:ebo:std:nn#linear",
-    "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
+    "urn:ebo:std:nn#lora", "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
   | _, some x => finite p x
@@ -725,6 +747,7 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:nn#causalMask", [.tensor t] => causalMask t
   | "urn:ebo:std:nn#softmax", [.masked t] => maskedSoftmax t
   | "urn:ebo:std:nn#linear", [.tensor x, .tensor w] => linear x w
+  | "urn:ebo:std:nn#lora", [.tensor x, .tensor w, .tensor a, .tensor b, c] => lora x w a b c
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
