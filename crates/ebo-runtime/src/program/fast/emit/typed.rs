@@ -7,7 +7,11 @@
 //! outermost call again.
 use super::super::{Body, Check, Clause, Closure, Near, Type, outward, result};
 use super::*;
-use crate::tensor::{Float, Precision};
+use crate::{
+    exact::{Op, word::Packed},
+    program::computation::{packed, unpacked},
+    tensor::{Float, Precision},
+};
 use cranelift::prelude::{FloatCC, Variable};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -68,6 +72,8 @@ enum Sort {
     Boolean,
     /// The bits of a binary64 number, rounded to this precision.
     Float(Precision),
+    /// A small fraction or decimal, or a whole number, as `Packed`.
+    Exact,
     /// The same as `Shared`, where some of the values are no numbers.
     Boxed,
     /// This function out of the plan's targets. The word means nothing.
@@ -82,6 +88,7 @@ impl Sort {
             (Self::Never, x) | (x, Self::Never) => x,
             (Self::Function(_), _) | (_, Self::Function(_)) => Self::Boxed,
             (Self::Shared, x) | (x, Self::Shared) => x,
+            (Self::Integer, Self::Exact) | (Self::Exact, Self::Integer) => Self::Exact,
             _ => Self::Boxed,
         }
     }
@@ -95,10 +102,21 @@ impl Sort {
             Value::Integer(_) => Some(Self::Integer),
             Value::Bool(_) => Some(Self::Boolean),
             Value::Float(x) => Some(Self::Float(x.precision())),
+            Value::Exact(_) if packed(v) != Packed::NONE => Some(Self::Exact),
             Value::Residual(_) | Value::Pattern(_) => None,
             _ => Some(Self::Boxed),
         }
     }
+}
+
+/// Which numbers a unit takes for fractions, where most often they turn out to
+/// be integers. Units that came before it say so.
+#[derive(Clone, Copy, Default)]
+struct Fractions {
+    /// Those inside other values.
+    held: bool,
+    /// A bit for each argument that the evaluator gives.
+    arguments: u16,
 }
 
 /// How often a function ran, then its unit if it has one.
@@ -115,6 +133,7 @@ pub(in super::super) struct Slot {
     /// values knows some functions, and new code can bring others.
     turn: u32,
     next: OnceCell<Box<Slot>>,
+    fractions: Fractions,
 }
 
 /// A function that a name or an argument stands for. What calls it is compiled
@@ -184,6 +203,10 @@ struct Parts {
     arena: Box<Arena>,
     /// Whether other threads than the evaluator's could run the code.
     apart: bool,
+    /// Whether some value was taken for an integer that may be a fraction.
+    guessed: bool,
+    /// Arguments that were integers at first and later fractions.
+    mixed: Cell<u16>,
     _shapes: Vec<Box<Shape>>,
     /// Functions whose declared types the code relies on, and whether that
     /// includes the type of the answer.
@@ -325,15 +348,25 @@ impl Slot {
 
     #[cold]
     fn latest(&self) -> &Self {
-        let chooses = |unit: &Unit| !unit.parts.reaches.is_empty();
         let unit = self.unit.get().and_then(|unit| unit.as_deref());
-        if self.turn >= TURNS || !unit.is_some_and(chooses) {
+        let Some(parts) = unit.map(|unit| &unit.parts) else {
+            return self;
+        };
+        let Fractions { held, arguments } = self.fractions;
+        // It took all of them for integers, and that was wrong.
+        let new = parts.guessed && !held || parts.mixed.get() != 0;
+        if self.turn >= TURNS || parts.reaches.is_empty() && !new {
             return self;
         }
+        let fractions = Fractions {
+            held: held || parts.guessed && parts.mixed.get() == 0,
+            arguments: arguments | parts.mixed.get(),
+        };
         let next = self.next.get_or_init(|| {
             Box::new(Self {
                 runs: Cell::new(u32::MAX),
                 turn: self.turn + 1,
+                fractions,
                 ..Self::default()
             })
         });
@@ -413,24 +446,42 @@ impl Slot {
         if !ready || !checked || unit.enter(run, home).is_none() {
             return i;
         }
+        // A number stays a word from one step to the next.
+        let mut number = None;
+        let finish = |number: Option<u64>, state: &mut Value| {
+            if let Some(v) = number.and_then(|n| unit.value(n)) {
+                *state = v;
+            }
+        };
+        let kept = !unit.parts.answer.held() && unit.parts.parameters[0] == unit.parts.answer;
         for i in i..steps {
             let step = Value::Integer(i);
             let [first, second] = unit.parts.parameters[..] else {
                 return i;
             };
             let words = (
-                unit.parts.known.word(first, state),
-                unit.parts.known.word(second, &step),
+                number.or_else(|| unit.argument(0, first, state, &slot.misses)),
+                unit.argument(1, second, &step, &slot.misses),
             );
             let (Some(first), Some(second)) = words else {
+                finish(number, state);
                 return i;
             };
             let words = [first, second];
-            let Some(next) = unit.start(run, &words, &slot.misses) else {
+            if kept {
+                let Some(next) = unit.start(run, &words, &slot.misses, Some) else {
+                    finish(number, state);
+                    return i;
+                };
+                number = Some(next);
+                continue;
+            }
+            let Some(next) = unit.start(run, &words, &slot.misses, |n| unit.value(n)) else {
                 return i;
             };
             *state = next;
         }
+        finish(number, state);
         steps
     }
 
@@ -439,7 +490,7 @@ impl Slot {
         let mut waiting = self.waiting.borrow_mut();
         let unit = match &*waiting {
             None => {
-                let mut plan = plan(run, root, frame);
+                let mut plan = plan(run, root, frame, self.fractions);
                 if let Some(plan) = &plan
                     && self.more.get() == 0
                 {
@@ -503,22 +554,33 @@ impl Unit {
 
     fn call(&self, run: &Run<'_, '_>, frame: &Rc<Frame>, misses: &Cell<u32>) -> Option<Value> {
         self.enter(run, frame.outer.as_ref())?;
-        self.start(run, &self.words(frame)?, misses)
+        self.start(run, &self.words(frame, misses)?, misses, |n| self.value(n))
     }
 
     /// The arguments that are in a frame.
-    fn words(&self, frame: &Rc<Frame>) -> Option<[u64; MOST]> {
+    fn words(&self, frame: &Rc<Frame>, misses: &Cell<u32>) -> Option<[u64; MOST]> {
         let mut words = [0; MOST];
         // SAFETY: nothing changes a place while the code runs.
         let places = unsafe { &*frame.places.as_ptr() };
         let all = self.parts.parameters.iter().zip(places);
-        for ((&sort, place), to) in all.zip(&mut words) {
+        for (i, ((&sort, place), to)) in all.zip(&mut words).enumerate() {
             let Place::Full(v) = place else {
                 return None;
             };
-            *to = self.parts.known.word(sort, v)?;
+            *to = self.argument(i, sort, v, misses)?;
         }
         Some(words)
+    }
+
+    #[inline]
+    fn argument(&self, i: usize, sort: Sort, v: &Value, misses: &Cell<u32>) -> Option<u64> {
+        let word = self.parts.known.word(sort, v);
+        if word.is_none() && sort == Sort::Integer && packed(v) != Packed::NONE {
+            // It was an integer when the code was made.
+            self.parts.mixed.set(self.parts.mixed.get() | 1 << i);
+            misses.set(misses.get() + 1);
+        }
+        word
     }
 
     /// Find what the code needs besides its arguments.
@@ -546,14 +608,34 @@ impl Unit {
     /// Add what a loop makes from some items to the list that is open.
     fn some(&self, run: &Run<'_, '_>, items: &[Value], misses: &Cell<u32>) -> Option<Value> {
         let words = [items.as_ptr() as u64, items.len() as u64];
-        self.start(run, &words, misses)
+        self.start(run, &words, misses, |n| self.value(n))
     }
 
-    fn start(&self, run: &Run<'_, '_>, words: &[u64], misses: &Cell<u32>) -> Option<Value> {
+    /// The value of an answer, while the arena still holds it.
+    fn value(&self, out: u64) -> Option<Value> {
+        Some(match self.parts.answer {
+            Sort::Integer => Value::Integer(out as i64),
+            Sort::Boolean => Value::Bool(out != 0),
+            Sort::Float(p) => float(p, out)?,
+            Sort::Exact => unpacked(Packed(out)),
+            // SAFETY: the code answers with a value inside one of its
+            // arguments, with one of its constants, or with one in the arena.
+            _ => unsafe { (*(out as *const Value)).clone() },
+        })
+    }
+
+    /// Run the code. `take` gets the word that it answers with.
+    fn start<T>(
+        &self,
+        run: &Run<'_, '_>,
+        words: &[u64],
+        misses: &Cell<u32>,
+        take: impl FnOnce(u64) -> Option<T>,
+    ) -> Option<T> {
         let left = run.host.as_ref().map(|host| &host.mapping_remaining);
         let mapped = &self.parts.limits.mapped;
         mapped.set(left.map_or(super::super::super::neural::LIMIT, Cell::get));
-        let answer = self.run(Depth::of(run), words);
+        let answer = self.run(Depth::of(run), words, take);
         if let Some(left) = left
             && answer.is_some()
         {
@@ -565,7 +647,12 @@ impl Unit {
         answer
     }
 
-    fn run(&self, depth: Depth, words: &[u64]) -> Option<Value> {
+    fn run<T>(
+        &self,
+        depth: Depth,
+        words: &[u64],
+        take: impl FnOnce(u64) -> Option<T>,
+    ) -> Option<T> {
         let Parts { limits, arena, .. } = &self.parts;
         let mut out = 0;
         let here = std::ptr::from_ref(&out) as usize;
@@ -574,21 +661,9 @@ impl Unit {
         limits.stack.set(here - room);
         limits.jumps.set(depth.jumps);
         // SAFETY: the words have the sorts that the code was made for. The
-        // values they point to stay where they are until this returns. The
-        // code answers with a value inside one of them, with one of its
-        // constants, or with one in the arena.
-        let answer = unsafe {
-            if (self.start)(words.as_ptr(), &mut out) == 0 {
-                None
-            } else {
-                Some(match self.parts.answer {
-                    Sort::Integer => Value::Integer(out as i64),
-                    Sort::Boolean => Value::Bool(out != 0),
-                    Sort::Float(p) => float(p, out)?,
-                    _ => (*(out as *const Value)).clone(),
-                })
-            }
-        };
+        // values they point to stay where they are until this returns.
+        let done = unsafe { (self.start)(words.as_ptr(), &mut out) } != 0;
+        let answer = if done { take(out) } else { None };
         arena.truncate(0);
         arena.items.set(0);
         if answer.is_none() {
@@ -634,7 +709,13 @@ fn word(sort: Sort, v: &Value) -> Option<u64> {
         (Sort::Integer, Value::Integer(n)) => *n as u64,
         (Sort::Boolean, Value::Bool(b)) => (*b).into(),
         (Sort::Float(p), Value::Float(x)) if x.precision() == p => x.value().to_bits(),
-        (Sort::Shared | Sort::Boxed, v) if Sort::of(v).is_some() => std::ptr::from_ref(v) as u64,
+        (Sort::Exact, v) => match packed(v) {
+            Packed::NONE => return None,
+            Packed(n) => n,
+        },
+        (Sort::Shared | Sort::Boxed, v) if !matches!(v, Value::Residual(_) | Value::Pattern(_)) => {
+            std::ptr::from_ref(v) as u64
+        }
         _ => return None,
     })
 }
@@ -731,6 +812,7 @@ fn floored(code: &Code) -> Option<&[Code; 2]> {
 fn declared(check: &Check) -> Option<Sort> {
     match check.ty {
         Type::Primitive("Int") => Some(Sort::Integer),
+        Type::Primitive("Rational") => Some(Sort::Exact),
         Type::Primitive("Bool") => Some(Sort::Boolean),
         Type::Primitive("String") => Some(Sort::Boxed),
         Type::Primitive("Float32") => Some(Sort::Float(Precision::Float32)),
@@ -792,8 +874,9 @@ fn plan<'r, 'a, 'p>(
     run: &'r Run<'a, 'p>,
     root: Root<'r>,
     frame: &'r Rc<Frame>,
+    fractions: Fractions,
 ) -> Option<Plan<'r, 'a, 'p>> {
-    let plan = |higher| plan_with(run, root, frame, higher);
+    let plan = |higher| plan_with(run, root, frame, higher, fractions);
     plan(false).or_else(|| plan(true))
 }
 
@@ -802,6 +885,7 @@ fn plan_with<'r, 'a, 'p>(
     root: Root<'r>,
     frame: &'r Rc<Frame>,
     higher: bool,
+    fractions: Fractions,
 ) -> Option<Plan<'r, 'a, 'p>> {
     let mut plan = Plan {
         run,
@@ -815,6 +899,8 @@ fn plan_with<'r, 'a, 'p>(
         functions: vec![],
         known: HashMap::new(),
         higher,
+        exact: fractions.held,
+        guessed: false,
         targets: vec![],
         captures: HashMap::new(),
         frame,
@@ -832,7 +918,11 @@ fn plan_with<'r, 'a, 'p>(
     match root {
         Root::Body(body) => {
             let places = frame.places.borrow();
-            let sorts = places[..body.parameters].iter().map(|place| match place {
+            let places = places[..body.parameters].iter().enumerate();
+            let sorts = places.map(|(i, place)| match place {
+                Place::Full(Value::Integer(_)) if fractions.arguments >> i & 1 != 0 => {
+                    Some(Sort::Exact)
+                }
                 Place::Full(v) => plan.found(v),
                 _ => None,
             });
@@ -930,6 +1020,10 @@ struct Plan<'r, 'a, 'p> {
     known: HashMap<Key, usize>,
     /// Whether to compile functions for the functions that they are given.
     higher: bool,
+    /// Whether arithmetic on numbers in other values is on fractions, and
+    /// whether any was taken to be on integers.
+    exact: bool,
+    guessed: bool,
     targets: Vec<Target>,
     /// The names around the functions of blocks that were looked through.
     captures: HashMap<usize, Around>,
@@ -1429,8 +1523,23 @@ impl Plan<'_, '_, '_> {
     /// The sort of an operand, if it can have the given one.
     fn operand(&mut self, code: &Code, names: &mut Names, sort: Sort) -> Option<()> {
         let found = self.sort(code, names)?;
-        let fits = found == Sort::Never || found.held() || found == sort;
+        let whole = found == Sort::Exact && sort == Sort::Integer;
+        let fits = found == Sort::Never || found.held() || found == sort || whole;
         fits.then_some(())
+    }
+
+    /// Whether arithmetic without floats is on integers or fractions.
+    fn numbers(&mut self, a: Sort, b: Sort) -> Option<Sort> {
+        let number = |s: Sort| s.held() || matches!(s, Sort::Never | Sort::Integer | Sort::Exact);
+        if !number(a) || !number(b) {
+            return None;
+        }
+        let held = a.held() || b.held();
+        if a == Sort::Exact || b == Sort::Exact || held && self.exact {
+            return Some(Sort::Exact);
+        }
+        self.guessed |= held;
+        Some(Sort::Integer)
     }
 
     /// Note the sorts of the arguments of a call. Gives the one of the answer.
@@ -1489,8 +1598,9 @@ impl Plan<'_, '_, '_> {
     fn sort(&mut self, code: &Code, names: &mut Names) -> Option<Sort> {
         self.steps += 1;
         if let Some(parts) = floored(code) {
-            self.operand(&parts[0], names, Sort::Integer)?;
-            self.operand(&parts[1], names, Sort::Integer)?;
+            let a = self.sort(&parts[0], names)?;
+            let b = self.sort(&parts[1], names)?;
+            self.numbers(a, b)?;
             return Some(Sort::Integer);
         }
         Some(match code {
@@ -1565,17 +1675,21 @@ impl Plan<'_, '_, '_> {
                     Sort::Float(p)
                 } else if matches!(op, Math::Divide) {
                     // It may turn out to divide floats.
-                    (a == Sort::Never || b == Sort::Never).then_some(Sort::Never)?
+                    let never = a == Sort::Never || b == Sort::Never;
+                    let sort = self.numbers(a, b)?;
+                    if never {
+                        Sort::Never
+                    } else {
+                        sort.join(Sort::Exact)
+                    }
                 } else {
-                    let fits = |s: Sort| s == Sort::Never || s.held() || s == Sort::Integer;
-                    (fits(a) && fits(b)).then_some(Sort::Integer)?
+                    self.numbers(a, b)?
                 }
             }
             Code::Negative(inner, _) | Code::Positive(inner, _) => {
                 match self.sort(inner, names)? {
                     Sort::Float(p) => Sort::Float(p),
-                    s => (s == Sort::Never || s.held() || s == Sort::Integer)
-                        .then_some(Sort::Integer)?,
+                    s => self.numbers(s, Sort::Integer)?,
                 }
             }
             Code::Nested(inner, ..) => self.sort(inner, names)?,
@@ -1642,8 +1756,7 @@ impl Plan<'_, '_, '_> {
                 let a = self.sort(&parts[0], names)?;
                 let b = self.sort(&parts[1], names)?;
                 if floating(a, b)?.is_none() {
-                    let fits = |s: Sort| s == Sort::Never || s.held() || s == Sort::Integer;
-                    (fits(a) && fits(b)).then_some(())?;
+                    self.numbers(a, b)?;
                 }
                 Sort::Boolean
             }
@@ -1709,6 +1822,8 @@ impl Plan<'_, '_, '_> {
                     ..Arena::default()
                 }),
                 apart: false,
+                guessed: self.guessed,
+                mixed: Cell::new(0),
                 _shapes: vec![],
                 declared: vec![],
                 unreported: Cell::new(0),
@@ -2026,14 +2141,70 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.b.ins().uload8(types::I64, TRUSTED(), v, 1)
             }
             (Sort::Shared | Sort::Boxed, Sort::Float(p)) => self.unbox(v, p, false),
-            (Sort::Integer | Sort::Boolean | Sort::Float(_), Sort::Shared | Sort::Boxed) => {
-                self.make(Make::Item, vec![from], &[v])
+            (Sort::Shared | Sort::Boxed, Sort::Exact) => self.fraction_of(v),
+            (Sort::Integer, Sort::Exact) => {
+                let n = self.b.ins().ishl_imm_u(v, i64::from(Packed::LOW));
+                let back = self.b.ins().sshr_imm_u(n, i64::from(Packed::LOW));
+                let same = self.b.ins().icmp(IntCC::Equal, back, v);
+                self.require(same);
+                n
             }
+            (Sort::Exact, Sort::Integer) => {
+                let kind = self.b.ins().band_imm_u(v, (1 << Packed::LOW) - 1);
+                let whole = self.is(kind, 0);
+                self.require(whole);
+                self.b.ins().sshr_imm_u(v, i64::from(Packed::LOW))
+            }
+            (
+                Sort::Integer | Sort::Boolean | Sort::Float(_) | Sort::Exact,
+                Sort::Shared | Sort::Boxed,
+            ) => self.make(Make::Item, vec![from], &[v]),
             (Sort::Function(target), Sort::Shared | Sort::Boxed) => self
                 .function_value(v, target)
                 .unwrap_or_else(|| self.never()),
             _ => self.never(),
         }
+    }
+
+    /// The fraction of a value, which most often is no integer.
+    fn fraction_of(&mut self, v: Ssa) -> Ssa {
+        let n = self.answer(fraction_of as *const c_void, &[v]);
+        self.fraction(n)
+    }
+
+    /// A fraction that some function gave, unless it did not fit.
+    fn fraction(&mut self, n: Ssa) -> Ssa {
+        let fits = self
+            .b
+            .ins()
+            .icmp_imm_s(IntCC::NotEqual, n, Packed::NONE.0 as i64);
+        self.require(fits);
+        n
+    }
+
+    /// Arithmetic on fractions.
+    fn exact(&mut self, code: &Code) -> Option<Ssa> {
+        Some(match code {
+            Code::Arithmetic(op, parts, _) => {
+                let a = self.value(&parts[0], Sort::Exact)?;
+                let b = self.value(&parts[1], Sort::Exact)?;
+                let f = match op {
+                    Math::Add => add_exact as *const c_void,
+                    Math::Subtract => subtract_exact as *const c_void,
+                    Math::Multiply => multiply_exact as *const c_void,
+                    Math::Divide => divide_exact as *const c_void,
+                };
+                let n = self.answer(f, &[a, b]);
+                self.fraction(n)
+            }
+            Code::Negative(inner, _) => {
+                let v = self.value(inner, Sort::Exact)?;
+                let n = self.answer(negative_exact as *const c_void, &[v]);
+                self.fraction(n)
+            }
+            Code::Positive(inner, _) => self.value(inner, Sort::Exact)?,
+            _ => return None,
+        })
     }
 
     /// A function as a value.
@@ -2190,7 +2361,14 @@ impl Typed<'_, '_, '_, '_, '_> {
             _ => None,
         };
         for item in list.into_iter().chain(items) {
-            let from = self.item(item)?;
+            let mut from = self.item(item)?;
+            if from == Sort::Exact
+                && let Make::Native(native) = &make
+                && native.reads()
+            {
+                // Nobody drops what such a function gets, so the arena owns it.
+                from = Sort::Boxed;
+            }
             sorts.push(from);
             words.push(self.value(item, from)?);
         }
@@ -2651,6 +2829,7 @@ impl Typed<'_, '_, '_, '_, '_> {
                 (Value::Float(x), Sort::Float(p)) if x.precision() == p => {
                     self.constant(x.value().to_bits() as i64)
                 }
+                (v, Sort::Exact) if packed(v) != Packed::NONE => self.constant(packed(v).0 as i64),
                 (v, Sort::Shared | Sort::Boxed) if Sort::of(v).is_some() => self.kept(v.clone()),
                 (Value::Function(..), Sort::Function(_)) => self.constant(0),
                 _ => self.never(),
@@ -2822,6 +3001,10 @@ impl Typed<'_, '_, '_, '_, '_> {
                         let v = self.floats(code, p)?;
                         self.turn(v, Sort::Float(p), sort)
                     }
+                    Sort::Exact => {
+                        let v = self.exact(code)?;
+                        self.turn(v, Sort::Exact, sort)
+                    }
                     _ => {
                         let v = self.integer(code)?;
                         self.turn(v, Sort::Integer, sort)
@@ -2976,6 +3159,7 @@ impl Typed<'_, '_, '_, '_, '_> {
                 let v = self.value(code, s)?;
                 self.unbox(v, p, false)
             }
+            Sort::Exact => self.never(),
             _ => return None,
         })
     }
@@ -2999,6 +3183,7 @@ impl Typed<'_, '_, '_, '_, '_> {
                 let v = self.value(code, s)?;
                 self.unbox(v, p, true)
             }
+            Sort::Exact => self.never(),
             _ => return None,
         })
     }
@@ -3087,6 +3272,14 @@ impl Typed<'_, '_, '_, '_, '_> {
             Code::Positive(inner, _) => self.value(inner, Sort::Integer)?,
             Code::Floor(..) | Code::Native(Native::Floor, ..) => {
                 let parts = floored(code)?;
+                let (a, b) = (self.sort(&parts[0])?, self.sort(&parts[1])?);
+                if self.plan.numbers(a, b)? == Sort::Exact {
+                    let a = self.value(&parts[0], Sort::Exact)?;
+                    let b = self.value(&parts[1], Sort::Exact)?;
+                    let n = self.answer(divide_exact as *const c_void, &[a, b]);
+                    let n = self.fraction(n);
+                    return Some(self.answer(floor_exact as *const c_void, &[n]));
+                }
                 let a = self.value(&parts[0], Sort::Integer)?;
                 let b = self.value(&parts[1], Sort::Integer)?;
                 // Leave zero, and -1 with its overflow, to the evaluator.
@@ -3251,8 +3444,14 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.b.ins().brif(ok, yes, &[], no, &[]);
             }
             Code::Order(than, parts, _) => {
-                let a = self.value(&parts[0], Sort::Integer)?;
-                let b = self.value(&parts[1], Sort::Integer)?;
+                let (a, b) = (self.sort(&parts[0])?, self.sort(&parts[1])?);
+                let sort = self.plan.numbers(a, b)?;
+                let mut a = self.value(&parts[0], sort)?;
+                let mut b = self.value(&parts[1], sort)?;
+                if sort == Sort::Exact {
+                    a = self.answer(compare_exact as *const c_void, &[a, b]);
+                    b = self.constant(0);
+                }
                 let than = match than {
                     Than::Less => IntCC::SignedLessThan,
                     Than::AtMost => IntCC::SignedLessThanOrEqual,
@@ -3294,7 +3493,7 @@ impl Typed<'_, '_, '_, '_, '_> {
     }
 
     fn in_memory(&mut self, v: Ssa, sort: Sort) -> Ssa {
-        if let Sort::Float(_) = sort {
+        if matches!(sort, Sort::Float(_) | Sort::Exact) {
             return self.make(Make::Item, vec![sort], &[v]);
         }
         if !matches!(sort, Sort::Integer | Sort::Boolean) {
@@ -3322,6 +3521,20 @@ impl Typed<'_, '_, '_, '_, '_> {
         if p == q && matches!(p, Sort::Integer | Sort::Boolean) {
             let same = self.b.ins().icmp(IntCC::Equal, x, y);
             self.b.ins().brif(same, yes, &[], no, &[]);
+            return Some(());
+        }
+        let number = |s: Sort| matches!(s, Sort::Integer | Sort::Exact);
+        if number(p) && number(q) {
+            let (x, y) = (self.turn(x, p, Sort::Exact), self.turn(y, q, Sort::Exact));
+            let order = self.answer(compare_exact as *const c_void, &[x, y]);
+            self.b.ins().brif(order, no, &[], yes, &[]);
+            return Some(());
+        }
+        if let (Sort::Exact, held, n, v) | (held, Sort::Exact, v, n) = (p, q, x, y)
+            && held.held()
+        {
+            let answer = self.answer(equal_exact as *const c_void, &[v, n]);
+            self.decide(answer, yes, no);
             return Some(());
         }
         if let (Sort::Integer, held, n, v) | (held, Sort::Integer, v, n) = (p, q, x, y)
@@ -3425,6 +3638,7 @@ unsafe fn made(shape: &Shape, words: *const u64) -> Option<Value> {
             Sort::Boolean => Value::Bool(word != 0),
             // The code keeps only finite numbers.
             Sort::Float(p) => float(*p, word).unwrap_or(Value::Null),
+            Sort::Exact => unpacked(Packed(word)),
             _ => (*(word as *const Value)).clone(),
         }
     };
@@ -3488,6 +3702,7 @@ unsafe fn lent(sorts: &[Sort], words: *const u64) -> Lent {
             Sort::Integer => Value::Integer(word as i64),
             Sort::Boolean => Value::Bool(word != 0),
             Sort::Float(p) => float(*p, word).unwrap_or(Value::Null),
+            Sort::Exact => unpacked(Packed(word)),
             _ => std::ptr::read(word as *const Value),
         }
     };
@@ -3557,6 +3772,47 @@ unsafe extern "C" fn reach(from: *const Reach, v: *const Value, words: *mut u64)
         }
     }
     0
+}
+
+unsafe extern "C" fn fraction_of(v: *const Value) -> u64 {
+    packed(unsafe { &*v }).0
+}
+
+extern "C" fn add_exact(a: Packed, b: Packed) -> Packed {
+    Packed::apply(&Op::Add, a, b)
+}
+
+extern "C" fn subtract_exact(a: Packed, b: Packed) -> Packed {
+    Packed::apply(&Op::Sub, a, b)
+}
+
+extern "C" fn multiply_exact(a: Packed, b: Packed) -> Packed {
+    Packed::apply(&Op::Mul, a, b)
+}
+
+extern "C" fn divide_exact(a: Packed, b: Packed) -> Packed {
+    Packed::apply(&Op::Div, a, b)
+}
+
+extern "C" fn negative_exact(n: Packed) -> Packed {
+    n.negative()
+}
+
+extern "C" fn floor_exact(n: Packed) -> i64 {
+    n.floor()
+}
+
+/// Below zero if the first one is less, and zero for equal ones.
+extern "C" fn compare_exact(a: Packed, b: Packed) -> i64 {
+    a.compare(b) as i64
+}
+
+/// Whether a value equals a fraction, or 0 if the evaluator has to say.
+unsafe extern "C" fn equal_exact(v: *const Value, n: Packed) -> i64 {
+    match packed(unsafe { &*v }) {
+        Packed::NONE => 0,
+        known => 1 + i64::from(known.compare(n).is_eq()),
+    }
 }
 
 /// Whether a value is within what `map` may still answer.

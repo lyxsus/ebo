@@ -10,7 +10,7 @@ mod pattern;
 use super::{Demand, Engine, Env, Value, calls::Args};
 use crate::exact::{
     self, Atom, Claim, Domain, Expr, Op, Reduction,
-    word::{self, Word},
+    word::{self, Packed, Word},
 };
 use ebo_modules::{Problem, Result};
 use ebo_syntax::{Kind, Node};
@@ -98,11 +98,28 @@ pub(super) fn fraction(op: &Op, a: &Value, b: &Value) -> Option<Value> {
     };
     Some(match word::apply(op, read(a)?, read(b)?)? {
         word::Answer::Truth(yes) => Value::Bool(yes),
-        word::Answer::Number(n) => match n.integer() {
-            Some(n) => Value::Integer(n),
-            None => Value::Exact(Box::new(n.atom())),
-        },
+        word::Answer::Number(n) => value(n),
     })
+}
+
+fn value(n: Word) -> Value {
+    match n.integer() {
+        Some(n) => Value::Integer(n),
+        None => Value::Exact(Box::new(n.atom())),
+    }
+}
+
+/// The word that machine code keeps for a number, or `NONE`.
+pub(super) fn packed(v: &Value) -> Packed {
+    match v {
+        Value::Integer(n) => Packed::whole(*n),
+        Value::Exact(atom) => Packed::read(atom),
+        _ => Packed::NONE,
+    }
+}
+
+pub(super) fn unpacked(n: Packed) -> Value {
+    value(n.word())
 }
 
 impl Engine<'_> {

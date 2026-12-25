@@ -101,7 +101,7 @@ impl Slot {
                     *crew = Crew::Never;
                     return false;
                 }
-                let units = plan(run, root, frame).and_then(|mut plan| {
+                let units = plan(run, root, frame, self.fractions).and_then(|mut plan| {
                     plan.crew = true;
                     let units = (0..cores).map(|_| begin(&mut plan));
                     units.collect::<Option<Vec<_>>>()
@@ -228,7 +228,9 @@ impl Unit {
     fn part(&self, depth: Depth, budget: usize, items: &[Value]) -> Option<Part> {
         self.parts.limits.budget.set(budget);
         self.parts.arena.building.borrow_mut().push(Box::default());
-        let done = self.run(depth, &[items.as_ptr() as u64, items.len() as u64]);
+        let done = self.run(depth, &[items.as_ptr() as u64, items.len() as u64], |n| {
+            self.value(n)
+        });
         let made = self.parts.arena.building.take().pop();
         let made = *done.and(made)?;
         let ledger = self.parts.arena.ledger.as_ref()?;

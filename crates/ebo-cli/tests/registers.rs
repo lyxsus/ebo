@@ -59,6 +59,47 @@ split(a, b, n) = if(n == 0, floor(a / b) + -a, split(a, b, n - 1)).";
 }
 
 #[test]
+fn fractions() {
+    let functions = "
+{ toJson } = std::json.
+grow(x, n) = if(n == 0, x, grow(x * 1.5 - x / 3 + 1/7, n - 1)).
+half(n) = n / 2.
+step(s, i) = if(s * 3 > 5, s / 3, s + 1 / 3).
+mean(a, b) = (a + b) / 2.
+pick(xs, a, b) = xs[mean(a, b)].
+sign(x) = if { x < 0 => -x; x == 1/2 => 0.5; x >= 5/2 => floor(x / 0.3); else => x }.
+total(rows, i, s) = if(i == count(rows), s, total(rows, i + 1, s + rows[i]::price * rows[i]::n)).
+rows = [(price: 0.25, n: 3), (price: 1/3, n: 6), (price: 2, n: 1)].
+wide(n, x) = if(n == 0, x, wide(n - 1, x / 1000003)).
+tenth(s, k) = s + k * 0.1.
+less(s, k) = s * 3 / 2 - k.
+r(x: Rational): Rational = x * x - 1/4.
+all(x) = [sign(x), half(x), [x == 1.0, x == 1, x == 0.5, x <= 1/2, 0 > x], (x: x, y: x * 0)].
+two(x) = (total(rows, 0, x), wide(2, x), r(x), pick([7, 8, 9], 1, 3), grow(x, 3)).";
+    let often = "[all(i / 4), all(i * 0.25), two(i / 2), iterate(0, 3, tenth), iterate(i / 3, 2, step)]";
+    let calls = [
+        "[all(x) for x in [0, 1, -1, 1/2, 0.5, -0.5, 1.0, 7/2, 2.75, -7/3, 9007199254740993, 0.0]]",
+        "[two(x) for x in [0, 1, -1, 1/2, 0.5, -0.5, 1.0, 7/2, 0.0]]",
+        "all(0.0 * -1)",
+        "[wide(n, 1) for n in [1, 2, 3, 5, 9]]",
+        "wide(4, 1.5)",
+        "grow(0.1, 60)",
+        "pick([7, 8, 9], 1, 2)",
+        "half(1) / half(0)",
+        "mean(1, \"a\")",
+        "[mean(x, Float64(3)) for x in [1, 2]]",
+        "r(\"a\")",
+        "iterate(1/2, 50, less)",
+        "iterate(0, 9, step)",
+        "[k * 0.25 for k in arange(-3, 3, 1)]",
+        "toJson([k / 4 for k in arange(-3, 3, 1)])",
+    ];
+    for call in calls {
+        same(functions, often, &[call]);
+    }
+}
+
+#[test]
 fn recursion() {
     let functions = "
 sum(n) = if(n == 0, 0, n + sum(n - 1)).
