@@ -18,12 +18,33 @@ last(xs) = xs[count(xs) - 1].
 
 pop(xs) = take(xs, count(xs) - 1).
 
+MAX_WIDTH = 120.
+
+# A string that continues on the next line, without the continuations.
+joined(text) = replaceRegex(text, "\\\\\r?\n[ \t]*", "").
+
+# The width of the last line of a text, and the column after writing it.
+width(text) = count(codepoints(text)).
+
+lineCount(text) = count(findRegex(text, "\n")).
+
+columnAfter(column, text) = if {
+    lineCount(text) == 0 => column + width(text);
+    else => {
+        lines = split(text, "\n").
+        width(lines[count(lines) - 1])
+    }
+}.
+
 # The tokens of a tree in order, each with the kind of the node around it.
+nests(n) = n::node == "Fields" & count([1 for k in n::kids if k::node == "Fact"]) > 0.
+
 leaves(n) = flatten(
     [
         if {
-            k::node == "" => [(at: k::at, parent: n::node, until: -1)];
-            k::node == "PubKw" => [(at: k::at, parent: n::node, until: -1)];
+            k::node == "" =>
+                [(at: k::at, parent: if(nests(n), "ClassFields", n::node), until: -1)];
+            k::node == "PubKw" => [(at: k::at, parent: "PubKw", until: -1)];
             k::node == "QuotedText" => [(at: k::at, parent: n::node, until: k::kids[0])];
             else => leaves(k)
         } for k in n::kids
@@ -76,7 +97,8 @@ token(s, spots, quotes, t, i) = {
     kind = if(quoted, "QuotedText", t::kind).
     text = if(quoted, quotedText(spots::tokens, i, until), t::text).
     end = if(quoted, spots::tokens[until - 1]::end, t::end).
-    size = end - t::start.
+    continued = kind in ["StringLit", "Localized", "ByteLiteral"] & matchesRegex(text, "\\\\\r?\n").
+    size = if(continued, width(joined(text)), end - t::start).
     parent = if(kind == "Comment", "", lookup(spots::parents, i, "")).
     above = if(
         s::breaks > 0 & count(s::opens) > 0,
@@ -88,7 +110,7 @@ token(s, spots, quotes, t, i) = {
     closing = kind in ["RBrace", "RBracket", "RParen"].
     open = if(closing, last(s::opens), (item: 0, width: 0)).
     broken = closing & open::item + 1 < here & (
-        lookup(above, open::item, false) | s::width - open::width > 88 | (kind == "RBrace" & parent in ["Pattern", "GraphBody", "Block", "Choice"])
+        lookup(above, open::item, false) | s::width - open::width > 88 | (kind == "RBrace" & parent in ["Pattern", "GraphBody", "Block", "Choice", "ClassFields"])
     ).
     opens = if {
         opening => concat(s::opens, [(item: here, width: s::width)]);
@@ -164,6 +186,12 @@ attaches(item, before) = {
 
 # A long arm puts its value below the condition. A value that already spans
 # several lines stays next to the arrow.
+afterComments(items, i, end) = if(
+    i < end & items[i]::kind == "Comment",
+    afterComments(items, i + 1, end),
+    i
+).
+
 wrapArms(state) = {
     items = state::items.
     gap(start, j) = if(j > start & !attaches(items[j], items[j - 1]), 1, 0).
@@ -182,7 +210,13 @@ wrapArms(state) = {
         choice = items[i]::parent == "Choice".
         ends = choice & k in ["RBrace", "Semi"].
         popped = ends & count(s::arms) > 0.
-        arm = if(popped, last(s::arms), (start: 0, arrow: -1)).
+        found = if(popped, last(s::arms), (start: 0, arrow: -1)).
+        # A comment above a guarded arm has its own line already.
+        arm = if(
+            found::arrow >= 0 & items[max(found::arrow, 0)]::kind == "Colon",
+            (start: afterComments(items, found::start, found::arrow), arrow: found::arrow),
+            found
+        ).
         arms = if(popped, pop(s::arms), s::arms).
         wrapped = if(
             popped & arm::arrow >= 0,
@@ -191,7 +225,7 @@ wrapArms(state) = {
         ).
         next = if {
             choice & k in ["LBrace", "Semi"] => concat(arms, [(start: i + 1, arrow: -1)]);
-            choice & k == "FatArrow" => concat(pop(arms), [(start: last(arms)::start, arrow: i)]);
+            choice & k in ["FatArrow", "Colon"] => concat(pop(arms), [(start: last(arms)::start, arrow: i)]);
             else => arms
         }.
         (arms: next, wrapped: wrapped)
@@ -222,36 +256,593 @@ lastAt(n) = if {
     else => lastAt(n::kids[count(n::kids) - 1])
 }.
 
-# Leave one empty line around structural declarations. A leading comment
-# belongs to the following group. The result maps item numbers to true.
-paragraphs(parsed, items) = {
+# ---- The nodes of the tree ----
+
+isNode(k) = !(k::node in ["", "PubKw", "QuotedText"]).
+
+children(n) = [k for k in n::kids if isNode(k)].
+
+# The nodes of these kinds, each before the ones inside it.
+nodesOf(n, kinds) = concat(
+    if(n::node in kinds, [n], []),
+    flatten([nodesOf(k, kinds) for k in n::kids if isNode(k)])
+).
+
+itemNumbers(items) = {
     number(map, i) = put(map, items[i]::at, i).
-    itemOf = iterate(emptyMap(), count(items), number).
-    raw = parsed::raw.
-    children = [
+    iterate(emptyMap(), count(items), number)
+}.
+
+itemAt(c, at) = lookup(c::itemOf, c::raw[at], 0).
+
+firstItem(c, n) = itemAt(c, firstAt(n)).
+
+endItem(c, n) = itemAt(c, lastAt(n)) + 1.
+
+# ---- Paragraphs ----
+
+# Leave one empty line around structural declarations, and before each nested
+# property of a class. A leading comment and `pub` belong to what follows. The
+# result maps item numbers to true.
+paragraphs(parsed, c, items) = {
+    top = [
         k for k in parsed::root::kids if !(k::node in ["", "PubKw"]) & count(k::kids) > 0
     ].
-    ownLine(j) = items[j]::kind == "Comment" & items[j]::breaks > 0.
-    step(blank, i) = {
-        previous = children[i].
-        next = children[i + 1].
-        if(
-            !structural(previous) & !structural(next),
-            blank,
-            {
-                low = lookup(itemOf, raw[lastAt(previous)], 0) + 1.
-                high = lookup(itemOf, raw[firstAt(next)], 0).
-                comments = [j for j in std::nn::arange(low, high, 1) if ownLine(j)].
-                put(blank, if(count(comments) > 0, comments[0], high), true)
-            }
+    opensParagraph(j) = (items[j]::kind == "Comment" & items[j]::breaks > 0) | items[j]::parent == "PubKw".
+    separate(blank, previous, next) = {
+        low = endItem(c, previous).
+        high = firstItem(c, next).
+        found = [j for j in std::nn::arange(low, high, 1) if opensParagraph(j)].
+        put(blank, if(count(found) > 0, found[0], high), true)
+    }.
+    step(blank, i) = if(
+        structural(top[i]) | structural(top[i + 1]),
+        separate(blank, top[i], top[i + 1]),
+        blank
+    ).
+    declarations = iterate(emptyMap(), max(count(top) - 1, 0), step).
+    bodies = nodesOf(parsed::root, ["Fields"]).
+    body(blank, i) = {
+        inner = children(bodies[i]).
+        nested(b, j) = if(
+            inner[j + 1]::node == "Fact",
+            separate(b, inner[j], inner[j + 1]),
+            b
+        ).
+        iterate(blank, max(count(inner) - 1, 0), nested)
+    }.
+    iterate(declarations, count(bodies), body)
+}.
+
+# ---- Long sequences ----
+
+opener = ["LBrace", "LBracket", "LParen"].
+
+closer = ["RBrace", "RBracket", "RParen"].
+
+# How deeply each item is nested in expanded groups.
+depths(items, expanded) = {
+    step(s, i) = {
+        k = items[i]::kind.
+        wide = lookup(expanded, i, false).
+        depth = if(k in closer & wide, s::depth - 1, s::depth).
+        (
+            depth: if(k in opener & wide, depth + 1, depth),
+            all: concat(s::all, [depth])
         )
     }.
-    iterate(emptyMap(), max(count(children) - 1, 0), step)
+    iterate((depth: 0, all: []), count(items), step)::all
 }.
+
+spaced(items, i) = if(attaches(items[i], items[i - 1]), 0, 1).
+
+flatWidth(items, low, high) = sum(
+    [
+        items[i]::size + if(i > low, spaced(items, i), 0) for i in std::nn::arange(low, high, 1)
+    ]
+).
+
+# A field or a header does not own what ends it. Count the punctuation that
+# stays on its line, up to a closing bracket on a line of its own.
+delimiters(items, expanded, i, end, header, width) = if(
+    i >= count(items),
+    width,
+    {
+        k = items[i]::kind.
+        body = header & i == end & k == "LBrace".
+        if(
+            !(k in ["Semi", "Dot", "Comma"] | (k in closer & !lookup(expanded, i, false)) | body),
+            width,
+            {
+                wider = width + items[i]::size + spaced(items, i).
+                if(body, wider, delimiters(items, expanded, i + 1, end, header, wider))
+            }
+        )
+    }
+).
+
+commentsBefore(items, i) = if(
+    i > 0 & items[i - 1]::kind == "Comment",
+    commentsBefore(items, i - 1),
+    i
+).
+
+# Start a line before each value, and indent them with what is inside them. A
+# comment above the first value belongs to the continuation.
+continued(c, items, s, values) = {
+    low = commentsBefore(items, firstItem(c, values[0])).
+    high = endItem(c, values[count(values) - 1]).
+    mark(map, i) = put(map, firstItem(c, values[i]), true).
+    deeper(map, i) = put(map, low + i, lookup(map, low + i, 0) + 1).
+    (
+        breaks: iterate(s::breaks, count(values), mark),
+        depth: iterate(s::depth, high - low, deeper)
+    )
+}.
+
+wrapField(c, items, expanded, levels, s, n) = {
+    inner = children(n).
+    values = [inner[i] for i in std::nn::arange(1, count(inner), 1)].
+    low = firstItem(c, n).
+    high = endItem(c, n).
+    indentation = 4 * (levels[low] + lookup(s::depth, low, 0)).
+    simple = count(values) == 1 & values[0]::node in ["Literal", "Reference"].
+    if(
+        (count(values) > 1 | simple) & indentation + delimiters(items, expanded, high, high, false, flatWidth(items, low, high)) > MAX_WIDTH,
+        continued(c, items, s, values),
+        s
+    )
+}.
+
+# The types, parents, domains and ranges of a declaration are sequences of
+# their own. A plain fact has none.
+wrapHeader(c, items, expanded, levels, s, n) = {
+    step(h, i) = {
+        k = n::kids[i].
+        if {
+            h::done => h;
+            k::node == "" => if(
+                items[itemAt(c, k::at)]::kind in ["Colon", "As", "Arrow"],
+                (groups: concat(h::groups, [[]]), end: h::end, done: false),
+                h
+            );
+            k::node == "Fields" => (groups: h::groups, end: firstItem(c, k), done: true);
+            k::node == "Reference" & count(h::groups) > 0 => (
+                groups: concat(pop(h::groups), [concat(last(h::groups), [k])]),
+                end: h::end,
+                done: false
+            );
+            else => h
+        }
+    }.
+    header = iterate((groups: [], end: endItem(c, n), done: false), count(n::kids), step).
+    low = firstItem(c, n).
+    end = header::end.
+    indentation = 4 * (levels[low] + lookup(s::depth, low, 0)).
+    long = [g for g in header::groups if count(g) > 1].
+    each(t, i) = continued(c, items, t, long[i]).
+    if(
+        count(long) > 0 & indentation + delimiters(items, expanded, end, end, true, flatWidth(items, low, end)) > MAX_WIDTH,
+        iterate(s, count(long), each),
+        s
+    )
+}.
+
+wrapSequences(c, items, expanded, nodes) = {
+    levels = depths(items, expanded).
+    step(s, i) = if(
+        nodes[i]::node == "Field",
+        wrapField(c, items, expanded, levels, s, nodes[i]),
+        wrapHeader(c, items, expanded, levels, s, nodes[i])
+    ).
+    iterate((breaks: emptyMap(), depth: emptyMap()), count(nodes), step)
+}.
+
+# ---- Where a long expression may continue ----
+
+logical(c, items, n) = n::node == "Binary" & count(
+    [
+        1 for k in n::kids if k::node == "" & items[itemAt(c, max(k::at, 0))]::kind in ["Amp", "Pipe"]
+    ]
+) > 0.
+
+# For each token of these nodes: where its node ends, and where the longest
+# `&` and `|` expression around it ends.
+spans(c, items, n, chain) = {
+    end = endItem(c, n).
+    here = if {
+        !logical(c, items, n) => -1;
+        chain >= 0 => chain;
+        else => end
+    }.
+    flatten(
+        [
+            if {
+                k::node == "" => [(item: itemAt(c, k::at), end: end, chain: here)];
+                isNode(k) & count(k::kids) > 0 => spans(c, items, k, here);
+                else => []
+            } for k in n::kids
+        ]
+    )
+}.
+
+# The items that may start a line. `group` marks an opening parenthesis that
+# may expand instead.
+boundaries(c, items, root) = {
+    found = if(count(root::kids) == 0, [], spans(c, items, root, -1)).
+    ends(map, i) = put(map, found[i]::item, found[i]).
+    at = iterate(emptyMap(), count(found), ends).
+    none = (item: 0, end: 0, chain: -1).
+    step(map, i) = {
+        item = items[i].
+        k = item::kind.
+        parent = item::parent.
+        span = lookup(at, i, none).
+        before = if(i > 0, items[i - 1], item).
+        delimited = i > 0 & (
+            (before::kind == "Equal" & before::parent == "Definition") | (before::kind in ["Colon", "FatArrow"] & before::parent == "Choice")
+        ) & !(k == "Comment" | k in closer).
+        if {
+            k in ["Amp", "Pipe"] & parent == "Binary" =>
+                put(map, i, (group: false, end: span::chain, rank: 2));
+            k == "Name" & parent in ["Generator", "Guard"] & item::text in ["for", "if"] =>
+                put(map, i, (group: false, end: span::end, rank: 2));
+            k == "LParen" & parent in ["Call", "Parameters", "Tuple", "Record"] =>
+                put(map, i, (group: true, end: 0, rank: 1));
+            delimited => put(
+                map,
+                i,
+                (group: false, end: max(span::end, i + 1), rank: if(parent in ["Binary", "Generator", "Guard"], 2, 0))
+            );
+            else => map
+        }
+    }.
+    iterate(emptyMap(), count(items), step)
+}.
+
+# Whether this boundary applies to the groups as they are now.
+allowed(items, expanded, b, i) = !b::group | (
+    !lookup(expanded, i, false) & i + 1 < count(items) & items[min(i + 1, count(items) - 1)]::kind != "RParen"
+).
+
+# The group around each item, and where each group closes.
+groups(items) = {
+    step(s, i) = {
+        k = items[i]::kind.
+        closing = k in closer & count(s::stack) > 0.
+        stack = if(closing, pop(s::stack), s::stack).
+        around = if(count(stack) > 0, last(stack), -1).
+        (
+            stack: if(k in opener, concat(stack, [i]), stack),
+            around: concat(s::around, [around]),
+            close: if(closing, put(s::close, last(s::stack), i), s::close)
+        )
+    }.
+    iterate((stack: [], around: [], close: emptyMap()), count(items), step)
+}.
+
+# ---- Long strings ----
+
+# Each character, escape or surrogate pair. A line never ends inside one.
+UNIT = "\\\\u[dD][89abAB][0-9A-Fa-f]{2}\\\\u[dD][c-fC-F][0-9A-Fa-f]{2}|\\\\u[0-9A-Fa-f]{4}|\\\\(?s:.)|(?s:.)".
+
+# The strings of RDF data. Other strings keep their spelling.
+rdfStrings(c, items, n, data) = {
+    inData = data | n::node in ["Field", "Fact", "Collection", "Anonymous", "Triple"].
+    concat(
+        if(
+            n::node == "Literal" & data,
+            [
+                itemAt(c, k::at) for k in n::kids if k::node == "" & items[itemAt(c, max(k::at, 0))]::kind in ["StringLit", "Localized"]
+            ],
+            []
+        ),
+        flatten([rdfStrings(c, items, k, inData) for k in n::kids if isNode(k)])
+    )
+}.
+
+# Choose where the line that starts at unit `first` ends: after a space if one
+# fits, else after any unit that no space follows.
+breakAt(units, i, used, budget, found) = if(
+    i >= count(units),
+    found,
+    {
+        now = used + width(units[i]).
+        if(
+            now > budget,
+            found,
+            {
+                safe = !(i + 1 < count(units) & units[min(i + 1, count(units) - 1)] in [" ", "\t"]).
+                next = if {
+                    !safe => found;
+                    units[i] == " " => (safe: i + 1, safeWidth: now, word: i + 1, wordWidth: now);
+                    else =>
+                        (safe: i + 1, safeWidth: now, word: found::word, wordWidth: found::wordWidth)
+                }.
+                breakAt(units, i + 1, now, budget, next)
+            }
+        )
+    }
+).
+
+unitsFrom(units, low, high) = join([units[i] for i in std::nn::arange(low, high, 1)], "").
+
+pieces(s, first, column, remaining, out) = if {
+    column + remaining + s::tail <= MAX_WIDTH => concat(out, [unitsFrom(s::units, first, count(s::units))]);
+    else => {
+        found = breakAt(s::units, first, 0, max(MAX_WIDTH - column - 1, 0), (safe: -1, safeWidth: 0, word: -1, wordWidth: 0)).
+        next = if(found::word >= 0, found::word, found::safe).
+        width = if(found::word >= 0, found::wordWidth, found::safeWidth).
+        if(
+            next < 0 | next >= count(s::units),
+            concat(out, [unitsFrom(s::units, first, count(s::units))]),
+            pieces(
+                s,
+                next,
+                4 * s::indent,
+                remaining - width,
+                concat(out, [unitsFrom(s::units, first, next), "\\", s::newline, indent(s::indent)])
+            )
+        )
+    }
+}.
+
+# A long RDF string continues on further lines. Its value stays the same.
+wrapString(text, column, indentation, suffix, newline) = {
+    spelling = joined(text).
+    if(
+        column + width(spelling) + suffix <= MAX_WIDTH,
+        spelling,
+        {
+            parts = split(spelling, "\"").
+            tail = join(["\"", parts[count(parts) - 1]], "").
+            body = join([parts[i] for i in std::nn::arange(1, count(parts) - 1, 1)], "\"").
+            units = [m::text for m in findRegex(body, UNIT)].
+            s = (units: units, tail: width(tail) + suffix, indent: indentation, newline: newline).
+            join(
+                concat(["\""], concat(pieces(s, 0, column + 1, width(body), []), [tail])),
+                ""
+            )
+        }
+    )
+}.
+
+# The width of what stays on the line after an item.
+suffixWidth(items, expanded, breaks, i, width) = if(
+    i >= count(items),
+    width,
+    {
+        k = items[i]::kind.
+        closing = k in closer.
+        attached = attaches(items[i], items[i - 1]).
+        if(
+            lookup(breaks, i, false) | (closing & lookup(expanded, i, false)) | (!attached & !closing),
+            width,
+            suffixWidth(items, expanded, breaks, i + 1, width + items[i]::size + if(attached, 0, 1))
+        )
+    }
+).
 
 # ---- Layout ----
 
 indent(n) = join(["    " for i in std::nn::arange(0, n, 1)], "").
+
+# Write the items with the breaks of `plan`. With `track`, say where each
+# stands.
+render(plan) = {
+    items = plan::items.
+    expanded = plan::expanded.
+    step(s, i) = {
+        item = items[i].
+        k = item::kind.
+        closing = k in closer.
+        stack = if(closing, pop(s::stack), s::stack).
+        wide = lookup(expanded, i, false).
+        depth = if(closing & wide, s::depth - 1, s::depth).
+        level = depth + lookup(plan::depth, i, 0) + lookup(plan::deeper, i, 0).
+        wrappedBefore = lookup(plan::wrapped, i - 1, false).
+        gap = if(
+            i == 0,
+            "",
+            {
+                before = items[i - 1].
+                group = if(count(stack) > 0, last(stack), (kind: "", expanded: false)).
+                separator = !closing & group::expanded & (
+                    (before::kind == "Semi" & group::kind == "LBrace") | (before::kind == "Comma" & group::kind in ["LParen", "LBracket"])
+                ).
+                opened = before::kind in opener & lookup(expanded, i - 1, false).
+                forced = lookup(plan::breaks, i, false) | lookup(plan::continues, i, false).
+                line = forced | if(
+                    k == "Comment",
+                    item::breaks > 0 | before::kind == "Comment",
+                    before::kind in ["Comment", "Dot"] | (closing & wide) | opened | separator | wrappedBefore
+                ).
+                if {
+                    line => join(
+                        [
+                            plan::newline,
+                            if(
+                                lookup(plan::blank, i, false) | (item::breaks > 1 & before::kind in ["Dot", "Comment"] & !closing),
+                                plan::newline,
+                                ""
+                            ),
+                            indent(level + if(wrappedBefore, 1, 0))
+                        ],
+                        ""
+                    );
+                    k == "Comment" | !attaches(item, before) => " ";
+                    else => ""
+                }
+            }
+        ).
+        column = columnAfter(s::column, gap).
+        text = if(
+            lookup(plan::strings, i, false),
+            wrapString(
+                item::text,
+                column,
+                level + 1 + if(wrappedBefore, 1, 0),
+                suffixWidth(items, expanded, plan::breaks, i + 1, 0),
+                plan::newline
+            ),
+            item::text
+        ).
+        after = columnAfter(column, text).
+        line = s::line + if(plan::track, lineCount(gap), 0).
+        end = line + if(plan::track, lineCount(text), 0).
+        opening = k in opener.
+        (
+            out: concat(s::out, [gap, text]),
+            spots: if(
+                plan::track,
+                concat(s::spots, [(line: line, column: column, end: end, after: after)]),
+                s::spots
+            ),
+            stack: if(opening, concat(stack, [(kind: k, expanded: wide)]), stack),
+            depth: if(opening & wide, depth + 1, depth),
+            line: end,
+            column: after
+        )
+    }.
+    done = iterate(
+        (out: [], spots: [], stack: [], depth: 0, line: 0, column: 0),
+        count(items),
+        step
+    ).
+    (
+        text: if(count(done::out) == 0, "", join(concat(done::out, [plan::newline]), "")),
+        spots: done::spots
+    )
+}.
+
+# Lay out with these groups expanded, before any expression is continued.
+planned(c, items, expanded) = {
+    state = (expanded: expanded, items: items).
+    sequences = wrapSequences(c, items, expanded, c::nodes).
+    (
+        items: items,
+        expanded: expanded,
+        wrapped: wrapArms(state),
+        breaks: sequences::breaks,
+        depth: sequences::depth,
+        continues: emptyMap(),
+        deeper: emptyMap(),
+        blank: c::blank,
+        strings: c::strings,
+        newline: c::newline,
+        track: c::track
+    )
+}.
+
+# Continue the lines of expressions that are too wide. Each round expands a
+# group or continues a line that it had not, so this ends.
+fit(c, plan) = {
+    written = render(plan).
+    if(
+        !plan::track,
+        written::text,
+        {
+            lines = split(written::text, "\n").
+            wide = [width(replaceRegex(l, "\\r$", "")) > MAX_WIDTH for l in lines].
+            choose(best, j) = {
+                i = j + 1.
+                now = written::spots[i].
+                before = written::spots[i - 1].
+                if(
+                    !(now::line < count(wide) & wide[min(now::line, count(wide) - 1)] & before::end == now::line & before::after > 0 & !lookup(plan::continues, i, false) & !lookup(plan::breaks, i, false) & has(c::boundaries, i)),
+                    best,
+                    {
+                        b = lookup(c::boundaries, i, (group: false, end: 0, rank: 0)).
+                        fits = before::after <= MAX_WIDTH & now::column <= MAX_WIDTH + 1.
+                        old = lookup(best, now::line, (item: -1, rank: 0, fits: false)).
+                        if(
+                            allowed(plan::items, plan::expanded, b, i) & (old::item < 0 | (fits & (!old::fits | b::rank >= old::rank))),
+                            put(best, now::line, (item: i, rank: b::rank, fits: fits)),
+                            best
+                        )
+                    }
+                )
+            }.
+            best = iterate(emptyMap(), max(count(plan::items) - 1, 0), choose).
+            choices = [
+                lookup(best, l, (item: 0, rank: 0, fits: false))::item for l in std::nn::arange(0, count(lines), 1) if has(best, l)
+            ].
+            if(
+                count(choices) == 0,
+                written::text,
+                continueAt(c, plan, choices)
+            )
+        }
+    )
+}.
+
+has(map, key) = get(map, key)::tag == "Some".
+
+# Expand the group and every group around it.
+expand(c, expanded, i) = if(
+    i < 0,
+    expanded,
+    expand(
+        c,
+        if(
+            lookup(expanded, i, false),
+            expanded,
+            put(put(expanded, i, true), lookup(c::groups::close, i, i), true)
+        ),
+        c::groups::around[i]
+    )
+).
+
+continueAt(c, plan, choices) = {
+    open(e, j) = {
+        i = choices[j].
+        b = lookup(c::boundaries, i, (group: false, end: 0, rank: 0)).
+        expand(c, e, if(b::group, i, c::groups::around[i]))
+    }.
+    expanded = iterate(plan::expanded, count(choices), open).
+    if(
+        expandedCount(expanded, count(plan::items)) > expandedCount(plan::expanded, count(plan::items)),
+        fit(c, planned(c, plan::items, expanded)),
+        {
+            mark(p, j) = {
+                i = choices[j].
+                b = lookup(c::boundaries, i, (group: false, end: 0, rank: 0)).
+                if(
+                    b::group,
+                    p,
+                    {
+                        deeper(map, n) = put(map, i + n, 1).
+                        (
+                            continues: put(p::continues, i, true),
+                            deeper: iterate(p::deeper, max(b::end, i + 1) - i, deeper)
+                        )
+                    }
+                )
+            }.
+            marks = iterate((continues: plan::continues, deeper: plan::deeper), count(choices), mark).
+            fit(
+                c,
+                (
+                    items: plan::items,
+                    expanded: plan::expanded,
+                    wrapped: plan::wrapped,
+                    breaks: plan::breaks,
+                    depth: plan::depth,
+                    continues: marks::continues,
+                    deeper: marks::deeper,
+                    blank: plan::blank,
+                    strings: plan::strings,
+                    newline: plan::newline,
+                    track: plan::track
+                )
+            )
+        }
+    )
+}.
+
+expandedCount(expanded, n) = count(
+    [1 for i in std::nn::arange(0, n, 1) if lookup(expanded, i, false)]
+).
 
 pub layout(parsed) = {
     tokens = parsed::tokens.
@@ -269,69 +860,37 @@ pub layout(parsed) = {
     spots = (parents: parents, tokens: tokens).
     state = collect(parsed, spots, quotes).
     items = state::items.
-    newline = if(state::crlf, "\r\n", "\n").
-    wrapped = wrapArms(state).
-    blank = paragraphs(parsed, items).
-    step(s, i) = {
-        item = items[i].
-        k = item::kind.
-        closing = k in ["RBrace", "RBracket", "RParen"].
-        groups = if(closing, pop(s::groups), s::groups).
-        depth = if(closing & expandedAt(state, i), s::depth - 1, s::depth).
-        gap = if(
-            i == 0,
-            "",
-            {
-                before = items[i - 1].
-                group = if(count(groups) > 0, last(groups), (kind: "", expanded: false)).
-                separator = !closing & group::expanded & (
-                    (before::kind == "Semi" & group::kind == "LBrace") | (before::kind == "Comma" & group::kind in ["LParen", "LBracket"])
-                ).
-                opened = before::kind in ["LBrace", "LBracket", "LParen"] & expandedAt(state, i - 1).
-                line = if(
-                    k == "Comment",
-                    item::breaks > 0 | before::kind == "Comment",
-                    before::kind in ["Comment", "Dot"] | (closing & expandedAt(state, i)) | opened | separator | lookup(wrapped, i - 1, false)
-                ).
-                if {
-                    line => join(
-                        [
-                            newline,
-                            if(
-                                lookup(blank, i, false) | (item::breaks > 1 & before::kind in ["Dot", "Comment"] & !closing),
-                                newline,
-                                ""
-                            ),
-                            indent(depth + if(lookup(wrapped, i - 1, false), 1, 0))
-                        ],
-                        ""
-                    );
-                    k == "Comment" | !attaches(item, before) => " ";
-                    else => ""
-                }
-            }
-        ).
-        opening = k in ["LBrace", "LBracket", "LParen"].
-        (
-            out: concat(s::out, [gap, item::text]),
-            groups: if(
-                opening,
-                concat(groups, [(kind: k, expanded: expandedAt(state, i))]),
-                groups
-            ),
-            depth: if(opening & expandedAt(state, i), depth + 1, depth)
-        )
-    }.
-    pieces = iterate((out: [], groups: [], depth: 0), count(items), step)::out.
-    if(count(pieces) == 0, "", join(concat(pieces, [newline]), ""))
+    base = (raw: parsed::raw, itemOf: itemNumbers(items)).
+    nodes = nodesOf(parsed::root, ["Field", "Fact"]).
+    found = boundaries(base, items, parsed::root).
+    data = rdfStrings(base, items, parsed::root, false).
+    mark(map, i) = put(map, data[i], true).
+    c = (
+        raw: base::raw,
+        itemOf: base::itemOf,
+        nodes: nodes,
+        boundaries: found,
+        groups: groups(items),
+        strings: iterate(emptyMap(), count(data), mark),
+        blank: paragraphs(parsed, base, items),
+        newline: if(state::crlf, "\r\n", "\n"),
+        track: count(entries(found)) > 0
+    ).
+    fit(c, planned(c, items, state::expanded))
 }.
 
 # ---- The check ----
 
 # Everything that formatting must keep: the tree without spaces, and where the
 # comments stand among its tokens.
+spelled(t) = if(
+    t::kind in ["StringLit", "Localized", "ByteLiteral"],
+    joined(t::text),
+    t::text
+).
+
 shape(parsed, n) = if {
-    n::node in ["", "PubKw"] => [parsed::tokens[parsed::raw[n::at]]::text];
+    n::node in ["", "PubKw"] => [spelled(parsed::tokens[parsed::raw[n::at]])];
     n::node == "QuotedText" => [quotedText(parsed::tokens, n::at, n::kids[0])];
     else => flatten(
         [[n::node, "("], flatten([shape(parsed, k) for k in n::kids]), [")"]]

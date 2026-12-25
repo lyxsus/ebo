@@ -170,3 +170,37 @@ fn shared_scope_cases_format_the_same_twice() {
         }
     }
 }
+
+#[test]
+fn public_functions_start_their_own_paragraph() {
+    let source = "private(x) = { y = x. y }.\npub query(x) = require(x, { y = x. y }).\npub queryInput(x) = query(x).\n# Public helper\npub helper(x) = queryInput(x). # trailing\npub answer = 1.\npub other = 2.";
+    let expected = [
+        "private(x) = {",
+        "    y = x.",
+        "    y",
+        "}.",
+        "",
+        "pub query(x) = require(",
+        "    x,",
+        "    {",
+        "        y = x.",
+        "        y",
+        "    }",
+        ").",
+        "",
+        "pub queryInput(x) = query(x).",
+        "",
+        "# Public helper",
+        "pub helper(x) = queryInput(x). # trailing",
+        "",
+        "pub answer = 1.",
+        "pub other = 2.",
+        "",
+    ]
+    .join("\n");
+    assert_eq!(checked(source, Program), expected);
+    assert_eq!(
+        checked(&source.replace('\n', "\r\n"), Program),
+        expected.replace('\n', "\r\n")
+    );
+}
