@@ -3,7 +3,7 @@ name = "ebo-binary"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 base64 = "0.22"
