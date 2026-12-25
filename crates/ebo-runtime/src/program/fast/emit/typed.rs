@@ -7,7 +7,8 @@
 //! outermost call again.
 use super::super::{Body, Check, Clause, Near, Type, outward, result};
 use super::*;
-use cranelift::prelude::Variable;
+use crate::tensor::{Float, Precision};
+use cranelift::prelude::{FloatCC, Variable};
 use std::{
     collections::{BTreeSet, HashMap},
     rc::Weak,
@@ -17,6 +18,14 @@ use std::{
 mod crew;
 mod ledger;
 use ledger::Ledger;
+
+/// The first byte of a float.
+fn float_kind() -> u8 {
+    let zero = Float::new(Precision::Float64, 0.).map(Value::Float);
+    let zero = zero.unwrap_or(Value::Null);
+    // SAFETY: a `repr(u8)` enum starts with the byte that names its variant.
+    unsafe { *std::ptr::from_ref(&zero).cast::<u8>() }
+}
 
 /// Runs before a function is worth compiling.
 const WARM: u32 = 2000;
@@ -47,6 +56,8 @@ enum Sort {
     Shared,
     Integer,
     Boolean,
+    /// The bits of a binary64 number, rounded to this precision.
+    Float(Precision),
     /// The same as `Shared`, where some of the values are no numbers.
     Boxed,
 }
@@ -69,6 +80,7 @@ impl Sort {
         match v {
             Value::Integer(_) => Some(Self::Integer),
             Value::Bool(_) => Some(Self::Boolean),
+            Value::Float(x) => Some(Self::Float(x.precision())),
             Value::Residual(_) | Value::Pattern(_) => None,
             _ => Some(Self::Boxed),
         }
@@ -458,6 +470,7 @@ impl Unit {
                 Some(match self.parts.answer {
                     Sort::Integer => Value::Integer(out as i64),
                     Sort::Boolean => Value::Bool(out != 0),
+                    Sort::Float(p) => float(p, out)?,
                     _ => (*(out as *const Value)).clone(),
                 })
             }
@@ -498,6 +511,7 @@ fn word(sort: Sort, v: &Value) -> Option<u64> {
     Some(match (sort, v) {
         (Sort::Integer, Value::Integer(n)) => *n as u64,
         (Sort::Boolean, Value::Bool(b)) => (*b).into(),
+        (Sort::Float(p), Value::Float(x)) if x.precision() == p => x.value().to_bits(),
         (Sort::Shared | Sort::Boxed, v) if Sort::of(v).is_some() => std::ptr::from_ref(v) as u64,
         _ => return None,
     })
@@ -556,7 +570,36 @@ fn declared(check: &Check) -> Option<Sort> {
         Type::Primitive("Int") => Some(Sort::Integer),
         Type::Primitive("Bool") => Some(Sort::Boolean),
         Type::Primitive("String") => Some(Sort::Boxed),
+        Type::Primitive("Float32") => Some(Sort::Float(Precision::Float32)),
+        Type::Primitive("Float64") => Some(Sort::Float(Precision::Float64)),
         _ => None,
+    }
+}
+
+/// The value of the bits that the code holds.
+fn float(p: Precision, bits: u64) -> Option<Value> {
+    Float::new(p, f64::from_bits(bits)).ok().map(Value::Float)
+}
+
+/// An exact number or a float written in the program, in this precision.
+fn literal(code: &Code, p: Precision) -> Option<f64> {
+    let Code::Constant(v @ (Value::Integer(_) | Value::Exact(_) | Value::Float(_))) = code else {
+        return None;
+    };
+    if matches!(v, Value::Float(x) if x.precision() != p) {
+        return None;
+    }
+    crate::program::tensor::cast(v, p).ok().map(|x| x.value())
+}
+
+/// The precision of arithmetic on two operands, if either is a float. `None`
+/// where they do not go together.
+fn floating(a: Sort, b: Sort) -> Option<Option<Precision>> {
+    match (a, b) {
+        (Sort::Float(p), Sort::Float(q)) => (p == q).then_some(Some(p)),
+        (Sort::Float(_), Sort::Boolean) | (Sort::Boolean, Sort::Float(_)) => None,
+        (Sort::Float(p), _) | (_, Sort::Float(p)) => Some(Some(p)),
+        _ => Some(None),
     }
 }
 
@@ -957,23 +1000,42 @@ impl Plan<'_, '_, '_> {
                 self.operand(&parts[1], names, Sort::Integer)?;
                 Sort::Shared
             }
-            Code::Arithmetic(Math::Divide, ..) => return None,
-            Code::Arithmetic(_, parts, _) => {
-                self.operand(&parts[0], names, Sort::Integer)?;
-                self.operand(&parts[1], names, Sort::Integer)?;
-                Sort::Integer
+            Code::Arithmetic(op, parts, _) => {
+                let a = self.sort(&parts[0], names)?;
+                let b = self.sort(&parts[1], names)?;
+                if let Some(p) = floating(a, b)? {
+                    Sort::Float(p)
+                } else if matches!(op, Math::Divide) {
+                    // It may turn out to divide floats.
+                    (a == Sort::Never || b == Sort::Never).then_some(Sort::Never)?
+                } else {
+                    let fits = |s: Sort| s == Sort::Never || s.held() || s == Sort::Integer;
+                    (fits(a) && fits(b)).then_some(Sort::Integer)?
+                }
             }
-            Code::Negative(inner, _) => {
-                self.operand(inner, names, Sort::Integer)?;
-                Sort::Integer
+            Code::Negative(inner, _) | Code::Positive(inner, _) => {
+                match self.sort(inner, names)? {
+                    Sort::Float(p) => Sort::Float(p),
+                    s => (s == Sort::Never || s.held() || s == Sort::Integer)
+                        .then_some(Sort::Integer)?,
+                }
             }
             Code::Nested(inner, ..) => self.sort(inner, names)?,
             Code::Native(Native::Count, args, _) if args.len() == 1 => {
                 self.operand(&args[0], names, Sort::Shared)?;
                 Sort::Integer
             }
+            Code::Native(Native::Float(p), args, _) if args.len() == 1 => {
+                if self.sort(&args[0], names)? == Sort::Boolean {
+                    return None;
+                }
+                Sort::Float(*p)
+            }
             Code::Native(native, args, _)
-                if !matches!(native, Native::Floor | Native::Other | Native::Count) =>
+                if !matches!(
+                    native,
+                    Native::Floor | Native::Other | Native::Count | Native::Float(_)
+                ) =>
             {
                 for arg in args {
                     self.sort(arg, names)?;
@@ -988,10 +1050,6 @@ impl Plan<'_, '_, '_> {
                 }
                 self.builds = true;
                 Sort::Boxed
-            }
-            Code::Positive(inner, _) => {
-                self.operand(inner, names, Sort::Integer)?;
-                Sort::Integer
             }
             Code::Iterate(callee, parts, _) => {
                 let routine = self.reached(names.function, callee)?;
@@ -1012,8 +1070,12 @@ impl Plan<'_, '_, '_> {
                 Sort::Boolean
             }
             Code::Order(_, parts, _) => {
-                self.operand(&parts[0], names, Sort::Integer)?;
-                self.operand(&parts[1], names, Sort::Integer)?;
+                let a = self.sort(&parts[0], names)?;
+                let b = self.sort(&parts[1], names)?;
+                if floating(a, b)?.is_none() {
+                    let fits = |s: Sort| s == Sort::Never || s.held() || s == Sort::Integer;
+                    (fits(a) && fits(b)).then_some(())?;
+                }
                 Sort::Boolean
             }
             Code::Equal(_, parts, _) => {
@@ -1367,7 +1429,8 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.require_kind(v, BOOL);
                 self.b.ins().uload8(types::I64, TRUSTED(), v, 1)
             }
-            (Sort::Integer | Sort::Boolean, Sort::Shared | Sort::Boxed) => {
+            (Sort::Shared | Sort::Boxed, Sort::Float(p)) => self.unbox(v, p, false),
+            (Sort::Integer | Sort::Boolean | Sort::Float(_), Sort::Shared | Sort::Boxed) => {
                 self.make(Make::Item, vec![from], &[v])
             }
             _ => self.never(),
@@ -1414,7 +1477,9 @@ impl Typed<'_, '_, '_, '_, '_> {
             Code::List(items) => (Make::List, items),
             Code::Tuple(items) => (Make::Tuple, items),
             Code::Append(_, items, _) => (Make::More, items),
-            Code::Native(native, items, _) if !matches!(native, Native::Count) => {
+            Code::Native(native, items, _)
+                if !matches!(native, Native::Count | Native::Float(_)) =>
+            {
                 (Make::Native(*native), items)
             }
             _ => return Some(None),
@@ -1774,6 +1839,9 @@ impl Typed<'_, '_, '_, '_, '_> {
             Code::Constant(v) => match (v, sort) {
                 (Value::Integer(n), Sort::Integer) => self.constant(*n),
                 (Value::Bool(b), Sort::Boolean) => self.constant((*b).into()),
+                (Value::Float(x), Sort::Float(p)) if x.precision() == p => {
+                    self.constant(x.value().to_bits() as i64)
+                }
                 (v, Sort::Shared | Sort::Boxed) if Sort::of(v).is_some() => {
                     let kept = Box::new(v.clone());
                     let at = self.pointer::<Value>(&*kept);
@@ -1832,6 +1900,10 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.forget(places.iter().copied());
                 self.value(inner, sort)?
             }
+            Code::Native(Native::Float(p), args, _) => {
+                let v = self.converted(&args[0], *p)?;
+                self.turn(v, Sort::Float(*p), sort)
+            }
             Code::Native(Native::Count | Native::Floor, ..) => {
                 let v = self.integer(code)?;
                 self.turn(v, Sort::Integer, sort)
@@ -1881,7 +1953,19 @@ impl Typed<'_, '_, '_, '_, '_> {
                 let v = self.shared(code)?;
                 self.turn(v, Sort::Shared, sort)
             }
-            Code::Arithmetic(..) | Code::Floor(..) | Code::Negative(..) | Code::Positive(..) => {
+            Code::Arithmetic(..) | Code::Negative(..) | Code::Positive(..) => {
+                match self.sort(code)? {
+                    Sort::Float(p) => {
+                        let v = self.floats(code, p)?;
+                        self.turn(v, Sort::Float(p), sort)
+                    }
+                    _ => {
+                        let v = self.integer(code)?;
+                        self.turn(v, Sort::Integer, sort)
+                    }
+                }
+            }
+            Code::Floor(..) => {
                 let v = self.integer(code)?;
                 self.turn(v, Sort::Integer, sort)
             }
@@ -1970,6 +2054,146 @@ impl Typed<'_, '_, '_, '_, '_> {
             self.require(v);
         }
         Some(self.turn(v, from, sort))
+    }
+
+    /// Arithmetic on floats of precision `p`, as bits.
+    fn floats(&mut self, code: &Code, p: Precision) -> Option<Ssa> {
+        Some(match code {
+            Code::Arithmetic(op, parts, _) => {
+                let a = self.operand_of(&parts[0], p)?;
+                let b = self.operand_of(&parts[1], p)?;
+                let a = self.number(a);
+                let b = self.number(b);
+                // Rounding an FP32 result through binary64 gives the FP32
+                // result. Division by zero gives no finite number.
+                let n = match op {
+                    Math::Add => self.b.ins().fadd(a, b),
+                    Math::Subtract => self.b.ins().fsub(a, b),
+                    Math::Multiply => self.b.ins().fmul(a, b),
+                    Math::Divide => self.b.ins().fdiv(a, b),
+                };
+                self.finite(n, p)
+            }
+            Code::Negative(inner, _) => {
+                let v = self.operand_of(inner, p)?;
+                let v = self.number(v);
+                let n = self.b.ins().fneg(v);
+                self.bits(n)
+            }
+            Code::Positive(inner, _) => self.operand_of(inner, p)?,
+            _ => return None,
+        })
+    }
+
+    /// An operand of float arithmetic. A number that is no float is converted.
+    fn operand_of(&mut self, code: &Code, p: Precision) -> Option<Ssa> {
+        if let Some(x) = literal(code, p) {
+            return Some(self.constant(x.to_bits() as i64));
+        }
+        Some(match self.sort(code)? {
+            Sort::Float(q) if p == q => self.value(code, Sort::Float(p))?,
+            Sort::Integer => {
+                let v = self.value(code, Sort::Integer)?;
+                self.whole(v, p)
+            }
+            s if s.held() => {
+                let v = self.value(code, s)?;
+                self.unbox(v, p, false)
+            }
+            _ => return None,
+        })
+    }
+
+    /// `Float32(x)` or `Float64(x)`.
+    fn converted(&mut self, code: &Code, p: Precision) -> Option<Ssa> {
+        if let Some(x) = literal(code, p) {
+            return Some(self.constant(x.to_bits() as i64));
+        }
+        Some(match self.sort(code)? {
+            Sort::Float(q) => {
+                let v = self.value(code, Sort::Float(q))?;
+                let n = self.number(v);
+                self.finite(n, p)
+            }
+            Sort::Integer => {
+                let v = self.value(code, Sort::Integer)?;
+                self.whole(v, p)
+            }
+            s if s.held() => {
+                let v = self.value(code, s)?;
+                self.unbox(v, p, true)
+            }
+            _ => return None,
+        })
+    }
+
+    fn number(&mut self, bits: Ssa) -> Ssa {
+        self.b.ins().bitcast(types::F64, MemFlagsData::new(), bits)
+    }
+
+    fn bits(&mut self, number: Ssa) -> Ssa {
+        self.b
+            .ins()
+            .bitcast(types::I64, MemFlagsData::new(), number)
+    }
+
+    /// Round to the precision, and leave overflow to the evaluator.
+    fn finite(&mut self, mut n: Ssa, p: Precision) -> Ssa {
+        if p == Precision::Float32 {
+            let short = self.b.ins().fdemote(types::F32, n);
+            n = self.b.ins().fpromote(types::F64, short);
+        }
+        let size = self.b.ins().fabs(n);
+        let most = self.b.ins().f64const(f64::MAX);
+        let fits = self.b.ins().fcmp(FloatCC::LessThanOrEqual, size, most);
+        self.require(fits);
+        self.bits(n)
+    }
+
+    /// An integer as a float. Those that binary64 cannot hold are left to the
+    /// evaluator, so that no number is rounded twice.
+    fn whole(&mut self, v: Ssa, p: Precision) -> Ssa {
+        let most = 1_i64 << 53;
+        let shifted = self.b.ins().iadd_imm_s(v, most);
+        let fits = (self.b.ins()).icmp_imm_u(IntCC::UnsignedLessThanOrEqual, shifted, 2 * most);
+        self.require(fits);
+        let n = self.b.ins().fcvt_from_sint(types::F64, v);
+        self.finite(n, p)
+    }
+
+    /// The float of a value. With `any`, an integer or a float of the other
+    /// precision is converted.
+    fn unbox(&mut self, v: Ssa, p: Precision, any: bool) -> Ssa {
+        let kind = self.b.ins().uload8(types::I64, TRUSTED(), v, 0);
+        let float = self.is(kind, i64::from(float_kind()));
+        let done = self.b.create_block();
+        self.b.append_block_param(done, types::I64);
+        let (yes, no) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(float, yes, &[], no, &[]);
+        self.b.switch_to_block(yes);
+        let precision = self.b.ins().uload8(types::I64, TRUSTED(), v, PAYLOAD);
+        let same = self.is(precision, p as i64);
+        let bits = self.load(v, 2 * PAYLOAD);
+        if any {
+            let n = self.number(bits);
+            let bits = self.finite(n, p);
+            self.b.ins().jump(done, &[BlockArg::Value(bits)]);
+        } else {
+            self.require(same);
+            self.b.ins().jump(done, &[BlockArg::Value(bits)]);
+        }
+        self.b.switch_to_block(no);
+        if any {
+            let integer = self.is(kind, INTEGER);
+            self.require(integer);
+            let n = self.load(v, PAYLOAD);
+            let bits = self.whole(n, p);
+            self.b.ins().jump(done, &[BlockArg::Value(bits)]);
+        } else {
+            self.b.ins().jump(self.miss, &[]);
+        }
+        self.b.switch_to_block(done);
+        self.b.block_params(done)[0]
     }
 
     fn integer(&mut self, code: &Code) -> Option<Ssa> {
@@ -2135,6 +2359,21 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.arguments(call)?;
                 self.condition(&call.code, yes, no)?;
             }
+            Code::Order(than, parts, _)
+                if let Some(Some(p)) = floating(self.sort(&parts[0])?, self.sort(&parts[1])?) =>
+            {
+                let a = self.operand_of(&parts[0], p)?;
+                let b = self.operand_of(&parts[1], p)?;
+                let (a, b) = (self.number(a), self.number(b));
+                let than = match than {
+                    Than::Less => FloatCC::LessThan,
+                    Than::AtMost => FloatCC::LessThanOrEqual,
+                    Than::More => FloatCC::GreaterThan,
+                    Than::AtLeast => FloatCC::GreaterThanOrEqual,
+                };
+                let ok = self.b.ins().fcmp(than, a, b);
+                self.b.ins().brif(ok, yes, &[], no, &[]);
+            }
             Code::Order(than, parts, _) => {
                 let a = self.value(&parts[0], Sort::Integer)?;
                 let b = self.value(&parts[1], Sort::Integer)?;
@@ -2179,6 +2418,9 @@ impl Typed<'_, '_, '_, '_, '_> {
     }
 
     fn in_memory(&mut self, v: Ssa, sort: Sort) -> Ssa {
+        if let Sort::Float(_) = sort {
+            return self.make(Make::Item, vec![sort], &[v]);
+        }
         if !matches!(sort, Sort::Integer | Sort::Boolean) {
             return v;
         }
@@ -2200,7 +2442,8 @@ impl Typed<'_, '_, '_, '_, '_> {
     fn equality(&mut self, a: &Code, b: &Code, yes: Block, no: Block) -> Option<()> {
         let (p, q) = (self.sort(a)?, self.sort(b)?);
         let (x, y) = (self.value(a, p)?, self.value(b, q)?);
-        if p == q && !p.held() {
+        // Equal floats can differ in their bits, so they are compared as values.
+        if p == q && matches!(p, Sort::Integer | Sort::Boolean) {
             let same = self.b.ins().icmp(IntCC::Equal, x, y);
             self.b.ins().brif(same, yes, &[], no, &[]);
             return Some(());
@@ -2304,6 +2547,8 @@ unsafe fn made(shape: &Shape, words: *const u64) -> Option<Value> {
         match sort {
             Sort::Integer => Value::Integer(word as i64),
             Sort::Boolean => Value::Bool(word != 0),
+            // The code keeps only finite numbers.
+            Sort::Float(p) => float(*p, word).unwrap_or(Value::Null),
             _ => (*(word as *const Value)).clone(),
         }
     };
@@ -2343,6 +2588,7 @@ unsafe fn lent(sorts: &[Sort], words: *const u64) -> Lent {
         match sort {
             Sort::Integer => Value::Integer(word as i64),
             Sort::Boolean => Value::Bool(word != 0),
+            Sort::Float(p) => float(*p, word).unwrap_or(Value::Null),
             _ => std::ptr::read(word as *const Value),
         }
     };

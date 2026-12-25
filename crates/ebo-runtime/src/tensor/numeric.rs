@@ -73,6 +73,7 @@ impl Keyed {
 /// A finite scalar with an explicit rounding policy. Float32 values widen
 /// losslessly into storage, retaining their dtype.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)] // machine code reads both fields
 pub struct Float {
     precision: Precision,
     value: f64,

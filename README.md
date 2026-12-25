@@ -42,6 +42,7 @@ match. [Read the program line by line](docs/language.md#first-program).
 | [Three local quickstarts](examples/quickstart/README.md) | Hello World, copying a file and serving a greeting |
 | [Examples and counterexamples](examples/README.md) | Every example, with what to expect from each |
 | [The language in one place](docs/language.md) | Notation, types, names, precedence and the main commands |
+| [Reference for models](docs/model-reference.md) | One short document a model reads before writing Ebo: a primer and every builtin |
 | [Atlas](integration/atlas/README.md) | A full project that trains a ranker, follows edits and resumes a missing input offline |
 
 ## Facts and questions

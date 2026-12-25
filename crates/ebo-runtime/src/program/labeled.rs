@@ -282,6 +282,36 @@ pub(super) fn read(t: &Tensor, i: usize) -> Result<f64> {
     }
 }
 
+/// A sum in binary64 over several running totals, which the compiler can
+/// keep in vector registers. Its terms are not added from left to right.
+fn unordered_sum(t: &Tensor, p: Precision) -> Result<f64> {
+    fn add<const N: usize>(cells: &[[u8; N]], f: impl Fn([u8; N]) -> f64) -> f64 {
+        let (blocks, rest) = cells.as_chunks::<8>();
+        let mut totals = [0.; 8];
+        for block in blocks {
+            for (total, &c) in totals.iter_mut().zip(block) {
+                *total += f(c)
+            }
+        }
+        let tail: f64 = rest.iter().map(|&c| f(c)).sum();
+        totals.iter().sum::<f64>() + tail
+    }
+    let bytes = t.bytes();
+    let bytes = bytes.as_slice();
+    let sum = match (p, t.dtype().bits()) {
+        (Precision::Float32, 32) => add(bytes.as_chunks().0, |c| f32::from_le_bytes(c).into()),
+        (Precision::Float64, 64) => add(bytes.as_chunks().0, f64::from_le_bytes),
+        _ => {
+            let mut sum = 0.;
+            for i in 0..t.len() {
+                sum += read(t, i)?;
+            }
+            sum
+        }
+    };
+    Ok(p.round(sum))
+}
+
 pub(super) fn reduction(v: &Value, policy: &str) -> Result<Value> {
     let aligned;
     let t = match v {
@@ -295,6 +325,7 @@ pub(super) fn reduction(v: &Value, policy: &str) -> Result<Value> {
     };
     let p = precision(t)?;
     let value = match policy {
+        "left" | "wide" if super::vendor::fast() => unordered_sum(t, p)?,
         "left" | "wide" => {
             let mut sum = 0.;
             for i in 0..t.len() {

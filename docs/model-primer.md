@@ -1,0 +1,109 @@
+# Ebo for models
+
+Read this once, then write Ebo. It is generated from a primer and the builtin docs, so every name under "Builtins" exists.
+
+## Shape of a program
+
+A program is statements, each ending with a period. Definitions are immutable and may be used before they appear. Comments start with `#`. Nothing is in scope until you import it: open the preludes you need, or bind single names from a module.
+
+```ebo
+...std::prelude.
+square(x) = x * x.
+result = sum(map(square, [1, 2, 3])).
+```
+
+`ebo run file.ebo` prints every definition, `ebo run --select result file.ebo` prints one, `--json` gives JSON and `ebo check file.ebo` reports all errors without running.
+
+## Values, choices and blocks
+
+`&` is and, `|` is or, `!` is not, `==` and `!=` compare. There is no `else` keyword outside `if { }`. A block in braces holds definitions and ends with one expression without a period. Records use `(name: value)` and are read with `::`. Lists index from zero.
+
+```ebo
+...std::prelude.
+price(cents, express) = if {
+    express => 900;
+    cents >= 5000 => 0;
+    else => 450
+}.
+total(items) = {
+    goods = sum(map(i => i::cents, items)).
+    (goods: goods, delivery: price(goods, false))
+}.
+result = total([(cents: 1200), (cents: 700)]).
+```
+
+## Repetition
+
+There are no statements that loop. Use `map`, a list comprehension, `sum`, recursion, or `iterate(initial, steps, update)`, where `update` is a named function of the value and the step number. A lambda takes one argument: `x => x + 1`.
+
+```ebo
+...std::prelude.
+{ arange } = std::nn.
+evens = [n * 2 for n in arange(0, 5, 1) if n > 1].
+double(value, step) = value * 2.
+power = iterate(1, 10, double).
+fact(n) = if(n <= 1, 1, n * fact(n - 1)).
+result = [evens, power, fact(5)].
+```
+
+## Numbers and text
+
+Whole numbers and decimals are exact: `1 / 3` stays a fraction. `floor` rounds down. Text is double quoted.
+
+```ebo
+...std::prelude.
+...std::text.
+{ floor } = std::math.
+half = floor(7 / 2).
+words_ = split("a b c", " ").
+loud = upper(join(words_, "-")).
+result = [half, count(words_), loud].
+```
+
+## Maps
+
+```ebo
+...std::prelude.
+...std::collections.
+stock = put(put(emptyMap(), "apple", 3), "pear", 0).
+apple = get(stock, "apple").
+result = [apple::tag, apple::value, get(stock, "fig")::tag].
+```
+
+## Facts and queries
+
+Bind a vocabulary with `:: = <urn:x:>.`. In facts and patterns a bare word is a term of that vocabulary; in an expression write `::word`. In a graph, `ada { likes maps; age 36 }.` gives one subject two properties and `a: Reader.` asserts a class. `pattern(?a, ?b) { conditions }` is a question; `match(snapshot(graph), question)` answers it. `rowRecords` turns answers into records, `rowTensors` into vectors.
+
+```ebo
+...std::prelude.
+...std::collections.
+:: = <urn:team:>.
+team = graph {
+    ada { knows bo; age 36 }.
+    bo { knows cy; age 41 }.
+}.
+older = pattern(?who) { ?who age ?age. }.
+answers = match(snapshot(team), older).
+result = [count(answers), map(r => r::fields, rowRecords(answers))].
+```
+
+Facts can be inferred: `snapshot(graph, infer: owlRL)`. `why(answers, who: ada)` explains an answer.
+
+## Tensors
+
+```ebo
+...std::prelude.
+...std::tensor.
+{ random, substream, normal } = std::random.
+{ softmax } = std::nn.
+x = normal(substream(random(1), "x"), [4, 8]).
+w = normal(substream(random(2), "w"), [8, 3]).
+scores = softmax(x @ w).
+result = [shapeOf(scores), sum(scores)].
+```
+
+`normal` draws Float32. `@` is the matrix product, `*` elementwise. `gradient(f, x)` from `std::diff` differentiates a function of tensors.
+
+## When something fails
+
+Every error names a file, line, column and code. An unknown name suggests a spelling or the import that binds it. `require(condition, value, message: "why")` stops a run with your message. `ebo doc std::text` prints the documentation of a module with its examples.

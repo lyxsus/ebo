@@ -11,6 +11,7 @@ use super::{
     text::Text,
     values::{Fields, Items, Near},
 };
+use crate::tensor::Precision;
 use crate::{
     exact::{Atom, Number, Op},
     types::Type,
@@ -213,6 +214,8 @@ enum Native {
     Portable(&'static str),
     /// Rounds a quotient of names down. Of other quotients it is `Code::Floor`.
     Floor,
+    /// `Float32(x)` and `Float64(x)`.
+    Float(Precision),
     Other,
 }
 
@@ -1558,6 +1561,8 @@ impl<'p> Lowering<'p> {
             ("min", 1) => Native::Best(Ordering::Less),
             ("arange", 1 | 3) => Native::Arange,
             ("format", _) => Native::Format,
+            ("Float32", 1) if self.pool.hosted => Native::Float(Precision::Float32),
+            ("Float64", 1) if self.pool.hosted => Native::Float(Precision::Float64),
             (name, n) => {
                 let known = PORTABLE.iter().find(|p| **p == name);
                 match known {
@@ -3676,6 +3681,10 @@ impl Native {
 
     fn apply(&self, args: &mut [Value]) -> Option<Value> {
         Some(match (self, args) {
+            // The host reports what does not convert.
+            (Self::Float(p), [x @ (Value::Float(_) | Value::Integer(_))]) => {
+                Value::Float(super::tensor::cast(x, *p).ok()?)
+            }
             (Self::Concat, all @ [Value::List(_), ..]) => {
                 let mut total = 0;
                 for part in all.iter() {
