@@ -23,17 +23,29 @@ impl Capture {
     }
 }
 
+/// What a function needs from around it.
+#[derive(Clone)]
+pub(super) struct Around {
+    pub names: Rc<[Capture]>,
+    /// How many frames there have to be.
+    pub depth: usize,
+}
+
 /// All names that a function needs, with those that the functions which it
 /// makes or calls need. `None` if some code is not for here.
-pub(super) fn captures(run: &Run<'_, '_>, routine: usize) -> Option<Rc<[Capture]>> {
+pub(super) fn captures(run: &Run<'_, '_>, routine: usize) -> Option<Around> {
     let mut search = Search {
         run,
         routines: vec![],
         definitions: vec![],
         found: vec![],
+        depth: 0,
     };
     search.routine(routine, 0)?;
-    Some(search.found.into())
+    Some(Around {
+        names: search.found.into(),
+        depth: search.depth,
+    })
 }
 
 /// Frames have numbers here: 0 for the function's own, one more for each frame
@@ -43,6 +55,7 @@ struct Search<'r, 'a, 'p> {
     routines: Vec<usize>,
     definitions: Vec<Rc<Definition>>,
     found: Vec<Capture>,
+    depth: usize,
 }
 
 impl Search<'_, '_, '_> {
@@ -55,10 +68,17 @@ impl Search<'_, '_, '_> {
         self.code(body.code(self.run.program, self.run.pool)?, frame)
     }
 
+    /// A function in the frame with this number.
+    fn inside(&mut self, routine: usize, frame: isize) -> Option<()> {
+        self.depth = self.depth.max(usize::try_from(frame).unwrap_or(0));
+        self.routine(routine, frame - 1)
+    }
+
     fn name(&mut self, frame: isize, at: usize, definition: Option<&Rc<Definition>>) -> Option<()> {
         if let Ok(up) = usize::try_from(frame)
             && up > 0
         {
+            self.depth = self.depth.max(up);
             if !self.found.iter().any(|c| c.up == up && c.at == at) {
                 let definition = definition.cloned();
                 self.found.push(Capture { up, at, definition });
@@ -82,7 +102,7 @@ impl Search<'_, '_, '_> {
     fn callee(&mut self, callee: &Callee, frame: isize) -> Option<()> {
         match callee {
             Callee::Routine(_) => Some(()),
-            Callee::Local(up, i) => self.routine(*i, frame + *up as isize - 1),
+            Callee::Local(up, i) => self.inside(*i, frame + *up as isize),
             Callee::Value(code) => self.code(code, frame),
             Callee::Foreign(_) => None,
         }
@@ -95,7 +115,7 @@ impl Search<'_, '_, '_> {
             Code::Demand(up, at, definition) => {
                 self.name(frame + *up as isize, *at, Some(definition))
             }
-            Code::Closure(up, i) => self.routine(*i, frame + *up as isize - 1),
+            Code::Closure(up, i) => self.inside(*i, frame + *up as isize),
             Code::Call(callee, args, _) => {
                 self.callee(callee, frame)?;
                 self.all(args, frame)

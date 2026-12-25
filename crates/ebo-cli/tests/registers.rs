@@ -589,3 +589,94 @@ total(n) = sum(map(i => i * n, arange(0, 3, 1))).";
         assert!(report.contains(problem), "{call}: {report}");
     }
 }
+
+#[test]
+fn functions_that_are_chosen() {
+    let functions = "
+sq(x) = x * x.
+inc(x) = x + 1.
+one(c, x) = { g = if(c, sq, inc). g(x) }.
+direct(c, x) = if(c, sq, inc)(x).
+near(c, n, x) = { g = if(c, y => y + n, y => y * n). g(g(x)) }.
+pick(n) = if(n == 0, sq, if(n == 1, inc, x => x - n)).
+adder(n) = x => x + n.
+deep(n, k) = { m = n * 2. if(k == 0, x => x + m, x => adder(m)(x) + adder(k)(x)) }.
+mapped(c, xs) = map(if(c, sq, x => x - 1), xs).
+walk(c, n) = { up(s, i) = s + i. down(s, i) = s - i. iterate(0, n, if(c, up, down)) }.
+both(c, d, x) = pick(if(c, 0, 1))(pick(if(d, 1, 2))(x)).
+make(c, n) = if(c, sq, y => y + n).
+loop(f, n, x) = if(n == 0, x, loop(if(x > 100, y => y - 90, f), n - 1, f(x))).";
+    let often = "one(i == 1, 2) + direct(i == 1, 3) + near(i == 1, 2, 3) + pick(i)(2) + adder(1)(i)
+        + deep(i, 1)(2) + mapped(i == 0, [1])[0] + walk(i == 0, 3) + both(i == 0, i == 1, 2) + loop(inc, 2, 1)";
+    let calls = [
+        "[one(c, x) for c in [1 == 1, 1 == 2] for x in [0, 3, 2.5]]",
+        "[direct(c, x) for c in [1 == 1, 1 == 2] for x in [0, 3, 9223372036854775807]]",
+        "[near(c, n, x) for c in [1 == 1, 1 == 2] for n in [3, 0.5] for x in [1, 7]]",
+        "[pick(n)(10) for n in [0, 1, 2, 5]]",
+        "[adder(n)(10) for n in [0, 1.5, -2]]",
+        "[deep(n, k)(10) for n in [1, 2] for k in [0, 1, 2]]",
+        "[mapped(c, [1, 2, 3]) for c in [1 == 1, 1 == 2]]",
+        "[walk(c, 10) for c in [1 == 1, 1 == 2]]",
+        "[both(c, d, 4) for c in [1 == 1, 1 == 2] for d in [1 == 1, 1 == 2]]",
+        "[make(c, 5)(3) for c in [1 == 1, 1 == 2]]",
+        "make(1 == 2, \"a\")(3)",
+        "make(3, 1)(3)",
+        "[loop(inc, n, 98) for n in [0, 3, 10, 50]]",
+        "one(1 == 1, \"a\")",
+        "one(1, 2)",
+        "sum([near(i > 5, i, 2) for i in arange(0, 3000, 1)])",
+        "sum([deep(i, 1)(i) for i in arange(0, 3000, 1)])",
+    ];
+    same(functions, often, &calls);
+}
+
+#[test]
+fn functions_in_lists_and_records() {
+    let functions = "
+sq(x) = x * x.
+inc(x) = x + 1.
+add(a, b) = a + b.
+ops = [sq, inc, x => x * 3].
+at(fs, i, x) = fs[i](x).
+all(fs, x) = [f(x) for f in fs].
+total(fs, x) = sum([f(x) for f in fs]).
+steps(n) = [x => x + n, x => x * n, sq].
+use(n, i, x) = { fs = steps(n). fs[i](x) }.
+rec(n) = (go: x => x - n, name: n, more: [inc, x => x + n]).
+field(r, x) = r::go(x) + r::more[1](x) + r::name.
+own(n, x) = field(rec(n), x).
+chain(fs, i, x) = if(i == count(fs), x, chain(fs, i + 1, fs[i](x))).
+table(i, x) = ops[i](x).
+nest(n) = { f(x) = x + n. g(x) = f(x) * 2. [f, g, x => g(f(x))] }.
+over(fs, xs) = [map(f, xs) for f in fs].
+folded(fs, n) = iterate(n, 5, fs[0]).
+keep(f, n) = if(n == 0, [f], keep(x => x + n, n - 1)).
+wide(a, b) = [x => x + a[0], x => count(b) + x, x => [x, a, b]].";
+    let often = "use(2, i - 3 * floor(i / 3), 3) + own(2, i) + total([sq, inc], i) + chain(steps(1), 0, 2) + table(i - 3 * floor(i / 3), 2)
+        + total(nest(1), i) + count(over([sq], [1])) + folded([add], 1) + at(keep(sq, 1), 0, 1) + count(all(wide([1], [2]), 1))";
+    let calls = [
+        "[at(ops, i, x) for i in [0, 1, 2] for x in [4, 0.5]]",
+        "all(ops, 5)",
+        "at(ops, 7, 1)",
+        "at([1, 2], 0, 1)",
+        "at([add], 0, 1)",
+        "[use(n, i, 7) for n in [2, 1.5] for i in [0, 1, 2]]",
+        "[own(n, 10) for n in [1, 2.5]]",
+        "chain(steps(3), 0, 2)",
+        "chain([inc, inc, sq, x => x - 1], 0, 1)",
+        "[table(i, 6) for i in [0, 1, 2]]",
+        "all(nest(3), 4)",
+        "over(nest(1), [1, 2])",
+        "over([sq, inc], [])",
+        "folded([add], 10)",
+        "[f(3) for f in keep(sq, 0)]",
+        "at(keep(sq, 4), 0, 1)",
+        "all(wide([1, 2], \"b\"), 1)",
+        "all(wide([1, 2], [3]), 1)",
+        "sum([use(i, 1, i) for i in arange(0, 3000, 1)])",
+        "sum([total(nest(i), 2) for i in arange(0, 3000, 1)])",
+        "{ fs = [x => x + i for i in arange(0, 3000, 1)]. sum([f(2) for f in fs]) }",
+        "{ f = own(1, 1). rec(4)::go(f) }",
+    ];
+    same(functions, often, &calls);
+}

@@ -18,7 +18,7 @@ use std::{
 mod captures;
 mod crew;
 mod ledger;
-use captures::{Capture, captures};
+use captures::{Around, captures};
 use ledger::Ledger;
 
 /// The first byte of a float.
@@ -41,6 +41,12 @@ const MISSES: u32 = 3;
 const LARGEST: usize = 4000;
 /// Functions as values in one unit.
 const TARGETS: usize = 64;
+/// Units for one place after the first.
+const TURNS: u32 = 2;
+/// Functions that one value can be.
+const CHOICES: usize = 8;
+/// Values of the evaluator to look at for functions.
+const LOOKS: usize = 1000;
 /// Stack left for what the code calls.
 const SPARE: usize = 128 << 10;
 /// Values that a function or a step of a loop may leave in the arena.
@@ -105,6 +111,10 @@ pub(in super::super) struct Slot {
     waiting: RefCell<Option<Box<Waiting>>>,
     unit: OnceCell<Option<Box<Unit>>>,
     crew: RefCell<crew::Crew>,
+    /// How many slots came before this one, and the next one. A unit that calls
+    /// values knows some functions, and new code can bring others.
+    turn: u32,
+    next: OnceCell<Box<Slot>>,
 }
 
 /// A function that a name or an argument stands for. What calls it is compiled
@@ -116,17 +126,29 @@ struct Target {
     /// The value that names it, for a function of a module.
     value: Option<Value>,
     /// What it reads around it, with the sorts, if the unit makes it.
-    captures: Rc<[Capture]>,
+    captures: Around,
     sorts: Vec<Sort>,
-    /// The code of a function that the evaluator made. The evaluator can give
-    /// others with the same code.
-    body: Option<Weak<Body>>,
+    /// The code, which says whether a value is such a function.
+    body: Weak<Body>,
 }
 
 impl Target {
     fn reached(&self) -> (usize, Home) {
         (self.routine, self.home)
     }
+}
+
+/// The functions that values can be in a run.
+struct Known {
+    targets: Vec<Target>,
+    /// What functions that are values have around them.
+    around: RefCell<Vec<Box<[u64]>>>,
+}
+
+/// The targets that a call can reach, for `reach`.
+struct Reach {
+    known: *const Known,
+    targets: Vec<usize>,
 }
 
 /// Where a function finds the names around it.
@@ -152,9 +174,8 @@ struct Parts {
     seen: Box<[Cell<u64>]>,
     parameters: Vec<Sort>,
     answer: Sort,
-    targets: Vec<Target>,
-    /// What functions that the evaluator made have around them in this run.
-    around: RefCell<Vec<Box<[u64]>>>,
+    known: Box<Known>,
+    reaches: Vec<Box<Reach>>,
     functions: Box<[Cell<usize>]>,
     globals: Vec<usize>,
     /// Where the current run keeps these definitions.
@@ -243,6 +264,9 @@ enum Make {
     Tuple,
     /// The item itself.
     Item,
+    /// A function that has the items in these frames and places around it, and
+    /// how many frames there are.
+    Function(Weak<Body>, Vec<(usize, usize)>, usize),
     /// The first item, a list, with the others added.
     More,
     /// What a function of the language answers for the items.
@@ -283,7 +307,34 @@ impl Slot {
         root: Root<'_>,
         frame: &Rc<Frame>,
     ) -> Option<Value> {
-        self.ready(run, root, frame)?.call(run, frame, &self.misses)
+        let slot = self.current();
+        (slot.ready(run, root, frame)?).call(run, frame, &slot.misses)
+    }
+
+    /// The slot whose unit has not been given up, if there can be another.
+    #[inline]
+    fn current(&self) -> &Self {
+        if self.misses.get() < MISSES {
+            return self;
+        }
+        self.latest()
+    }
+
+    #[cold]
+    fn latest(&self) -> &Self {
+        let chooses = |unit: &Unit| !unit.parts.reaches.is_empty();
+        let unit = self.unit.get().and_then(|unit| unit.as_deref());
+        if self.turn >= TURNS || !unit.is_some_and(chooses) {
+            return self;
+        }
+        let next = self.next.get_or_init(|| {
+            Box::new(Self {
+                runs: Cell::new(u32::MAX),
+                turn: self.turn + 1,
+                ..Self::default()
+            })
+        });
+        next.current()
     }
 
     #[inline]
@@ -322,14 +373,15 @@ impl Slot {
         items: &[Value],
         budget: usize,
     ) -> Option<Vec<Value>> {
-        let unit = self.ready(run, root, frame)?;
+        let slot = self.current();
+        let unit = slot.ready(run, root, frame)?;
         unit.enter(run, Some(frame))?;
         unit.parts.limits.budget.set(budget);
         unit.parts.arena.building.borrow_mut().push(Box::default());
         let done = if unit.parts.apart {
-            self.steps(unit, run, (root, frame), items)
+            slot.steps(unit, run, (root, frame), items)
         } else {
-            unit.some(run, items, &self.misses)
+            unit.some(run, items, &slot.misses)
         };
         let made = unit.parts.arena.building.take().pop();
         done.and(made).map(|made| *made)
@@ -345,10 +397,11 @@ impl Slot {
         i: i64,
         steps: i64,
     ) -> i64 {
-        let Some(Some(unit)) = self.unit.get() else {
+        let slot = self.current();
+        let Some(Some(unit)) = slot.unit.get() else {
             return i;
         };
-        let ready = self.misses.get() < MISSES && unit.parts.parameters.len() == 2;
+        let ready = slot.misses.get() < MISSES && unit.parts.parameters.len() == 2;
         // The evaluator checks each answer against its declared type.
         let checked = result(body).is_none_or(|check| {
             let checks = run.host.as_ref().map(|host| &host.evidence.checks);
@@ -363,14 +416,14 @@ impl Slot {
                 return i;
             };
             let words = (
-                unit.parts.word(first, state),
-                unit.parts.word(second, &step),
+                unit.parts.known.word(first, state),
+                unit.parts.known.word(second, &step),
             );
             let (Some(first), Some(second)) = words else {
                 return i;
             };
             let words = [first, second];
-            let Some(next) = unit.start(run, &words, &self.misses) else {
+            let Some(next) = unit.start(run, &words, &slot.misses) else {
                 return i;
             };
             *state = next;
@@ -460,7 +513,7 @@ impl Unit {
             let Place::Full(v) = place else {
                 return None;
             };
-            *to = self.parts.word(sort, v)?;
+            *to = self.parts.known.word(sort, v)?;
         }
         Some(words)
     }
@@ -470,7 +523,7 @@ impl Unit {
         if !self.parts.unreported(run) || !run.unfollowed() {
             return None;
         }
-        self.parts.around.borrow_mut().clear();
+        self.parts.known.around.borrow_mut().clear();
         for (i, found) in self.parts.globals.iter().zip(&self.parts.found) {
             // Only the evaluator may compute one, once something needs it.
             found.set(run.globals.get(*i)?.as_ref()?);
@@ -479,7 +532,7 @@ impl Unit {
             // SAFETY: nothing changes a place while the code runs.
             let places = unsafe { &*outward(home?, outside.level)?.places.as_ptr() };
             seen.set(match &places[outside.at] {
-                Place::Full(v) => self.parts.word(outside.sort, v)?,
+                Place::Full(v) => self.parts.known.word(outside.sort, v)?,
                 _ if outside.sort.held() => 0,
                 _ => return None,
             });
@@ -583,7 +636,7 @@ fn word(sort: Sort, v: &Value) -> Option<u64> {
     })
 }
 
-impl Parts {
+impl Known {
     /// The same, if a function is the one that the code was made for.
     #[inline]
     fn word(&self, sort: Sort, v: &Value) -> Option<u64> {
@@ -591,28 +644,40 @@ impl Parts {
             return word(sort, v);
         };
         let target = self.targets.get(target)?;
-        let Value::Compiled(f) = v else {
-            return named(target.value.as_ref()?, v).then_some(0);
+        let mut words = vec![0; target.sorts.len()].into_boxed_slice();
+        self.names(target, v, &mut words)?;
+        let at = words.as_ptr() as u64;
+        // A loop that meets many of these goes back to the evaluator.
+        let mut around = self.around.borrow_mut();
+        (around.len() < super::super::super::LIST_LIMIT).then(|| around.push(words))?;
+        Some(at)
+    }
+
+    /// Find what a value has around it if it is the function of a target.
+    fn names(&self, target: &Target, v: &Value, words: &mut [u64]) -> Option<()> {
+        let f = match (v, &target.value) {
+            (_, Some(known)) => return named(known, v).then_some(()),
+            (Value::Compiled(f), None) if matches!(target.home, Home::Made(_)) => f,
+            _ => return None,
         };
-        if target.body.as_ref()?.as_ptr() != Rc::as_ptr(&f.body) {
+        if target.body.as_ptr() != Rc::as_ptr(&f.body) {
             return None;
         }
-        let mut words = Vec::with_capacity(target.captures.len());
-        for (capture, &sort) in target.captures.iter().zip(&target.sorts) {
+        let names = target.captures.names.iter().zip(&target.sorts);
+        for ((capture, &sort), to) in names.zip(words) {
             let frame = outward(f.frame.as_ref()?, capture.up - 1)?;
             // SAFETY: nothing changes a place while the code runs.
             let places = unsafe { &*frame.places.as_ptr() };
             let Place::Full(v) = &places[capture.at] else {
                 return None;
             };
-            words.push(self.word(sort, v)?);
+            *to = self.word(sort, v)?;
         }
-        let words = words.into_boxed_slice();
-        let at = words.as_ptr() as u64;
-        self.around.borrow_mut().push(words);
-        Some(at)
+        Some(())
     }
+}
 
+impl Parts {
     /// Whether the report needs none of the checks that the code leaves out.
     fn unreported(&self, run: &Run<'_, '_>) -> bool {
         if self.declared.is_empty() {
@@ -749,6 +814,10 @@ fn plan_with<'r, 'a, 'p>(
         higher,
         targets: vec![],
         captures: HashMap::new(),
+        frame,
+        loose: BTreeSet::new(),
+        open: false,
+        looked: 0,
         globals: vec![],
         changed: false,
         builds: false,
@@ -860,7 +929,14 @@ struct Plan<'r, 'a, 'p> {
     higher: bool,
     targets: Vec<Target>,
     /// The names around the functions of blocks that were looked through.
-    captures: HashMap<usize, Rc<[Capture]>>,
+    captures: HashMap<usize, Around>,
+    /// The frame that the evaluator starts the unit with.
+    frame: &'r Rc<Frame>,
+    /// The targets that values from lists, records or conditions can be.
+    loose: BTreeSet<usize>,
+    /// Whether the unit calls such values, and the globals looked at for them.
+    open: bool,
+    looked: usize,
     globals: Vec<usize>,
     changed: bool,
     /// Whether any function makes values in the arena.
@@ -931,6 +1007,9 @@ impl Plan<'_, '_, '_> {
     fn settle(&mut self) -> Option<()> {
         while std::mem::take(&mut self.changed) {
             self.steps = 0;
+            if self.open {
+                self.look();
+            }
             let mut i = 0;
             while i < self.functions.len() {
                 let mut names = self.names(i);
@@ -947,10 +1026,7 @@ impl Plan<'_, '_, '_> {
                 };
                 // An answer has to be a value.
                 let answer = match answer {
-                    Sort::Function(target) => {
-                        self.targets[target].value.as_ref()?;
-                        Sort::Boxed
-                    }
+                    Sort::Function(target) => self.loosen(target)?,
                     sort => sort,
                 };
                 if self.functions[i].routine.is_none() {
@@ -1011,7 +1087,7 @@ impl Plan<'_, '_, '_> {
             return None;
         };
         let target = &self.targets[target];
-        let i = (target.captures.iter()).position(|c| c.up == up && c.at == at)?;
+        let i = (target.captures.names.iter()).position(|c| c.up == up && c.at == at)?;
         Some((i, target.sorts[i]))
     }
 
@@ -1028,18 +1104,18 @@ impl Plan<'_, '_, '_> {
     /// code.
     fn closure(&mut self, up: usize, routine: usize, names: &mut Names) -> Option<usize> {
         let captures = self.captures(routine)?;
-        let own = |c: &Capture| match c.code(up) {
+        let own = |c: &captures::Capture| match c.code(up) {
             Code::Read(0, at) => names.places.contains_key(&at),
             Code::Demand(0, at, _) => names.fresh.contains(&at),
             _ => false,
         };
         // The evaluator's frames can have all of the names.
         if let Some(level) = self.level(names.function, up)
-            && !captures.iter().any(own)
+            && !captures.names.iter().any(own)
         {
             return self.target(routine, Home::Level(level), None);
         }
-        if captures.is_empty() {
+        if captures.names.is_empty() {
             return self.target(routine, Home::Level(0), None);
         }
         // A function that calls itself has the names already.
@@ -1050,13 +1126,13 @@ impl Plan<'_, '_, '_> {
             return Some(target);
         }
         let mut sorts = vec![];
-        for capture in &*captures {
+        for capture in &*captures.names {
             sorts.push(self.sort(&capture.code(up), names)?);
         }
         self.made(routine, captures, sorts)
     }
 
-    fn captures(&mut self, routine: usize) -> Option<Rc<[Capture]>> {
+    fn captures(&mut self, routine: usize) -> Option<Around> {
         if let Some(known) = self.captures.get(&routine) {
             return Some(known.clone());
         }
@@ -1066,7 +1142,7 @@ impl Plan<'_, '_, '_> {
     }
 
     /// The target for a function with values of these sorts around it.
-    fn made(&mut self, routine: usize, captures: Rc<[Capture]>, sorts: Vec<Sort>) -> Option<usize> {
+    fn made(&mut self, routine: usize, captures: Around, sorts: Vec<Sort>) -> Option<usize> {
         let same = |t: &Target| {
             t.routine == routine
                 && matches!(t.home, Home::Made(_))
@@ -1080,7 +1156,7 @@ impl Plan<'_, '_, '_> {
                 value: None,
                 captures,
                 sorts,
-                body: None,
+                body: Rc::downgrade(&self.run.pool.body(routine)),
             });
         };
         for (known, sort) in self.targets[i].sorts.iter_mut().zip(sorts) {
@@ -1101,7 +1177,10 @@ impl Plan<'_, '_, '_> {
 
     /// Which place of the evaluator's frames some code of a function reads.
     fn seen(&mut self, function: usize, up: usize, at: usize) -> Option<usize> {
-        let level = self.level(function, up)?;
+        self.seen_at(self.level(function, up)?, at)
+    }
+
+    fn seen_at(&mut self, level: usize, at: usize) -> Option<usize> {
         let known = |o: &Outside| o.level == level && o.at == at;
         if let Some(i) = self.outside.iter().position(known) {
             return Some(i);
@@ -1140,9 +1219,12 @@ impl Plan<'_, '_, '_> {
                 routine,
                 home,
                 value,
-                captures: [].into(),
+                captures: Around {
+                    names: [].into(),
+                    depth: 0,
+                },
                 sorts: vec![],
-                body: None,
+                body: Rc::downgrade(&self.run.pool.body(routine)),
             })
         })
     }
@@ -1154,7 +1236,7 @@ impl Plan<'_, '_, '_> {
         drop(bodies);
         let captures = self.captures(routine)?;
         let mut sorts = vec![];
-        for capture in &*captures {
+        for capture in &*captures.names {
             let frame = outward(f.frame.as_ref()?, capture.up - 1)?;
             let Place::Full(v) = &frame.places.borrow()[capture.at] else {
                 return None;
@@ -1162,7 +1244,7 @@ impl Plan<'_, '_, '_> {
             sorts.push(self.found(v)?);
         }
         let target = self.made(routine, captures, sorts)?;
-        self.targets[target].body = Some(Rc::downgrade(&f.body));
+        self.targets[target].body = Rc::downgrade(&f.body);
         // Other threads would share what is around it.
         self.lent = true;
         Some(target)
@@ -1180,7 +1262,7 @@ impl Plan<'_, '_, '_> {
         if self.higher
             && let Value::Compiled(f) = v
         {
-            return Some(Sort::Function(self.lent(f)?));
+            return Some(self.lent(f).map_or(Sort::Boxed, Sort::Function));
         }
         Sort::of(v)
     }
@@ -1197,9 +1279,148 @@ impl Plan<'_, '_, '_> {
     fn item(&mut self, code: &Code, names: &mut Names) -> Option<Sort> {
         match self.sort(code, names)? {
             // It has to be there as a value then.
-            Sort::Function(target) => self.targets[target].value.as_ref().map(|_| Sort::Boxed),
+            Sort::Function(target) => self.loosen(target),
             sort => Some(sort),
         }
+    }
+
+    /// Note that a function goes where the code does not follow it. Gives the
+    /// sort that it has there.
+    fn loosen(&mut self, target: usize) -> Option<Sort> {
+        let target = self.boxed(target)?.0;
+        if self.loose.insert(target) {
+            self.changed = true;
+        }
+        Some(Sort::Boxed)
+    }
+
+    /// The target for the values of a function, and the level of the names
+    /// around it if the evaluator has them.
+    fn boxed(&mut self, target: usize) -> Option<(usize, Option<usize>)> {
+        let Target {
+            routine,
+            home,
+            value,
+            sorts,
+            ..
+        } = self.targets[target].clone();
+        if value.is_some() {
+            return Some((target, None));
+        }
+        let Home::Level(level) = home else {
+            // Those around it need values of their own.
+            for (_, inner) in given(&sorts) {
+                let inner = &self.targets[inner];
+                if inner.value.is_none() && matches!(inner.home, Home::Level(_)) {
+                    return None;
+                }
+            }
+            return Some((target, None));
+        };
+        let captures = self.captures(routine)?;
+        let mut sorts = vec![];
+        for capture in &*captures.names {
+            let i = self.seen_at(level + capture.up - 1, capture.at)?;
+            sorts.push(self.outside[i].sort);
+        }
+        Some((self.made(routine, captures, sorts)?, Some(level)))
+    }
+
+    /// One sort for two values that can be functions.
+    fn merge(&mut self, a: Sort, b: Sort) -> Option<Sort> {
+        let joined = a.join(b);
+        for sort in [a, b] {
+            if let Sort::Function(target) = sort
+                && joined != sort
+            {
+                self.loosen(target)?;
+            }
+        }
+        Some(joined)
+    }
+
+    /// Find functions in what the evaluator has, for calls of values.
+    fn look(&mut self) {
+        let mut left = LOOKS;
+        if self.looked == 0 {
+            let mut frame = Some(self.frame);
+            while let Some(f) = frame {
+                let places = f.places.borrow();
+                let all = places.iter().filter_map(|place| match place {
+                    Place::Full(v) => Some(v.clone()),
+                    _ => None,
+                });
+                let all: Vec<_> = all.collect();
+                drop(places);
+                all.iter().for_each(|v| self.search(v, &mut left));
+                frame = f.outer.as_ref();
+            }
+            self.looked = 1;
+        }
+        while let Some(&i) = self.globals.get(self.looked - 1) {
+            self.looked += 1;
+            if let Some(Some(v)) = self.run.globals.get(i) {
+                self.search(&v.clone(), &mut left);
+            }
+        }
+    }
+
+    fn search(&mut self, v: &Value, left: &mut usize) {
+        if *left == 0 || self.loose.len() >= CHOICES {
+            return;
+        }
+        *left -= 1;
+        match v {
+            Value::Function(..) | Value::Compiled(_) => {
+                if let Some(Sort::Function(target)) = self.found(v) {
+                    self.loosen(target);
+                }
+            }
+            Value::List(items) | Value::Tuple(items) => {
+                items.iter().for_each(|v| self.search(v, left));
+            }
+            Value::Record(fields) => fields.values().for_each(|v| self.search(v, left)),
+            _ => {}
+        }
+    }
+
+    /// The functions that a value with some number of parameters can be.
+    fn choices(&mut self, count: usize) -> Vec<usize> {
+        if !self.open {
+            (self.open, self.changed) = (true, true);
+        }
+        let fits = |&&t: &&usize| self.run.pool.body(self.targets[t].routine).parameters == count;
+        self.loose.iter().filter(fits).copied().collect()
+    }
+
+    /// The functions that a call can reach, or none if they are not known yet.
+    fn callees(
+        &mut self,
+        callee: &Callee,
+        count: usize,
+        names: &mut Names,
+    ) -> Option<Vec<(usize, Home)>> {
+        match callee {
+            Callee::Value(code) => self.values(code, count, names),
+            _ => Some(vec![self.reached(callee, names)?]),
+        }
+    }
+
+    fn values(
+        &mut self,
+        code: &Code,
+        count: usize,
+        names: &mut Names,
+    ) -> Option<Vec<(usize, Home)>> {
+        Some(match self.passed(code, names)? {
+            Sort::Function(target) => vec![self.targets[target].reached()],
+            Sort::Never => vec![],
+            sort if sort.held() && self.higher => {
+                let choices = self.choices(count).into_iter();
+                choices.map(|t| self.targets[t].reached()).collect()
+            }
+            _ => return None,
+        })
     }
 
     /// The sort of an operand, if it can have the given one.
@@ -1305,8 +1526,9 @@ impl Plan<'_, '_, '_> {
             }
             Code::If(parts, _) => {
                 self.operand(&parts[0], names, Sort::Boolean)?;
-                let yes = self.sort(&parts[1], names)?;
-                yes.join(self.sort(&parts[2], names)?)
+                let yes = self.passed(&parts[1], names)?;
+                let no = self.passed(&parts[2], names)?;
+                self.merge(yes, no)?
             }
             Code::Fresh(places, inner) => {
                 names.fresh.extend(places);
@@ -1385,20 +1607,22 @@ impl Plan<'_, '_, '_> {
                 Sort::Boxed
             }
             Code::Iterate(callee, parts, _) => {
-                let routine = self.reached(callee, names)?;
                 let state = self.item(&parts[0], names)?;
                 self.operand(&parts[1], names, Sort::Integer)?;
-                let answer = self.passes(routine, vec![state, Sort::Integer])?;
-                self.passes(routine, vec![answer, Sort::Integer])?;
-                let i = *self.known.get(&key(routine, &[]))?;
-                self.functions[i].parameters[0]
+                let mut last = Sort::Never;
+                for routine in self.callees(callee, 2, names)? {
+                    let answer = self.passes(routine, vec![state, Sort::Integer])?;
+                    self.passes(routine, vec![answer, Sort::Integer])?;
+                    let i = *self.known.get(&key(routine, &[]))?;
+                    last = last.join(self.functions[i].parameters[0]);
+                }
+                last
             }
             Code::Map(parts, ..) => {
-                let Sort::Function(f) = self.passed(&parts[0], names)? else {
-                    return None;
-                };
                 let item = self.items(&parts[1], names)?;
-                self.passes(self.targets[f].reached(), vec![item])?;
+                for routine in self.values(&parts[0], 1, names)? {
+                    self.passes(routine, vec![item])?;
+                }
                 self.builds = true;
                 Sort::Boxed
             }
@@ -1440,10 +1664,14 @@ impl Plan<'_, '_, '_> {
                 self.sort(&call.code, names)?
             }
             Code::Call(callee, args, _) => {
-                let routine = self.reached(callee, names)?;
+                let routines = self.callees(callee, args.len(), names)?;
                 let sorts = args.iter().map(|a| self.passed(a, names));
                 let sorts = sorts.collect::<Option<Vec<_>>>()?;
-                self.passes(routine, sorts)?
+                let mut answer = Sort::Never;
+                for routine in routines {
+                    answer = answer.join(self.passes(routine, sorts.clone())?);
+                }
+                answer
             }
             _ => return None,
         })
@@ -1462,8 +1690,11 @@ impl Plan<'_, '_, '_> {
                 seen: self.outside.iter().map(|_| Cell::new(0)).collect(),
                 parameters: self.functions[0].parameters.clone(),
                 answer: self.functions[0].answer,
-                targets: self.targets.clone(),
-                around: RefCell::default(),
+                known: Box::new(Known {
+                    targets: self.targets.clone(),
+                    around: RefCell::default(),
+                }),
+                reaches: vec![],
                 functions: self.functions.iter().map(|_| Cell::new(0)).collect(),
                 globals: self.globals.clone(),
                 found: (self.globals.iter())
@@ -1795,14 +2026,101 @@ impl Typed<'_, '_, '_, '_, '_> {
             (Sort::Integer | Sort::Boolean | Sort::Float(_), Sort::Shared | Sort::Boxed) => {
                 self.make(Make::Item, vec![from], &[v])
             }
-            (Sort::Function(target), Sort::Shared | Sort::Boxed) => {
-                match self.plan.targets[target].value.clone() {
-                    Some(v) => self.kept(v),
-                    None => self.never(),
-                }
-            }
+            (Sort::Function(target), Sort::Shared | Sort::Boxed) => self
+                .function_value(v, target)
+                .unwrap_or_else(|| self.never()),
             _ => self.never(),
         }
+    }
+
+    /// A function as a value.
+    fn function_value(&mut self, v: Ssa, target: usize) -> Option<Ssa> {
+        if let Some(v) = self.plan.targets[target].value.clone() {
+            return Some(self.kept(v));
+        }
+        let (target, level) = self.plan.boxed(target)?;
+        let Target {
+            captures,
+            sorts,
+            body,
+            ..
+        } = self.plan.targets[target].clone();
+        let mut words = vec![];
+        let mut items = vec![];
+        for (i, (capture, &sort)) in captures.names.iter().zip(&sorts).enumerate() {
+            let v = match level {
+                Some(level) => {
+                    let i = self.plan.seen_at(level + capture.up - 1, capture.at)?;
+                    self.seen(i, sort)?
+                }
+                None => self.load(v, 8 * i as i32),
+            };
+            let to = match sort {
+                Sort::Function(_) => Sort::Boxed,
+                sort => sort,
+            };
+            words.push(self.turn(v, sort, to));
+            items.push(to);
+        }
+        let names = captures.names.iter().map(|c| (c.up, c.at)).collect();
+        let make = Make::Function(body, names, captures.depth);
+        Some(self.make(make, items, &words))
+    }
+
+    /// Leave a call of a value to the function that the value is. `call` gets
+    /// the function of the unit, and what is around it.
+    fn choose(
+        &mut self,
+        code: &Code,
+        sorts: &[Sort],
+        mut call: impl FnMut(&mut Self, usize, Option<Ssa>) -> Option<Ssa>,
+    ) -> Option<Ssa> {
+        let sort = self.plan.passed(code, &mut self.names)?;
+        if let Sort::Function(target) = sort {
+            let reached = self.plan.targets[target].reached();
+            let i = *self.plan.known.get(&key(reached, sorts))?;
+            let v = self.value(code, sort)?;
+            let around = matches!(reached.1, Home::Made(_)).then_some(v);
+            self.plan.functions[i].called = true;
+            return call(self, i, around);
+        }
+        let v = self.value(code, Sort::Shared)?;
+        let targets = self.plan.choices(sorts.len());
+        let most = (targets.iter())
+            .map(|&t| self.plan.targets[t].sorts.len())
+            .max()?;
+        let zero = self.constant(0);
+        let words = self.spill(&vec![zero; most]);
+        let reach_of = Box::new(Reach {
+            known: &raw const *self.parts.known,
+            targets: targets.clone(),
+        });
+        let from = self.pointer::<Reach>(&*reach_of);
+        self.parts.reaches.push(reach_of);
+        let found = self.answer(reach as *const c_void, &[from, v, words]);
+        self.require(found);
+        let done = self.b.create_block();
+        self.b.append_block_param(done, types::I64);
+        for (n, &target) in targets.iter().enumerate() {
+            let next = self.b.create_block();
+            if n + 1 < targets.len() {
+                let here = self.b.create_block();
+                let same = self.is(found, n as i64 + 1);
+                self.b.ins().brif(same, here, &[], next, &[]);
+                self.b.switch_to_block(here);
+            }
+            let reached = self.plan.targets[target].reached();
+            let i = *self.plan.known.get(&key(reached, sorts))?;
+            let around = matches!(reached.1, Home::Made(_)).then_some(words);
+            self.plan.functions[i].called = true;
+            let v = call(self, i, around)?;
+            self.b.ins().jump(done, &[BlockArg::Value(v)]);
+            if n + 1 < targets.len() {
+                self.b.switch_to_block(next);
+            }
+        }
+        self.b.switch_to_block(done);
+        Some(self.b.block_params(done)[0])
     }
 
     /// The address of a constant.
@@ -1838,6 +2156,8 @@ impl Typed<'_, '_, '_, '_, '_> {
         self.plan.apart &= match &make {
             Make::Native(Native::Concat | Native::Take | Native::Arange) => true,
             Make::Native(native) => native.reads(),
+            // The counts of its parts are for one thread.
+            Make::Function(..) => false,
             _ => true,
         };
         let shape = Box::new(Shape { make, items });
@@ -2006,15 +2326,6 @@ impl Typed<'_, '_, '_, '_, '_> {
     fn map(&mut self, parts: &[Code; 2]) -> Option<Ssa> {
         // The calls that are left are known to one thread only.
         self.plan.apart = false;
-        let sort = self.plan.passed(&parts[0], &mut self.names)?;
-        let Sort::Function(target) = sort else {
-            return None;
-        };
-        let reached = self.plan.targets[target].reached();
-        let i = *self.plan.known.get(&key(reached, &[]))?;
-        self.plan.functions[i].called = true;
-        let f = self.value(&parts[0], sort)?;
-        let around = matches!(reached.1, Home::Made(_)).then_some(f);
         let (source, count) = self.source(&parts[1])?;
         let limit = std::ptr::from_ref(&self.parts.limits.mapped);
         let left = self.cell(limit);
@@ -2026,21 +2337,22 @@ impl Typed<'_, '_, '_, '_, '_> {
         let left = self.constant(super::super::super::neural::LIMIT as i64);
         let left = self.spill(&[left]);
         let list = self.open();
-        let (given, answer) = {
-            let f = &self.plan.functions[i];
-            (f.parameters[0], f.answer)
-        };
-        self.repeat(source, count, |e, item| {
-            let item = e.turn(item, source.sort(), given);
-            let args: Vec<_> = [item].into_iter().chain(around).collect();
-            let v = e.invoke(i, &args);
-            // There are no more numbers than calls.
-            if answer.held() {
-                let ok = e.answer(fits as *const c_void, &[v, left]);
-                e.require(ok);
-            }
-            e.append(list, v, answer);
-            Some(())
+        self.choose(&parts[0], &[source.sort()], |e, i, around| {
+            let f = &e.plan.functions[i];
+            let (given, answer) = (f.parameters[0], f.answer);
+            e.repeat(source, count, |e, item| {
+                let item = e.turn(item, source.sort(), given);
+                let args: Vec<_> = [item].into_iter().chain(around).collect();
+                let v = e.invoke(i, &args);
+                // There are no more numbers than calls.
+                if answer.held() {
+                    let ok = e.answer(fits as *const c_void, &[v, left]);
+                    e.require(ok);
+                }
+                e.append(list, v, answer);
+                Some(())
+            })?;
+            Some(e.constant(0))
         })?;
         let arena = self.pointer::<Arena>(&*self.parts.arena);
         let close = self.either(close as *const c_void, crew::close as *const c_void);
@@ -2286,7 +2598,7 @@ impl Typed<'_, '_, '_, '_, '_> {
             captures, sorts, ..
         } = self.plan.targets[target].clone();
         let mut words = vec![];
-        for (capture, sort) in captures.iter().zip(sorts) {
+        for (capture, sort) in captures.names.iter().zip(sorts) {
             words.push(self.argument(&capture.code(up), sort)?);
         }
         Some(self.spill(&words))
@@ -2344,7 +2656,14 @@ impl Typed<'_, '_, '_, '_, '_> {
                     self.close(*up, i)?
                 }
                 Sort::Function(_) => self.constant(0),
-                _ => self.never(),
+                _ => {
+                    let from = self.sort(code)?;
+                    if !matches!(from, Sort::Function(_)) {
+                        return None;
+                    }
+                    let v = self.value(code, from)?;
+                    self.turn(v, from, sort)
+                }
             },
             Code::Read(up, at) if *up > 0 || !self.names.places.contains_key(at) => {
                 self.given(*up, *at, sort)?
@@ -2442,6 +2761,28 @@ impl Typed<'_, '_, '_, '_, '_> {
                 }
                 v
             }
+            Code::Call(Callee::Value(callee), args, _)
+                if !matches!(
+                    self.plan.passed(callee, &mut self.names)?,
+                    Sort::Function(_)
+                ) =>
+            {
+                let mut given = vec![];
+                for arg in args {
+                    let sort = self.plan.passed(arg, &mut self.names)?;
+                    given.push((sort, self.argument(arg, sort)?));
+                }
+                let sorts: Vec<_> = given.iter().map(|(sort, _)| *sort).collect();
+                self.choose(callee, &sorts, |e, i, around| {
+                    let to = e.plan.functions[i].parameters.clone();
+                    let words = given.iter().zip(to);
+                    let mut words: Vec<_> =
+                        words.map(|(&(from, v), to)| e.turn(v, from, to)).collect();
+                    words.extend(around);
+                    let v = e.invoke(i, &words);
+                    Some(e.turn(v, e.plan.functions[i].answer, sort))
+                })?
+            }
             Code::Call(callee, args, _) => {
                 let i = self.callee(callee, args)?;
                 self.plan.functions[i].called = true;
@@ -2451,9 +2792,21 @@ impl Typed<'_, '_, '_, '_, '_> {
                 self.turn(v, self.plan.functions[i].answer, sort)
             }
             Code::Iterate(callee, parts, _) => {
+                let from = self.item(&parts[0])?;
+                let first = self.argument(&parts[0], from)?;
+                let steps = self.value(&parts[1], Sort::Integer)?;
+                let all = |e: &mut Self, i: usize, around| {
+                    let to = e.plan.functions[i].parameters[0];
+                    let first = e.turn(first, from, to);
+                    let v = e.iterate(i, first, steps, around);
+                    Some(e.turn(v, to, sort))
+                };
+                if let Callee::Value(code) = callee {
+                    return self.choose(code, &[from, Sort::Integer], all);
+                }
                 let i = self.callee(callee, &[])?;
-                let v = self.iterate(callee, i, parts)?;
-                self.turn(v, self.plan.functions[i].parameters[0], sort)
+                let around = self.context(callee, i)?;
+                all(self, i, around)?
             }
             Code::Member(..) | Code::Index(..) | Code::Global(_) => {
                 let v = self.shared(code)?;
@@ -2510,13 +2863,10 @@ impl Typed<'_, '_, '_, '_, '_> {
     }
 
     /// Run a function on a state and the number of the step, again and again.
-    fn iterate(&mut self, callee: &Callee, function: usize, parts: &[Code; 2]) -> Option<Ssa> {
+    fn iterate(&mut self, function: usize, first: Ssa, steps: Ssa, around: Option<Ssa>) -> Ssa {
         self.plan.functions[function].called = true;
         let f = &self.plan.functions[function];
         let (sorts, answer) = (f.parameters.clone(), f.answer);
-        let first = self.argument(&parts[0], sorts[0])?;
-        let steps = self.value(&parts[1], Sort::Integer)?;
-        let around = self.context(callee, function)?;
         // The evaluator reports too many steps, and a number below zero.
         let limit = self.cell(std::ptr::from_ref(&self.parts.limits.jumps));
         let fits = (self.b.ins()).icmp(IntCC::UnsignedLessThanOrEqual, steps, limit);
@@ -2544,7 +2894,7 @@ impl Typed<'_, '_, '_, '_, '_> {
         self.b.def_var(i, n);
         self.go(next);
         self.b.switch_to_block(done);
-        Some(self.b.use_var(state))
+        self.b.use_var(state)
     }
 
     /// The function of the unit that a call reaches.
@@ -2566,6 +2916,10 @@ impl Typed<'_, '_, '_, '_, '_> {
             return Some(self.turn(v, from, sort));
         }
         let i = self.plan.seen(self.function, up, at)?;
+        self.seen(i, sort)
+    }
+
+    fn seen(&mut self, i: usize, sort: Sort) -> Option<Ssa> {
         let from = self.plan.outside[i].sort;
         let v = self.cell(std::ptr::from_ref(self.parts.seen.get(i)?));
         if from.held() {
@@ -3076,6 +3430,29 @@ unsafe fn made(shape: &Shape, words: *const u64) -> Option<Value> {
         Make::List => Value::List(super::super::Items::few(items)),
         Make::Tuple => Value::Tuple(super::super::Items::few(items)),
         Make::Item => items.next_back()?,
+        Make::Function(body, names, depth) => {
+            let mut frames = vec![vec![]; *depth];
+            for (&(up, at), v) in names.iter().zip(items) {
+                let frame: &mut Vec<_> = &mut frames[up - 1];
+                if frame.len() <= at {
+                    frame.resize_with(at + 1, || None);
+                }
+                frame[at] = Some(v);
+            }
+            let frame = frames.into_iter().rev().fold(None, |outer, places| {
+                let place = |v: Option<Value>| v.map_or(Place::Empty, Place::Full);
+                Some(Rc::new(Frame {
+                    outer,
+                    places: places.into_iter().map(place).collect::<Vec<_>>().into(),
+                    kept: Cell::new(false),
+                }))
+            });
+            Value::Compiled(Rc::new(Closure {
+                body: body.upgrade()?,
+                frame,
+                home: None,
+            }))
+        }
         Make::More => {
             let Some(Value::List(mut list)) = items.next() else {
                 return None;
@@ -3161,6 +3538,21 @@ unsafe extern "C" fn open(arena: *const Arena) -> *mut Vec<Value> {
     let mut building = unsafe { &*arena }.building.borrow_mut();
     building.push(Box::default());
     &mut **building.last_mut().expect("just pushed")
+}
+
+/// Which of some targets a value is, counted from 1. Puts what it has around it
+/// into `words`.
+unsafe extern "C" fn reach(from: *const Reach, v: *const Value, words: *mut u64) -> i64 {
+    let (from, v) = unsafe { (&*from, &*v) };
+    let known = unsafe { &*from.known };
+    for (n, &target) in from.targets.iter().enumerate() {
+        let target = &known.targets[target];
+        let words = unsafe { std::slice::from_raw_parts_mut(words, target.sorts.len()) };
+        if known.names(target, v, words).is_some() {
+            return n as i64 + 1;
+        }
+    }
+    0
 }
 
 /// Whether a value is within what `map` may still answer.
