@@ -1,0 +1,15 @@
+# Adding and removing triples.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:x:>.
+s = snapshot(graph { a p b. }).
+t = add(s, graph { b p c. a p b. }).
+u = remove(t, graph { a p b. z p z. }).
+# --- Snapshots.
+[t, u].
+# ---
+[match(t, pattern(?x, ?y) { ?x ::p ?y. }), match(u, pattern(?x, ?y) { ?x ::p ?y. })].
+# --- The graph behind a snapshot.
+asserted(t).
+# --- Equal graphs.
+[isomorphic(asserted(u), graph { b p c. }), isomorphic(asserted(t), graph { a p b. })].

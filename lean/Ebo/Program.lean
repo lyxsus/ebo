@@ -693,6 +693,15 @@ def parseInt (x : String) : Reply :=
     bif decide (-9223372036854775808 ≤ v ∧ v ≤ 9223372036854775807) then .value (.int v)
     else .fails "invalid signed integer"
 
+def noBlank : Rdf.Term → Bool
+  | .blank _ => false
+  | .quoted s _ o => noBlank s && noBlank o
+  | _ => true
+
+/-- `isomorphic` of two graphs without blank nodes: they have the same triples. -/
+def isomorphic (g h : Rdf.Graph) : Reply :=
+  bif (g ++ h).all fun t => noBlank t.s && noBlank t.o then .value (.bool (g.same h)) else .ask
+
 /-- The functions of `std::logic`. -/
 def logic (iri : String) (args : List Value) : Reply :=
   match iri, args with
@@ -706,6 +715,12 @@ def logic (iri : String) (args : List Value) : Reply :=
   | "urn:ebo:std:collections#indexByKey", [.list items, .str field] => byKey true items field
   | "urn:ebo:std:collections#concat", parts => concat parts
   | "urn:ebo:std:collections#at", [.list items, .int i] => itemAt items i
+  | "urn:ebo:std:rdf#add", [.snapshot g (.only []), .graph h] =>
+    .value (.snapshot (g.distinct.union h.distinct) (.only []))
+  | "urn:ebo:std:rdf#remove", [.snapshot g (.only []), .graph h] =>
+    .value (.snapshot (g.distinct.minus h) (.only []))
+  | "urn:ebo:std:rdf#asserted", [.snapshot g (.only [])] => .value (.graph g.distinct)
+  | "urn:ebo:std:rdf#isomorphic", [.graph g, .graph h] => isomorphic g h
   | "urn:ebo:std:text#trim", [.str x] => textMap trimmed x
   | "urn:ebo:std:text#upper", [.str x] => textMap (·.map Char.toUpper) x
   | "urn:ebo:std:text#lower", [.str x] => textMap (·.map Char.toLower) x
@@ -785,6 +800,8 @@ def defined : List String :=
     "urn:ebo:std:collections#uniqueKeys", "urn:ebo:std:collections#sortOrder",
     "urn:ebo:std:collections#groupByKey", "urn:ebo:std:collections#indexByKey",
     "urn:ebo:std:collections#concat", "urn:ebo:std:collections#at",
+    "urn:ebo:std:rdf#add", "urn:ebo:std:rdf#remove", "urn:ebo:std:rdf#asserted",
+    "urn:ebo:std:rdf#isomorphic",
     "urn:ebo:std:text#trim", "urn:ebo:std:text#upper", "urn:ebo:std:text#lower", "urn:ebo:std:text#words", "urn:ebo:std:text#split", "urn:ebo:std:text#join", "urn:ebo:std:text#replace", "urn:ebo:std:text#parseInt"] ++ Dense.names
 
 /-- `sum` of a list adds its items to 0 from left to right. -/
