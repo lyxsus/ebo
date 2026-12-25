@@ -8,6 +8,7 @@
 store = src::store.
 
 MARK = "\u0001".
+PART = "\u0002".
 RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
 XSD = "http://www.w3.org/2001/XMLSchema#".
 
@@ -17,15 +18,30 @@ slot(open, name, key, inline) = (open: open, name: name, key: key, inline: inlin
 
 # Variables and blank nodes. `[]` is a blank node of its own.
 named(t) = t[0] == "V" | t[0] == "B" | t[0] == "A".
-nameOf(t) = if {
-    t[0] == "V" => t[1];
+
+# What a node is read in: the base for IRI(), where its triples are looked for,
+# and the variables of an inner SELECT that must not meet a graph variable of
+# the same name outside it.
+context(base, into, renamed) = (base: base, into: into, renamed: renamed).
+under(ctx, into) = context(ctx::base, into, ctx::renamed).
+anywhere = (kind: "default", name: "", term: []).
+namedGraph(t) = (kind: "named", name: "", term: t).
+openGraph(name) = (kind: "open", name: name, term: []).
+currentGraph = (kind: "current", name: "", term: []).
+
+variable(ctx, name) = {
+    found_ = [pair[1] for pair in ctx::renamed if pair[0] == name].
+    if(count(found_) == 0, name, found_[count(found_) - 1])
+}.
+nameOf(ctx, t) = if {
+    t[0] == "V" => variable(ctx, t[1]);
     t[0] == "B" => join(["_:", t[1]], "");
     else => format("_:#", t[1])
 }.
 
-# Dates and times may be their own identifiers, which plan.rs still works out.
 datatype(t) = if(t[0] == "N", join([XSD, t[2]], ""), t[2][1]).
 handled(t) = if {
+    t[0] == "T" => handled(t[1]) & handled(t[2]) & handled(t[3]);
     named(t) | t[0] == "I" | t[0] == "S" | t[0] == "L" => true;
     t[0] == "R" => t[1] == "type";
     t[0] == "N" | t[0] == "D" => !(datatype(t) in [join([XSD, "date"], ""), join([XSD, "dateTime"], "")]);
@@ -42,16 +58,54 @@ inline(kind, x) = if {
 constant(parts, id) = slot(false, "", join(parts, MARK), id).
 tag(written) = lower(replaceRegex(written, "^@", "")).
 
-# A term of a triple pattern.
-term(t) = if {
-    named(t) => slot(true, nameOf(t), "", store::NONE);
-    t[0] == "I" => constant(["I", t[1]], store::NONE);
-    t[0] == "R" => constant(["I", join([RDF, "type"], "")], store::NONE);
-    t[0] == "S" => constant(["S", t[1]], store::NONE);
-    t[0] == "L" => constant(["L", t[1], tag(t[2])], store::NONE);
-    datatype(t) == join([XSD, "string"], "") => constant(["S", t[1]], store::NONE);
-    else => constant(["T", datatype(t), t[1]], inline(datatype(t), t[1]))
+# The key of a constant.
+keyed(t) = if {
+    t[0] == "I" => join(["I", t[1]], MARK);
+    t[0] == "R" => join(["I", join([RDF, "type"], "")], MARK);
+    t[0] == "S" => join(["S", t[1]], MARK);
+    t[0] == "L" => join(["L", t[1], tag(t[2])], MARK);
+    t[0] == "T" => join(["Q", join([keyed(t[1]), keyed(t[2]), keyed(t[3])], PART)], MARK);
+    datatype(t) == join([XSD, "string"], "") => join(["S", t[1]], MARK);
+    else => join(["T", datatype(t), t[1]], MARK)
 }.
+term(t) = slot(
+    false, "", keyed(t),
+    if(t[0] == "N" | t[0] == "D", inline(datatype(t), t[1]), store::NONE)
+).
+
+# A triple term without variables or blank nodes is a constant.
+ground(t) = t[0] == "I" | t[0] == "S" | t[0] == "L" | t[0] == "N" | t[0] == "D" | t[0] == "R".
+fixed(t) = t[0] == "T" & (t[1][0] == "I" | t[1][0] == "R") & (t[2][0] == "I" | t[2][0] == "R") & (ground(t[3]) | fixed(t[3])).
+
+# A term of a pattern. A triple term with variables is matched by taking apart
+# what a hidden variable holds, so it comes with goals, the outer ones first.
+part(ctx, t, at) = if {
+    named(t) => {
+        name = nameOf(ctx, t).
+        (slot: slot(true, name, "", store::NONE), goals: [], vars: [name])
+    };
+    t[0] != "T" | fixed(t) => (slot: term(t), goals: [], vars: []);
+    else => {
+        name = format("?", at).
+        s = part(ctx, t[1], format(at, "s")).
+        p = part(ctx, t[2], format(at, "p")).
+        o = part(ctx, t[3], format(at, "o")).
+        (
+            slot: slot(true, name, "", store::NONE),
+            goals: concat([(name: name, s: s::slot, p: p::slot, o: o::slot)], concat(s::goals, concat(p::goals, o::goals))),
+            vars: concat(s::vars, concat(p::vars, o::vars))
+        )
+    }
+}.
+
+# Where a pattern looks for its triples, and the variable that names it.
+graphOf(ctx) = if {
+    ctx::into::kind == "default" => (kind: "default");
+    ctx::into::kind == "named" => (kind: "slot", slot: term(ctx::into::term));
+    ctx::into::kind == "open" => (kind: "slot", slot: slot(true, ctx::into::name, "", store::NONE));
+    else => (kind: "slot", slot: (open: false, name: "", key: "", inline: store::NONE, current: true))
+}.
+graphNames(ctx) = if(ctx::into::kind == "open", [ctx::into::name], []).
 
 ordered(texts) = {
     once = uniqueKeys(texts).
@@ -65,20 +119,37 @@ made(vars, sure, record) = (ok: true, vars: vars, sure: sure, node: record).
 union(a, b) = ordered(concat(a, b)).
 both(a, b) = [x for x in a if x in b].
 
-bgp(triples, at) = if(
-    count([t for triple in triples for t in triple if !handled(t)]) > 0,
-    no,
-    {
-        vars = ordered([nameOf(t) for triple in triples for t in triple if named(t)]).
-        made(vars, vars, (
-            op: "Bgp", id: at, vars: vars, seen: [], sure: [],
-            patterns: [
-                (s: term(triple[0]), p: term(triple[1]), o: term(triple[2]), g: (kind: "default"))
-                for triple in triples
-            ]
+# The graphs themselves, for GRAPH around something without a triple.
+graphs(ctx, at) = {
+    vars = graphNames(ctx).
+    made(vars, vars, (op: "Graphs", id: at, vars: vars, seen: [], sure: [], slot: graphOf(ctx)::slot))
+}.
+
+# Take apart the triple terms that `record` bound, leaving `vars`.
+unquoted(at, vars, goals, record) = made(vars, vars, if(
+    count(goals) == 0,
+    record,
+    (op: "Unquote", id: format(at, "u"), vars: vars, seen: [], sure: [], goals: goals, inner: record)
+)).
+
+bgp(ctx, triples, at) = if {
+    count(triples) == 0 & ctx::into::kind != "default" => graphs(ctx, at);
+    count([t for triple in triples for t in triple if !handled(t)]) > 0 => no;
+    else => {
+        parts = [
+            [part(ctx, triples[i][k], format(at, ".", i, ".", k)) for k in [0, 1, 2]]
+            for i in std::nn::arange(0, count(triples), 1)
+        ].
+        goals = [g for triple in parts for x in triple for g in x::goals].
+        vars = ordered(concat([v for triple in parts for x in triple for v in x::vars], graphNames(ctx))).
+        all = ordered(concat(vars, [g::name for g in goals])).
+        within = graphOf(ctx).
+        unquoted(at, vars, goals, (
+            op: "Bgp", id: at, vars: all, seen: [], sure: [],
+            patterns: [(s: x[0]::slot, p: x[1]::slot, o: x[2]::slot, g: within) for x in parts]
         ))
     }
-).
+}.
 
 # Operators of two operands read the right one's variables.
 joined(at, a, b) = {
@@ -93,27 +164,31 @@ either(at, a, b) = {
         op: "Union", id: at, vars: vars, seen: b::vars, sure: a::sure, left: a::node, right: b::node
     ))
 }.
-minus(at, a, b) = made(a::vars, a::sure, (
-    op: "Minus", id: at, vars: a::vars, seen: b::vars, sure: a::sure, left: a::node, right: b::node, shared: ""
+minus(at, a, b, shared) = made(a::vars, a::sure, (
+    op: "Minus", id: at, vars: a::vars, seen: b::vars, sure: a::sure, left: a::node, right: b::node, shared: shared
 )).
-two(tree, at, base) = {
-    a = node(tree[1], format(at, ".1"), base).
-    b = node(tree[2], format(at, ".2"), base).
+two(ctx, tree, at) = {
+    a = node(ctx, tree[1], format(at, ".1")).
+    b = node(ctx, tree[2], format(at, ".2")).
     if {
         !a::ok | !b::ok => no;
         tree[0] == "Join" => joined(at, a, b);
         tree[0] == "Union" => either(at, a, b);
-        else => minus(at, a, b)
+        else => minus(at, a, b, if(ctx::into::kind == "open", ctx::into::name, ""))
     }
 }.
 
-selected(tree, at, base) = {
-    inner = node(tree[1], format(at, ".1"), base).
+selected(ctx, tree, at) = {
+    written = [variable(ctx, v[1]) for v in tree[2]].
+    g = ctx::into::name.
+    hides = ctx::into::kind == "open" & !(g in written).
+    renamed = if(hides, concat(ctx::renamed, [(g, format(g, "#", at))]), ctx::renamed).
+    names = if(hides, concat(written, [g]), written).
+    inner = node(context(ctx::base, ctx::into, renamed), tree[1], format(at, ".1")).
     if(
         !inner::ok,
         no,
         {
-            names = [v[1] for v in tree[2]].
             vars = ordered(names).
             sure = [x for x in inner::sure if x in names].
             made(vars, sure, (
@@ -123,8 +198,8 @@ selected(tree, at, base) = {
     )
 }.
 
-distinct(tree, at, base) = {
-    inner = node(tree[1], format(at, ".1"), base).
+distinct(ctx, tree, at) = {
+    inner = node(ctx, tree[1], format(at, ".1")).
     if(!inner::ok, no, made(inner::vars, inner::sure, (
         op: "Distinct", id: at, vars: inner::vars, seen: [], sure: inner::sure, inner: inner::node
     )))
@@ -134,9 +209,9 @@ distinct(tree, at, base) = {
 numberOr(written, missing) = if(count(written) == 0, missing, parseInt(written[0])).
 # Too large a number is left to plan.rs, which says so.
 fits(written) = count(written) == 0 | matchesRegex(written[0], "^[0-9]{1,18}$").
-slice(tree, at, base) = {
-    inner = node(tree[1], format(at, ".1"), base).
-    if(!inner::ok | !fits(tree[2]) | !fits(tree[3]), no, made(inner::vars, inner::sure, (
+slice(ctx, tree, at) = {
+    inner = node(ctx, tree[1], format(at, ".1")).
+    if(ctx::into::kind == "open" | !inner::ok | !fits(tree[2]) | !fits(tree[3]), no, made(inner::vars, inner::sure, (
         op: "Slice", id: at, vars: inner::vars, seen: [], sure: inner::sure, inner: inner::node,
         low: numberOr(tree[2], 0), count: numberOr(tree[3], 0 - 1)
     )))
@@ -173,9 +248,6 @@ called(written) = if {
 failed = (ok: false).
 found(vars, fresh, record) = (ok: true, vars: vars, fresh: fresh, e: record).
 
-# The key of a literal or an IRI.
-keyOf(t) = term(t)::key.
-
 word(op, values, at) = {
     bad = count([v for v in values if !v::ok]) > 0.
     if(bad, failed, {
@@ -189,12 +261,12 @@ constantOf(key) = found([], false, (op: "Constant", key: key, args: [], vars: []
 
 named_(op, name) = found([name], false, (op: op, name: name, args: [], vars: [name], fresh: false)).
 
-children(trees, at, scope, base) =
-    [expr(trees[i], format(at, ".", i), scope, base) for i in std::nn::arange(0, count(trees), 1)].
+children(ctx, trees, at, scope) =
+    [expr(ctx, trees[i], format(at, ".", i), scope) for i in std::nn::arange(0, count(trees), 1)].
 
-call(t, at, scope, base) = {
+call(ctx, t, at, scope) = {
     name = called(t[1]).
-    values = children(t[2], at, scope, base).
+    values = children(ctx, t[2], at, scope).
     if {
         name == "" => failed;
         name == "NOW" => word("Now", [], at);
@@ -204,7 +276,7 @@ call(t, at, scope, base) = {
             own = if(name == "BNODE" & count(values) > 0, scope, at).
             extra = if {
                 fresh => [constantOf(join(["S", own], MARK))];
-                name == "IRI" & base != "" => [constantOf(join(["S", base], MARK))];
+                name == "IRI" & ctx::base != "" => [constantOf(join(["S", ctx::base], MARK))];
                 else => []
             }.
             args = concat(values, extra).
@@ -215,33 +287,33 @@ call(t, at, scope, base) = {
     }
 }.
 
-exists(t, at, scope, base) = {
-    inner = node(t[1], format(at, ".e"), base).
+exists(ctx, t, at) = {
+    inner = node(ctx, t[1], format(at, ".e")).
     if(!inner::ok, failed, found(inner::vars, false, (
         op: "Exists", inner: inner::node, args: [], vars: inner::vars, fresh: false
     )))
 }.
 
-expr(t, at, scope, base) = if {
-    t[0] == "V" => named_("Variable", t[1]);
-    t[0] == "Bound" => named_("Bound", t[1][1]);
-    t[0] == "I" | t[0] == "S" | t[0] == "L" | t[0] == "D" | t[0] == "N" => constantOf(keyOf(t));
-    t[0] == "R" & t[1] == "type" => constantOf(keyOf(t));
-    t[0] in BINARY => word(t[0], children([t[1], t[2]], at, scope, base), at);
-    t[0] == "Plus" | t[0] == "Not" => word(t[0], children([t[1]], at, scope, base), at);
-    t[0] == "Neg-" => word("Negate", children([t[1]], at, scope, base), at);
-    t[0] == "In" => word("In", children(concat([t[1]], t[2]), at, scope, base), at);
-    t[0] == "If" => word("If", children([t[1], t[2], t[3]], at, scope, base), at);
-    t[0] == "Coalesce" => word("Coalesce", children(t[1], at, scope, base), at);
-    t[0] == "Exists" => exists(t, at, scope, base);
-    t[0] == "Call" => call(t, at, scope, base);
+expr(ctx, t, at, scope) = if {
+    t[0] == "V" => named_("Variable", variable(ctx, t[1]));
+    t[0] == "Bound" => named_("Bound", variable(ctx, t[1][1]));
+    t[0] == "I" | t[0] == "S" | t[0] == "L" | t[0] == "D" | t[0] == "N" => constantOf(keyed(t));
+    t[0] == "R" & t[1] == "type" => constantOf(keyed(t));
+    t[0] in BINARY => word(t[0], children(ctx, [t[1], t[2]], at, scope), at);
+    t[0] == "Plus" | t[0] == "Not" => word(t[0], children(ctx, [t[1]], at, scope), at);
+    t[0] == "Neg-" => word("Negate", children(ctx, [t[1]], at, scope), at);
+    t[0] == "In" => word("In", children(ctx, concat([t[1]], t[2]), at, scope), at);
+    t[0] == "If" => word("If", children(ctx, [t[1], t[2], t[3]], at, scope), at);
+    t[0] == "Coalesce" => word("Coalesce", children(ctx, t[1], at, scope), at);
+    t[0] == "Exists" => exists(ctx, t, at);
+    t[0] == "Call" => call(ctx, t, at, scope);
     else => failed
 }.
 
 # The conditions of a filter, each on its own so it can apply early.
 conditions(t) = if(t[0] == "And", concat(conditions(t[1]), conditions(t[2])), [t]).
-tests(trees, at, base) = {
-    values = [expr(trees[i], format(at, ".t", i), "", base) for i in std::nn::arange(0, count(trees), 1)].
+tests(ctx, trees, at) = {
+    values = [expr(ctx, trees[i], format(at, ".t", i), "") for i in std::nn::arange(0, count(trees), 1)].
     good = [v for v in values if v::ok].
     (
         ok: count(good) == count(values),
@@ -250,19 +322,19 @@ tests(trees, at, base) = {
     )
 }.
 
-filtered(tree, at, base) = {
-    inner = node(tree[2], format(at, ".1"), base).
-    kept = tests(conditions(tree[1]), at, base).
+filtered(ctx, tree, at) = {
+    inner = node(ctx, tree[2], format(at, ".1")).
+    kept = tests(ctx, conditions(tree[1]), at).
     if(!inner::ok | !kept::ok, no, made(inner::vars, inner::sure, (
         op: "Filter", id: at, vars: inner::vars, seen: kept::seen, sure: inner::sure,
         inner: inner::node, tests: kept::list
     )))
 }.
 
-optional(tree, at, base) = {
-    a = node(tree[1], format(at, ".1"), base).
-    b = node(tree[2], format(at, ".2"), base).
-    kept = tests(if(count(tree[3]) == 0, [], conditions(tree[3])), at, base).
+optional(ctx, tree, at) = {
+    a = node(ctx, tree[1], format(at, ".1")).
+    b = node(ctx, tree[2], format(at, ".2")).
+    kept = tests(ctx, if(count(tree[3]) == 0, [], conditions(tree[3])), at).
     if(!a::ok | !b::ok | !kept::ok, no, {
         vars = union(a::vars, b::vars).
         made(vars, a::sure, (
@@ -275,10 +347,10 @@ optional(tree, at, base) = {
 # BIND and SELECT expressions that follow one another see the same solutions.
 bottom(tree, at) = if(tree[0] == "Extend", bottom(tree[1], format(at, ".1")), at).
 
-extended(tree, at, base) = {
-    inner = node(tree[1], format(at, ".1"), base).
-    value = expr(tree[3], format(at, ".x"), bottom(tree, at), base).
-    name = tree[2][1].
+extended(ctx, tree, at) = {
+    inner = node(ctx, tree[1], format(at, ".1")).
+    value = expr(ctx, tree[3], format(at, ".x"), bottom(tree, at)).
+    name = variable(ctx, tree[2][1]).
     if(!inner::ok | !value::ok, no, {
         vars = union(inner::vars, [name]).
         made(vars, inner::sure, (
@@ -288,10 +360,10 @@ extended(tree, at, base) = {
     })
 }.
 
-ordering(tree, at, base) = {
-    inner = node(tree[1], format(at, ".1"), base).
+ordering(ctx, tree, at) = {
+    inner = node(ctx, tree[1], format(at, ".1")).
     keys = [
-        expr(tree[2][i][1], format(at, ".k", i), "", base)
+        expr(ctx, tree[2][i][1], format(at, ".k", i), "")
         for i in std::nn::arange(0, count(tree[2]), 1)
     ].
     if(!inner::ok | count([k for k in keys if !k::ok]) > 0, no, made(inner::vars, inner::sure, (
@@ -327,38 +399,31 @@ steps(p) = if {
     else => no
 }.
 
-walked(tree, at) = {
+walked(ctx, tree, at) = {
     path = steps(tree[2]).
     if(!path::ok | !handled(tree[1]) | !handled(tree[3]), no, {
-        vars = ordered([nameOf(t) for t in [tree[1], tree[3]] if named(t)]).
-        made(vars, vars, (
-            op: "Path", id: at, vars: vars, seen: [], sure: [],
-            s: term(tree[1]), o: term(tree[3]), g: (kind: "default"), path: path::path
+        a = part(ctx, tree[1], format(at, ".s")).
+        b = part(ctx, tree[3], format(at, ".o")).
+        goals = concat(a::goals, b::goals).
+        vars = ordered(concat(concat(a::vars, b::vars), graphNames(ctx))).
+        all = ordered(concat(vars, [g::name for g in goals])).
+        unquoted(at, vars, goals, (
+            op: "Path", id: at, vars: all, seen: [], sure: [],
+            s: a::slot, o: b::slot, g: graphOf(ctx), path: path::path
         ))
     })
 }.
 
 # A cell of VALUES: UNDEF is empty.
-cellKnown(c) = count(c) == 0 | c[0] == "I" | c[0] == "S" | c[0] == "L" | c[0] == "N" | c[0] == "D" | c[0] == "R" & c[1] == "type".
-cell(c) = if(count(c) == 0, join(["E", ""], MARK), literalKey(c)).
-# The key alone, which dates have like any literal.
-literalKey(t) = if {
-    t[0] == "N" | t[0] == "D" => join(
-        if(
-            datatype(t) == join([XSD, "string"], ""),
-            ["S", t[1]],
-            ["T", datatype(t), t[1]]
-        ),
-        MARK
-    );
-    else => term(t)::key
-}.
+cellKnown(c) = count(c) == 0 | ground(c) & handledKey(c) | fixed(c).
+handledKey(c) = c[0] != "R" | c[1] == "type".
+cell(c) = if(count(c) == 0, join(["E", ""], MARK), keyed(c)).
 
-listed(tree, at) = if(
+listed(ctx, tree, at) = if(
     count([c for row in tree[2] for c in row if !cellKnown(c)]) > 0,
     no,
     {
-        columns = [v[1] for v in tree[1]].
+        columns = [variable(ctx, v[1]) for v in tree[1]].
         rows = [[cell(c) for c in row] for row in tree[2]].
         sure = ordered([
             columns[k]
@@ -375,14 +440,14 @@ FOLDS = [
     ("COUNT", "Count"), ("SUM", "Sum"), ("AVG", "Avg"), ("MIN", "Min"), ("MAX", "Max"),
     ("SAMPLE", "Sample"), ("GROUP_CONCAT", "GroupConcat")
 ].
-aggregate(name, a, at, base) = if(
+aggregate(ctx, name, a, at) = if(
     a[0] == "CountAll",
     (ok: true, made: (
         name: name, fn: "CountRows", expression: parseJson("{}"), distinct: a[1], separator: " "
     )),
     {
         fold = [pair[1] for pair in FOLDS if pair[0] == a[1]][0].
-        value = expr(a[2], at, "", base).
+        value = expr(ctx, a[2], at, "").
         separator = if(fold == "GroupConcat" & count(a[4]) > 0, a[4][0], " ").
         if(!value::ok, no, (ok: true, made: (
             name: name, fn: fold, expression: value::e, distinct: a[3], separator: separator
@@ -390,15 +455,18 @@ aggregate(name, a, at, base) = if(
     }
 ).
 
-grouped(tree, at, base) = {
-    inner = node(tree[1], format(at, ".1"), base).
-    columns = [v[1] for v in tree[2]].
+grouped(ctx, tree, at) = {
+    g = ctx::into::name.
+    open = ctx::into::kind == "open".
+    written = [variable(ctx, v[1]) for v in tree[2]].
+    columns = if(open & !(g in written), concat(written, [g]), written).
+    inner = node(ctx, tree[1], format(at, ".1")).
     folds = [
-        aggregate(tree[3][i][0][1], tree[3][i][1], format(at, ".a", i), base)
+        aggregate(ctx, variable(ctx, tree[3][i][0][1]), tree[3][i][1], format(at, ".a", i))
         for i in std::nn::arange(0, count(tree[3]), 1)
     ].
-    if(!inner::ok | count([f for f in folds if !f::ok]) > 0, no, {
-        vars = ordered(concat(columns, [pair[0][1] for pair in tree[3]])).
+    if(!inner::ok | open & count(written) == 0 | count([f for f in folds if !f::ok]) > 0, no, {
+        vars = ordered(concat(columns, [variable(ctx, pair[0][1]) for pair in tree[3]])).
         sure = [x for x in inner::sure if x in columns].
         made(vars, sure, (
             op: "Group", id: at, vars: vars, seen: [], sure: inner::sure, inner: inner::node,
@@ -407,23 +475,115 @@ grouped(tree, at, base) = {
     })
 }.
 
-node(tree, at, base) = if {
-    tree[0] == "Bgp" => bgp(tree[1], at);
-    tree[0] == "Join" | tree[0] == "Union" | tree[0] == "Minus" => two(tree, at, base);
-    tree[0] == "Project" => selected(tree, at, base);
-    tree[0] == "Distinct" | tree[0] == "Reduced" => distinct(tree, at, base);
-    tree[0] == "Slice" => slice(tree, at, base);
-    tree[0] == "Filter" => filtered(tree, at, base);
-    tree[0] == "LeftJoin" => optional(tree, at, base);
-    tree[0] == "Extend" => extended(tree, at, base);
-    tree[0] == "OrderBy" => ordering(tree, at, base);
-    tree[0] == "Path" => walked(tree, at);
-    tree[0] == "Values" => listed(tree, at);
-    tree[0] == "Group" => grouped(tree, at, base);
+# Whether a pattern or expression names the variable.
+mentions(tree, name) = if {
+    jsonKind(tree) != "array" => false;
+    count(tree) == 0 => false;
+    jsonKind(tree[0]) == "string" => if(
+        tree[0] == "V", tree[1] == name, count([x for x in tree if mentions(x, name)]) > 0
+    );
+    else => count([x for x in tree if mentions(x, name)]) > 0
+}.
+
+# Whether GRAPH around this pattern can be answered for all graphs at once. The
+# rest is answered one graph at a time.
+atOnce(t, name) = if {
+    t[0] == "Bgp" | t[0] == "Path" | t[0] == "Values" => true;
+    t[0] == "Join" | t[0] == "Union" => atOnce(t[1], name) & atOnce(t[2], name);
+    t[0] == "LeftJoin" => !mentions(t, name) & atOnce(t[1], name) & atOnce(t[2], name);
+    t[0] == "Filter" => !mentions(t[1], name) & atOnce(t[2], name);
+    t[0] == "Extend" => !mentions(t[3], name) & atOnce(t[1], name);
+    t[0] == "Graph" => atOnce(t[2], name);
+    t[0] == "Distinct" | t[0] == "Reduced" | t[0] == "OrderBy" | t[0] == "Project" => atOnce(t[1], name);
+    t[0] == "Group" => count(t[2]) > 0 & atOnce(t[1], name);
+    else => false
+}.
+
+needsTriple(t) = if {
+    t[0] == "Bgp" => count(t[1]) > 0;
+    t[0] == "Join" => needsTriple(t[1]) | needsTriple(t[2]);
+    t[0] == "Union" => needsTriple(t[1]) & needsTriple(t[2]);
+    t[0] == "Filter" => needsTriple(t[2]);
+    t[0] in ["LeftJoin", "Minus", "Extend", "Distinct", "Reduced", "Project", "OrderBy", "Slice"] => needsTriple(t[1]);
+    else => false
+}.
+
+# A pattern inside each named graph, with the graph in the variable `v`.
+inGraphs(ctx, inner, v, at) = {
+    within = under(ctx, openGraph(v)).
+    found_ = node(within, inner, format(at, ".g")).
+    if {
+        !found_::ok => no;
+        # Something that binds no graph holds once for each graph.
+        v in found_::sure => found_;
+        else => joined(format(at, "j"), graphs(within, format(at, "a")), found_)
+    }
+}.
+
+inNamed(ctx, tree, at) = {
+    within = under(ctx, namedGraph(tree[1])).
+    found_ = node(within, tree[2], format(at, ".g")).
+    if {
+        !found_::ok => no;
+        needsTriple(tree[2]) => found_;
+        # A graph that is not there matches nothing, not even a pattern without
+        # triples.
+        else => joined(format(at, "j"), graphs(within, format(at, "a")), found_)
+    }
+}.
+
+eachGraph(ctx, inner, v, at) = {
+    found_ = node(under(ctx, currentGraph), inner, format(at, ".g")).
+    if(!found_::ok, no, {
+        vars = union(found_::vars, [v]).
+        sure = union(found_::sure, [v]).
+        made(vars, sure, (op: "EachGraph", id: at, vars: vars, seen: [], sure: [], name: v, inner: found_::node))
+    })
+}.
+
+# Inside, ?g is a variable like any other: the graph is matched to it only after
+# the pattern is solved.
+inVariable(ctx, tree, at) = {
+    written = tree[1][1].
+    v = variable(ctx, written).
+    inner = tree[2].
+    if {
+        !atOnce(inner, written) => eachGraph(ctx, inner, v, at);
+        !mentions(inner, written) => inGraphs(ctx, inner, v, at);
+        else => {
+            hidden = format(v, "#", at).
+            found_ = inGraphs(ctx, inner, hidden, at).
+            if(!found_::ok, no, {
+                vars = union([x for x in found_::vars if x != hidden], [v]).
+                sure = union([x for x in found_::sure if x != hidden], [v]).
+                made(vars, sure, (
+                    op: "GraphName", id: at, vars: vars, seen: [], sure: [], name: v, hidden: hidden,
+                    inner: found_::node
+                ))
+            })
+        }
+    }
+}.
+
+node(ctx, tree, at) = if {
+    tree[0] == "Bgp" => bgp(ctx, tree[1], at);
+    tree[0] == "Join" | tree[0] == "Union" | tree[0] == "Minus" => two(ctx, tree, at);
+    tree[0] == "Project" => selected(ctx, tree, at);
+    tree[0] == "Distinct" | tree[0] == "Reduced" => distinct(ctx, tree, at);
+    tree[0] == "Slice" => slice(ctx, tree, at);
+    tree[0] == "Filter" => filtered(ctx, tree, at);
+    tree[0] == "LeftJoin" => optional(ctx, tree, at);
+    tree[0] == "Extend" => extended(ctx, tree, at);
+    tree[0] == "OrderBy" => ordering(ctx, tree, at);
+    tree[0] == "Path" => walked(ctx, tree, at);
+    tree[0] == "Values" => listed(ctx, tree, at);
+    tree[0] == "Group" => grouped(ctx, tree, at);
+    tree[0] == "Graph" & tree[1][0] == "V" => inVariable(ctx, tree, at);
+    tree[0] == "Graph" & handled(tree[1]) => inNamed(ctx, tree, at);
     else => no
 }.
 
 pub plan(tree, base) = {
-    found_ = node(tree, "n", base).
+    found_ = node(context(base, anywhere, []), tree, "n").
     if(found_::ok, (ok: true, node: found_::node), no)
 }.
