@@ -49,3 +49,14 @@ fn explicit_strings_preserve_exact_bytes_language_datatype_and_real_newline() {
         );
     }
 }
+
+#[test]
+fn continued_directional_language_literal_is_exact() {
+    let source = ":: = <urn:continued:>. A p \"ظا\\\n    هر\"@ar--rtl.";
+    let explicit = ":: = <urn:continued:>. A p \"ظاهر\"@ar--rtl.";
+    assert!(
+        Dataset::parse(source)
+            .unwrap()
+            .is_isomorphic_to(&Dataset::parse(explicit).unwrap())
+    );
+}
