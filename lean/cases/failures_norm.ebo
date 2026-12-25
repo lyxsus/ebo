@@ -1,0 +1,7 @@
+# Normalizations that Ebo refuses.
+...std::nn.
+...std::tensor.
+# ---
+rmsNorm(tensor("Float32", [1, 2]), tensor("Float32", [1, 2]), 0).
+# ---
+rmsNorm(tensor("Float32", [1, 2]), tensor("Float32", [1]), 0.1).

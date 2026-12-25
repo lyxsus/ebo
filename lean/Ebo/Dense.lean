@@ -507,6 +507,52 @@ def apply32 (f : Num → Option Num) (t : Tensor) : Reply :=
 def rsqrt (x : Num) : Option Num :=
   (Float.sqrt Float.binary32 x).bind (Float.div Float.binary32 (ofWhole 1) ·)
 
+/-- Add from left to right in Float32. -/
+def total32 : List Num → Option Num
+  | [] => none
+  | x :: rest => rest.foldlM (Float.add Float.binary32) x
+
+/-- One row of a normalization: less the mean, divided by the root of the mean square plus
+`eps`, times the weight, plus the bias. Without a bias nothing is subtracted or added. -/
+def normalRow (eps : Num) (ws : List Num) (bs : Option (List Num)) (row : List Num) :
+    Option (List Num) := do
+  let f := Float.binary32
+  let zero : Num := ⟨false, 0, f.low⟩
+  let n := ofWhole row.length
+  let mean ← match bs with
+    | some _ => (total32 row).bind (Float.div f · n)
+    | none => some zero
+  let squares ← every (fun x => (Float.sub f x mean).bind fun d => Float.mul f d d) row
+  let spread ← ((total32 squares).bind (Float.div f · n)).bind (Float.add f · eps)
+  let scale ← rsqrt spread
+  every (fun (x, w, b) => (((Float.sub f x mean).bind (Float.mul f · scale)).bind
+    (Float.mul f · w)).bind (Float.add f · b))
+    (row.zip (ws.zip (bs.getD (List.replicate row.length zero))))
+
+/-- `layerNorm` and, without a bias, `rmsNorm`, of a Float32 tensor. -/
+def normalize (x : Tensor) (w : Value) (b : Option Value) (e : Value) : Reply :=
+  bif decide (x.dtype ≠ .float .float32) then .ask else match singles (.tensor x) with
+  | .inl r => r
+  | .inr (s, xs) => match s.reverse with
+    | [] => .fails "expected a feature axis"
+    | n :: front => match singles w with
+      | .inl r => r
+      | .inr (ww, ws) => match (match b with
+          | none => .inr ([n], none)
+          | some b => match singles b with
+            | .inl r => .inl r
+            | .inr (bw, bs) => .inr (bw, some bs) : Reply ⊕ (Tensor.Shape × Option (List Num))) with
+        | .inl r => r
+        | .inr (bw, bs) => match meet .float32 e with
+          | some (some eps) =>
+            bif ww != [n] || bw != [n] || eps.neg || eps.man == 0 then
+              .fails "normalization requires matching feature vectors and positive epsilon"
+            else bif decide (size s > 4096) then .ask
+            else match every (normalRow eps ws bs) (split n (size front.reverse) xs) with
+              | some rows => .value (.tensor ⟨.float .float32, s, .real .float32 rows.flatten⟩)
+              | none => nonfinite
+          | _ => .ask
+
 /-- `arange`: from `start` up to but excluding `stop`. Ebo allows 16,777,216 numbers;
 above 4,096 Lean does not compute them. -/
 def arange (start stop step : Int) : Reply :=
@@ -527,7 +573,8 @@ def names : List String :=
     "urn:ebo:std:nn#concatLast",
     "urn:ebo:std:nn#repeatAxis", "urn:ebo:std:nn#chunk",
     "urn:ebo:std:tensor#gather", "urn:ebo:std:nn#meanLast",
-    "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:nn#addmm",
+    "urn:ebo:std:math#sqrt", "urn:ebo:std:math#rsqrt", "urn:ebo:std:nn#addmm", "urn:ebo:std:nn#layerNorm",
+    "urn:ebo:std:nn#rmsNorm",
     "urn:ebo:std:types#Float32", "urn:ebo:std:types#Float64"]
 
 def cast (p : Precision) (v : Value) : Reply := match v, meet p v with
@@ -577,6 +624,8 @@ def function (iri : String) (args : List Value) : Reply := match iri, args with
   | "urn:ebo:std:math#sqrt", [.tensor t] => apply32 (Float.sqrt Float.binary32) t
   | "urn:ebo:std:math#rsqrt", [.tensor t] => apply32 rsqrt t
   | "urn:ebo:std:nn#addmm", [.tensor b, .tensor x, .tensor w] => addmm b x w
+  | "urn:ebo:std:nn#layerNorm", [.tensor x, w, b, e] => normalize x w (some b) e
+  | "urn:ebo:std:nn#rmsNorm", [.tensor x, w, e] => normalize x w none e
   | "urn:ebo:std:nn#arange", [.int stop] => arange 0 stop 1
   | "urn:ebo:std:nn#arange", [.int start, .int stop, .int step] => arange start stop step
   | "urn:ebo:std:types#Float32", [v] => cast .float32 v
