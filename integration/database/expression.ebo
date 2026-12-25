@@ -602,6 +602,17 @@ applied(op, a, b) = if {
     a::value::real | b::value::real => realNode(op, a::value, b::value);
     else => exactNode(op, a::value, b::value)
 }.
+# ABS keeps the kind of its number, and a cast to double reads it as one.
+CASTS = ["ABS", "http://www.w3.org/2001/XMLSchema#double"].
+function(e) = if(e::op == "Call", e::name in CASTS & count(e::args) == 1, false).
+called(name, a) = if {
+    a::tag == "None" => missed;
+    name == "ABS" => {
+        x = a::value.
+        node(combine("max", x::value, combine("*", x::value, -1)), x::ok, x::scale, x::real)
+    };
+    else => node(asDouble(a::value), a::value::ok, 0, true)
+}.
 numberNode(ctx, t, e, double) = {
     arg(i) = numberNode(ctx, t, e::args[i], double).
     if {
@@ -610,6 +621,7 @@ numberNode(ctx, t, e, double) = {
         e::op in ["Add", "Subtract", "Multiply", "Divide"] => applied(e::op, arg(0), arg(1));
         e::op == "Negate" => applied("Subtract", constantNode(t, ZERO), arg(0));
         e::op == "Plus" => applied("Add", constantNode(t, ZERO), arg(0));
+        function(e) => called(e::name, arg(0));
         else => missed
     }
 }.
@@ -656,7 +668,8 @@ arithmetic(ctx, t, e) = {
         }
     )
 }.
-computes(e) = e::args[0]::op in ARITHMETIC | e::args[1]::op in ARITHMETIC.
+calculated(e) = e::op in ARITHMETIC | function(e).
+computes(e) = calculated(e::args[0]) | calculated(e::args[1]).
 
 pub truth(ctx, t, e) = {
     arg(i) = truth(ctx, t, e::args[i]).
