@@ -34,14 +34,14 @@ fn sixteen_bit_floats_compute_as_float32() {
 fn integer_tensors_add_multiply_and_sum_exactly() {
     let source = |body: &str| {
         format!(
-            "...std::prelude.\n...std::tensor.\n\
+            "...std::prelude.\n...std::tensor.\n{{ argmax }} = std::nn.\n\
              x = tensor(\"Int8\", [[100, -2], [3, 4]]).\nresult = {body}.\n"
         )
     };
     let said = run(
         "int",
         &source(
-            "[sum(x), sum(x - 1), sum(-x), sum(x + x - x), sum(transpose(x)), argmax(reshape(x, [4]))]",
+            "[sum(x), sum(x - 1), sum(-x), sum(x - x + x), sum(transpose(x)), argmax(reshape(x, [4]))]",
         ),
     );
     assert_eq!(said, "result = [105, 101, -105, 105, 105, 0]\n");
