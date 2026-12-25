@@ -156,6 +156,8 @@ their first parameters. -/
 structure Context where
   files : List Nat
   definitions : List (Nat × List String)
+  /-- The graph of the facts of each file that has one. -/
+  graphs : List (Nat × Graph)
 
 def other (sub : List Expr) (n : Node) : Expr := .other n.kind n.text sub
 
@@ -266,6 +268,17 @@ def triples (deep : Nat) (n : Node) : Option Graph := do
     | .iri p => some (more ++ ⟨s, p, o⟩ :: rest)
     | _ => none
 
+/-- The triples that a file states outside of any graph. None if it names a graph or
+states something that has no meaning here. -/
+def fileTriples (deep : Nat) (root : Node) : Option Graph := do
+  if root.children.any (·.kind = "NamedGraph") then none else
+  let s : Scope := ⟨root.index, labels root⟩
+  let facts ← (root.children.filter (·.kind = "Fact")).mapM fun f =>
+    atoms (resource s) (object s deep) (.iri (rdf "type")) f
+  facts.flatten.foldrM (init := []) fun (s, p, o, more) rest => match p with
+    | .iri p => some (more ++ ⟨s, p, o⟩ :: rest)
+    | _ => none
+
 /-! ### Expressions -/
 
 def few (kinds : List String) (ns : List Node) : Bool := ns.all fun n => !kinds.contains n.kind
@@ -301,6 +314,16 @@ def pattern (c : Context) (n : Node) : Option Expr := do
     some (.pattern (outputs.map (·.text)) (facts.flatten.map fun (s, p, o) => .tuple [s, p, o]))
   else none
 
+/-- What a function that reads triples gets for a file: the graph of its facts. -/
+def given (c : Context) (f : String) (a : Node × Expr) : Node × Expr :=
+  if (ends f "#snapshot" || ends f "#subjects") && a.1.kind = "Reference" && a.1.member = "" then
+    match a.1.link with
+    | .node i => match lookup c.graphs i with
+      | some g => (a.1, .graph g)
+      | none => a
+    | _ => a
+  else a
+
 /-- Read a call once its parts are read. -/
 def call (c : Context) (n : Node) (parts : List (Node × Expr)) : Expr :=
   let sub := parts.map (·.2)
@@ -312,6 +335,10 @@ def call (c : Context) (n : Node) (parts : List (Node × Expr)) : Expr :=
   match parts with
   | [] => other sub n
   | (head, f) :: args =>
+    let args := match head.link with
+      | .standard s => args.map (given c s)
+      | _ => args
+    let sub := f :: args.map (·.2)
     if !few ["Spread"] (args.map (·.1)) then other sub n
     else if few ["NamedArgument"] (args.map (·.1)) then
       match head.link, args.map (·.2) with
@@ -436,12 +463,13 @@ def parameters (n : Node) : List String :=
   | g :: _ => g.children.map (·.name)
   | [] => []
 
-def context (files : List Node) : Context :=
-  ⟨files.map (·.index), ((allOf files).filter (·.kind = "Definition")).map
-    fun d => (d.index, parameters d)⟩
-
 /-- How deep syntax may nest. -/
 def deep : Nat := 1000
+
+def context (files : List Node) : Context :=
+  ⟨files.map (·.index), ((allOf files).filter (·.kind = "Definition")).map
+    fun d => (d.index, parameters d),
+    files.filterMap fun f => (fileTriples deep f).map (f.index, ·)⟩
 
 /-- The program of some files. The first one is the program that runs. -/
 def program (files : List Node) : Program :=

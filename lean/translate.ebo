@@ -196,7 +196,31 @@ stated(t, m) = {
 
 # The facts of one `graph { … }`. A blank node is the graph and the first node
 # that mentions it. An empty text stands for something that is not a term.
-triplesOf(t, g) = {
+triplesOf(t, g) = triplesFrom(t, g, children(t, children(t, g)[0])).
+
+# Whether a node is a link to a file: `self` or an imported module as it is.
+isFile(t, n) = {
+    found = lookup(t::target, n, ()).
+    kind(t, n) == "Reference" & if(found == (), false, kind(t, found) == "Root") & lookup(t::member, n, "") == ""
+}.
+
+# What a function that reads triples gets for a file: the graph of its facts.
+given(t, f, n) = if {
+    !matchesRegex(f, "#(snapshot|subjects)$") => expr(t, n);
+    !isFile(t, n) => expr(t, n);
+    else => fileGraph(t, n)
+}.
+
+fileGraph(t, n) = {
+    file = lookup(t::target, n, ()).
+    facts = [c for c in children(t, file) if kind(t, c) == "Fact"].
+    whole = !has(t, children(t, file), ["NamedGraph"]) & count(
+        [m for f in facts for m in below(t, f) if !stated(t, m) & m != f]
+    ) == 0.
+    if(whole, term("graph", [list(triplesFrom(t, file, facts))]), expr(t, n))
+}.
+
+triplesFrom(t, g, stated_) = {
     labels = [m for m in below(t, g) if starts(text(t, m), "_:")].
     blank(n) = term("blank", [concat("⟨", number(t, g), ", ", number(t, n), "⟩")]).
     # The cell of a list belongs to its item, which may be a blank node itself.
@@ -275,7 +299,7 @@ triplesOf(t, g) = {
             }
         }
     }.
-    flatten([fact(f) for f in children(t, children(t, g)[0])])
+    flatten([fact(f) for f in stated_])
 }.
 
 rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#".
@@ -392,6 +416,10 @@ call(t, n) = {
         has(t, args, ["Spread"]) | count(ordered) < count(args) => other(t, n);
         named & standard => options(t, spelling(target), args);
         choice => term("ite", exprs(t, args));
+        standard => term(
+            "call",
+            [expr(t, head), list([given(t, spelling(target), a) for a in ordered])]
+        );
         else => term("call", [expr(t, head), list(exprs(t, ordered))])
     }
 }.
@@ -402,7 +430,7 @@ options(t, f, args) = {
     own = [a for a in args if kind(t, a) == "NamedArgument"].
     names = [declared(t, a) for a in own].
     order = sortOrder(names).
-    first = [expr(t, a) for a in args if kind(t, a) != "NamedArgument"].
+    first = [given(t, f, a) for a in args if kind(t, a) != "NamedArgument"].
     # Ebo reads the profile of `snapshot(g, infer: name)` from the written word.
     value(a) = {
         word = children(t, a)[0].

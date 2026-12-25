@@ -1,0 +1,11 @@
+# The facts of this file, read as a graph.
+...std::prelude.
+...std::rdf::prelude.
+:: = <urn:x:>.
+bo { age 30; boss cy; knows _:n }. cy age 40. _:n name "n".
+# --- A snapshot of self.
+snapshot(self).
+# ---
+match(snapshot(self), pattern(?s, ?o) { ?s ::age ?o. }).
+# ---
+match(snapshot(self, complete: true), pattern(?s, ?o) { ?s ::knows ?o. }).
