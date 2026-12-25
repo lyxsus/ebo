@@ -665,6 +665,25 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if name == "arange" && self.graph_fuel.is_some() {
+            let (start, end, step) = match xs.as_slice() {
+                [n] => (Ok(0), integer(n), Ok(1)),
+                [a, b, c] => (integer(a), integer(b), integer(c)),
+                _ => unreachable!(),
+            };
+            let (start, end, step) = (
+                start.map_err(|e| self.error(env, node, "B002", e))?,
+                end.map_err(|e| self.error(env, node, "B002", e))?,
+                step.map_err(|e| self.error(env, node, "B002", e))?,
+            );
+            if step == 0
+                || end < start
+                || (end - start).div_ceil(step) > super::graph_program::ITEMS
+            {
+                return Err(self.error(env, node, "M009", "graph program range budget exceeded"));
+            }
+            self.graph_reserve(env, node, (end - start).div_ceil(step))?;
+        }
         if name != "iterate"
             && (super::ad::tracked(&xs)
                 || (xs.iter().any(super::array::reference)

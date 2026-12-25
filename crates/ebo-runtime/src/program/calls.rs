@@ -235,6 +235,15 @@ impl Engine<'_> {
         name: &str,
         args: &Args,
     ) -> Result<Value> {
+        self.graph_charge(env, node)?;
+        if self.graph_fuel.is_some() && !super::graph_program::allowed(name) {
+            return Err(self.error(
+                env,
+                node,
+                "G008",
+                format!("graph program capability denied: {name}"),
+            ));
+        }
         self.check_builtin(env, node, name, args)?;
         // Native operators own their inputs. Tracing why(solve(...))
         // must not turn closed domain endpoints into symbolic terms.
@@ -270,6 +279,7 @@ impl Engine<'_> {
         args: &Args,
         ready: Option<Vec<Value>>,
     ) -> Result<Value> {
+        self.graph_charge(env, node)?;
         let target = self.call_target(env, node, target)?;
         let (mut frame, id, group) = match target {
             relation @ (Value::Relationship(_) | Value::Pattern(_)) => {
@@ -715,12 +725,17 @@ impl Engine<'_> {
                     };
                     lists.push(values);
                 }
-                if lists.iter().map(|xs| xs.len()).sum::<usize>() > super::LIST_LIMIT {
+                let limit = if self.graph_fuel.is_some() {
+                    super::graph_program::ITEMS
+                } else {
+                    super::LIST_LIMIT
+                };
+                if lists.iter().map(|xs| xs.len()).sum::<usize>() > limit {
                     return Err(self.error(
                         env,
                         node,
                         "M007",
-                        format!("list concatenation exceeds {} elements", super::LIST_LIMIT),
+                        format!("list concatenation exceeds {} elements", limit),
                     ));
                 }
                 Ok(Value::List(lists[0].clone().followed_by(&lists[1..])))
@@ -744,6 +759,16 @@ impl Engine<'_> {
                     let Value::String(t) = v else {
                         return Err(self.error(env, node, "M007", "concat requires strings"));
                     };
+                    if self.graph_fuel.is_some()
+                        && s.len().saturating_add(t.len()) > super::graph_program::MAX_BYTES
+                    {
+                        return Err(self.error(
+                            env,
+                            node,
+                            "M009",
+                            "graph program concatenation byte budget exceeded",
+                        ));
+                    }
                     s.push_str(t);
                 }
                 Ok(Value::String(s.into()))

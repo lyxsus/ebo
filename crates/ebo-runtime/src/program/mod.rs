@@ -79,6 +79,7 @@ mod expr;
 mod facets;
 pub(crate) mod fast;
 pub mod features;
+mod graph_program;
 pub mod labeled;
 mod logic;
 pub use logic::code;
@@ -537,6 +538,7 @@ pub struct Engine<'p> {
     loop_limit: usize,
     /// Nesting allowed where the stack cannot be measured.
     unmeasured: usize,
+    graph_fuel: Option<usize>,
     differentiating: bool,
     tape: Option<ad::Tape>,
     ad_depth: usize,
@@ -596,6 +598,7 @@ impl<'p> Engine<'p> {
             stack: 0,
             loop_limit: usize::MAX,
             unmeasured: stack::FIXED,
+            graph_fuel: None,
             differentiating: false,
             tape: None,
             ad_depth: 0,
@@ -865,6 +868,10 @@ impl<'p> Engine<'p> {
     }
 
     fn work(&mut self, env: &Env, node: &Node, compact: bool) -> Result<Value> {
+        self.graph_charge(env, node)?;
+        if self.graph_fuel.is_some() && self.depth >= graph_program::DEPTH {
+            return Err(self.error(env, node, "M008", "graph program recursion limit"));
+        }
         if self.depth == 0 {
             self.mapping_remaining = neural::LIMIT;
         }
@@ -889,6 +896,12 @@ impl<'p> Engine<'p> {
         });
         self.depth -= 1;
         self.stack -= more.bytes();
+        if self.graph_fuel.is_some() {
+            if let Ok(value) = &result {
+                graph_program::shallow_bound(value)
+                    .map_err(|e| self.error(env, node, "M009", e))?;
+            }
+        }
         result
     }
 }
@@ -988,6 +1001,7 @@ impl Engine<'_> {
                 || self.symbolic
                 || self.tape.is_some()
                 || self.suspended != 0
+                || self.graph_fuel.is_some()
                 || !self.inputs.is_empty()
             {
                 return None;

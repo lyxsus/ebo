@@ -1,0 +1,13 @@
+...std::prelude.
+...std::rdf::prelude.
+...std::nn::prelude.
+...std::collections.
+:: = <urn:graph-program:demo:>.
+
+bump(x: Int): Int = x + 1.
+
+pub run(g: Graph, x: Tensor, xs: List) = (
+    data: graph { ...g. c p d. },
+    tensor: x + x,
+    values: map(bump, xs)
+).

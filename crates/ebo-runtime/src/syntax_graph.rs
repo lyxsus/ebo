@@ -37,10 +37,22 @@ pub struct ResourceSyntax {
 }
 impl ResourceSyntax {
     pub fn expression(text: &str) -> Result<Self, String> {
+        Self::parse(text, ebo_syntax::Entry::Expression)
+    }
+
+    pub fn program(text: &str) -> Result<Self, String> {
+        let program = Self::parse(text, ebo_syntax::Entry::Program)?;
+        if program.root.descendants_with_tokens().count() > 3000 {
+            return Err("program syntax node budget exceeded".into());
+        }
+        Ok(program)
+    }
+
+    fn parse(text: &str, entry: ebo_syntax::Entry) -> Result<Self, String> {
         if text.len() > MAX_BYTES {
             return Err("quotation exceeds 64 KiB".into());
         }
-        let parsed = ebo_syntax::parse(text, ebo_syntax::Entry::Expression);
+        let parsed = ebo_syntax::parse(text, entry);
         if let Some(e) = parsed.diagnostics.first() {
             return Err(e.message.clone());
         }
@@ -48,6 +60,77 @@ impl ResourceSyntax {
             parsed.root(),
             ebo_modules::content_id(text.as_bytes()),
         ))
+    }
+
+    /// Decode the full lossless program projection, not a semantic IR. Every
+    /// token and edge must match a fresh parse, including content identity.
+    pub fn from_program_graph(data: &Data) -> Result<Self, String> {
+        use oxrdf::{NamedOrBlankNodeRef, TermRef};
+        use std::collections::BTreeMap;
+        let d = &data.dataset;
+        if d.named_graphs().len() != 0 || d.triple_count() > 16384 {
+            return Err("program syntax graph exceeds scope".into());
+        }
+        let mut starts = BTreeMap::new();
+        let mut texts = BTreeMap::new();
+        let mut bytes = 0usize;
+        for t in d.default_graph().triples() {
+            let NamedOrBlankNodeRef::NamedNode(s) = t.subject else {
+                return Err("program syntax requires named nodes".into());
+            };
+            if t.predicate.as_str() == format!("{NS}start") {
+                let TermRef::Literal(v) = t.object else {
+                    return Err("invalid source offset".into());
+                };
+                let n = v
+                    .value()
+                    .parse::<usize>()
+                    .map_err(|_| "invalid source offset")?;
+                if starts.insert(s.as_str().to_owned(), n).is_some() {
+                    return Err("duplicate source offset".into());
+                }
+            } else if t.predicate.as_str() == format!("{NS}text") {
+                let TermRef::Literal(v) = t.object else {
+                    return Err("invalid token text".into());
+                };
+                bytes = bytes.saturating_add(v.value().len());
+                if bytes > MAX_BYTES {
+                    return Err("source token byte budget exceeded".into());
+                }
+                if texts
+                    .insert(s.as_str().to_owned(), v.value().to_owned())
+                    .is_some()
+                {
+                    return Err("duplicate token text".into());
+                }
+            }
+        }
+        let mut tokens = BTreeMap::new();
+        for (id, text) in texts {
+            let at = starts.get(&id).ok_or("token lacks offset")?;
+            if text.is_empty() || tokens.insert(*at, text).is_some() {
+                return Err("empty or overlapping token".into());
+            }
+        }
+        let mut text = String::new();
+        for (at, part) in tokens {
+            if at != text.len() || text.len().saturating_add(part.len()) > MAX_BYTES {
+                return Err("non-contiguous or excessive source tokens".into());
+            }
+            text.push_str(&part);
+        }
+        let tree = Self::program(&text)?;
+        let fresh = tree.reflect();
+        if fresh.dataset.triple_count() != d.triple_count()
+            || !fresh
+                .dataset
+                .default_graph()
+                .triples()
+                .all(|t| d.default_graph().contains(t))
+        {
+            return Err("malformed or stale program syntax graph".into());
+        }
+        Ok(tree)
     }
 
     pub fn new(root: ebo_syntax::Node, digest: String) -> Self {

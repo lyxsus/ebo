@@ -268,6 +268,18 @@ impl Engine<'_> {
             .iter()
             .map(|n| self.eval(env, n))
             .collect::<ebo_modules::Result<Vec<_>>>()?;
+        if self.graph_fuel.is_some()
+            && name == "take"
+            && let [v, n] = xs.as_slice()
+        {
+            let count = integer(n)
+                .and_then(|n| Ok(n.min(count(v)?)))
+                .map_err(|e| self.error(env, node, "O001", e))?;
+            if count > super::graph_program::ITEMS {
+                return Err(self.error(env, node, "M009", "graph program take budget exceeded"));
+            }
+            self.graph_reserve(env, node, count)?;
+        }
         apply(name, &xs).map_err(|e| self.error(env, node, "O001", e))
     }
 }

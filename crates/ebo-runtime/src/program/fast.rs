@@ -1753,6 +1753,9 @@ struct Run<'r, 'p> {
     depth: usize,
     stack: usize,
     steps: u32,
+    /// The host limits the work and the size of values. Such a run stays
+    /// interpreted, since machine code counts nothing.
+    metered: bool,
     /// Frames that a function value may keep. A frame can hold that value,
     /// so the end of the run empties them.
     kept: Vec<Weak<Frame>>,
@@ -1778,6 +1781,7 @@ impl<'r, 'p> Run<'r, 'p> {
         };
         let watched = host.as_ref().is_some_and(|h| h.watched());
         let traced = host.as_ref().is_some_and(|h| h.demand == Demand::Trace);
+        let metered = host.as_ref().is_some_and(|h| h.graph_fuel.is_some());
         Self {
             program,
             pool,
@@ -1794,6 +1798,7 @@ impl<'r, 'p> Run<'r, 'p> {
             depth,
             stack,
             steps: 0,
+            metered,
             kept: vec![],
             prune: 1024,
             spare: vec![],
@@ -2002,6 +2007,9 @@ impl Run<'_, '_> {
         if self.depth >= self.limit {
             return self.stop(body, &at, "M008", stack::TOO_DEEP);
         }
+        if self.metered && self.depth >= super::graph_program::DEPTH {
+            return self.stop(body, &at, "M008", "graph program recursion limit");
+        }
         let Some(room) = stack::Room::check(self.depth, &mut self.stack, self.fixed) else {
             return self.stop(body, &at, "M008", stack::TOO_DEEP);
         };
@@ -2117,6 +2125,7 @@ impl Run<'_, '_> {
         #[cfg(not(target_family = "wasm"))]
         if !self.traced
             && !self.watched
+            && !self.metered
             && let Some(v) = body.typed.call(self, emit::typed::Root::Body(body), frame)
         {
             return Some(Some(Step::Done(v)));
@@ -2124,6 +2133,7 @@ impl Run<'_, '_> {
         #[cfg(not(target_family = "wasm"))]
         if !self.traced
             && !self.watched
+            && !self.metered
             && let Some(machine) = body.machine.get(code)
         {
             return Some(match machine.run(self, frame) {
@@ -2141,6 +2151,7 @@ impl Run<'_, '_> {
         #[cfg(not(target_family = "wasm"))]
         if !self.traced
             && !self.watched
+            && !self.metered
             && let Some(machine) = hot.machine.get(&hot.code)
         {
             return match machine.run(self, frame) {
@@ -2364,6 +2375,9 @@ impl Run<'_, '_> {
     /// The answer of machine code for a typed function, if there is any. The
     /// arguments in the frame were checked.
     fn machine(&mut self, body: &Body, frame: &Frame) -> Option<Value> {
+        if self.metered {
+            return None;
+        }
         #[cfg(not(target_family = "wasm"))]
         {
             self.host.as_ref()?;
@@ -2601,6 +2615,42 @@ impl Run<'_, '_> {
     /// The value of code. Most code only reads a place.
     #[inline(always)]
     fn value(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
+        if self.metered {
+            return self.counted(code, frame);
+        }
+        self.uncounted(code, frame)
+    }
+
+    /// Take one step of fuel, and refuse a value that grew too large.
+    #[inline(never)]
+    fn counted(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
+        self.charge()?;
+        let value = self.uncounted(code, frame)?;
+        if let Err(e) = super::graph_program::shallow_bound(&value) {
+            return self.refuse("M009", e);
+        }
+        Some(value)
+    }
+
+    fn charge(&mut self) -> Option<()> {
+        let left = self.host.as_mut()?.graph_fuel.as_mut()?;
+        match left.checked_sub(1) {
+            Some(rest) => {
+                *left = rest;
+                Some(())
+            }
+            None => self.refuse("M008", "graph program fuel exhausted".into()),
+        }
+    }
+
+    fn refuse<T>(&mut self, code: &'static str, message: String) -> Option<T> {
+        let site = self.program.module(0).parse.root();
+        self.problem = Some(self.program.error(0, &site, code, message));
+        None
+    }
+
+    #[inline(always)]
+    fn uncounted(&mut self, code: &Code, frame: &Rc<Frame>) -> Option<Value> {
         match code {
             Code::Constant(v) => Some(v.clone()),
             Code::Read(0, at) => match &frame.places.borrow()[*at] {
@@ -3049,6 +3099,11 @@ impl Run<'_, '_> {
                 }
                 state
             }
+            // The evaluator applies the capability list and the budgets.
+            Code::Native(_, args, at) if self.metered => {
+                let args = self.values(args, frame)?;
+                self.standard(args, at)?
+            }
             Code::Native(native, args, at) if self.traced => {
                 let traces = match native {
                     Native::Most(_) | Native::Best(_) => true,
@@ -3334,6 +3389,13 @@ impl Run<'_, '_> {
     fn items(&mut self, source: &Code, frame: &Rc<Frame>, at: &At) -> Option<Items> {
         match self.value(source, frame)? {
             Value::List(items) => Some(items),
+            other
+                if self.metered
+                    && super::ordered::count(&other)
+                        .is_ok_and(|n| n > super::graph_program::ITEMS) =>
+            {
+                self.fail(at, "P001", "graph program generator budget exceeded")
+            }
             other => match super::expr::elements(other) {
                 Ok(items) => Some(items),
                 Err(e) => self.fail(at, "P001", e),
@@ -3517,7 +3579,10 @@ impl Run<'_, '_> {
         frame: &Rc<Frame>,
     ) -> Option<Vec<Value>> {
         let mut out = vec![];
-        let mut budget = super::LIST_LIMIT;
+        let mut budget = match self.metered {
+            true => super::graph_program::ITEMS,
+            false => super::LIST_LIMIT,
+        };
         let Some((Clause::Each(at, source, site), rest)) = clauses.split_first() else {
             self.collect(clauses, element, frame, &mut out, &mut budget)?;
             return Some(out);
@@ -3533,7 +3598,7 @@ impl Run<'_, '_> {
         #[cfg_attr(target_family = "wasm", expect(unused_variables))]
         for (i, item) in items.iter().enumerate() {
             #[cfg(not(target_family = "wasm"))]
-            if !self.traced && !self.watched {
+            if !self.traced && !self.watched && !self.metered {
                 let root = emit::typed::Root::Loop(*at, rest, &element.code);
                 let more = (element.typed).items(self, root, frame, &items[i..], budget);
                 if let Some(mut more) = more {
@@ -3899,6 +3964,10 @@ impl Engine<'_> {
         let program = self.program;
         // The debugger follows each step of a body.
         if self.watched() {
+            return Quick::Unknown;
+        }
+        // Calls of a graph program go through the metered evaluator.
+        if self.graph_fuel.is_some() {
             return Quick::Unknown;
         }
         let pool = self.shared_pool();

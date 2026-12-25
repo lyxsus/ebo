@@ -1,0 +1,28 @@
+# Linked resource -> lossless program RDF -> isolated in-process invocation.
+...std::prelude.
+...std::rdf::prelude.
+...std::logic::prelude.
+...std::nn::prelude.
+:: = <urn:graph-program:demo:>.
+
+fixture = src::"./fixture.ebo".
+original = reflect(syntax(fixture)).
+revised = reviseProgram(original, [(start:138, end:139, text:"4")]).
+
+input = graph { a p b. }.
+x = tensor("Float32", [2], [1,2]).
+contract = (inputs:["Graph","Tensor","List"], output:"Record", fuel:1000).
+
+direct = fixture::run(input, x, [1,2]).
+old = invokeGraph(original, "run", [input,x,[1,2]], contract).
+new = invokeGraph(revised, "run", [input,x,[1,2]], contract).
+prior = invokeGraph(original, "run", [input,x,[1,2]], contract).
+
+result = (
+    parity: isomorphic(direct::data,old::data) & direct::values == old::values & toList(direct::tensor) == toList(old::tensor),
+    old: old::values,
+    revised: new::values,
+    oldPreserved: prior::values == old::values,
+    tensor: toList(new::tensor),
+    dataPreserved: isomorphic(new::data,old::data)
+).

@@ -11,7 +11,9 @@ use std::{collections::BTreeSet, rc::Rc};
 pub(super) fn signature(name: &str) -> Option<(usize, &'static [&'static str])> {
     Some(match name {
         "rule" | "evidenceFor" | "assembleCode" | "verifyCode" => (2, &[]),
-        "executeCode" => (1, &[]),
+        "executeCode" | "parseProgram" => (1, &[]),
+        "reviseProgram" => (2, &[]),
+        "invokeGraph" => (4, &[]),
         "parseExpression" | "syntaxText" | "parseSource" | "syntaxRoot" | "theory"
         | "conclusions" => (1, &[]),
         "reflect" => (1, &["code"]),
@@ -153,6 +155,21 @@ fn apply(name: &str, pos: &[Value], budget: usize) -> Result<Value> {
                 crate::exact::Number::from_integer(n),
             )),
         },
+        ("parseProgram", [Value::String(text)]) => {
+            Value::ResourceSyntax(Rc::new(crate::syntax_graph::ResourceSyntax::program(text)?))
+        }
+        ("reviseProgram", [Value::Graph(graph), Value::List(edits)]) => {
+            Value::Graph(Rc::new(super::graph_program::revise(graph, edits)?))
+        }
+        (
+            "invokeGraph",
+            [
+                Value::Graph(graph),
+                Value::String(name),
+                Value::List(args),
+                Value::Record(contract),
+            ],
+        ) => super::graph_program::invoke(graph, name, args, contract)?,
         ("parseExpression", [Value::String(text)]) => Value::ResourceSyntax(Rc::new(
             crate::syntax_graph::ResourceSyntax::expression(text)?,
         )),
