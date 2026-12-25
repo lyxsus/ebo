@@ -6,13 +6,13 @@
 :: = <urn:x:>.
 g = graph { a p b. b p c. }.
 # --- An unknown function in an argument is not a failure and not an answer.
-sortOrder([2, 1]).
+std::text::matchesRegex("ab", "^a").
 # ---
 1.5 + 1.
 # ---
-count(sortOrder([2, 1])).
+count(std::text::matchesRegex("ab", "^a")).
 # --- An error beside an unknown result stays unknown, as Ebo may fail first.
-[sortOrder([1]), 1 / 0].
+[std::text::matchesRegex("a", "a"), 1 / 0].
 # --- Whether a pattern without a closed predicate is missing something.
 match(g, pattern(?x, ?y) { ?x p ?y. } - pattern(?x) { ?x q ?z. }).
 # --- A pattern with a class in its signature adds an obligation.
