@@ -300,9 +300,9 @@ impl View<'_> {
                 kind("record", [list(fields)])
             }
             Value::Map(m) => {
-                let pairs = m.values();
-                let pairs = pairs.map(|(k, v)| list([self.inline(k), self.inline(v)]));
-                kind("map", [self.first(m.values().count(), pairs)])
+                let pairs = m.entries();
+                let pairs = pairs.map(|(k, v)| list([self.inline(&k), self.inline(v)]));
+                kind("map", [self.first(m.len(), pairs)])
             }
             Value::Exact(a) => atom(a),
             Value::Dense(t) => dense(t),

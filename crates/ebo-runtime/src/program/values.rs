@@ -1,7 +1,6 @@
 //! Shared storage for lists, tuples, records and local names. Copying a value
 //! copies one pointer. The first change to a shared one copies its elements.
-use super::{Instance, Value, block::Block};
-use crate::Ground;
+use super::{Instance, Value, block::Block, keys::Key, tree::Tree};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -418,7 +417,8 @@ impl Locals {
 /// A sorted map. Versions share every part of the tree that did not change.
 #[derive(Clone)]
 pub struct Map {
-    tree: Rc<rpds::RedBlackTreeMap<Ground, (Value, Value)>>,
+    tree: Tree<Key, Value>,
+    len: u32,
     /// No value in it reaches a block instance.
     plain: Cell<bool>,
 }
@@ -427,6 +427,7 @@ impl Default for Map {
     fn default() -> Self {
         Self {
             tree: Default::default(),
+            len: 0,
             plain: Cell::new(true),
         }
     }
@@ -434,34 +435,32 @@ impl Default for Map {
 
 impl Map {
     pub fn len(&self) -> usize {
-        self.tree.size()
+        self.len as usize
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-    pub fn iter(&self) -> impl Iterator<Item = (&Ground, &(Value, Value))> {
+    /// The original keys and their values, in key order.
+    pub fn entries(&self) -> impl Iterator<Item = (Value, &Value)> {
+        self.iter().map(|(k, v)| (k.value(), v))
+    }
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&Key, &Value)> {
         self.tree.iter()
     }
-    /// The original keys and the values, in key order.
-    pub fn values(&self) -> impl Iterator<Item = &(Value, Value)> {
-        self.tree.values()
-    }
-    pub(super) fn get(&self, key: &Ground) -> Option<&(Value, Value)> {
+    pub(super) fn get(&self, key: &Key) -> Option<&Value> {
         self.tree.get(key)
     }
-    pub(super) fn with(&self, key: Ground, original: &Value, value: &Value) -> Self {
-        let mut found = Vec::new();
-        let plain = self.plain.get() && value.reach(&mut found).is_some() && found.is_empty();
-        Self {
-            tree: Rc::new(self.tree.insert(key, (original.clone(), value.clone()))),
-            plain: Cell::new(plain),
+    pub(super) fn insert(&mut self, key: Key, value: Value) {
+        if self.plain.get() {
+            let mut found = Vec::new();
+            let plain = value.reach(&mut found).is_some() && found.is_empty();
+            self.plain.set(plain);
         }
+        let new = self.tree.insert(key, value);
+        self.len += u32::from(new);
     }
-    pub(super) fn without(&self, key: &Ground) -> Self {
-        Self {
-            tree: Rc::new(self.tree.remove(key)),
-            plain: self.plain.clone(),
-        }
+    pub(super) fn remove(&mut self, key: &Key) {
+        self.len -= u32::from(self.tree.remove(key));
     }
 }
 
@@ -516,7 +515,7 @@ impl Value {
                 }
             }
             Self::Record(r) => all(r.values(), &r.0.head().plain, out)?,
-            Self::Map(m) => all(m.values().map(|(_, v)| v), &m.plain, out)?,
+            Self::Map(m) => all(m.iter().map(|(_, v)| v), &m.plain, out)?,
             Self::Gradient(v) | Self::Jacobian(v) | Self::Projection(v, _) => v.reach(out)?,
             Self::Single(one) => one.value.reach(out)?,
             Self::Calculation { subject, .. } => subject.reach(out)?,

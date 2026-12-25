@@ -690,7 +690,7 @@ fn same_parts(a: &Value, b: &Value) -> bool {
         (Value::Map(a), Value::Map(b)) => {
             a.len() == b.len()
                 && a.iter()
-                    .all(|(k, (_, v))| b.get(k).is_some_and(|(_, other)| same(v, other)))
+                    .all(|(k, v)| b.get(k).is_some_and(|other| same(v, other)))
         }
         (Value::Question(a), Value::Question(b)) if a.same(b) => true,
         // Real values of this kind could be equal. Fail the replay later

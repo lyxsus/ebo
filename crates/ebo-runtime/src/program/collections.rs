@@ -1,4 +1,4 @@
-use super::{Value, ordered::stable};
+use super::{Value, keys::Key, ordered::stable};
 use crate::{Ground, exact::Atom};
 use std::{
     cell::RefCell,
@@ -97,15 +97,23 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
             super::remember::Remembered::new(f.clone()),
         ))),
         ("emptyMap", []) => Ok(Value::Map(Default::default())),
-        ("put", [Value::Map(m), k, v]) => Ok(Value::Map(m.with(key(k)?, k, v))),
-        ("drop", [Value::Map(m), k]) => Ok(Value::Map(m.without(&key(k)?))),
-        ("get", [Value::Map(m), k]) => Ok(match m.get(&key(k)?) {
-            Some((_, v)) => record([("tag", Text("Some".into())), ("value", v.clone())]),
+        ("put", [Value::Map(m), k, v]) => {
+            let mut m = m.clone();
+            m.insert(Key::new(k)?, v.clone());
+            Ok(Value::Map(m))
+        }
+        ("drop", [Value::Map(m), k]) => {
+            let mut m = m.clone();
+            m.remove(&Key::new(k)?);
+            Ok(Value::Map(m))
+        }
+        ("get", [Value::Map(m), k]) => Ok(match m.get(&Key::new(k)?) {
+            Some(v) => record([("tag", Text("Some".into())), ("value", v.clone())]),
             None => record([("tag", Text("None".into()))]),
         }),
         ("entries", [Value::Map(m)]) => Ok(List(
-            m.values()
-                .map(|(k, v)| record([("key", k.clone()), ("value", v.clone())]))
+            m.entries()
+                .map(|(k, v)| record([("key", k), ("value", v.clone())]))
                 .collect(),
         )),
         ("get", [Record(fields), Text(name)]) => Ok(match fields.get(name) {
@@ -119,9 +127,15 @@ pub(super) fn run(op: &str, args: &[Value]) -> Result<Value> {
                 .collect(),
         )),
         ("rowTensors", [Value::Rows(rows)]) => super::relations::tensors(rows),
-        ("tensorGraph", [List(terms), Value::Dense(subjects), predicate, Value::Dense(objects)]) => {
-            super::relations::graph(terms.as_slice(), subjects, &key(predicate)?, objects)
-        }
+        (
+            "tensorGraph",
+            [
+                List(terms),
+                Value::Dense(subjects),
+                predicate,
+                Value::Dense(objects),
+            ],
+        ) => super::relations::graph(terms.as_slice(), subjects, &key(predicate)?, objects),
         ("materializeCounts", [Value::Watch(w), Value::Iri(predicate)]) => {
             if w.incomplete() || w.unproven() {
                 return Err("unresolved watch obligations".into());

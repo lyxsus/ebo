@@ -349,10 +349,8 @@ pub(super) fn elements(value: Value) -> std::result::Result<super::values::Items
             _ => unreachable!(),
         },
         Value::Map(m) => m
-            .values()
-            .map(|(k, v)| {
-                Value::Record([("key".into(), k.clone()), ("value".into(), v.clone())].into())
-            })
+            .entries()
+            .map(|(k, v)| Value::Record([("key".into(), k), ("value".into(), v.clone())].into()))
             .collect(),
         _ => super::ordered::window(&value, 0, usize::MAX)?.into(),
     })

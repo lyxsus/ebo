@@ -229,6 +229,8 @@ impl Arena {
         let len = self.len.get();
         match &v {
             Value::List(xs) => self.items.set(self.items.get() + xs.len()),
+            // Each version of a map can have its own copy of a node or two.
+            Value::Map(_) => self.items.set(self.items.get() + 16),
             _ => {}
         }
         if len / Self::CHUNK == chunks.len() {

@@ -1925,7 +1925,7 @@ fn plain(v: &Value) -> bool {
         Value::Compiled(_) => false,
         Value::List(xs) | Value::Tuple(xs) => xs.iter().all(plain),
         Value::Record(fields) => fields.values().all(plain),
-        Value::Map(m) => m.values().all(|(_, v)| plain(v)),
+        Value::Map(m) => m.iter().all(|(_, v)| plain(v)),
         _ => true,
     })
 }
